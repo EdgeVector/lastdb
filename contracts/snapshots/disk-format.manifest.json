@@ -4786,8 +4786,8 @@
     },
     {
       "at": "signed-log:share/versions/<signer>:<stream>",
-      "encoding": "12 bytes: needs(6) then written_by(6), each major(2) minor(2) patch(2) big-endian",
-      "foreign": "mutation_log::SeenVersions",
+      "encoding": "2 bytes: the highest needs read, a protocol feature level, u16 big-endian",
+      "foreign": "mutation_log::FeatureLevel",
       "root": "kv:metadata"
     },
     {
@@ -4836,8 +4836,8 @@
   "versions": {
     "ACCEPTED_BODY_VERSION": 1,
     "ACCEPTED_HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d33360a",
-      "utf8": "format=36\n"
+      "hex": "666f726d61743d33370a",
+      "utf8": "format=37\n"
     },
     "APP_GRANTS_VERSION": 2,
     "AT_REST_ENC_BINARY_PREFIX": "ENB:",
@@ -4847,13 +4847,13 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 36,
+    "HOME_FORMAT": 37,
     "HOME_FORMAT_BYTES": {
-      "hex": "7772697465723d33360a6d696e5f7265616465723d33360a",
-      "utf8": "writer=36\nmin_reader=36\n"
+      "hex": "7772697465723d33370a6d696e5f7265616465723d33370a",
+      "utf8": "writer=37\nmin_reader=37\n"
     },
     "HOME_MARKER_MAX_BYTES": 4096,
-    "HOME_MIN_READER": 36,
+    "HOME_MIN_READER": 37,
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {
       "hex": "74797065642d72616e676573",

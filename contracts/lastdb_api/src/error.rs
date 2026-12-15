@@ -9,7 +9,7 @@ macro_rules! error_codes {
     ($( $variant:ident = $wire:literal ),+ $(,)?) => {
         /// Machine-readable refusal code of `Error.code`. A node sends only the codes of this
         /// build's list; a client reads a code it does not know as [`ErrorCode::Unknown`] and
-        /// decides a retry by the HTTP status and `Retry-After` ([`ErrorCode::retry_unknown`]).
+        /// decides a retry from `Error.retryable`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
         #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -84,14 +84,6 @@ pub const RETRY_FIRST_DELAY_MS: u64 = 50;
 pub const RETRY_MAX_WAIT_SECS: u64 = 10;
 
 impl ErrorCode {
-    /// Whether a client sends a refusal with a code it does not know ([`Self::Unknown`]) again:
-    /// only a 503 that names a `Retry-After`. A newer node marks every retryable refusal that
-    /// way, so an older client retries the codes it cannot name without guessing.
-    #[must_use]
-    pub const fn retry_unknown(status: u16, retry_after: bool) -> bool {
-        status == 503 && retry_after
-    }
-
     /// True when the node refused before it changed anything and the same request can succeed
     /// after `Retry-After` with no other action: a busy, upgrading or still-starting node, a
     /// key that is still being filled, or a resource limit that clears by itself. A client
@@ -176,9 +168,8 @@ impl schemars::JsonSchema for ErrorCode {
             "type": "string",
             "enum": Self::ALL,
             "x-lastdb-open": true,
-            "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves. The list grows: a client reads a code it does not know as unknown, and sends that refusal again only when x-lastdb-retry-unknown holds (HTTP 503 with Retry-After).",
+            "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves. The list grows: a client reads a code it does not know as unknown and decides a retry from Error.retryable.",
             "x-lastdb-retryable": retryable,
-            "x-lastdb-retry-unknown": { "statuses": [503], "retry_after": true },
             "x-lastdb-retry": {
                 "attempts": RETRY_ATTEMPTS,
                 "first_delay_ms": RETRY_FIRST_DELAY_MS,
@@ -189,7 +180,7 @@ impl schemars::JsonSchema for ErrorCode {
     }
 }
 
-/// Why a `/app/v5/write` compare-and-set condition did not hold.
+/// Why a `/app/v6/write` compare-and-set condition did not hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -236,7 +227,8 @@ impl schemars::JsonSchema for ErrorReason {
 // The detail types live in their own module; this path keeps them under `error`.
 pub use crate::error_detail::*;
 
-/// A refusal. code and message are always present. index is present when a write refusal
+/// A refusal. code, message and retryable are always present; retry_after_ms is present when
+/// the node names a wait. index is present when a write refusal
 /// concerns one mutation. reason is present when a write condition failed. detail is the
 /// structured body of a refusal that has one. index, reason and detail are omitted on status
 /// 500. A share call with no cloud account is 409 no_cloud_account and the message is "this
@@ -251,6 +243,21 @@ pub use crate::error_detail::*;
 pub struct Error {
     pub code: ErrorCode,
     pub message: String,
+    /// True when the node refused before it changed anything and the same request can pass
+    /// after `retry_after_ms`. A client decides a retry from this member alone, also for a code
+    /// it does not know.
+    pub retryable: bool,
+    /// The wait before a retry, in milliseconds. Present when `retryable` is true and the node
+    /// names a wait; the `Retry-After` header carries the same wait in seconds, rounded up.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
+    pub retry_after_ms: Option<u64>,
+    /// The id the node gave this request in its log, when it gives one.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub request_id: Option<String>,
     /// Zero-based position of the mutation this write refusal concerns. Omitted when the refusal is not about one mutation.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -275,6 +282,12 @@ impl Error {
         Self {
             code,
             message: message.into(),
+            retryable: code.retryable(),
+            retry_after_ms: code
+                .retry_after_secs()
+                .filter(|_| code.retryable())
+                .map(|seconds| seconds * 1000),
+            request_id: None,
             index: None,
             reason: None,
             detail: None,
@@ -282,7 +295,7 @@ impl Error {
     }
 }
 
-/// The error body of every route at every error status, and the per-item `/app/v5/read` error entry.
+/// The error body of every route at every error status, and the per-item `/app/v6/read` error entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]

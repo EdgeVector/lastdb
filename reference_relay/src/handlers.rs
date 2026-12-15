@@ -124,7 +124,7 @@ fn check_member_time(
             SignedEntry::Data { .. } | SignedEntry::NotUnderstood { .. }
         ) {
             let header = entry.header();
-            if header.time > max_time {
+            if header.time_ms > max_time {
                 return Err(ApiError::invalid(error_fields::ENTRIES_TIME));
             }
         }

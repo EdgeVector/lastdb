@@ -1,5 +1,5 @@
 //! Where a record's file is on this device and the bytes of any inline file,
-//! for one `/app/v5/read` reply.
+//! for one `/app/v6/read` reply.
 //!
 //! Reporting `local` does not create a file. Asking for `path` writes a file
 //! only when LastDB holds the bytes: into the calling app's data folder, or

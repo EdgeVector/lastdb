@@ -61,7 +61,7 @@ impl Draft<'_> {
             .map_err(|_| "the proposal could not be sealed")?;
         let entry = author_data(&ctx, &identity.signing_key, body)
             .map_err(|_| "the proposal could not be signed")?;
-        if entry.header().time != order {
+        if entry.header().time_ms != order {
             return Err("the proposal's order value is not the one the store gave".to_owned());
         }
         let hash = entry.id();

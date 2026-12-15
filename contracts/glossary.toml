@@ -61,7 +61,11 @@ meaning = "One signed write to a database's log: the content of one frame."
 
 [[word]]
 name = "frame"
-meaning = "The exact signed bytes of one change: signer, signature, label and header, then body."
+meaning = "The exact signed bytes of one change: format byte, signer, signature, label and header, then body."
+
+[[word]]
+name = "format"
+meaning = "The first byte of a frame: 0x01 is Ed25519 + SHA-256 + the frame layout. Another value is not understood and applied nowhere."
 
 [[word]]
 name = "entry"
@@ -92,20 +96,20 @@ name = "prev"
 meaning = "The entry id of seq - 1 in the same stream; zero at seq 1."
 
 [[word]]
-name = "time"
+name = "time_ms"
 meaning = "The order value of a frame in milliseconds."
 
 [[word]]
 name = "seen"
-meaning = "The entry ids a frame cites, ascending and distinct."
+meaning = "The entry ids a frame cites, ascending and distinct, at most 64."
 
 [[word]]
 name = "needs"
-meaning = "The oldest LastDB version that understands a frame."
+meaning = "The protocol feature level a frame needs (u16): the highest level of the features it uses, from the one feature table. Not a LastDB release."
 
 [[word]]
-name = "written_by"
-meaning = "The LastDB version that signed a frame."
+name = "feature level"
+meaning = "One number per addition to the protocol, from 1. A build reads every level up to its own; a frame that needs a higher one is kept and paused at."
 
 [[word]]
 name = "head"

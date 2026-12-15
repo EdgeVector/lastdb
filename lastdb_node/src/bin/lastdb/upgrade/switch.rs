@@ -30,7 +30,7 @@ impl Outcome {
 
     pub(super) fn refused(message: impl Into<String>) -> Self {
         Self {
-            code: 2,
+            code: 6,
             result: "refused",
             message: message.into(),
         }

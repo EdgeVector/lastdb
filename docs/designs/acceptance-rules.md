@@ -142,7 +142,7 @@ once, with the reason, and is not sent.
 | A `submit` member's replace or delete of a record another node created | 403 | `not_record_creator` |
 | A change whose expected state the replica's record does not have: a create of a record that exists, a replace or delete at a revision the record is not at or of a record that is gone | 409 | `expected_state_mismatch` |
 
-The one write call, `POST /app/v5/write`, answers this way on every database (`docs/app-api.md`). Nothing is
+The one write call, `POST /app/v6/write`, answers this way on every database (`docs/app-api.md`). Nothing is
 signed, so nothing is in the spool, nothing reaches a relay, and the status call answers `unknown`
 for the id. A refusal is never `pending` or `submitted`, and it is not a `5xx`.
 

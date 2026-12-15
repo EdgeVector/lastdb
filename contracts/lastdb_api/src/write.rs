@@ -1,4 +1,4 @@
-//! `POST /app/v5/write` request, file attachment, and reply types.
+//! `POST /app/v6/write` request, file attachment, and reply types.
 
 use serde::{Deserialize, Serialize};
 
@@ -208,7 +208,7 @@ pub struct WritePending {
     pub submission_sequence: u64,
 }
 
-/// `POST /app/v5/write` 200 applied reply body.
+/// `POST /app/v6/write` 200 applied reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -222,7 +222,7 @@ pub struct WriteResult {
     pub revisions: Vec<String>,
 }
 
-/// `POST /app/v5/write` success reply: 200 applied or 202 pending.
+/// `POST /app/v6/write` success reply: 200 applied or 202 pending.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]

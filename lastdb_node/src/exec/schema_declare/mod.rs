@@ -79,7 +79,7 @@ fn manifest_retention(retention: &DatabasesRetention) -> ManifestRetention {
     }
 }
 
-/// `POST /api/v1/apps/declare-schema`: declare one schema of an app in the database the request
+/// `POST /api/v2/apps/declare-schema`: declare one schema of an app in the database the request
 /// runs in. `caller` is the `X-LastDB-App` header of an owner-socket call.
 pub(in crate::exec) async fn declare(
     request: AppDeclareSchemaRequest,
@@ -97,7 +97,7 @@ pub(in crate::exec) async fn declare(
         .map_err(|e| {
             HostError::new(
                 lastdb_api::ErrorCode::InvalidRequest,
-                format!("invalid /api/v1/apps/declare-schema body: {e}"),
+                format!("invalid /api/v2/apps/declare-schema body: {e}"),
             )
         })?;
     let d = normalize_proposal("app_id", &request.app_id, schema, retention)

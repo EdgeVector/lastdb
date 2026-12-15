@@ -20,7 +20,7 @@
 //! - **Flags of `log.data`.** Bit 0: a file blob id follows. Bit 1: the entry id of the accepted
 //!   proposal follows. These are the two bits in use before; the retired third bit and every
 //!   other bit must be zero.
-//! - **Heads.** 1 to 256 heads, as before.
+//! - **Heads.** 1 to 256 heads, ascending by stream and distinct.
 //! - **Snapshot positions.** At most 1024, ascending by signer and then stream, each with its
 //!   signer. The form without the owner's key is gone: there is one layout.
 //! - **A sealed body** is the bytes that were sealed. This codec never opens it and does not
@@ -32,6 +32,7 @@ use crate::ids::{EntryId, Hex32, NodeKey, SignerStream};
 use crate::kinds::{Grantee, Role};
 use crate::labels::LogLabel;
 use crate::snapshot_body::{SnapshotBody, SnapshotThrough};
+use crate::versions::{label_feature, Feature};
 
 const FLAG_FILE: u8 = 0x01;
 const FLAG_PROPOSAL: u8 = 0x02;
@@ -93,8 +94,22 @@ impl FrameBody {
         }
     }
 
+    /// The protocol features the body uses: its label, and every later addition it carries. The
+    /// `needs` of its frame is the highest of their levels ([`crate::FEATURES`]). An addition to a
+    /// body (a flag bit, a member) adds its feature here only when the body uses it.
+    #[must_use]
+    pub fn features(&self) -> Vec<Feature> {
+        match self {
+            Self::NotUnderstood { label, .. } => not_understood_features(label),
+            known => LogLabel::parse(known.label())
+                .map(label_feature)
+                .into_iter()
+                .collect(),
+        }
+    }
+
     /// True when the body was read: its label is one this build knows and its frame needs no
-    /// newer LastDB.
+    /// higher level than this build's.
     #[must_use]
     pub fn understood(&self) -> bool {
         !matches!(self, Self::NotUnderstood { .. })
@@ -167,6 +182,22 @@ impl FrameBody {
     }
 }
 
+/// The features of a frame of a label that is not one of the six. Only a proof build signs one.
+#[cfg(feature = "proof-future-label")]
+fn not_understood_features(label: &str) -> Vec<Feature> {
+    if label == crate::labels::label::LOG_PROOF_FUTURE {
+        vec![Feature::ProofFuture]
+    } else {
+        Vec::new()
+    }
+}
+
+/// The features of a frame of a label that is not one of the six: none this build names.
+#[cfg(not(feature = "proof-future-label"))]
+fn not_understood_features(_label: &str) -> Vec<Feature> {
+    Vec::new()
+}
+
 fn encode_grant(body: &GrantBody, out: &mut Vec<u8>) -> Result<(), &'static str> {
     match body.grantee {
         Grantee::Any => out.extend_from_slice(Hex32::ZERO.as_bytes()),
@@ -226,9 +257,17 @@ fn decode_data(mut reader: Reader<'_>) -> Result<FrameBody, &'static str> {
     })
 }
 
+const HEADS_ORDER: &str = "a heads body holds 1 to 256 heads, ascending by stream and distinct";
+
+fn heads_in_order(heads: &[DeviceHead]) -> bool {
+    !heads.is_empty()
+        && heads.len() <= HEADS_MAX
+        && heads.windows(2).all(|pair| pair[0].stream < pair[1].stream)
+}
+
 fn encode_heads(heads: &[DeviceHead], out: &mut Vec<u8>) -> Result<(), &'static str> {
-    if heads.is_empty() || heads.len() > HEADS_MAX {
-        return Err("a heads body holds 1 to 256 heads");
+    if !heads_in_order(heads) {
+        return Err(HEADS_ORDER);
     }
     out.extend_from_slice(&(heads.len() as u16).to_be_bytes());
     for head in heads {
@@ -244,7 +283,7 @@ fn decode_heads(reader: &mut Reader<'_>) -> Result<Option<Vec<DeviceHead>>, &'st
         return Ok(None);
     };
     if count == 0 || count > HEADS_MAX {
-        return Err("a heads body holds 1 to 256 heads");
+        return Err(HEADS_ORDER);
     }
     let mut heads = Vec::with_capacity(count);
     for _ in 0..count {
@@ -258,6 +297,9 @@ fn decode_heads(reader: &mut Reader<'_>) -> Result<Option<Vec<DeviceHead>>, &'st
             seq,
             entry_id,
         });
+    }
+    if !heads_in_order(&heads) {
+        return Err(HEADS_ORDER);
     }
     Ok(Some(heads))
 }

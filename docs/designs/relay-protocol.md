@@ -850,33 +850,39 @@ schemas stay fixed, including their optional fields and error codes.
   tolerantly: a reader ignores a field it does not know and skips a `log.read` item of a `kind`
   it does not know, so a later relay may add to an answer and an older node reads on
   (`decision-2026-12-14-lastdb-freeze-once-additive-only-tolerant-readers`).
-- A signed entry is its frame (`contracts/mutation_log/src/frame.rs`): `signer(32) ‖
-  signature(64) ‖ label ‖ 0x00 ‖ database(32) ‖ stream(32) ‖ seq(8) ‖ prev(32) ‖ time(8) ‖
-  needs(6) ‖ written_by(6) ‖ n(2) ‖ n×seen(32) ‖ body`. `needs` and `written_by` are LastDB
-  versions, each `major(2) ‖ minor(2) ‖ patch(2)`, big-endian, and both are signed. In JSON a
-  frame is its base64url text, without padding.
+- A signed entry is its frame (`contracts/mutation_log/src/frame.rs`): `format(1) ‖ signer(32) ‖
+  signature(64) ‖ label ‖ 0x00 ‖ database(32) ‖ stream(32) ‖ seq(8) ‖ prev(32) ‖ time_ms(8) ‖
+  needs(2) ‖ n(2) ‖ n×seen(32) ‖ body`, big-endian. `format` is `0x01`
+  (`mutation_log::FRAME_FORMAT`): Ed25519 signatures, SHA-256 ids and this layout. The signature
+  covers `format ‖ label ‖ 0x00 ‖ header ‖ body`. A frame is at most 1 MiB
+  (`mutation_log::MAX_FRAME_BYTES`) and cites at most 64 entries (`MAX_SEEN`), read and written.
+  In JSON a frame is its base64url text, without padding.
+- A frame of another format is not understood: its signature and header cannot be read, so it is
+  applied nowhere. A relay refuses it on deposit (400). A node that reads one (`log.read` item or
+  inside a segment) stops that stream there, as at an item of an unknown kind, and asks again on
+  its next turn; a build that knows the format reads on.
+- The two fixed streams are closed (`mutation_log::FIXED_STREAMS`): the creation stream holds
+  only `log.create` and the snapshot stream only `log.snapshot`, and only the owner signs on
+  them. A frame of any other label there, known or not, is refused by every reader. The heads of
+  a `log.heads` frame are ascending by stream and distinct.
   The entry id is SHA-256 of the frame. A relay and a node verify the signature over the bytes
   as received and never encode an entry again: an entry is stored, sent and hashed as the bytes
   its writer signed. A frame whose signature does not verify, or whose bytes are not exactly
   those of its label, is no entry: an append that holds one is refused with **400**.
-- `needs` is the oldest LastDB that understands the change. It is defined once, in the table
-  `NEEDS` of `contracts/mutation_log/src/versions.rs`, by label; the code that signs an entry
-  reads it from there and passes no number. Every label of this protocol needs
-  `FIRST_UNIFIED_VERSION` (0.24.0), the first LastDB that speaks it. A later addition to a known
-  label gets its own entry in that file with the version it first ships in.
-- `written_by` is the LastDB version of the build that signed the frame
-  (`mutation_log::THIS_BUILD`): the workspace version, which is the base version in the name of
-  a nightly (`0.24.0-nightly.<date>.g<sha>` is 0.24.0), or the version a release build names when
-  that is higher. It is shown in readouts and nothing else: no access rule, no admission rule and
-  no apply rule reads it. The creation frame of a database carries a fixed `written_by`
-  (`CREATION_WRITTEN_BY`), because its bytes give the database id and are the same on every
-  build.
-- A frame whose `needs` is newer than the version of the reader is read exactly as a frame of
-  a label the reader does not know, even when the reader knows the label
-  (`mutation_log::read_frame` gives `NotUnderstood`): the signature and the chain link are
-  checked, the frame is kept, nothing of it is applied, and a node pauses at it by the rules
-  below. The upgrade message names the version: "needs LastDB 0.25.0 or newer; this is
-  0.24.0".
+- `needs` is a protocol feature level (u16), not a LastDB release. It is defined once, in the
+  table `FEATURES` of `contracts/mutation_log/src/versions.rs`, keyed by feature: a label, or a
+  later addition to what a label may carry (a flag bit, a member). A frame needs the highest
+  level among the features it uses (`FrameBody::features`), so a frame that does not use a new
+  flag or member needs only what it needed before. The code that signs an entry reads it from
+  there and passes no number. Level 1 is the protocol as it first ships; each addition is the
+  next level. A build reads every level up to its own (`THIS_LEVEL`).
+- No release version is signed: the same content signed by two builds is the same bytes and has
+  the same entry id. The build variable of the release name plays no part in the protocol.
+- A frame whose `needs` is above the level of the reader is read exactly as a frame of a label
+  the reader does not know, even when the reader knows the label (`mutation_log::read_frame`
+  gives `NotUnderstood`): the signature and the chain link are checked, the frame is kept,
+  nothing of it is applied, and a node pauses at it by the rules below. The upgrade message names
+  the level: "needs protocol level 2; this LastDB reads up to level 1".
 - A request is signed by the same rule under the label `cloud.request`
   (`relay_protocol::REQUEST_LABEL`): the signature covers `"cloud.request" ‖ 0x00 ‖ message`.
   The protocol number is in the path and in `X-LastDB-Relay-Protocol`; the host and the path
@@ -911,11 +917,10 @@ schemas stay fixed, including their optional fields and error codes.
   and the version it needs when the frame says one (`needs_upgrade.needs`);
   local reads go on in both cases. A stream is paused only for damage: an entry of a known
   label that is not valid.
-- A node keeps, for each stream it reads from the relay, the newest `written_by` and the
-  highest `needs` of the entries it read: the row `signed-log:share/versions/<signer>:<stream>`,
-  12 bytes, `needs(6) ‖ written_by(6)` (`mutation_log::SeenVersions`), written once a turn.
-  `cloud_sync.databases.<id>.versions` of the owner status gives them with the version of this
-  LastDB (`this`), and `lastdb status` prints one line for each stream. The device's own stream
+- A node keeps, for each stream it reads from the relay, the highest `needs` of the entries it
+  read: the row `signed-log:share/versions/<signer>:<stream>`, 2 bytes, big-endian, written once
+  a turn. `cloud_sync.databases.<id>.versions` of the owner status gives them with the highest
+  level this LastDB reads (`this`), and `lastdb status` prints one line for each stream. The device's own stream
   is not in the list: what it signs carries `this`.
 - A node reads `version`, `kind` and `crit` of sealed content before any other member
   (`disk_format::dto_store::AcceptedBodyRow`). A body version above its own, a content kind it
@@ -928,7 +933,7 @@ schemas stay fixed, including their optional fields and error codes.
   a newer LastDB wrote) is stored and served as its exact bytes, and counts in the heads like
   any entry, when its signature verifies, its place in the stream is in order, and its signer
   may write direct entries: the owner, or a member whose grant in force is `write`
-  (`mutation_log::admit`). A frame of a known label whose `needs` is newer than the relay is
+  (`mutation_log::admit`). A frame of a known label whose `needs` is above the relay's level is
   the same case. A signer with no `write` grant is refused (403 `role`). Every cap
   and quota applies as for a direct entry. Older devices read the frame from the relay and
   pause at it, so a relay that refused it would hide the pause.

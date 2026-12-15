@@ -49,7 +49,7 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
-/// 1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is "database is not registered on this node". Every database can be read where this node's key may read. /app/v5/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /app/v5/x/changes serves every database of the node.
+/// 1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is "database is not registered on this node". Every database can be read where this node's key may read. /app/v6/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /app/v6/x/changes serves every database of the node.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct DatabaseName(pub String);
@@ -70,7 +70,7 @@ impl schemars::JsonSchema for DatabaseName {
             "minLength": 1,
             "maxLength": crate::limits::MAX_DATABASE_SELECTOR_BYTES,
             "pattern": crate::limits::DATABASE_SELECTOR_PATTERN,
-            "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is \"database is not registered on this node\". Every database can be read where this node's key may read. /app/v5/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /app/v5/x/changes serves every database of the node."
+            "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is \"database is not registered on this node\". Every database can be read where this node's key may read. /app/v6/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /app/v6/x/changes serves every database of the node."
         })
     }
 }

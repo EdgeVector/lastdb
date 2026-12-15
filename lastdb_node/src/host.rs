@@ -86,7 +86,7 @@ pub struct Host {
     pub user_hash: String,
     #[cfg(not(any(feature = "embedded", target_os = "ios")))]
     pub uds_workers: OnceLock<crate::lastdb_uds::UdsWorkerPool>,
-    /// The app socket's pool. `/api/v1/status` reports it beside [`Self::uds_workers`].
+    /// The app socket's pool. `/api/v2/status` reports it beside [`Self::uds_workers`].
     #[cfg(not(any(feature = "embedded", target_os = "ios")))]
     pub app_uds_workers: OnceLock<crate::lastdb_uds::UdsWorkerPool>,
     pub(crate) cloud_sync: cloud_sync::CloudSyncTracker,

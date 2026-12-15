@@ -375,7 +375,7 @@ pub(super) fn record_published(
         &Taken {
             state: SnapshotState::Published,
             relay_base,
-            taken_at_ms: published.entry.header().time,
+            taken_at_ms: published.entry.header().time_ms,
             files: last.manifest.files.len(),
             bytes: last.manifest.bytes(),
             manifest_blob_id: &published.blob_id,

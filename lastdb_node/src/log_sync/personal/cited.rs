@@ -100,7 +100,7 @@ impl Stub {
         let header = meta.entry.as_ref().map(SignedEntry::header);
         Self {
             seq: header.map(|header| header.seq),
-            grant_time: header.map(|header| header.time),
+            grant_time: header.map(|header| header.time_ms),
             ..Self::of(meta)
         }
     }
@@ -209,7 +209,7 @@ fn inbox_key(time: u64, hash: &EntryId) -> String {
 /// The inbox row of a member proposal an owner device read and has not decided.
 pub(super) fn inbox_row(proposal: &SignedEntry, hash: &EntryId) -> LogRow {
     LogRow {
-        key: inbox_key(proposal.header().time, hash),
+        key: inbox_key(proposal.header().time_ms, hash),
         value: Some(proposal.frame().to_vec()),
     }
 }
@@ -284,7 +284,7 @@ fn decision_rows(proposal: &SignedEntry, outcome: &str) -> Result<Vec<LogRow>, S
     Ok(vec![
         cited_row(&hash, &meta)?,
         decided_row(&hash, outcome),
-        inbox_delete(proposal.header().time, &hash),
+        inbox_delete(proposal.header().time_ms, &hash),
     ])
 }
 
@@ -310,7 +310,7 @@ pub(in crate::log_sync) async fn keep_creation(
     let next = ReplayStreamHead {
         seq: header.seq,
         hash: hash.to_hex(),
-        order: header.time,
+        order: header.time_ms,
         frozen: false,
     };
     let rows = [creation_row(creation)];

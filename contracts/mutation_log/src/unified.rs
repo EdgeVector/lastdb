@@ -1,9 +1,17 @@
 //! The Unified signing rule and the Unified id rule.
 //!
 //! ```text
-//! signed = label ‖ 0x00 ‖ bytes
-//! frame  = signer(32) ‖ signature(64) ‖ signed      signature = Ed25519(signer, signed)
+//! frame   = format(1) ‖ signer(32) ‖ signature(64) ‖ label ‖ 0x00 ‖ bytes
+//! message = format ‖ label ‖ 0x00 ‖ bytes            signature = Ed25519(signer, message)
 //! ```
+//!
+//! `format` is the first byte of every frame. [`FRAME_FORMAT`] `0x01` is Ed25519 signatures,
+//! SHA-256 ids and this layout; it is the only format this build reads and writes. The signature
+//! covers the format byte, so a frame cannot be moved to another format. A frame of another
+//! format is not understood ([`FrameError::UnknownFormat`]): this build cannot check its
+//! signature or read its header, so it applies nothing of it. A relay refuses it on deposit; a
+//! node that reads one from a relay stops its stream there, as for a frame that needs a newer
+//! level, and asks again on its next turn (a build that knows the format reads on).
 //!
 //! A signed thing exists only as its frame. [`verify_labelled`] checks the signature over the
 //! bytes as received and then reads the label. Nothing here rebuilds bytes from parsed fields.
@@ -23,11 +31,33 @@ use thiserror::Error;
 use crate::ids::{DatabaseId, EntryId, Hex32, NodeKey};
 use crate::labels::{is_label, label, LABEL_MAX};
 
+/// The format byte of the frames this build reads and writes: Ed25519 + SHA-256 + the layout of
+/// this crate.
+pub const FRAME_FORMAT: u8 = 0x01;
+
+/// The longest frame, in bytes (1 MiB). A frame is refused above it, read or written. A data
+/// frame carries one sealed record body (at most 64 KiB of fields and a 64 KiB inline file), far
+/// below it.
+pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
+
+/// The format byte of `frame`: its first byte. `None` for no bytes.
+#[must_use]
+pub fn frame_format(frame: &[u8]) -> Option<u8> {
+    frame.first().copied()
+}
+
 /// Why bytes are not a frame, or a frame was not made.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum FrameError {
-    /// Fewer bytes than a signer, a signature and a label.
-    #[error("a frame is shorter than its signer, signature and label")]
+    /// The first byte is a frame format this build does not know. The frame is not damage: a
+    /// newer LastDB may write it. A holder applies nothing of it.
+    #[error("the frame format 0x{0:02x} is not one this LastDB understands")]
+    UnknownFormat(u8),
+    /// The frame is longer than [`MAX_FRAME_BYTES`].
+    #[error("a frame is longer than {MAX_FRAME_BYTES} bytes")]
+    TooLong,
+    /// Fewer bytes than a format byte, a signer, a signature and a label.
+    #[error("a frame is shorter than its format byte, signer, signature and label")]
     Short,
     /// The signer is not an Ed25519 public key.
     #[error("the signer of a frame is not a valid Ed25519 public key")]
@@ -68,11 +98,13 @@ pub struct Labelled<'a> {
 }
 
 /// Sign `bytes` under `label`: the one signing function of the unified protocol. Returns the
-/// frame `signer(32) ‖ signature(64) ‖ label ‖ 0x00 ‖ bytes`.
+/// frame `format(1) ‖ signer(32) ‖ signature(64) ‖ label ‖ 0x00 ‖ bytes`, with the signature
+/// over `format ‖ label ‖ 0x00 ‖ bytes`.
 ///
 /// # Errors
 ///
-/// [`FrameError::BadLabel`] when `label` is not a label.
+/// [`FrameError::BadLabel`] when `label` is not a label, and [`FrameError::TooLong`] when the
+/// frame would be longer than [`MAX_FRAME_BYTES`].
 pub fn sign_labelled(
     signing_key: &SigningKey,
     label: &str,
@@ -81,32 +113,51 @@ pub fn sign_labelled(
     if !is_label(label.as_bytes()) {
         return Err(FrameError::BadLabel);
     }
-    let mut signed = Vec::with_capacity(label.len() + 1 + bytes.len());
-    signed.extend_from_slice(label.as_bytes());
-    signed.push(0);
-    signed.extend_from_slice(bytes);
-    let signature = app_identity_crypto::sign(signing_key, &signed);
-    let mut frame = Vec::with_capacity(32 + 64 + signed.len());
+    if HEAD_BYTES + label.len() + 1 + bytes.len() > MAX_FRAME_BYTES {
+        return Err(FrameError::TooLong);
+    }
+    let mut message = Vec::with_capacity(1 + label.len() + 1 + bytes.len());
+    message.push(FRAME_FORMAT);
+    message.extend_from_slice(label.as_bytes());
+    message.push(0);
+    message.extend_from_slice(bytes);
+    let signature = app_identity_crypto::sign(signing_key, &message);
+    let mut frame = Vec::with_capacity(HEAD_BYTES + message.len() - 1);
+    frame.push(FRAME_FORMAT);
     frame.extend_from_slice(&signing_key.verifying_key().to_bytes());
     frame.extend_from_slice(&signature);
-    frame.extend_from_slice(&signed);
+    frame.extend_from_slice(&message[1..]);
     Ok(frame)
 }
+
+/// The bytes before the label: the format byte, the signer and the signature.
+pub(crate) const HEAD_BYTES: usize = 1 + 32 + 64;
 
 /// Verify a frame over its bytes as received, then read its label.
 ///
 /// # Errors
 ///
-/// A [`FrameError`] when the frame is short, the signer is not a usable key, the signature
-/// does not verify, or the signed bytes do not start with a label.
+/// A [`FrameError`] when the format byte is not [`FRAME_FORMAT`], the frame is short or longer
+/// than [`MAX_FRAME_BYTES`], the signer is not a usable key, the signature does not verify, or
+/// the signed bytes do not start with a label.
 pub fn verify_labelled(frame: &[u8]) -> Result<Labelled<'_>, FrameError> {
-    let (signer, rest) = frame.split_first_chunk::<32>().ok_or(FrameError::Short)?;
+    let (format, rest) = frame.split_first().ok_or(FrameError::Short)?;
+    if *format != FRAME_FORMAT {
+        return Err(FrameError::UnknownFormat(*format));
+    }
+    if frame.len() > MAX_FRAME_BYTES {
+        return Err(FrameError::TooLong);
+    }
+    let (signer, rest) = rest.split_first_chunk::<32>().ok_or(FrameError::Short)?;
     let (signature, signed) = rest.split_first_chunk::<64>().ok_or(FrameError::Short)?;
     let key = VerifyingKey::from_bytes(signer).map_err(|_| FrameError::BadSigner)?;
     if key.is_weak() {
         return Err(FrameError::WeakSigner);
     }
-    app_identity_crypto::verify(&key, signature, signed).map_err(|_| FrameError::BadSignature)?;
+    let mut message = Vec::with_capacity(1 + signed.len());
+    message.push(*format);
+    message.extend_from_slice(signed);
+    app_identity_crypto::verify(&key, signature, &message).map_err(|_| FrameError::BadSignature)?;
     let end = signed
         .iter()
         .take(LABEL_MAX + 1)

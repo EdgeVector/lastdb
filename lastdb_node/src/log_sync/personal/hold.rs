@@ -1,9 +1,10 @@
 //! A frame this build does not understand: the node keeps it, and its stream waits at it.
 //!
 //! A newer LastDB may write what this build does not know: a frame of a new label, a frame of
-//! a known label that says it needs a newer LastDB (`needs` in its header), a sealed body in a
-//! new wrapper, or sealed content of a new kind. When the frame says which LastDB it needs, the
-//! status, the refusal of a write and `lastdb status` name that version and this one. The signature of such a frame
+//! a known label that says it needs a higher protocol feature level (`needs` in its header), a
+//! sealed body in a new wrapper, or sealed content of a new kind. When the frame says which level
+//! it needs, the status, the refusal of a write and `lastdb status` name that level and this
+//! build's. The signature of such a frame
 //! verified and its chain link holds, so it is not damage. The node keeps its exact bytes in
 //! the row `share/held/<stream>` and applies nothing at or after it on that stream. On a stream
 //! of the owner the whole database waits: nothing later of any stream is applied, and the node
@@ -39,8 +40,8 @@ pub(in crate::log_sync) struct Held {
     pub(in crate::log_sync) seq: u64,
     /// True on a stream of the owner: the whole database waits.
     pub(in crate::log_sync) database: bool,
-    /// The LastDB version the frame says it needs, when that is newer than this build.
-    pub(in crate::log_sync) needs: Option<mutation_log::Version>,
+    /// The protocol feature level the frame says it needs, when that is above this build's.
+    pub(in crate::log_sync) needs: Option<mutation_log::FeatureLevel>,
 }
 
 impl Held {
@@ -51,13 +52,13 @@ impl Held {
 }
 
 /// What a stream waits at and why, as one clause: the name this build does not understand, and
-/// the LastDB version its frame needs beside this build's version when the frame says one.
+/// the protocol level its frame needs beside this build's level when the frame says one.
 /// This is the one place the upgrade message is worded.
-fn what(unknown: &str, needs: Option<mutation_log::Version>) -> String {
+fn what(unknown: &str, needs: Option<mutation_log::FeatureLevel>) -> String {
     match needs {
         Some(needs) => format!(
-            "`{unknown}`, which needs LastDB {needs} or newer; this is {}",
-            mutation_log::THIS_BUILD
+            "`{unknown}`, which needs protocol level {needs}; this LastDB reads up to level {}",
+            mutation_log::THIS_LEVEL
         ),
         None => format!("`{unknown}`, which this LastDB does not understand"),
     }

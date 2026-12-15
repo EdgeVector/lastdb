@@ -1,6 +1,6 @@
 //! The write hold of a drain before a stop.
 //!
-//! `POST /api/v1/system/prepare-stop` makes the daemon refuse new writes while an
+//! `POST /api/v2/system/prepare-stop` makes the daemon refuse new writes while an
 //! updater uploads what the spool holds. This module keeps the one hold of the
 //! process. A write enters through [`admit`] and holds the returned guard until it
 //! has committed, so the caller that began the hold can wait for the writes that

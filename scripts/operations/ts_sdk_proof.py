@@ -111,7 +111,7 @@ const spyServer = http.createServer((req, res) => {
     versionCalls += 1;
     if (versionCalls <= 2) {
       res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '0' });
-      res.end(JSON.stringify({ error: { code: 'busy', message: 'a busy refusal made by the proof spy' } }));
+      res.end(JSON.stringify({ error: { code: 'busy', message: 'a busy refusal made by the proof spy', retryable: true, retry_after_ms: 0 } }));
       return;
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -119,7 +119,7 @@ const spyServer = http.createServer((req, res) => {
     return;
   }
   res.writeHead(413, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({ error: { code: 'too_large', message: 'request body exceeds 8388608 bytes' } }));
+  res.end(JSON.stringify({ error: { code: 'too_large', message: 'request body exceeds 8388608 bytes', retryable: false } }));
 });
 await new Promise((resolve) => spyServer.listen(spySocket, resolve));
 try {

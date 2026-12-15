@@ -1,4 +1,4 @@
-//! Name the mutation a refused `/app/v5/write` failed on.
+//! Name the mutation a refused `/app/v6/write` failed on.
 //!
 //! The engine's `cas_conflict` carries the expectation and the revision it
 //! found. A create expects `<absent>` and conflicts only when a revision is
@@ -8,7 +8,7 @@
 //! is added to tell those apart.
 
 use fold_db::schema::types::KeyValue;
-use lastdb_api::{ErrorCode, ErrorDetail, ErrorDetailCasConflict, ErrorReason};
+use lastdb_api::{CasConflictDetail, ErrorCode, ErrorDetail, ErrorReason, Key};
 
 use crate::exec::reply::HostError;
 
@@ -57,7 +57,7 @@ const fn sentence(reason: ErrorReason) -> &'static str {
 /// `expected` and `actual` are enough. `<absent>` with a revision is a create
 /// that found a record. No `actual` is a replace or delete that found
 /// none. Any other found revision is a different revision.
-fn conflict_reason(conflict: &ErrorDetailCasConflict) -> Option<ErrorReason> {
+fn conflict_reason(conflict: &CasConflictDetail) -> Option<ErrorReason> {
     let expected = conflict.expected.as_str();
     match conflict.actual.as_deref() {
         Some(_) if expected == EXPECTED_ABSENT => Some(ErrorReason::Exists),
@@ -69,18 +69,22 @@ fn conflict_reason(conflict: &ErrorDetailCasConflict) -> Option<ErrorReason> {
     }
 }
 
-fn conflict_index(conflict: &ErrorDetailCasConflict, written: &[WrittenKey]) -> Option<usize> {
-    let (schema, key) = (conflict.schema.as_str(), conflict.key.as_str());
+fn conflict_index(conflict: &CasConflictDetail, written: &[WrittenKey]) -> Option<usize> {
+    let (schema, key) = (conflict.schema.as_str(), &conflict.key);
     written
         .iter()
-        .position(|item| item.schema == schema && item.key == key)
+        .position(|item| item.schema == schema && same_key(&item.key, key))
         .or_else(|| unique_hash(schema, key, written))
+}
+
+fn same_key(written: &str, key: &Key) -> bool {
+    serde_json::from_str::<KeyValue>(written)
+        .is_ok_and(|item| item.hash == key.hash && item.range == key.range)
 }
 
 /// The engine stores the canonical range. When that string differs from the
 /// request and only one mutation in the schema has this hash, it is that one.
-fn unique_hash(schema: &str, key: &str, written: &[WrittenKey]) -> Option<usize> {
-    let parsed: KeyValue = serde_json::from_str(key).ok()?;
+fn unique_hash(schema: &str, key: &Key, written: &[WrittenKey]) -> Option<usize> {
     let mut found = None;
     for (index, item) in written.iter().enumerate() {
         if item.schema != schema {
@@ -89,7 +93,7 @@ fn unique_hash(schema: &str, key: &str, written: &[WrittenKey]) -> Option<usize>
         let Ok(item_key) = serde_json::from_str::<KeyValue>(&item.key) else {
             continue;
         };
-        if item_key.hash != parsed.hash {
+        if item_key.hash != key.hash {
             continue;
         }
         if found.is_some() {

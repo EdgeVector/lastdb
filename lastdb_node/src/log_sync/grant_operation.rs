@@ -63,7 +63,7 @@ impl Marker {
             writer_seq: head.seq,
             role: role_to_row(body.role),
             until_ms: body.until_ms,
-            period_ms: body.until_ms.saturating_sub(head.time),
+            period_ms: body.until_ms.saturating_sub(head.time_ms),
             renew_until_ms: body.renew_until_ms,
         };
         let value = serde_json::to_vec(&GrantOperationRow {

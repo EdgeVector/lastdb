@@ -203,7 +203,7 @@ const KV_METADATA: &[Stored] = &[
     foreign!("kv:metadata", "signed-log:share/inbox/<lamport:020>/<hash>", "bytes: the frame of a signed entry", "mutation_log::SignedEntry"),
     own!("kv:metadata", "signed-log:share/mine/<mutation id>", "json", replay::ShareMineRow),
     foreign!("kv:metadata", "signed-log:share/held/<signer>:<stream>", "bytes: the frame of a signed entry", "mutation_log::SignedEntry"),
-    foreign!("kv:metadata", "signed-log:share/versions/<signer>:<stream>", "12 bytes: needs(6) then written_by(6), each major(2) minor(2) patch(2) big-endian", "mutation_log::SeenVersions"),
+    foreign!("kv:metadata", "signed-log:share/versions/<signer>:<stream>", "2 bytes: the highest needs read, a protocol feature level, u16 big-endian", "mutation_log::FeatureLevel"),
     own!("kv:metadata", "signed-log:operation/grant/<sha256(scope)>", "json", share::GrantOperationRow),
     own!("kv:metadata", "mutation_author_clock:<stream>", "json", store::AuthorClockRow),
     own!("kv:metadata", "changes:<stream>:<seq>", "json", store::ChangeFeedRow),

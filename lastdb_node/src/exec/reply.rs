@@ -3,11 +3,7 @@
 //! contract `Error`. The conversions from store errors are in `store_errors`.
 
 use fold_db::fold_db_core::query::fill_wait::FILLING;
-use lastdb_api::error::{DetailBirthPending, DetailUpgrading};
-use lastdb_api::{
-    Error, ErrorCode, ErrorDetail, ErrorDetailBirthPending, ErrorDetailUpgrading, ErrorEnvelope,
-    ErrorReason,
-};
+use lastdb_api::{Error, ErrorCode, ErrorDetail, ErrorEnvelope, ErrorReason};
 use serde::Serialize;
 
 use crate::lastdb_uds::uds_http::UdsResponse;
@@ -37,7 +33,10 @@ where
 /// A refusal at the status of its code, with the `Retry-After` its code names. Status 500
 /// hides the cause: the message is `internal error`, and index, reason and detail are omitted.
 pub(in crate::exec) fn error_reply(error: Error) -> UdsResponse {
-    let retry = error.code.retry_after_secs();
+    let retry = error
+        .retry_after_ms
+        .map(|ms| ms.div_ceil(1000))
+        .or_else(|| error.code.retry_after_secs());
     error_reply_with_retry(error, retry)
 }
 
@@ -52,9 +51,11 @@ pub(in crate::exec) fn error_reply_with_retry(mut error: Error, retry: Option<u6
         error.index = None;
         error.reason = None;
         error.detail = None;
+        error.retryable = false;
+        error.retry_after_ms = None;
     }
     let body = serde_json::to_vec(&ErrorEnvelope::from(error)).unwrap_or_else(|_| {
-        br#"{"error":{"code":"internal","message":"internal error"}}"#.to_vec()
+        br#"{"error":{"code":"internal","message":"internal error","retryable":false}}"#.to_vec()
     });
     let response = UdsResponse::new(status, status_reason(status), body)
         .with_header("Content-Type", "application/json");
@@ -78,8 +79,8 @@ pub(in crate::exec) struct HostError {
     pub(in crate::exec) index: Option<usize>,
     /// Why a write condition did not hold.
     pub(in crate::exec) reason: Option<ErrorReason>,
-    /// A longer `Retry-After` than the code's default (a rate limit names its own wait).
-    retry_after: Option<u64>,
+    /// A longer wait than the code's default, in milliseconds (a rate limit names its own).
+    retry_after_ms: Option<u64>,
     /// The typed detail of the refusal. Boxed so the error stays small in a `Result`.
     pub(in crate::exec) detail: Option<Box<ErrorDetail>>,
 }
@@ -91,7 +92,7 @@ impl HostError {
             message: message.into(),
             index: None,
             reason: None,
-            retry_after: None,
+            retry_after_ms: None,
             detail: None,
         }
     }
@@ -101,19 +102,22 @@ impl HostError {
         self.code.http_status()
     }
 
-    /// Seconds for `Retry-After`: the refusal's own wait, else its code's default.
+    /// Milliseconds before a retry: the refusal's own wait, else its code's default.
+    pub(in crate::exec) fn retry_after_ms(&self) -> Option<u64> {
+        self.retry_after_ms
+            .or_else(|| self.code.retry_after_secs().map(|seconds| seconds * 1000))
+    }
+
+    /// Seconds for `Retry-After`: [`Self::retry_after_ms`], rounded up.
     pub(in crate::exec) fn retry_after_secs(&self) -> Option<u64> {
-        self.retry_after.or_else(|| self.code.retry_after_secs())
+        self.retry_after_ms().map(|ms| ms.div_ceil(1000))
     }
 
     /// The refusal of a write while a prepare-stop hold is set.
     pub(in crate::exec) fn upgrading() -> Self {
-        Self::new(ErrorCode::Upgrading, "the node is upgrading; retry").with_detail(
-            ErrorDetail::Upgrading(ErrorDetailUpgrading {
-                error: DetailUpgrading,
-                retry_after_ms: crate::prepare_stop::RETRY_AFTER_MS,
-            }),
-        )
+        let mut error = Self::new(ErrorCode::Upgrading, "the node is upgrading; retry");
+        error.retry_after_ms = Some(crate::prepare_stop::RETRY_AFTER_MS);
+        error
     }
 
     /// Refuse a local write to the database `database_id` while it waits for a newer LastDB:
@@ -139,14 +143,10 @@ impl HostError {
     /// before its birth arrived from the relay. The sync loop pulls the birth;
     /// the same write succeeds after it.
     pub(in crate::exec) fn birth_pending() -> Self {
-        let message = "this database has no signed birth on this node yet; retry after sync";
-        Self::new(ErrorCode::BirthPending, message).with_detail(ErrorDetail::BirthPending(
-            ErrorDetailBirthPending {
-                error: DetailBirthPending,
-                message: message.to_owned(),
-                retry_after_ms: lastdb_api::limits::BIRTH_PENDING_RETRY_SECS * 1000,
-            },
-        ))
+        Self::new(
+            ErrorCode::BirthPending,
+            "this database has no signed birth on this node yet; retry after sync",
+        )
     }
 
     /// The refusal of a read through an alternate key that is still being
@@ -178,7 +178,7 @@ impl HostError {
 
     /// Ask the caller to wait `seconds` before a retry, longer than the code's default.
     pub(in crate::exec) fn with_retry_after(mut self, seconds: u64) -> Self {
-        self.retry_after = Some(seconds);
+        self.retry_after_ms = Some(seconds * 1000);
         self
     }
 

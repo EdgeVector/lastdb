@@ -14,7 +14,7 @@ use super::super::{files, Ctx};
 /// device id and the sequence number. This is the order of the store's stamp row.
 pub(in crate::log_sync::personal) fn stamp_of(header: &EntryHeader) -> ReplayStamp {
     ReplayStamp {
-        ordering_ms: header.time,
+        ordering_ms: header.time_ms,
         writer_key: header.signer.to_hex(),
         writer_device: header.stream.to_hex(),
         writer_seq: header.seq,
@@ -163,7 +163,7 @@ pub(in crate::log_sync::personal) fn head_of(
     ReplayStreamHead {
         seq: header.seq,
         hash: hash.to_hex(),
-        order: header.time,
+        order: header.time_ms,
         frozen: false,
     }
 }

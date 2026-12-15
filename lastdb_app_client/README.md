@@ -16,7 +16,7 @@ LastDB app socket.
 The client is generated from the contract at build time. `build.rs` reads the two OpenAPI
 documents of the [`lastdb_api`](https://docs.rs/lastdb_api) contract crate and writes
 `$OUT_DIR/generated.rs`: one method for each route of the app socket and the owner socket, and one
-for each action of `/app/v5/x/databases` and `/app/v5/x/mailbox` (`databases_create_action`,
+for each action of `/app/v6/x/databases` and `/app/v6/x/mailbox` (`databases_create_action`,
 `mailbox_sign_action`, ...). The TypeScript SDK `@lastdb/app-sdk` has the same methods. The only
 hand-written code is `src/http.rs` and `framing.rs`, which moves the bytes of one request over the socket.
 
@@ -40,8 +40,8 @@ the part that failed. After a read reply, `read` sends again only the items whos
 stays in the reply.
 
 The node and the client agree on `APP_API_VERSION`: `Client::check_version` refuses
-a node that serves another one. It asks `GET /app/v5/version`, which does not carry `api_version`. An app declares
-`"app_api_version": 5` in `lastdb-app.json`; a node binds no app that declares
+a node that serves another one. It asks `GET /app/v6/version`, which does not carry `api_version`. An app declares
+`"app_api_version": 6` in `lastdb-app.json`; a node binds no app that declares
 another version. The client's major version is the app API version, and it names its
 `lastdb_api` contract crate exactly.
 

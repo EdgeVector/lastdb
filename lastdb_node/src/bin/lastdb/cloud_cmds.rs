@@ -31,7 +31,7 @@ pub(crate) use earnings::{developer_bill_credit, developer_earnings};
 /// The longest a `--wait` snapshot or sweep waits. A large store uploads for a while.
 const SNAPSHOT_WAIT: Duration = Duration::from_secs(1800);
 
-/// One kind of request that `/api/v1/backup/snapshot` queues for the sync loop.
+/// One kind of request that `/api/v2/backup/snapshot` queues for the sync loop.
 struct Queued {
     /// True for a sweep (`"sweep": true` in the body), false for a snapshot.
     sweep: bool,

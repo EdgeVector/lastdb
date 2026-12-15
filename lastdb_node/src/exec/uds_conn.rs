@@ -10,7 +10,7 @@ use tokio::sync::OwnedSemaphorePermit;
 use crate::lastdb_uds::uds_http::UdsRequest;
 
 /// The send buffer of one accepted connection. The macOS default for a Unix
-/// stream socket is 8 KiB (`net.local.stream.sendspace`), so a 1 MiB `/app/v5/read`
+/// stream socket is 8 KiB (`net.local.stream.sendspace`), so a 1 MiB `/app/v6/read`
 /// reply crossed it in more than a hundred blocking steps. The writer's send
 /// buffer is the one that bounds a Unix stream on macOS and on Linux; the
 /// reader's receive buffer does not, so only this side is set. macOS refuses a

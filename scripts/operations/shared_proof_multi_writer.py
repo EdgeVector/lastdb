@@ -218,7 +218,7 @@ def deferred_bad_sig_reclaim(args, owner, a, b, reader, restored):
     ])
     template = a_entries[-1]
     deferred_device = secrets.token_hex(32)
-    time_ms = max(int(template["time"]), now_ms())
+    time_ms = max(int(template["time_ms"]), now_ms())
     seq1, entry1_hash = sign_deferred_missing_schema_entry(
         owner, a, deferred_device, template["seen"], time_ms,
     )

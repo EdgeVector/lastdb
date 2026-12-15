@@ -133,9 +133,9 @@ pub(super) fn verify_entry(
             ),
         );
     }
-    if header.time == 0
-        || header.time >= TIME_LIMIT
-        || prev.time.is_some_and(|last| header.time <= last)
+    if header.time_ms == 0
+        || header.time_ms >= TIME_LIMIT
+        || prev.time.is_some_and(|last| header.time_ms <= last)
     {
         return reject_entry(
             is_member,
@@ -166,7 +166,7 @@ pub(super) fn verify_entry(
     }
     Ok(EntryCheck::Valid {
         hash,
-        time: header.time,
+        time: header.time_ms,
     })
 }
 

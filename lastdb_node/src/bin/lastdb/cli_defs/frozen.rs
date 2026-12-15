@@ -45,7 +45,9 @@ const fn output(
     }
 }
 
-/// `(code, meaning)`. Every command also ends with 2 for a command line that clap refuses.
+/// `(code, meaning)`. Every command also ends with 2 for a command line that clap refuses, and
+/// only then: 2 is never a runtime failure. Under `--json` a failure prints one `ErrorEnvelope`
+/// on stdout.
 type Exit = (i32, &'static str);
 
 struct Frozen {
@@ -66,17 +68,17 @@ const WITH_APP: &[Exit] = &[OK, FAILED, NO_APP];
 const UPGRADE: &[Exit] = &[
     (0, "upgraded, or already current"),
     (1, "failed before the upgrade began"),
-    (2, "refused before any change"),
     (3, "rolled back"),
     (4, "needs a human"),
     (5, "busy: another upgrade holds the lock"),
+    (6, "refused before any change"),
 ];
 const SERVICE: &[Exit] = &[
     OK,
     (1, "failed before the service was touched"),
-    (2, "refused before any change"),
     (4, "needs a human"),
     (5, "busy: another upgrade holds the lock"),
+    (6, "refused before any change"),
 ];
 /// A step reports its own failure as `ok: false` in the reply and still ends with 0.
 const STEP: &[Exit] = &[(0, "the reply was printed"), (1, "no reply")];
@@ -118,7 +120,7 @@ const FROZEN: &[Frozen] = &[
     ),
     with(
         "status",
-        &[(0, "the node is running"), (1, "the node is not running")],
+        &[(0, "the node is running"), (7, "the node is not running")],
         &[output("--json", "CliStatusJson", false, "owner")],
     ),
     plain(
@@ -235,7 +237,7 @@ const FROZEN: &[Frozen] = &[
     with("service restart", SERVICE, &[OUTCOME]),
     with(
         "pair qr",
-        &[OK, (1, "failed, or the code expired")],
+        &[OK, FAILED, (8, "the code expired")],
         &[
             output("--json, the first line", "PairQrLineJson", false, "owner"),
             output(

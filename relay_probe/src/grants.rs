@@ -72,7 +72,7 @@ impl Member {
             stream: self.chain.stream,
             stream_head: self.chain.head(),
             seen: vec![grant_hash],
-            seen_times: vec![grant.time],
+            seen_times: vec![grant.time_ms],
             time: now_ms(),
         };
         let body = data_body(stream, record_key, text.as_bytes(), None);

@@ -67,6 +67,11 @@ row does, so a newer LastDB may add a member without a new format. It raises onl
 Format 35 (2026-12-15) adds `crit` to the sealed accepted body: the members a reader must
 understand to apply it. Every body this build writes leaves it out, so a build of format 33 reads
 every home of format 35 correctly, and the minimum reader format stays 33.
+Format 37 (2026-12-15) changes the bytes of every stored frame: a frame starts with the format
+byte `0x01`, `needs` is a two-byte protocol feature level, no release version is signed, and the
+header time is `time_ms`. The row `share/versions/<signer>:<stream>` is two bytes, the highest
+`needs` read. It raises the minimum reader format to 37. A home of format 36 moves with the
+one-time move.
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 
@@ -167,7 +172,7 @@ not decided (`designs/one-database-type.md`, section 9).
                              database, one this node made and one it received differ only in their ids
       data/                  the store
         layout                   [S] 15 bytes `lastdb-store 1\n`: the snapshot layout, never the home format
-        home-format                  the home marker `writer=36\nmin_reader=36\n`: the newest home format
+        home-format                  the home marker `writer=37\nmin_reader=37\n`: the newest home format
                                      that wrote the home and the oldest that may open it; later
                                      `name=value` lines are ignored. Local, never in a snapshot.
                                      A restore writes the restoring build's own
@@ -344,8 +349,8 @@ The `ak:` rows are derived from the records: each live record has one row for ea
 two, or makes the rows match the records again.
 
 ```
-POST /api/v1/db/alternate-index                    the default database
-POST /api/v1/databases/{id}/db/alternate-index     the database the path names
+POST /api/v2/db/alternate-index                    the default database
+POST /api/v2/databases/{id}/db/alternate-index     the database the path names
 { "action": "check" | "rebuild", "schema": "notes/Note" }
 
 200
@@ -414,7 +419,7 @@ relay are the ones named by content (the SHA-256 of the stored bytes).
 | `signed-replay-chain:<device id>` | `seq`, `hash`, `order` | The newest entry of this device's stream, written by the commit that signed it. The next commit signs the entry after it. It can be ahead of this device's `signed-replay-head` row by the entries the relay has not acknowledged. |
 | `signed-replay-head:<node key>:<device id>` | `seq`, `hash`, `order`, `frozen` | The last entry of one device stream that this node applied, and for its own stream the last entry the relay acknowledged. |
 | `signed-replay-receipt:<receipt id>` | The digest of a completed schema drop. | Makes the store's paged schema removal idempotent once finished. |
-| `signed-log:<key>` | Opaque bytes subject to the native store’s value limit. | Signed-log metadata can hold an entire signed frame. When a build cannot interpret a verified frame, it keeps the exact bytes under `share/held/<stream>` so the pause survives a restart without the relay. A shared database keeps its birth, grants, proposal inbox, decisions and device heads here, under `share/` (`share/cited/birth`, `share/heads`, `share/versions/*` (the LastDB versions read on each stream, 12 bytes), `share/cited/*`, `share/grant/*`, `share/decided/*`, `share/inbox/*`, `share/mine/*`; `designs/shared-databases.md`, "Signed-log rows"). The personal database keeps its birth there too (`share/cited/birth`, the signed birth entry) with the head row of its birth stream (`signed-replay-head:<owner key>:<birth device>`). Its first sync turn writes both in one transaction if they are missing. The node interprets these keys and values. A row is written in the transaction of the write or applied entry it belongs to, so it travels in a snapshot like the other rows here. A restorer removes the device-local rows of the snapshot format (`contracts/disk_format/src/snapshot.rs`, group `device_local_reset`) when it adopts the files. |
+| `signed-log:<key>` | Opaque bytes subject to the native store’s value limit. | Signed-log metadata can hold an entire signed frame. When a build cannot interpret a verified frame, it keeps the exact bytes under `share/held/<stream>` so the pause survives a restart without the relay. A shared database keeps its birth, grants, proposal inbox, decisions and device heads here, under `share/` (`share/cited/birth`, `share/heads`, `share/versions/*` (the highest protocol feature level read on each stream, 2 bytes, big-endian), `share/cited/*`, `share/grant/*`, `share/decided/*`, `share/inbox/*`, `share/mine/*`; `designs/shared-databases.md`, "Signed-log rows"). The personal database keeps its birth there too (`share/cited/birth`, the signed birth entry) with the head row of its birth stream (`signed-replay-head:<owner key>:<birth device>`). Its first sync turn writes both in one transaction if they are missing. The node interprets these keys and values. A row is written in the transaction of the write or applied entry it belongs to, so it travels in a snapshot like the other rows here. A restorer removes the device-local rows of the snapshot format (`contracts/disk_format/src/snapshot.rs`, group `device_local_reset`) when it adopts the files. |
 | `mutation_author_clock:<sha256_hex(device_id)>` | Physical nanosecond floor and logical counter. | Stamps local writes and rises past every remote entry applied here. Key suffix is the lowercase hex SHA-256 of the device id. |
 | `changes:<stream>:<seq>` | One changed key. The newest 250,000. | The local changes list for apps. It is not the cloud log. |
 | `portable-local-author` | The local author stream. | Numbers local writes. The changes list reuses its numbers. |
@@ -434,7 +439,7 @@ older build left unsigned does not open: its database is unavailable and names
 the remedy, which is to run the older build until it has sent them. A store
 that does not open never stops the node. The rule is the same for every
 database, the default one included: the node starts and serves the others, a
-request to that database gets HTTP 503 with the cause, `/api/v1/status`
+request to that database gets HTTP 503 with the cause, `/api/v2/status`
 (`databases.unavailable`) and `lastdb status` name it, and the next start opens
 it again. The store of a database this node joins opens only once the node
 learned the creation entry of the database from the relay: until then the database
@@ -598,7 +603,7 @@ acknowledge.
 - A file that a record holds by path is sealed into a private copy of the file
   store for the snapshot, as one value. A value holds at most 32 MiB
   (`MAX_RUN_VALUE_BYTES`), so a record file is at most `MAX_RECORD_FILE_BYTES`
-  (32 MiB less 29 bytes of sealing). `/app/v5/write` refuses a larger file with a 400
+  (32 MiB less 29 bytes of sealing). `/app/v6/write` refuses a larger file with a 400
   that states both sizes: a file the snapshot cannot carry is never accepted.
 - A restore installs the files with no store open, checks that the head rows
   equal the positions in the entry, and reads each stream after its position.
@@ -631,7 +636,7 @@ Only the first one is the disk format; the complete canonical table lives in
 
 | Number | Where | What it versions |
 |---|---|---|
-| 36 (`min_reader` 36) | `HOME_FORMAT` and `HOME_MIN_READER`, the `home-format` file (`writer=`, `min_reader=`), `lastdb status` | The home as a whole. A build of format F opens a home whose `min_reader` is at most F; a stored addition raises only `HOME_FORMAT`, and only a change an older build would misread raises `HOME_MIN_READER` (33: the marker became two numbers; before 33 it was one `format=<n>` line, compared byte for byte; 36: a received database keeps a share link v2) (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
+| 37 (`min_reader` 37) | `HOME_FORMAT` and `HOME_MIN_READER`, the `home-format` file (`writer=`, `min_reader=`), `lastdb status` | The home as a whole. A build of format F opens a home whose `min_reader` is at most F; a stored addition raises only `HOME_FORMAT`, and only a change an older build would misread raises `HOME_MIN_READER` (37: frames start with a format byte and carry a feature level; 33: the marker became two numbers; before 33 it was one `format=<n>` line, compared byte for byte; 36: a received database keeps a share link v2) (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
 | v2 | `store`, `.run` | The run file engine (laststore) |
 | v1 | `layout` | The name of the marker file |
 | 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |

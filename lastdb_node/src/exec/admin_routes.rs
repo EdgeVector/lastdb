@@ -1,7 +1,7 @@
 //! Owner-only admin, storage maintenance, schema-retention, and isolated system-seed routes.
 //!
 //! Each route acts on the store of the database the request runs in (`Host::records`):
-//! the one `/api/v1/databases/{id}/...` names, or the default database when the path names none.
+//! the one `/api/v2/databases/{id}/...` names, or the default database when the path names none.
 
 use fold_db::access::AccessContext;
 use fold_db::schema::types::DeclarativeSchemaDefinition;
@@ -63,7 +63,7 @@ pub(super) async fn db_schemas(ctx: &AccessContext, host: &Host) -> Result<DbSch
     })
 }
 
-/// `GET /api/v1/db/cleanup`: the state of the native cleanup.
+/// `GET /api/v2/db/cleanup`: the state of the native cleanup.
 pub(super) fn db_cleanup_status(ctx: &AccessContext, host: &Host) -> Result<DbCleanupReply, Error> {
     require_owner(ctx, "native cleanup is owner-only")?;
     let rt = host
@@ -78,7 +78,7 @@ pub(super) fn db_cleanup_status(ctx: &AccessContext, host: &Host) -> Result<DbCl
     })
 }
 
-/// `POST /api/v1/db/cleanup`: request a native cleanup.
+/// `POST /api/v2/db/cleanup`: request a native cleanup.
 pub(super) async fn db_cleanup_request(
     request: DbCleanupRequest,
     ctx: &AccessContext,

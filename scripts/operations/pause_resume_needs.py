@@ -41,8 +41,8 @@ def prove_needs(args, relay, a, b):
     stream, first = wait("the relay to hold the entry that needs a newer LastDB and one after it",
                          lambda: newer_on_relay(args, relay, a.database, a.device_id()))
     label, seq = first["label"], first["seq"]
-    require(first["known_label"] is True and first["needs"] == newer and first["written_by"] == newer,
-            f"the relay's frame reader says {first!r}; the proof build signs as LastDB {newer}")
+    require(first["known_label"] is True and first["needs"] == newer,
+            f"the relay's frame reader says {first!r}; the proof build signs at protocol level {newer}")
     report["newer_entry"] = first
     print(f"2. A signed {label}, a label every build knows, at entry {seq} as one that needs LastDB {newer}; "
           "the relay (normal build) stores it and does not read its body", flush=True)
@@ -58,15 +58,15 @@ def prove_needs(args, relay, a, b):
     name = f"{stream['signer']}:{a.device_id()}"
     expected = {"unknown": label, "stream": name, "seq": seq, "database_paused": True, "streams": 1, "needs": newer}
     require(shown == expected, f"B's needs_upgrade is {shown!r}, expected {expected!r}")
-    readout = {"stream": name, "written_by": newer, "needs": newer}
+    readout = {"stream": name, "written_by": "", "needs": newer}
     wait("B's readout to show A's stream", lambda: stream_versions(b.node, b.database, name) == readout)
     said = status_lines(b)
     lines = [line for line in said if line.startswith("Upgrade LastDB")]
     require(len(lines) == 1 and "needs_upgrade" in lines[0] and label in lines[0] and f"entry {seq}" in lines[0]
             and message in lines[0] and "the database is paused" in lines[0], f"lastdb status of B shows {lines!r}")
-    versions = [line for line in said if line.startswith("LastDB versions") or line.startswith("  stream ")]
-    require(any(f"this LastDB is {this}" in line for line in versions)
-            and any(f"written by LastDB {newer}, needs LastDB {newer} or newer" in line for line in versions),
+    versions = [line for line in said if line.startswith("Protocol levels") or line.startswith("  stream ")]
+    require(any(f"this LastDB reads up to level {this}" in line for line in versions)
+            and any(f"needs level {newer}" in line for line in versions),
             f"lastdb status of B shows the versions {versions!r}")
     refusal = refused_write(b, [create(BETA, "local-b", "local")], label)
     require(message in refusal, f"the refusal of a local write does not say {message!r}: {refusal!r}")

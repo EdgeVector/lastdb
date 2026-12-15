@@ -87,11 +87,8 @@ pub use databases_req::{
     DATABASES_ACTION_REPLIES,
 };
 pub use error::{
-    Error, ErrorCode, ErrorDetail, ErrorDetailBirthPending, ErrorDetailCasConflict,
-    ErrorDetailFieldValueTooLarge, ErrorDetailReadResourceLimit, ErrorDetailRuleRefusal,
-    ErrorDetailSchemaBlocked, ErrorDetailShareConfiguration, ErrorDetailStorageFull,
-    ErrorDetailUnknownFields, ErrorDetailUpgrading, ErrorDetailWriteResourceLimit, ErrorEnvelope,
-    ErrorReason, RuleRefusalCode, ShareConfigurationCode, WriteLimitCode,
+    CasConflictDetail, Error, ErrorCode, ErrorDetail, ErrorEnvelope, ErrorReason,
+    FieldValueTooLargeDetail, StorageFullDetail, UnknownFieldsDetail,
 };
 pub use error::{RETRY_ATTEMPTS, RETRY_FIRST_DELAY_MS, RETRY_MAX_WAIT_SECS};
 pub use grantee::GranteeSelector;

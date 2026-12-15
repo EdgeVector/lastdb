@@ -180,7 +180,7 @@ async fn drain(
         let first = batch
             .entries
             .first()
-            .map(|entry| (entry.header().seq, Some(entry.header().time)));
+            .map(|entry| (entry.header().seq, Some(entry.header().time_ms)));
         finish(ctx, client, &batch, &mut creation_known, &mut relay_head)
             .await
             .map_err(|err| (err, first))?;

@@ -225,7 +225,6 @@ def render():
         fail("error status", "expected a status for every declared error code")
     data = {
         "ERROR_HTTP_STATUS": statuses,
-        "RETRYABLE_CODES": schemas["ErrorCode"].get("x-lastdb-retryable", []),
         "APP_API_VERSION": version,
         "SOCKET_RULE": document.get("x-lastdb-socket") or {},
         "ROUTES": operation_routes(document),

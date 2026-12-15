@@ -53,7 +53,7 @@
       },
       "AppBindExtensionReply": {
         "additionalProperties": true,
-        "description": "`POST /app/v5/x/app_bind` reply body.",
+        "description": "`POST /app/v6/x/app_bind` reply body.",
         "properties": {
           "data_dir": {
             "description": "Absolute path to the target app's data directory (scoped to `database` if set).",
@@ -72,7 +72,7 @@
       },
       "AppBindExtensionRequest": {
         "additionalProperties": false,
-        "description": "`POST /app/v5/x/app_bind` request body.\n\nRequires the `\"app_bind\"` extension on the calling app's grant. Binds a per-app capability\nsocket for an already-registered target app (`app`), optionally scoped to `database`.",
+        "description": "`POST /app/v6/x/app_bind` request body.\n\nRequires the `\"app_bind\"` extension on the calling app's grant. Binds a per-app capability\nsocket for an already-registered target app (`app`), optionally scoped to `database`.",
         "properties": {
           "app": {
             "description": "Registered target app id to bind a socket for.",
@@ -215,7 +215,7 @@
       },
       "AppDeclareSchemaReply": {
         "additionalProperties": true,
-        "description": "`POST /api/v1/apps/declare-schema` reply body.",
+        "description": "`POST /api/v2/apps/declare-schema` reply body.",
         "properties": {
           "app_id": {
             "type": "string"
@@ -515,7 +515,7 @@
       },
       "AppVersionReply": {
         "additionalProperties": true,
-        "description": "`GET /app/v5/version` reply body: what an app checks before it calls the node. It carries the\napp API version and never the build's own `api_version`.",
+        "description": "`GET /app/v6/version` reply body: what an app checks before it calls the node. It carries the\napp API version and never the build's own `api_version`.",
         "properties": {
           "app_api_version": {
             "description": "The one app API version this node binds.",
@@ -573,7 +573,7 @@
         "type": "object"
       },
       "Capability": {
-        "description": "A capability the node advertises on `/api/v1/health`, `/api/v1/version` and `/app/v5/version`. The\nlist is sorted; a newer node may name more.",
+        "description": "A capability the node advertises on `/api/v2/health`, `/api/v2/version` and `/app/v6/version`. The\nlist is sorted; a newer node may name more.",
         "oneOf": [
           {
             "enum": [
@@ -588,6 +588,34 @@
           }
         ],
         "x-lastdb-open": true
+      },
+      "CasConflictDetail": {
+        "additionalProperties": true,
+        "description": "A compare-and-set conflict (status 409): the record and the revisions.",
+        "properties": {
+          "actual": {
+            "description": "The revision the node found. Omitted when no record holds the key.",
+            "type": "string"
+          },
+          "expected": {
+            "description": "The revision the write expected; `<absent>` for a create.",
+            "type": "string"
+          },
+          "key": {
+            "$ref": "#/components/schemas/Key",
+            "description": "The key of the record."
+          },
+          "schema": {
+            "description": "The schema of the record.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "key",
+          "expected"
+        ],
+        "type": "object"
       },
       "ChangeEntry": {
         "additionalProperties": true,
@@ -618,7 +646,7 @@
       },
       "ChangesReply": {
         "additionalProperties": true,
-        "description": "`POST /app/v5/x/changes` reply body.",
+        "description": "`POST /app/v6/x/changes` reply body.",
         "properties": {
           "changes": {
             "items": {
@@ -687,7 +715,7 @@
         "type": "object"
       },
       "DatabaseName": {
-        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is \"database is not registered on this node\". Every database can be read where this node's key may read. /app/v5/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /app/v5/x/changes serves every database of the node.",
+        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is \"database is not registered on this node\". Every database can be read where this node's key may read. /app/v6/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /app/v6/x/changes serves every database of the node.",
         "maxLength": 64,
         "minLength": 1,
         "pattern": "^[A-Za-z0-9_-]+$",
@@ -718,7 +746,7 @@
       },
       "DatabasesAcceptLinkRequest": {
         "additionalProperties": false,
-        "description": "POST /api/v1/databases/accept. Registers open material as a received signed_log database. This action has no database field. The token is opaque, not a URL. An app may carry it inside its own message.",
+        "description": "POST /api/v2/databases/accept. Registers open material as a received signed_log database. This action has no database field. The token is opaque, not a URL. An app may carry it inside its own message.",
         "properties": {
           "action": {
             "const": "accept"
@@ -780,7 +808,7 @@
       },
       "DatabasesCreateRequest": {
         "additionalProperties": false,
-        "description": "POST /api/v1/databases. Every database is made the same way. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply.",
+        "description": "POST /api/v2/databases. Every database is made the same way. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply.",
         "properties": {
           "action": {
             "const": "create"
@@ -1620,7 +1648,7 @@
       },
       "DatabasesSchemasRequest": {
         "additionalProperties": false,
-        "description": "List the schemas of a database. The reply is the GET /api/v1/schemas reply.",
+        "description": "List the schemas of a database. The reply is the GET /api/v2/schemas reply.",
         "properties": {
           "action": {
             "const": "schemas"
@@ -1667,7 +1695,7 @@
       },
       "DatabasesShareLinkRequest": {
         "additionalProperties": false,
-        "description": "POST /api/v1/databases/{id}/share/link. Mint local open material from saved credentials and the home identity. Empty owner body. Does not call LastDB Cloud blob/bytes or share members. No cloud account is 409 no_cloud_account. Saved credentials that cannot be verified is 503 busy.",
+        "description": "POST /api/v2/databases/{id}/share/link. Mint local open material from saved credentials and the home identity. Empty owner body. Does not call LastDB Cloud blob/bytes or share members. No cloud account is 409 no_cloud_account. Saved credentials that cannot be verified is 503 busy.",
         "properties": {
           "action": {
             "const": "share_link"
@@ -1704,7 +1732,7 @@
       },
       "DatabasesWriteStatusRequest": {
         "additionalProperties": false,
-        "description": "POST /api/v1/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the default database.",
+        "description": "POST /api/v2/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the default database.",
         "properties": {
           "action": {
             "const": "write_status"
@@ -1781,7 +1809,7 @@
       },
       "Error": {
         "additionalProperties": true,
-        "description": "A refusal. code and message are always present. index is present when a write refusal\nconcerns one mutation. reason is present when a write condition failed. detail is the\nstructured body of a refusal that has one. index, reason and detail are omitted on status\n500. A share call with no cloud account is 409 no_cloud_account and the message is \"this\nnode has no cloud account\"; do not retry. The message \"share configuration is not\nconfirmed\" is 503 share_configuration_unconfirmed, and so is\n\"signed grant was not confirmed\". A 409 conflict on a share call is only\nthe share revision conflict. A grant, remove_member, or publication_status call before\nthis database has published its first snapshot is 503 busy with Retry-After.",
+        "description": "A refusal. code, message and retryable are always present; retry_after_ms is present when\nthe node names a wait. index is present when a write refusal\nconcerns one mutation. reason is present when a write condition failed. detail is the\nstructured body of a refusal that has one. index, reason and detail are omitted on status\n500. A share call with no cloud account is 409 no_cloud_account and the message is \"this\nnode has no cloud account\"; do not retry. The message \"share configuration is not\nconfirmed\" is 503 share_configuration_unconfirmed, and so is\n\"signed grant was not confirmed\". A 409 conflict on a share call is only\nthe share revision conflict. A grant, remove_member, or publication_status call before\nthis database has published its first snapshot is 503 busy with Retry-After.",
         "properties": {
           "code": {
             "$ref": "#/components/schemas/ErrorCode"
@@ -1801,15 +1829,29 @@
           "reason": {
             "$ref": "#/components/schemas/ErrorReason",
             "description": "Why a write condition failed. exists: a create found a record. absent: a replace or a delete found none. revision: the record is at another revision. The message is mutation <index>: followed by one sentence for that reason, or the sentence alone when index is omitted."
+          },
+          "request_id": {
+            "description": "The id the node gave this request in its log, when it gives one.",
+            "type": "string"
+          },
+          "retry_after_ms": {
+            "description": "The wait before a retry, in milliseconds. Present when `retryable` is true and the node\nnames a wait; the `Retry-After` header carries the same wait in seconds, rounded up.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "retryable": {
+            "description": "True when the node refused before it changed anything and the same request can pass\nafter `retry_after_ms`. A client decides a retry from this member alone, also for a code\nit does not know.",
+            "type": "boolean"
           }
         },
         "required": [
           "code",
-          "message"
+          "message",
+          "retryable"
         ],
         "type": "object",
         "x-lastdb-status-codes": {
-          "400": "invalid_request, key_filling, invalid_share_configuration, read_resource_limit, unknown_fields. invalid_request: also a known path with another method, and an HTTP version other than 1.0 and 1.1. unknown_fields: a request or mutation names a field, an action or another name its type does not have, on both sockets. read_resource_limit: a read over its resource limit. key_filling: a read through an alternate key that is still being filled, after the node's 10 second wait (Retry-After on a whole-request refusal; an item of a /app/v5/read list carries the code only). invalid_share_configuration: the share configuration is refused.",
+          "400": "invalid_request, key_filling, invalid_share_configuration, read_resource_limit, unknown_fields. invalid_request: also a known path with another method, and an HTTP version other than 1.0 and 1.1. unknown_fields: a request or mutation names a field, an action or another name its type does not have, on both sockets. read_resource_limit: a read over its resource limit. key_filling: a read through an alternate key that is still being filled, after the node's 10 second wait (Retry-After on a whole-request refusal; an item of a /app/v6/read list carries the code only). invalid_share_configuration: the share configuration is refused.",
           "402": "payment_required. payment_required: the cloud account must pay before this call.",
           "403": "permission_denied, not_record_creator. not_record_creator: a submit member's change to a record another node created, refused by this node before it is sent.",
           "404": "not_found, schema_absent. not_found, also for an unknown route. schema_absent: a schema name that no schema on this node has.",
@@ -1821,7 +1863,7 @@
         }
       },
       "ErrorCode": {
-        "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves. The list grows: a client reads a code it does not know as unknown, and sends that refusal again only when x-lastdb-retry-unknown holds (HTTP 503 with Retry-After).",
+        "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves. The list grows: a client reads a code it does not know as unknown and decides a retry from Error.retryable.",
         "enum": [
           "invalid_request",
           "permission_denied",
@@ -1859,12 +1901,6 @@
           "max_wait_secs": 10,
           "timeout_ms": 30000
         },
-        "x-lastdb-retry-unknown": {
-          "retry_after": true,
-          "statuses": [
-            503
-          ]
-        },
         "x-lastdb-retryable": [
           "busy",
           "upgrading",
@@ -1876,358 +1912,26 @@
         ]
       },
       "ErrorDetail": {
-        "description": "The structured detail the node builds for a refusal. Each variant is a closed object;\nits literal `error` field tells them apart.",
+        "description": "The extra data of a refusal, tagged by `kind`. A client reads a `kind` it does not know as\n[`ErrorDetail::Unknown`] and acts on the error's `code` alone.",
         "oneOf": [
           {
-            "$ref": "#/components/schemas/ErrorDetailUpgrading"
+            "$ref": "#/components/schemas/CasConflictDetail"
           },
           {
-            "$ref": "#/components/schemas/ErrorDetailBirthPending"
+            "$ref": "#/components/schemas/FieldValueTooLargeDetail"
           },
           {
-            "$ref": "#/components/schemas/ErrorDetailSchemaBlocked"
+            "$ref": "#/components/schemas/StorageFullDetail"
           },
           {
-            "$ref": "#/components/schemas/ErrorDetailReadResourceLimit"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailWriteResourceLimit"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailCasConflict"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailFieldValueTooLarge"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailStorageFull"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailUnknownFields"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailShareConfiguration"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailRuleRefusal"
+            "$ref": "#/components/schemas/UnknownFieldsDetail"
           }
-        ]
-      },
-      "ErrorDetailBirthPending": {
-        "additionalProperties": true,
-        "description": "A write or schema declaration on a joined database before its birth arrived (status 503).",
-        "properties": {
-          "error": {
-            "const": "birth_pending"
-          },
-          "message": {
-            "type": "string"
-          },
-          "retry_after_ms": {
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "error",
-          "message",
-          "retry_after_ms"
         ],
-        "type": "object"
-      },
-      "ErrorDetailCasConflict": {
-        "additionalProperties": true,
-        "description": "A compare-and-set conflict (status 409).",
-        "properties": {
-          "actual": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "error": {
-            "const": "cas_conflict"
-          },
-          "expected": {
-            "type": "string"
-          },
-          "key": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "ok": {
-            "const": false,
-            "type": "boolean"
-          },
-          "schema": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "ok",
-          "error",
-          "schema",
-          "key",
-          "expected",
-          "actual",
-          "message"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailFieldValueTooLarge": {
-        "additionalProperties": true,
-        "description": "A record over the record cap (status 413).",
-        "properties": {
-          "error": {
-            "const": "field_value_too_large"
-          },
-          "hint": {
-            "type": "string"
-          },
-          "limit": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "message": {
-            "type": "string"
-          },
-          "ok": {
-            "const": false,
-            "type": "boolean"
-          },
-          "scope": {
-            "const": "record"
-          },
-          "size": {
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "ok",
-          "error",
-          "scope",
-          "size",
-          "limit",
-          "hint",
-          "message"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailReadResourceLimit": {
-        "additionalProperties": true,
-        "description": "A read over its resource limit (status 400).",
-        "properties": {
-          "error": {
-            "const": "read_resource_limit"
-          },
-          "hint": {
-            "const": "request fewer records or fields"
-          },
-          "message": {
-            "type": "string"
-          },
-          "retryable": {
-            "const": false,
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "error",
-          "retryable",
-          "message",
-          "hint"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailRuleRefusal": {
-        "additionalProperties": true,
-        "description": "A proposal the member's own record rule refused (403 or 409).",
-        "properties": {
-          "error": {
-            "$ref": "#/components/schemas/RuleRefusalCode"
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "error",
-          "message"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailSchemaBlocked": {
-        "additionalProperties": true,
-        "description": "A blocked schema (status 503).",
-        "properties": {
-          "error": {
-            "const": "schema_blocked"
-          },
-          "message": {
-            "type": "string"
-          },
-          "retry_after_secs": {
-            "const": 1,
-            "type": "integer"
-          },
-          "retryable": {
-            "const": true
-          }
-        },
-        "required": [
-          "error",
-          "retryable",
-          "retry_after_secs",
-          "message"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailShareConfiguration": {
-        "additionalProperties": true,
-        "description": "A share link call: no cloud account (409) or unconfirmed configuration (503).",
-        "properties": {
-          "error": {
-            "$ref": "#/components/schemas/ShareConfigurationCode"
-          },
-          "message": {
-            "type": "string"
-          },
-          "ok": {
-            "const": false,
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok",
-          "error",
-          "message"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailStorageFull": {
-        "additionalProperties": true,
-        "description": "The host filesystem is full (status 507).",
-        "properties": {
-          "detail": {
-            "type": "string"
-          },
-          "error": {
-            "const": "storage_full"
-          },
-          "hint": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "ok": {
-            "const": false,
-            "type": "boolean"
-          },
-          "retryable": {
-            "const": true
-          }
-        },
-        "required": [
-          "ok",
-          "error",
-          "detail",
-          "retryable",
-          "hint",
-          "message"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailUnknownFields": {
-        "additionalProperties": true,
-        "description": "A mutation names fields the schema does not have (status 400).",
-        "properties": {
-          "available_fields": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "error": {
-            "const": "unknown_fields"
-          },
-          "message": {
-            "type": "string"
-          },
-          "ok": {
-            "const": false,
-            "type": "boolean"
-          },
-          "schema_name": {
-            "type": "string"
-          },
-          "unknown_fields": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "ok",
-          "error",
-          "message",
-          "schema_name",
-          "unknown_fields",
-          "available_fields"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailUpgrading": {
-        "additionalProperties": true,
-        "description": "A write refused while a prepare-stop hold is set (status 503).",
-        "properties": {
-          "error": {
-            "const": "upgrading"
-          },
-          "retry_after_ms": {
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "error",
-          "retry_after_ms"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailWriteResourceLimit": {
-        "additionalProperties": true,
-        "description": "A write over its resource limit, or compaction behind (status 503).",
-        "properties": {
-          "error": {
-            "$ref": "#/components/schemas/WriteLimitCode"
-          },
-          "message": {
-            "type": "string"
-          },
-          "retry_after_secs": {
-            "const": 2,
-            "type": "integer"
-          },
-          "retryable": {
-            "const": true
-          }
-        },
-        "required": [
-          "error",
-          "retryable",
-          "retry_after_secs",
-          "message"
-        ],
-        "type": "object"
+        "x-lastdb-open": true
       },
       "ErrorEnvelope": {
         "additionalProperties": true,
-        "description": "The error body of every route at every error status, and the per-item `/app/v5/read` error entry.",
+        "description": "The error body of every route at every error status, and the per-item `/app/v6/read` error entry.",
         "properties": {
           "error": {
             "$ref": "#/components/schemas/Error"
@@ -2248,7 +1952,7 @@
         "x-lastdb-open": true
       },
       "Extension": {
-        "description": "An app API extension served under `/app/v5/x/<name>`. The list is sorted; a newer node may\nname more.",
+        "description": "An app API extension served under `/app/v6/x/<name>`. The list is sorted; a newer node may\nname more.",
         "oneOf": [
           {
             "enum": [
@@ -2261,6 +1965,27 @@
           }
         ],
         "x-lastdb-open": true
+      },
+      "FieldValueTooLargeDetail": {
+        "additionalProperties": true,
+        "description": "A record over the record cap (status 413): its size and the cap, in bytes.",
+        "properties": {
+          "limit": {
+            "description": "The record cap in bytes.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "size": {
+            "description": "The size of the record value in bytes.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "size",
+          "limit"
+        ],
+        "type": "object"
       },
       "FieldValues": {
         "additionalProperties": true,
@@ -2484,7 +2209,7 @@
         "description": "The environment variables the launcher sets for an app process. The serialized names\nare the variable names. The launcher builds this value and sets exactly its variables:\nthe first five always, the others only in the case each one names.",
         "properties": {
           "LASTDB_APP": {
-            "description": "The app id from the installed receipt, set on launches and registered lifecycle steps (probe, post_install). The app sends it as the X-LastDB-App header. POST /api/v1/apps/register echoes the app id it was sent, and install sends this id.",
+            "description": "The app id from the installed receipt, set on launches and registered lifecycle steps (probe, post_install). The app sends it as the X-LastDB-App header. POST /api/v2/apps/register echoes the app id it was sent, and install sends this id.",
             "type": "string"
           },
           "LASTDB_APP_DATA": {
@@ -2492,7 +2217,7 @@
             "type": "string"
           },
           "LASTDB_BOUND_APP_SOCKETS": {
-            "description": "Set only for an app with declared dependencies: a JSON object of app id to the reply of POST /api/v1/apps/bind (socket and data_dir) for each dependency, bound with that dependency's own grant.",
+            "description": "Set only for an app with declared dependencies: a JSON object of app id to the reply of POST /api/v2/apps/bind (socket and data_dir) for each dependency, bound with that dependency's own grant.",
             "type": "string"
           },
           "LASTDB_HOME": {
@@ -2508,11 +2233,11 @@
             "type": "string"
           },
           "LASTDB_LAUNCHER_SOCKET_PATH": {
-            "description": "Set only for an app that declares the app_bind extension: the socket a `lastdb app run` inside the app sends POST /app/v5/x/app_bind to.",
+            "description": "Set only for an app that declares the app_bind extension: the socket a `lastdb app run` inside the app sends POST /app/v6/x/app_bind to.",
             "type": "string"
           },
           "LASTDB_SOCKET_PATH": {
-            "description": "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/v1/apps/bind, or <LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock when the daemon is unavailable or the app is unbound.",
+            "description": "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/v2/apps/bind, or <LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock when the daemon is unavailable or the app is unbound.",
             "type": "string"
           },
           "TMPDIR": {
@@ -2534,7 +2259,7 @@
         "description": "The access block on the signed listing. Publish replaces each schema name with that name and its definition id. The string * stays * and means every schema. Unknown keys are rejected.",
         "properties": {
           "extensions": {
-            "description": "Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Install grants only names this node advertises in GET /api/v1/version.",
+            "description": "Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Install grants only names this node advertises in GET /api/v2/version.",
             "items": {
               "type": "string"
             },
@@ -2841,10 +2566,10 @@
             "$ref": "#/components/schemas/MailboxFetchReply"
           }
         ],
-        "description": "Successful POST /app/v5/x/mailbox reply. The shape follows the request action; the reply carries no action field."
+        "description": "Successful POST /app/v6/x/mailbox reply. The shape follows the request action; the reply carries no action field."
       },
       "MailboxRequest": {
-        "description": "POST /app/v5/x/mailbox. Requires the mailbox extension. One closed object per action.",
+        "description": "POST /app/v6/x/mailbox. Requires the mailbox extension. One closed object per action.",
         "oneOf": [
           {
             "$ref": "#/components/schemas/MailboxIdentityRequest"
@@ -3087,7 +2812,7 @@
         "properties": {
           "extensions": {
             "$ref": "#/components/schemas/ManifestNameList",
-            "description": "Extension names the app calls. Install grants only names this node advertises in GET /api/v1/version. * is not a value here."
+            "description": "Extension names the app calls. Install grants only names this node advertises in GET /api/v2/version. * is not a value here."
           },
           "read": {
             "$ref": "#/components/schemas/ManifestSchemaSide",
@@ -3444,7 +3169,7 @@
       },
       "ReadKeysPage": {
         "additionalProperties": true,
-        "description": "One page of keys returned for a `keys_only` `/app/v5/read` item.",
+        "description": "One page of keys returned for a `keys_only` `/app/v6/read` item.",
         "properties": {
           "keys": {
             "items": {
@@ -3468,7 +3193,7 @@
       },
       "ReadRecordsPage": {
         "additionalProperties": true,
-        "description": "One page of records returned for a `/app/v5/read` item.",
+        "description": "One page of records returned for a `/app/v6/read` item.",
         "properties": {
           "next_cursor": {
             "description": "Null when this is the last page. Otherwise an opaque cursor.",
@@ -3492,7 +3217,7 @@
       },
       "ReadReply": {
         "additionalProperties": true,
-        "description": "`POST /app/v5/read` reply body.",
+        "description": "`POST /app/v6/read` reply body.",
         "properties": {
           "results": {
             "description": "One entry per request item, in order.",
@@ -3510,7 +3235,7 @@
       },
       "ReadRequest": {
         "additionalProperties": false,
-        "description": "`POST /app/v5/read` request body.",
+        "description": "`POST /app/v6/read` request body.",
         "properties": {
           "reads": {
             "description": "At least one read and at most 64. An empty list, a longer list, or a read that matches no form is HTTP 400.",
@@ -3621,14 +3346,6 @@
           }
         ],
         "x-lastdb-open": true
-      },
-      "RuleRefusalCode": {
-        "description": "The code of a proposal refused by the member's own record rule.",
-        "enum": [
-          "not_record_creator",
-          "expected_state_mismatch"
-        ],
-        "type": "string"
       },
       "SchemaAlternateKeyMark": {
         "description": "true finds records by the field's value; an order_by object also orders them.",
@@ -3879,7 +3596,7 @@
       },
       "SchemaListRow": {
         "additionalProperties": true,
-        "description": "One schema of GET /api/v1/schemas and of the databases schemas action. Without\ninclude_full only name, descriptive_name, purpose_statement, schema_type, record_keys,\nfields, identity_hash, owner_app_id and state come from the definition; include_full\nadds the other definition fields.",
+        "description": "One schema of GET /api/v2/schemas and of the databases schemas action. Without\ninclude_full only name, descriptive_name, purpose_statement, schema_type, record_keys,\nfields, identity_hash, owner_app_id and state come from the definition; include_full\nadds the other definition fields.",
         "properties": {
           "definition": {
             "description": "With include_definitions. The wire form the definition id hashes; null when the schema is not loaded.",
@@ -4143,7 +3860,7 @@
       },
       "SchemasListReply": {
         "additionalProperties": true,
-        "description": "`GET /api/v1/schemas` reply body.",
+        "description": "`GET /api/v2/schemas` reply body.",
         "properties": {
           "count": {
             "minimum": 0,
@@ -4199,13 +3916,49 @@
         ],
         "type": "object"
       },
-      "ShareConfigurationCode": {
-        "description": "The code of a share configuration refusal.",
-        "enum": [
-          "no_cloud_account",
-          "share_configuration_unconfirmed"
+      "StorageFullDetail": {
+        "additionalProperties": true,
+        "description": "The host filesystem is full (status 507): what the store saw.",
+        "properties": {
+          "cause": {
+            "description": "The cause the store reported.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cause"
         ],
-        "type": "string"
+        "type": "object"
+      },
+      "UnknownFieldsDetail": {
+        "additionalProperties": true,
+        "description": "A mutation names fields the schema does not have (status 400).",
+        "properties": {
+          "available_fields": {
+            "description": "The fields the schema has.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "schema": {
+            "description": "The schema of the mutation.",
+            "type": "string"
+          },
+          "unknown_fields": {
+            "description": "The fields the schema does not have.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema",
+          "unknown_fields",
+          "available_fields"
+        ],
+        "type": "object"
       },
       "WriteCreate": {
         "additionalProperties": false,
@@ -4288,14 +4041,6 @@
             "$ref": "#/components/schemas/WriteDelete"
           }
         ]
-      },
-      "WriteLimitCode": {
-        "description": "The code of a write-side resource refusal.",
-        "enum": [
-          "write_resource_limit",
-          "compaction_behind"
-        ],
-        "type": "string"
       },
       "WritePending": {
         "additionalProperties": true,
@@ -4381,7 +4126,7 @@
         "type": "object"
       },
       "WriteReply": {
-        "description": "`POST /app/v5/write` success reply: 200 applied or 202 pending.",
+        "description": "`POST /app/v6/write` success reply: 200 applied or 202 pending.",
         "oneOf": [
           {
             "$ref": "#/components/schemas/WriteResult"
@@ -4411,7 +4156,7 @@
       },
       "WriteResult": {
         "additionalProperties": true,
-        "description": "`POST /app/v5/write` 200 applied reply body.",
+        "description": "`POST /app/v6/write` 200 applied reply body.",
         "properties": {
           "revisions": {
             "description": "The new revision of each mutation, in request order.",
@@ -4451,18 +4196,18 @@
     }
   },
   "info": {
-    "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves: GET /app/v5/version identifies compatibility. GET /app/v5/features lists the supported app operations. info.version is x-lastdb-app-api-version, the one app API version the node binds: a change to a shape that exists, or a removal, raises it. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. A request object is closed: the node refuses an unknown field. A reply object is open (additionalProperties true): a client ignores a member it does not know, and reads a value of an x-lastdb-open enum that it does not know as unknown. A type that both a request and a reply carry is open. Every refusal is an ErrorEnvelope. A read that fails one item returns HTTP 200 and puts the same error envelope in that item.",
+    "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves: GET /app/v6/version identifies compatibility. GET /app/v6/features lists the supported app operations. info.version is x-lastdb-app-api-version, the one app API version the node binds: a change to a shape that exists, or a removal, raises it. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. A request object is closed: the node refuses an unknown field. A reply object is open (additionalProperties true): a client ignores a member it does not know, and reads a value of an x-lastdb-open enum that it does not know as unknown. A type that both a request and a reply carry is open. Every refusal is an ErrorEnvelope. A read that fails one item returns HTTP 200 and puts the same error envelope in that item.",
     "title": "LastDB app API",
-    "version": "5"
+    "version": "6"
   },
   "openapi": "3.1.0",
   "paths": {
-    "/app/v5/features": {
+    "/app/v6/features": {
       "get": {
         "operationId": "appFeatures",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -4529,12 +4274,12 @@
         "x-lastdb-reply": "AppFeaturesReply"
       }
     },
-    "/app/v5/read": {
+    "/app/v6/read": {
       "post": {
         "operationId": "read",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -4620,12 +4365,12 @@
         "x-lastdb-request": "ReadRequest"
       }
     },
-    "/app/v5/version": {
+    "/app/v6/version": {
       "get": {
         "operationId": "appVersion",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -4692,12 +4437,12 @@
         "x-lastdb-reply": "AppVersionReply"
       }
     },
-    "/app/v5/write": {
+    "/app/v6/write": {
       "post": {
         "operationId": "write",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -4758,7 +4503,7 @@
                 }
               }
             },
-            "description": "The node may only propose changes to this database. It signed the one mutation as a proposal and wrote no record. The write_status action of /app/v5/x/databases says what became of it. Before it signs, the node runs the record rule of the database on the proposal from its own store, and a change that a node that decides would not accept is refused at once and not sent: a replace or delete, by a key with the submit role, of a record another node created is 403 not_record_creator, and a change whose expected state the record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A proposal that passes can still end not_accepted. A proposal carries one mutation and no file; a list or a file is 400."
+            "description": "The node may only propose changes to this database. It signed the one mutation as a proposal and wrote no record. The write_status action of /app/v6/x/databases says what became of it. Before it signs, the node runs the record rule of the database on the proposal from its own store, and a change that a node that decides would not accept is refused at once and not sent: a replace or delete, by a key with the submit role, of a record another node created is 403 not_record_creator, and a change whose expected state the record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A proposal that passes can still end not_accepted. A proposal carries one mutation and no file; a list or a file is 400."
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -4803,12 +4548,12 @@
         "x-lastdb-request": "WriteRequest"
       }
     },
-    "/app/v5/x/app_bind": {
+    "/app/v6/x/app_bind": {
       "post": {
         "operationId": "appBind",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -4897,12 +4642,12 @@
         "x-lastdb-request": "AppBindExtensionRequest"
       }
     },
-    "/app/v5/x/changes": {
+    "/app/v6/x/changes": {
       "post": {
         "operationId": "changes",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -4980,12 +4725,12 @@
         "x-lastdb-request": "ChangesRequest"
       }
     },
-    "/app/v5/x/databases": {
+    "/app/v6/x/databases": {
       "post": {
         "operationId": "databases",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -5164,12 +4909,12 @@
         "x-lastdb-request": "DatabasesRequest"
       }
     },
-    "/app/v5/x/mailbox": {
+    "/app/v6/x/mailbox": {
       "post": {
         "operationId": "mailbox",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -5306,7 +5051,7 @@
       "app": []
     }
   ],
-  "x-lastdb-app-api-version": 5,
+  "x-lastdb-app-api-version": 6,
   "x-lastdb-app-manifest": {
     "$ref": "#/components/schemas/AppManifest"
   },
@@ -5341,14 +5086,14 @@
     "write_resource_limit": 503
   },
   "x-lastdb-launcher-environment": {
-    "LASTDB_APP": "The app id from the installed receipt, set on launches and registered lifecycle steps (probe, post_install). The app sends it as the X-LastDB-App header. POST /api/v1/apps/register echoes the app id it was sent, and install sends this id.",
+    "LASTDB_APP": "The app id from the installed receipt, set on launches and registered lifecycle steps (probe, post_install). The app sends it as the X-LastDB-App header. POST /api/v2/apps/register echoes the app id it was sent, and install sends this id.",
     "LASTDB_APP_DATA": "The app data directory, <apps root>/<app>/data. It stays in place across an upgrade and a launch. The grant records this path at install.",
-    "LASTDB_BOUND_APP_SOCKETS": "Set only for an app with declared dependencies: a JSON object of app id to the reply of POST /api/v1/apps/bind (socket and data_dir) for each dependency, bound with that dependency's own grant.",
+    "LASTDB_BOUND_APP_SOCKETS": "Set only for an app with declared dependencies: a JSON object of app id to the reply of POST /api/v2/apps/bind (socket and data_dir) for each dependency, bound with that dependency's own grant.",
     "LASTDB_HOME": "Selected node home directory. Location only; app permissions still use the capability socket.",
     "LASTDB_IN_APP_SANDBOX": "Set to 1 only when the launcher runs the app inside its sandbox. A hint for the app; the node never trusts it.",
     "LASTDB_LAUNCHER_DIR": "Set with LASTDB_LAUNCHER_SOCKET_PATH: the name of the launcher directory under /tmp that the node registered for this launch. An app_bind call sends it as launcher_dir.",
-    "LASTDB_LAUNCHER_SOCKET_PATH": "Set only for an app that declares the app_bind extension: the socket a `lastdb app run` inside the app sends POST /app/v5/x/app_bind to.",
-    "LASTDB_SOCKET_PATH": "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/v1/apps/bind, or <LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock when the daemon is unavailable or the app is unbound.",
+    "LASTDB_LAUNCHER_SOCKET_PATH": "Set only for an app that declares the app_bind extension: the socket a `lastdb app run` inside the app sends POST /app/v6/x/app_bind to.",
+    "LASTDB_SOCKET_PATH": "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/v2/apps/bind, or <LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock when the daemon is unavailable or the app is unbound.",
     "TMPDIR": "Temporary directory the launcher creates at LASTDB_APP_DATA/tmp."
   },
   "x-lastdb-limits": {

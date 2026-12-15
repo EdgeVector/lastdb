@@ -1,4 +1,4 @@
-//! App API: `POST /app/v5/read` and `POST /app/v5/write`, list bodies, and one error shape.
+//! App API: `POST /app/v6/read` and `POST /app/v6/write`, list bodies, and one error shape.
 
 use fold_db::schema::types::field::HashRangeFilter;
 use lastdb_api::KeyInput;
@@ -43,7 +43,7 @@ pub(in crate::exec) fn app_features() -> lastdb_api::AppFeaturesReply {
     lastdb_api::AppFeaturesReply { operations }
 }
 
-/// `GET /app/v5/version`: the app API version, this node's key and build, and the closed lists
+/// `GET /app/v6/version`: the app API version, this node's key and build, and the closed lists
 /// of capabilities and extensions.
 pub(in crate::exec) fn app_version(host: &Host) -> lastdb_api::AppVersionReply {
     lastdb_api::AppVersionReply {
@@ -108,9 +108,13 @@ pub(in crate::exec) fn fail(error: &HostError) -> UdsResponse {
 /// The contract error of a refusal before the 500 rule; `error_reply_with_retry` applies it
 /// and logs the cause.
 fn error_envelope_raw(error: &HostError) -> lastdb_api::Error {
+    let retryable = error.code.retryable();
     lastdb_api::Error {
         code: error.code,
         message: error.message.clone(),
+        retryable,
+        retry_after_ms: error.retry_after_ms().filter(|_| retryable),
+        request_id: None,
         index: error.index,
         reason: error.reason,
         detail: error.detail.clone(),

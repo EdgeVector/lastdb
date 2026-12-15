@@ -1,4 +1,4 @@
-//! The routes under `/api/v1/databases/{database}/`: the schema and store routes of one database
+//! The routes under `/api/v2/databases/{database}/`: the schema and store routes of one database
 //! of this node, and the same database scope for the handlers the app API's databases
 //! action calls.
 

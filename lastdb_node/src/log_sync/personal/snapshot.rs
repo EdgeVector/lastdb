@@ -183,7 +183,7 @@ async fn upload(ctx: &Ctx<'_>, base: String, paused: Paused, request: Option<Str
 /// the problem. No new automatic attempt starts for a while.
 ///
 /// The status is recorded before the error file exists. `lastdb cloud snapshot --wait`
-/// returns as soon as that file is there, and a reader of `/api/v1/status` in that moment
+/// returns as soon as that file is there, and a reader of `/api/v2/status` in that moment
 /// must already see `blocked` rather than the state from before the attempt.
 fn failed(ctx: &Ctx<'_>, request: Option<&str>, error: String) -> Result<(), String> {
     if error.starts_with(TOO_LARGE) {

@@ -171,9 +171,9 @@ async fn scan_authenticated_stream(
                 stream.stream
             ));
         }
-        if header.time == 0
-            || header.time >= TIME_LIMIT
-            || last_time.is_some_and(|prev| header.time <= prev)
+        if header.time_ms == 0
+            || header.time_ms >= TIME_LIMIT
+            || last_time.is_some_and(|prev| header.time_ms <= prev)
         {
             return Err(format!(
                 "entry {expected_seq} of stream {} carries an invalid time during recovery",
@@ -184,7 +184,7 @@ async fn scan_authenticated_stream(
         let snapshot_covered = expected_seq <= anchor.snap_seq;
         expected_prev = hash;
         last_entry_id = Some(hash);
-        last_time = Some(header.time);
+        last_time = Some(header.time_ms);
         expected_seq += 1;
         consider_entry(ctx, scope, entry, None, snapshot_covered, &mut found);
     }

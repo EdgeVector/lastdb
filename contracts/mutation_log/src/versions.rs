@@ -1,121 +1,55 @@
-//! The two LastDB versions every signed change carries, and the table of what each label needs.
+//! The feature level every signed change carries, and the one table of what each feature needs.
 //!
 //! ```text
-//! version = major(2) ‖ minor(2) ‖ patch(2)      big-endian
-//! header  = … ‖ time(8) ‖ needs(6) ‖ written_by(6) ‖ n(2) ‖ …
+//! header = … ‖ time_ms(8) ‖ needs(2) ‖ n(2) ‖ …      needs: u16, big-endian
 //! ```
 //!
-//! - `needs` is the oldest LastDB that understands the change. It is not chosen where a change
-//!   is signed: it comes from the one table here, [`needs`], by the label of the change. A
-//!   label, and a later addition to what a label may carry, gets one line in that table.
-//! - `written_by` is the LastDB version of the build that signed. It is shown in readouts and
-//!   is never a reason to accept or refuse anything.
+//! `needs` is a protocol feature level, not a LastDB release. Level 1 is the protocol as it
+//! first ships. Each later addition to the protocol (a new label, a new flag bit or a new member
+//! of a body, a new sealed wrapper or content kind that a frame carries) is one [`Feature`] with
+//! the next level, written once in [`FEATURES`]. A frame needs the highest level among the
+//! features it uses ([`crate::FrameBody::features`]), so a frame that does not use the new flag
+//! or member still needs only the level it needed before: "needs X when Y is used".
 //!
-//! A reader compares `needs` with its own version ([`THIS_BUILD`]). A frame that needs a newer
-//! LastDB reads exactly as a frame of a label the build does not know
-//! ([`crate::FrameBody::NotUnderstood`]): the signature and the chain link are checked, the
-//! bytes are kept, nothing of it is applied and its stream waits. That holds for a label the
-//! build knows too, so a later change to what a label may carry needs no new label.
+//! `needs` is never chosen where a change is signed: the author functions read it from the table
+//! ([`needs_of`]). A build understands every level up to [`THIS_LEVEL`], the highest level in its
+//! table. A frame that needs a higher level reads exactly as a frame of a label the build does
+//! not know ([`crate::FrameBody::NotUnderstood`]): the signature and the chain link are checked,
+//! the bytes are kept, nothing of it is applied and its stream waits until a build that knows
+//! the level reads it.
+//!
+//! u16 is the width: one level for each addition, 65535 additions. A level is never reused and
+//! a line of the table never changes once released.
+//!
+//! The release that signed a frame is not in the frame: the same content signed by two builds is
+//! the same bytes and has the same entry id.
 
 use std::fmt;
 
 use crate::labels::LogLabel;
 
-/// A LastDB version: `major.minor.patch`.
+/// A protocol feature level: the `needs` of a frame. Big-endian u16 in a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Version {
-    /// The major number.
-    pub major: u16,
-    /// The minor number.
-    pub minor: u16,
-    /// The patch number.
-    pub patch: u16,
-}
+pub struct FeatureLevel(pub u16);
 
-impl Version {
-    /// The length of a version in a frame.
-    pub const BYTES: usize = 6;
+impl FeatureLevel {
+    /// The length of a level in a frame.
+    pub const BYTES: usize = 2;
 
-    /// The version `major.minor.patch`.
-    #[must_use]
-    pub const fn new(major: u16, minor: u16, patch: u16) -> Self {
-        Self {
-            major,
-            minor,
-            patch,
-        }
-    }
-
-    /// The bytes of the version in a frame: `major(2) ‖ minor(2) ‖ patch(2)`, big-endian.
+    /// The bytes of the level in a frame, big-endian.
     #[must_use]
     pub const fn to_bytes(self) -> [u8; Self::BYTES] {
-        let (major, minor, patch) = (
-            self.major.to_be_bytes(),
-            self.minor.to_be_bytes(),
-            self.patch.to_be_bytes(),
-        );
-        [major[0], major[1], minor[0], minor[1], patch[0], patch[1]]
+        self.0.to_be_bytes()
     }
 
-    /// The version that `bytes` are in a frame.
+    /// The level that `bytes` are in a frame.
     #[must_use]
     pub const fn from_bytes(bytes: [u8; Self::BYTES]) -> Self {
-        Self {
-            major: u16::from_be_bytes([bytes[0], bytes[1]]),
-            minor: u16::from_be_bytes([bytes[2], bytes[3]]),
-            patch: u16::from_be_bytes([bytes[4], bytes[5]]),
-        }
+        Self(u16::from_be_bytes(bytes))
     }
 
-    /// The base version of a version string: `1.2.3`, or the `1.2.3` before the `-` or `+` of
-    /// `1.2.3-nightly.20270115.g0123456`. `None` for any other text.
-    #[must_use]
-    pub const fn parse(text: &str) -> Option<Self> {
-        let text = text.as_bytes();
-        let mut parts = [0u32; 3];
-        let (mut part, mut digits, mut at) = (0, 0, 0);
-        while at < text.len() {
-            let byte = text[at];
-            if byte.is_ascii_digit() {
-                parts[part] = parts[part] * 10 + (byte - b'0') as u32;
-                digits += 1;
-                if parts[part] > u16::MAX as u32 {
-                    return None;
-                }
-            } else if byte == b'.' && part < 2 && digits > 0 {
-                part += 1;
-                digits = 0;
-            } else if (byte == b'-' || byte == b'+') && part == 2 && digits > 0 {
-                break;
-            } else {
-                return None;
-            }
-            at += 1;
-        }
-        if part != 2 || digits == 0 {
-            return None;
-        }
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "each part was checked against u16::MAX above"
-        )]
-        Some(Self::new(parts[0] as u16, parts[1] as u16, parts[2] as u16))
-    }
-
-    /// True when `self` is a newer version than `other`.
-    #[must_use]
-    pub const fn newer_than(self, other: Self) -> bool {
-        if self.major != other.major {
-            return self.major > other.major;
-        }
-        if self.minor != other.minor {
-            return self.minor > other.minor;
-        }
-        self.patch > other.patch
-    }
-
-    const fn newest(self, other: Self) -> Self {
-        if other.newer_than(self) {
+    const fn max(self, other: Self) -> Self {
+        if other.0 > self.0 {
             other
         } else {
             self
@@ -123,138 +57,97 @@ impl Version {
     }
 }
 
-impl fmt::Display for Version {
+impl fmt::Display for FeatureLevel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+        write!(f, "{}", self.0)
     }
 }
 
-/// The LastDB version in which the unified protocol first ships. Every label of the first
-/// table needs it.
-pub const FIRST_UNIFIED_VERSION: Version = Version::new(0, 24, 0);
+/// The level of the protocol as it first ships. Every feature of the first table has it.
+pub const FIRST_LEVEL: FeatureLevel = FeatureLevel(1);
 
-/// The version of the source: the version of the workspace.
-const SOURCE_VERSION: Version = match Version::parse(env!("CARGO_PKG_VERSION")) {
-    Some(version) => version,
-    None => panic!("the workspace version is not major.minor.patch"),
-};
+/// One feature of the protocol that a frame can use: a label, or a later addition to what a
+/// label may carry. Each has one line in [`FEATURES`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Feature {
+    /// A `log.create` frame.
+    LogCreate,
+    /// A `log.grant` frame.
+    LogGrant,
+    /// A `log.data` frame, with the flags of level 1 (file, accepted proposal).
+    LogData,
+    /// A `log.proposal` frame.
+    LogProposal,
+    /// A `log.heads` frame.
+    LogHeads,
+    /// A `log.snapshot` frame.
+    LogSnapshot,
+    /// Proof builds only: what a newer LastDB adds. A data frame signed with
+    /// `author_data_as_newer` and a frame of `log.proof-future` use it.
+    #[cfg(feature = "proof-future-label")]
+    ProofFuture,
+}
 
-/// The version a release build was given: the base of its version string
-/// (`FOLDDB_BUILD_VERSION_OVERRIDE`, as the node's own version string reads it). A stable
-/// release carries its number there, and a nightly `<workspace version>-nightly.<date>.g<commit>`.
-/// A build with no such name, or with one that is no version, is the version of the source.
-/// The source version is a floor: a build never says it is older than its source.
-const RELEASE_VERSION: Version = match option_env!("FOLDDB_BUILD_VERSION_OVERRIDE") {
-    Some(named) => match Version::parse(named) {
-        Some(version) => SOURCE_VERSION.newest(version),
-        None => SOURCE_VERSION,
-    },
-    None => SOURCE_VERSION,
-};
-
-/// The LastDB version of this build: what it writes as `written_by`, and what it compares the
-/// `needs` of a frame with.
-#[cfg(not(feature = "proof-future-label"))]
-pub const THIS_BUILD: Version = RELEASE_VERSION;
-
-/// The LastDB version of this build. A proof build stands for a newer LastDB: it is one minor
-/// version above the same source built without the feature.
-#[cfg(feature = "proof-future-label")]
-pub const THIS_BUILD: Version = Version::new(RELEASE_VERSION.major, RELEASE_VERSION.minor + 1, 0);
-
-/// What each label needs: the oldest LastDB that understands a change of that label. This is
-/// the one place a `needs` value is written. A label has the same layout for ever, so a line
-/// here never changes; a later addition to what a change may carry gets its own line and its
-/// own version.
-const NEEDS: [(LogLabel, Version); 6] = [
-    (LogLabel::Create, FIRST_UNIFIED_VERSION),
-    (LogLabel::Grant, FIRST_UNIFIED_VERSION),
-    (LogLabel::Data, FIRST_UNIFIED_VERSION),
-    (LogLabel::Proposal, FIRST_UNIFIED_VERSION),
-    (LogLabel::Heads, FIRST_UNIFIED_VERSION),
-    (LogLabel::Snapshot, FIRST_UNIFIED_VERSION),
+/// What each feature needs. This is the one place a `needs` value is written. A line never
+/// changes once released; an addition gets a new [`Feature`] and the next level.
+pub const FEATURES: &[(Feature, FeatureLevel)] = &[
+    (Feature::LogCreate, FIRST_LEVEL),
+    (Feature::LogGrant, FIRST_LEVEL),
+    (Feature::LogData, FIRST_LEVEL),
+    (Feature::LogProposal, FIRST_LEVEL),
+    (Feature::LogHeads, FIRST_LEVEL),
+    (Feature::LogSnapshot, FIRST_LEVEL),
+    #[cfg(feature = "proof-future-label")]
+    (Feature::ProofFuture, FeatureLevel(2)),
 ];
 
-// A build reads what it writes: nothing in the table needs a newer LastDB than this build.
-const _: () = {
+/// The highest level this build understands: the highest level in [`FEATURES`].
+pub const THIS_LEVEL: FeatureLevel = {
     let mut at = 0;
-    while at < NEEDS.len() {
-        assert!(
-            !NEEDS[at].1.newer_than(THIS_BUILD),
-            "the needs table names a version newer than this build"
-        );
+    let mut level = FIRST_LEVEL;
+    while at < FEATURES.len() {
+        level = level.max(FEATURES[at].1);
         at += 1;
     }
+    level
 };
 
-/// The oldest LastDB that understands a change of `label`.
+/// The level `feature` needs.
 #[must_use]
-pub fn needs(label: LogLabel) -> Version {
-    NEEDS
+pub fn level_of(feature: Feature) -> FeatureLevel {
+    FEATURES
         .iter()
-        .find(|(known, _)| *known == label)
-        .map_or(THIS_BUILD, |(_, version)| *version)
+        .find(|(known, _)| *known == feature)
+        .map_or(THIS_LEVEL, |(_, level)| *level)
 }
 
-/// The `needs` of a change of the label `name` that this build signs. A label outside the
-/// table is one only this build knows, so it needs this build.
-pub(crate) fn needs_of(name: &str) -> Version {
-    LogLabel::parse(name).map_or(THIS_BUILD, needs)
+/// The feature of a frame of `label`.
+#[must_use]
+pub const fn label_feature(label: LogLabel) -> Feature {
+    match label {
+        LogLabel::Create => Feature::LogCreate,
+        LogLabel::Grant => Feature::LogGrant,
+        LogLabel::Data => Feature::LogData,
+        LogLabel::Proposal => Feature::LogProposal,
+        LogLabel::Heads => Feature::LogHeads,
+        LogLabel::Snapshot => Feature::LogSnapshot,
+    }
+}
+
+/// The `needs` of a frame that uses `features`: the highest of their levels. A frame that names
+/// no feature of the table (a label only this build knows) needs this build's level.
+#[must_use]
+pub fn needs_of(features: &[Feature]) -> FeatureLevel {
+    if features.is_empty() {
+        return THIS_LEVEL;
+    }
+    features
+        .iter()
+        .fold(FIRST_LEVEL, |level, feature| level.max(level_of(*feature)))
 }
 
 /// True when this build reads a frame that says it needs `needs`.
 #[must_use]
-pub fn reads(needs: Version) -> bool {
-    !needs.newer_than(THIS_BUILD)
-}
-
-/// What a device saw on one stream: the highest `needs` among the changes it read there, and
-/// the `written_by` of the newest of them. A device keeps it as 12 bytes,
-/// `needs(6) ‖ written_by(6)`, the order of the two fields in a frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SeenVersions {
-    /// The highest `needs` among the changes read.
-    pub needs: Version,
-    /// The `written_by` of the newest change read.
-    pub written_by: Version,
-}
-
-impl SeenVersions {
-    /// The length of the stored form.
-    pub const BYTES: usize = 2 * Version::BYTES;
-
-    /// What one change with these two versions shows.
-    #[must_use]
-    pub const fn of(needs: Version, written_by: Version) -> Self {
-        Self { needs, written_by }
-    }
-
-    /// What is known after a later change of the same stream is read too.
-    #[must_use]
-    pub const fn then(self, later: Self) -> Self {
-        Self {
-            needs: self.needs.newest(later.needs),
-            written_by: later.written_by,
-        }
-    }
-
-    /// The stored form: `needs(6) ‖ written_by(6)`.
-    #[must_use]
-    pub fn to_bytes(self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(Self::BYTES);
-        out.extend_from_slice(&self.needs.to_bytes());
-        out.extend_from_slice(&self.written_by.to_bytes());
-        out
-    }
-
-    /// Read the stored form. `None` for bytes of another length.
-    #[must_use]
-    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        let (needs, written_by) = bytes.split_first_chunk::<{ Version::BYTES }>()?;
-        let written_by = <[u8; Version::BYTES]>::try_from(written_by).ok()?;
-        Some(Self {
-            needs: Version::from_bytes(*needs),
-            written_by: Version::from_bytes(written_by),
-        })
-    }
+pub fn reads(needs: FeatureLevel) -> bool {
+    needs <= THIS_LEVEL
 }

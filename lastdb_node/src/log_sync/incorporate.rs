@@ -106,9 +106,9 @@ async fn decide_inbox(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Option<u
             if waiting.contains(&stream) {
                 continue;
             }
-            if entry.header().time >= now_ms {
+            if entry.header().time_ms >= now_ms {
                 waiting.insert(stream);
-                let due = entry.header().time.saturating_add(1);
+                let due = entry.header().time_ms.saturating_add(1);
                 next_due_ms = Some(next_due_ms.map_or(due, |prev| prev.min(due)));
                 continue;
             }
@@ -203,7 +203,7 @@ async fn plan(
     };
     let live = rule::live(store, &namespace, &record_key, &at, owner).await?;
     // The role in force when the member signed the proposal.
-    let signed_at = entry.header().time;
+    let signed_at = entry.header().time_ms;
     if !rule::may_write(book, &proposer, signed_at, &intent.expected, live.as_ref()) {
         return Ok(None);
     }
@@ -235,7 +235,7 @@ async fn plan(
     mutation.writer = Some(proposer.to_hex());
     let acceptance = Acceptance {
         proposal,
-        time: entry.header().time,
+        time: entry.header().time_ms,
     };
     mutation.log_note = Some(acceptance.encode()?);
     // The proposal's cited row and decided row `published` commit with the

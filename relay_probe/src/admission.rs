@@ -358,7 +358,7 @@ fn data(
     stream: StreamKind,
 ) -> Result<SignedEntry, String> {
     let (seen, seen_times) = match &caller.grant {
-        Some(grant) => (vec![grant.id()], vec![grant.header().time]),
+        Some(grant) => (vec![grant.id()], vec![grant.header().time_ms]),
         None => (Vec::new(), Vec::new()),
     };
     let ctx = AuthorCtx {

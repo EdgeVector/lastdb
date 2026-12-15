@@ -65,9 +65,9 @@ fn authorize_writer<'s>(
         ));
     }
     let window = GrantState::fold_window_from_seen(&h.seen, lookup);
-    (window.role_at(&h.signer, h.time) != Some(Role::Write)).then_some(RejectReason::Unauthorized(
-        "a direct entry requires a cited write grant",
-    ))
+    (window.role_at(&h.signer, h.time_ms) != Some(Role::Write)).then_some(
+        RejectReason::Unauthorized("a direct entry requires a cited write grant"),
+    )
 }
 
 fn authorize_proposal<'s>(
@@ -86,7 +86,7 @@ fn authorize_proposal<'s>(
     // folded grants.
     let window = GrantState::fold_window_from_seen(&h.seen, |h| lookup(h));
     // The grant must be in force at the proposal's own signed order value.
-    if may_propose(window.role_at(&h.signer, h.time)) {
+    if may_propose(window.role_at(&h.signer, h.time_ms)) {
         None
     } else {
         Some(RejectReason::Unauthorized(

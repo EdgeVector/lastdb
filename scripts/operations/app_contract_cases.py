@@ -146,7 +146,9 @@ class App:
         error = reply.get("error") if isinstance(reply, dict) else None
         require(got == status and isinstance(error, dict) and set(reply) == {"error"} and error.get("code") == code
                 and isinstance(error.get("message"), str) and error["message"]
-                and set(error) <= {"code", "message", "index", "reason", "detail"},
+                and isinstance(error.get("retryable"), bool)
+                and set(error) <= {"code", "message", "retryable", "retry_after_ms", "request_id",
+                                   "index", "reason", "detail"},
                 f"{path} was not refused with {status} {code} in the one error shape: {got} {reply!r}")
         return error
 
@@ -373,7 +375,8 @@ def errors(app, tag, kept=False):
                      {"schema": ITEM, "key": {"hash": name}})
     codes = [(page.get("error") or {}).get("code") for page in pages]
     require(codes == ["schema_absent", "invalid_request", None]
-            and all(set(page["error"]) == {"code", "message"} and page["error"]["message"] for page in pages[:2]),
+            and all(set(page["error"]) == {"code", "message", "retryable"} and page["error"]["message"]
+                    and page["error"]["retryable"] is False for page in pages[:2]),
             f"a refused read did not carry its own error in the one shape: {pages!r}")
 
 

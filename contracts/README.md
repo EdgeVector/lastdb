@@ -145,7 +145,7 @@ keeps its ID and introduction version within a release line.
 
 | Path | Contract | Generated Snapshot(s) |
 |---|---|---|
-| `contracts/lastdb_api/` | The LastDB wire format: every route of the app socket (`/app/v5/*`, `/app/v5/x/*`) and the owner socket (`/api/v1/health`, `/api/v1/*`, `/api/v1/databases/{database}/*`) as a marker type in `route.rs` (`ROUTES`), every request and reply body, the one `ErrorEnvelope`, the app manifest (`AppManifest`), the launch environment (`LaunchEnvironment`), versions, capabilities, extensions, and limits | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` |
+| `contracts/lastdb_api/` | The LastDB wire format: every route of the app socket (`/app/v6/*`, `/app/v6/x/*`) and the owner socket (`/api/v2/health`, `/api/v2/*`, `/api/v2/databases/{database}/*`) as a marker type in `route.rs` (`ROUTES`), every request and reply body, the one `ErrorEnvelope`, the app manifest (`AppManifest`), the launch environment (`LaunchEnvironment`), versions, capabilities, extensions, and limits | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` |
 | `contracts/relay_protocol/` | Relay protocol 5 (`/relay/v5/`), the one protocol, with paths generated from `ROUTES`, request and reply types, the request signature under the label `cloud.request`, binary log segments, bundle limits, `SnapshotManifest`, `StoredRow` and trim/drop rules. | `lastdb-cloud-relay.openapi.json` |
 | `contracts/mutation_log/` | The signed log entry: a frame (`frame.rs`, `SignedEntry::from_frame`), read as the exact bytes its writer signed and never encoded again, a frame of an unknown label as `SignedEntry::NotUnderstood` (kept and passed on, never applied), database creation (`author_creation`, `check_creation`), committed vectors (`vectors/`), `AcceptEntry`, and grant book | Embedded into `lastdb-cloud-relay.openapi.json` via feature `schema` |
 | `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API as marker types in `route.rs` (`ROUTES`): device self-registration, billing/payments, developer API keys (including `POST /v5/developer/validate-key`), anonymous `POST /v5/usage` (`usage_events::UsageEvent`), app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). Every refusal is the one `CloudApiError` (`error.rs`). The validated account scalars (`scalar.rs`: account identity, 64-hex id and digest, decimal integer) have no route of their own. OpenAPI `paths` come from `ROUTES`. | `lastdb-cloud.openapi.json` |
@@ -216,7 +216,7 @@ registry app.
    `contracts/lastdb_api/` and is in `lastdb-owner-api.openapi.json`, so a change to it bumps
    `API_VERSION` like any socket type. The outputs live in `cli/` (`app`, `app_local`,
    `app_outputs`, `cloud`, `developer`, `home`, `node`, `upgrade`), plus `CliStatusJson`, `CliOpsJson` (also served as
-   `GET /api/v1/ops`) and `CliOpsSinceJson` in `sdk_routes.rs`. The CLI prints these types and
+   `GET /api/v2/ops`) and `CliOpsSinceJson` in `sdk_routes.rs`. The CLI prints these types and
    defines no output struct of its own named `*Json`, `*Report` or `*Output`
    (`scripts/lints/contract_use.py`). An output that embeds a whole document of another contract
    (an install receipt, a signed registry document) takes that document as a type parameter
@@ -238,12 +238,12 @@ LastDB provides grants and the mailbox. Sharing belongs to the app that does it.
   (read, submit or write) and an end time. `mutation_log::admit` is the one admission rule; the
   relay and every node apply it to every request and every entry.
 - **An app sets grants** through the app socket: the `grant` and `remove_member` actions of
-  `POST /app/v5/x/databases`. No CLI command grants access.
+  `POST /app/v6/x/databases`. No CLI command grants access.
 - **The content key link is a node operation.** `share_link` and `accept` on the same route export
   and import a database's content key. A link gives no access; the grant does.
 - **Contacts, invitations and the list of people a database is shared with are the app's.** An
   app builds and checks its own contact with the mailbox actions `identity`, `sign` and `verify`
-  of `POST /app/v5/x/mailbox`. LastDB has no CLI for members.
+  of `POST /app/v6/x/mailbox`. LastDB has no CLI for members.
 
 ## The CLI
 
@@ -272,7 +272,7 @@ LastDB provides grants and the mailbox. Sharing belongs to the app that does it.
   is not required need no number. CI rejects incompatible CLI changes independently
   of the app and owner versions. Keep the old form and introduce a new command.
 - The CLI and the daemon are one build. Before its first owner route on a socket, the CLI
-  reads `GET /api/v1/version` once; when `api_version` differs it ends with the typed
+  reads `GET /api/v2/version` once; when `api_version` differs it ends with the typed
   `version_mismatch` that names both builds. The home copy and the upgrade steps work across
   two builds and do not check.
 
