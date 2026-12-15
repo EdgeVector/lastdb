@@ -203,32 +203,7 @@ pub mod accepted_kind {
     }
 }
 
-/// The members of [`AcceptedBodyRow`] this build reads: the names a `crit` list may hold and
-/// still be understood.
-pub mod accepted_member {
-    /// Every member this build reads.
-    pub const ALL: [&str; 13] = [
-        "version",
-        "mutation_id",
-        "kind",
-        "crit",
-        "schema",
-        "action",
-        "key",
-        "fields",
-        "file",
-        "inline_file",
-        "definition_id",
-        "definition",
-        "contribution",
-    ];
-
-    /// True when this build reads the member `name`.
-    #[must_use]
-    pub fn known(name: &str) -> bool {
-        ALL.contains(&name)
-    }
-}
+pub use crate::accepted_member;
 
 /// Canonical plaintext body sealed inside each signed log entry (`version = 1`).
 ///

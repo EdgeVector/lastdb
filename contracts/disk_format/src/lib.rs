@@ -16,6 +16,7 @@ mod absent;
 #[macro_use]
 mod consts;
 
+pub mod accepted_member;
 pub mod binary;
 pub mod crypto;
 pub mod dto_home;

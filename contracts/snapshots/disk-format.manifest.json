@@ -367,12 +367,19 @@
   "manifest_version": 2,
   "schemas": {
     "AcceptedBodyRow": {
-      "description": "Canonical plaintext body sealed inside each signed log entry (`version = 1`).\n\nThe form is open: a member this build does not know is read past and the entry is applied.\nThe member is not lost: it stays in the signed frame, whose exact bytes every holder keeps\nand passes on. A `kind` this build does not know is not a member: the entry is not applied,\nand its stream waits for a build that knows the kind.",
+      "description": "Canonical plaintext body sealed inside each signed log entry (`version = 1`).\n\nA reader takes `version`, `kind` and `crit` first, before any other member:\n\n- A `version` above [`crate::versions::ACCEPTED_BODY_VERSION`] needs a newer LastDB. It is\n  not damage: the entry is not applied, and its stream waits for a build that reads it.\n- A `kind` this build does not know ([`accepted_kind`]) is read the same way.\n- `crit` lists the members a reader must understand to apply the body. A name in it that\n  this build does not read ([`accepted_member`]) is read the same way. A writer lists a new\n  member here when applying the body without it would be wrong.\n\nEvery other member is open: a member this build does not know is read past and the entry is\napplied. The member is not lost: it stays in the signed frame, whose exact bytes every\nholder keeps and passes on.",
       "properties": {
         "action": {
           "type": "string"
         },
         "contribution": true,
+        "crit": {
+          "description": "The members a reader must understand to apply the body. Empty in every body this build\nwrites.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "definition": true,
         "definition_id": {
           "type": [
