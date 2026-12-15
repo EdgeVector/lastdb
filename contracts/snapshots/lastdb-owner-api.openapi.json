@@ -5156,6 +5156,7 @@
         "type": "object"
       },
       "InstallAccess": {
+        "additionalProperties": true,
         "description": "The signed access declaration of a listing.",
         "properties": {
           "extensions": {
@@ -5215,6 +5216,7 @@
         "type": "object"
       },
       "InstallListing": {
+        "additionalProperties": true,
         "description": "The publisher-signed registry listing, in the shape the publisher signed.",
         "properties": {
           "access": {
@@ -5390,6 +5392,7 @@
         "type": "object"
       },
       "InstallPublisherDelegation": {
+        "additionalProperties": true,
         "description": "The root-signed delegation of a listing's publisher key.",
         "properties": {
           "app_id": {
@@ -5412,6 +5415,7 @@
         "type": "object"
       },
       "InstallReceipt": {
+        "additionalProperties": true,
         "description": "One installed version of an app.",
         "properties": {
           "app_id": {
