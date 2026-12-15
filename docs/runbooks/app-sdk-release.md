@@ -3,23 +3,19 @@
 The TypeScript SDK `@lastdb/app-sdk` (`lastdb_app_sdk/`) goes to the public npm registry.
 The Rust SDK `lastdb_app_client` (`lastdb_app_client/`) goes to crates.io, after the contract crate
 `lastdb_api` (`contracts/lastdb_api/`) that it depends on. `openapi_emit` and `lastdb_api_openapi`
-are unpublished generators. Both SDKs use the same SDK version;
-`lastdb_api` has its own version in `contracts/lastdb_api/Cargo.toml` (same number when
-the wire contract changed).
+are unpublished generators. On a contract change both SDKs and `lastdb_api`
+ship together at one fresh version.
 Workflow: `.github/workflows/sdk-release.yml`. Package check: `scripts/release/sdk_package_check.py`.
 
 The SDKs speak exactly one `app_api_version` and carry no supported range, so
 there is no older-node compatibility proof. `Client.checkVersion` /
 `check_version` refuses a node whose `app_api_version` differs; administrative methods
 separately require the matching owner `api_version` except for health and
-version discovery. The SDK major version is `APP_API_VERSION`. The contracts gate
-(`scripts/ci/check_contracts.py`) requires all three packages to advance for an
-app contract shape change. An owner-only version change advances the shared Rust
-types and updates their exact dependency pin. It does not require publishing
-either client. Publish a client release when distributing new owner methods. An additive
-app change keeps the same app major. Apps can keep using their existing SDK
-until they need the new operation. CI checks the generated clients against the
-node from the same commit.
+version discovery. The SDK major version is `APP_API_VERSION`. Both clients use
+the app and owner OpenAPI documents. A change to either document or the shared
+Rust contract source requires a release, even for a new error code within the
+same API version. CI checks the generated clients against the node from the same
+commit. Apps pinned to an older release need a dependency update to see the change.
 
 ## One time, by the owner
 
@@ -64,13 +60,15 @@ remove it after the first publish. Do not leave a long-lived publish token after
 
 ## Release the SDK
 
-1. For a client release, raise the TypeScript package version in `lastdb_app_sdk/package.json` and
-   `package-lock.json`. Use the same version in `lastdb_app_client/Cargo.toml`
-   and its `Cargo.lock` entry. For an owner version change or app shape change,
-   also raise the version in `contracts/lastdb_api/Cargo.toml`, update its lock
-   entry and pin the client dependency to that exact version. Only a change
-   to `APP_API_VERSION` changes the SDK major.
-   Merge that to `main`. The SDK version is its own number; it does not equal `API_VERSION`.
+1. Run `python3 scripts/ci/sync_contracts.py --from-run <ci_required_run_id>` with
+   Python 3.11 or newer. If the snapshots are already current, use `--sdk-only`
+   instead of `--from-run <ci_required_run_id>`. The helper compares the checkout
+   with `origin/main` (override with `--base <commit>`). A contract change selects
+   the next minor release, or starts the new app major at `.0.0`. An explicitly
+   chosen newer version takes precedence. Repeating sync keeps that version.
+   Commit the three manifests, the exact Rust dependency pin and both lockfiles
+   with the contract change. For client-only releases, advance both client
+   manifests and their lock entries together. Merge the PR to `main`.
 2. A push to `main` that touches the SDK paths runs **SDK release**. The publish jobs wait until the aggregator check `ci-required` appears and passes on that commit (it does not exist until the other CI jobs finish). If `ci-required` fails, both publish jobs refuse and publish nothing. A later push to `main` that touches the same paths runs **SDK release** again. Then the workflow publishes any version that is not yet on the registry: `@lastdb/app-sdk` to npm, then `lastdb_api` and `lastdb_app_client` to crates.io (dependency order). It creates the `sdk-v<version>` tag when missing and attaches `lastdb-app-sdk-<version>.tgz` and `SHA256SUMS` to a GitHub release of that name (consumed by `scripts/release/stable_plan.py`). The workflow skips publishing existing versions. It downloads the public npm archive and checks its integrity, allowing 15 minutes for distribution. For a new publication it also compares the downloaded bytes with the archive built in that run.
    The run creates the tag in its first job, before the wait for `ci-required`. The job token has no `workflows` permission, and GitHub refuses (HTTP 403) a ref that it creates at a commit whose workflow files differ from those of `main` at that moment. When `main` moved first and the release job reports that it could not create the tag, the packages are published and only the tag and the GitHub release are missing: an owner pushes the tag (`git push origin <sha>:refs/tags/sdk-v<version>`), and that tag push runs the workflow again, skips the published packages and creates the release.
 3. Manual `sdk-v<version>` tag pushes still run the same publish path. Prefer the automatic main push; use a tag only when you need to re-run against an already-merged commit without another main push.

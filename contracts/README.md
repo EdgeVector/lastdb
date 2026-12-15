@@ -7,14 +7,19 @@ the `contracts` job (`scripts/ci/check_contracts.py` in
 `.github/workflows/ci-required.yml`).
 
 **Clean-slate protocol (Tom, 2026-12-14).** CI no longer holds a contract to its earlier
-shape. The version rules 1 and 2 below, the additive-only rule of the frozen commands, the SDK
-release rule, the closed-record audit of the documents, the pinned documents of relay
+shape. The version rules 1 and 2 below, the additive-only rule of the frozen commands,
+the closed-record audit of the documents, the pinned documents of relay
 protocols 1 to 3, the signing vectors and the comparison with the deployed LastDB Cloud are
-removed from CI. What CI still checks: each committed snapshot equals what the crates
+removed from CI. CI checks that each committed snapshot equals what the crates
 generate, and a changed disk format manifest or schema id comes with a higher `HOME_FORMAT`
 (`lastdb upgrade` refuses a build of another home format and leaves the home unchanged). The
 text below about rules 1 and 2, frozen forms and relay compatibility describes the contracts
-before the clean slate; no CI check enforces it.
+before the clean slate. SDK publication has its own check below.
+
+**SDK publication.** When either socket OpenAPI document or `contracts/lastdb_api/src/`
+changes, `sync_contracts.py` prepares a new version for the TypeScript SDK, Rust client
+and Rust types together. The required contracts job compares them with the base commit,
+including the exact Rust dependency and lock entries. See the [release runbook](../docs/runbooks/app-sdk-release.md).
 
 **Unified protocol byte vectors.** `contracts/mutation_log/vectors/protocol.json` holds one
 signed frame for each log label of the unified protocol, one frame of a label the build does
