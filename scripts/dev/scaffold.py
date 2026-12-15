@@ -128,7 +128,7 @@ jobs:
 
   lastdb-gates:
     name: LastDB product gates
-    uses: EdgeVector/.github/.github/workflows/app-lastdb-gates.yml@f5da167ab70b2da28a268d902eef28d52892c3cf
+    uses: EdgeVector/.github/.github/workflows/app-lastdb-gates.yml@e22b2966208e1fda42e1cee1a8c5ddff53d5bb6b
     with:
       command: bash scripts/product-gate.sh
       bun-version: "1.3.14"
