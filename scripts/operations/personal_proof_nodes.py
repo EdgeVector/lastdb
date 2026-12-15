@@ -15,7 +15,7 @@ import time
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from benchmarks.node import Node  # noqa: E402
-from frame_view import entries_in, frame_of, use_tool  # noqa: E402
+from frame_tool import as_bytes, entries_in  # noqa: E402
 from record_runs import held, require  # noqa: E402
 import v1_records as v1  # noqa: E402
 from personal_proof_segments import stored_entries  # noqa: E402
@@ -84,7 +84,6 @@ class Relay:
 
     def __init__(self, binary, root, max_blob_bytes=None, extra=()):
         self.binary, self.data, self.port = binary, root / "relay-data", free_port()
-        use_tool(binary)  # the proofs read and sign frames with the relay's own program
         self.max_blob_bytes, self.extra = max_blob_bytes, list(extra)
         # `ROUTE=FIELD` for each route whose first request after the next start gets a 429.
         self.refuse_first = []
@@ -390,7 +389,7 @@ def prove_hidden(relay, state, signed):
     kinds, sealed = dict.fromkeys(("birth", "data", "grant", "heads", "snapshot"), 0), 0
     for path in files:
         data, held = path.read_bytes(), entries_in(path.read_bytes())  # a stored row holds a frame as text
-        for raw in (data, *(frame_of(entry["frame"]) for entry in held)):
+        for raw in (data, *(as_bytes(entry["frame"]) for entry in held)):
             require(not any(secret.encode() in raw for secret in secrets), f"the relay file {path.name} holds plain content")
         for entry in held:
             kinds[entry["kind"]] += 1

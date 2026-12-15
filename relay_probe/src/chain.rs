@@ -1,13 +1,13 @@
 //! Authoring of the publisher's streams (creation, grants, data, heads and snapshots) with the
-//! product's own author functions, and the frames a node never signs ([`resigned`],
-//! [`bad_signature`]).
+//! product's own author functions, and the frames a node never signs, which the contract crate
+//! makes ([`mutation_log::refused_frames`]).
 
 use app_identity_crypto::SigningKey;
 use mutation_log::{
     author_birth, author_data, author_grant, author_heads, author_snapshot, encode_record_payload,
-    grant_renewing, grant_until, sign_labelled, verify_labelled, AuthorCtx, DataBody, DatabaseId,
-    DeviceHead, DeviceId, FrameError, Grantee, Hex32, NodeKey, Role, SignedEntry, SnapshotBody,
-    StreamHead, StreamKind, CREATION_STREAM,
+    grant_renewing, grant_until, refused_frames, AuthorCtx, DataBody, DatabaseId, DeviceHead,
+    DeviceId, FrameError, Grantee, Hex32, NodeKey, Role, SignedEntry, SnapshotBody, StreamHead,
+    StreamKind, CREATION_STREAM,
 };
 use serde_json::Value;
 
@@ -50,12 +50,7 @@ fn raw_item(frame: &[u8]) -> Value {
 
 /// The frame of `entry` with one bit of its signature changed, so it no longer verifies.
 pub fn bad_signature_frame(entry: &SignedEntry) -> Vec<u8> {
-    let mut frame = entry.frame().to_vec();
-    // The signature follows the 32 bytes of the signer.
-    if let Some(byte) = frame.get_mut(32) {
-        *byte ^= 1;
-    }
-    frame
+    refused_frames::with_changed_signature(entry.frame())
 }
 
 /// [`bad_signature_frame`] as a `log.append` item.
@@ -63,21 +58,12 @@ pub fn bad_signature(entry: &SignedEntry) -> Value {
     raw_item(&bad_signature_frame(entry))
 }
 
-/// The signed fields of `entry` (header and body) after `edit`, signed again by `key` under
-/// `label` (the label of `entry` when `None`), as a `log.append` item. The signature verifies;
-/// what the frame says is what a node never signs.
-pub fn resigned(
-    key: &SigningKey,
-    entry: &SignedEntry,
-    label: Option<&str>,
-    edit: impl FnOnce(&mut Vec<u8>),
-) -> Result<Value, String> {
-    let read = verify_labelled(entry.frame()).map_err(|e| e.to_string())?;
-    let mut bytes = read.bytes.to_vec();
-    edit(&mut bytes);
-    let frame =
-        sign_labelled(key, label.unwrap_or(read.label), &bytes).map_err(|e| e.to_string())?;
-    Ok(raw_item(&frame))
+/// A frame of [`refused_frames`] as a `log.append` item: a frame that verifies and says what a
+/// node never signs.
+pub fn refused_item(frame: Result<Vec<u8>, FrameError>) -> Result<Value, String> {
+    frame
+        .map(|frame| raw_item(&frame))
+        .map_err(|e| e.to_string())
 }
 
 /// The signed fields of `entry` signed again by `key` under `label`, a label that is no kind
@@ -88,8 +74,7 @@ pub fn of_unknown_label(
     entry: &SignedEntry,
     label: &str,
 ) -> Result<SignedEntry, String> {
-    let read = verify_labelled(entry.frame()).map_err(|e| e.to_string())?;
-    let frame = sign_labelled(key, label, read.bytes).map_err(|e| e.to_string())?;
+    let frame = refused_frames::under_label(key, entry, label).map_err(|e| e.to_string())?;
     SignedEntry::from_frame(&frame).map_err(|e| e.to_string())
 }
 

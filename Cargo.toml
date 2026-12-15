@@ -42,6 +42,8 @@ members = [
     "relay_transfer",
     # The signed log: entry wire format, signing, AcceptEntry and the grant book. No state, no I/O.
     "contracts/mutation_log",
+    # The key rule and the encryption wrapper of the unified protocol. No I/O, no randomness.
+    "contracts/unified_crypto",
     # In-repo grant-gating reference relay for the CI proofs.
     "reference_relay",
     # Shared record values and keys against the store (proposals and incorporation).
@@ -88,6 +90,7 @@ default-members = [
     "contracts/usage_events",
     "contracts/relay_protocol",
     "contracts/mutation_log",
+    "contracts/unified_crypto",
     "reference_relay",
     "shared_record",
     "relay_probe",

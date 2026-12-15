@@ -20,7 +20,7 @@
 //! received ([`verify_labelled`]). The six labels and their bodies are in [`FrameBody`]. A
 //! database id is [`database_id`], and a database is created by one `log.create` frame
 //! ([`author_creation`], [`check_creation`]): no database key and no birth proof. The Unified
-//! key rule and the Unified encryption wrapper are `fold_db::crypto::unified`, with the byte
+//! key rule and the Unified encryption wrapper are the contract crate `unified_crypto`, with the byte
 //! vectors `contracts/mutation_log/vectors/keys.json`. The byte vectors of the frames are
 //! `contracts/mutation_log/vectors/protocol.json`, written and checked by the
 //! `protocol-vectors` program of this crate.
@@ -72,6 +72,7 @@ mod named_blobs;
 mod payload;
 mod proposal;
 mod record_key;
+pub mod refused_frames;
 mod sealed;
 mod signature_text;
 mod snapshot_body;

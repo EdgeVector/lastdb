@@ -24,7 +24,7 @@ import sys
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
-from frame_view import entries_in  # noqa: E402
+from frame_tool import entries_in  # noqa: E402
 from personal_proof_nodes import (  # noqa: E402
     ALPHA, BETA, FIELDS, FILE_MARK, GAMMA, GROUPS, MARK, NAME_MARK, Device, Relay, converged, create, delete, expect,
     relay_holds_none, replace, wait)

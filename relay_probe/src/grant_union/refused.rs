@@ -4,11 +4,11 @@
 //! from a member with none (HTTP 403). A grant with a role byte that is no role is no entry
 //! (HTTP 400).
 
-use mutation_log::{Role, SignedEntry, StreamKind};
+use mutation_log::{refused_frames, Role, SignedEntry, StreamKind};
 use relay_protocol::{LogRead, LogReadRequest, ReadItem};
 
 use super::{Member, Stage, LONG_GRANT_MS};
-use crate::chain::{data_body, of_unknown_label, resigned, Chain, Publisher};
+use crate::chain::{data_body, of_unknown_label, refused_item, Chain, Publisher};
 use crate::grants::http_status;
 use crate::identity::{new_device_id, now_ms, Actor};
 use crate::relay::RelayClient;
@@ -164,16 +164,7 @@ pub(super) async fn unknown_and_retired_from_owner(
         Role::Read,
         now_ms() + LONG_GRANT_MS,
     )?;
-    // A grant body ends with `role(1) ‖ until_ms(8) ‖ renew_until_ms(8)`.
-    let no_role = resigned(key, &grant, None, |signed| {
-        if let Some(role) = signed
-            .len()
-            .checked_sub(17)
-            .and_then(|at| signed.get_mut(at))
-        {
-            *role = 9;
-        }
-    })?;
+    let no_role = refused_item(refused_frames::grant_with_role_byte(key, &grant, 9))?;
     expect_status(
         "a grant with a role byte that is no role",
         400,

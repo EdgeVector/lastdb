@@ -13,7 +13,7 @@ publisher lists and downloads the stored files (`blob/list`, `blob/get`).
 import json
 import types
 
-from frame_view import frame_of
+from frame_tool import as_bytes
 from personal_proof_blobs import list_blobs
 from personal_proof_deployed_trim import node_hex
 from personal_proof_reclaim import check_exact
@@ -59,7 +59,7 @@ def relay_bytes(relay, pub, writers, database):
     for member in writers:
         entries, _ = held_entries(relay, member, database)
         found += [(f"relay entry {member.name} seq {entry.get('writer_seq')}",
-                   frame_of(entry["frame"])) for entry in entries]
+                   as_bytes(entry["frame"])) for entry in entries]
     owner = signer(pub, database)
     for digest, length in sorted(list_blobs(relay, owner, node_hex(pub)).items()):
         found.append((f"relay file {digest[:12]}", get_blob(relay, owner, database, node_hex(pub), digest, length,

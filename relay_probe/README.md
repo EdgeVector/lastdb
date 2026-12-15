@@ -15,8 +15,8 @@ the tries and the replaced connections it reports are those of the product. The 
 probe's own are the wrong uploads that the store must refuse and one ranged GET (see `Range` below).
 
 It is the executable behind `LASTDB_RELAY_PROBE_BIN` in the deploy proof of the hosted LastDB Cloud
-service (not in this repository) and behind the jobs `relay_probe` and `blob_stream` of
-`.github/workflows/log-sync-proofs.yml`. It needs no secrets: every run makes fresh keys and databases.
+service (not in this repository). No workflow of this repository runs it: here it is only
+compiled (the heavy clippy job). It needs no secrets: every run makes fresh keys and databases.
 
 ## Build
 

@@ -5,16 +5,16 @@ and afterwards signs requests as A: the repeat of those entries must be answered
 read there must be 410, and the contiguous head that `log/streams` reports must not move. What it cannot
 do on a deployed relay: list the stored entries, read the floors, or read the quota counter.
 """
+from frame_tool import node_key
 from personal_proof_nodes import require
 from personal_proof_segments import expand_read
-from personal_proof_trim import Ed25519PrivateKey, relay_post
+from personal_proof_trim import relay_post
 
 EARLY = (3, 7)
 
 
 def node_hex(device):
-    key = Ed25519PrivateKey.from_private_bytes((device.node.home / "identity.key").read_bytes())
-    return key.public_key().public_bytes_raw().hex()
+    return node_key((device.node.home / "identity.key").read_bytes())
 
 
 def before_trim(relay, a):

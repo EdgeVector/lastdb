@@ -51,10 +51,7 @@ pub fn prove(birth: &SignedEntry, first: &SignedEntry) -> Result<(), String> {
     }
 
     let tampered = bad_signature_frame(first);
-    let mut forged = first.frame().to_vec();
-    if let Some(signature) = forged.get_mut(32..96) {
-        signature.fill(0x41);
-    }
+    let forged = mutation_log::refused_frames::with_made_up_signature(first.frame(), 0x41);
     for (what, frame) in [("changed", &tampered), ("made-up", &forged)] {
         match SignedEntry::from_frame(frame) {
             Err(EntryReadError::Invalid(FrameError::BadSignature)) => {}

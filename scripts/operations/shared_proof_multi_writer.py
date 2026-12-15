@@ -2,20 +2,17 @@
 
 import argparse
 import base64
-import hashlib
 import json
 import os
 from pathlib import Path
 import secrets
 import signal
-import struct
 import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from frame_view import sign_data, text_of, with_bad_signature
+from frame_tool import change_signature, sign_data, view
 from personal_proof_trim import relay_post
 from shared_database_proof import (
     Member, SCHEMA, cli, converge, definition, dump, enroll_publisher, held, require, wait,
@@ -137,7 +134,7 @@ def bad_sig_and_expiry(args, owner, a, b, reader, restored, joined_writer, expir
     )
     status, answer = relay_post(
         args.relay, bad_signer, a.db, a.key, "/relay/v5/log/append",
-        {"database_id": a.db, "entries": [text_of(with_bad_signature(honest))]},
+        {"database_id": a.db, "entries": [change_signature(honest)]},
     )
     require(status == 400, f"a frame with a bad signature was not refused: HTTP {status} {answer!r}")
     status, answer = relay_post(
@@ -190,7 +187,7 @@ def sign_deferred_missing_schema_entry(owner, member, device_hex, seen_heads, ti
     prefix = "lastdb-read-v1."
     require(link.startswith(prefix), f"unexpected share link prefix: {link!r}")
     token = link[len(prefix):]
-    read_key = bytes.fromhex(json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)))["content_key"])
+    read_key = json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)))["content_key"]
     plain_body = json.dumps({
         "version": 1,
         "mutation_id": "deferred-missing-schema-1",
@@ -199,14 +196,12 @@ def sign_deferred_missing_schema_entry(owner, member, device_hex, seen_heads, ti
         "action": "create",
         "key": {"hash": "deferred-1"},
         "fields": {"id": "deferred-1", "note": "missing schema"},
-    }, separators=(",", ":")).encode()
-    # The seal is bound to the place of the entry: database, signer, stream and sequence number.
-    bound = bytes.fromhex(member.db) + bytes.fromhex(member.key) + bytes.fromhex(device_hex) + struct.pack(">Q", 1)
-    nonce = secrets.token_bytes(12)
-    sealed = b"\x01" + nonce + AESGCM(read_key).encrypt(nonce, plain_body, bound)
+    }, separators=(",", ":"))
+    # The program seals the content, bound to the place of the entry, and signs the frame.
     key = (member.node.home / "identity.key").read_bytes()
-    frame = sign_data(key, member.db, device_hex, 1, "0" * 64, time_ms, seen_heads, sealed)
-    return frame, hashlib.sha256(frame).hexdigest()
+    frame = sign_data(key, member.db, device_hex, 1, "0" * 64, time_ms, seen_heads,
+                      plain=plain_body, read_key=read_key, nonce=secrets.token_bytes(12))
+    return frame, view(frame)["id"]
 
 
 def deferred_bad_sig_reclaim(args, owner, a, b, reader, restored):
@@ -228,7 +223,7 @@ def deferred_bad_sig_reclaim(args, owner, a, b, reader, restored):
         owner, a, deferred_device, template["seen_heads"], time_ms,
     )
     key = (a.node.home / "identity.key").read_bytes()
-    bad_seq2 = with_bad_signature(sign_data(
+    bad_seq2 = change_signature(sign_data(
         key, a.db, deferred_device, 2, entry1_hash, time_ms + 1, template["seen_heads"], secrets.token_bytes(64),
     ))
     deferred_signer = SimpleNamespace(
@@ -237,13 +232,13 @@ def deferred_bad_sig_reclaim(args, owner, a, b, reader, restored):
     )
     status, answer = relay_post(
         args.relay, deferred_signer, a.db, a.key, "/relay/v5/log/append",
-        {"database_id": a.db, "entries": [text_of(seq1)]},
+        {"database_id": a.db, "entries": [seq1]},
     )
     require(status == 200 and answer.get("stored") == 1,
             f"append the entry that waits for its schema: HTTP {status} {answer!r}")
     status, answer = relay_post(
         args.relay, deferred_signer, a.db, a.key, "/relay/v5/log/append",
-        {"database_id": a.db, "entries": [text_of(bad_seq2)]},
+        {"database_id": a.db, "entries": [bad_seq2]},
     )
     require(status == 400, f"a frame with a bad signature was not refused: HTTP {status} {answer!r}")
     applied(plain(b, "after-deferred-bad-sig", "honest B after deferred bad sig", b.db))
