@@ -367,12 +367,19 @@
   "manifest_version": 2,
   "schemas": {
     "AcceptedBodyRow": {
-      "description": "Canonical plaintext body sealed inside each signed log entry (`version = 1`).\n\nThe form is open: a member this build does not know is read past and the entry is applied.\nThe member is not lost: it stays in the signed frame, whose exact bytes every holder keeps\nand passes on. A `kind` this build does not know is not a member: the entry is not applied,\nand its stream waits for a build that knows the kind.",
+      "description": "Canonical plaintext body sealed inside each signed log entry (`version = 1`).\n\nA reader takes `version`, `kind` and `crit` first, before any other member:\n\n- A `version` above [`crate::versions::ACCEPTED_BODY_VERSION`] needs a newer LastDB. It is\n  not damage: the entry is not applied, and its stream waits for a build that reads it.\n- A `kind` this build does not know ([`accepted_kind`]) is read the same way.\n- `crit` lists the members a reader must understand to apply the body. A name in it that\n  this build does not read ([`accepted_member`]) is read the same way. A writer lists a new\n  member here when applying the body without it would be wrong.\n\nEvery other member is open: a member this build does not know is read past and the entry is\napplied. The member is not lost: it stays in the signed frame, whose exact bytes every\nholder keeps and passes on.",
       "properties": {
         "action": {
           "type": "string"
         },
         "contribution": true,
+        "crit": {
+          "description": "The members a reader must understand to apply the body. Empty in every body this build\nwrites.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "definition": true,
         "definition_id": {
           "type": [
@@ -4825,8 +4832,8 @@
   "versions": {
     "ACCEPTED_BODY_VERSION": 1,
     "ACCEPTED_HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d33340a",
-      "utf8": "format=34\n"
+      "hex": "666f726d61743d33350a",
+      "utf8": "format=35\n"
     },
     "APP_GRANTS_VERSION": 2,
     "AT_REST_ENC_BINARY_PREFIX": "ENB:",
@@ -4836,10 +4843,10 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 34,
+    "HOME_FORMAT": 35,
     "HOME_FORMAT_BYTES": {
-      "hex": "7772697465723d33340a6d696e5f7265616465723d33330a",
-      "utf8": "writer=34\nmin_reader=33\n"
+      "hex": "7772697465723d33350a6d696e5f7265616465723d33330a",
+      "utf8": "writer=35\nmin_reader=33\n"
     },
     "HOME_MARKER_MAX_BYTES": 4096,
     "HOME_MIN_READER": 33,

@@ -17,6 +17,14 @@
 //! form. The recipient opens it with the unreduced clamped scalar of its Ed25519 secret
 //! key, which is the X25519 secret of that public key.
 //!
+//! The nonce bound of wrapper `0x01`: the nonce is 12 random bytes, so one key may seal at most
+//! 2^32 values ([`MAX_SEALS_PER_KEY`], NIST SP 800-38D §8.3). Past that, the chance that two
+//! values share a nonce exceeds 2^-32, and a shared nonce under AES-GCM gives away the
+//! authentication key. Every key that seals many values is a derived key with a narrow scope (the
+//! read key of one database, the key of one store block, the one-time key of a value sealed to a
+//! key), so no key comes near the bound in use. A later wrapper byte that needs more values per
+//! key changes the nonce rule, not this one.
+//!
 //! This crate draws no randomness. [`seal`] takes its nonce and [`seal_to_key`] its one-time
 //! secret from the caller, who must give fresh random bytes each time. The byte vectors are
 //! `contracts/mutation_log/vectors/keys.json`; `unified-crypto-vectors` checks these functions
@@ -45,6 +53,8 @@ pub const WRAPPER: u8 = 0x01;
 pub const NONCE_BYTES: usize = 12;
 /// The bytes of the tag of a sealed value.
 pub const TAG_BYTES: usize = 16;
+/// The most values one key may seal under wrapper `0x01`, whose nonces are random: 2^32.
+pub const MAX_SEALS_PER_KEY: u64 = 1 << 32;
 /// The bytes of the shortest sealed value: the wrapper byte, the nonce and the tag.
 pub const SEALED_MIN_BYTES: usize = 1 + NONCE_BYTES + TAG_BYTES;
 

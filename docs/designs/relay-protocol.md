@@ -917,8 +917,13 @@ schemas stay fixed, including their optional fields and error codes.
   `cloud_sync.databases.<id>.versions` of the owner status gives them with the version of this
   LastDB (`this`), and `lastdb status` prints one line for each stream. The device's own stream
   is not in the list: what it signs carries `this`.
-- A member of sealed content that a node does not know is read past, and the entry is applied.
-  The member stays in the signed frame, whose exact bytes every holder keeps and passes on.
+- A node reads `version`, `kind` and `crit` of sealed content before any other member
+  (`disk_format::dto_store::AcceptedBodyRow`). A body version above its own, a content kind it
+  does not know, or a name in `crit` that it does not read is not understood, exactly as a
+  label: the entry is kept and its stream waits. Any other member of sealed content that a node
+  does not know is read past, and the entry is applied. The member stays in the signed frame,
+  whose exact bytes every holder keeps and passes on. A writer lists a new member in `crit`
+  when applying the body without it would be wrong.
 - A relay keeps what it does not understand. A frame of a kind the relay does not know (a label
   a newer LastDB wrote) is stored and served as its exact bytes, and counts in the heads like
   any entry, when its signature verifies, its place in the stream is in order, and its signer

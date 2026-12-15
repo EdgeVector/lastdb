@@ -64,6 +64,9 @@ Format 34 (2026-12-15) opens the home files: a file of the home (the database re
 the saved cloud connection, the upgrade and sync state files) skips a member it does not know, as a store
 row does, so a newer LastDB may add a member without a new format. It raises only the writer format:
 `min_reader` stays 33, because a build of format 33 reads every file this build writes.
+Format 35 (2026-12-15) adds `crit` to the sealed accepted body: the members a reader must
+understand to apply it. Every body this build writes leaves it out, so a build of format 33 reads
+every home of format 35 correctly, and the minimum reader format stays 33.
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 
@@ -164,7 +167,7 @@ not decided (`designs/one-database-type.md`, section 9).
                              database, one this node made and one it received differ only in their ids
       data/                  the store
         layout                   [S] 15 bytes `lastdb-store 1\n`: the snapshot layout, never the home format
-        home-format                  the home marker `writer=34\nmin_reader=33\n`: the newest home format
+        home-format                  the home marker `writer=35\nmin_reader=33\n`: the newest home format
                                      that wrote the home and the oldest that may open it; later
                                      `name=value` lines are ignored. Local, never in a snapshot.
                                      A restore writes the restoring build's own

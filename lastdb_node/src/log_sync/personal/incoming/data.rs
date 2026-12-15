@@ -4,7 +4,7 @@ use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
 use mutation_log::{DataBody, EntryHeader, NodeKey, SealOpener};
 
 use super::super::body::{self, Change};
-use super::super::{apply, hold, Ctx};
+use super::super::{apply, Ctx};
 use super::file::{self, invalid_file_reason};
 use super::{pause, Cursor};
 use crate::log_sync::relay::RelayClient;
@@ -46,13 +46,13 @@ async fn open_direct_change(
         pause(ctx, cursor, "a payload does not open").await?;
         return Ok(Opened::Paused);
     };
+    if let Some(what) = body::not_understood(&plain) {
+        return Ok(Opened::NotUnderstood(what));
+    }
     let Ok(accepted) = body::parse(&plain) else {
         pause(ctx, cursor, "a payload is not an accepted write").await?;
         return Ok(Opened::Paused);
     };
-    if let Some(kind) = body::unknown_kind(&accepted) {
-        return Ok(Opened::NotUnderstood(hold::named_kind(kind)));
-    }
     let Ok(mut change) = body::classify(&accepted) else {
         pause(ctx, cursor, "a payload is not a valid change").await?;
         return Ok(Opened::Paused);
