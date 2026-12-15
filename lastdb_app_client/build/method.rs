@@ -57,6 +57,15 @@ const BATCH: &str = "        if request.@@FIELD@@.len() > @@LIMIT@@ {
             return @@FINISH@@;
         }";
 
+/// A list over its limit on a route that does not split (a write): refused before anything is
+/// sent, because the list is one atomic request.
+const WHOLE: &str = "        if request.@@FIELD@@.len() > @@LIMIT@@ {
+            return Err(Error::Request(format!(
+                \"@@ID@@ takes at most @@LIMIT@@ @@FIELD@@ in one request; this one has {}\",
+                request.@@FIELD@@.len()
+            )));
+        }";
+
 /// `x-lastdb-item-retry`: the items whose result is a retryable refusal are sent again on their
 /// own, in order, with the call's retry policy, and each new result takes the item's place.
 /// After the last run a failed item keeps its refusal.
@@ -202,6 +211,12 @@ fn batch_block(op: &Operation) -> String {
     let Some(batch) = &op.batch else {
         return String::new();
     };
+    if !batch.split {
+        return WHOLE
+            .replace("@@FIELD@@", &batch.field)
+            .replace("@@LIMIT@@", &batch.limit.to_string())
+            .replace("@@ID@@", &op.id);
+    }
     let route = format!("routes::{}", op.const_name);
     let sum = batch.sum_field.as_ref().map_or_else(String::new, |sum| {
         format!("\n                    joined.{sum} += answer.{sum};")

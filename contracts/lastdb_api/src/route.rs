@@ -65,8 +65,9 @@ pub trait Route {
 }
 
 /// The list field of a route's request that holds at most `limit` items, and the list field of
-/// its reply that answers them in order. A client splits a longer list into calls of at most
-/// `limit` items and joins the reply lists in order. Each call commits on its own.
+/// its reply that answers them in order. When [`Self::split`] is true a client splits a longer
+/// list into calls of at most `limit` items and joins the reply lists in order; each call commits
+/// on its own. When it is false a client refuses a longer list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BatchLimit {
     pub field: &'static str,
@@ -76,6 +77,10 @@ pub struct BatchLimit {
     pub constant: &'static str,
     /// An integer field of the reply that counts the items; a client adds the parts.
     pub sum_field: Option<&'static str>,
+    /// A client sends a longer list in parts and joins the replies (`max` in the route table).
+    /// When false (`whole`), a client refuses a longer list before it sends anything: the list
+    /// is one atomic request, as a write is.
+    pub split: bool,
 }
 
 /// One success response of a route.
@@ -154,7 +159,7 @@ database_routes! {
     WriteRoute: App Post app_path!("/write"), "write",
         Json(WriteRequest) => WriteReply ["200" WriteResult, "202" WritePending],
         headers [APP_HEADER, IDEMPOTENCY_HEADER],
-        batch "mutations" => "revisions" max MAX_MUTATIONS sum "written",
+        batch "mutations" => "revisions" whole MAX_MUTATIONS sum "written",
         "Apply conditional mutations (200, applied), or propose one (202, pending).";
     AppBindRoute: App Post app_path!("/x/app_bind"), "appBind",
         Json(AppBindExtensionRequest) => AppBindExtensionReply,

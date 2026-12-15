@@ -70,12 +70,12 @@ pub(crate) fn read_manifest(source: &Path) -> Result<Vec<u8>, String> {
     fs::read(&path).map_err(str_err)
 }
 
-/// Read and parse `source/lastdb-app.json` as the closed app manifest.
+/// Read and parse `source/lastdb-app.json` as the app manifest.
 pub(crate) fn load_manifest(source: &Path) -> Result<AppManifest, String> {
     parse_manifest(&read_manifest(source)?)
 }
 
-/// Parse manifest bytes as the closed app manifest. Unknown keys are refused.
+/// Parse manifest bytes as the app manifest. A key this build does not know is ignored.
 pub(crate) fn parse_manifest(raw: &[u8]) -> Result<AppManifest, String> {
     let manifest: AppManifest =
         serde_json::from_slice(raw).map_err(|e| format!("invalid lastdb-app.json: {e}"))?;

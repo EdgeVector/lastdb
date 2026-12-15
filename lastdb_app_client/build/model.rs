@@ -54,6 +54,8 @@ pub struct Batch {
     pub field: String,
     pub reply_field: String,
     pub limit: u64,
+    /// A longer list is sent in parts (true) or refused before anything is sent (false).
+    pub split: bool,
     pub sum_field: Option<String>,
     pub status: String,
     pub schema: String,

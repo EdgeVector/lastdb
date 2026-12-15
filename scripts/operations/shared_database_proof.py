@@ -133,12 +133,13 @@ class Member:
 
     def write(self, op, key, record, expected, mid):
         """The plain write call for one record, under the id `mid`. `expected` names the revision."""
-        item = {"database": self.db, "schema": SCHEMA, "op": op, "key": {"hash": key}}
+        item = {"schema": SCHEMA, "op": op, "key": {"hash": key}}
         if record is not None:
             item["record"] = record
         if expected.get("type") == "revision":
             item["revision"] = expected["revision"]
-        return self.post("/app/write", {"mutations": [item]}, extra_headers={"Idempotency-Key": mid})
+        return self.post("/app/write", {"database": self.db, "mutations": [item]},
+                         extra_headers={"Idempotency-Key": mid})
 
     def propose(self, op, key, record, expected):
         """A write by a node that may only propose: it waits (`pending`). The id of the proposal."""

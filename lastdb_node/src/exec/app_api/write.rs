@@ -18,8 +18,8 @@ use fold_db::record_replacement::RecordTarget;
 use fold_db::schema::types::{CasExpectation, FileWrite, Mutation, MutationType};
 use lastdb_api::write::StatusApplied;
 use lastdb_api::{
-    DatabaseName, FieldValues, FileLink, FilePatch, KeyInput, SchemaName, WriteItem, WriteReply,
-    WriteRequest, WriteResult,
+    FieldValues, FileLink, FilePatch, KeyInput, SchemaName, WriteItem, WriteReply, WriteRequest,
+    WriteResult,
 };
 use serde::Deserialize;
 
@@ -33,23 +33,6 @@ use crate::host::ops::WriteTimes;
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 use crate::log_sync::WritePath;
-
-/// The database a mutation names.
-pub(super) fn database_of(item: &WriteItem) -> Option<&DatabaseName> {
-    match item {
-        WriteItem::Create(m) => m.database.as_ref(),
-        WriteItem::Replace(m) => m.database.as_ref(),
-        WriteItem::Delete(m) => m.database.as_ref(),
-    }
-}
-
-fn database_mut(item: &mut WriteItem) -> &mut Option<DatabaseName> {
-    match item {
-        WriteItem::Create(m) => &mut m.database,
-        WriteItem::Replace(m) => &mut m.database,
-        WriteItem::Delete(m) => &mut m.database,
-    }
-}
 
 /// The schema a mutation names.
 pub(super) fn schema_of(item: &WriteItem) -> &SchemaName {
@@ -101,13 +84,13 @@ pub(in crate::exec) enum Written {
 
 async fn write(req: &UdsRequest, host: &Host) -> Result<Written, HostError> {
     let started = Instant::now();
-    let items = parse(req, host)?;
+    let (database, items) = parse(req, host)?;
     let key = super::propose::idempotency_key(req)?;
     let mut times = WriteTimes {
         parse: started.elapsed(),
         ..WriteTimes::default()
     };
-    let written = run_timed(host, items, key, &mut times).await?;
+    let written = run_timed(host, database, items, key, &mut times).await?;
     if matches!(written, Written::Applied(_)) {
         times.handler = started.elapsed();
         host.ops.record_write(&times);
@@ -120,6 +103,7 @@ async fn write(req: &UdsRequest, host: &Host) -> Result<Written, HostError> {
 /// which node owns the database.
 async fn run_timed(
     host: &Host,
+    database: Option<String>,
     items: Vec<WriteItem>,
     key: Option<uuid::Uuid>,
     times: &mut WriteTimes,
@@ -130,7 +114,6 @@ async fn run_timed(
     for (index, item) in items.iter().enumerate() {
         require_write(&schema_of(item).0).map_err(|error| error.at(index))?;
     }
-    let database = items.first().and_then(database_of).map(|d| d.0.clone());
     let (target, path) = super::propose::write_path(host, database.as_deref()).await?;
     match path {
         WritePath::Direct => apply(host, items, &target, times, None)
@@ -262,10 +245,11 @@ fn located_keys(items: &[WriteItem]) -> Vec<WrittenKey> {
 
 const MAX_MUTATIONS: usize = lastdb_api::limits::MAX_MUTATIONS;
 
-fn parse(req: &UdsRequest, host: &Host) -> Result<Vec<WriteItem>, HostError> {
+fn parse(req: &UdsRequest, host: &Host) -> Result<(Option<String>, Vec<WriteItem>), HostError> {
     let parsed: WriteRequest =
         serde_json::from_slice(&req.body).map_err(|error| parse_error(&req.body, &error))?;
-    let mut mutations = parsed.mutations;
+    let mutations = parsed.mutations;
+    let mut database = parsed.database.map(|name| name.0);
     if mutations.is_empty() {
         return Err(bad("mutations must hold at least one mutation"));
     }
@@ -276,23 +260,14 @@ fn parse(req: &UdsRequest, host: &Host) -> Result<Vec<WriteItem>, HostError> {
         )));
     }
     if crate::exec::calling_app::active_database().is_some() {
-        for (index, item) in mutations.iter_mut().enumerate() {
-            let database = database_mut(item);
-            let selected =
-                super::database::selected_id(database.as_ref().map(|d| d.0.as_str()), host)
-                    .map_err(|error| error.at(index))?;
-            *database = Some(DatabaseName(selected));
-        }
+        database = Some(super::database::selected_id(database.as_deref(), host)?);
     }
     for (index, item) in mutations.iter().enumerate() {
-        if database_of(item) != database_of(&mutations[0]) {
-            return Err(bad("every mutation in one write names the same database").at(index));
-        }
         if key_of(item).hash.is_empty() {
             return Err(bad("key.hash is required").at(index));
         }
     }
-    Ok(mutations)
+    Ok((database, mutations))
 }
 
 /// The refusal of a body that does not parse. When the list itself parses, the refusal

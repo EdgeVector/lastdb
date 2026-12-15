@@ -111,10 +111,6 @@ impl schemars::JsonSchema for FilePatch {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct WriteCreate {
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
-    pub database: Option<DatabaseName>,
     pub schema: SchemaName,
     pub op: OpCreate,
     pub key: KeyInput,
@@ -135,10 +131,6 @@ pub struct WriteCreate {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct WriteReplace {
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
-    pub database: Option<DatabaseName>,
     pub schema: SchemaName,
     pub op: OpReplace,
     pub key: KeyInput,
@@ -166,10 +158,6 @@ pub struct WriteReplace {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct WriteDelete {
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
-    pub database: Option<DatabaseName>,
     pub schema: SchemaName,
     pub op: OpDelete,
     pub key: KeyInput,
@@ -186,12 +174,17 @@ crate::unions::tagged_union! {
     }
 }
 
-/// Every mutation names the same database. The list commits all or nothing. An empty list is HTTP 400.
+/// One database, named once. The list commits all or nothing. An empty list is HTTP 400.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct WriteRequest {
+    /// The database every mutation writes in. Omitted: the database the call runs in.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
+    pub database: Option<DatabaseName>,
     #[cfg_attr(feature = "schema", schemars(extend("minItems" = 1, "maxItems" = 1024)))]
     pub mutations: Vec<WriteItem>,
 }

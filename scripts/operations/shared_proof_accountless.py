@@ -115,9 +115,9 @@ def prove_accountless(pub, wait, relay):
         proposed_head = 0
         if not relay.deployed:
             mid = str(uuid.uuid4())
-            item = {"database": pub.db, "schema": SCHEMA, "op": "create",
+            item = {"schema": SCHEMA, "op": "create",
                     "key": {"hash": "acctless-1"}, "record": {"id": "acctless-1", "note": "from-accountless"}}
-            code, reply = joiner.post("/app/write", {"mutations": [item]},
+            code, reply = joiner.post("/app/write", {"database": pub.db, "mutations": [item]},
                                       extra_headers={"Idempotency-Key": mid})
             require(code == 202 and reply.get("status") == "pending",
                     f"{joiner.name} propose: HTTP {code} {reply!r}")

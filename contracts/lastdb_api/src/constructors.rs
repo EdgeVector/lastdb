@@ -763,7 +763,6 @@ impl crate::write::WriteCreate {
     #[must_use]
     pub fn new(schema: SchemaName, key: KeyInput, record: FieldValues) -> Self {
         Self {
-            database: None,
             schema,
             op: crate::write::OpCreate,
             key,
@@ -779,7 +778,6 @@ impl crate::write::WriteDelete {
     #[must_use]
     pub fn new(schema: SchemaName, key: KeyInput, revision: String) -> Self {
         Self {
-            database: None,
             schema,
             op: crate::write::OpDelete,
             key,
@@ -793,7 +791,6 @@ impl crate::write::WriteReplace {
     #[must_use]
     pub fn new(schema: SchemaName, key: KeyInput, record: FieldValues, revision: String) -> Self {
         Self {
-            database: None,
             schema,
             op: crate::write::OpReplace,
             key,
@@ -809,6 +806,9 @@ impl crate::write::WriteRequest {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new(mutations: Vec<WriteItem>) -> Self {
-        Self { mutations }
+        Self {
+            database: None,
+            mutations,
+        }
     }
 }

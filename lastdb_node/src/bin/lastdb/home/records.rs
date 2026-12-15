@@ -152,16 +152,16 @@ pub(super) fn write_all(
                 })
             }
         });
-        let item = create_mutation(schema, key, sourced.record.clone(), database, file, inline);
+        let item = create_mutation(schema, key, sourced.record.clone(), file, inline);
         let cost = serde_json::to_vec(&item).map_or(0, |bytes| bytes.len());
         if !batch.is_empty() && (batch.len() >= WRITE_BATCH || size + cost > WRITE_BYTES) {
-            write_mutations(socket, std::mem::take(&mut batch))?;
+            write_mutations(socket, database, std::mem::take(&mut batch))?;
             size = 0;
         }
         batch.push(item);
         size += cost;
     }
-    write_mutations(socket, batch)?;
+    write_mutations(socket, database, batch)?;
     let _ = std::fs::remove_dir_all(&stage);
     Ok(())
 }

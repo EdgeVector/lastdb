@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 const sdkUrl = pathToFileURL(process.env.TS_SDK_ENTRY).href;
 const {
   ConflictError,
+  ContractMismatchError,
   LASTDB_APP_API_VERSION,
   SchemaAbsentError,
   apiError,
@@ -91,6 +92,26 @@ await assert.rejects(
   },
 );
 ok('stale replace throws ConflictError with reason and index');
+
+await assert.rejects(
+  () =>
+    owner.write({
+      mutations: Array.from({ length: 1025 }, (_, at) => ({
+        schema,
+        op: 'create',
+        key: { hash: `over-${at}` },
+        record: { id: `over-${at}`, state: 'open', n: at },
+      })),
+    }),
+  (err) => {
+    assert.ok(err instanceof ContractMismatchError);
+    assert.equal(err.status, 0);
+    return true;
+  },
+);
+const [overRead] = await read(owner, [{ kind: 'key', schema, key: { hash: 'over-0' } }]);
+assert.ok('records' in overRead && overRead.records.length === 0);
+ok('a write of 1025 mutations is refused before anything is sent');
 
 const replaced = await owner.write({
   mutations: [

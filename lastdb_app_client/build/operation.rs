@@ -78,6 +78,9 @@ fn batch_model(
             &format!("exactly one success response must hold the list {reply_field}"),
         );
     };
+    let Some(split) = batch.get("split").and_then(Value::as_bool) else {
+        return fail(location, "x-lastdb-batch-limit needs split true or false");
+    };
     let sum_field = text(batch, "sum_field").map(str::to_owned);
     if let Some(sum) = &sum_field {
         if !properties(schemas, schema).is_some_and(|props| props.contains_key(sum)) {
@@ -88,6 +91,7 @@ fn batch_model(
         field: field.to_owned(),
         reply_field: reply_field.to_owned(),
         limit,
+        split,
         sum_field,
         status: (*status).clone(),
         schema: (*schema).clone(),

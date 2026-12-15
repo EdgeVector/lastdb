@@ -289,7 +289,8 @@ def post_install_proof(dev, cli, status, parent):
 
     def served():
         """A write on the app socket as the app: a fresh key each time, so only the grant can refuse it."""
-        write = {"mutations": [{"database": database, "schema": f"{app}/Note", "key": {"hash": f"k{next(writes)}"}, "op": "create",
+        write = {"database": database,
+                 "mutations": [{"schema": f"{app}/Note", "key": {"hash": f"k{next(writes)}"}, "op": "create",
                                 "record": {"text": "hi"}}]}
         return not refused(*post(node["app_socket"], "/app/write", write, app))
 
