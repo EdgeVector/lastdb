@@ -211,7 +211,7 @@ pub(crate) fn prune(root: &Path) -> Result<(), String> {
             versions.push((r.installed_at_ms, p));
         }
     }
-    versions.sort_by(|a, b| b.0.cmp(&a.0));
+    versions.sort_by_key(|b| std::cmp::Reverse(b.0));
     let keep = |p: &Path| cur.as_deref() == Some(p) || prev.as_deref() == Some(p);
     for (_, p) in versions.into_iter().filter(|(_, p)| !keep(p)).skip(1) {
         fs::remove_dir_all(p).map_err(str_err)?;

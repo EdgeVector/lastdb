@@ -5155,6 +5155,46 @@
         ],
         "type": "object"
       },
+      "InstallAccess": {
+        "description": "The signed access declaration of a listing.",
+        "properties": {
+          "extensions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "read": {
+            "$ref": "#/components/schemas/InstallSchemaSet"
+          },
+          "write": {
+            "$ref": "#/components/schemas/InstallSchemaSet"
+          }
+        },
+        "required": [
+          "read",
+          "write",
+          "extensions"
+        ],
+        "type": "object"
+      },
+      "InstallChannel": {
+        "description": "The registry channel of an installed app.",
+        "oneOf": [
+          {
+            "enum": [
+              "stable",
+              "next"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "A channel a newer LastDB wrote.",
+            "type": "string"
+          }
+        ]
+      },
       "InstallLink": {
         "additionalProperties": false,
         "description": "One command an install links onto the PATH.",
@@ -5171,6 +5211,114 @@
         "required": [
           "source",
           "command"
+        ],
+        "type": "object"
+      },
+      "InstallListing": {
+        "description": "The publisher-signed registry listing, in the shape the publisher signed.",
+        "properties": {
+          "access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InstallAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "dependencies": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "App ids mapped to npm-compatible version ranges.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "indexer": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "indexers": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "lastdb_build": {
+            "type": "string"
+          },
+          "published_at": {
+            "type": "string"
+          },
+          "publisher_account": {
+            "type": "string"
+          },
+          "publisher_delegation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InstallPublisherDelegation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "publisher_key": {
+            "type": "string"
+          },
+          "publisher_sig": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "channel",
+          "app_version",
+          "source",
+          "sha",
+          "api_version",
+          "lastdb_build",
+          "publisher_account",
+          "publisher_key",
+          "publisher_sig",
+          "status",
+          "published_at"
         ],
         "type": "object"
       },
@@ -5241,6 +5389,116 @@
         ],
         "type": "object"
       },
+      "InstallPublisherDelegation": {
+        "description": "The root-signed delegation of a listing's publisher key.",
+        "properties": {
+          "app_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "delegate_key": {
+            "type": "string"
+          },
+          "root_sig": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "delegate_key",
+          "root_sig"
+        ],
+        "type": "object"
+      },
+      "InstallReceipt": {
+        "description": "One installed version of an app.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "description": "The app's own version, as the listing names it.",
+            "type": "string"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/InstallChannel"
+          },
+          "consent_hash": {
+            "description": "The hash of the install steps and access the person consented to.",
+            "type": "string"
+          },
+          "inactive": {
+            "description": "Installed but not started (a rejected or held version).",
+            "type": "boolean"
+          },
+          "index": {
+            "description": "The registry index the app came from (a private index is a `private:` locator).",
+            "type": "string"
+          },
+          "installed_at_ms": {
+            "description": "When this version was installed, in milliseconds since the epoch.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "listing": {
+            "$ref": "#/components/schemas/InstallListing",
+            "description": "The publisher-signed listing this version installed."
+          },
+          "publisher": {
+            "description": "The publisher key of the listing.",
+            "type": "string"
+          },
+          "sha": {
+            "description": "The source commit of the installed version.",
+            "type": "string"
+          },
+          "trust": {
+            "$ref": "#/components/schemas/InstallTrust"
+          },
+          "trust_key": {
+            "description": "The id of the registry list key that `trust` names. Absent for a local checkout.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "The receipt version ([`RECEIPT_VERSION`]).",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "app_id",
+          "sha",
+          "app_version",
+          "channel",
+          "index",
+          "trust",
+          "publisher",
+          "consent_hash",
+          "inactive",
+          "installed_at_ms",
+          "listing"
+        ],
+        "type": "object"
+      },
+      "InstallSchemaSet": {
+        "description": "A schema set: schema names mapped to their reason, or `\"*\"`.",
+        "oneOf": [
+          {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
       "InstallStep": {
         "additionalProperties": false,
         "description": "One command an install runs.",
@@ -5270,6 +5528,36 @@
         ],
         "type": "object"
       },
+      "InstallTrust": {
+        "description": "What vouched for an installed app.",
+        "oneOf": [
+          {
+            "const": "pinned",
+            "description": "The registry list key compiled into this build.",
+            "type": "string"
+          },
+          {
+            "const": "flag",
+            "description": "A list key given with `--trust-key`.",
+            "type": "string"
+          },
+          {
+            "const": "env",
+            "description": "A list key given in `LASTDB_REGISTRY_TRUST_KEY` (debug builds only).",
+            "type": "string"
+          },
+          {
+            "const": "local_checkout",
+            "description": "A local checkout the owner installed from disk; nothing signed it.",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "A trust a newer LastDB wrote. A reader treats it as untrusted.",
+            "type": "string"
+          }
+        ]
+      },
       "InterfaceAccess": {
         "additionalProperties": false,
         "description": "Signed access declaration carried in publish requests and interface listings.",
@@ -5296,208 +5584,6 @@
       },
       "InterfaceSchemaSet": {
         "description": "Either an explicit schema-name-to-definition-id map or `\"*\"`.",
-        "oneOf": [
-          {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          {
-            "type": "string"
-          }
-        ]
-      },
-      "ManagedAccessFile": {
-        "additionalProperties": false,
-        "description": "Signed access declaration embedded inside [`ManagedListingFile`].",
-        "properties": {
-          "extensions": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "read": {
-            "$ref": "#/components/schemas/ManagedSchemaSetFile"
-          },
-          "write": {
-            "$ref": "#/components/schemas/ManagedSchemaSetFile"
-          }
-        },
-        "required": [
-          "read",
-          "write",
-          "extensions"
-        ],
-        "type": "object"
-      },
-      "ManagedAppReceiptFile": {
-        "additionalProperties": false,
-        "description": "Installed managed app receipt at\n`<apps_root>/<app_id>/versions/<sha>-<ts>/lastdb-app-install.json`. This is the one\nreceipt type: every reader and writer of the file uses it.",
-        "properties": {
-          "app_id": {
-            "type": "string"
-          },
-          "channel": {
-            "type": "string"
-          },
-          "consent_hash": {
-            "type": "string"
-          },
-          "inactive": {
-            "type": "boolean"
-          },
-          "index": {
-            "type": "string"
-          },
-          "installed_at": {
-            "type": "string"
-          },
-          "listing": {
-            "$ref": "#/components/schemas/ManagedListingFile"
-          },
-          "publisher": {
-            "type": "string"
-          },
-          "sha": {
-            "type": "string"
-          },
-          "trust": {
-            "type": "string"
-          },
-          "version": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "app_id",
-          "sha",
-          "version",
-          "channel",
-          "index",
-          "trust",
-          "publisher",
-          "consent_hash",
-          "inactive",
-          "installed_at",
-          "listing"
-        ],
-        "type": "object"
-      },
-      "ManagedDependenciesFile": {
-        "description": "Dependency declaration stored inside [`ManagedListingFile`]: app ids mapped to\nnpm-compatible version ranges.",
-        "oneOf": [
-          {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "App ids mapped to npm-compatible version ranges.",
-            "type": "object"
-          }
-        ]
-      },
-      "ManagedListingFile": {
-        "additionalProperties": false,
-        "description": "Publisher-signed listing record embedded inside [`ManagedAppReceiptFile`].",
-        "properties": {
-          "access": {
-            "$ref": "#/components/schemas/ManagedAccessFile"
-          },
-          "api_version": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "app_id": {
-            "type": "string"
-          },
-          "app_version": {
-            "type": "string"
-          },
-          "audience": {
-            "type": "string"
-          },
-          "channel": {
-            "type": "string"
-          },
-          "dependencies": {
-            "$ref": "#/components/schemas/ManagedDependenciesFile"
-          },
-          "indexer": {
-            "type": "boolean"
-          },
-          "indexers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "lastdb_build": {
-            "type": "string"
-          },
-          "published_at": {
-            "type": "string"
-          },
-          "publisher_account": {
-            "type": "string"
-          },
-          "publisher_delegation": {
-            "$ref": "#/components/schemas/ManagedPublisherDelegationFile"
-          },
-          "publisher_key": {
-            "type": "string"
-          },
-          "publisher_sig": {
-            "type": "string"
-          },
-          "sha": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "app_id",
-          "channel",
-          "app_version",
-          "source",
-          "sha",
-          "api_version",
-          "lastdb_build",
-          "publisher_account",
-          "publisher_key",
-          "publisher_sig",
-          "status",
-          "published_at"
-        ],
-        "type": "object"
-      },
-      "ManagedPublisherDelegationFile": {
-        "additionalProperties": false,
-        "description": "Root-signed publisher delegation stored inside [`ManagedListingFile`].",
-        "properties": {
-          "app_id": {
-            "type": "string"
-          },
-          "delegate_key": {
-            "type": "string"
-          },
-          "root_sig": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "delegate_key",
-          "root_sig"
-        ],
-        "type": "object"
-      },
-      "ManagedSchemaSetFile": {
-        "description": "Schema access map or `\"*\"` inside [`ManagedAccessFile`].",
         "oneOf": [
           {
             "additionalProperties": {
@@ -7973,7 +8059,7 @@
             ]
           },
           "receipt": {
-            "$ref": "#/components/schemas/ManagedAppReceiptFile",
+            "$ref": "#/components/schemas/InstallReceipt",
             "description": "The install receipt, with private list locators redacted."
           },
           "state": {
@@ -8705,7 +8791,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/ManagedAppReceiptFile"
+                "$ref": "#/components/schemas/InstallReceipt"
               }
             ]
           },

@@ -269,9 +269,9 @@
         "json": [
           {
             "when": "always",
-            "type": "ManagedAppReceiptFile",
+            "type": "InstallReceipt",
             "list": true,
-            "document": "home"
+            "document": "owner"
           }
         ],
         "passes_through": false
@@ -716,9 +716,9 @@
         "json": [
           {
             "when": "always",
-            "type": "ManagedAppReceiptFile",
+            "type": "InstallReceipt",
             "list": false,
-            "document": "home"
+            "document": "owner"
           }
         ],
         "passes_through": false
