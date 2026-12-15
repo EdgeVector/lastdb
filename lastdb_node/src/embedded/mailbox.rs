@@ -7,8 +7,8 @@
 //! (`crate::mailbox::statement`).
 //!
 //! Transport: `m/<address>` objects are write-once. A loopback development relay stores
-//! them at `PUT|GET <relay>/m/<address>`. A hosted relay needs a LastDB Cloud account for
-//! a mailbox upload, which an embedded node does not hold yet, so put and get refuse it.
+//! them at `PUT|GET <relay>/m/<address>`. Enrolled DEV nodes use the configured
+//! cloud mailbox client. No credential is sent to a caller-supplied relay.
 
 use std::time::Duration;
 
@@ -19,7 +19,8 @@ use zeroize::Zeroizing;
 
 use super::Node;
 use crate::host::Host;
-use crate::mailbox::statement;
+use crate::mailbox::{self, statement, MailboxClient, MailboxError};
+use crate::profile::endpoints::{cloud_api_url_for, mailbox_origin_for, Environment};
 
 /// The domain of the pairwise contact address (version 1 of the mailbox invite address).
 const CONTACT_DOMAIN: &[u8] = b"lastdb-invite-contact-v1";
@@ -154,8 +155,7 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// The address holds other bytes, the relay refused, or this node has no loopback
-    /// development relay.
+    /// The address holds other bytes, transport failed or no development mailbox is available.
     pub fn mailbox_put(&self, object: &[u8]) -> Result<(), String> {
         let sealed =
             encrypted_mailbox::split_object(object).map_err(|_| "invalid mailbox object")?;
@@ -164,7 +164,19 @@ impl Node {
         {
             return Err("invalid mailbox object".into());
         }
-        let url = self.with_host(|host| object_url(host, &sealed.header.address.hex()))?;
+        let url = match self.with_host(|host| transport(host))? {
+            Transport::Loopback(base) => format!("{base}/m/{}", sealed.header.address.hex()),
+            Transport::Dev(client) => {
+                return self
+                    .runtime()
+                    .block_on(client.upload(object))
+                    .map(|_| ())
+                    .map_err(|error| match error {
+                        MailboxError::WriteOnce => "already_exists".to_owned(),
+                        other => other.to_string(),
+                    });
+            }
+        };
         let body = object.to_vec();
         self.runtime().block_on(async move {
             let response = client()?
@@ -185,11 +197,18 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// The address is invalid, the relay refused, or this node has no loopback
-    /// development relay.
+    /// The address is invalid, transport failed or no development mailbox is available.
     pub fn mailbox_get(&self, address: &str) -> Result<Option<Vec<u8>>, String> {
         let address = ObjectAddress::parse(address).map_err(|_| "invalid mailbox address")?;
-        let url = self.with_host(|host| object_url(host, &address.hex()))?;
+        let url = match self.with_host(|host| transport(host))? {
+            Transport::Loopback(base) => format!("{base}/m/{}", address.hex()),
+            Transport::Dev(client) => {
+                return self
+                    .runtime()
+                    .block_on(client.fetch(ObjectKind::Mailbox, &address))
+                    .map_err(|error| error.to_string());
+            }
+        };
         self.runtime().block_on(async move {
             let response = client()?
                 .get(url)
@@ -227,17 +246,41 @@ fn montgomery(node_key: &str) -> Result<[u8; 32], String> {
     Ok(verifying.to_montgomery().to_bytes())
 }
 
-fn object_url(host: &Host, address: &str) -> Result<String, String> {
-    match host.relay_url_override.as_deref() {
-        Some(relay) if crate::cloud::is_loopback_http_url(relay) => {
-            Ok(format!("{}/m/{address}", relay.trim_end_matches('/')))
-        }
-        _ => Err(
-            "a mailbox object needs a LastDB Cloud account, which this node does not have; \
-                  only a loopback development relay stores mailbox objects for it"
-                .into(),
-        ),
+enum Transport {
+    Loopback(String),
+    Dev(MailboxClient),
+}
+
+fn transport(host: &Host) -> Result<Transport, String> {
+    if !mailbox::enabled_for_home(&host.home) {
+        return Err("mailbox disabled".into());
     }
+    let relay = host
+        .relay_url_override
+        .as_deref()
+        .ok_or("no explicit relay")?;
+    if crate::cloud::is_loopback_http_url(relay) {
+        return Ok(Transport::Loopback(relay.trim_end_matches('/').to_owned()));
+    }
+    let dev = Environment::Dev;
+    if !relay.starts_with("https://")
+        || relay != cloud_api_url_for(dev)
+        || mailbox_origin_for(dev).is_empty()
+    {
+        return Err("configure the DEV relay and mailbox origin".into());
+    }
+    let saved = crate::cloud::load_verified_cloud_credentials(&host.home)?
+        .ok_or("connect this node to DEV first")?;
+    if saved.env != dev
+        || !saved.connection.as_ref().is_some_and(|c| {
+            c.account_id.as_str() == host.user_hash && c.environment == dev.as_str()
+        })
+    {
+        return Err("DEV mailbox identity mismatch".into());
+    }
+    MailboxClient::connect(dev, &saved.api_key)
+        .map(Transport::Dev)
+        .map_err(|e| e.to_string())
 }
 
 fn client() -> Result<reqwest::Client, String> {
