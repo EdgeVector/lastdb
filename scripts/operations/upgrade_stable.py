@@ -32,9 +32,9 @@ def latest_stable_tag():
     raise RuntimeError(f"no stable release of {TAP} among the newest 30")
 
 
-def fetch_stable(work):
-    """The binaries of the newest stable release, checked against its sums and its manifest."""
-    tag = latest_stable_tag()
+def fetch_stable(work, tag=None):
+    """The binaries of one stable release (the newest when `tag` is None), checked against its sums and its manifest."""
+    tag = tag or latest_stable_tag()
     folder = work / tag
     folder.mkdir(mode=0o700, parents=True)
     for name in (MANIFEST, "SHA256SUMS.txt", ASSET):

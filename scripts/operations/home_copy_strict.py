@@ -40,7 +40,7 @@ def one_time_copy(source, target, mode, files, report):
     command = [sys.executable, str(ONE_TIME / "strict_move.py"), mode, "--source-socket", str(source.socket),
                "--target-socket", str(target.socket), "--report", str(report)]
     if mode == "copy":
-        command += ["--files-dir", str(files)]
+        command += ["--files-dir", str(files), "--id-map", str(report.with_name(report.stem + ".id-map.json"))]
     done = subprocess.run(command, capture_output=True, text=True, timeout=3000)
     print(done.stdout, done.stderr, flush=True)
     from record_runs import require

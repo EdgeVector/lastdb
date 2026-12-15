@@ -13,10 +13,11 @@ the other through their normal sockets.
 this build opens a different home format than this home holds. A release with a new home format is never an upgrade.
 ```
 
-The current home format is 20. A home of a pre-strict build (home format 16) moves
-straight to format 20 with the one-time script in
-[scripts/one-time](../scripts/one-time/README.md); no home stops at format 17, 18 or 19.
-A home on format 18 or 19 moves with the steps below, run with the build of format 20.
+A home of the old protocol (home format 16: stable 0.23.104 and the nightlies of 2026-12-11)
+moves to a build of the unified protocol with the one-time script in
+[scripts/one-time](../scripts/one-time/README.md), which runs where the steps below run `lastdb home`.
+That move gives every database a new id, writes an id map, and erases no cloud backup:
+the "LastDB Cloud" section below does not apply to it (see that README).
 
 The old home is never written. Until the last step you can stop and delete the
 new home, and nothing has changed.
@@ -189,7 +190,11 @@ sockets swapped to list them first.
 
 ## LastDB Cloud
 
-If the old home backs up to LastDB Cloud, the new home takes over that backup
+A move from home format 16 (the one-time script) skips this section: every database of the new
+home has a new id, so its first backup does not meet the old one, and nothing is erased. The old
+backup stays until you delete it.
+
+For a move between two later formats: if the old home backs up to LastDB Cloud, the new home takes over that backup
 once, after the copy and before it writes anything new:
 
 1. Stop the old home for good (step 8). It must not write to the relay again.
