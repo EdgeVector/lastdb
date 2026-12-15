@@ -13,7 +13,7 @@ written; the target is written through its normal calls. Run by hand, once per h
   python3 strict_move.py plan     --source-socket OLD.sock --target-socket NEW.sock
   python3 strict_move.py copy     --source-socket OLD.sock --target-socket NEW.sock --files-dir FILES --id-map MAP.json
   python3 strict_move.py verify   --source-socket OLD.sock --target-socket NEW.sock
-  python3 strict_move.py apps     [--check] [--id-map MAP.json --target-socket NEW.sock]   # the apps folder, outside the home
+  python3 strict_move.py apps     [--check]   # the apps folder, which lies outside the home
 
 What it does, by database kind:
 - The personal (default) database: copied into the new home's personal database.
@@ -356,13 +356,12 @@ def main():
     parser = argparse.ArgumentParser(prog="strict_move.py", description=__doc__.splitlines()[0])
     parser.add_argument("mode", choices=["precheck", "plan", "copy", "verify", "apps"])
     parser.add_argument("--source-socket")
-    parser.add_argument("--target-socket", default="", help="the new node; apps: with --id-map, read its records for old ids")
+    parser.add_argument("--target-socket", default="")
     parser.add_argument("--files-dir", help="where file bytes are placed (copy needs it); keep it while records name them")
     parser.add_argument("--skip-inline", action="store_true")
     parser.add_argument("--accept-new-id", action="store_true",
                         help="copy owned databases that have members too; they get a new id like every database, and each member must be shared with again by hand")
-    parser.add_argument("--id-map", help="copy: where the id map (old database id -> new database id) is written; "
-                        "apps: the id map to point the installed apps at the new ids")
+    parser.add_argument("--id-map", help="copy: where the id map (old database id -> new database id) is written")
     parser.add_argument("--report")
     parser.add_argument("--apps-root", help="apps: the apps folder (default $LASTDB_APPS_ROOT or ~/.local/share/lastdb-apps)")
     parser.add_argument("--check", action="store_true", help="apps: report only, change nothing")

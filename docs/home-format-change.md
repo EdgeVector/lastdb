@@ -19,6 +19,12 @@ moves to a build of the unified protocol with the one-time script in
 That move gives every database a new id, writes an id map, and erases no cloud backup:
 the "LastDB Cloud" section below does not apply to it (see that README).
 
+That move is a clean slate. Nothing carries an old database id over, and no step points an app at a new id. App-level
+setup that names a database (for example Org's database link in People, sharing, invitations) is set up again on the
+new home after the move. Before step 9, drop the data of People and Org on the new home and set them up again: the
+README section [Apps start from a clean slate](../scripts/one-time/README.md#apps-start-from-a-clean-slate) has the
+command.
+
 The old home is never written. Until the last step you can stop and delete the
 new home, and nothing has changed.
 
@@ -167,9 +173,9 @@ BIN="$HOME/lastdb-next-build"
 
 A database you created is copied: `lastdb home copy` creates it on the new home with the same name, declares
 its schemas, and copies its records and files. **Its id on the new home is different.** LastDB makes a
-database id at creation, and a copy cannot choose one. Use the name, and point any app that names a
-database by id at the new id (`copy` prints `old id -> new id` for a database with members, and
-`database_ids` in the `--report` file lists every one).
+database id at creation, and a copy cannot choose one. Use the name. An app that named a database by id is set
+up again on the new home; nothing points it at the new id (`copy` prints `old id -> new id` for a database with
+members, and `database_ids` in the `--report` file lists every one, as a record of the move).
 
 ## Databases you shared
 
