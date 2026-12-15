@@ -4,15 +4,24 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+macro_rules! rank_grammar {
+    () => {
+        2
+    };
+}
+
 /// The grammar of the signed rank document. It names the tree (`/rank/v2`); it is not a field.
-pub const RANK_GRAMMAR: u32 = 2;
+pub const RANK_GRAMMAR: u32 = rank_grammar!();
 /// The `kind` of a signed rank document, and the label of its signature.
 pub const RANK_KIND: &str = "registry.rank";
 /// Atomic signed rank bundle (`GET`): a `SignedInterfaceListEnvelope` whose payload is
 /// the exact bytes of a [`RankDocumentDto`]. `api_version` is the app API version the
 /// rank is filed under. This is the object a node reads.
-pub const REGISTRY_SIGNED_RANK_PATH_TEMPLATE: &str =
-    "/rank/v2/{channel}/api/{api_version}/rank.signed.json";
+pub const REGISTRY_SIGNED_RANK_PATH_TEMPLATE: &str = concat!(
+    "/rank/v",
+    rank_grammar!(),
+    "/{channel}/api/{api_version}/rank.signed.json"
+);
 
 /// Link counts in a signed rank document. Every counter is required.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

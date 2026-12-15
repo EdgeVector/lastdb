@@ -24,7 +24,8 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 _OPS = Path(__file__).resolve().parent
-sys.path[:0] = [str(_OPS), str(_OPS.parent)]
+sys.path[:0] = [str(_OPS), str(_OPS.parent), str(_OPS.parent / "lib")]
+from lastdb_contract import CLOUD_PATHS  # noqa: E402
 from benchmarks.node import Node  # noqa: E402
 from harness import node_key, poll_until, send_unix_request  # noqa: E402
 from record_runs import definition, held, require  # noqa: E402
@@ -42,7 +43,7 @@ class Mailbox(BaseHTTPRequestHandler):
     """The existing mailbox put contract on loopback, plus DELETE for import."""
 
     def do_POST(self):
-        if self.path != "/mailbox/v1/upload":
+        if self.path != CLOUD_PATHS["mailboxUpload"]:
             self._send(404, b"")
             return
         body = json.loads(self._read())

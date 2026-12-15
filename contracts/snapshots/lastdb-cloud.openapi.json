@@ -235,7 +235,7 @@
       },
       "CliRegisterRequest": {
         "additionalProperties": false,
-        "description": "Request body for `POST /api/auth/cli/register`.",
+        "description": "Request body for `POST /v5/auth/cli/register`.",
         "properties": {
           "device_id": {
             "description": "Random UUIDv4 identifying this device.",
@@ -264,7 +264,7 @@
       },
       "CliRegisterResponse": {
         "additionalProperties": false,
-        "description": "2xx response body for `POST /api/auth/cli/register`.",
+        "description": "2xx response body for `POST /v5/auth/cli/register`.",
         "properties": {
           "api_key": {
             "type": [
@@ -375,7 +375,7 @@
       },
       "DeveloperBillCreditRequest": {
         "additionalProperties": false,
-        "description": "Request body for `POST /api/developer/earnings/credit`.\n\n`{}` applies all available cleared cents; setting `amount_cents` applies an exact amount.",
+        "description": "Request body for `POST /v5/developer/earnings/credit`.\n\n`{}` applies all available cleared cents; setting `amount_cents` applies an exact amount.",
         "properties": {
           "amount_cents": {
             "description": "Optional exact amount in USD cents (>= 100) to apply toward this account's LastDB Cloud bill.",
@@ -390,7 +390,7 @@
       },
       "DeveloperBillCreditResponse": {
         "additionalProperties": false,
-        "description": "2xx response body for `POST /api/developer/earnings/credit`.",
+        "description": "2xx response body for `POST /v5/developer/earnings/credit`.",
         "properties": {
           "amount_cents": {
             "minimum": 0,
@@ -417,7 +417,7 @@
       },
       "DeveloperEarningsResponse": {
         "additionalProperties": false,
-        "description": "2xx response body for `GET /api/developer/earnings`.",
+        "description": "2xx response body for `GET /v5/developer/earnings`.",
         "properties": {
           "clawed_back_cents": {
             "minimum": 0,
@@ -470,7 +470,7 @@
       },
       "DeveloperKeyCreateRequest": {
         "additionalProperties": false,
-        "description": "Request body for `POST /api/developer/api-keys`.\n\nAll fields are optional: `{}` mints a general developer key, and setting\n`delegate_key` (with optional `app_id`) binds a delegated CI publish key.",
+        "description": "Request body for `POST /v5/developer/api-keys`.\n\nAll fields are optional: `{}` mints a general developer key, and setting\n`delegate_key` (with optional `app_id`) binds a delegated CI publish key.",
         "properties": {
           "app_id": {
             "description": "Optional app id scope (`[a-z0-9-]{1,40}`) restricting registry operations for this key.",
@@ -491,7 +491,7 @@
       },
       "DeveloperKeyCreateResponse": {
         "additionalProperties": false,
-        "description": "2xx response body for `POST /api/developer/api-keys`.",
+        "description": "2xx response body for `POST /v5/developer/api-keys`.",
         "properties": {
           "app_id": {
             "description": "Optional app id scope when bound to one app.",
@@ -533,7 +533,7 @@
       },
       "DeveloperKeyListResponse": {
         "additionalProperties": false,
-        "description": "2xx response body for `GET /api/developer/api-keys`.",
+        "description": "2xx response body for `GET /v5/developer/api-keys`.",
         "properties": {
           "keys": {
             "items": {
@@ -553,7 +553,7 @@
       },
       "DeveloperKeyRevokeRequest": {
         "additionalProperties": false,
-        "description": "Request body for `DELETE /api/developer/api-keys`.",
+        "description": "Request body for `DELETE /v5/developer/api-keys`.",
         "properties": {
           "prefix": {
             "type": "string"
@@ -566,7 +566,7 @@
       },
       "DeveloperKeyRevokeResponse": {
         "additionalProperties": false,
-        "description": "2xx response body for `DELETE /api/developer/api-keys`.",
+        "description": "2xx response body for `DELETE /v5/developer/api-keys`.",
         "properties": {
           "ok": {
             "type": "boolean"
@@ -618,7 +618,7 @@
       },
       "DeveloperKeyValidateRequest": {
         "additionalProperties": false,
-        "description": "Request body for `POST /api/developer/validate-key`.",
+        "description": "Request body for `POST /v5/developer/validate-key`.",
         "properties": {
           "api_key": {
             "description": "Developer API key (`ldc_<48 hex>`; older keys `em_<48 hex>`).",
@@ -632,7 +632,7 @@
       },
       "DeveloperKeyValidateResponse": {
         "additionalProperties": false,
-        "description": "2xx response body for `POST /api/developer/validate-key`.\n\n`ok` is always true on HTTP 200. `valid` is whether the key may publish.\nWhen `valid` is true, `user_hash` is set and optional `delegate_key` /\n`app_id` bindings are echoed. When `valid` is false, `error` names the\nrefusal and the binding fields are absent.",
+        "description": "2xx response body for `POST /v5/developer/validate-key`.\n\n`ok` is always true on HTTP 200. `valid` is whether the key may publish.\nWhen `valid` is true, `user_hash` is set and optional `delegate_key` /\n`app_id` bindings are echoed. When `valid` is false, `error` names the\nrefusal and the binding fields are absent.",
         "properties": {
           "app_id": {
             "type": [
@@ -767,7 +767,7 @@
       },
       "MailboxInviteUploadRequest": {
         "additionalProperties": false,
-        "description": "`POST /mailbox/v1/invite-upload` body. No account. One use of the voucher,\nvalid only for the `m/<address>` registered with that voucher.",
+        "description": "`POST /mailbox/v5/invite-upload` body. No account. One use of the voucher,\nvalid only for the `m/<address>` registered with that voucher.",
         "properties": {
           "address": {
             "description": "64 lowercase hex characters, non-zero. The invite request address, written once at `m/<address>`.",
@@ -812,7 +812,7 @@
       },
       "MailboxUploadRequest": {
         "additionalProperties": false,
-        "description": "`POST /mailbox/v1/upload` body.",
+        "description": "`POST /mailbox/v5/upload` body.",
         "properties": {
           "address": {
             "description": "64 lowercase hex characters, non-zero. Opaque 32-byte object address (or a `lastdb-deliver-v3` address).",
@@ -867,7 +867,7 @@
       },
       "MailboxVoucherRequest": {
         "additionalProperties": false,
-        "description": "`POST /mailbox/v1/voucher` body. The paid owner registers a hash bound exclusively\nto one invite request address (`m/<address>`), not the raw voucher.",
+        "description": "`POST /mailbox/v5/voucher` body. The paid owner registers a hash bound exclusively\nto one invite request address (`m/<address>`), not the raw voucher.",
         "properties": {
           "address": {
             "description": "64 lowercase hex characters, non-zero. Fixed invite request address (`m/<address>`)\nthis voucher is bound to.",
@@ -974,7 +974,7 @@
         "type": "object"
       },
       "OwnerAppInterface": {
-        "description": "One listed interface row returned by `GET /v1/apps/{app_id}`.",
+        "description": "One listed interface row returned by `GET /v5/apps/{app_id}`.",
         "properties": {
           "api_version": {
             "minimum": 0,
@@ -1007,7 +1007,7 @@
         "type": "object"
       },
       "OwnerAppMetadata": {
-        "description": "Owner metadata block returned by `GET /v1/apps/{app_id}`.",
+        "description": "Owner metadata block returned by `GET /v5/apps/{app_id}`.",
         "properties": {
           "account": {
             "type": "string"
@@ -1045,7 +1045,7 @@
         "type": "object"
       },
       "OwnerAppResponse": {
-        "description": "2xx response body for `GET /v1/apps/{app_id}`.",
+        "description": "2xx response body for `GET /v5/apps/{app_id}`.",
         "properties": {
           "interfaces": {
             "items": {
@@ -1082,7 +1082,7 @@
         "type": "object"
       },
       "OwnerAppTarball": {
-        "description": "One mirrored source tarball row returned by `GET /v1/apps/{app_id}`.",
+        "description": "One mirrored source tarball row returned by `GET /v5/apps/{app_id}`.",
         "properties": {
           "sha": {
             "type": "string"
@@ -1108,7 +1108,7 @@
       },
       "PaymentCheckoutRequest": {
         "additionalProperties": false,
-        "description": "Request body for `POST /api/auth/payments/checkout`.\n\n`{}` starts a normal checkout; setting `origin_app` attributes the $1/month Origin App share.",
+        "description": "Request body for `POST /v5/auth/payments/checkout`.\n\n`{}` starts a normal checkout; setting `origin_app` attributes the $1/month Origin App share.",
         "properties": {
           "origin_app": {
             "description": "Optional publicly listed registry app id (`[a-z0-9-]{1,40}`) credited as Origin App.",
@@ -1133,7 +1133,7 @@
       },
       "PaymentHostedUrlResponse": {
         "additionalProperties": false,
-        "description": "2xx response body for `POST /api/auth/payments/checkout` and `POST /api/auth/payments/portal`.",
+        "description": "2xx response body for `POST /v5/auth/payments/checkout` and `POST /v5/auth/payments/portal`.",
         "properties": {
           "ok": {
             "type": "boolean"
@@ -1150,7 +1150,7 @@
       },
       "PaymentStatusResponse": {
         "additionalProperties": false,
-        "description": "2xx response body for `GET /api/auth/payments/status`.",
+        "description": "2xx response body for `GET /v5/auth/payments/status`.",
         "properties": {
           "can_checkout": {
             "type": "boolean"
@@ -1187,7 +1187,7 @@
       },
       "PaymentWebhookRequest": {
         "additionalProperties": true,
-        "description": "Opaque Stripe thin-notification JSON for `POST /api/auth/payments/webhook`.\n\nHandlers verify `Stripe-Signature` over the exact request bytes, then decode.\nLastDB does not model Stripe's notification fields; unknown keys are kept.",
+        "description": "Opaque Stripe thin-notification JSON for `POST /v5/auth/payments/webhook`.\n\nHandlers verify `Stripe-Signature` over the exact request bytes, then decode.\nLastDB does not model Stripe's notification fields; unknown keys are kept.",
         "type": "object"
       },
       "PublishAppRequest": {
@@ -1385,7 +1385,7 @@
         "type": "object"
       },
       "RegistryHealthResponse": {
-        "description": "2xx response body for `GET /v1/health`.",
+        "description": "2xx response body for `GET /v5/health`.",
         "properties": {
           "environment": {
             "type": "string"
@@ -1533,7 +1533,7 @@
         "type": "object"
       },
       "RevokeAppResponse": {
-        "description": "2xx response body for `POST /v1/apps/{app_id}/revoke`.",
+        "description": "2xx response body for `POST /v5/apps/{app_id}/revoke`.",
         "properties": {
           "status": {
             "type": "string"
@@ -1606,7 +1606,7 @@
       },
       "SignedAppRevocation": {
         "additionalProperties": false,
-        "description": "Revocations stay closed: a reader rebuilds the statement bytes to verify it, and a list that\ncarries a revocation this build cannot read is refused as a whole rather than read without\nit. A new revocation form goes in a new list tree.\n\nRoot-signed revocation statement carried in `POST /v1/apps/{app_id}/revoke`\nand in top-level `revocations` of signed app lists.",
+        "description": "Revocations stay closed: a reader rebuilds the statement bytes to verify it, and a list that\ncarries a revocation this build cannot read is refused as a whole rather than read without\nit. A new revocation form goes in a new list tree.\n\nRoot-signed revocation statement carried in `POST /v5/apps/{app_id}/revoke`\nand in top-level `revocations` of signed app lists.",
         "properties": {
           "sig": {
             "type": "string"
@@ -1652,7 +1652,7 @@
       },
       "UploadTarballRequest": {
         "additionalProperties": false,
-        "description": "Request body for `POST /v1/apps/{app_id}/tarballs`.",
+        "description": "Request body for `POST /v5/apps/{app_id}/tarballs`.",
         "properties": {
           "audience": {
             "$ref": "#/components/schemas/TarballAudience"
@@ -1695,7 +1695,7 @@
         "type": "object"
       },
       "UploadTarballResponse": {
-        "description": "2xx response body for `POST /v1/apps/{app_id}/tarballs`.",
+        "description": "2xx response body for `POST /v5/apps/{app_id}/tarballs`.",
         "properties": {
           "app_id": {
             "type": "string"
@@ -1724,7 +1724,7 @@
         "type": "object"
       },
       "UsageEvent": {
-        "description": "The request body of `POST /v1/usage`: one event in its envelope. One branch per event of the usage event allowlist, each a closed object that names the event and the property keys it may carry with their values; the channel, os and arch come from their fixed lists. `props` is absent or null when the event has no properties.",
+        "description": "The request body of `POST /v5/usage`: one event in its envelope. One branch per event of the usage event allowlist, each a closed object that names the event and the property keys it may carry with their values; the channel, os and arch come from their fixed lists. `props` is absent or null when the event has no properties.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -4072,7 +4072,7 @@
       },
       "WithdrawAppRequest": {
         "additionalProperties": false,
-        "description": "Request body for `POST /v1/apps/{app_id}/withdraw`.",
+        "description": "Request body for `POST /v5/apps/{app_id}/withdraw`.",
         "properties": {
           "api_version": {
             "minimum": 0,
@@ -4095,7 +4095,7 @@
         "type": "object"
       },
       "WithdrawAppResponse": {
-        "description": "2xx response body for `POST /v1/apps/{app_id}/withdraw`.",
+        "description": "2xx response body for `POST /v5/apps/{app_id}/withdraw`.",
         "properties": {
           "status": {
             "type": "string"
@@ -4109,7 +4109,7 @@
     },
     "securitySchemes": {
       "bearerAuth": {
-        "description": "Account API key (from /api/auth/cli/register) or developer API key (ldc_<48 hex>; older keys em_<48 hex>)",
+        "description": "Account API key (from /v5/auth/cli/register) or developer API key (ldc_<48 hex>; older keys em_<48 hex>)",
         "scheme": "bearer",
         "type": "http"
       }
@@ -4122,800 +4122,6 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/auth/cli/register": {
-      "post": {
-        "operationId": "cliRegister",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CliRegisterRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CliRegisterResponse"
-                }
-              }
-            },
-            "description": "Registered account API key and user_hash"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid Ed25519 signature, timestamp, or device_id"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Registration authentication failed"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid request or account state"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service failed"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service temporarily unavailable"
-          }
-        },
-        "summary": "Self-register a node identity and issue an account API key"
-      }
-    },
-    "/api/auth/payments/checkout": {
-      "post": {
-        "operationId": "paymentsCheckout",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PaymentCheckoutRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PaymentHostedUrlResponse"
-                }
-              }
-            },
-            "description": "Hosted checkout URL"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected cloud API key"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Checkout conflicts with account state"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid or ineligible origin_app"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service failed"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service temporarily unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Create a hosted Stripe Checkout session URL"
-      }
-    },
-    "/api/auth/payments/portal": {
-      "post": {
-        "operationId": "paymentsPortal",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EmptyRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PaymentHostedUrlResponse"
-                }
-              }
-            },
-            "description": "Hosted billing portal URL"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected cloud API key"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid request or account state"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service failed"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service temporarily unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Create a hosted Stripe Billing Portal session URL"
-      }
-    },
-    "/api/auth/payments/status": {
-      "get": {
-        "operationId": "paymentsStatus",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PaymentStatusResponse"
-                }
-              }
-            },
-            "description": "Account payment status"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected cloud API key"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service failed"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service temporarily unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Inspect cloud subscription and billing state for the authenticated account"
-      }
-    },
-    "/api/auth/payments/webhook": {
-      "post": {
-        "operationId": "paymentsWebhook",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PaymentWebhookRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OkResponse"
-                }
-              }
-            },
-            "description": "Webhook accepted"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid or unsigned Stripe notification"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected Stripe-Signature"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid request or account state"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service failed"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service temporarily unavailable"
-          }
-        },
-        "summary": "Accept a Stripe thin-notification webhook; verify Stripe-Signature over the raw body"
-      }
-    },
-    "/api/developer/api-keys": {
-      "delete": {
-        "operationId": "developerKeysRevoke",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DeveloperKeyRevokeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeveloperKeyRevokeResponse"
-                }
-              }
-            },
-            "description": "Revoked confirmation"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected cloud API key"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Developer key not found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid request or account state"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service failed"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service temporarily unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Revoke a developer API key by prefix"
-      },
-      "get": {
-        "operationId": "developerKeysList",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeveloperKeyListResponse"
-                }
-              }
-            },
-            "description": "Developer API key metadata rows"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected cloud API key"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service failed"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service temporarily unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "List developer API key prefixes for the authenticated account"
-      },
-      "post": {
-        "operationId": "developerKeysCreate",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DeveloperKeyCreateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeveloperKeyCreateResponse"
-                }
-              }
-            },
-            "description": "Newly created developer API key"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected cloud API key"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Paid subscription required (code: PAID_ACCOUNT_REQUIRED)"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid request or account state"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service failed"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service temporarily unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Issue a new developer API key for app registry publication"
-      }
-    },
-    "/api/developer/earnings": {
-      "get": {
-        "operationId": "developerEarnings",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeveloperEarningsResponse"
-                }
-              }
-            },
-            "description": "Aggregate developer earnings summary"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected cloud API key"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service failed"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service temporarily unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Inspect aggregate Origin App earnings and clearing balances"
-      }
-    },
-    "/api/developer/earnings/credit": {
-      "post": {
-        "operationId": "developerEarningsCredit",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DeveloperBillCreditRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeveloperBillCreditResponse"
-                }
-              }
-            },
-            "description": "Applied billing credit receipt"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected cloud API key"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Active paid subscription required"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Requested credit exceeds available cleared earnings"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid credit amount"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service failed"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service temporarily unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Apply cleared developer earnings as a billing credit on this account's LastDB Cloud subscription"
-      }
-    },
-    "/api/developer/validate-key": {
-      "post": {
-        "operationId": "developerKeysValidate",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DeveloperKeyValidateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeveloperKeyValidateResponse"
-                }
-              }
-            },
-            "description": "Validation result for a developer API key"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid request body"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid request or account state"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Lookup failed"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service temporarily unavailable"
-          }
-        },
-        "summary": "Validate a developer API key for app-registry publication and return its user_hash and optional bindings"
-      }
-    },
     "/d/{address}": {
       "get": {
         "description": "https://{mailbox_host}/d/{address} (environments.json: mailbox_origin). Missing and empty are both 404. No account and no listing.",
@@ -5107,7 +4313,7 @@
         "x-lastdb-cloud-status": "contract-only"
       }
     },
-    "/mailbox/v1/invite-upload": {
+    "/mailbox/v5/invite-upload": {
       "post": {
         "description": "Contract only. No account. The caller presents the raw voucher and request address. LastDB Cloud hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and reserves write-once `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most 65536 bytes, bound to `size` and `sha256`, valid for 300 seconds. A later upload with the same voucher is rejected, and an existing object at `m/<address>` is refused with code `already_exists`.",
         "operationId": "mailboxInviteUpload",
@@ -5187,7 +4393,7 @@
         "x-lastdb-cloud-status": "contract-only"
       }
     },
-    "/mailbox/v1/upload": {
+    "/mailbox/v5/upload": {
       "post": {
         "description": "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned HTTPS PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes, use key `m/<address>`, and are write-once: any upload to an `m/<address>` that already exists is refused atomically with code `already_exists`, and presigned `m/` PUTs enforce `If-None-Match: *`. A deliver object is at most 10485760 bytes, uses key `d/<address>`, and while live is bound to its creating account: same-account uploads overwrite the object and restart its retention window, while a cross-account overwrite is refused with code `forbidden` and field `address`. Over quota is refused with code `rate_limited` and field `quota.bytes`. A `size` over the cap is refused with code `invalid_request` and field `size.max`. Public reads use GET /m/{address} and GET /d/{address} against the environment's `mailbox_origin` (`lastdb_node/environments.json` and runtime DEV config).",
         "operationId": "mailboxUpload",
@@ -5282,7 +4488,7 @@
         "x-lastdb-cloud-status": "contract-only"
       }
     },
-    "/mailbox/v1/voucher": {
+    "/mailbox/v5/voucher": {
       "post": {
         "description": "Contract only. An authenticated account that is currently paid registers the hash of a 32-byte voucher bound exclusively to one invite request address (`m/<address>`). LastDB Cloud stores the hash and bound address, not the raw voucher. The end is at most 86400000 milliseconds after the request. Single use: the matching invite upload burns the hash for that bound `m/<address>` only.",
         "operationId": "mailboxVoucher",
@@ -5489,7 +4695,7 @@
         "summary": "Fetch atomic signed rank document and signature"
       }
     },
-    "/v1/apps/{app_id}": {
+    "/v5/apps/{app_id}": {
       "get": {
         "operationId": "registryInspect",
         "parameters": [
@@ -5571,423 +4777,6 @@
           }
         ],
         "summary": "Inspect owned app metadata, private list prefix, and published interfaces"
-      }
-    },
-    "/v1/apps/{app_id}/revoke": {
-      "post": {
-        "operationId": "registryRevoke",
-        "parameters": [
-          {
-            "description": "Lowercase app identifier",
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SignedAppRevocation"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RevokeAppResponse"
-                }
-              }
-            },
-            "description": "Revocation confirmation"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid revocation request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected developer API key"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Root owner key required"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "App not found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Stale publisher key"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Request exceeds the registry limit"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "The registry rejected a catalog consistency check"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Registry service unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Submit a root-signed app release or key revocation"
-      }
-    },
-    "/v1/apps/{app_id}/tarballs": {
-      "post": {
-        "operationId": "registryUploadTarball",
-        "parameters": [
-          {
-            "description": "Lowercase app identifier",
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UploadTarballRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UploadTarballResponse"
-                }
-              }
-            },
-            "description": "Tarball uploaded"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid tarball request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected developer API key"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Paid subscription required or scope mismatch"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "App not found or not owned by caller"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Stale publisher key or conflicting tarball digest"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Tarball exceeds 5 MiB limit or archive limits"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Registry service unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Upload a publisher-signed immutable source tarball for an app commit"
-      }
-    },
-    "/v1/apps/{app_id}/withdraw": {
-      "post": {
-        "operationId": "registryWithdraw",
-        "parameters": [
-          {
-            "description": "Lowercase app identifier",
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WithdrawAppRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WithdrawAppResponse"
-                }
-              }
-            },
-            "description": "Withdrawal confirmation"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid withdrawal request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected developer API key"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Publisher scope required"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "App or listing not found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Stale publisher key or conflicting listing"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Request exceeds the registry limit"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "The registry rejected a catalog consistency check"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Registry service unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Withdraw a published app release from a channel and API version"
-      }
-    },
-    "/v1/health": {
-      "get": {
-        "operationId": "registryHealth",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RegistryHealthResponse"
-                }
-              }
-            },
-            "description": "Registry environment and deployed revision"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Registry service unavailable"
-          }
-        },
-        "summary": "Check app registry API health, active environment, and deployed commit"
-      }
-    },
-    "/v1/usage": {
-      "post": {
-        "operationId": "usageEvent",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UsageEvent"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Accepted"
-          },
-          "400": {
-            "description": "Invalid or refused usage event body"
-          },
-          "429": {
-            "description": "Install hourly rate limit"
-          }
-        },
-        "summary": "Ingest one anonymous usage event"
       }
     },
     "/v5/apps/{app_id}/key-rotations": {
@@ -6226,6 +5015,1217 @@
           }
         ],
         "summary": "Publish the exact bytes of a signed app release statement"
+      }
+    },
+    "/v5/apps/{app_id}/revoke": {
+      "post": {
+        "operationId": "registryRevoke",
+        "parameters": [
+          {
+            "description": "Lowercase app identifier",
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignedAppRevocation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeAppResponse"
+                }
+              }
+            },
+            "description": "Revocation confirmation"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid revocation request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected developer API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Root owner key required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "App not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Stale publisher key"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Request exceeds the registry limit"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "The registry rejected a catalog consistency check"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Submit a root-signed app release or key revocation"
+      }
+    },
+    "/v5/apps/{app_id}/tarballs": {
+      "post": {
+        "operationId": "registryUploadTarball",
+        "parameters": [
+          {
+            "description": "Lowercase app identifier",
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadTarballRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadTarballResponse"
+                }
+              }
+            },
+            "description": "Tarball uploaded"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid tarball request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected developer API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Paid subscription required or scope mismatch"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "App not found or not owned by caller"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Stale publisher key or conflicting tarball digest"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Tarball exceeds 5 MiB limit or archive limits"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Upload a publisher-signed immutable source tarball for an app commit"
+      }
+    },
+    "/v5/apps/{app_id}/withdraw": {
+      "post": {
+        "operationId": "registryWithdraw",
+        "parameters": [
+          {
+            "description": "Lowercase app identifier",
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithdrawAppRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WithdrawAppResponse"
+                }
+              }
+            },
+            "description": "Withdrawal confirmation"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid withdrawal request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected developer API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Publisher scope required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "App or listing not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Stale publisher key or conflicting listing"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Request exceeds the registry limit"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "The registry rejected a catalog consistency check"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Withdraw a published app release from a channel and API version"
+      }
+    },
+    "/v5/auth/cli/register": {
+      "post": {
+        "operationId": "cliRegister",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CliRegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CliRegisterResponse"
+                }
+              }
+            },
+            "description": "Registered account API key and user_hash"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid Ed25519 signature, timestamp, or device_id"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registration authentication failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request or account state"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
+          }
+        },
+        "summary": "Self-register a node identity and issue an account API key"
+      }
+    },
+    "/v5/auth/payments/checkout": {
+      "post": {
+        "operationId": "paymentsCheckout",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentCheckoutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentHostedUrlResponse"
+                }
+              }
+            },
+            "description": "Hosted checkout URL"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Checkout conflicts with account state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid or ineligible origin_app"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create a hosted Stripe Checkout session URL"
+      }
+    },
+    "/v5/auth/payments/portal": {
+      "post": {
+        "operationId": "paymentsPortal",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentHostedUrlResponse"
+                }
+              }
+            },
+            "description": "Hosted billing portal URL"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request or account state"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create a hosted Stripe Billing Portal session URL"
+      }
+    },
+    "/v5/auth/payments/status": {
+      "get": {
+        "operationId": "paymentsStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentStatusResponse"
+                }
+              }
+            },
+            "description": "Account payment status"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Inspect cloud subscription and billing state for the authenticated account"
+      }
+    },
+    "/v5/auth/payments/webhook": {
+      "post": {
+        "operationId": "paymentsWebhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentWebhookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            },
+            "description": "Webhook accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid or unsigned Stripe notification"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected Stripe-Signature"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request or account state"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
+          }
+        },
+        "summary": "Accept a Stripe thin-notification webhook; verify Stripe-Signature over the raw body"
+      }
+    },
+    "/v5/developer/api-keys": {
+      "delete": {
+        "operationId": "developerKeysRevoke",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeveloperKeyRevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeveloperKeyRevokeResponse"
+                }
+              }
+            },
+            "description": "Revoked confirmation"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Developer key not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request or account state"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Revoke a developer API key by prefix"
+      },
+      "get": {
+        "operationId": "developerKeysList",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeveloperKeyListResponse"
+                }
+              }
+            },
+            "description": "Developer API key metadata rows"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List developer API key prefixes for the authenticated account"
+      },
+      "post": {
+        "operationId": "developerKeysCreate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeveloperKeyCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeveloperKeyCreateResponse"
+                }
+              }
+            },
+            "description": "Newly created developer API key"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Paid subscription required (code: PAID_ACCOUNT_REQUIRED)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request or account state"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Issue a new developer API key for app registry publication"
+      }
+    },
+    "/v5/developer/earnings": {
+      "get": {
+        "operationId": "developerEarnings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeveloperEarningsResponse"
+                }
+              }
+            },
+            "description": "Aggregate developer earnings summary"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Inspect aggregate Origin App earnings and clearing balances"
+      }
+    },
+    "/v5/developer/earnings/credit": {
+      "post": {
+        "operationId": "developerEarningsCredit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeveloperBillCreditRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeveloperBillCreditResponse"
+                }
+              }
+            },
+            "description": "Applied billing credit receipt"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Active paid subscription required"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Requested credit exceeds available cleared earnings"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid credit amount"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Apply cleared developer earnings as a billing credit on this account's LastDB Cloud subscription"
+      }
+    },
+    "/v5/developer/validate-key": {
+      "post": {
+        "operationId": "developerKeysValidate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeveloperKeyValidateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeveloperKeyValidateResponse"
+                }
+              }
+            },
+            "description": "Validation result for a developer API key"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request body"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request or account state"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Lookup failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
+          }
+        },
+        "summary": "Validate a developer API key for app-registry publication and return its user_hash and optional bindings"
+      }
+    },
+    "/v5/health": {
+      "get": {
+        "operationId": "registryHealth",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistryHealthResponse"
+                }
+              }
+            },
+            "description": "Registry environment and deployed revision"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable"
+          }
+        },
+        "summary": "Check app registry API health, active environment, and deployed commit"
+      }
+    },
+    "/v5/usage": {
+      "post": {
+        "operationId": "usageEvent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsageEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Accepted"
+          },
+          "400": {
+            "description": "Invalid or refused usage event body"
+          },
+          "429": {
+            "description": "Install hourly rate limit"
+          }
+        },
+        "summary": "Ingest one anonymous usage event"
       }
     }
   },

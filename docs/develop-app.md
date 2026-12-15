@@ -260,8 +260,8 @@ preserves existing skill files at these paths.
    computes `tarball_sha256` and `size`, signs
    `{kind: "lastdb:app-tarball:v1", app_id, sha, tarball_sha256, size}` with your
    publisher or delegated CI Ed25519 key, and uploads the archive via
-   `POST /v1/apps/{app_id}/tarballs` (where the Registry validates archive
-   safety and stores it in S3) before submitting the listing to `POST /v1/apps`.
+   `POST /v5/apps/{app_id}/tarballs` (where the Registry validates archive
+   safety and stores it in S3) before submitting the listing to `POST /v5/apps/{app_id}/releases`.
    The first publish of an `app_id` claims it for your LastDB Cloud account and
    pins your root `publisher_key`; every `(app_id, app_version)` pair is
    unconditionally immutable once published.
@@ -333,8 +333,8 @@ preserves existing skill files at these paths.
 - **Automatic signed S3 tarball:** `lastdb app publish` creates
   `git archive --format=tar.gz <HEAD>` (`<= 5 MiB`), signs
   `{kind: "lastdb:app-tarball:v1", app_id, sha, tarball_sha256, size}`, and
-  uploads it via `POST /v1/apps/{app_id}/tarballs` before listing on
-  `POST /v1/apps`; `lastdb app install` and `lastdb app upgrade` fetch and
+  uploads it via `POST /v5/apps/{app_id}/tarballs` before listing on
+  `POST /v5/apps/{app_id}/releases`; `lastdb app install` and `lastdb app upgrade` fetch and
   verify this S3 archive directly instead of `git clone`.
 - **Optional daemon-free CI publishing:** run
   `lastdb app publish-key create --app <app_id>` once on your connected node and

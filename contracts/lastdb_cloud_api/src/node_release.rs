@@ -9,10 +9,21 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+macro_rules! node_list_grammar {
+    () => {
+        2
+    };
+}
+
 /// Signed node release list path template (`GET`, paired with `.sig`).
-pub const NODE_LIST_PATH_TEMPLATE: &str = "/node/v2/{channel}/{target}.json";
+pub const NODE_LIST_PATH_TEMPLATE: &str =
+    concat!("/node/v", node_list_grammar!(), "/{channel}/{target}.json");
 /// Detached signature of the signed node release list (`GET`).
-pub const NODE_LIST_SIG_PATH_TEMPLATE: &str = "/node/v2/{channel}/{target}.json.sig";
+pub const NODE_LIST_SIG_PATH_TEMPLATE: &str = concat!(
+    "/node/v",
+    node_list_grammar!(),
+    "/{channel}/{target}.json.sig"
+);
 
 /// Node list tree relative to the registry origin (`/node/v2`).
 #[must_use]
@@ -36,7 +47,7 @@ pub fn list_object_paths(channel: &str, target: &str) -> (String, String) {
 }
 
 /// The grammar of the node release list. It names the tree (`/node/v2`); it is not a field.
-pub const NODE_LIST_GRAMMAR: u32 = 2;
+pub const NODE_LIST_GRAMMAR: u32 = node_list_grammar!();
 /// The `kind` of a node release list, and the label of its signature.
 pub const NODE_LIST_KIND: &str = "node.list";
 /// Maximum downloaded byte size for a node release list or its `.sig` envelope (1 MiB).

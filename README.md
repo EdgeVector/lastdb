@@ -311,8 +311,8 @@ External developers need no AWS or S3 credentials:
   computes `tarball_sha256` and `size`, signs
   `{kind: "lastdb:app-tarball:v1", app_id, sha, tarball_sha256, size}` with your
   publisher or delegated CI Ed25519 key, and uploads it via
-  `POST /v1/apps/{app_id}/tarballs` (where the Registry validates archive safety
-  and stores it in S3) before listing on `POST /v1/apps`.
+  `POST /v5/apps/{app_id}/tarballs` (where the Registry validates archive safety
+  and stores it in S3) before listing on `POST /v5/apps/{app_id}/releases`.
 - The account is the home's LastDB Cloud account. LastDB asks LastDB Cloud for a temporary
   developer API key, sends the publish with it and revokes it when the request
   ends. LastDB Cloud issues and accepts that key only for an active paid account

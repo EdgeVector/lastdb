@@ -1064,7 +1064,7 @@ mode-0600 `private-lists.json` file under the managed apps root, and reports the
 non-secret locator `private:<env>:<account>` in its reply. `lastdb app install <app>`
 and `lastdb app list <app>` check saved private locators when `<app>` is not on
 the public list, and install receipts store `private:<env>:<account>` rather
-than the raw private URL. `lastdb app show <app>` reads `GET /v1/apps/<app>` for
+than the raw private URL. `lastdb app show <app>` reads `GET /v5/apps/<app>` for
 the owner, refreshes the saved locator, and displays the list URL (or omits the
 raw URL with `--save`).
 
@@ -1074,9 +1074,9 @@ automatically runs `git archive --format=tar.gz <HEAD>`, computes
 `tarball_sha256` and `size`, signs
 `{kind: "lastdb:app-tarball:v1", app_id, sha, tarball_sha256, size}` with the
 publisher or delegated CI Ed25519 key, and uploads it via
-`POST /v1/apps/{app_id}/tarballs` (where the Registry validates archive safety
+`POST /v5/apps/{app_id}/tarballs` (where the Registry validates archive safety
 and stores it in S3 at `tarballs/<app_id>/<sha>.tar.gz`) before listing on
-`POST /v1/apps`. The registry projects that signed metadata into the `tarballs`
+`POST /v5/apps/{app_id}/releases`. The registry projects that signed metadata into the `tarballs`
 map of `releases.signed.json`. `lastdb app install` and `lastdb app upgrade`
 fetch, verify, and unpack that S3 source tarball directly (recording
 `.lastdb-tarball-manifest.json` and a `.git/lastdb-tarball-head` detached-HEAD
@@ -1089,7 +1089,7 @@ stages and activates an unlisted local checkout through the same managed pipelin
 
 `lastdb app withdraw <app> --env <dev|prod> --channel <channel> --api-version <n> [--version <ver>]`
 uses the connected owner's temporary publishing credential and the typed
-`POST /v1/apps/<app>/withdraw` contract. The channel and positive app API are
+`POST /v5/apps/<app>/withdraw` contract. The channel and positive app API are
 explicit. Without `--version`, every eligible release of that owned interface is
 withdrawn from both signed list formats, including private lists; with
 `--version <ver>`, only that single version is yanked while remaining versions
@@ -1100,7 +1100,7 @@ private location. Withdrawal leaves installed copies and data intact.
 For a compromised release or signing key,
 `lastdb app revoke <app> [--channel <channel>] [--api-version <n>] (--version <ver> | --sha <sha> | --delegate-key <pubkey> | --publisher-key <pubkey>) [--reason <text>]`
 submits a statement signed by the root publisher key to
-`POST /v1/apps/<app>/revoke`. When `--channel` is omitted, `--delegate-key` and
+`POST /v5/apps/<app>/revoke`. When `--channel` is omitted, `--delegate-key` and
 `--publisher-key` automatically fan out across both `next` and `stable` (and
 enforcement retracts/blocks releases under that key app-wide across all
 channels); `--version` and `--sha` default to `next`. Signed revocations travel
@@ -1112,7 +1112,7 @@ grant, marking its receipt `inactive`, holding the revoked SHA in
 `rejected-source`, and refusing launches until a clean release is installed).
 
 `lastdb app rotate-key <app> --new-key <pubkey>` submits a continuity handoff
-signed by the current root publisher key to `POST /v1/apps/<app>/rotate-key`.
+signed by the current root publisher key to `POST /v5/apps/<app>/key-rotations`.
 Signed rotation links travel in the v2 catalogue so existing clients verify an
 unrevoked rotation chain from the installed receipt's publisher key to the new
 listing's key and upgrade unattended without `--accept-publisher`.

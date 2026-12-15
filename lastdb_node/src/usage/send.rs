@@ -118,7 +118,7 @@ fn post(base: &str, install_id: &str, event: &str, props: &[(String, PropValue)]
             .ok()?;
         // The answer is ignored on purpose.
         let _ = client
-            .post(format!("{base}/v1/usage"))
+            .post(format!("{base}{}", lastdb_cloud_api::auth::USAGE_PATH))
             .json(&body)
             .send()
             .await;

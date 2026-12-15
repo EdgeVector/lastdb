@@ -5,25 +5,25 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Device self-registration endpoint (`POST`).
-pub const CLI_REGISTER_PATH: &str = "/api/auth/cli/register";
+pub const CLI_REGISTER_PATH: &str = cloud_path!("/auth/cli/register");
 /// Subscription status endpoint (`GET`).
-pub const PAYMENTS_STATUS_PATH: &str = "/api/auth/payments/status";
+pub const PAYMENTS_STATUS_PATH: &str = cloud_path!("/auth/payments/status");
 /// Stripe hosted checkout session endpoint (`POST`).
-pub const PAYMENTS_CHECKOUT_PATH: &str = "/api/auth/payments/checkout";
+pub const PAYMENTS_CHECKOUT_PATH: &str = cloud_path!("/auth/payments/checkout");
 /// Stripe hosted billing portal endpoint (`POST`).
-pub const PAYMENTS_PORTAL_PATH: &str = "/api/auth/payments/portal";
+pub const PAYMENTS_PORTAL_PATH: &str = cloud_path!("/auth/payments/portal");
 /// Stripe thin-notification webhook endpoint (`POST`).
-pub const PAYMENTS_WEBHOOK_PATH: &str = "/api/auth/payments/webhook";
+pub const PAYMENTS_WEBHOOK_PATH: &str = cloud_path!("/auth/payments/webhook");
 /// Developer API keys CRUD endpoint (`POST`, `GET`, `DELETE`).
-pub const DEVELOPER_API_KEYS_PATH: &str = "/api/developer/api-keys";
+pub const DEVELOPER_API_KEYS_PATH: &str = cloud_path!("/developer/api-keys");
 /// Developer API key validation endpoint used by the app registry (`POST`).
-pub const DEVELOPER_VALIDATE_KEY_PATH: &str = "/api/developer/validate-key";
+pub const DEVELOPER_VALIDATE_KEY_PATH: &str = cloud_path!("/developer/validate-key");
 /// Anonymous usage event ingest endpoint (`POST`).
-pub const USAGE_PATH: &str = "/v1/usage";
+pub const USAGE_PATH: &str = cloud_path!("/usage");
 /// Developer Origin App earnings summary endpoint (`GET`).
-pub const DEVELOPER_EARNINGS_PATH: &str = "/api/developer/earnings";
+pub const DEVELOPER_EARNINGS_PATH: &str = cloud_path!("/developer/earnings");
 /// Developer LastDB Cloud billing credit application endpoint (`POST`).
-pub const DEVELOPER_EARNINGS_CREDIT_PATH: &str = "/api/developer/earnings/credit";
+pub const DEVELOPER_EARNINGS_CREDIT_PATH: &str = cloud_path!("/developer/earnings/credit");
 
 /// Subscription status value denoting an active paid plan.
 pub const PAYMENT_ACTIVE_STATUS: &str = "active";
@@ -47,7 +47,7 @@ pub struct OkResponse {
     pub ok: bool,
 }
 
-/// Opaque Stripe thin-notification JSON for `POST /api/auth/payments/webhook`.
+/// Opaque Stripe thin-notification JSON for `POST /v5/auth/payments/webhook`.
 ///
 /// Handlers verify `Stripe-Signature` over the exact request bytes, then decode.
 /// LastDB does not model Stripe's notification fields; unknown keys are kept.
@@ -56,7 +56,7 @@ pub struct OkResponse {
 #[serde(transparent)]
 pub struct PaymentWebhookRequest(pub serde_json::Map<String, serde_json::Value>);
 
-/// Request body for `POST /api/auth/payments/checkout`.
+/// Request body for `POST /v5/auth/payments/checkout`.
 ///
 /// `{}` starts a normal checkout; setting `origin_app` attributes the $1/month Origin App share.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,7 +93,7 @@ pub struct UsageLink {
     pub arch: String,
 }
 
-/// Request body for `POST /api/auth/cli/register`.
+/// Request body for `POST /v5/auth/cli/register`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -108,7 +108,7 @@ pub struct CliRegisterRequest {
     pub device_id: String,
 }
 
-/// 2xx response body for `POST /api/auth/cli/register`.
+/// 2xx response body for `POST /v5/auth/cli/register`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -120,7 +120,7 @@ pub struct CliRegisterResponse {
     pub user_hash: Option<String>,
 }
 
-/// 2xx response body for `GET /api/auth/payments/status`.
+/// 2xx response body for `GET /v5/auth/payments/status`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -134,7 +134,7 @@ pub struct PaymentStatusResponse {
     pub review_required: bool,
 }
 
-/// 2xx response body for `POST /api/auth/payments/checkout` and `POST /api/auth/payments/portal`.
+/// 2xx response body for `POST /v5/auth/payments/checkout` and `POST /v5/auth/payments/portal`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -143,7 +143,7 @@ pub struct PaymentHostedUrlResponse {
     pub url: String,
 }
 
-/// Request body for `POST /api/developer/validate-key`.
+/// Request body for `POST /v5/developer/validate-key`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -152,7 +152,7 @@ pub struct DeveloperKeyValidateRequest {
     pub api_key: String,
 }
 
-/// 2xx response body for `POST /api/developer/validate-key`.
+/// 2xx response body for `POST /v5/developer/validate-key`.
 ///
 /// `ok` is always true on HTTP 200. `valid` is whether the key may publish.
 /// When `valid` is true, `user_hash` is set and optional `delegate_key` /
@@ -174,7 +174,7 @@ pub struct DeveloperKeyValidateResponse {
     pub app_id: Option<String>,
 }
 
-/// Request body for `POST /api/developer/api-keys`.
+/// Request body for `POST /v5/developer/api-keys`.
 ///
 /// All fields are optional: `{}` mints a general developer key, and setting
 /// `delegate_key` (with optional `app_id`) binds a delegated CI publish key.
@@ -190,7 +190,7 @@ pub struct DeveloperKeyCreateRequest {
     pub app_id: Option<String>,
 }
 
-/// 2xx response body for `POST /api/developer/api-keys`.
+/// 2xx response body for `POST /v5/developer/api-keys`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -226,7 +226,7 @@ pub struct DeveloperKeyRow {
     pub app_id: Option<String>,
 }
 
-/// 2xx response body for `GET /api/developer/api-keys`.
+/// 2xx response body for `GET /v5/developer/api-keys`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -235,7 +235,7 @@ pub struct DeveloperKeyListResponse {
     pub keys: Vec<DeveloperKeyRow>,
 }
 
-/// Request body for `DELETE /api/developer/api-keys`.
+/// Request body for `DELETE /v5/developer/api-keys`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -243,7 +243,7 @@ pub struct DeveloperKeyRevokeRequest {
     pub prefix: String,
 }
 
-/// 2xx response body for `DELETE /api/developer/api-keys`.
+/// 2xx response body for `DELETE /v5/developer/api-keys`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -251,7 +251,7 @@ pub struct DeveloperKeyRevokeResponse {
     pub ok: bool,
 }
 
-/// 2xx response body for `GET /api/developer/earnings`.
+/// 2xx response body for `GET /v5/developer/earnings`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -267,7 +267,7 @@ pub struct DeveloperEarningsResponse {
     pub clearing_hold_days: u64,
 }
 
-/// Request body for `POST /api/developer/earnings/credit`.
+/// Request body for `POST /v5/developer/earnings/credit`.
 ///
 /// `{}` applies all available cleared cents; setting `amount_cents` applies an exact amount.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -279,7 +279,7 @@ pub struct DeveloperBillCreditRequest {
     pub amount_cents: Option<u64>,
 }
 
-/// 2xx response body for `POST /api/developer/earnings/credit`.
+/// 2xx response body for `POST /v5/developer/earnings/credit`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
