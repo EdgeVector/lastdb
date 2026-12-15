@@ -16,7 +16,7 @@
             "type": "integer"
           },
           "released_bytes": {
-            "description": "Their summed length, released from the publisher's stored bytes.",
+            "description": "Their summed length, released from the owner's stored bytes.",
             "minimum": 0,
             "type": "integer"
           }
@@ -30,8 +30,15 @@
       },
       "BlobDropRequest": {
         "additionalProperties": false,
-        "description": "`blob.drop`: drop named blobs while all stream heads are exactly as named. Only\nthe database publisher can drop blobs.",
+        "description": "`blob.drop`: drop named blobs while all stream heads are exactly as named. Only\nthe database owner can drop blobs.",
         "properties": {
+          "blob_id": {
+            "description": "The blobs to drop: 1 to 25 digests, each once, 64 lowercase hex.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "database_id": {
             "description": "The database, 64 lowercase hex.",
             "type": "string"
@@ -43,23 +50,16 @@
             },
             "type": "array"
           },
-          "sha256": {
-            "description": "The blobs to drop: 1 to 25 digests, each once, 64 lowercase hex.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
           "snapshot": {
             "$ref": "#/components/schemas/StreamPosition",
-            "description": "The head of the publisher's snapshot stream. Its manifest may not be dropped."
+            "description": "The head of the owner's snapshot stream. Its manifest may not be dropped."
           }
         },
         "required": [
           "database_id",
           "snapshot",
           "heads",
-          "sha256"
+          "blob_id"
         ],
         "type": "object"
       },
@@ -67,6 +67,10 @@
         "additionalProperties": false,
         "description": "The answer to a `blob.get`: exactly one download path, a presigned URL.",
         "properties": {
+          "blob_id": {
+            "description": "The SHA-256 of the blob, 64 lowercase hex.",
+            "type": "string"
+          },
           "bytes": {
             "description": "The length of the blob.",
             "minimum": 0,
@@ -84,10 +88,6 @@
             "description": "Headers to send with the GET, exactly as given.",
             "type": "object"
           },
-          "sha256": {
-            "description": "The SHA-256 of the blob, 64 lowercase hex.",
-            "type": "string"
-          },
           "url": {
             "description": "Presigned GET.",
             "type": "string"
@@ -97,7 +97,7 @@
           "url",
           "expires_at_ms",
           "bytes",
-          "sha256"
+          "blob_id"
         ],
         "type": "object"
       },
@@ -105,18 +105,18 @@
         "additionalProperties": false,
         "description": "`blob.get`: a presigned download of one blob.",
         "properties": {
-          "database_id": {
-            "description": "The database, 64 lowercase hex.",
+          "blob_id": {
+            "description": "The SHA-256 of the blob, 64 lowercase hex.",
             "type": "string"
           },
-          "sha256": {
-            "description": "The SHA-256 of the blob, 64 lowercase hex.",
+          "database_id": {
+            "description": "The database, 64 lowercase hex.",
             "type": "string"
           }
         },
         "required": [
           "database_id",
-          "sha256"
+          "blob_id"
         ],
         "type": "object"
       },
@@ -169,18 +169,18 @@
         "additionalProperties": false,
         "description": "One committed blob.",
         "properties": {
+          "blob_id": {
+            "description": "The SHA-256 of the blob, 64 lowercase hex.",
+            "type": "string"
+          },
           "bytes": {
             "description": "The length of the blob.",
             "minimum": 0,
             "type": "integer"
-          },
-          "sha256": {
-            "description": "The SHA-256 of the blob, 64 lowercase hex.",
-            "type": "string"
           }
         },
         "required": [
-          "sha256",
+          "blob_id",
           "bytes"
         ],
         "type": "object"
@@ -189,7 +189,7 @@
         "additionalProperties": false,
         "description": "The answer to a `blob.put`.",
         "properties": {
-          "sha256": {
+          "blob_id": {
             "description": "The SHA-256 of the blob, 64 lowercase hex.",
             "type": "string"
           },
@@ -211,7 +211,7 @@
         },
         "required": [
           "stage",
-          "sha256"
+          "blob_id"
         ],
         "type": "object"
       },
@@ -219,6 +219,10 @@
         "additionalProperties": false,
         "description": "`blob.put`: begin or commit the upload of one blob, named by the SHA-256 of its bytes.",
         "properties": {
+          "blob_id": {
+            "description": "The SHA-256 of the blob, 64 lowercase hex.",
+            "type": "string"
+          },
           "bytes": {
             "description": "The length of the blob. A relay that holds a limit on one blob answers a larger begin with\n400 `invalid_request`, field `bytes`.",
             "minimum": 0,
@@ -228,10 +232,6 @@
             "description": "The database, 64 lowercase hex.",
             "type": "string"
           },
-          "sha256": {
-            "description": "The SHA-256 of the blob, 64 lowercase hex.",
-            "type": "string"
-          },
           "stage": {
             "$ref": "#/components/schemas/BlobPutStage",
             "description": "Begin or commit."
@@ -239,7 +239,7 @@
         },
         "required": [
           "database_id",
-          "sha256",
+          "blob_id",
           "bytes",
           "stage"
         ],
@@ -279,7 +279,7 @@
             "type": "integer"
           },
           "released_bytes": {
-            "description": "The stored bytes this call released from the publisher's account.",
+            "description": "The stored bytes this call released from the owner's account.",
             "minimum": 0,
             "type": "integer"
           }
@@ -294,14 +294,14 @@
       },
       "DatabaseResetRequest": {
         "additionalProperties": false,
-        "description": "`database.reset`: erase the database while every stream the relay holds of it is exactly as\nnamed. Only the publisher of a personal database may.",
+        "description": "`database.reset`: erase the database while every stream the relay holds of it is exactly as\nnamed. Only the owner of a personal database may.",
         "properties": {
           "database_id": {
             "description": "The database, 64 lowercase hex.",
             "type": "string"
           },
           "heads": {
-            "description": "The head of every stream of the database, as `log.streams` listed them (the birth and the\nsnapshot stream included). All are the publisher's: no `signer`. At most 1024.",
+            "description": "The head of every stream of the database, as `log.streams` listed them (the creation and the\nsnapshot stream included). All are the owner's: no `signer`. At most 1024.",
             "items": {
               "$ref": "#/components/schemas/StreamPosition"
             },
@@ -344,7 +344,7 @@
             "description": "The class of the refusal."
           },
           "field": {
-            "description": "What it is about: a request field (`segment.first_seq`), a gate (`publisher`, `grant`), or\na provider (`provider.dynamo`).",
+            "description": "What it is about: a request field (`segment.first_seq`), a gate (`owner`, `grant`), or\na provider (`provider.dynamo`).",
             "type": "string"
           },
           "grant": {
@@ -392,12 +392,12 @@
           },
           {
             "const": "payment_required",
-            "description": "403: billing refuses the publisher.",
+            "description": "403: billing refuses the owner.",
             "type": "string"
           },
           {
             "const": "forbidden",
-            "description": "403: no current grant for this node key and role, or not the publisher.",
+            "description": "403: no current grant for this node key and role, or not the owner.",
             "type": "string"
           },
           {
@@ -460,8 +460,8 @@
             "description": "The database whose index was read.",
             "type": "string"
           },
-          "has_publisher": {
-            "description": "Whether the index has a publisher.",
+          "has_owner": {
+            "description": "Whether the index has a owner.",
             "type": "boolean"
           },
           "member_role": {
@@ -471,12 +471,12 @@
               "null"
             ]
           },
-          "publisher": {
-            "description": "Whether the caller is the publisher.",
+          "owner": {
+            "description": "Whether the caller is the owner.",
             "type": "boolean"
           },
-          "publisher_node_key": {
-            "description": "The publisher's node key, when known.",
+          "owner_key": {
+            "description": "The owner's node key, when known.",
             "type": [
               "string",
               "null"
@@ -493,9 +493,9 @@
         "required": [
           "database_id",
           "caller",
-          "has_publisher",
+          "has_owner",
           "any_read",
-          "publisher"
+          "owner"
         ],
         "type": "object"
       },
@@ -721,14 +721,14 @@
       },
       "LogStreamsRequest": {
         "additionalProperties": false,
-        "description": "`log.streams`: contiguous stream heads for a signer, or for the whole database when the publisher requests it.",
+        "description": "`log.streams`: contiguous stream heads for a signer, or for the whole database when the owner requests it.",
         "properties": {
           "database_id": {
             "description": "The database, 64 lowercase hex.",
             "type": "string"
           },
           "signer": {
-            "description": "Select one signer. Only the publisher can omit this to list all signers.",
+            "description": "Select one signer. Only the owner can omit this to list all signers.",
             "type": [
               "string",
               "null"
@@ -768,7 +768,7 @@
       },
       "LogTrimRequest": {
         "additionalProperties": false,
-        "description": "`log.trim`: drop what the `snapshot` entry at `seq` of `stream` covers.\nOnly the database publisher can trim.",
+        "description": "`log.trim`: drop what the `snapshot` entry at `seq` of `stream` covers.\nOnly the database owner can trim.",
         "properties": {
           "database_id": {
             "description": "The database, 64 lowercase hex.",
@@ -818,6 +818,10 @@
         "additionalProperties": false,
         "description": "A log segment in a `log.append`: the signed entries `first_seq` through `last_seq` of the\ncaller's `stream`, whose bytes are the blob `sha256` (each entry's frame after its\n4-byte big-endian length, in order). The blob is committed through `blob.put` before the append.",
         "properties": {
+          "blob_id": {
+            "description": "The SHA-256 of the blob, 64 lowercase hex.",
+            "type": "string"
+          },
           "bytes": {
             "description": "The length of the blob, at least 1.",
             "minimum": 0,
@@ -837,10 +841,6 @@
             "minimum": 0,
             "type": "integer"
           },
-          "sha256": {
-            "description": "The SHA-256 of the blob, 64 lowercase hex.",
-            "type": "string"
-          },
           "stream": {
             "description": "The stream, 64 lowercase hex.",
             "type": "string"
@@ -851,7 +851,7 @@
           "first_seq",
           "last_seq",
           "last_entry_id",
-          "sha256",
+          "blob_id",
           "bytes"
         ],
         "type": "object"
@@ -860,6 +860,10 @@
         "additionalProperties": false,
         "description": "A stored log segment as `log.read` names it, with the `blob.get` answer for its blob. The\nreader checks that the blob holds exactly entries `first_seq` through `last_seq` of the\nstream, in order, and that the id of the last one is `last_entry_id`.",
         "properties": {
+          "blob_id": {
+            "description": "The SHA-256 of the blob, 64 lowercase hex.",
+            "type": "string"
+          },
           "bytes": {
             "description": "The length of the blob.",
             "minimum": 0,
@@ -891,10 +895,6 @@
             "minimum": 0,
             "type": "integer"
           },
-          "sha256": {
-            "description": "The SHA-256 of the blob, 64 lowercase hex.",
-            "type": "string"
-          },
           "signer": {
             "description": "The signer, 64 lowercase hex.",
             "type": "string"
@@ -914,7 +914,7 @@
           "first_seq",
           "last_seq",
           "last_entry_id",
-          "sha256",
+          "blob_id",
           "bytes",
           "url",
           "expires_at_ms"
@@ -929,6 +929,10 @@
       "SnapshotFileEntry": {
         "description": "One native file listed by a [`SnapshotManifest`]. A reader skips a member it does not know.",
         "properties": {
+          "blob_id": {
+            "description": "SHA-256 digest of the file bytes, 64 lowercase hex characters.",
+            "type": "string"
+          },
           "bytes": {
             "description": "Length of the file in bytes (strictly positive; relays do not store empty blobs).",
             "minimum": 0,
@@ -937,16 +941,12 @@
           "path": {
             "description": "Relative path under the database data directory, e.g. `records/runs/<uuid>.run`.",
             "type": "string"
-          },
-          "sha256": {
-            "description": "SHA-256 digest of the file bytes, 64 lowercase hex characters.",
-            "type": "string"
           }
         },
         "required": [
           "path",
           "bytes",
-          "sha256"
+          "blob_id"
         ],
         "type": "object"
       },
@@ -1018,6 +1018,10 @@
         "additionalProperties": false,
         "description": "A stored log segment: the appended segment and its signer. The entries are in its blob.",
         "properties": {
+          "blob_id": {
+            "description": "SHA-256 of the blob.",
+            "type": "string"
+          },
           "bytes": {
             "description": "Length of the blob.",
             "minimum": 0,
@@ -1037,10 +1041,6 @@
             "minimum": 0,
             "type": "integer"
           },
-          "sha256": {
-            "description": "SHA-256 of the blob.",
-            "type": "string"
-          },
           "signer": {
             "description": "The signer of every entry in the segment.",
             "type": "string"
@@ -1056,7 +1056,7 @@
           "first_seq",
           "last_seq",
           "last_entry_id",
-          "sha256",
+          "blob_id",
           "bytes"
         ],
         "type": "object"
@@ -1103,7 +1103,7 @@
             "type": "integer"
           },
           "signer": {
-            "description": "Stream signer when different from the snapshot publisher.",
+            "description": "Stream signer when different from the snapshot owner.",
             "type": [
               "string",
               "null"
@@ -1326,7 +1326,7 @@
             "description": "Refused"
           }
         },
-        "summary": "Drop named blobs (publisher only)."
+        "summary": "Drop named blobs (owner only)."
       }
     },
     "/relay/v5/blob/get": {
@@ -1978,7 +1978,7 @@
             "description": "Refused"
           }
         },
-        "summary": "Erase a personal database with no tombstone (publisher only)."
+        "summary": "Erase a personal database with no tombstone (owner only)."
       }
     },
     "/relay/v5/log/append": {
@@ -2793,7 +2793,7 @@
             "description": "Refused"
           }
         },
-        "summary": "Drop what a snapshot entry covers (publisher only)."
+        "summary": "Drop what a snapshot entry covers (owner only)."
       }
     }
   },
