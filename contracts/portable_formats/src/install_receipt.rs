@@ -29,6 +29,7 @@ pub const RECEIPT_FILE: &str = "lastdb-app-install.json";
 /// One installed version of an app.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(extend("additionalProperties" = true)))]
 pub struct InstallReceipt {
     /// The receipt version ([`RECEIPT_VERSION`]).
     pub version: u32,
@@ -202,6 +203,7 @@ pub enum ReceiptError {
 /// The publisher-signed registry listing, in the shape the publisher signed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(extend("additionalProperties" = true)))]
 pub struct InstallListing {
     pub app_id: String,
     pub channel: String,
@@ -233,6 +235,7 @@ pub struct InstallListing {
 /// The root-signed delegation of a listing's publisher key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(extend("additionalProperties" = true)))]
 pub struct InstallPublisherDelegation {
     pub delegate_key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -243,6 +246,7 @@ pub struct InstallPublisherDelegation {
 /// The signed access declaration of a listing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(extend("additionalProperties" = true)))]
 pub struct InstallAccess {
     pub read: InstallSchemaSet,
     pub write: InstallSchemaSet,
