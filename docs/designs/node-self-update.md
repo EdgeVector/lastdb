@@ -17,7 +17,7 @@ update check, and read `lastdb upgrade --status` and `<home>/upgrade/history.jso
 | `node-release` KMS key and signing-only release role | `EdgeVector/lastdb-app-registry` (`scripts/bootstrap_node_release.py`) | M1, built |
 | Pinned public keys | `lastdb_node/environments.json` (prod), runtime DEV config | M1, built |
 | Developer ID signing and notarization of the Apple silicon archive | `scripts/release/nightly_package.py`, `scripts/release/macos_sign.py`, release workflows | M2, built |
-| `lastdbd --accepted-home-format`, `POST /api/v1/system/prepare-stop` | `lastdb_node` daemon | M3, built |
+| `lastdbd --accepted-home-format`, `POST /api/v2/system/prepare-stop` | `lastdb_node` daemon | M3, built |
 | List writer, rollout and withdraw workflows | `scripts/release/node_list.py`, `.github/workflows/node-*.yml` | M4, built |
 | `lastdb upgrade`, `lastdb service` | `lastdb_node/src/bin/lastdb/upgrade/` | M5, built |
 | Updater proof in release CI (built: `scripts/release/node_updater_proof.py`, job `proof` of `node-list-publish.yml`; DEV is listed first, the proof reads that DEV list, PROD is listed only after it passes) | release workflows | M6 |
@@ -227,7 +227,7 @@ the marker of each store, `<home>/databases/<id>/data/laststore-pack-node-v1` (a
 `fold_db/crates/core/src/storage/disk_pack/run_node.rs` (`read_stopped_node_profile`)
 checks. A build without the flag is refused.
 
-### 9.2 `POST /api/v1/system/prepare-stop`
+### 9.2 `POST /api/v2/system/prepare-stop`
 
 Owner socket only. Request: `{"upload": true, "deadline_ms": 120000, "hold_ms": 300000}`.
 
@@ -237,7 +237,7 @@ The daemon:
    `acked == head` or `deadline_ms`;
 3. answers `200 {"head": n, "acked": n, "cloud": "current" | "behind" | "off", "detail": "..."}`.
 
-Writes stay refused until the process exits, `POST /api/v1/system/prepare-stop/cancel`
+Writes stay refused until the process exits, `POST /api/v2/system/prepare-stop/cancel`
 arrives, or `hold_ms` passes with no exit; then the daemon accepts writes again. A second
 `prepare-stop` while one holds answers with the current state. Held writes stay in the
 spool; nothing is dropped.

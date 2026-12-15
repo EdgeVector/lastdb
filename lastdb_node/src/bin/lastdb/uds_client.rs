@@ -192,6 +192,12 @@ impl Client {
             {
                 envelope.error
             }
+            // A daemon of an older build answers an unknown route in its own envelope, which
+            // may lack members this build requires; the message alone says the route is unknown.
+            Ok(_) | Err(_) if status == 404 && older_unknown_route(payload) => Error::new(
+                ErrorCode::NotFound,
+                lastdb_node::lastdb_uds::UNKNOWN_ROUTE,
+            ),
             Ok(_) | Err(_) => Error::new(
                 ErrorCode::Internal,
                 format!("the {} reply {NOT_THE_CONTRACT} at HTTP {status}", R::PATH),
@@ -394,4 +400,21 @@ fn percent_encode(value: &str) -> String {
         }
     }
     out
+}
+
+/// The 404 refusal of a daemon of another build, read only for its message.
+#[derive(serde::Deserialize)]
+struct OlderRefusal {
+    error: OlderRefusalError,
+}
+
+#[derive(serde::Deserialize)]
+struct OlderRefusalError {
+    message: String,
+}
+
+/// True when `payload` is an older daemon's refusal of an unknown route.
+fn older_unknown_route(payload: &[u8]) -> bool {
+    serde_json::from_slice::<OlderRefusal>(payload)
+        .is_ok_and(|refusal| refusal.error.message == lastdb_node::lastdb_uds::UNKNOWN_ROUTE)
 }

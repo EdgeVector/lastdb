@@ -1,5 +1,5 @@
-//! The commit log line of `lastdb status`, from `/api/v1/status`, and the warm set
-//! line, from `/api/v1/db/native-status`.
+//! The commit log line of `lastdb status`, from `/api/v2/status`, and the warm set
+//! line, from `/api/v2/db/native-status`.
 
 use std::path::Path;
 use std::time::Duration;
@@ -23,7 +23,7 @@ pub(crate) fn commit_log_line(log: &StatusCommitLog) -> String {
     )
 }
 
-/// The warm set counters from `/api/v1/db/native-status`. `hits` and `misses`
+/// The warm set counters from `/api/v2/db/native-status`. `hits` and `misses`
 /// count record fetches since the daemon started: a hit is answered from
 /// memory, a miss from disk. `None` when the daemon is not serving.
 pub(crate) fn warm_set(running: bool, socket: &Path, budget: Duration) -> Option<CliWarmSet> {
@@ -62,7 +62,7 @@ pub(crate) fn warm_set_line(warm: &CliWarmSet) -> String {
     )
 }
 
-/// The database lines of `lastdb status`, from `databases` of `/api/v1/status`: how many are
+/// The database lines of `lastdb status`, from `databases` of `/api/v2/status`: how many are
 /// open, each one whose store did not open, with the cause, and each one that waits for its
 /// birth. The node serves the others.
 fn database_lines(databases: &StatusDatabasesSummary) -> Vec<String> {

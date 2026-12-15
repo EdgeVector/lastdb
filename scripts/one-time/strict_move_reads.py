@@ -71,7 +71,9 @@ def version_info(sock):
 STRICT_API = 57
 # Since 2026-12-15 the owner API version is a contract version that was reset to 1, and the owner
 # routes carry it (`/api/v<N>/`). A build that serves its versioned version route is unified.
-VERSIONED_OWNER_PROBES = ("/api/v1/version",)
+# Owner version 2 is the pre-freeze batch; version 1 builds ran on main between the reset and
+# that batch. Both are unified.
+VERSIONED_OWNER_PROBES = tuple(f"/api/v{version}/version" for version in (2, 1))
 
 
 def unified(sock, version):

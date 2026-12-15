@@ -79,7 +79,7 @@ fn header_description(operation_id: &str, header: &str) -> &'static str {
         (_, X_LASTDB_CONSUMER_PID) => "Optional process ID above 1 of the process consuming the bound socket so the daemon retains the binding while that process or process group remains alive.",
         ("appsDeclareSchema" | "databaseAppsDeclareSchema", X_LASTDB_APP) => "Optional calling app attribution. When present and different from app_id, cross-namespace retention and field_keys limits apply.",
         (_, X_LASTDB_APP) => "The app id. Required on the app socket; a bound capability socket and the owner socket do not need it.",
-        (_, X_LASTDB_CLIENT) => "Optional client label reported by GET /api/v1/ops.",
+        (_, X_LASTDB_CLIENT) => "Optional client label reported by GET /api/v2/ops.",
         (_, X_LASTDB_LAUNCHER_DIR) => "Optional launcher directory name to register for the app. Requires the app_bind extension.",
         (_, X_LASTDB_REGISTER_ONLY) => "Optional. 1 registers the launcher directory without binding a socket.",
         _ => "",

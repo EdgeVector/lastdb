@@ -1,4 +1,4 @@
-//! Owner Socket API status types: `GET /api/v1/status`, the database rows it shares with
+//! Owner Socket API status types: `GET /api/v2/status`, the database rows it shares with
 //! prepare-stop, and the cloud sync report.
 
 use std::collections::BTreeMap;
@@ -366,7 +366,7 @@ pub struct StatusCloudSyncDatabase {
     pub versions: Option<StatusVersions>,
 }
 
-/// `status.cloud_sync` of `GET /api/v1/status`. `snapshot` and `sweep` are the default (personal) database's.
+/// `status.cloud_sync` of `GET /api/v2/status`. `snapshot` and `sweep` are the default (personal) database's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]

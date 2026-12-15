@@ -7,17 +7,17 @@ pub mod headers {
     pub const X_LASTDB_APP: &str = "X-LastDB-App";
     /// Optional client label reported by `lastdb ops` on the owner socket.
     pub const X_LASTDB_CLIENT: &str = "X-LastDB-Client";
-    /// Optional positive consumer PID (`> 1`) on `POST /app/v6/x/app_bind` and `POST /api/v1/apps/bind`
+    /// Optional positive consumer PID (`> 1`) on `POST /app/v6/x/app_bind` and `POST /api/v2/apps/bind`
     /// so `lastdbd` retains the bound capability socket while the consumer process remains alive.
     pub const X_LASTDB_CONSUMER_PID: &str = "X-LastDB-Consumer-Pid";
     /// Optional retry/proposal key on `POST /app/v6/write`, `POST /app/v6/x/databases` (`create`),
-    /// and `POST /api/v1/databases`.
+    /// and `POST /api/v2/databases`.
     pub const IDEMPOTENCY_KEY: &str = "Idempotency-Key";
     /// Seconds to wait before retrying a retryable refusal (`503` or `400 key_filling`).
     pub const RETRY_AFTER: &str = "Retry-After";
-    /// Optional on `POST /api/v1/apps/bind`: the launcher directory name to register for the app.
+    /// Optional on `POST /api/v2/apps/bind`: the launcher directory name to register for the app.
     pub const X_LASTDB_LAUNCHER_DIR: &str = "X-LastDB-Launcher-Dir";
-    /// Optional on `POST /api/v1/apps/bind`: `1` registers the launcher directory without binding.
+    /// Optional on `POST /api/v2/apps/bind`: `1` registers the launcher directory without binding.
     pub const X_LASTDB_REGISTER_ONLY: &str = "X-LastDB-Register-Only";
 }
 

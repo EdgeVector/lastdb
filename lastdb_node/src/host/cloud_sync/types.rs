@@ -1,5 +1,5 @@
 //! Host tracking of cloud sync status. Wire fields are the contract types; `owned` is
-//! host-only and never appears on `/api/v1/status`.
+//! host-only and never appears on `/api/v2/status`.
 
 use std::collections::BTreeMap;
 
@@ -32,7 +32,7 @@ pub(crate) struct DatabaseSyncStatus {
 }
 
 impl DatabaseSyncStatus {
-    /// The contract row for `/api/v1/status` (no `owned`).
+    /// The contract row for `/api/v2/status` (no `owned`).
     pub(crate) fn into_row(self) -> StatusCloudSyncDatabase {
         StatusCloudSyncDatabase {
             upload: self.upload,

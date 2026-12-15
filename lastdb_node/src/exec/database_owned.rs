@@ -14,7 +14,7 @@ use crate::log_sync::Waited;
 /// The longest share link an accept reads.
 const LINK_LIMIT: usize = 4 * 1024;
 
-/// `POST /api/v1/databases`: create a database, or join one another device of this owner created.
+/// `POST /api/v2/databases`: create a database, or join one another device of this owner created.
 pub(super) async fn create(
     body: CreateDatabaseRequest,
     idempotency_key: Option<&str>,
@@ -88,7 +88,7 @@ fn valid_create_key(key: &str) -> bool {
         && key.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
-/// `GET /api/v1/databases`: every database of this node.
+/// `GET /api/v2/databases`: every database of this node.
 pub(super) async fn list(ctx: &AccessContext, host: &Host) -> Result<DatabasesListReply, Error> {
     let mut databases = Vec::new();
     for entry in &host.owned.rows() {
@@ -133,7 +133,7 @@ fn api_role(role: mutation_log::Role) -> lastdb_api::Role {
     }
 }
 
-/// `POST /api/v1/databases/accept`: register a database from a share link.
+/// `POST /api/v2/databases/accept`: register a database from a share link.
 pub(super) async fn accept(
     body: AcceptDatabaseLinkRequest,
     ctx: &AccessContext,

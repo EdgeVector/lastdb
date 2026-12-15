@@ -19,9 +19,9 @@ use crate::tags::OnlyTrue;
 pub struct LaunchEnvironment {
     /// Selected node home directory. Location only; app permissions still use the capability socket.
     pub lastdb_home: String,
-    /// Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/v1/apps/bind, or <LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock when the daemon is unavailable or the app is unbound.
+    /// Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/v2/apps/bind, or <LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock when the daemon is unavailable or the app is unbound.
     pub lastdb_socket_path: String,
-    /// The app id from the installed receipt, set on launches and registered lifecycle steps (probe, post_install). The app sends it as the X-LastDB-App header. POST /api/v1/apps/register echoes the app id it was sent, and install sends this id.
+    /// The app id from the installed receipt, set on launches and registered lifecycle steps (probe, post_install). The app sends it as the X-LastDB-App header. POST /api/v2/apps/register echoes the app id it was sent, and install sends this id.
     pub lastdb_app: String,
     /// The app data directory, <apps root>/<app>/data. It stays in place across an upgrade and a launch. The grant records this path at install.
     pub lastdb_app_data: String,
@@ -37,7 +37,7 @@ pub struct LaunchEnvironment {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub lastdb_launcher_dir: Option<String>,
-    /// Set only for an app with declared dependencies: a JSON object of app id to the reply of POST /api/v1/apps/bind (socket and data_dir) for each dependency, bound with that dependency's own grant.
+    /// Set only for an app with declared dependencies: a JSON object of app id to the reply of POST /api/v2/apps/bind (socket and data_dir) for each dependency, bound with that dependency's own grant.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]

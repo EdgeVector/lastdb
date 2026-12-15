@@ -256,7 +256,7 @@ How step 2 is built:
   one. Plan step 4 removed the named form. A value for a name the schema does not declare, in a
   stored record or in another device's entry, is dropped and never blocks the write or the replay.
   A local write that sends `alternates` is refused.
-- **The report.** `GET /api/v1/schemas` and `GET /api/v1/schema/<name>` show `key_states`; the reply of
+- **The report.** `GET /api/v2/schemas` and `GET /api/v2/schema/<name>` show `key_states`; the reply of
   `lastdb admin alternate-keys check --json` shows the work rows left.
 - **Other devices** (proven by part `keys` of `personal_database_proof.py`, steps K0 to K6 of
   `personal_proof_keys.py`, on real nodes and a reference relay). A schema update that reaches a

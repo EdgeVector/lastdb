@@ -267,7 +267,7 @@ For the released binaries, follow [Install on an Apple Silicon Mac](#install-on-
 A `Snapshot:` line (after the `Cloud sync:` line when there is one) says where the newest snapshot of the personal database is: when it
 was taken (local time), its files and size, the relay, and how far it covers this device
 (`Snapshot: none yet` before the first). If a relay refuses a snapshot file for its size, a
-`Snapshot blocked:` line says which file and why. The same facts are in `/api/v1/status` as
+`Snapshot blocked:` line says which file and why. The same facts are in `/api/v2/status` as
 `cloud_sync.snapshot`.
 
 Use `lastdb --help` to see the commands in the installed release.
@@ -392,9 +392,9 @@ changes are refused. Before publishing, `lastdb app install --from-checkout <dir
 installs an unlisted local checkout directory through the same managed pipeline.
 
 Versioned publications use only the atomic signed
-`<channel>/api/v1/<n>/releases.signed.json` catalogue (`list_version: 2`, under
-the public or private index) and `<channel>/api/v1/<n>/rank.signed.json` for schema
-and dependency ranking; legacy `<channel>/api/v1/<n>.json` (`list_version: 1`)
+`<channel>/api/v2/<n>/releases.signed.json` catalogue (`list_version: 2`, under
+the public or private index) and `<channel>/api/v2/<n>/rank.signed.json` for schema
+and dependency ranking; legacy `<channel>/api/v2/<n>.json` (`list_version: 1`)
 projections and detached `.json`/`.sig` files are retired. The catalogue
 includes current eligible release history, signed key-rotation links, signed
 revocations, and publisher-signed registry source tarball metadata

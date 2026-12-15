@@ -58,7 +58,7 @@ A second publisher device under the same node key joins an existing database wit
    - A proposal whose Lamport value is at or past the owner's clock waits for a later turn, with the rest of its stream, because the accepting entry must order after it.
    - Not accepted: the publisher signs a `heads` entry that cites the proposal. This happens when the grant does not allow it (the role at the proposal's order value; a `submit` member may change only a record whose `created_by` is its key), or when the record's winning stamp is no longer the one the proposal expected.
    - A failure that is not about the proposal (storage, signing) decides nothing; the next turn retries.
-4. The member reads the decision from the publisher's stream and keeps it as a `share/decided/<hash>` row. `POST /api/v1/databases/{id}/write/status` answers from the `mine` and `decided` rows:
+4. The member reads the decision from the publisher's stream and keeps it as a `share/decided/<hash>` row. `POST /api/v2/databases/{id}/write/status` answers from the `mine` and `decided` rows:
 
 | Status | Meaning |
 |---|---|
@@ -89,7 +89,7 @@ A shared database keeps no files of entries. Its store keeps, under `share/`, as
 
 A restart replays nothing: the rows, the head rows and the spool agree. `creation.json` under `log-sync/<id>/` holds the birth salt of a database this device minted (`../home-format.md`).
 
-A device that is behind what the relay kept after the owner's snapshot (`log.read` answers 410) takes that snapshot in the same home. A device that already wrote or proposed keeps its own stream: its numbering goes on, its unsent entries are sent, and a member keeps the status of its proposals (the `share/mine` rows are kept with the stream). The catch-up runs when the node starts, before it serves, with the code the personal database uses; a running node that reads behind restarts in place (`catch-up-at-startup.md`). While a database is not caught up, `/api/v1/status` says so in `cloud_sync.databases.<id>.catch_up`.
+A device that is behind what the relay kept after the owner's snapshot (`log.read` answers 410) takes that snapshot in the same home. A device that already wrote or proposed keeps its own stream: its numbering goes on, its unsent entries are sent, and a member keeps the status of its proposals (the `share/mine` rows are kept with the stream). The catch-up runs when the node starts, before it serves, with the code the personal database uses; a running node that reads behind restarts in place (`catch-up-at-startup.md`). While a database is not caught up, `/api/v2/status` says so in `cloud_sync.databases.<id>.catch_up`.
 
 ## What is not built
 

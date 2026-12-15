@@ -279,7 +279,7 @@ pub(in crate::exec) async fn node_route(
 }
 
 /// The schema and store routes. They act on the database the request runs in: the one
-/// `/api/v1/databases/{database}/...` names, or the default database.
+/// `/api/v2/databases/{database}/...` names, or the default database.
 pub(in crate::exec) async fn store_route(
     matched: &Matched,
     req: &UdsRequest,

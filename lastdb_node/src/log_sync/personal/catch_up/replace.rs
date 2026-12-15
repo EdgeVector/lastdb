@@ -132,7 +132,7 @@ pub(in crate::log_sync::personal) async fn pull_tail(
 /// that this device made and the relay holds is in the store when the first request reads
 /// it. On `Err` the mark stays and the node serves the store as it is: the relay could not be
 /// reached, or it refused the read, or an entry of this device waits for one the relay does
-/// not hold. `/api/v1/status` then says `applying`, the cause and whether the relay was reached
+/// not hold. `/api/v2/status` then says `applying`, the cause and whether the relay was reached
 /// ([`waits`]), and the next turn that reaches the relay reads on. An error that says the
 /// store is behind again is the caller's to act on.
 pub(super) async fn finish(

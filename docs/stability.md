@@ -64,7 +64,7 @@ nightly to stable is not promised to work.
 An app talks to a node over a local socket. The contract is the `lastdb_api`
 crate. Two numbers describe it. Both are in `contracts/lastdb_api/src/version.rs`,
 and a node reports the first to an app on `GET /app/v6/version` and both to its own CLI on
-`GET /api/v1/version`.
+`GET /api/v2/version`.
 
 | Number | Today | What it describes |
 |---|---|---|

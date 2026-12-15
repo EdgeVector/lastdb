@@ -1,4 +1,4 @@
-//! The cloud usage, upgrade and version lines of `lastdb status`, from `cloud_sync.databases.<id>` of `/api/v1/status`.
+//! The cloud usage, upgrade and version lines of `lastdb status`, from `cloud_sync.databases.<id>` of `/api/v2/status`.
 
 use lastdb_api::StatusCloudSync;
 

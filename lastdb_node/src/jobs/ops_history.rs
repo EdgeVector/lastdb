@@ -1,6 +1,6 @@
 //! The node's request history. Once a minute the daemon appends one JSON line to a file in
 //! `<home>/ops-history/`: the requests completed since the line before, in the shape of
-//! `GET /api/v1/ops`. `lastdb ops --since` reads the files and sums a window.
+//! `GET /api/v2/ops`. `lastdb ops --since` reads the files and sums a window.
 //!
 //! A line holds `ts` (unix seconds), `pid`, `start_ts` (the daemon's start), `uptime_secs`,
 //! `interval_secs` (the time since the previous line, or since the start for the first line
