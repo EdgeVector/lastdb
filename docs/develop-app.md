@@ -303,9 +303,13 @@ preserves existing skill files at these paths.
    first install never asks for it. See
    [Troubleshooting](troubleshooting.md#what---accept-publisher-means).
    Verify the installed revision matches `git rev-parse HEAD`. Publishers can
-   also use the [app-promote-stable](https://github.com/EdgeVector/.github/tree/main/app-promote-stable)
-   GitHub Action to qualify a `next`-listed release against released Homebrew
-   stable LastDB and promote it to `stable`.
+   also call the shared
+   [app-publish](https://github.com/EdgeVector/.github/blob/main/.github/workflows/app-publish.yml)
+   reusable workflow (and the
+   [app-lastdb-gates](https://github.com/EdgeVector/.github/blob/main/.github/workflows/app-lastdb-gates.yml)
+   development/release gates). Promotion qualifies against Homebrew stable and
+   waits neutrally when stable’s app API is behind the manifest’s
+   `app_api_version`.
 5. Publish that same commit to `stable` when the registry install passes.
 
    ```sh
