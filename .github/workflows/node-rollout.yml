@@ -75,6 +75,7 @@ jobs:
         env:
           ENV_NAME: ${{ matrix.env }}
           LASTDB_DEV_ENVIRONMENTS_JSON: ${{ matrix.env == 'dev' && secrets.LASTDB_DEV_ENVIRONMENTS_JSON || '' }}
+          NODE_LIST_BUCKET: ${{ vars.NODE_LIST_BUCKET }}
           FULL_VERSION: ${{ inputs.full_version || '' }}
         run: |
           set -euo pipefail
@@ -86,6 +87,7 @@ jobs:
         env:
           ENV_NAME: ${{ matrix.env }}
           LASTDB_DEV_ENVIRONMENTS_JSON: ${{ matrix.env == 'dev' && secrets.LASTDB_DEV_ENVIRONMENTS_JSON || '' }}
+          NODE_LIST_BUCKET: ${{ vars.NODE_LIST_BUCKET }}
         run: python3 scripts/release/node_list.py refresh --env "$ENV_NAME"
 
   notify:
