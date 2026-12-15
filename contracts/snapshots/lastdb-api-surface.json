@@ -352,13 +352,13 @@
         "json": [
           {
             "when": "--json",
-            "type": "VersionedInterfaceListDoc",
+            "type": "VerifiedInterfaceList",
             "list": false,
             "document": "cloud"
           },
           {
             "when": "APP --json, or APP --catalog-entry",
-            "type": "VersionedInterfaceListEntry",
+            "type": "VerifiedListEntry",
             "list": false,
             "document": "cloud"
           }
@@ -558,7 +558,7 @@
           },
           {
             "when": "--prepare FILE --json",
-            "type": "PublishAppRequest",
+            "type": "AppReleaseStatement",
             "list": false,
             "document": "cloud"
           },
