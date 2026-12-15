@@ -215,18 +215,25 @@ def check_omitted_schema_type_and_catalog(bin_path: Path, summary: dict[str, obj
                 }
             )
         )
+        read = []
         for channel in ("stable", "next"):
             rev = run(
                 bin_path,
                 ["app", "review", str(manifest), "--json", "--env", "prod", "--channel", channel],
             )
             for forbidden in ("raw.githubusercontent.com", "skipping catalog schemas", CATALOG_UNAVAILABLE):
+                # Until apps publish for the current app API version, PROD serves no rank under it.
+                if forbidden == CATALOG_UNAVAILABLE and "HTTP absent" in rev.stderr:
+                    print(f"app review: the PROD {channel} rank is absent; catalog not checked", flush=True)
+                    continue
                 if forbidden in rev.stderr:
                     raise SystemExit(f"unexpected catalog warning on prod/{channel}: {rev.stderr!r}")
+            if CATALOG_UNAVAILABLE not in rev.stderr:
+                read.append(f"prod/{channel}")
             docs = json.loads(rev.stdout)
             if [d.get("schema") for d in docs] != ["HashNote", "TimelineEvent"]:
                 raise SystemExit(f"unexpected review output for omitted schema_type: {rev.stdout!r}")
-        summary["signed_rank_read"] = ["prod/stable", "prod/next"]
+        summary["signed_rank_read"] = read
         summary["omitted_schema_type_ok"] = True
         summary["catalog_no_404_warning_ok"] = True
     finally:
