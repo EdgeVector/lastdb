@@ -28,7 +28,7 @@
       },
       "fields": {
         "note_text": {
-          "type": "String",
+          "type": "string",
           "description": "Body of the note."
         }
       }

@@ -31,8 +31,8 @@ def ranked_schema():
                   field("item_id", "Stable identifier of the ranked item."),
                   field("state", "State bucket with compound typed ordering.",
                         key={"alternate_key": {"order_by": order}}),
-                  field("severity", "Signed integer severity.", {"OneOf": ["Integer", "Null"]}),
-                  field("updated", "Timestamp ordered largest first.", "DateTime"),
+                  field("severity", "Signed integer severity.", {"one_of": ["integer", "null"]}),
+                  field("updated", "Timestamp ordered largest first.", "date_time"),
                   field("title", "Title tiebreaker that may hold #."))
 
 

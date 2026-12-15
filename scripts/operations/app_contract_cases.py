@@ -20,12 +20,12 @@ MAILBOX_OTHER = "contract-mailbox"
 ITEM, ENTRY, LISTED, ABSENT = (f"{APP}/{name}" for name in ("Item", "Entry", "Listed", "Absent"))
 THING = f"{OTHER}/Thing"
 HASH = {"primary": {"kind": "hash"}}
-HASH_RANGE = {"primary": {"kind": "hash_range", "range_type": "String"}}
+HASH_RANGE = {"primary": {"kind": "hash_range", "range_type": "string"}}
 LISTED_PER_ROUND = 25
 CASES = {}
 
 
-def field(name, description, kind="String", key=None):
+def field(name, description, kind="string", key=None):
     """One declared field: its name, type, description and optional key mark."""
     return name, kind, description, key
 

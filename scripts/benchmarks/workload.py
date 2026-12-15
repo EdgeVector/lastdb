@@ -43,8 +43,8 @@ def bucket(number):
 def benchmark_schema():
     return {
         "name": SCHEMA, "descriptive_name": SCHEMA,
-        "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"}},
-        "fields": {f: {"type": "String", "description": f"generated benchmark {f}"} for f in FIELDS},
+        "record_keys": {"primary": {"kind": "hash_range", "range_type": "string"}},
+        "fields": {f: {"type": "string", "description": f"generated benchmark {f}"} for f in FIELDS},
     }
 
 

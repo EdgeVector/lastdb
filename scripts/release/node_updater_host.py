@@ -107,7 +107,7 @@ def _seed_schema(sock):
     if _app_api_version(sock) >= app_namespace.BATCH_APP_API:
         schema = {
             "name": SCHEMA, "descriptive_name": SCHEMA, "record_keys": {"primary": {"kind": "hash"}},
-            "fields": {f: {"type": "String", "description": "Updater proof " + f, "version": 1} for f in fields},
+            "fields": {f: {"type": "string", "description": "Updater proof " + f, "version": 1} for f in fields},
         }
         call(sock, "/api/schemas/seed-system", {"isolated_copy": True, "schema": schema})
         return

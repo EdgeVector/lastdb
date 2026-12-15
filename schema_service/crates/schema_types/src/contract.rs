@@ -7,10 +7,10 @@
 //! validation, the keys of marked fields, and identity hashing.
 
 use crate::record_keys::{RecordKeyDefinition, RecordKeyKind, RecordKeys};
-use crate::{DeclarativeSchemaDefinition, DeclarativeSchemaType, FieldValueType};
+use crate::{DeclarativeSchemaDefinition, FieldValueType};
 use lastdb_api::{
     DatabasesSchema, DeclaredField, SchemaDefinition, SchemaFieldValueType,
-    SchemaRecordKeyDefinition, SchemaRecordKeyKind, SchemaRecordKeys, SchemaType,
+    SchemaRecordKeyDefinition, SchemaRecordKeyKind, SchemaRecordKeys,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -76,27 +76,6 @@ impl From<&FieldValueType> for SchemaFieldValueType {
             FieldValueType::OneOf(variants) => {
                 Self::OneOf(variants.iter().map(Into::into).collect())
             }
-        }
-    }
-}
-
-impl TryFrom<SchemaType> for DeclarativeSchemaType {
-    type Error = String;
-
-    fn try_from(value: SchemaType) -> Result<Self, String> {
-        Ok(match value {
-            SchemaType::Hash => Self::Hash,
-            SchemaType::HashRange => Self::HashRange,
-            _ => return Err(unknown("a schema type")),
-        })
-    }
-}
-
-impl From<&DeclarativeSchemaType> for SchemaType {
-    fn from(value: &DeclarativeSchemaType) -> Self {
-        match value {
-            DeclarativeSchemaType::Hash => Self::Hash,
-            DeclarativeSchemaType::HashRange => Self::HashRange,
         }
     }
 }
@@ -272,7 +251,6 @@ impl DeclarativeSchemaDefinition {
             name: self.name.clone(),
             descriptive_name: self.descriptive_name.clone(),
             purpose_statement: self.purpose_statement.clone(),
-            schema_type: (&self.schema_type).into(),
             record_keys: self.record_keys.as_ref().map(Into::into),
             file_required: self.file_required,
             fields: self.fields.clone(),

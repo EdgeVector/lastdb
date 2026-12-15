@@ -52,7 +52,7 @@ In `lastdb-app.json`, add a `note_title` entry to the `Note` schema's `fields`
 map, next to `note_id` and `note_text`, with a type and a description.
 
 ```json
-"note_title": {"type": "String", "description": "Title of the note."}
+"note_title": {"type": "string", "description": "Title of the note."}
 ```
 
 In `app.ts`, replace the `db.write` call with a write that includes `note_id`,

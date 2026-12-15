@@ -212,8 +212,8 @@ def operations(node):
         raise RuntimeError("The packaged daemon did not initialize a home in the current format")
     node.call("/api/schemas/seed-system", v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema={
         "name": SCHEMA, "descriptive_name": SCHEMA,
-        "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"}},
-        "fields": {field: {"type": "String", "description": f"generated nightly release {field}"} for field in FIELDS},
+        "record_keys": {"primary": {"kind": "hash_range", "range_type": "string"}},
+        "fields": {field: {"type": "string", "description": f"generated nightly release {field}"} for field in FIELDS},
     }))
     write(node, range(8), create=True)
     read(node, set())

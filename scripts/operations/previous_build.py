@@ -70,16 +70,43 @@ OLD_FIELD_MAPS = {"type": "field_types", "key": "field_keys", "description": "fi
                   "version": "field_versions"}
 
 
+# The snake_case field type names of this contract and the PascalCase names an older build reads.
+OLD_TYPE_NAMES = {"string": "String", "integer": "Integer", "float": "Float", "number": "Number",
+                  "boolean": "Boolean", "null": "Null", "any": "Any", "date": "Date", "date_time": "DateTime",
+                  "array": "Array", "map": "Map", "object": "Object", "one_of": "OneOf"}
+
+
+def old_type(field_type):
+    """A field type with the PascalCase names of a build from before the snake_case type names."""
+    if isinstance(field_type, str):
+        return OLD_TYPE_NAMES[field_type]
+    (name, inner), = field_type.items()
+    if name == "object":
+        inner = {member: old_type(value) for member, value in inner.items()}
+    elif name == "one_of":
+        inner = [old_type(variant) for variant in inner]
+    else:
+        inner = old_type(inner)
+    return {OLD_TYPE_NAMES[name]: inner}
+
+
 def old_list_form(schema):
     """A declaration in the list form of a build from before the `fields` map: `schema_type`, a
-    `fields` list, and one map per field member (`field_types`, `field_keys`, ...). This contract
-    no longer has that form, so only an unchecked exchange with a previous build sends it."""
+    `fields` list, one map per field member (`field_types`, `field_keys`, ...), and PascalCase type
+    names. This contract no longer has that form, so only an unchecked exchange with a previous
+    build sends it."""
     fields = schema["fields"]
     old = {k: v for k, v in schema.items() if k != "fields"}
-    old["schema_type"] = "HashRange" if schema["record_keys"]["primary"]["kind"] == "hash_range" else "Hash"
+    primary = dict(schema["record_keys"]["primary"])
+    if "range_type" in primary:
+        primary["range_type"] = old_type(primary["range_type"])
+    old["record_keys"] = {**schema["record_keys"], "primary": primary}
+    old["schema_type"] = "HashRange" if primary["kind"] == "hash_range" else "Hash"
     old["fields"] = list(fields)
     for member, old_name in OLD_FIELD_MAPS.items():
         values = {name: field[member] for name, field in fields.items() if member in field}
+        if member == "type":
+            values = {name: old_type(value) for name, value in values.items()}
         if values:
             old[old_name] = values
     return old

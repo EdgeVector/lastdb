@@ -14,8 +14,8 @@ PREP_SCHEMA_NAME = f"{TARGET_PREPARE_APP}/PrepNote"
 PREP_SCHEMA = {
     "name": PREP_SCHEMA_NAME,
     "record_keys": {"primary": {"kind": "hash"}},
-    "fields": {"id": {"type": "String", "description": "item id"},
-               "body": {"type": "String", "description": "item body"}},
+    "fields": {"id": {"type": "string", "description": "item id"},
+               "body": {"type": "string", "description": "item body"}},
 }
 
 DB_ADMIN_SCRIPT = """#!/usr/bin/env python3

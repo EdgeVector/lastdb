@@ -22,7 +22,7 @@ import v1_records as v1  # noqa: E402
 APP = "tssdkproof"
 SCHEMA = f"{APP}/Item"
 DENIED_SCHEMA = f"{APP}/Secret"
-TYPES = {"id": "String", "state": "String", "n": "Integer"}
+TYPES = {"id": "string", "state": "string", "n": "integer"}
 
 
 def declare_schema(node, name, marked=False):

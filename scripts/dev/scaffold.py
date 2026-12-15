@@ -81,8 +81,8 @@ def starter_manifest(app_id):
             "purpose_statement": "A short note owned by this app.",
             "record_keys": {"primary": {"kind": "hash"}},
             "fields": {
-                "note_id": {"type": "String", "description": "Stable opaque identifier of this note."},
-                "note_text": {"type": "String", "description": "Body of the note."},
+                "note_id": {"type": "string", "description": "Stable opaque identifier of this note."},
+                "note_text": {"type": "string", "description": "Body of the note."},
             },
         }],
         "install": {

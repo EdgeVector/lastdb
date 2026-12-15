@@ -1223,13 +1223,13 @@ reports the marks in its map `field_keys`.
 
 ```
 "fields": {
-  "state":      { "type": "String",
+  "state":      { "type": "string",
                   "key": { "alternate_key": { "order_by": [ "severity",
                     { "field": "updated_at", "order": "largest_first" }, "slug" ] } } },
-  "symptom":    { "type": "String", "key": { "alternate_key": true } },
-  "updated_at": { "type": "DateTime", "key": { "sorted": "largest_first" } },
-  "severity":   { "type": "Integer" },
-  "slug":       { "type": "String" } }
+  "symptom":    { "type": "string", "key": { "alternate_key": true } },
+  "updated_at": { "type": "date_time", "key": { "sorted": "largest_first" } },
+  "severity":   { "type": "integer" },
+  "slug":       { "type": "string" } }
 ```
 
 - `"alternate_key": true` finds records by the field's value.
@@ -1238,11 +1238,12 @@ reports the marks in its map `field_keys`.
   field name, or `{ "field": f, "order": "largest_first" }`. At most 8 parts.
 - `"sorted": "ascending"` or `"largest_first"` lists every record in the
   field's order. A field is an alternate key or sorted, not both.
-- Each part is ordered by its field's type: an Integer as a number, a DateTime
-  by the instant, a Date by the day, a Boolean false before true, a String as
-  text. Largest first is for Integer, Date, DateTime and Boolean. Records that
+- Each part is ordered by its field's type: an `integer` as a number, a
+  `date_time` by the instant, a `date` by the day, a `boolean` false before
+  true, a `string` as text. Largest first is for `integer`, `date`, `date_time`
+  and `boolean`. Records that
   tie on every part come in the order of their primary key.
-- A mark names declared fields with a declared type. A Float or a Number field
+- A mark names declared fields with a declared type. A `float` or a `number` field
   cannot be a key or an order part; the declaration is refused with that
   reason. A schema has at most 16 keys, marked fields and sorted fields
   together. `record_keys` holds only `primary`: a declaration that sends
@@ -1325,14 +1326,17 @@ POST /api/v2/databases/{id}/apps/declare-schema
 { "app_id": "social", "schema": { "name": "social/Comment",
   "record_keys": { "primary": { "kind": "hash" } },
   "fields": {
-    "id":   { "type": "String", "description": "comment id", "version": 1 },
-    "text": { "type": "String", "description": "comment text", "version": 1 } } } }
+    "id":   { "type": "string", "description": "comment id", "version": 1 },
+    "text": { "type": "string", "description": "comment text", "version": 1 } } } }
 ```
 
 `schema` is the declaration. `fields` maps each field name to an object with
 a required `type` and optional `key` (the field's alternate-key or sort mark),
 `description`, `classifications` (a list), `interest_category`, and `version`
-(1 when omitted). Beside `fields`, a declaration has `name`, `record_keys`
+(1 when omitted). A `type` is one of `string`, `integer`, `float`, `number`,
+`boolean`, `null`, `any`, `date` and `date_time`, or a one-key object:
+`{"array": T}`, `{"map": T}` (any keys, values of type T),
+`{"object": {"name": T, ...}}` or `{"one_of": [T, ...]}`. Beside `fields`, a declaration has `name`, `record_keys`
 (required), and optional `descriptive_name`, `purpose_statement`, and
 `file_required`. The layout follows `record_keys.primary.kind`. The node
 computes the field hashes and the schema id. Any other member, such as the old
@@ -1368,7 +1372,7 @@ Schema declarations follow a two-level model — **Declaration (by hash,
   that name:
   - **Immutable core (HTTP 409 on mismatch):** `owner_app_id`,
     `descriptive_name`, `file_required`, primary key shape
-    (`record_keys.primary`), types of overlapping fields (except `Any` narrowing
+    (`record_keys.primary`), types of overlapping fields (except `any` narrowing
     to a concrete type), and conflicting non-empty field descriptions
     (omitting an optional description on an already-installed field preserves
     the installed description).

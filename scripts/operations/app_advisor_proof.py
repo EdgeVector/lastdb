@@ -178,7 +178,7 @@ def check_scaffold(bin_path: Path, summary: dict[str, object]) -> None:
                 isinstance(field, dict) and "type" in field for field in note["fields"].values()):
             raise SystemExit(f"scaffold schema must map each field to its type: {note!r}")
         declared_types = {name: field["type"] for name, field in note["fields"].items()}
-        if declared_types.get("note_id") != "String" or declared_types.get("note_text") != "String":
+        if declared_types.get("note_id") != "string" or declared_types.get("note_text") != "string":
             raise SystemExit(f"scaffold schema lost its field types: {note!r}")
         summary["new_ok"] = True
         summary["new_stdout"] = new.stdout.strip()
@@ -200,17 +200,17 @@ def check_layout_from_record_keys_and_catalog(bin_path: Path, summary: dict[str,
                             "purpose_statement": "Hash-keyed note; the layout follows its primary key.",
                             "record_keys": {"primary": {"kind": "hash"}},
                             "fields": {
-                                "note_id": {"type": "String", "description": "Opaque note id."},
-                                "note_body": {"type": "String"},
+                                "note_id": {"type": "string", "description": "Opaque note id."},
+                                "note_body": {"type": "string"},
                             },
                         },
                         {
                             "name": "TimelineEvent",
                             "purpose_statement": "HashRange event; the layout follows its primary key.",
                             "record_keys": {
-                                "primary": {"kind": "hash_range", "range_type": "DateTime"},
+                                "primary": {"kind": "hash_range", "range_type": "date_time"},
                             },
-                            "fields": {"stream_id": {"type": "String"}, "occurred_at": {"type": "DateTime"}},
+                            "fields": {"stream_id": {"type": "string"}, "occurred_at": {"type": "date_time"}},
                         },
                     ],
                 }

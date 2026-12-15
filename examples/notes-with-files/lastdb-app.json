@@ -24,24 +24,24 @@
       "record_keys": {
         "primary": {
           "kind": "hash_range",
-          "range_type": "String"
+          "range_type": "string"
         }
       },
       "fields": {
         "notebook_id": {
-          "type": "String",
+          "type": "string",
           "description": "Notebook that holds the note. This is the hash of the key."
         },
         "note_id": {
-          "type": "String",
+          "type": "string",
           "description": "Time-ordered identifier of the note. This is the range of the key."
         },
         "note_title": {
-          "type": "String",
+          "type": "string",
           "description": "Short title of the note."
         },
         "note_tag": {
-          "type": "String",
+          "type": "string",
           "key": {
             "alternate_key": true
           },

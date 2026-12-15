@@ -12,19 +12,19 @@
       },
       "fields": {
         "title": {
-          "type": "String",
+          "type": "string",
           "description": "Album title."
         },
         "description": {
-          "type": "String",
+          "type": "string",
           "description": "Album description."
         },
         "cover_photo_id": {
-          "type": "String",
+          "type": "string",
           "description": "photo_id of the cover photo."
         },
         "created_at": {
-          "type": "DateTime",
+          "type": "date_time",
           "description": "When this album was created, RFC 3339."
         }
       }
@@ -39,20 +39,20 @@
       "record_keys": {
         "primary": {
           "kind": "hash_range",
-          "range_type": "String"
+          "range_type": "string"
         }
       },
       "fields": {
         "photo_id": {
-          "type": "String",
+          "type": "string",
           "description": "photo_id of the photo in this album."
         },
         "added_by": {
-          "type": "String",
+          "type": "string",
           "description": "person_id of who added it."
         },
         "position": {
-          "type": "Integer",
+          "type": "integer",
           "description": "Order within the album. Lower comes first."
         }
       }
@@ -71,43 +71,43 @@
       },
       "fields": {
         "photo_taken_at": {
-          "type": "DateTime",
+          "type": "date_time",
           "description": "When the photo was taken, RFC 3339."
         },
         "photo_caption": {
-          "type": "String",
+          "type": "string",
           "description": "Caption."
         },
         "image_width_pixels": {
-          "type": "Integer",
+          "type": "integer",
           "description": "Width in pixels after EXIF orientation."
         },
         "image_height_pixels": {
-          "type": "Integer",
+          "type": "integer",
           "description": "Height in pixels after EXIF orientation."
         },
         "file_media_type": {
-          "type": "String",
+          "type": "string",
           "description": "Media type of the original file."
         },
         "file_size_bytes": {
-          "type": "Integer",
+          "type": "integer",
           "description": "Byte length of the original file."
         },
         "camera_make": {
-          "type": "String",
+          "type": "string",
           "description": "Camera manufacturer."
         },
         "camera_model": {
-          "type": "String",
+          "type": "string",
           "description": "Camera model."
         },
         "geographic_latitude_degrees": {
-          "type": "Float",
+          "type": "float",
           "description": "Latitude in decimal degrees."
         },
         "geographic_longitude_degrees": {
-          "type": "Float",
+          "type": "float",
           "description": "Longitude in decimal degrees."
         }
       }
@@ -122,30 +122,30 @@
       "record_keys": {
         "primary": {
           "kind": "hash_range",
-          "range_type": "String"
+          "range_type": "string"
         }
       },
       "fields": {
         "target": {
           "type": {
-            "Object": {
-              "database": "String",
-              "schema": "String",
-              "key": "String"
+            "object": {
+              "database": "string",
+              "schema": "string",
+              "key": "string"
             }
           },
           "description": "The record this comment is about: database, schema, and key."
         },
         "author_id": {
-          "type": "String",
+          "type": "string",
           "description": "person_id of the author."
         },
         "social_comment_text": {
-          "type": "String",
+          "type": "string",
           "description": "Comment text."
         },
         "created_at": {
-          "type": "DateTime",
+          "type": "date_time",
           "description": "When the comment was written, RFC 3339."
         }
       }
@@ -164,27 +164,27 @@
       },
       "fields": {
         "title": {
-          "type": "String",
+          "type": "string",
           "description": "Optional post title."
         },
         "body": {
-          "type": "String",
+          "type": "string",
           "description": "Post text."
         },
         "kind": {
-          "type": "String",
+          "type": "string",
           "description": "Post kind: text, photos, or album."
         },
         "album_id": {
-          "type": "String",
+          "type": "string",
           "description": "Optional album_id when this post refers to an album."
         },
         "created_at": {
-          "type": "DateTime",
+          "type": "date_time",
           "description": "When this post was created, RFC 3339."
         },
         "updated_at": {
-          "type": "DateTime",
+          "type": "date_time",
           "description": "When this post was last updated, RFC 3339."
         }
       }
@@ -199,26 +199,26 @@
       "record_keys": {
         "primary": {
           "kind": "hash_range",
-          "range_type": "String"
+          "range_type": "string"
         }
       },
       "fields": {
         "target": {
           "type": {
-            "Object": {
-              "database": "String",
-              "schema": "String",
-              "key": "String"
+            "object": {
+              "database": "string",
+              "schema": "string",
+              "key": "string"
             }
           },
           "description": "The record this reaction is about: database, schema, and key."
         },
         "kind": {
-          "type": "String",
+          "type": "string",
           "description": "Reaction kind: like, love, laugh, wow, sad, or care."
         },
         "created_at": {
-          "type": "DateTime",
+          "type": "date_time",
           "description": "When this reaction was written, RFC 3339."
         }
       }
@@ -237,19 +237,19 @@
       },
       "fields": {
         "node_key": {
-          "type": "String",
+          "type": "string",
           "description": "Node key of this member. The hash coordinate is this key."
         },
         "display_name": {
-          "type": "String",
+          "type": "string",
           "description": "Name shown for this member."
         },
         "joined_at": {
-          "type": "DateTime",
+          "type": "date_time",
           "description": "When this member joined, RFC 3339."
         },
         "avatar_photo_id": {
-          "type": "String",
+          "type": "string",
           "description": "photo_id of the avatar. Only the owner's card stores one."
         }
       }

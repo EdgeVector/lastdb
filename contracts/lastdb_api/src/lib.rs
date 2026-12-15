@@ -157,7 +157,7 @@ pub use schema_def::{
     RetentionStatus, SchemaAlternateKeyMark, SchemaAlternateKeyState, SchemaDefinition,
     SchemaFieldKey, SchemaFieldOrder, SchemaFieldValueType, SchemaListRow, SchemaOrderBy,
     SchemaOrderPart, SchemaOrderedField, SchemaRecordKeyDefinition, SchemaRecordKeyKind,
-    SchemaRecordKeys, SchemaState, SchemaType, SchemaWithState,
+    SchemaRecordKeys, SchemaState, SchemaWithState,
 };
 pub use sdk_routes::{
     AcceptDatabaseLinkRequest, CliOpsCommitLog, CliOpsJson, CliOpsSinceJson, CliOpsWindow,

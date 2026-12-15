@@ -13,14 +13,13 @@ use lastdb_api::route::{
     DatabasesCreateRoute, DatabasesListRoute, DatabasesRoute, ListSchemasRoute, ReadRoute,
     VersionRoute, WriteRoute,
 };
-use lastdb_api::schema_parts::SchemaType;
 use lastdb_api::write::{OpCreate, WriteCreate, WriteItem, WriteReply, WriteRequest};
 use lastdb_api::{
     AppDeclareSchemaRequest, CreateDatabaseRequest, DatabaseName, DatabaseSelector,
     DatabasesGrantsRequest, DatabasesListItem, DatabasesReply, DatabasesRequest, DatabasesSchema,
     DeclaredField,
     ErrorCode, Key, KeyInput, ListSchemasQuery, SchemaDefinition, SchemaFieldKey, SchemaListRow,
-    SchemaName, VersionReply,
+    SchemaName, SchemaRecordKeyKind, VersionReply,
 };
 
 use crate::uds_client::{describe, Client};
@@ -254,16 +253,16 @@ pub(super) fn declare_schema(
 /// description, classifications, interest category and version. The schema id depends only
 /// on the name, the primary key, the field types and file_required, so it does not move.
 fn to_declared(definition: &SchemaDefinition) -> Result<DatabasesSchema, String> {
-    if definition.schema_type == SchemaType::Unknown {
-        return Err(format!(
-            "schema_type {:?} cannot be declared; a declaration is Hash or HashRange",
-            definition.schema_type
-        ));
-    }
     let record_keys = definition
         .record_keys
         .clone()
         .ok_or_else(|| "the definition has no record_keys".to_owned())?;
+    if record_keys.primary.kind == SchemaRecordKeyKind::Unknown {
+        return Err(
+            "the primary key kind cannot be declared; a declaration is hash or hash_range"
+                .to_owned(),
+        );
+    }
     let fields = definition
         .field_types
         .iter()

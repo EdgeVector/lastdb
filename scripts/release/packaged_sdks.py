@@ -24,7 +24,7 @@ from harness import poll_until  # noqa: E402  (nightly_probe puts scripts/ on sy
 import v1_records as v1  # noqa: E402
 
 SDK_APP = "packagedsdk"
-SDK_FIELDS = {"id": "String", "text": "String"}
+SDK_FIELDS = {"id": "string", "text": "string"}
 
 
 TS_CONSUMER = """\

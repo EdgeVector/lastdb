@@ -9,23 +9,23 @@
   },
   "fields": {
     "issue_id": {
-      "type": "String",
+      "type": "string",
       "description": "the stable opaque identifier of an issue"
     },
     "project_id": {
-      "type": "String",
+      "type": "string",
       "description": "the stable opaque identifier of the project that owns the issue"
     },
     "issue_created_at": {
-      "type": "DateTime",
+      "type": "date_time",
       "description": "the timestamp when the issue was created"
     },
     "issue_title": {
-      "type": "String",
+      "type": "string",
       "description": "the title of the issue"
     },
     "user_id": {
-      "type": "String",
+      "type": "string",
       "description": "a stable opaque identifier for a user"
     }
   }
