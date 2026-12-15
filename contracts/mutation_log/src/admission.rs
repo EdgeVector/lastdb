@@ -109,10 +109,11 @@ pub fn admit(
             StreamKind::Proposal => matches!(role, Some(Role::Submit | Role::Write)),
         },
         // A kind this build does not know is deposited as a direct entry is: under `write`.
-        Operation::Deposit(SignedEntry::NotUnderstood { .. }) => role == Some(Role::Write),
+        Operation::Deposit(SignedEntry::NotUnderstood { .. })
+        | Operation::WriteDirect
+        | Operation::BlobPut => role == Some(Role::Write),
         Operation::Deposit(_) => false,
         Operation::Propose => may_propose(role),
-        Operation::WriteDirect | Operation::BlobPut => role == Some(Role::Write),
         Operation::ListStreams | Operation::Read => grants.may_read_at(caller, at_ms),
         Operation::DepositSegment | Operation::Trim | Operation::BlobDrop => {
             return Err(Refused::OwnerOnly);
