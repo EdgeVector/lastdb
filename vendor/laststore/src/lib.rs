@@ -29,6 +29,8 @@ pub enum Error {
     ReadBudgetExceeded,
     /// A mutation cannot reserve its bounded write resources.
     WriteCapacity(String),
+    /// The bytes are of a later version than this build reads: not damage.
+    NeedsNewer(String),
 }
 
 impl fmt::Display for Error {
@@ -41,6 +43,7 @@ impl fmt::Display for Error {
             Self::HomeBusy(s) => write!(f, "home busy: {s}"),
             Self::ReadBudgetExceeded => f.write_str("read resource limit exceeded"),
             Self::WriteCapacity(s) => write!(f, "write capacity unavailable: {s}"),
+            Self::NeedsNewer(s) => write!(f, "this store needs a newer LastDB: {s}"),
         }
     }
 }
@@ -177,8 +180,19 @@ pub(crate) mod frame {
     }
 
     fn decode_header(bytes: &[u8; HEADER_SIZE]) -> Result<(Uuid, u64, usize, u8)> {
-        if bytes[..4] != MAGIC || bytes[4] != VERSION || bytes[5] & !FLAG_ZSTD != 0 {
+        if bytes[..4] != MAGIC {
             return Err(Error::AeadAuthFail);
+        }
+        // S3: another block version or an unknown flag is a later layout, not damage.
+        if bytes[4] != VERSION || bytes[5] & !FLAG_ZSTD != 0 {
+            return Err(Error::NeedsNewer(format!(
+                "a block has version {} and flags {:#04x}",
+                bytes[4], bytes[5]
+            )));
+        }
+        // Reserved bytes are zero; a reader requires it.
+        if bytes[6..16] != [0; 10] {
+            return Err(corrupt("reserved block header bytes are not zero"));
         }
         let counter = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
         let len = usize::try_from(u64::from_le_bytes(bytes[24..32].try_into().unwrap()))

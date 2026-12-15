@@ -189,6 +189,42 @@ pub(super) async fn fetch_manifest(
     Ok(list)
 }
 
+/// Check the snapshot layout before any download. The `layout` entry of this build's layout has
+/// the digest of its bytes; another entry is fetched in memory (it is a few bytes) and read: a
+/// later layout needs a newer LastDB, and bytes that are not a layout marker are damage.
+async fn check_layout(
+    client: &RelayClient,
+    database_id: &str,
+    list: &Manifest,
+) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    const MAX_LAYOUT_BYTES: u64 = 128;
+    let entry = list
+        .files
+        .iter()
+        .find(|file| file.path == disk_format::layout::LAYOUT_FILE)
+        .ok_or("the snapshot names no layout")?;
+    let ours = app_identity_crypto::hex_lower(&Sha256::digest(disk_format::versions::LAYOUT_BYTES));
+    if entry.sha256 == ours {
+        return Ok(());
+    }
+    if entry.bytes > MAX_LAYOUT_BYTES {
+        return Err("the layout marker of the snapshot is damaged".into());
+    }
+    let bytes = client
+        .blob_get_bytes(database_id, &entry.sha256, entry.bytes)
+        .await?;
+    match disk_format::snapshot::read_layout(&bytes) {
+        disk_format::snapshot::Layout::Known => Ok(()),
+        disk_format::snapshot::Layout::Other(number) => Err(format!(
+            "the snapshot is of layout {number}; it needs a newer LastDB"
+        )),
+        disk_format::snapshot::Layout::Damaged => {
+            Err("the layout marker of the snapshot is damaged".into())
+        }
+    }
+}
+
 /// Fetch every file of the manifest into `data`, checking length and digest.
 async fn install_files(
     client: &RelayClient,
@@ -196,8 +232,14 @@ async fn install_files(
     data: &Path,
     list: &Manifest,
 ) -> Result<(), String> {
+    check_layout(client, database_id, list).await?;
     manifest::create_layout(data).map_err(|error| error.to_string())?;
-    for file in &list.files {
+    // S4: a file this build does not know is skipped; the manifest still names it.
+    for file in list
+        .files
+        .iter()
+        .filter(|file| manifest::is_native(&file.path))
+    {
         client
             .blob_get(
                 database_id,

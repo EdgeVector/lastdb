@@ -81,7 +81,6 @@ impl TryFrom<String> for StreamId {
 /// Primary or alternate record key (`hash` / `range`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct KeyValueRow {
     pub hash: Option<String>,
     pub range: Option<String>,
@@ -133,7 +132,6 @@ impl fmt::Display for KeyValueRow {
 /// Logical stream position (`source_stream`, `sequence`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct PositionRow {
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub source_stream: StreamId,
@@ -155,7 +153,6 @@ impl PositionRow {
 /// Last-writer-wins record stamp (`authored_at_ms`, `position`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct StampRow {
     pub authored_at_ms: u64,
     pub position: PositionRow,
@@ -169,7 +166,6 @@ pub const UPDATED_BY_META_KEY: &str = "updated_by";
 /// Optional metadata stored inside [`StoredRecordRow`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct RecordMetadataRow {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -197,7 +193,6 @@ impl RecordMetadataRow {
 /// File attachment marker inside [`StoredRecordRow`] and [`InlineFileRow`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct FileMarkerRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -232,7 +227,6 @@ impl FileMarkerRow {
 /// Inline file payload row stored under `records/fi:<schema>:<key>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct InlineFileRow {
     pub marker: FileMarkerRow,
     pub data: String,
@@ -251,7 +245,6 @@ impl InlineFileRow {
 /// Record value row stored under `records/rk:<schema>:<key>` (version `v = 3`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct StoredRecordRow {
     pub v: u8,
     pub key: KeyValueRow,
@@ -278,7 +271,6 @@ pub struct StoredRecordRow {
 /// Applied delete tombstone stored under `records/ad:<schema>:<key>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct AppliedDeleteRow {
     pub authored_at_ms: u64,
     pub delete_position: PositionRow,
@@ -305,7 +297,6 @@ impl From<AppliedDeleteRow> for StampRow {
 /// Delete audit ledger entry stored under `records/dellog\0<ts:020>:<uuid>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct RecordDeleteLedgerRow {
     pub verb: String,
     pub at: String,
@@ -319,7 +310,6 @@ pub struct RecordDeleteLedgerRow {
 /// Alternate-key index row stored under `records/ak:<key_id>:<value>:<primary>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct AlternateEntryRow {
     pub primary: KeyValueRow,
     pub matched: KeyValueRow,

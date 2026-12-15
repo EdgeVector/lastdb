@@ -342,6 +342,32 @@ pub fn is_canonical_lowercase_uuid(s: &str) -> bool {
     true
 }
 
+/// S4: whether a path this build does not know may stand in a snapshot. A later layout may add
+/// files; a reader skips such a path (it does not fetch or install it) when the path fits, and
+/// refuses the snapshot when it does not. A path fits when it is relative, each part is a plain
+/// name of `a-z`, `0-9`, `.`, `_` and `-` (not `.` or `..`), it has at most 8 parts and 255
+/// bytes, and it is none of this build's local files (`SNAPSHOT_EXCLUDED_PATHS`).
+#[must_use]
+pub fn snapshot_path_fits(path: &str) -> bool {
+    let plain = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+    };
+    let local = SNAPSHOT_EXCLUDED_PATHS.iter().any(|excluded| {
+        excluded
+            .strip_suffix('/')
+            .map_or(path == *excluded, |folder| {
+                path.strip_prefix(folder)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+    });
+    path.len() <= 255 && path.split('/').count() <= 8 && path.split('/').all(plain) && !local
+}
+
 /// Return `true` iff `path` (relative to `<id>/data/`) is permitted inside a snapshot manifest:
 /// the layout marker, either store's `CURRENT` / `store`, or
 /// `(records|blobs)/runs/<canonical-lowercase-uuid>.run`.

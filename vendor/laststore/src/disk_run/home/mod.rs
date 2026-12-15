@@ -67,11 +67,21 @@ fn read_descriptor(path: &Path) -> Result<Uuid> {
     }
     file.read_exact(&mut buf)?;
     let crc = u32::from_le_bytes(buf[CRC_AT..].try_into().unwrap());
-    if buf[..VERSION_AT] != DESCRIPTOR_MAGIC[..]
-        || buf[VERSION_AT..VERSION_AT + 4] != disk_format::binary::RUN_HOME_VERSION.to_le_bytes()
-        || crc != crc32fast::hash(&buf[..CRC_AT])
-    {
-        return Err(corrupt("unsupported home descriptor"));
+    if buf[..VERSION_AT] != DESCRIPTOR_MAGIC[..] || crc != crc32fast::hash(&buf[..CRC_AT]) {
+        return Err(corrupt("damaged store descriptor"));
+    }
+    // S3: another descriptor version is a later layout, not damage.
+    let version = u32::from_le_bytes(buf[VERSION_AT..VERSION_AT + 4].try_into().unwrap());
+    if version != disk_format::binary::RUN_HOME_VERSION {
+        return Err(Error::NeedsNewer(format!(
+            "the store descriptor has version {version}"
+        )));
+    }
+    // Reserved bytes are zero; a reader requires it.
+    let zero = disk_format::binary::DESCRIPTOR_ZERO_AT..ID_AT;
+    let second = disk_format::binary::DESCRIPTOR_SECOND_ZERO_AT..CRC_AT;
+    if buf[zero].iter().chain(&buf[second]).any(|&b| b != 0) {
+        return Err(corrupt("reserved store descriptor bytes are not zero"));
     }
     let id = Uuid::from_slice(&buf[ID_AT..ID_AT + 16]).unwrap();
     (!id.is_nil())

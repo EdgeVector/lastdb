@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 /// One relay of the owner's list: an element of the `share/relays` row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct ShareRelayRow {
     pub url: String,
 }
@@ -19,7 +18,6 @@ pub struct ShareRelayRow {
 /// The newest entry of one owner device: an element of the `share/heads` row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct ShareHeadRow {
     /// 64 lowercase hex characters.
     pub device_id: String,
@@ -41,7 +39,6 @@ pub enum GrantRoleRow {
 /// The signed grant a request produced, kept so a retry of the request answers the same.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct GrantOperationGrantRow {
     pub user_hash: String,
     pub database_id: String,
@@ -61,7 +58,6 @@ pub struct GrantOperationGrantRow {
 /// `metadata/signed-log:operation/grant/<sha256(scope)>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct GrantOperationRow {
     /// SHA-256 of the request, lowercase hex.
     pub request_hash: String,

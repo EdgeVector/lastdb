@@ -1,4 +1,4 @@
-# The format 25 home
+# The format 26 home
 
 > **Non-normative guide.** The canonical machine-checked disk format contract lives
 > in [`contracts/disk_format/`](../contracts/disk_format/) (versions, binary headers,
@@ -30,6 +30,16 @@ names the snapshot layout and no longer the home format, which moved to the loca
 `runs/<uuid>.run`; magics `LDBSTORE`, `LDBCUR\0\0`, `LDBF` (version 1), `LDBRUN\0\0`; and keys by the Unified key
 rule: `store.records`, `store.blobs`, `store.block`, `key.blob`, `key.blob-nonce`, `key.blind`. Every encrypted
 byte and every record key differs from format 24.
+Format 26 (2026-12-15) applies the snapshot reader rules of step 7. A row of the store skips a
+member it does not know (no stored row type refuses one), and the snapshot manifest skips one too
+and requires `version`; another manifest version needs a newer LastDB. Top and index blocks skip
+bytes after their known members (S1). Another block version or an unknown block flag, another
+data file footer version and another store descriptor version need a newer LastDB and are not
+damage (S3). Reserved bytes are zero, and a reader requires it: block header bytes 6 to 15,
+footer bytes 56 to 59, descriptor bytes 12 to 15 and 32 to 59. A reader uses the probe count a
+bloom filter states (S5). A path in a snapshot this build does not know is skipped when it fits
+and refused when it does not (S4), and the `layout` entry is read before any download. The
+4096-file cap is a writer limit, not part of the format.
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 
@@ -125,12 +135,12 @@ not decided (`designs/one-database-type.md`, section 9).
                              relay, and how this node holds the read key (derived from its seed,
                              or given with the link it came by). `default_id` names the default one.
                              A row holds exactly these members; any other member is refused.
-                             `FORMAT` (2), `HOME_FORMAT` (25)
+                             `FORMAT` (2), `HOME_FORMAT` (26)
     <id>/                    one folder for every database, the default one included. The default
                              database, one this node made and one it received differ only in their ids
       data/                  the store
         layout                   [S] 15 bytes `lastdb-store 1\n`: the snapshot layout, never the home format
-        home-format                  10 bytes `format=25\n`: the home format; local, never in a snapshot.
+        home-format                  10 bytes `format=26\n`: the home format; local, never in a snapshot.
                                      A restore writes the restoring build's own
         records/                     the records store (opened logged)
           store                  [S] 64-byte clear descriptor: magic, store id, CRC
@@ -247,10 +257,8 @@ database's.
 
 ## Data an old build left
 
-A format 25 home is made new and filled by the one-time copy, so it holds no
-file or row of an older build. Nothing in it is read in an older form: a schema
-with an `alternates` member in `record_keys` (even an empty one), a record, replay or spool row with an
-`alternates` member, a registry row with `spec`, a bare `reclaim-named.json`
+A format 26 home is made new and filled by the one-time copy, so it holds no
+file or row of an older build. Nothing in it is read in an older form: a registry row with `spec`, a bare `reclaim-named.json`
 map, a plaintext `local-file-refs.json` and a receipt that lists its
 dependencies without versions are each refused, not read past. The checks that
 refuse a retired home layout (`received-databases/`, `disk-private/`,
@@ -594,7 +602,7 @@ Only the first one is the disk format; the complete canonical table lives in
 
 | Number | Where | What it versions |
 |---|---|---|
-| 25 | `HOME_FORMAT`, the `home-format` file, `lastdb status` | The home as a whole (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
+| 26 | `HOME_FORMAT`, the `home-format` file, `lastdb status` | The home as a whole (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
 | v2 | `store`, `.run` | The run file engine (laststore) |
 | v1 | `layout` | The name of the marker file |
 | 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |
