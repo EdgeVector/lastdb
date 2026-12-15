@@ -266,7 +266,7 @@ UNION_CASES = {
     ("renewed", "short_submit", "read"): True,
     ("renewed", "short_submit", "deposit_proposal"): True,
 }
-UNION_TRUE = ("duplicate_batch_stored_once", "retired_kinds_refused")
+UNION_TRUE = ("duplicate_batch_stored_once", "retired_kinds_refused", "unknown_kind_kept")
 
 
 def union_problems(report: dict) -> list[str]:

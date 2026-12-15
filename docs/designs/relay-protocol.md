@@ -877,9 +877,18 @@ schemas stay fixed, including their optional fields and error codes.
   label that is not valid.
 - A member of sealed content that a node does not know is read past, and the entry is applied.
   The member stays in the signed frame, whose exact bytes every holder keeps and passes on.
-- A relay stores an owner's frame of a label it does not know, as it stores every owner entry,
-  and serves its exact bytes. It refuses a member's (403 `role`), as it refuses every member
-  entry that is not sealed data or a proposal, and it refuses a trim over one.
+- A relay keeps what it does not understand. A frame of a kind the relay does not know (a label
+  a newer LastDB wrote) is stored and served as its exact bytes, and counts in the heads like
+  any entry, when its signature verifies, its place in the stream is in order, and its signer
+  may write direct entries: the owner, or a member whose grant in force is `write`
+  (`mutation_log::admit`). A signer with no `write` grant is refused (403 `role`). Every cap
+  and quota applies as for a direct entry. Older devices read the frame from the relay and
+  pause at it, so a relay that refused it would hide the pause.
+- A trim drops an entry of a kind the relay does not know by the rule of the entries it knows
+  (`relay_protocol::trim_permits`): only the owner trims, only with a snapshot entry the relay
+  accepts, and only up to the position of the stream that the snapshot names. So such an entry
+  goes only with a trim whose position is at or after it. On the snapshot stream only snapshot
+  entries go, as before.
 - The frame layouts have committed vectors, `contracts/mutation_log/vectors/`: a frame of every
   label, its entry id and the database id. The `contracts` job regenerates them
   (`protocol-vectors`) and fails when the committed files differ.

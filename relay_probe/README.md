@@ -77,7 +77,7 @@ both phases are under the limit. A failure prints `{"ok": false, "error": "..."}
    "blobs": 2, "bytes": 64},
  "grant_union": {"cases": [{"when": "after_end", "caller": "unioned", "operation": "read", "admitted": true,
    "http_status": 200}], "blobs": 1, "bytes": 32, "duplicate_batch_stored_once": true, "two_device_entries": 3,
-   "retired_kinds_refused": true,
+   "retired_kinds_refused": true, "unknown_kind_kept": true,
    "renewed_stream_seq": 2},
  "streams_read": 2, "database_id": "<64 hex>",
  "streams_steps": null, "blobs_seconds": 0.0, "blob_puts": [], "blob_gets_seconds": 0.0,

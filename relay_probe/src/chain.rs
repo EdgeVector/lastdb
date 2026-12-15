@@ -80,6 +80,19 @@ pub fn resigned(
     Ok(raw_item(&frame))
 }
 
+/// The signed fields of `entry` signed again by `key` under `label`, a label that is no kind
+/// of entry this build knows: what a newer LastDB may sign. The frame verifies and reads as an
+/// entry that is not understood.
+pub fn of_unknown_label(
+    key: &SigningKey,
+    entry: &SignedEntry,
+    label: &str,
+) -> Result<SignedEntry, String> {
+    let read = verify_labelled(entry.frame()).map_err(|e| e.to_string())?;
+    let frame = sign_labelled(key, label, read.bytes).map_err(|e| e.to_string())?;
+    SignedEntry::from_frame(&frame).map_err(|e| e.to_string())
+}
+
 /// Authoring state of one device stream.
 #[derive(Clone)]
 pub struct Chain {

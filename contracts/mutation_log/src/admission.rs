@@ -22,8 +22,12 @@
 //!   write grant has a discoverable direct stream, and every submit member a proposal stream.
 //! - Cleanup (`log.trim`, `blob.drop`) and a log segment are the owner's alone.
 //! - Before a birth is known, the only thing admitted is the birth itself, from its owner.
-//! - A frame of a label this build does not know is the owner's to deposit, as every entry is.
-//!   A member's is refused, as every member entry that is not sealed data or a proposal is.
+//! - A relay keeps what it does not understand. A frame of a kind this build does not know (a
+//!   label a newer LastDB wrote) is deposited by the callers that deposit direct entries: the
+//!   owner, and a member whose grant in force is `write`. Its signature and its place in the
+//!   stream are checked as for every entry; its body is not read. A caller with no `write`
+//!   grant is refused, as for a direct entry. Older devices read the frame from the relay and
+//!   pause at it, so the relay must store it.
 
 use crate::auth::check_grant;
 use crate::entry::SignedEntry;
@@ -104,14 +108,12 @@ pub fn admit(
             // Submit authors proposals; write may finish uploading ones signed under submit.
             StreamKind::Proposal => matches!(role, Some(Role::Submit | Role::Write)),
         },
-        // Only a proof build applies an entry of this variant (its one extra label), and it
-        // admits it as it does a direct entry. Every other build refuses a member's.
-        Operation::Deposit(entry @ SignedEntry::NotUnderstood { .. }) => {
-            entry.understood() && role == Some(Role::Write)
-        }
+        // A kind this build does not know is deposited as a direct entry is: under `write`.
+        Operation::Deposit(SignedEntry::NotUnderstood { .. })
+        | Operation::WriteDirect
+        | Operation::BlobPut => role == Some(Role::Write),
         Operation::Deposit(_) => false,
         Operation::Propose => may_propose(role),
-        Operation::WriteDirect | Operation::BlobPut => role == Some(Role::Write),
         Operation::ListStreams | Operation::Read => grants.may_read_at(caller, at_ms),
         Operation::DepositSegment | Operation::Trim | Operation::BlobDrop => {
             return Err(Refused::OwnerOnly);

@@ -1,14 +1,14 @@
-//! What a relay refuses in the database of the grant union, and the read of a member's two
-//! devices: a signed frame of a label that is no kind of entry, or a grant with a role byte that
-//! is no role (HTTP 400: neither is an entry).
+//! What a relay keeps and what it refuses in the database of the grant union, and the read of
+//! a member's two devices. A signed frame of a label that is no kind of entry this build knows
+//! is kept byte for byte from the owner and from a member with a `write` grant, and refused
+//! from a member with none (HTTP 403). A grant with a role byte that is no role is no entry
+//! (HTTP 400).
 
-use app_identity_crypto::SigningKey;
 use mutation_log::{Role, SignedEntry, StreamKind};
 use relay_protocol::{LogRead, LogReadRequest, ReadItem};
-use serde_json::Value;
 
 use super::{Member, Stage, LONG_GRANT_MS};
-use crate::chain::{data_body, resigned, Chain, Publisher};
+use crate::chain::{data_body, of_unknown_label, resigned, Chain, Publisher};
 use crate::grants::http_status;
 use crate::identity::{new_device_id, now_ms, Actor};
 use crate::relay::RelayClient;
@@ -71,38 +71,93 @@ impl Stage<'_> {
         Ok(read.len())
     }
 
-    /// A member's signed frame of a label that is no kind of entry is refused with HTTP 400.
-    pub(super) async fn member_entries_refused(&self, member: &Member) -> Result<(), String> {
+    /// A relay keeps what it does not understand. A member with a `write` grant deposits a
+    /// signed frame of a label that is no kind of entry, and the relay stores it and serves the
+    /// same bytes. A member with no `write` grant is refused (HTTP 403), as for a direct entry.
+    pub(super) async fn member_unknown_kind(
+        &self,
+        writer: &Member,
+        submitter: &Member,
+    ) -> Result<(), String> {
         let chain = Chain::new(new_device_id());
-        let client = self.client(&member.actor, chain.device_id);
-        let proposal = member.proposal(self.database_id, &chain, "retired")?;
+        let client = self.client(&writer.actor, chain.device_id);
+        let direct = writer.direct(self.database_id, &chain, "newer")?;
+        let entry = of_unknown_label(&writer.actor.signing_key, &direct, UNKNOWN_LABEL)?;
+        client
+            .append(std::slice::from_ref(&entry))
+            .await
+            .map_err(|e| format!("grant union: a write member's frame of the label {UNKNOWN_LABEL} was not stored: {e}"))?;
+        kept(&client, &writer.actor.node_key.to_hex(), &entry).await?;
+
+        let chain = Chain::new(new_device_id());
+        let client = self.client(&submitter.actor, chain.device_id);
+        let direct = submitter.direct(self.database_id, &chain, "newer")?;
+        let entry = of_unknown_label(&submitter.actor.signing_key, &direct, UNKNOWN_LABEL)?;
         expect_status(
-            "a member's frame of the label log.lease",
-            400,
-            client
-                .append_values(&[unknown_label(&member.actor.signing_key, &proposal)?])
-                .await,
+            "a submit member's frame of a label that is no kind of entry",
+            403,
+            client.append(std::slice::from_ref(&entry)).await,
         )
     }
 }
 
-/// The owner's signed frame of a label that is no kind of entry, and its grant with a role byte
-/// that is no role, are refused with HTTP 400. Neither moves the owner's chain.
-pub(super) async fn retired_from_owner(
+/// A label that is no kind of entry this build knows.
+const UNKNOWN_LABEL: &str = "log.lease";
+
+/// The relay stores `entry`, the first entry of its stream, as the bytes that were signed: a
+/// read of the stream returns that frame, and the listing counts it as the head of the stream.
+async fn kept(client: &RelayClient, writer: &str, entry: &SignedEntry) -> Result<(), String> {
+    let device = entry.header().device_id.to_hex();
+    let read = client.read(writer, &device, 1).await?;
+    let same = read.len() == 1
+        && read
+            .first()
+            .is_some_and(|stored| stored.frame() == entry.frame());
+    if !same {
+        return Err(format!(
+            "grant union: a read returned {} entries, not the one frame of the label {UNKNOWN_LABEL} byte for byte",
+            read.len()
+        ));
+    }
+    let head = entry.id().to_hex();
+    let listed = client.streams(writer).await?.iter().any(|stream| {
+        stream.device_id == device && stream.head_seq == 1 && stream.head_hash == head
+    });
+    if listed {
+        Ok(())
+    } else {
+        Err(format!(
+            "grant union: the stream listing does not count the frame of the label {UNKNOWN_LABEL} as a head"
+        ))
+    }
+}
+
+/// The owner's signed frame of a label that is no kind of entry is stored and served as the
+/// bytes that were signed, on a device stream of its own. Its grant with a role byte that is
+/// no role is refused with HTTP 400 and does not move the owner's chain.
+pub(super) async fn unknown_and_retired_from_owner(
+    stage: &Stage<'_>,
     root: &RelayClient,
     publisher: &Publisher,
     chain: &Chain,
 ) -> Result<(), String> {
     let key = &publisher.actor.signing_key;
+    let mut other = Chain::new(new_device_id());
+    let device = stage.client(&publisher.actor, other.device_id);
     let data = publisher.data(
-        &mut chain.clone(),
-        data_body(StreamKind::Direct, "retired", b"lease", None),
+        &mut other,
+        data_body(StreamKind::Direct, "newer", b"lease", None),
     )?;
-    expect_status(
-        "the owner's frame of the label log.lease",
-        400,
-        root.append_values(&[unknown_label(key, &data)?]).await,
-    )?;
+    let entry = of_unknown_label(key, &data, UNKNOWN_LABEL)?;
+    device
+        .append(std::slice::from_ref(&entry))
+        .await
+        .map_err(|e| {
+            format!(
+                "grant union: the owner's frame of the label {UNKNOWN_LABEL} was not stored: {e}"
+            )
+        })?;
+    kept(&device, &publisher.actor.node_key.to_hex(), &entry).await?;
     let grant = publisher.grant_until(
         &mut chain.clone(),
         Actor::generate().node_key,
@@ -124,11 +179,6 @@ pub(super) async fn retired_from_owner(
         400,
         root.append_values(&[no_role]).await,
     )
-}
-
-/// The signed fields of `entry` signed again under `log.lease`, a label that is no kind of entry.
-fn unknown_label(key: &SigningKey, entry: &SignedEntry) -> Result<Value, String> {
-    resigned(key, entry, Some("log.lease"), |_| {})
 }
 
 fn expect_status(what: &str, status: u16, outcome: Result<(), String>) -> Result<(), String> {
