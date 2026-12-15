@@ -78,3 +78,9 @@ The words of the LastDB sync protocol: the relay, the signed log, the stored syn
 | `sequence` | seq |
 | `seconds` | secs (every time or duration ends in _ms or _secs) |
 | `issued_at` | issued_at_secs |
+
+## Exceptions
+
+| File | Name | Reason |
+|---|---|---|
+| `contracts/mutation_log/src/ids.rs` | `node_key` | `NodeKey` is the type of every node's public key (signer, owner, grantee, member); the retired name is the field, not the type. |

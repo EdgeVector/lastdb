@@ -19,6 +19,7 @@ paths = [
   "contracts/relay_protocol/",
   "contracts/mutation_log/",
   "contracts/disk_format/src/dto_sync.rs",
+  "contracts/lastdb_api/src/owner_status.rs",
   "lastdb_node/src/log_sync/",
   "reference_relay/",
   "relay_probe/",
@@ -319,3 +320,10 @@ match = "part"
 name = "issued_at"
 use = "issued_at_secs"
 match = "exact"
+
+# Exceptions: one file, one retired name, and why it stays there.
+
+[[exception]]
+path = "contracts/mutation_log/src/ids.rs"
+name = "node_key"
+reason = "`NodeKey` is the type of every node's public key (signer, owner, grantee, member); the retired name is the field, not the type."
