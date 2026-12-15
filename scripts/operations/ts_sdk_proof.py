@@ -99,13 +99,15 @@ let versionCalls = 0;
 // Every app socket serves GET /app/version to a registered app.
 const version = await child.appVersion();
 const spyServer = http.createServer((req, res) => {
-  if (req.url === '/app/x/app_bind') {
+  // The SDK sends the versioned path (/app/v<APP_API_VERSION>/...); the spy names the route.
+  const route = req.url.replace(/^\/app\/v[0-9]+\//, '/app/');
+  if (route === '/app/x/app_bind') {
     observedPid = String(req.headers['x-lastdb-consumer-pid'] ?? '');
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ socket: '/tmp/spy-bound', data_dir: '/tmp/spy-data' }));
     return;
   }
-  if (req.url === '/app/version') {
+  if (route === '/app/version') {
     versionCalls += 1;
     if (versionCalls <= 2) {
       res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '0' });
