@@ -145,7 +145,7 @@ pub(crate) fn owned(
 }
 
 /// The row of the signed-log state that holds the creation of a database.
-pub(crate) const CREATION_ROW: &str = disk_format::kv::SIGNED_LOG_SHARE_CREATION;
+pub(crate) const CREATION_ROW: &str = disk_format::kv::SIGNED_LOG_SHARE_BIRTH;
 
 /// The creation a store holds in its signed-log state, if it holds one.
 pub(crate) async fn persisted(

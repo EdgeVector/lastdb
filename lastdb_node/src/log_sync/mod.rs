@@ -106,7 +106,7 @@ pub(crate) fn database_relay_url(
                 return Some(url.to_owned());
             }
             let opened = crate::share_link::open(link).ok()?;
-            if opened.database_id() != entry.id || opened.owner_hex() != owner {
+            if opened.database_id() != entry.id || opened.publisher_hex() != owner {
                 return None;
             }
             let env = opened.environment();

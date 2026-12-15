@@ -234,7 +234,7 @@ impl RelayClient {
         let request = LogTrimRequest {
             database_id: database_id.to_owned(),
             stream: stream.to_owned(),
-            seq: seq,
+            seq,
         };
         let answer = self.call::<LogTrim>(&request).await?;
         if let Some(usage) = &self.usage {

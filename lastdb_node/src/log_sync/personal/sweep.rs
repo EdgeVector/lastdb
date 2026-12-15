@@ -351,7 +351,7 @@ async fn drop_batches(
     let at = HeadAt {
         signer: None,
         stream: ctx.snapshot_device_hex.clone(),
-        seq: seq,
+        seq,
     };
     for (index, batch) in dead
         .chunks(DROP_BATCH)
