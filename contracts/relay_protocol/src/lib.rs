@@ -62,9 +62,36 @@ pub use reset::*;
 pub use segment::*;
 pub use stored::*;
 
+/// The relay protocol version, written once. [`PROTOCOL`], [`PROTOCOL_VERSION`], [`PREFIX`] and
+/// every route path expand it, so the path version and the contract version cannot differ
+/// (`scripts/ci/route_versions.py`).
+#[doc(hidden)]
+#[macro_export]
+macro_rules! relay_protocol_version {
+    () => {
+        5
+    };
+}
+
+/// The relay path of `$rest` under the protocol prefix, as a literal: `relay_path!("log/read")`
+/// is `"/relay/v5/log/read"` while the protocol is 5.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! relay_path {
+    ($rest:literal) => {
+        concat!("/relay/v", $crate::relay_protocol_version!(), "/", $rest)
+    };
+}
+
 /// The protocol version every request names in [`headers::PROTOCOL`]. It is the one version of
 /// this contract: there is no revision within a protocol, and a relay announces none.
-pub const PROTOCOL: &str = "5";
+pub const PROTOCOL: &str = concat!(relay_protocol_version!());
+
+/// [`PROTOCOL`] as a number.
+pub const PROTOCOL_VERSION: u32 = relay_protocol_version!();
+
+/// The path prefix of every route of this protocol, `/relay/v<PROTOCOL>/`.
+pub const PREFIX: &str = concat!("/relay/v", relay_protocol_version!(), "/");
 
 /// HTTP status of a successful relay JSON call across the supported protocols.
 pub const SUCCESS_STATUS: u16 = 200;
@@ -162,16 +189,16 @@ impl Route {
     #[must_use]
     pub const fn path(self) -> &'static str {
         match self {
-            Self::LogAppend => "/relay/v5/log/append",
-            Self::LogRead => "/relay/v5/log/read",
-            Self::LogStreams => "/relay/v5/log/streams",
-            Self::LogTrim => "/relay/v5/log/trim",
-            Self::BlobPut => "/relay/v5/blob/put",
-            Self::BlobGet => "/relay/v5/blob/get",
-            Self::BlobList => "/relay/v5/blob/list",
-            Self::BlobDrop => "/relay/v5/blob/drop",
-            Self::DatabaseReset => "/relay/v5/database/reset",
-            Self::LogChanged => "/relay/v5/log/changed",
+            Self::LogAppend => relay_path!("log/append"),
+            Self::LogRead => relay_path!("log/read"),
+            Self::LogStreams => relay_path!("log/streams"),
+            Self::LogTrim => relay_path!("log/trim"),
+            Self::BlobPut => relay_path!("blob/put"),
+            Self::BlobGet => relay_path!("blob/get"),
+            Self::BlobList => relay_path!("blob/list"),
+            Self::BlobDrop => relay_path!("blob/drop"),
+            Self::DatabaseReset => relay_path!("database/reset"),
+            Self::LogChanged => relay_path!("log/changed"),
         }
     }
 

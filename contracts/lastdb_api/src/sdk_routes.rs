@@ -1,4 +1,4 @@
-//! Types of the SDK `/api/*` routes and of the CLI JSON outputs (`lastdb status --json`,
+//! Types of the SDK `/api/v1/*` routes and of the CLI JSON outputs (`lastdb status --json`,
 //! `lastdb ops --json`).
 
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use crate::schema_def::{SchemaAlternateKeyState, SchemaListRow, SchemaWithState}
 #[cfg(feature = "schema")]
 use crate::types::Nullable;
 
-/// `GET /api/version` reply body.
+/// `GET /api/v1/version` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -26,7 +26,7 @@ pub struct VersionReply {
     pub app_api_version: u32,
 }
 
-/// `GET /api/system/auto-identity` reply body (raw JSON, no `ok` envelope).
+/// `GET /api/v1/system/auto-identity` reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -36,7 +36,7 @@ pub struct AutoIdentityReply {
     pub public_key: String,
 }
 
-/// `GET /api/schemas` reply body.
+/// `GET /api/v1/schemas` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -53,7 +53,7 @@ pub struct SchemasListReply {
     pub newer_identity_algo_schemas: Vec<String>,
 }
 
-/// `GET /api/schema/{name}` reply body.
+/// `GET /api/v1/schema/{name}` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -65,7 +65,7 @@ pub struct SchemaDetailReply {
     pub key_states: BTreeMap<String, SchemaAlternateKeyState>,
 }
 
-/// `POST /api/databases` request body.
+/// `POST /api/v1/databases` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -77,7 +77,7 @@ pub struct CreateDatabaseRequest {
     pub database_id: Option<String>,
 }
 
-/// `POST /api/databases/accept` request body.
+/// `POST /api/v1/databases/accept` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -125,7 +125,7 @@ pub struct CliStatusJson {
     pub upgrade: String,
 }
 
-/// The warm set counters of `lastdb status --json`, from `native_disk` of `/api/db/native-status`.
+/// The warm set counters of `lastdb status --json`, from `native_disk` of `/api/v1/db/native-status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -138,7 +138,7 @@ pub struct CliWarmSet {
     pub purged: u64,
 }
 
-/// One row of `calls` in `GET /api/ops` and `lastdb ops --json`.
+/// One row of `calls` in `GET /api/v1/ops` and `lastdb ops --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -160,7 +160,7 @@ pub struct OpsCallRow {
     pub refused: BTreeMap<String, u64>,
 }
 
-/// One row of `schemas` in `GET /api/ops` and `lastdb ops --json`.
+/// One row of `schemas` in `GET /api/v1/ops` and `lastdb ops --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -185,7 +185,7 @@ pub struct OpsWritePhaseRow {
     pub slowest_ns: u64,
 }
 
-/// Write phase timing summary in `GET /api/ops` and `lastdb ops --json`.
+/// Write phase timing summary in `GET /api/v1/ops` and `lastdb ops --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -194,7 +194,7 @@ pub struct OpsWritePhases {
     pub phases: Vec<OpsWritePhaseRow>,
 }
 
-/// Live `GET /api/ops` and `lastdb ops --json` output shape.
+/// Live `GET /api/v1/ops` and `lastdb ops --json` output shape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

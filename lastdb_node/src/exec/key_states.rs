@@ -1,6 +1,6 @@
 //! The state of each alternate key in the schema report.
 //!
-//! `GET /api/schemas` and `GET /api/schema/<name>` show, for a schema that has
+//! `GET /api/v1/schemas` and `GET /api/v1/schema/<name>` show, for a schema that has
 //! alternate keys, `key_states`: one entry for each name a read can give in
 //! `via` (a marked field). A key is `ready`, or `filling`
 //! with `records_done` and `records_total` while LastDB computes it from the

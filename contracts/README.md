@@ -44,7 +44,7 @@ against the base commit; now only `HOME_FORMAT` has a rule (it rises when a Home
 | Contract | The two sides | Number | Snapshot | Rule |
 |---|---|---|---|---|
 | App socket | an installed app, the node | `APP_API_VERSION` | `lastdb-app-api.openapi.json` | 2 |
-| Owner socket | the `lastdb` CLI, the daemon (one build) | `API_VERSION` | `lastdb-owner-api.openapi.json` | 1 |
+| Owner socket | the `lastdb` CLI, the daemon (one build), owner SDK clients | `API_VERSION` | `lastdb-owner-api.openapi.json` | 2 |
 | Relay and signed entry | a node, LastDB Cloud; a node and another member's node, through stored entries | `relay_protocol::PROTOCOL` | `lastdb-cloud-relay.openapi.json` | 2 |
 | Cloud API | a node or CLI, LastDB Cloud | `CLOUD_API_VERSION` | `lastdb-cloud.openapi.json` | 2 |
 | Home | a node and its own disk | `HOME_FORMAT` | `disk-format.manifest.json`, `schema-ids.json` | 1 |
@@ -87,12 +87,31 @@ frozen command definitions. Read routes, capabilities, extensions and versions f
 the corresponding OpenAPI documents. A default and a named database operation share
 one declaration. Both paths retain their operation IDs and database selection rules.
 
-## App paths and release boundaries
+## Route paths carry the contract version
 
-App API 5 uses `/app/` for app operations on both sockets. The manifest,
-registry and SDK all use `APP_API_VERSION` to decide compatibility. A node
-serves one app version and provides no old app path aliases. Relay paths
-remain versioned because a relay serves multiple node releases at once.
+Tom, 2026-12-15: "I don't want the route version and the API version to disagree."
+(decision-2026-12-15-route-path-version-equals-contract-version). Each route prefix is built
+from its contract's version, which is written once, in a macro of the contract crate:
+
+| Contract | Prefix | Written in |
+|---|---|---|
+| App socket | `/app/v<APP_API_VERSION>/` | `app_api_version!` in `lastdb_api/src/version.rs` |
+| Owner socket | `/api/v<API_VERSION>/` (health included) | `owner_api_version!` in `lastdb_api/src/version.rs` |
+| Relay | `/relay/v<PROTOCOL>/` | `relay_protocol_version!` in `relay_protocol/src/lib.rs` |
+| Cloud API | `/v<CLOUD_API_VERSION>/`, `/mailbox/v<CLOUD_API_VERSION>/` (still `v1`: the move waits for LastDB Cloud and the registry) | `CLOUD_API_VERSION` in `lastdb_cloud_api/src/lib.rs` |
+
+`API_VERSION` was reset from 72 to 1 on 2026-12-15 and follows rule 2 since: it used to rise on
+every change, additions included. No version rises for an addition. `scripts/ci/route_versions.py`
+(in `ci-required`) refuses a route string that names another version of its family, a route
+document path outside its prefix, a hand-written version in a Rust route table, and a version that
+rose against the base while every base path and schema stayed the same.
+
+The node also answers the unversioned forms that released apps, SDKs and builds send (`/app/...`,
+`/api/...`, `/health`) as aliases of the current paths. They are listed, each with its reason and
+retire step, in `lastdb_api/src/route/aliases.rs`, and retire after move day
+(`scripts/one-time/README.md`). A CLI call of `any_build` (the home copy, the upgrade steps) that
+gets 404 `no route has this path` from a daemon of an older build sends the alias form once more.
+The registry files listings and SDK majors by `APP_API_VERSION`.
 
 Group incompatible changes to the same contract into one release. Preserve
 released snapshots. Check the registry and dependent apps before upgrading
@@ -112,7 +131,7 @@ keeps its ID and introduction version within a release line.
 
 | Path | Contract | Generated Snapshot(s) |
 |---|---|---|
-| `contracts/lastdb_api/` | The LastDB wire format: every route of the app socket (`/app/*`, `/app/x/*`) and the owner socket (`/health`, `/api/*`, `/api/databases/{database}/*`) as a marker type in `route.rs` (`ROUTES`), every request and reply body, the one `ErrorEnvelope`, the app manifest (`AppManifest`), the launch environment (`LaunchEnvironment`), versions, capabilities, extensions, and limits | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` |
+| `contracts/lastdb_api/` | The LastDB wire format: every route of the app socket (`/app/v5/*`, `/app/v5/x/*`) and the owner socket (`/api/v1/health`, `/api/v1/*`, `/api/v1/databases/{database}/*`) as a marker type in `route.rs` (`ROUTES`), every request and reply body, the one `ErrorEnvelope`, the app manifest (`AppManifest`), the launch environment (`LaunchEnvironment`), versions, capabilities, extensions, and limits | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` |
 | `contracts/relay_protocol/` | Relay protocol 5 (`/relay/v5/`), the one protocol, with paths generated from `ROUTES`, request and reply types, the request signature under the label `cloud.request`, binary log segments, bundle limits, `SnapshotManifest`, `StoredRow` and trim/drop rules. | `lastdb-cloud-relay.openapi.json` |
 | `contracts/mutation_log/` | The signed log entry: a frame (`frame.rs`, `SignedEntry::from_frame`), read as the exact bytes its writer signed and never encoded again, a frame of an unknown label as `SignedEntry::NotUnderstood` (kept and passed on, never applied), database creation (`author_creation`, `check_creation`), committed vectors (`vectors/`), `AcceptEntry`, and grant book | Embedded into `lastdb-cloud-relay.openapi.json` via feature `schema` |
 | `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API as marker types in `route.rs` (`ROUTES`): device self-registration, billing/payments, developer API keys (including `POST /api/developer/validate-key`), anonymous `POST /v1/usage` (`usage_events::UsageEvent`), app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). Every refusal is the one `CloudApiError` (`error.rs`). The validated account scalars (`scalar.rs`: account identity, 64-hex id and digest, decimal integer) have no route of their own. OpenAPI `paths` come from `ROUTES`. | `lastdb-cloud.openapi.json` |
@@ -183,7 +202,7 @@ registry app.
    `contracts/lastdb_api/` and is in `lastdb-owner-api.openapi.json`, so a change to it bumps
    `API_VERSION` like any socket type. The outputs live in `cli/` (`app`, `app_local`,
    `app_outputs`, `cloud`, `developer`, `home`, `node`, `upgrade`), plus `CliStatusJson`, `CliOpsJson` (also served as
-   `GET /api/ops`) and `CliOpsSinceJson` in `sdk_routes.rs`. The CLI prints these types and
+   `GET /api/v1/ops`) and `CliOpsSinceJson` in `sdk_routes.rs`. The CLI prints these types and
    defines no output struct of its own named `*Json`, `*Report` or `*Output`
    (`scripts/lints/contract_use.py`). An output that embeds a whole document of another contract
    (an install receipt, a signed registry document) takes that document as a type parameter
@@ -205,12 +224,12 @@ LastDB provides grants and the mailbox. Sharing belongs to the app that does it.
   (read, submit or write) and an end time. `mutation_log::admit` is the one admission rule; the
   relay and every node apply it to every request and every entry.
 - **An app sets grants** through the app socket: the `grant` and `remove_member` actions of
-  `POST /app/x/databases`. No CLI command grants access.
+  `POST /app/v5/x/databases`. No CLI command grants access.
 - **The content key link is a node operation.** `share_link` and `accept` on the same route export
   and import a database's content key. A link gives no access; the grant does.
 - **Contacts, invitations and the list of people a database is shared with are the app's.** An
   app builds and checks its own contact with the mailbox actions `identity`, `sign` and `verify`
-  of `POST /app/x/mailbox`. LastDB has no CLI for members.
+  of `POST /app/v5/x/mailbox`. LastDB has no CLI for members.
 
 ## The CLI
 
@@ -239,7 +258,7 @@ LastDB provides grants and the mailbox. Sharing belongs to the app that does it.
   is not required need no number. CI rejects incompatible CLI changes independently
   of the app and owner versions. Keep the old form and introduce a new command.
 - The CLI and the daemon are one build. Before its first owner route on a socket, the CLI
-  reads `GET /api/version` once; when `api_version` differs it ends with the typed
+  reads `GET /api/v1/version` once; when `api_version` differs it ends with the typed
   `version_mismatch` that names both builds. The home copy and the upgrade steps work across
   two builds and do not check.
 

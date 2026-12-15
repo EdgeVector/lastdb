@@ -3,14 +3,17 @@
 //! [`Route`] ties each operation to its request and reply. [`ROUTES`] supplies the generator.
 
 use crate::limits::{MAX_MUTATIONS, READS_PER_REQUEST};
+use crate::{app_path, owner_path};
 
 #[macro_use]
 mod macros;
+mod aliases;
 mod headers;
 mod item;
 mod queries;
 mod transport;
 
+pub use aliases::{alias_form, resolve_alias, RouteAlias, ROUTE_ALIASES};
 pub use headers::{
     HeaderSource, RouteHeader, APP_HEADER, CLIENT_HEADER, CONSUMER_PID_HEADER, IDEMPOTENCY_HEADER,
     LAUNCHER_DIR_HEADER, REGISTER_ONLY_HEADER,
@@ -143,120 +146,120 @@ use crate::write::{WritePending, WriteReply, WriteRequest, WriteResult};
 database_routes! {
     {
     // App routes.
-    ReadRoute: App Post "/app/read", "read",
+    ReadRoute: App Post app_path!("/read"), "read",
         Json(ReadRequest) => ReadReply,
         headers [APP_HEADER],
         batch "reads" => "results" max READS_PER_REQUEST,
         retry items,
         "Read records or keys. Each item returns its own result or its own error.";
-    WriteRoute: App Post "/app/write", "write",
+    WriteRoute: App Post app_path!("/write"), "write",
         Json(WriteRequest) => WriteReply ["200" WriteResult, "202" WritePending],
         headers [APP_HEADER, IDEMPOTENCY_HEADER],
         batch "mutations" => "revisions" max MAX_MUTATIONS sum "written",
         "Apply conditional mutations (200, applied), or propose one (202, pending).";
-    AppBindRoute: App Post "/app/x/app_bind", "appBind",
+    AppBindRoute: App Post app_path!("/x/app_bind"), "appBind",
         Json(AppBindExtensionRequest) => AppBindExtensionReply,
         headers [APP_HEADER, CONSUMER_PID_HEADER],
         "Bind a capability socket for an already-registered app. Requires the app_bind extension.";
-    ChangesRoute: App Post "/app/x/changes", "changes",
+    ChangesRoute: App Post app_path!("/x/changes"), "changes",
         Json(ChangesRequest) => ChangesReply,
         headers [APP_HEADER],
         "Read the numbered list of changed record keys.";
-    DatabasesRoute: App Post "/app/x/databases", "databases",
+    DatabasesRoute: App Post app_path!("/x/databases"), "databases",
         Json(DatabasesRequest) => DatabasesReply,
         headers [APP_HEADER, IDEMPOTENCY_HEADER],
         action decode_reply,
         "Database administration and schema metadata, one action per call.";
-    MailboxRoute: App Post "/app/x/mailbox", "mailbox",
+    MailboxRoute: App Post app_path!("/x/mailbox"), "mailbox",
         Json(MailboxRequest) => MailboxReply,
         headers [APP_HEADER],
         action decode_reply,
         "App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension.";
-    AppFeaturesRoute: App Get "/app/features", "appFeatures",
+    AppFeaturesRoute: App Get app_path!("/features"), "appFeatures",
         None(NoRequest) => AppFeaturesReply,
         headers [APP_HEADER],
         "List app operation IDs supported by this node. Ignore unfamiliar IDs.";
-    AppVersionRoute: App Get "/app/version", "appVersion",
+    AppVersionRoute: App Get app_path!("/version"), "appVersion",
         None(NoRequest) => AppVersionReply,
         headers [APP_HEADER],
         "The app API version, the node key, the build, the capabilities and the extensions.";
 
     // Owner routes: node.
-    HealthRoute: Owner Get "/health", "health",
+    HealthRoute: Owner Get owner_path!("/health"), "health",
         None(NoRequest) => HealthOkReply,
         headers [],
         "Liveness and protocol capabilities probe.";
-    VersionRoute: Owner Get "/api/version", "version",
+    VersionRoute: Owner Get owner_path!("/version"), "version",
         None(NoRequest) => VersionReply,
         headers [],
         "Protocol version, build, capabilities, and extensions.";
-    AppsBindRoute: Owner Post "/api/apps/bind", "appsBind",
+    AppsBindRoute: Owner Post owner_path!("/apps/bind"), "appsBind",
         Json(AppBindRequest) => AppBindReply,
         headers [CONSUMER_PID_HEADER, LAUNCHER_DIR_HEADER, REGISTER_ONLY_HEADER],
         "Bind an installed app socket to a target database.";
-    AppsRegisterRoute: Owner Post "/api/apps/register", "appsRegister",
+    AppsRegisterRoute: Owner Post owner_path!("/apps/register"), "appsRegister",
         Json(AppRegisterRequest) => AppRegisterReply,
         headers [],
         "Register an installed app grant.";
-    AppsUnregisterRoute: Owner Post "/api/apps/unregister", "appsUnregister",
+    AppsUnregisterRoute: Owner Post owner_path!("/apps/unregister"), "appsUnregister",
         Json(AppUnregisterRequest) => AppUnregisterReply,
         headers [],
         "Remove an installed app grant.";
-    StatusRoute: Owner Get "/api/status", "status",
+    StatusRoute: Owner Get owner_path!("/status"), "status",
         None(NoRequest) => StatusReply,
         headers [],
         "Node build, worker pools, cloud sync, spool, commit log, and databases.";
-    OpsRoute: Owner Get "/api/ops", "ops",
+    OpsRoute: Owner Get owner_path!("/ops"), "ops",
         None(NoRequest) => CliOpsJson,
         headers [],
         "Live request, schema, and write-phase counters.";
-    CloudWakeRoute: Owner Post "/api/cloud/wake", "cloudWake",
+    CloudWakeRoute: Owner Post owner_path!("/cloud/wake"), "cloudWake",
         None(NoRequest) => CloudWakeReply,
         headers [],
         "Wake the background relay sync loop.";
-    BackupSnapshotStatusRoute: Owner Get "/api/backup/snapshot", "backupSnapshotStatus",
+    BackupSnapshotStatusRoute: Owner Get owner_path!("/backup/snapshot"), "backupSnapshotStatus",
         Query(BackupSnapshotQuery) => BackupSnapshotGetReply,
         headers [],
         "Poll a requested snapshot or sweep.";
-    BackupSnapshotRequestRoute: Owner Post "/api/backup/snapshot", "backupSnapshotRequest",
+    BackupSnapshotRequestRoute: Owner Post owner_path!("/backup/snapshot"), "backupSnapshotRequest",
         Json(BackupSnapshotRequest) => BackupSnapshotPostReply,
         headers [],
         "Request a snapshot or sweep.";
-    SystemAutoIdentityRoute: Owner Get "/api/system/auto-identity", "systemAutoIdentity",
+    SystemAutoIdentityRoute: Owner Get owner_path!("/system/auto-identity"), "systemAutoIdentity",
         None(NoRequest) => AutoIdentityReply,
         headers [],
         "Node public key and user hash.";
-    SystemBootIdentityRoute: Owner Get "/api/system/boot-identity", "systemBootIdentity",
+    SystemBootIdentityRoute: Owner Get owner_path!("/system/boot-identity"), "systemBootIdentity",
         None(NoRequest) => BootIdentityReply,
         headers [],
         "Daemon process id, boot timestamp, and build.";
-    SystemPrepareStopRoute: Owner Post "/api/system/prepare-stop", "systemPrepareStop",
+    SystemPrepareStopRoute: Owner Post owner_path!("/system/prepare-stop"), "systemPrepareStop",
         OptionalJson(PrepareStopRequest) => PrepareStopReply,
         headers [],
         "Hold new writes and flush the spool to the relay before a daemon stop.";
-    SystemPrepareStopCancelRoute: Owner Post "/api/system/prepare-stop/cancel", "systemPrepareStopCancel",
+    SystemPrepareStopCancelRoute: Owner Post owner_path!("/system/prepare-stop/cancel"), "systemPrepareStopCancel",
         None(NoRequest) => PrepareStopCancelReply,
         headers [],
         "Cancel an active prepare-stop write hold.";
 
     // Owner routes: databases.
-    DatabasesListRoute: Owner Get "/api/databases", "databasesList",
+    DatabasesListRoute: Owner Get owner_path!("/databases"), "databasesList",
         None(NoRequest) => DatabasesListReply,
         headers [],
         "List registered databases on this node.";
-    DatabasesCreateRoute: Owner Post "/api/databases", "databasesCreate",
+    DatabasesCreateRoute: Owner Post owner_path!("/databases"), "databasesCreate",
         Json(CreateDatabaseRequest) => DatabasesDatabaseReply,
         headers [IDEMPOTENCY_HEADER],
         "Create or join an owned database.";
-    DatabasesAcceptRoute: Owner Post "/api/databases/accept", "databasesAccept",
+    DatabasesAcceptRoute: Owner Post owner_path!("/databases/accept"), "databasesAccept",
         Json(AcceptDatabaseLinkRequest) => DatabasesDatabaseReply,
         headers [],
         "Accept a share link and register the database.";
-    DatabaseWriteStatusRoute: Owner Post "/api/databases/{database}/write/status", "databaseWriteStatus",
+    DatabaseWriteStatusRoute: Owner Post owner_path!("/databases/{database}/write/status"), "databaseWriteStatus",
         Json(DatabaseWriteStatusRequest) => DatabasesStatusReply,
         headers [],
         "Poll the decision status of a pending write proposal.";
-    DatabaseShareLinkRoute: Owner Post "/api/databases/{database}/share/link", "databaseShareLink",
+    DatabaseShareLinkRoute: Owner Post owner_path!("/databases/{database}/share/link"), "databaseShareLink",
         None(NoRequest) => DatabasesShareLinkReply,
         headers [],
         "Mint a share link for a database.";

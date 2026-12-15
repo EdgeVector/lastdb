@@ -36,7 +36,7 @@ const fn default_prepare_stop_hold_ms() -> u64 {
     PREPARE_STOP_DEFAULT_HOLD_MS
 }
 
-/// `GET /health` 200 OK reply body (raw JSON, no `ok` envelope). A node whose storage
+/// `GET /api/v1/health` 200 OK reply body (raw JSON, no `ok` envelope). A node whose storage
 /// requires recovery answers 503 with the error envelope (code busy, message
 /// storage_requires_recovery).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,7 +50,7 @@ pub struct HealthOkReply {
     pub instance_id: String,
 }
 
-/// `POST /api/apps/bind` request body.
+/// `POST /api/v1/apps/bind` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -62,7 +62,7 @@ pub struct AppBindRequest {
     pub database: Option<String>,
 }
 
-/// `POST /api/apps/bind` 200 OK reply body (raw JSON, no `ok` envelope).
+/// `POST /api/v1/apps/bind` 200 OK reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -99,7 +99,7 @@ pub struct AppRegisterAccess {
     pub extensions: BTreeSet<String>,
 }
 
-/// `POST /api/apps/register` request body.
+/// `POST /api/v1/apps/register` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -118,7 +118,7 @@ pub struct AppRegisterRequest {
     pub data: Option<String>,
 }
 
-/// `POST /api/apps/register` reply body.
+/// `POST /api/v1/apps/register` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -128,7 +128,7 @@ pub struct AppRegisterReply {
     pub app: String,
 }
 
-/// `POST /api/apps/unregister` request body.
+/// `POST /api/v1/apps/unregister` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -136,7 +136,7 @@ pub struct AppUnregisterRequest {
     pub app: String,
 }
 
-/// `POST /api/apps/unregister` reply body.
+/// `POST /api/v1/apps/unregister` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -147,7 +147,7 @@ pub struct AppUnregisterReply {
     pub removed: bool,
 }
 
-/// `POST /api/apps/declare-schema` (and `/api/databases/{database}/apps/declare-schema`) request body.
+/// `POST /api/v1/apps/declare-schema` (and `/api/v1/databases/{database}/apps/declare-schema`) request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -164,7 +164,7 @@ pub struct AppDeclareSchemaRequest {
     pub retention: Option<DatabasesRetention>,
 }
 
-/// `POST /api/apps/declare-schema` reply body.
+/// `POST /api/v1/apps/declare-schema` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -189,7 +189,7 @@ pub struct AppDeclareSchemaReply {
     pub retention: Option<AppDeclareRetention>,
 }
 
-/// `POST /api/schemas/seed-system` request body.
+/// `POST /api/v1/schemas/seed-system` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -200,7 +200,7 @@ pub struct SeedSystemSchemaRequest {
     pub isolated_copy: bool,
 }
 
-/// `POST /api/schemas/seed-system` reply body.
+/// `POST /api/v1/schemas/seed-system` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -211,7 +211,7 @@ pub struct SeedSystemSchemaReply {
     pub source: SeedSourceSystem,
 }
 
-/// `POST /api/schemas/drop` request body: one schema by name, or every schema one app owns.
+/// `POST /api/v1/schemas/drop` request body: one schema by name, or every schema one app owns.
 /// Each branch is closed, so a body that names both, or neither, is refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -245,7 +245,7 @@ pub struct DropSchemasOfApp {
     pub must_exist: bool,
 }
 
-/// `POST /api/schemas/drop` reply body.
+/// `POST /api/v1/schemas/drop` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -264,7 +264,7 @@ pub struct DropSchemaReply {
     pub schema: Option<String>,
 }
 
-/// `GET /api/system/boot-identity` reply body (raw JSON, no `ok` envelope).
+/// `GET /api/v1/system/boot-identity` reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -275,7 +275,7 @@ pub struct BootIdentityReply {
     pub restart_cause: RestartCauseClean,
 }
 
-/// `POST /api/system/prepare-stop` request body.
+/// `POST /api/v1/system/prepare-stop` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -298,7 +298,7 @@ impl Default for PrepareStopRequest {
     }
 }
 
-/// `POST /api/system/prepare-stop` reply body (raw JSON, no `ok` envelope).
+/// `POST /api/v1/system/prepare-stop` reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -313,7 +313,7 @@ pub struct PrepareStopReply {
     pub databases: Vec<StatusDatabaseRow>,
 }
 
-/// `POST /api/system/prepare-stop/cancel` reply body (raw JSON, no `ok` envelope).
+/// `POST /api/v1/system/prepare-stop/cancel` reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

@@ -193,7 +193,7 @@ pub enum SchemaState {
 }
 
 stored_definition! {
-    /// GET /api/schema/{name}: the stored definition with its state.
+    /// GET /api/v1/schema/{name}: the stored definition with its state.
     pub struct SchemaWithState {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         pub field_keys: BTreeMap<String, SchemaFieldKey>,
@@ -229,7 +229,7 @@ pub struct SchemaAlternateKeyState {
 }
 
 stored_definition! {
-    /// One schema of GET /api/schemas and of the databases schemas action. Without
+    /// One schema of GET /api/v1/schemas and of the databases schemas action. Without
     /// include_full only name, descriptive_name, purpose_statement, schema_type, record_keys,
     /// fields, identity_hash, owner_app_id and state come from the definition; include_full
     /// adds the other definition fields.

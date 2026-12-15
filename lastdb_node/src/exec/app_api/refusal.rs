@@ -1,4 +1,4 @@
-//! Name the mutation a refused `/app/write` failed on.
+//! Name the mutation a refused `/app/v5/write` failed on.
 //!
 //! The engine's `cas_conflict` carries the expectation and the revision it
 //! found. A create expects `<absent>` and conflicts only when a revision is

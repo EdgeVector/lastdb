@@ -1,4 +1,4 @@
-//! One pass over a `/app/read` or `/app/write` body. No heap allocation.
+//! One pass over a `/app/v5/read` or `/app/v5/write` body. No heap allocation.
 //! A syntax error returns `None`; the caller then counts one item and no schema.
 
 use super::{SCHEMAS_PER_REQUEST, SCHEMA_LIMIT};

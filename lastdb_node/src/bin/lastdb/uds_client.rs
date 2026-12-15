@@ -129,13 +129,52 @@ impl Client {
         R::Reply: DeserializeOwned,
     {
         build_check::check::<R>(self)?;
-        let mut path = self.path(R::PATH)?;
+        let path = self.path(R::PATH)?;
+        if self.legacy_app_routes.is_some() {
+            // A daemon from before versioned route paths: send the alias form at once.
+            let old = lastdb_api::route::alias_form(&path).unwrap_or(path);
+            return self.send_to::<R>(original, &self.legacy_path::<R>(old), query, body);
+        }
+        match self.send_to::<R>(original, &path, query, body) {
+            // A daemon of another build that predates versioned route paths answers the
+            // current path with 404. The home copy and the upgrade steps talk to such
+            // daemons; they send the alias form once more. Nothing ran for the first request.
+            Err(error)
+                if self.any_build
+                    && error.code == ErrorCode::NotFound
+                    && error.message == lastdb_node::lastdb_uds::UNKNOWN_ROUTE =>
+            {
+                match lastdb_api::route::alias_form(&path) {
+                    Some(old) => self.send_to::<R>(original, &old, query, body),
+                    None => Err(error),
+                }
+            }
+            reply => reply,
+        }
+    }
+
+    /// The pre-v5 app namespace of the explicit home migration client, for an alias path.
+    fn legacy_path<R: Route>(&self, path: String) -> String {
         if let (Some((current, legacy)), Surface::App) = (&self.legacy_app_routes, R::INFO.surface)
         {
-            if let Some(legacy_path) = path.strip_prefix(current.as_str()) {
-                path = format!("{legacy}{legacy_path}");
+            if let Some(rest) = path.strip_prefix(current.as_str()) {
+                return format!("{legacy}{rest}");
             }
         }
+        path
+    }
+
+    fn send_to<R>(
+        &self,
+        original: &R::Request,
+        path: &str,
+        query: &str,
+        body: Option<&[u8]>,
+    ) -> Result<R::Reply, Error>
+    where
+        R: Route,
+        R::Reply: DeserializeOwned,
+    {
         let target = format!("{path}{query}");
         let request = self.request_bytes(R::METHOD, &target, body)?;
         let response = self.exchange(&request, R::METHOD == Method::Get)?;
@@ -248,7 +287,7 @@ impl Client {
     }
 }
 
-/// One `/app/read` item. An item error is the `Err` value; the `Ok` value is a records page or
+/// One `/app/v5/read` item. An item error is the `Err` value; the `Ok` value is a records page or
 /// a keys page.
 pub(crate) fn read_one(client: &Client, item: ReadItem) -> Result<ReadResult, Error> {
     let mut reply = client.call::<ReadRoute>(&ReadRequest { reads: vec![item] })?;

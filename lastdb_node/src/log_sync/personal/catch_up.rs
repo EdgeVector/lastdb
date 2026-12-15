@@ -42,7 +42,7 @@
 //!    entries of any stream, and apply the unsent entries from the spool the same way. Then the
 //!    mark goes. The normal sender sends the spool in the next turn.
 //!    The start does not serve the database before this ends while the relay answers. When
-//!    the relay cannot be reached the node serves the store as it is, `/api/status` says so,
+//!    the relay cannot be reached the node serves the store as it is, `/api/v1/status` says so,
 //!    and a turn reads on (`replace::finish`).
 //!
 //! A stop at any point leaves the mark, and the next start goes on: from `behind` it starts
@@ -237,7 +237,7 @@ pub(super) async fn start(
         }
         found => found,
     };
-    // A mark that an earlier run of the node left is in `/api/status` from here on.
+    // A mark that an earlier run of the node left is in `/api/v1/status` from here on.
     if let Some(mark) = &found {
         show(host, &id, mark);
     }

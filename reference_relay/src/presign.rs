@@ -19,9 +19,9 @@ const TTL_MS: u64 = 900_000;
 /// relay's stand-in for an object store (a hosted relay presigns its object store's URLs
 /// instead). They are not routes of the relay protocol (`relay_protocol::Route`), and no request
 /// signature covers them: the HMAC query of the presigned URL does.
-pub(crate) const BLOB_UPLOAD_PATH: &str = "/relay/v1/blob/upload";
+pub(crate) const BLOB_UPLOAD_PATH: &str = relay_protocol::relay_path!("blob/upload");
 /// See [`BLOB_UPLOAD_PATH`].
-pub(crate) const BLOB_BYTES_PATH: &str = "/relay/v1/blob/bytes";
+pub(crate) const BLOB_BYTES_PATH: &str = relay_protocol::relay_path!("blob/bytes");
 
 #[derive(Clone, Copy)]
 struct SignedTarget<'a> {

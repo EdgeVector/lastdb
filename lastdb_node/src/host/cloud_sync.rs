@@ -1,4 +1,4 @@
-//! Thread-safe cloud sync status snapshot exposed via `GET /api/status`.
+//! Thread-safe cloud sync status snapshot exposed via `GET /api/v1/status`.
 //!
 //! Upload, download, snapshot, cleanup, and turn-wide errors are tracked independently so a
 //! successful pull never overwrites or clears an unresolved upload failure or blocked queue.

@@ -372,7 +372,7 @@ jobs:
           retention-days: 14
           overwrite: true
           if-no-files-found: ignore
-      - name: Verify the committed documents, home format and SDK release versions
+      - name: Verify the committed documents, home format, SDK release versions and route path versions
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
         run: |
@@ -392,6 +392,9 @@ jobs:
           python3 scripts/ci/check_contracts.py \
             --base "$base" \
             --generated-dir "$RUNNER_TEMP/contracts"
+          # The version in each route path is the version of its contract, and an addition
+          # keeps the version (decision-2026-12-15-route-path-version-equals-contract-version).
+          python3 scripts/ci/route_versions.py --base "$base"
 
   alternate_keys:
     # The one-node proofs of native alternate keys. They ran inside `shared_nodes` until that job

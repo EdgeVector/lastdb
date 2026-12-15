@@ -39,7 +39,10 @@ MAX_SPAN = 8  # never fetch more than this many versions per channel
 def constants(text: str) -> dict[str, int]:
     out = {}
     for name in ("API_VERSION", "APP_API_VERSION"):
-        m = re.search(rf"^pub const {name}: u32 = (\d+);", text, re.M)
+        # A literal (before 2026-12-15) or the one macro that writes the number.
+        m = re.search(rf"^pub const {name}: u32 = (?:(\d+)|([a-z_]+)!\(\));", text, re.M)
+        if m and m.group(2):
+            m = re.search(rf"macro_rules! {m.group(2)} \{{\s*\(\) => \{{\s*(\d+)\s*\}};", text)
         if not m:
             raise SystemExit(f"{VERSION_FILE}: no constant {name}")
         out[name] = int(m.group(1))

@@ -19,6 +19,7 @@ pub(crate) mod uds_router;
 use uds_router::{bind_socket_listener, record_fd_exhaustion};
 pub use uds_router::{
     preflight_data_dir, socket_path, valid_selector, APP_SOCKET_FILE_NAME, SOCKET_FILE_NAME,
+    UNKNOWN_ROUTE,
 };
 
 pub const DEFAULT_CLI_UDS_TIMEOUT_SECS: u64 = 30;

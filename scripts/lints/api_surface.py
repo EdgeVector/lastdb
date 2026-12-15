@@ -44,14 +44,16 @@ APP_API = "contracts/snapshots/lastdb-app-api.openapi.json"
 OWNER_API = "contracts/snapshots/lastdb-owner-api.openapi.json"
 SURFACE = "contracts/snapshots/lastdb-api-surface.json"
 
-EXTENSION_PREFIX = "/app/x/"
-
-
 def constant(name):
-    match = re.search(rf"pub const {name}: u32 = ([0-9]+);", (ROOT / VERSION).read_text())
-    if match is None:
-        raise SystemExit(f"api-surface: {VERSION} has no literal `pub const {name}: u32`")
-    return int(match[1])
+    """A version constant of the contract. It expands the one macro that writes the number."""
+    text = (ROOT / VERSION).read_text()
+    match = re.search(rf"pub const {name}: u32 = ([a-z_]+)!\(\);", text)
+    number = match and re.search(
+        rf"macro_rules! {match[1]} \{{\s*\(\) => \{{\s*([0-9]+)\s*\}};\s*\}}", text)
+    if not number:
+        raise SystemExit(f"api-surface: {VERSION} has no `pub const {name}: u32 = <macro>!();` "
+                         "whose macro writes one number")
+    return int(number[1])
 
 
 def closed_names(enum):
@@ -102,13 +104,16 @@ def spec_paths(rel):
 def contract_routes():
     """The routes of both documents, and the names of the app API extensions."""
     app, owner = spec_paths(APP_API), spec_paths(OWNER_API)
-    if not app or any(not re.fullmatch(r"/app/(?:x/)?[a-z][a-z0-9_]*", path) for path in app):
-        raise SystemExit("api-surface: app routes must use /app/<operation> or /app/x/<extension>")
-    if any(path != "/health" and not path.startswith("/api/") for path in owner):
-        raise SystemExit("api-surface: owner-only routes must use /health or /api/")
+    app_prefix = f"/app/v{constant('APP_API_VERSION')}/"
+    owner_prefix = f"/api/v{constant('API_VERSION')}/"
+    if not app or any(not re.fullmatch(rf"{app_prefix}(?:x/)?[a-z][a-z0-9_]*", path) for path in app):
+        raise SystemExit(f"api-surface: app routes must use {app_prefix}<operation> or {app_prefix}x/<extension>")
+    if any(not path.startswith(owner_prefix) for path in owner):
+        raise SystemExit(f"api-surface: owner-only routes must use {owner_prefix}")
     paths = app | owner
-    extensions = sorted(p[len(EXTENSION_PREFIX):] for p in paths if p.startswith(EXTENSION_PREFIX))
-    routes = sorted(p for p in paths if not p.startswith(EXTENSION_PREFIX))
+    extension_prefix = f"{app_prefix}x/"
+    extensions = sorted(p[len(extension_prefix):] for p in paths if p.startswith(extension_prefix))
+    routes = sorted(p for p in paths if not p.startswith(extension_prefix))
     return routes, extensions
 
 

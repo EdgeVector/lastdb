@@ -1,4 +1,4 @@
-//! `POST /api/system/prepare-stop` and its cancel: the write hold and the upload before a stop.
+//! `POST /api/v1/system/prepare-stop` and its cancel: the write hold and the upload before a stop.
 
 use fold_db::access::AccessContext;
 use lastdb_api::{Error, PrepareStopCancelReply, PrepareStopReply, PrepareStopRequest};
@@ -41,7 +41,7 @@ fn prepare_stop_state(host: &Host, detail: &str) -> PrepareStopReply {
     }
 }
 
-/// `POST /api/system/prepare-stop`: refuse new writes, then send the spool to the cloud.
+/// `POST /api/v1/system/prepare-stop`: refuse new writes, then send the spool to the cloud.
 pub(super) async fn prepare_stop(
     request: PrepareStopRequest,
     ctx: &AccessContext,
@@ -181,7 +181,7 @@ async fn upload_spool(host: &Host, left: std::time::Duration) -> (String, bool) 
     ("the spool upload was not tried".to_owned(), false)
 }
 
-/// `POST /api/system/prepare-stop/cancel`: accept writes again.
+/// `POST /api/v1/system/prepare-stop/cancel`: accept writes again.
 pub(super) fn prepare_stop_cancel(ctx: &AccessContext) -> Result<PrepareStopCancelReply, Error> {
     require_owner(ctx, "prepare-stop is owner-only")?;
     match crate::prepare_stop::cancel() {

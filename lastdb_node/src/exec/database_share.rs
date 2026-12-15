@@ -35,7 +35,7 @@ fn cloud_failure(home: &Path) -> ConfigError {
     }
 }
 
-/// `POST /api/databases/{database}/share/link` on any database of this node, through the one
+/// `POST /api/v1/databases/{database}/share/link` on any database of this node, through the one
 /// selector.
 pub(super) fn share_link(
     selector: &str,

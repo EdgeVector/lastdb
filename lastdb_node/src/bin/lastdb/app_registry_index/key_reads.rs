@@ -1,7 +1,7 @@
 //! One read through every field an installed app's manifest marks as an
 //! alternate key or as sorted.
 //!
-//! The reads are what the app itself sends: `/app/read` with `via`, on the app
+//! The reads are what the app itself sends: `/app/v5/read` with `via`, on the app
 //! socket, under the app's own id and grant. Each read has a limit of 1 and
 //! asks for keys only. An empty page is success. A refusal is the answer this
 //! exists for: on 2026-11-30 a build refused every one of these reads with
@@ -26,7 +26,7 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 /// A hash no app writes, for a text field. The read asks whether the key is
 /// served, not for a record. Another type gets the smallest valid value of it.
 const PROBE_HASH: &str = "lastdb-app-check";
-/// `/app/read` takes at most 64 reads in one list.
+/// `/app/v5/read` takes at most 64 reads in one list.
 const MAX_READS: usize = 64;
 
 /// One marked field of one schema that an installed app may read through.

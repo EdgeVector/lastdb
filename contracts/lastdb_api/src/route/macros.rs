@@ -175,11 +175,11 @@ macro_rules! database_routes {
         routes! {
             $($single)*
             $(
-                $default: Owner $method concat!("/api", $suffix), $id,
+                $default: Owner $method owner_path!($suffix), $id,
                     $body($req) => $reply, headers $headers, $summary;
             )+
             $(
-                $named: Owner $method concat!("/api/databases/{database}", $suffix), $named_id,
+                $named: Owner $method owner_path!(concat!("/databases/{database}", $suffix)), $named_id,
                     $body($req) => $reply, headers $headers, $summary;
             )+
         }

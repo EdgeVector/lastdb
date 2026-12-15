@@ -1,4 +1,4 @@
-//! `POST /app/x/app_bind` validation and launcher socket-directory helpers.
+//! `POST /app/v5/x/app_bind` validation and launcher socket-directory helpers.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::ErrorKind;
