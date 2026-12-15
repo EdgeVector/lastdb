@@ -308,6 +308,7 @@ impl SchemaStore {
                 writer_key: String::new(),
                 writer_device: String::new(),
                 writer_seq: 0,
+                extra: disk_format::dto_store::UnknownMembers::new(),
             };
             let mut seeds = prev_fields.stamps_above(fence.as_ref().unwrap_or(&zero));
             seeds.insert(stamp.clone());

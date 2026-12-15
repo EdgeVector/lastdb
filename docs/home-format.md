@@ -46,6 +46,9 @@ rows are frozen data; `share/versions/*` and `operation/grant/*` are device-loca
 every device-local row of the files when it adopts them, and a device that catches up writes its own
 `share/mine/*` and `operation/grant/*` rows again. The `share/relays` row is gone: no entry kind
 wrote it.
+Format 28 (2026-12-15) keeps the JSON members this build does not know on four rows when it
+writes them again: the record row, the schema row, the replay stamp and the work row of a key. A
+row written by a newer LastDB keeps what that LastDB added through a write of an older one.
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 

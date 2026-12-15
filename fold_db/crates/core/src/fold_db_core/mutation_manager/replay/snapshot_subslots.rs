@@ -263,5 +263,6 @@ fn fallback_stamp(live: &StoredRecord) -> ReplayStamp {
         writer_key: live.updated_by.clone().unwrap_or_default(),
         writer_device: "local".to_owned(),
         writer_seq: 0,
+        extra: disk_format::dto_store::UnknownMembers::new(),
     }
 }

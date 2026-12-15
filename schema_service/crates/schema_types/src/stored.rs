@@ -193,6 +193,7 @@ impl DeclarativeSchemaDefinition {
             identity_hash: self.identity_hash.clone(),
             identity_hash_algo_version: self.identity_hash_algo_version,
             owner_app_id: self.owner_app_id.clone(),
+            extra: self.extra.clone(),
         }
     }
 
@@ -233,6 +234,7 @@ impl DeclarativeSchemaDefinition {
             identity_hash: row.identity_hash,
             identity_hash_algo_version: row.identity_hash_algo_version,
             owner_app_id: row.owner_app_id,
+            extra: row.extra,
         }
     }
 }

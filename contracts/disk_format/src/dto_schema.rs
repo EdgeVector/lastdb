@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::dto_store::UnknownMembers;
+
 use crate::dto_store_replay::FieldKeyRow;
 
 /// The key layout of a schema.
@@ -113,4 +115,7 @@ pub struct SchemaRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub owner_app_id: Option<String>,
+    /// Members this build does not know, kept through every rewrite of the row.
+    #[serde(flatten)]
+    pub extra: UnknownMembers,
 }

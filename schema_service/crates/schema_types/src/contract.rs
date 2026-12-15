@@ -199,6 +199,7 @@ impl DeclarativeSchemaDefinition {
             identity_hash: None,
             identity_hash_algo_version: None,
             owner_app_id: None,
+            extra: disk_format::dto_store::UnknownMembers::new(),
         }
         .finish_decode()
     }
