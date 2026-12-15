@@ -187,7 +187,7 @@ jobs:
     name: Publish and promote
     # app-ci-rules-ok: registry publish runs only from protected main after compatibility CI passes
     if: ${{ (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
-    uses: EdgeVector/.github/.github/workflows/app-publish.yml@f5da167ab70b2da28a268d902eef28d52892c3cf
+    uses: EdgeVector/.github/.github/workflows/app-publish.yml@e22b2966208e1fda42e1cee1a8c5ddff53d5bb6b
     with:
       checkout-ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       skip-if-unchanged: ${{ github.event_name != 'workflow_dispatch' || inputs.skip_if_unchanged }}
