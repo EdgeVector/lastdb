@@ -5,7 +5,10 @@ import time
 import urllib.error
 import urllib.request
 
-DROPPED = ("host", "connection", "content-length", "accept-encoding", "transfer-encoding", "content-encoding")
+# The `Host` header passes unchanged: a relay request signature covers the host the node sent it to
+# (`relay_protocol::request_host`), so the relay must see the gate's address, as a node behind a
+# transparent proxy would.
+DROPPED = ("connection", "content-length", "accept-encoding", "transfer-encoding", "content-encoding")
 
 
 class Gate:
