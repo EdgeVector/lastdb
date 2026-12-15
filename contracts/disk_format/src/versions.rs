@@ -1,13 +1,36 @@
 //! Canonical on-disk format versions, markers, envelope constants, and storage caps.
 
 manifest_consts! {
-    /// Current LastDB home disk format version.
-    pub const HOME_FORMAT: u32 = 32;
+    /// The home format of this build. It is the writer format this build puts in the home
+    /// marker (`<id>/data/home-format`), and the highest minimum reader format it opens: a
+    /// build opens a home when `HOME_FORMAT >= min_reader` of that home. A stored addition
+    /// that an older build reads correctly (it ignores what it does not know) raises only
+    /// this number.
+    pub const HOME_FORMAT: u32 = 33;
 
-    /// Exact contents of `<id>/data/home-format` for [`HOME_FORMAT`]. The file is local to
-    /// the home and never in a snapshot; `lastdb upgrade` compares it with
-    /// `lastdbd --accepted-home-format`.
-    pub const HOME_FORMAT_BYTES: &[u8] = b"format=32\n";
+    /// The minimum reader format of a home this build writes: the oldest home format that
+    /// reads what this build stores without misreading it, and keeps it correct when it
+    /// writes. It rises only for a change an older build would misread or break: then CI
+    /// asks for a declared reason (`scripts/ci/check_contracts.py`). Never above
+    /// [`HOME_FORMAT`].
+    // Each value HOME_MIN_READER takes, and why an older build would misread the home:
+    // min_reader 33: the home marker itself became `writer=` and `min_reader=` lines; a build
+    //   of format 32 or older reads only `format=<n>`.
+    pub const HOME_MIN_READER: u32 = 33;
+
+    /// The marker this build writes into a new home: `writer=<HOME_FORMAT>` and
+    /// `min_reader=<HOME_MIN_READER>`, one line each, in that order. A reader reads those two
+    /// lines and ignores later `name=value` lines ([`read_home_marker`]). The file is local
+    /// to the home and never in a snapshot.
+    pub const HOME_FORMAT_BYTES: &[u8] = b"writer=33\nmin_reader=33\n";
+
+    /// What `lastdbd --accepted-home-format` prints: `format=<HOME_FORMAT>` and a line feed.
+    /// `lastdb upgrade` of any build reads it and refuses a build whose format is below the
+    /// `min_reader` of a home marker.
+    pub const ACCEPTED_HOME_FORMAT_BYTES: &[u8] = b"format=33\n";
+
+    /// The most bytes a home marker may have.
+    pub const HOME_MARKER_MAX_BYTES: usize = 4096;
 
     /// The name in the marker of the snapshot layout (`<id>/data/layout`).
     pub const LAYOUT_NAME: &str = "lastdb-store";
@@ -98,10 +121,16 @@ manifest_consts! {
     pub const MAX_ORDERING_MS: u64 = 4_102_444_800_000;
 }
 
-/// Compile-time guard tying `HOME_FORMAT_BYTES` to `HOME_FORMAT` and `LAYOUT_BYTES` to
-/// `LAYOUT_NAME` and `LAYOUT_VERSION`.
+/// Compile-time guard tying `HOME_FORMAT_BYTES` and `ACCEPTED_HOME_FORMAT_BYTES` to
+/// `HOME_FORMAT` and `HOME_MIN_READER`, and `LAYOUT_BYTES` to `LAYOUT_NAME` and
+/// `LAYOUT_VERSION`.
 const _: () = {
-    assert!(decimal_line(HOME_FORMAT_BYTES, b"format=") == HOME_FORMAT);
+    assert!(HOME_MIN_READER <= HOME_FORMAT);
+    let Some(marker) = read_home_marker(HOME_FORMAT_BYTES) else {
+        panic!("HOME_FORMAT_BYTES is not a home marker");
+    };
+    assert!(marker.writer == HOME_FORMAT && marker.min_reader == HOME_MIN_READER);
+    assert!(decimal_line(ACCEPTED_HOME_FORMAT_BYTES, b"format=") == HOME_FORMAT);
     assert!(decimal_line(LAYOUT_BYTES, b"lastdb-store ") == LAYOUT_VERSION);
     let name = LAYOUT_NAME.as_bytes();
     let mut i = 0;
@@ -111,6 +140,136 @@ const _: () = {
     }
     assert!(LAYOUT_BYTES[name.len()] == b' ');
 };
+
+/// The two numbers of a home marker (`<id>/data/home-format`).
+///
+/// ```text
+/// writer=<n>\n          the highest home format that wrote the home
+/// min_reader=<n>\n      the oldest home format that may open it
+/// <name>=<value>\n      later lines: ignored by a reader that does not know them
+/// ```
+///
+/// Numbers are decimal with no leading zero, and `min_reader <= writer`. This is the rule of
+/// SQLite's read and write versions and of ext4's incompatible features: a build of format
+/// `F` opens the home when `F >= min_reader`, reads and writes it, and on open raises the
+/// marker to `writer = max(writer, F)` and `min_reader = max(min_reader, its
+/// HOME_MIN_READER)`. Nothing lowers either number. So an older build that is still a reader
+/// of the home (a rollback) opens it, and a home moves only when `min_reader` rises.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HomeMarker {
+    /// The highest home format that wrote the home.
+    pub writer: u32,
+    /// The oldest home format that may open the home.
+    pub min_reader: u32,
+}
+
+impl HomeMarker {
+    /// The marker this build writes into a new home.
+    #[must_use]
+    pub const fn this_build() -> Self {
+        Self {
+            writer: HOME_FORMAT,
+            min_reader: HOME_MIN_READER,
+        }
+    }
+
+    /// True when a build of home format `format` opens a home with this marker.
+    #[must_use]
+    pub const fn opened_by(self, format: u32) -> bool {
+        self.min_reader <= format
+    }
+
+    /// The marker after this build opened the home: each number raised to this build's, never
+    /// lowered.
+    #[must_use]
+    pub const fn after_open(self) -> Self {
+        Self {
+            writer: if self.writer > HOME_FORMAT {
+                self.writer
+            } else {
+                HOME_FORMAT
+            },
+            min_reader: if self.min_reader > HOME_MIN_READER {
+                self.min_reader
+            } else {
+                HOME_MIN_READER
+            },
+        }
+    }
+
+    /// The bytes of the marker: the two lines and nothing else.
+    #[must_use]
+    pub fn to_bytes(self) -> Vec<u8> {
+        format!("writer={}\nmin_reader={}\n", self.writer, self.min_reader).into_bytes()
+    }
+}
+
+/// Read a home marker. `None` for bytes that are not the marker form: damage, or a home of a
+/// home format from before the marker had two numbers (`format=<n>`), which no build reads.
+#[must_use]
+pub const fn read_home_marker(bytes: &[u8]) -> Option<HomeMarker> {
+    if bytes.len() > HOME_MARKER_MAX_BYTES {
+        return None;
+    }
+    let Some((writer, at)) = number_line(bytes, 0, b"writer=") else {
+        return None;
+    };
+    let Some((min_reader, mut at)) = number_line(bytes, at, b"min_reader=") else {
+        return None;
+    };
+    if min_reader > writer {
+        return None;
+    }
+    // Later lines: `name=value\n`, each ignored.
+    while at < bytes.len() {
+        let start = at;
+        let mut equals = false;
+        while at < bytes.len() && bytes[at] != b'\n' {
+            if bytes[at] == b'=' && at > start {
+                equals = true;
+            }
+            at += 1;
+        }
+        if at == bytes.len() || !equals {
+            return None;
+        }
+        at += 1;
+    }
+    Some(HomeMarker { writer, min_reader })
+}
+
+/// `prefix`, a decimal number with no leading zero that fits a `u32`, and `\n`, at `at`.
+/// The number and the index after the line feed.
+const fn number_line(bytes: &[u8], at: usize, prefix: &[u8]) -> Option<(u32, usize)> {
+    let mut i = 0;
+    while i < prefix.len() {
+        if at + i >= bytes.len() || bytes[at + i] != prefix[i] {
+            return None;
+        }
+        i += 1;
+    }
+    let first = at + prefix.len();
+    let mut j = first;
+    let mut parsed: u64 = 0;
+    while j < bytes.len() && bytes[j].is_ascii_digit() {
+        parsed = parsed * 10 + (bytes[j] - b'0') as u64;
+        if parsed > u32::MAX as u64 {
+            return None;
+        }
+        j += 1;
+    }
+    if j == first || j >= bytes.len() || bytes[j] != b'\n' {
+        return None;
+    }
+    if bytes[first] == b'0' && j > first + 1 {
+        return None;
+    }
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "checked against u32::MAX above"
+    )]
+    Some((parsed as u32, j + 1))
+}
 
 /// The number in `bytes` = `prefix`, a decimal number with no leading zero, `\n`.
 const fn decimal_line(bytes: &[u8], prefix: &[u8]) -> u32 {

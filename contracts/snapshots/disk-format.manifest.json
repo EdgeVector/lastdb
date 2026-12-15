@@ -4522,7 +4522,7 @@
     },
     {
       "at": "home-format",
-      "encoding": "bytes: versions.HOME_FORMAT_BYTES (local to the home; never in a snapshot)",
+      "encoding": "text: versions::HomeMarker, `writer=<n>` and `min_reader=<n>` lines, later `name=value` lines ignored (local to the home; never in a snapshot)",
       "root": "data"
     },
     {
@@ -4884,6 +4884,10 @@
   ],
   "versions": {
     "ACCEPTED_BODY_VERSION": 1,
+    "ACCEPTED_HOME_FORMAT_BYTES": {
+      "hex": "666f726d61743d33330a",
+      "utf8": "format=33\n"
+    },
     "APP_GRANTS_VERSION": 2,
     "AT_REST_ENC_BINARY_PREFIX": "ENB:",
     "CAS_DELETE_INTENT_VERSION": 1,
@@ -4892,11 +4896,13 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 32,
+    "HOME_FORMAT": 33,
     "HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d33320a",
-      "utf8": "format=32\n"
+      "hex": "7772697465723d33330a6d696e5f7265616465723d33330a",
+      "utf8": "writer=33\nmin_reader=33\n"
     },
+    "HOME_MARKER_MAX_BYTES": 4096,
+    "HOME_MIN_READER": 33,
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {
       "hex": "74797065642d72616e676573",

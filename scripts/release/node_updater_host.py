@@ -39,11 +39,7 @@ BROKEN_C = r"""
 #include <string.h>
 int main(int argc, char **argv) {
   if (argc > 1 && strcmp(argv[1], "--version") == 0) { printf("%s %s\n", NAME, VERSION); return 0; }
-  if (argc > 1 && strcmp(argv[1], "--accepted-home-format") == 0) {
-    FILE *f = fopen(MARKER, "rb"); char buf[256]; size_t n;
-    if (!f) return 1;
-    n = fread(buf, 1, sizeof buf, f); fclose(f); fwrite(buf, 1, n, stdout); return 0;
-  }
+  if (argc > 1 && strcmp(argv[1], "--accepted-home-format") == 0) { fputs(ACCEPTED, stdout); return 0; }
   /* `lastdb upgrade step probe`: the candidate speaks the handoff, so the upgrade starts it. */
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "probe") == 0) {
@@ -264,14 +260,16 @@ def upgrade_handoff_version():
 
 def broken_pair(host, folder, version):
     folder.mkdir()
-    marker = next(
-        (host.home / "databases").glob("*/data/home-format"),
-        host.home / "data" / "laststore-pack-node-v1",
-    )
+    # The broken candidate says it opens the home: its home format is the writer format of a
+    # store marker of the home (`writer=<n>` and `min_reader=<n>`).
+    marker = next((host.home / "databases").glob("*/data/home-format"), None)
+    require(marker is not None, "the home has no home marker")
+    found = re.match(rb"writer=([1-9][0-9]*)\n", marker.read_bytes())
+    require(found is not None, f"{marker} is not a home marker")
     source = folder / "broken.c"
     source.write_text(BROKEN_C)
     for name in ("lastdb", "lastdbd"):
-        flags = [f'-DNAME="{name}"', f'-DVERSION="{version}"', f'-DMARKER="{marker}"',
+        flags = [f'-DNAME="{name}"', f'-DVERSION="{version}"', f'-DACCEPTED="format={int(found[1])}\\n"',
                  f"-DHANDOFF={upgrade_handoff_version()}"]
         done = subprocess.run(["cc", "-O1", *flags, "-o", str(folder / name), str(source)],
                               capture_output=True, text=True, timeout=120, check=False)

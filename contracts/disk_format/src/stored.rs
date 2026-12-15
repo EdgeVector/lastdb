@@ -136,7 +136,7 @@ const LOG_SYNC: &[Stored] = &[
 #[rustfmt::skip]
 const DATA: &[Stored] = &[
     plain!("data", "layout", "bytes: versions.LAYOUT_BYTES (the snapshot layout; in every snapshot)"),
-    plain!("data", "home-format", "bytes: versions.HOME_FORMAT_BYTES (local to the home; never in a snapshot)"),
+    plain!("data", "home-format", "text: versions::HomeMarker, `writer=<n>` and `min_reader=<n>` lines, later `name=value` lines ignored (local to the home; never in a snapshot)"),
     plain!("data", "laststore-run-initializing", "marker"),
     plain!("data", "records, blobs", "the stores: the binary formats of `binary_formats`"),
     own!("data", "records/CAS_DELETE", "authenticated checkpoint around json", ops::CasDeleteIntentFile),

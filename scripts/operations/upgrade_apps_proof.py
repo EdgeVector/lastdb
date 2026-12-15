@@ -306,11 +306,15 @@ def step_published_home(candidate, results):
             version = version_of(host, candidate)
             if proposed != published:
                 old = re.match(rb"format=(\d+)\n", published)
-                new = re.match(rb"format=(\d+)\n", proposed)
+                new = re.fullmatch(rb"format=(\d+)\n", proposed)
                 require(old and new and int(new[1]) > int(old[1]),
-                        "a changed home marker must raise the home format number")
-                prove_refusal(host, base, writer, {"version": version}, candidate, results)
-                return
+                        "a changed home format must be a higher number")
+                # A stable of home format 32 or older compares the marker byte for byte and
+                # refuses; from format 33 a newer build opens the home (its minimum reader
+                # format is at most the newer format), so the upgrade below runs.
+                if int(old[1]) < 33:
+                    prove_refusal(host, base, writer, {"version": version}, candidate, results)
+                    return
             host.prepare()
             note = step_install(host, base, writer, False, "stable", results)
             done = host.lastdb(writer, "upgrade", "--pair", str(candidate), "--json")
@@ -342,7 +346,7 @@ def cmd_run(args):
         host.prepare()
         note = step_current(host, args.base, results)
         if args.next_format is not None:
-            prove_format_guard(host, args.base, args.next_format, note, results)
+            prove_format_guard(host, args.base, args.good, args.next_format, note, results)
         step_bad(host, args.base, args.bad, note, results)
         step_good(host, args.base, args.good, note, results)
     except BaseException:

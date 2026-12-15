@@ -363,7 +363,7 @@ fn daemon_flag() -> CommandOut {
         exit_codes: vec![
             ExitOut {
                 code: 0,
-                meaning: "the node marker bytes this build opens are on stdout",
+                meaning: "this build's home format is on stdout: `format=<n>` and a line feed; it opens a home whose `min_reader` is at most n",
             },
             ExitOut {
                 code: 1,

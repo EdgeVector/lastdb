@@ -10,6 +10,12 @@ change), and the `lastdb home` of the new build cannot read it. This script read
 owner socket and never writes it; it writes the new node through its normal calls. Nothing else changes the old home.
 Move day is the owner's call.
 
+This is the last move that every later release needs. The new home's marker states a writer format and a minimum
+reader format (`writer=` and `min_reader=` lines in `databases/<id>/data/home-format`, see
+[docs/home-format-change.md](../../docs/home-format-change.md)): a later release that only adds to what a home stores
+raises the writer format and installs with `lastdb upgrade`, and a rollback still opens the home. A move is needed
+again only when a release raises the minimum reader format above what the installed build reads.
+
 ## Move day
 
 Get the new build into `$BIN` (step 1 of [docs/home-format-change.md](../../docs/home-format-change.md)). Then, with

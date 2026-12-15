@@ -45,6 +45,7 @@ from pause_resume_relay import audit, keep_reading, sweep, watch  # noqa: E402
 from personal_proof_deployed_trim import node_hex  # noqa: E402
 from personal_proof_read import snapshot_visible  # noqa: E402
 from personal_proof_status import sweep_now  # noqa: E402
+from harness import read_home_marker  # noqa: E402
 from record_runs import definition, require, system_seed  # noqa: E402
 from shared_proof_relay import enroll_publisher  # noqa: E402
 
@@ -154,7 +155,9 @@ def prove(args, relay, out):
         require(layout_a == layout_b, f"B's layout marker {layout_b!r} is not A's {layout_a!r}")
         accepted = subprocess.run([args.daemon, "--accepted-home-format"], capture_output=True, check=True).stdout
         home_format = (b.store_dir() / "home-format").read_bytes()
-        require(home_format == accepted, f"B's home format file {home_format!r} is not its build's {accepted!r}")
+        marker = read_home_marker(home_format)
+        require(marker is not None and accepted == f"format={marker[0]}\n".encode(),
+                f"B's home format file {home_format!r} is not written by its build ({accepted!r})")
         snap = restored.get("snapshot") or {}
         report["restore"] = {"records": len(state), "snapshot": snap, "layout": layout_b.decode(),
                              "home_format": home_format.decode()}

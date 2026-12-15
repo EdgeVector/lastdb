@@ -32,7 +32,8 @@ pub use crate::storage::disk_cleanup::{
     NativeCleanupBoundary, NativeCleanupHome, NativeCleanupPhase, NativeCleanupStatus,
 };
 pub use crate::storage::format::{
-    HOME_FORMAT, HOME_FORMAT_BYTES, HOME_FORMAT_FILE, LAYOUT_FILE, RETIRED_NODE_MARKER,
+    ACCEPTED_HOME_FORMAT_BYTES, HOME_FORMAT, HOME_FORMAT_BYTES, HOME_FORMAT_FILE, LAYOUT_FILE,
+    RETIRED_NODE_MARKER,
 };
 pub use cas_delete::{CasDeleteRecovery, CasDeleteRecoveryOutcome};
 pub use laststore::disk_run::home::{LogicalInventory, RunHomeDiagnostics};
