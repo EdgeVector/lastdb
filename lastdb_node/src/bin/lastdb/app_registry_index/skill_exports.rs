@@ -73,7 +73,7 @@ impl Export {
 }
 
 // Called on the staging directory before it becomes an installed version.
-pub(super) fn stage(dir: &Path, receipt: &managed::ManagedAppReceiptFile) {
+pub(super) fn stage(dir: &Path, receipt: &managed::InstallReceipt) {
     if let Err(error) = write(dir, receipt) {
         eprintln!(
             "warning: app '{}' agent skills are unavailable: {error}",
@@ -82,7 +82,7 @@ pub(super) fn stage(dir: &Path, receipt: &managed::ManagedAppReceiptFile) {
     }
 }
 
-fn write(dir: &Path, receipt: &managed::ManagedAppReceiptFile) -> Result<(), String> {
+fn write(dir: &Path, receipt: &managed::InstallReceipt) -> Result<(), String> {
     if receipt.inactive || dir.join(FILE).exists() {
         return Ok(());
     }
@@ -94,7 +94,7 @@ fn write(dir: &Path, receipt: &managed::ManagedAppReceiptFile) -> Result<(), Str
     }
     let out = Export {
         app_id: receipt.app_id.clone(),
-        app_version: receipt.version.clone(),
+        app_version: receipt.app_version.clone(),
         sha: receipt.sha.clone(),
         skills: skills
             .into_iter()

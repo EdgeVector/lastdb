@@ -267,8 +267,9 @@ def post_install_proof(dev, cli, status, parent):
                "sha": sha, "api_version": contract.APP_API_VERSION, "lastdb_build": "proof", "publisher_account": "proof",
                "publisher_key": "proof", "publisher_sig": "proof", "status": "listed", "published_at": "2026-12-02T00:00:00Z"}
     (version / "lastdb-app-install.json").write_text(json.dumps({
-        "app_id": app, "sha": sha, "version": "0.1.0", "channel": "next", "index": "proof", "trust": "proof",
-        "publisher": "proof", "consent_hash": "proof", "inactive": False, "installed_at": "2026-12-02T00:00:00Z",
+        "version": 1, "app_id": app, "sha": sha, "app_version": "0.1.0", "channel": "next", "index": "proof",
+        "trust": "unknown", "publisher": "proof", "consent_hash": "proof", "inactive": False,
+        "installed_at_ms": 1764633600000,
         "listing": listing}))
     (apps / "current").symlink_to(Path("versions") / sha)
     home = Path(tempfile.mkdtemp(prefix="dev-session-proof-home-"))

@@ -44,6 +44,9 @@ members = [
     "contracts/mutation_log",
     # The key rule and the encryption wrapper of the unified protocol. No I/O, no randomness.
     "contracts/unified_crypto",
+    # The formats people keep and pass around: pairing codes and bundle, share link, install
+    # receipt, recovery phrase. No I/O.
+    "contracts/portable_formats",
     # In-repo grant-gating reference relay for the CI proofs.
     "reference_relay",
     # Shared record values and keys against the store (proposals and incorporation).
@@ -91,6 +94,7 @@ default-members = [
     "contracts/relay_protocol",
     "contracts/mutation_log",
     "contracts/unified_crypto",
+    "contracts/portable_formats",
     "reference_relay",
     "shared_record",
     "relay_probe",

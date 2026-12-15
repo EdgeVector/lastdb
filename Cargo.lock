@@ -1477,7 +1477,7 @@ dependencies = [
 
 [[package]]
 name = "lastdb_api"
-version = "5.7.0"
+version = "5.8.0"
 dependencies = [
  "schemars",
  "serde",
@@ -1488,17 +1488,17 @@ dependencies = [
 name = "lastdb_api_openapi"
 version = "0.1.0"
 dependencies = [
- "disk_format",
  "lastdb_api",
  "lastdb_cloud_api",
  "openapi_emit",
+ "portable_formats",
  "schemars",
  "serde_json",
 ]
 
 [[package]]
 name = "lastdb_app_client"
-version = "5.7.0"
+version = "5.8.0"
 dependencies = [
  "httparse",
  "lastdb_api",
@@ -1565,6 +1565,7 @@ dependencies = [
  "libc",
  "mutation_log",
  "observability",
+ "portable_formats",
  "qrcode",
  "rand 0.8.8",
  "reference_relay",
@@ -1886,6 +1887,21 @@ dependencies = [
  "cpufeatures 0.2.17",
  "opaque-debug",
  "universal-hash",
+]
+
+[[package]]
+name = "portable_formats"
+version = "0.24.0"
+dependencies = [
+ "app_identity_crypto",
+ "base64",
+ "bip39",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 1.0.69",
+ "zeroize",
 ]
 
 [[package]]

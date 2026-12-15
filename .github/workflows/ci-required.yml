@@ -363,6 +363,11 @@ jobs:
       # once, in contracts/unified_crypto.
       - name: Unified key and encryption vectors match the product functions
         run: cargo run --locked --quiet -p unified_crypto --bin unified-crypto-vectors -- contracts/mutation_log/vectors/keys.json
+      # The install receipt (lastdb-app-install.json) is a portable format: a current receipt reads
+      # and writes back in its shape, unknown members and values read, a newer version is refused
+      # as too new (contracts/portable_formats).
+      - name: Install receipt vectors match the receipt reader
+        run: cargo run --locked --quiet -p portable_formats --bin portable-receipt-vectors -- contracts/portable_formats/vectors/install.json
       - name: Keep the generated contract snapshots
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

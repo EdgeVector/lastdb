@@ -7,27 +7,27 @@ use super::status_table::{print_status_table, StatusLine, StatusListings};
 use crate::app_registry_index::{self as registry, managed as host, managed::ReceiptExt};
 
 type UpgradeRow = lastdb_api::cli::app_outputs::UpgradeRow<
-    host::ManagedAppReceiptFile,
+    host::InstallReceipt,
     registry::SignedAppRevocation,
 >;
-type StatusRow = lastdb_api::cli::app_outputs::StatusRow<host::ManagedAppReceiptFile>;
+type StatusRow = lastdb_api::cli::app_outputs::StatusRow<host::InstallReceipt>;
 
 pub(crate) enum UpgradeOutcome {
     Current {
         app: String,
         changed: bool,
-        receipt: Option<host::ManagedAppReceiptFile>,
+        receipt: Option<host::InstallReceipt>,
         revocation: Option<registry::SignedAppRevocation>,
     },
     RolledBack {
         app: String,
-        receipt: host::ManagedAppReceiptFile,
+        receipt: host::InstallReceipt,
         revocation: Option<registry::SignedAppRevocation>,
         unsatisfied_dependency: Option<String>,
     },
     Deactivated {
         app: String,
-        receipt: host::ManagedAppReceiptFile,
+        receipt: host::InstallReceipt,
         revocation: Option<registry::SignedAppRevocation>,
         unsatisfied_dependency: Option<String>,
     },
@@ -46,7 +46,7 @@ impl UpgradeOutcome {
     fn row(&self) -> UpgradeRow {
         use lastdb_api::cli::app_outputs::{UpgradeRowError, UpgradeRowReceipt};
         let receipt_row = |app: &str,
-                           receipt: Option<host::ManagedAppReceiptFile>,
+                           receipt: Option<host::InstallReceipt>,
                            revocation: &Option<registry::SignedAppRevocation>,
                            state: &str,
                            unsatisfied: Option<&String>| {
@@ -115,9 +115,9 @@ impl UpgradeOutcome {
                     let sha = short_sha(&r.sha);
                     let suffix = if r.inactive { " (inactive)" } else { "" };
                     if *changed {
-                        format!("upgraded {app} to {} ({sha}){suffix}", r.version)
+                        format!("upgraded {app} to {} ({sha}){suffix}", r.app_version)
                     } else {
-                        format!("{app} {} ({sha}) is already current{suffix}", r.version)
+                        format!("{app} {} ({sha}) is already current{suffix}", r.app_version)
                     }
                 }
                 None if *changed => format!("upgraded {app}"),
@@ -125,11 +125,11 @@ impl UpgradeOutcome {
             },
             Self::RolledBack { app, receipt, .. } => {
                 let sha = short_sha(&receipt.sha);
-                format!("rolled back {app} to {} ({sha})", receipt.version)
+                format!("rolled back {app} to {} ({sha})", receipt.app_version)
             }
             Self::Deactivated { app, receipt, .. } => {
                 let sha = short_sha(&receipt.sha);
-                format!("deactivated {app} ({} {sha})", receipt.version)
+                format!("deactivated {app} ({} {sha})", receipt.app_version)
             }
             Self::ErrorState { app, state, error } => format!("{app}: {state}: {error}"),
         }

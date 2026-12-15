@@ -1,0 +1,304 @@
+{
+  "about": "Sample install receipts (lastdb-app-install.json) and what a reader of this build makes of each. Checked by the portable-receipt-vectors program of contracts/portable_formats.",
+  "receipts": [
+    {
+      "name": "current",
+      "result": "read",
+      "round_trip": true,
+      "receipt": {
+        "version": 1,
+        "app_id": "sample",
+        "sha": "0123456789abcdef0123456789abcdef01234567",
+        "app_version": "1.2.0",
+        "channel": "stable",
+        "index": "https://registry.example/lists",
+        "trust": "pinned",
+        "trust_key": "a1b2c3d4e5f60718",
+        "consent_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "inactive": false,
+        "installed_at_ms": 1765800000000,
+        "listing": {
+          "app_id": "sample",
+          "channel": "stable",
+          "app_version": "1.2.0",
+          "source": "github:example/sample",
+          "sha": "0123456789abcdef0123456789abcdef01234567",
+          "api_version": 5,
+          "lastdb_build": "0.40.0",
+          "publisher_account": "00112233445566778899aabbccddeeff",
+          "publisher_key": "MCowBQYDK2VwAyEAsamplesamplesamplesamplesamplesamplesample=",
+          "publisher_sig": "c2lnbmF0dXJlLXNhbXBsZQ",
+          "status": "listed",
+          "published_at": "2026-12-15T12:00:00Z",
+          "audience": "public",
+          "access": {
+            "read": {
+              "sample/Note": "show notes"
+            },
+            "write": {
+              "sample/Note": "save notes"
+            },
+            "extensions": [
+              "databases"
+            ]
+          },
+          "dependencies": {
+            "other": "^2.0.0"
+          }
+        },
+        "publisher": "MCowBQYDK2VwAyEAsamplesamplesamplesamplesamplesamplesample="
+      },
+      "expect": {
+        "trust": "pinned",
+        "channel": "stable",
+        "installed_at_ms": 1765800000000
+      }
+    },
+    {
+      "name": "local checkout",
+      "result": "read",
+      "round_trip": true,
+      "receipt": {
+        "version": 1,
+        "app_id": "sample",
+        "sha": "0123456789abcdef0123456789abcdef01234567",
+        "app_version": "1.2.0",
+        "channel": "stable",
+        "index": "file:///Users/example/sample",
+        "trust": "local_checkout",
+        "consent_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "inactive": false,
+        "installed_at_ms": 1765800000000,
+        "listing": {
+          "app_id": "sample",
+          "channel": "stable",
+          "app_version": "1.2.0",
+          "source": "github:example/sample",
+          "sha": "0123456789abcdef0123456789abcdef01234567",
+          "api_version": 5,
+          "lastdb_build": "0.40.0",
+          "publisher_account": "00112233445566778899aabbccddeeff",
+          "publisher_key": "MCowBQYDK2VwAyEAsamplesamplesamplesamplesamplesamplesample=",
+          "publisher_sig": "c2lnbmF0dXJlLXNhbXBsZQ",
+          "status": "listed",
+          "published_at": "2026-12-15T12:00:00Z",
+          "audience": "public",
+          "access": {
+            "read": {
+              "sample/Note": "show notes"
+            },
+            "write": {
+              "sample/Note": "save notes"
+            },
+            "extensions": [
+              "databases"
+            ]
+          },
+          "dependencies": {
+            "other": "^2.0.0"
+          }
+        },
+        "publisher": "MCowBQYDK2VwAyEAsamplesamplesamplesamplesamplesamplesample="
+      },
+      "expect": {
+        "trust": "local_checkout"
+      }
+    },
+    {
+      "name": "unknown members and values",
+      "result": "read",
+      "receipt": {
+        "version": 1,
+        "app_id": "sample",
+        "sha": "0123456789abcdef0123456789abcdef01234567",
+        "app_version": "1.2.0",
+        "channel": "beta",
+        "index": "https://registry.example/lists",
+        "trust": "hardware_key",
+        "trust_key": "a1b2c3d4e5f60718",
+        "consent_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "inactive": false,
+        "installed_at_ms": 1765800000000,
+        "listing": {
+          "app_id": "sample",
+          "channel": "stable",
+          "app_version": "1.2.0",
+          "source": "github:example/sample",
+          "sha": "0123456789abcdef0123456789abcdef01234567",
+          "api_version": 5,
+          "lastdb_build": "0.40.0",
+          "publisher_account": "00112233445566778899aabbccddeeff",
+          "publisher_key": "MCowBQYDK2VwAyEAsamplesamplesamplesamplesamplesamplesample=",
+          "publisher_sig": "c2lnbmF0dXJlLXNhbXBsZQ",
+          "status": "listed",
+          "published_at": "2026-12-15T12:00:00Z",
+          "audience": "public",
+          "access": {
+            "read": {
+              "sample/Note": "show notes"
+            },
+            "write": {
+              "sample/Note": "save notes"
+            },
+            "extensions": [
+              "databases"
+            ]
+          },
+          "dependencies": {
+            "other": "^2.0.0"
+          },
+          "signed_extra": {
+            "note": "a member a newer registry signs"
+          }
+        },
+        "mirror": "https://mirror.example",
+        "publisher": "MCowBQYDK2VwAyEAsamplesamplesamplesamplesamplesamplesample="
+      },
+      "expect": {
+        "trust": "unknown",
+        "channel": "unknown",
+        "app_id": "sample"
+      }
+    },
+    {
+      "name": "newer version",
+      "result": "too_new",
+      "receipt": {
+        "version": 2,
+        "app_id": "sample",
+        "sha": "0123456789abcdef0123456789abcdef01234567",
+        "app_version": "1.2.0",
+        "channel": "stable",
+        "index": "https://registry.example/lists",
+        "trust": "pinned",
+        "trust_key": "a1b2c3d4e5f60718",
+        "consent_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "inactive": false,
+        "installed_at_ms": 1765800000000,
+        "listing": {
+          "app_id": "sample",
+          "channel": "stable",
+          "app_version": "1.2.0",
+          "source": "github:example/sample",
+          "sha": "0123456789abcdef0123456789abcdef01234567",
+          "api_version": 5,
+          "lastdb_build": "0.40.0",
+          "publisher_account": "00112233445566778899aabbccddeeff",
+          "publisher_key": "MCowBQYDK2VwAyEAsamplesamplesamplesamplesamplesamplesample=",
+          "publisher_sig": "c2lnbmF0dXJlLXNhbXBsZQ",
+          "status": "listed",
+          "published_at": "2026-12-15T12:00:00Z",
+          "audience": "public",
+          "access": {
+            "read": {
+              "sample/Note": "show notes"
+            },
+            "write": {
+              "sample/Note": "save notes"
+            },
+            "extensions": [
+              "databases"
+            ]
+          },
+          "dependencies": {
+            "other": "^2.0.0"
+          }
+        },
+        "publisher": "MCowBQYDK2VwAyEAsamplesamplesamplesamplesamplesamplesample="
+      }
+    },
+    {
+      "name": "version 0",
+      "result": "invalid",
+      "receipt": {
+        "version": 0,
+        "app_id": "sample",
+        "sha": "0123456789abcdef0123456789abcdef01234567",
+        "app_version": "1.2.0",
+        "channel": "stable",
+        "index": "https://registry.example/lists",
+        "trust": "pinned",
+        "trust_key": "a1b2c3d4e5f60718",
+        "consent_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "inactive": false,
+        "installed_at_ms": 1765800000000,
+        "listing": {
+          "app_id": "sample",
+          "channel": "stable",
+          "app_version": "1.2.0",
+          "source": "github:example/sample",
+          "sha": "0123456789abcdef0123456789abcdef01234567",
+          "api_version": 5,
+          "lastdb_build": "0.40.0",
+          "publisher_account": "00112233445566778899aabbccddeeff",
+          "publisher_key": "MCowBQYDK2VwAyEAsamplesamplesamplesamplesamplesamplesample=",
+          "publisher_sig": "c2lnbmF0dXJlLXNhbXBsZQ",
+          "status": "listed",
+          "published_at": "2026-12-15T12:00:00Z",
+          "audience": "public",
+          "access": {
+            "read": {
+              "sample/Note": "show notes"
+            },
+            "write": {
+              "sample/Note": "save notes"
+            },
+            "extensions": [
+              "databases"
+            ]
+          },
+          "dependencies": {
+            "other": "^2.0.0"
+          }
+        },
+        "publisher": "MCowBQYDK2VwAyEAsamplesamplesamplesamplesamplesamplesample="
+      }
+    },
+    {
+      "name": "no version",
+      "result": "invalid",
+      "receipt": {
+        "app_id": "sample",
+        "sha": "0123456789abcdef0123456789abcdef01234567",
+        "app_version": "1.2.0",
+        "channel": "stable",
+        "index": "https://registry.example/lists",
+        "trust": "pinned",
+        "trust_key": "a1b2c3d4e5f60718",
+        "consent_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "inactive": false,
+        "installed_at_ms": 1765800000000,
+        "listing": {
+          "app_id": "sample",
+          "channel": "stable",
+          "app_version": "1.2.0",
+          "source": "github:example/sample",
+          "sha": "0123456789abcdef0123456789abcdef01234567",
+          "api_version": 5,
+          "lastdb_build": "0.40.0",
+          "publisher_account": "00112233445566778899aabbccddeeff",
+          "publisher_key": "MCowBQYDK2VwAyEAsamplesamplesamplesamplesamplesamplesample=",
+          "publisher_sig": "c2lnbmF0dXJlLXNhbXBsZQ",
+          "status": "listed",
+          "published_at": "2026-12-15T12:00:00Z",
+          "audience": "public",
+          "access": {
+            "read": {
+              "sample/Note": "show notes"
+            },
+            "write": {
+              "sample/Note": "save notes"
+            },
+            "extensions": [
+              "databases"
+            ]
+          },
+          "dependencies": {
+            "other": "^2.0.0"
+          }
+        },
+        "publisher": "MCowBQYDK2VwAyEAsamplesamplesamplesamplesamplesamplesample="
+      }
+    }
+  ]
+}

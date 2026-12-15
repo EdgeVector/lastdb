@@ -35,7 +35,7 @@ pub(super) fn installed_app_ids() -> Result<Vec<String>, String> {
 
 pub(super) struct UpgradeTarget {
     pub app: String,
-    pub cur: host::ManagedAppReceiptFile,
+    pub cur: host::InstallReceipt,
     pub channel: String,
     pub index: Option<String>,
     pub stamp: PathBuf,
@@ -59,12 +59,12 @@ fn prepare_target(
 ) -> Result<Option<UpgradeTarget>, String> {
     let root = host::app_root(app)?;
     let cur = host::receipt(&root.join("current"))?;
-    if (all || polling) && cur.trust == "local-checkout" {
+    if (all || polling) && cur.is_local_checkout() {
         return verify_and_skip(&root, home);
     }
     let env_override = parse_catalog_env(src.env.as_deref())?;
     let target_env = env_override.unwrap_or_else(Environment::from_env_or_prod);
-    let ch = src.channel.as_deref().unwrap_or(&cur.channel).to_owned();
+    let ch = src.channel.as_deref().unwrap_or(cur.channel.name()).to_owned();
     let stamp = root.join(disk_format::layout::MANAGED_LAST_CHECKED_FILE);
     if polling
         && consent.excluded.is_empty()
@@ -80,7 +80,7 @@ fn prepare_target(
     let default_public =
         lastdb_node::profile::endpoints::registry_index_url_for(target_env).trim_end_matches('/');
     let index = src.index.clone().or_else(|| {
-        if cur.trust == "local-checkout" {
+        if cur.is_local_checkout() {
             return None;
         }
         let cur_index = cur.index.trim().trim_end_matches('/');
@@ -97,7 +97,7 @@ fn prepare_target(
 
 fn partition_targets(
     targets: Vec<UpgradeTarget>,
-    installed: &BTreeMap<String, host::ManagedAppReceiptFile>,
+    installed: &BTreeMap<String, host::InstallReceipt>,
 ) -> Vec<Vec<UpgradeTarget>> {
     let mut edges = BTreeMap::<String, BTreeSet<String>>::new();
     for (parent, receipt) in installed {
@@ -196,7 +196,7 @@ pub(super) fn upgrade_group(
 fn record_upgraded_group(
     polling: bool,
     group: &[UpgradeTarget],
-    receipts: &[host::ManagedAppReceiptFile],
+    receipts: &[host::InstallReceipt],
     trust: &super::revocation_enforce::TrustLinks,
 ) -> Result<(Vec<UpgradeOutcome>, bool), String> {
     let now = chrono::Utc::now().to_rfc3339();
@@ -224,11 +224,11 @@ fn record_upgraded_group(
             eprintln!(
                 "warning: app '{}' ({} {}) matched signed revocation for {} '{}'; switched to safe release {} ({})",
                 target.app,
-                target.cur.version,
+                target.cur.app_version,
                 target.cur.sha,
                 rev.statement.target.target_type.as_str(),
                 rev.statement.target.value,
-                new_receipt.version,
+                new_receipt.app_version,
                 new_receipt.sha,
             );
         }

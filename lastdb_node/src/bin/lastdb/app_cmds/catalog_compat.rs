@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use app_identity_crypto::DependencyRequirements;
 use lastdb_node::profile::endpoints::Environment;
 
-use super::{Catalog, ManagedAppReceiptFile, Resolution};
+use super::{Catalog, InstallReceipt, Resolution};
 use crate::app_registry_index::{managed::ReceiptExt, ListEntry};
 
 #[derive(Default)]
@@ -93,7 +93,7 @@ impl CompatibilityTracker {
     pub(in super::super::super) fn incompatible_selected(
         &self,
         selected: &[Resolution],
-        installed: &BTreeMap<String, ManagedAppReceiptFile>,
+        installed: &BTreeMap<String, InstallReceipt>,
     ) -> Result<Option<String>, String> {
         let selected_ids: BTreeSet<&str> = selected
             .iter()
@@ -117,8 +117,8 @@ impl CompatibilityTracker {
         for row in selected {
             let unchanged_installed = installed.get(&row.entry.app_id).is_some_and(|prior| {
                 prior.sha == row.entry.sha
-                    && prior.version == row.entry.app_version
-                    && prior.channel == row.entry.channel
+                    && prior.app_version == row.entry.app_version
+                    && prior.channel.name() == row.entry.channel
                     && prior.publisher == row.entry.publisher_key
             });
             if unchanged_installed {

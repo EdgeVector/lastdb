@@ -303,7 +303,7 @@ pub(crate) fn install_selected(
     app_ids: &[String],
     src: &CatalogSource,
     excluded: &[String],
-) -> Result<Vec<host::ManagedAppReceiptFile>, String> {
+) -> Result<Vec<host::InstallReceipt>, String> {
     let _mutating = registry::enter_mutating_catalog();
     dependency_install::install(
         home,

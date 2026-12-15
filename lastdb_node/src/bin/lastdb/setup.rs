@@ -59,7 +59,7 @@ fn setup_app(
         std::slice::from_ref(&receipt),
     );
     Ok(SetupAppJson {
-        channel: Some(receipt.channel),
+        channel: Some(receipt.channel.name().to_owned()),
         id: id.to_owned(),
         revision: Some(receipt.sha),
         state: SetupAppState::Ready,

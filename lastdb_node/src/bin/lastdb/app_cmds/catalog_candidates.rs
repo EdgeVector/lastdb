@@ -10,7 +10,7 @@ use super::{
     dependency_resolve, load_catalog, parse_catalog_env, saved_private_locators, Catalog,
     CatalogSource,
 };
-use crate::app_registry_index::{self as registry, managed::ManagedAppReceiptFile, Resolution};
+use crate::app_registry_index::{self as registry, managed::InstallReceipt, Resolution};
 
 #[path = "dependency_catalog.rs"]
 mod verify;
@@ -30,7 +30,7 @@ pub(super) struct ResolveRequest<'a> {
 pub(super) fn resolve(
     home: &Path,
     req: &ResolveRequest<'_>,
-    installed: &BTreeMap<String, ManagedAppReceiptFile>,
+    installed: &BTreeMap<String, InstallReceipt>,
     trust_out: &mut super::revocation_enforce::TrustLinks,
 ) -> Result<Vec<Resolution>, String> {
     let mut scope = Scope::new(home, req.source)?;
@@ -66,7 +66,7 @@ fn include_initial(scope: &mut Scope<'_>, req: &ResolveRequest<'_>) -> Result<()
 fn resolve_in_scope(
     scope: &mut Scope<'_>,
     req: &ResolveRequest<'_>,
-    installed: &BTreeMap<String, ManagedAppReceiptFile>,
+    installed: &BTreeMap<String, InstallReceipt>,
 ) -> Result<Vec<Resolution>, String> {
     include_initial(scope, req)?;
     let default_channel = scope.channel.clone();
@@ -252,7 +252,7 @@ impl<'a> Scope<'a> {
     fn discover(
         &mut self,
         app: &str,
-        receipt: Option<&ManagedAppReceiptFile>,
+        receipt: Option<&InstallReceipt>,
         requested: bool,
         root_channels: &BTreeMap<String, String>,
     ) -> Result<(), String> {
@@ -281,7 +281,7 @@ impl<'a> Scope<'a> {
     fn discover_explicit(
         &mut self,
         app: &str,
-        receipt: Option<&ManagedAppReceiptFile>,
+        receipt: Option<&InstallReceipt>,
         requested: bool,
     ) -> Result<Option<&'static str>, String> {
         if self.is_private_source() {
@@ -296,9 +296,9 @@ impl<'a> Scope<'a> {
             };
             let source_index = self.source.index.as_deref();
             let mut reason = if requested || is_private_receipt(receipt) {
-                self.include(source_index, &receipt.channel, false)?
+                self.include(source_index, receipt.channel.name(), false)?
             } else {
-                self.include(Some(public), &receipt.channel, false)?
+                self.include(Some(public), receipt.channel.name(), false)?
             };
             if !requested && !self.has_candidate(app, &receipt.entry()) {
                 reason = verify::retain_installed(self, receipt)?.or(reason);
@@ -309,7 +309,7 @@ impl<'a> Scope<'a> {
             return Ok(None);
         };
         let source = self.source;
-        let mut reason = self.include(source.index.as_deref(), &receipt.channel, false)?;
+        let mut reason = self.include(source.index.as_deref(), receipt.channel.name(), false)?;
         if !requested {
             reason = verify::retain_installed(self, receipt)?;
         }
@@ -318,9 +318,9 @@ impl<'a> Scope<'a> {
 
     fn discover_installed(
         &mut self,
-        receipt: &ManagedAppReceiptFile,
+        receipt: &InstallReceipt,
     ) -> Result<Option<&'static str>, String> {
-        let mut reason = self.include(Some(&receipt.index), &receipt.channel, false)?;
+        let mut reason = self.include(Some(&receipt.index), receipt.channel.name(), false)?;
         if !is_private_receipt(receipt) {
             return Ok(reason);
         }
@@ -336,7 +336,7 @@ impl<'a> Scope<'a> {
         };
         if let Some(native) = native {
             reason = self
-                .include(Some(&native), &receipt.channel, false)?
+                .include(Some(&native), receipt.channel.name(), false)?
                 .or(reason);
         }
         Ok(reason)

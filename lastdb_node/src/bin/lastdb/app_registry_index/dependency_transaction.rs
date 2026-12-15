@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 pub(crate) use super::dependency_recovery::recover;
 use super::dependency_recovery::{journal_path, write_journal};
-use super::managed::{self, ManagedAppReceiptFile, ReceiptExt};
+use super::managed::{self, InstallReceipt, ReceiptExt};
 use super::managed_manifest::{self, InstallPlan, InstallPlanExt as _};
 pub(crate) use super::managed_manifest_access::check_manifest;
 use super::{str_err, AccessDiff, ListEntry, Resolution};
@@ -69,7 +69,7 @@ pub(crate) struct PlanInstalled {
 pub(crate) struct Prepared {
     pub row: Resolution,
     pub inactive: bool,
-    pub prior: Option<ManagedAppReceiptFile>,
+    pub prior: Option<InstallReceipt>,
     pub instructions: InstallPlan,
     /// This exact release was rolled back after a failed check. It is held
     /// until a newer release or an explicit `--accept-install`.
@@ -88,7 +88,7 @@ impl Drop for Prepared {
 pub(crate) fn prepare(
     row: Resolution,
     inactive: bool,
-    prior: Option<ManagedAppReceiptFile>,
+    prior: Option<InstallReceipt>,
     accept_publisher: Option<&str>,
 ) -> Result<Prepared, String> {
     super::check_publisher(prior.as_ref(), &row, accept_publisher)?;
@@ -158,7 +158,7 @@ pub(crate) fn prepare(
 pub(crate) fn plan_document(
     prepared: &[Prepared],
     selected: &[Resolution],
-    installed: &BTreeMap<String, ManagedAppReceiptFile>,
+    installed: &BTreeMap<String, InstallReceipt>,
     dependencies: &BTreeSet<String>,
     excluded: &BTreeSet<String>,
 ) -> DependencyPlan {
@@ -172,7 +172,7 @@ pub(crate) fn plan_document(
             app: p.row.entry.app_id.clone(),
             channel: p.row.entry.channel.clone(),
             dependency: dependencies.contains(&p.row.entry.app_id),
-            from: p.prior.as_ref().map(|r| r.version.clone()),
+            from: p.prior.as_ref().map(|r| r.app_version.clone()),
             inactive: p.inactive,
             install: p.instructions.clone(),
             listing: p.row.entry.clone(),
@@ -188,14 +188,14 @@ pub(crate) fn plan_document(
             .iter()
             .map(|(app, r)| {
                 let row = PlanInstalled {
-                    channel: r.channel.clone(),
+                    channel: r.channel.name().to_owned(),
                     inactive: r.inactive,
                     index_hash: index_hash(&r.index),
                     listing: r.entry(),
                     publisher: r.publisher.clone(),
                     sha: r.sha.clone(),
-                    trust: r.trust.clone(),
-                    version: r.version.clone(),
+                    trust: r.trust_label(),
+                    version: r.app_version.clone(),
                 };
                 (app.clone(), row)
             })
@@ -222,7 +222,7 @@ pub(crate) fn activate_all(
     prepared: &[Prepared],
     home: &Path,
     accept_install: &dyn Fn(&Prepared) -> bool,
-) -> Result<Vec<ManagedAppReceiptFile>, String> {
+) -> Result<Vec<InstallReceipt>, String> {
     let originals = snapshot(prepared)?;
     write_journal(&originals)?;
     let mut installed = Vec::new();
@@ -279,7 +279,7 @@ fn activate_one(
     p: &Prepared,
     home: &Path,
     accept_install: bool,
-) -> Result<ManagedAppReceiptFile, String> {
+) -> Result<InstallReceipt, String> {
     let root = managed::app_root(&p.row.entry.app_id)?;
     let _lock = managed::lock(&root)?;
     let receipt = managed::stage_version(

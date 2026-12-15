@@ -4,7 +4,7 @@
 //! `lastdb cloud payment checkout` can attribute the $1/month Origin App share
 //! automatically unless overridden with `--origin-app` or `--no-origin-app`.
 
-use crate::app_registry_index::managed::ManagedAppReceiptFile;
+use crate::app_registry_index::managed::InstallReceipt;
 use disk_format::dto_home::OriginAppFile;
 use disk_format::layout::ORIGIN_APP_FILE;
 use std::path::{Path, PathBuf};
@@ -17,13 +17,13 @@ fn origin_path(home: &Path) -> PathBuf {
 /// True only when an installed receipt came from a pinned public registry listing (not an
 /// unpinned `--trust-key`, private list locator, private list URL, or local directory index).
 #[must_use]
-pub(crate) fn is_public_registry_receipt(receipt: &ManagedAppReceiptFile) -> bool {
+pub(crate) fn is_public_registry_receipt(receipt: &InstallReceipt) -> bool {
     let audience_public = receipt
         .listing
         .audience
         .as_deref()
         .is_none_or(|v| v == "public");
-    let index_public = receipt.trust.starts_with("pinned:")
+    let index_public = receipt.is_pinned()
         && receipt.index.starts_with("https://")
         && !receipt.index.contains("/private/")
         && lastdb_node::profile::endpoints::environment_for_registry_index_url(&receipt.index)
@@ -35,7 +35,7 @@ pub(crate) fn is_public_registry_receipt(receipt: &ManagedAppReceiptFile) -> boo
 /// True when an installed receipt's signed repository source belongs to the first-party
 /// `EdgeVector` GitHub organization.
 #[must_use]
-pub(crate) fn is_first_party_registry_receipt(receipt: &ManagedAppReceiptFile) -> bool {
+pub(crate) fn is_first_party_registry_receipt(receipt: &InstallReceipt) -> bool {
     app_identity_crypto::github_repo(&receipt.listing.source)
         .is_some_and(|(owner, _)| owner.eq_ignore_ascii_case("edgevector"))
 }
@@ -43,7 +43,7 @@ pub(crate) fn is_first_party_registry_receipt(receipt: &ManagedAppReceiptFile) -
 /// True when an installed receipt came from a public registry listing whose signed source is a
 /// valid third-party (non-`EdgeVector`) GitHub repository.
 #[must_use]
-pub(crate) fn is_eligible_origin_receipt(receipt: &ManagedAppReceiptFile) -> bool {
+pub(crate) fn is_eligible_origin_receipt(receipt: &InstallReceipt) -> bool {
     is_public_registry_receipt(receipt)
         && app_identity_crypto::github_repo(&receipt.listing.source)
             .is_some_and(|(owner, _)| !owner.eq_ignore_ascii_case("edgevector"))
@@ -54,7 +54,7 @@ pub(crate) fn is_eligible_origin_receipt(receipt: &ManagedAppReceiptFile) -> boo
 pub(crate) fn record_first_installed(
     home: &Path,
     top_level_app_ids: &[String],
-    receipts: &[ManagedAppReceiptFile],
+    receipts: &[InstallReceipt],
 ) {
     let path = origin_path(home);
     if path.exists() {

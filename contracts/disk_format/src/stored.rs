@@ -155,7 +155,7 @@ const APPS: &[Stored] = &[
     plain!("apps", "<app_id>/rejected-source", "text: a source SHA"),
     plain!("apps", "<app_id>/last-checked", "text: a time stamp"),
     plain!("apps", "<app_id>/last-steps.log", "text"),
-    own!("apps", "<app_id>/versions/<sha>-<ts>/lastdb-app-install.json", "json", home::ManagedAppReceiptFile),
+    foreign!("apps", "<app_id>/versions/<sha>-<ts>/lastdb-app-install.json", "json", "portable_formats::install_receipt::InstallReceipt"),
     own!("apps", "<app_id>/versions/<sha>-<ts>/.lastdb-tarball-manifest.json", "json", home::TarballManifestFile),
     own!("apps", "<app_id>/versions/<sha>-<ts>/agent-skills.json", "json", home::AgentSkillsFile),
     own!("state", "<api>.json", "json", home::StoredRegistryListFile),
