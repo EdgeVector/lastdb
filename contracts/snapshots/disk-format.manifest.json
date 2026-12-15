@@ -18,6 +18,11 @@
       "hex": "4c44524355523200",
       "utf8": "LDRCUR2\u0000"
     },
+    "DESCRIPTOR_CRC_AT": 60,
+    "DESCRIPTOR_ID_AT": 16,
+    "DESCRIPTOR_SECOND_ZERO_AT": 32,
+    "DESCRIPTOR_VERSION_AT": 8,
+    "DESCRIPTOR_ZERO_AT": 12,
     "FRAME_FLAG_ZSTD": 1,
     "FRAME_HEADER_SIZE": 48,
     "FRAME_LEN_BYTES": 8,
@@ -4188,6 +4193,298 @@
       "type": "object"
     }
   },
+  "snapshot": {
+    "row_kinds": [
+      {
+        "at": "layout:keys",
+        "collection": "records",
+        "group": "data",
+        "prefix": "layout:keys"
+      },
+      {
+        "at": "rk:<space_id>:<key>",
+        "collection": "records",
+        "group": "data",
+        "prefix": "rk:"
+      },
+      {
+        "at": "ak:<field_key_id>:<value>:<primary>",
+        "collection": "records",
+        "group": "data",
+        "prefix": "ak:"
+      },
+      {
+        "at": "ad:<record_key>",
+        "collection": "records",
+        "group": "data",
+        "prefix": "ad:"
+      },
+      {
+        "at": "fi:<record_key>",
+        "collection": "records",
+        "group": "data",
+        "prefix": "fi:"
+      },
+      {
+        "at": "fb:<space_id>:<sha256(record_key)>:<stream>:<seq:020>",
+        "collection": "cas_blobs",
+        "group": "data",
+        "prefix": "fb:"
+      },
+      {
+        "at": "<schema name>",
+        "collection": "schemas",
+        "group": "data",
+        "prefix": ""
+      },
+      {
+        "at": "<schema name>",
+        "collection": "schema_states",
+        "group": "data",
+        "prefix": ""
+      },
+      {
+        "at": "__content_key_proof_v1",
+        "collection": "metadata",
+        "group": "data",
+        "prefix": "__content_key_proof_v1"
+      },
+      {
+        "at": "signed-replay-{winner,file-winner,inline-winner,delete-winner,drop-winner}:...",
+        "collection": "metadata",
+        "group": "record_state",
+        "prefix": ""
+      },
+      {
+        "at": "signed-replay-winner:schema-fields:<sha256(schema)>",
+        "collection": "metadata",
+        "group": "record_state",
+        "prefix": "signed-replay-winner:schema-fields:"
+      },
+      {
+        "at": "signed-replay-fields:record:<hash>",
+        "collection": "metadata",
+        "group": "record_state",
+        "prefix": "signed-replay-fields:record:"
+      },
+      {
+        "at": "signed-replay-fields:schema:<space>:<digest>",
+        "collection": "metadata",
+        "group": "record_state",
+        "prefix": "signed-replay-fields:schema:"
+      },
+      {
+        "at": "signed-replay-created:...",
+        "collection": "metadata",
+        "group": "record_state",
+        "prefix": "signed-replay-created:"
+      },
+      {
+        "at": "signed-replay-drop:schema:<sha256>",
+        "collection": "metadata",
+        "group": "record_state",
+        "prefix": "signed-replay-drop:"
+      },
+      {
+        "at": "signed-replay-head:<stream>",
+        "collection": "metadata",
+        "group": "sync_state",
+        "prefix": "signed-replay-head:"
+      },
+      {
+        "at": "signed-log:share/cited/birth",
+        "collection": "metadata",
+        "group": "sync_state",
+        "prefix": "signed-log:share/cited/birth"
+      },
+      {
+        "at": "signed-log:share/cited/<hash>, signed-log:share/grant/<grantee>/<hash>",
+        "collection": "metadata",
+        "group": "sync_state",
+        "prefix": ""
+      },
+      {
+        "at": "signed-log:share/decided/<proposal hash>",
+        "collection": "metadata",
+        "group": "sync_state",
+        "prefix": "signed-log:share/decided/"
+      },
+      {
+        "at": "signed-log:share/inbox/<lamport:020>/<hash>",
+        "collection": "metadata",
+        "group": "sync_state",
+        "prefix": "signed-log:share/inbox/"
+      },
+      {
+        "at": "signed-log:share/heads",
+        "collection": "metadata",
+        "group": "must_understand_unplaced",
+        "prefix": "signed-log:share/heads"
+      },
+      {
+        "at": "signed-log:share/versions/<signer>:<stream>",
+        "collection": "metadata",
+        "group": "must_understand_unplaced",
+        "prefix": "signed-log:share/versions/"
+      },
+      {
+        "at": "signed-log:operation/grant/<sha256(scope)>",
+        "collection": "metadata",
+        "group": "must_understand_unplaced",
+        "prefix": "signed-log:operation/grant/"
+      },
+      {
+        "at": "ak:<ALTERNATE_KEY_WORK_ID>:<field_key_id>\\0",
+        "collection": "records",
+        "group": "must_understand_unplaced",
+        "prefix": "ak:48wzG0d8ZbXFyeaajru1tsIeSjp9km2J7hbtlfEwi5g:"
+      },
+      {
+        "at": "\\0retention_policy\\0<schema>",
+        "collection": "schema_states",
+        "group": "must_understand_unplaced",
+        "prefix": "\u0000retention_policy\u0000"
+      },
+      {
+        "at": "\\0retention_hash_partition\\0...",
+        "collection": "schema_states",
+        "group": "must_understand_unplaced",
+        "prefix": "\u0000retention_hash_partition\u0000"
+      },
+      {
+        "at": "\\0retention_age\\0..., \\0retention_age_latest\\0...",
+        "collection": "schema_states",
+        "group": "must_understand_unplaced",
+        "prefix": ""
+      },
+      {
+        "at": "state",
+        "collection": "accepted_state",
+        "group": "device_local_reset",
+        "prefix": "state"
+      },
+      {
+        "at": "<sequence:020>",
+        "collection": "accepted_entries",
+        "group": "device_local_reset",
+        "prefix": ""
+      },
+      {
+        "at": "<sequence:020> (after the header)",
+        "collection": "accepted_entries",
+        "group": "device_local_reset",
+        "prefix": ""
+      },
+      {
+        "at": "portable-local-author",
+        "collection": "metadata",
+        "group": "device_local_reset",
+        "prefix": "portable-local-author"
+      },
+      {
+        "at": "signed-replay-chain:<device>",
+        "collection": "metadata",
+        "group": "device_local_reset",
+        "prefix": "signed-replay-chain:"
+      },
+      {
+        "at": "mutation_author_clock:<stream>",
+        "collection": "metadata",
+        "group": "device_local_reset",
+        "prefix": "mutation_author_clock:"
+      },
+      {
+        "at": "signed-replay-receipt:<mutation id hex>",
+        "collection": "metadata",
+        "group": "device_local_reset",
+        "prefix": "signed-replay-receipt:"
+      },
+      {
+        "at": "changes:<stream>:<seq>",
+        "collection": "metadata",
+        "group": "device_local_reset",
+        "prefix": "changes:"
+      },
+      {
+        "at": "signed-log:share/held/<signer>:<stream>",
+        "collection": "metadata",
+        "group": "device_local_reset",
+        "prefix": "signed-log:share/held/"
+      },
+      {
+        "at": "signed-log:share/mine/<mutation id>",
+        "collection": "metadata",
+        "group": "device_local_reset",
+        "prefix": "signed-log:share/mine/"
+      },
+      {
+        "at": "signed-log:share/relays",
+        "collection": "metadata",
+        "group": "device_local_reset",
+        "prefix": "signed-log:share/relays"
+      },
+      {
+        "at": "dellog\\0<ts_nanos:020>:<uuid>",
+        "collection": "records",
+        "group": "device_local_reset",
+        "prefix": "dellog\u0000"
+      }
+    ],
+    "unknown": [
+      {
+        "level": "signed change: an unknown label, or needs above this build",
+        "unknown": "pause_needs_newer"
+      },
+      {
+        "level": "manifest: an unknown member of the object or of a file entry",
+        "unknown": "skip"
+      },
+      {
+        "level": "manifest: a version other than this build's",
+        "unknown": "pause_needs_newer"
+      },
+      {
+        "level": "manifest: no version",
+        "unknown": "refuse_damage"
+      },
+      {
+        "level": "file tree: an unknown path that fits the path rule",
+        "unknown": "skip"
+      },
+      {
+        "level": "file tree: a path that does not fit the path rule",
+        "unknown": "refuse_damage"
+      },
+      {
+        "level": "marker: another layout number",
+        "unknown": "pause_needs_newer"
+      },
+      {
+        "level": "marker: bytes that are not the marker form",
+        "unknown": "refuse_damage"
+      },
+      {
+        "level": "descriptor, block or footer: an unknown version, magic or flag bit",
+        "unknown": "pause_needs_newer"
+      },
+      {
+        "level": "descriptor, block or footer: a reserved byte that is not zero",
+        "unknown": "refuse_damage"
+      },
+      {
+        "level": "top block or index block: bytes after the known content",
+        "unknown": "skip"
+      },
+      {
+        "level": "data file: a row of an unknown kind",
+        "unknown": "keep"
+      },
+      {
+        "level": "row value: an unknown JSON member",
+        "unknown": "skip"
+      }
+    ]
+  },
   "stored": [
     {
       "at": "identity.key",
@@ -4868,7 +5165,7 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 23,
+    "HOME_FORMAT": 24,
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {
       "hex": "74797065642d72616e676573",
@@ -4887,8 +5184,8 @@
     "NODE_CLEANUP_VERSION": 1,
     "PRIVATE_LISTS_VERSION": 1,
     "RECORD_NODE_BYTES": {
-      "hex": "666f726d61743d32330a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a",
-      "utf8": "format=23\nhome=disk-run\ncas=disk-cas\n"
+      "hex": "666f726d61743d32340a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a",
+      "utf8": "format=24\nhome=disk-run\ncas=disk-cas\n"
     },
     "RECORD_PROFILE": 14,
     "RECORD_VALUE_VERSION": 3,
