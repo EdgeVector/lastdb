@@ -361,7 +361,7 @@
       },
       "AppManifest": {
         "additionalProperties": true,
-        "description": "The app manifest, `lastdb-app.json`. Unknown keys are refused.",
+        "description": "The app manifest, `lastdb-app.json`. A key this build does not know is ignored, so a newer\nmanifest still installs on an older node.",
         "properties": {
           "access": {
             "$ref": "#/components/schemas/ManifestAccess"
@@ -4043,9 +4043,6 @@
         "additionalProperties": false,
         "description": "A create. It carries a record and no revision. A revision on a create is HTTP 400. A create may also link a file and an inline file by path.",
         "properties": {
-          "database": {
-            "$ref": "#/components/schemas/DatabaseName"
-          },
           "file": {
             "$ref": "#/components/schemas/FileLink"
           },
@@ -4080,9 +4077,6 @@
         "additionalProperties": false,
         "description": "A delete. It carries the revision it deletes, no record, no file, and no inline_file. A record, a file, or an inline_file is HTTP 400. LastDB reads the stored record to find the entries to remove.",
         "properties": {
-          "database": {
-            "$ref": "#/components/schemas/DatabaseName"
-          },
           "key": {
             "$ref": "#/components/schemas/KeyInput"
           },
@@ -4153,9 +4147,6 @@
         "additionalProperties": false,
         "description": "A replace. It carries a record and the revision it replaces. A replace without a revision or without a record is HTTP 400. A file path links that file. JSON null clears the record's file, and the node frees the bytes when no record names them. Omitting file keeps the record's file. inline_file follows the same Absent/Clear/Link rules and holds at most 64 KiB.",
         "properties": {
-          "database": {
-            "$ref": "#/components/schemas/DatabaseName"
-          },
           "file": {
             "description": "A path links that file. JSON null clears the record's file. Omitting the field keeps the record's file.",
             "oneOf": [
@@ -4219,8 +4210,12 @@
       },
       "WriteRequest": {
         "additionalProperties": false,
-        "description": "Every mutation names the same database. The list commits all or nothing. An empty list is HTTP 400.",
+        "description": "One database, named once. The list commits all or nothing. An empty list is HTTP 400.",
         "properties": {
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName",
+            "description": "The database every mutation writes in. Omitted: the database the call runs in."
+          },
           "mutations": {
             "items": {
               "$ref": "#/components/schemas/WriteItem"
@@ -4441,6 +4436,7 @@
           "field": "reads",
           "limit": 64,
           "reply_field": "results",
+          "split": true,
           "sum_field": null
         },
         "x-lastdb-item-retry": true,
@@ -4625,6 +4621,7 @@
           "field": "mutations",
           "limit": 1024,
           "reply_field": "revisions",
+          "split": false,
           "sum_field": "written"
         },
         "x-lastdb-reply": "WriteReply",
