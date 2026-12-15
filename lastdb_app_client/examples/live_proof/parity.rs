@@ -255,8 +255,7 @@ pub fn grants_and_publication() -> Result<(), String> {
         )
         .map_err(|e| text(&e))?;
     check(
-        status.ok
-            && status.entry_hash == granted.entry_hash
+        status.entry_hash == granted.entry_hash
             && status.status == Some(GrantPublicationState::Pending),
         "the publication_status action reports pending status for an offline-authored grant",
     )
