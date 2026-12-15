@@ -21,13 +21,13 @@ use crate::mailbox::{
     MailboxInviteUploadRequest, MailboxUploadRequest, MailboxUploadResponse, MailboxVoucherRequest,
     MailboxVoucherResponse, MAILBOX_INVITE_UPLOAD_PATH, MAILBOX_UPLOAD_PATH, MAILBOX_VOUCHER_PATH,
 };
-use crate::node_release::{NodeList, NODE_LIST_PATH_TEMPLATE};
+use crate::node_release::{NodeList, NODE_LIST_PATH_TEMPLATE, NODE_LIST_SIG_PATH_TEMPLATE};
 use crate::registry::{
     IndexSignatureEnvelope, OwnerAppResponse, PublishAppRequest, PublishAppResponse,
     RegistryHealthResponse, RotateAppKeyRequest, RotateAppKeyResponse, SignedAppRevocation,
     SignedInterfaceListEnvelope, UploadTarballRequest, UploadTarballResponse, WithdrawAppRequest,
-    WithdrawAppResponse, REGISTRY_APPS_PATH, REGISTRY_APP_PATH_TEMPLATE,
-    REGISTRY_APP_REVOKE_PATH_TEMPLATE, REGISTRY_APP_ROTATE_KEY_PATH_TEMPLATE,
+    WithdrawAppResponse, REGISTRY_APP_KEY_ROTATIONS_PATH_TEMPLATE, REGISTRY_APP_PATH_TEMPLATE,
+    REGISTRY_APP_RELEASES_PATH_TEMPLATE, REGISTRY_APP_REVOKE_PATH_TEMPLATE,
     REGISTRY_APP_TARBALLS_PATH_TEMPLATE, REGISTRY_APP_WITHDRAW_PATH_TEMPLATE, REGISTRY_HEALTH_PATH,
     REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE, REGISTRY_SIGNED_RANK_PATH_TEMPLATE,
     REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE,
@@ -125,11 +125,11 @@ cloud_routes! {
         responses ["200": "Sealed object bytes" => BIN, "404": "No object at this address" => EMPTY],
         contract_only true, mailbox_origin true,
         "Public GET of one deliver object";
-    RegistryPublishRoute: Post REGISTRY_APPS_PATH, "registryPublish",
-        Json(PublishAppRequest) => PublishAppResponse, auth Bearer, path_params [],
+    RegistryPublishRoute: Post REGISTRY_APP_RELEASES_PATH_TEMPLATE, "registryPublishRelease",
+        Json(PublishAppRequest) => PublishAppResponse, auth Bearer, path_params [APP_ID],
         responses ["200": "App release listed" => ResponseBody::Json("PublishAppResponse"), "400": "Invalid app release request" => ERR, "401": "Rejected developer API key" => ERR, "403": "Paid subscription or publisher scope required" => ERR, "409": "Stale publisher key or conflicting listing" => ERR, "413": "Request exceeds the app manifest or publication size limit" => ERR, "500": "The registry rejected a catalog consistency check" => ERR, "503": "Registry service unavailable" => ERR],
         contract_only false, mailbox_origin false,
-        "Publish a signed app interface release to the registry";
+        "Publish the exact bytes of a signed app release statement";
     RegistryInspectRoute: Get REGISTRY_APP_PATH_TEMPLATE, "registryInspect",
         None(NoRequest) => OwnerAppResponse, auth Bearer, path_params [APP_ID],
         responses ["200": "Owner app metadata and interfaces" => ResponseBody::Json("OwnerAppResponse"), "400": "Invalid app ID" => ERR, "401": "Rejected developer API key" => ERR, "403": "Publisher scope required" => ERR, "404": "App not found or not owned by caller" => ERR, "503": "Registry service unavailable" => ERR],
@@ -150,11 +150,11 @@ cloud_routes! {
         responses ["200": "Tarball uploaded" => ResponseBody::Json("UploadTarballResponse"), "400": "Invalid tarball request" => ERR, "401": "Rejected developer API key" => ERR, "403": "Paid subscription required or scope mismatch" => ERR, "404": "App not found or not owned by caller" => ERR, "409": "Stale publisher key or conflicting tarball digest" => ERR, "413": "Tarball exceeds 5 MiB limit or archive limits" => ERR, "503": "Registry service unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Upload a publisher-signed immutable source tarball for an app commit";
-    RegistryRotateKeyRoute: Post REGISTRY_APP_ROTATE_KEY_PATH_TEMPLATE, "registryRotateKey",
+    RegistryRotateKeyRoute: Post REGISTRY_APP_KEY_ROTATIONS_PATH_TEMPLATE, "registryKeyRotation",
         Json(RotateAppKeyRequest) => RotateAppKeyResponse, auth Bearer, path_params [APP_ID],
         responses ["200": "Rotated root publisher key confirmation" => ResponseBody::Json("RotateAppKeyResponse"), "400": "Invalid key or rotation signature" => ERR, "401": "Rejected developer API key" => ERR, "403": "Root owner key required" => ERR, "404": "App not found" => ERR, "409": "Stale publisher key" => ERR, "413": "Request exceeds the registry limit" => ERR, "500": "The registry rejected a catalog consistency check" => ERR, "503": "Registry service unavailable" => ERR],
         contract_only false, mailbox_origin false,
-        "Rotate the root publisher key for an owned app";
+        "Rotate the root publisher key of an owned app with a statement signed by the old and the new key";
     RegistryHealthRoute: Get REGISTRY_HEALTH_PATH, "registryHealth",
         None(NoRequest) => RegistryHealthResponse, auth None, path_params [],
         responses ["200": "Registry environment and deployed revision" => ResponseBody::Json("RegistryHealthResponse"), "503": "Registry service unavailable" => ERR],
@@ -180,7 +180,7 @@ cloud_routes! {
         responses ["200": "Fetch signed LastDB node release list" => ResponseBody::Json("NodeList"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
         contract_only false, mailbox_origin false,
         "Fetch signed LastDB node release list";
-    NodeListSigRoute: Get "/v1/node/{channel}/{target}.json.sig", "nodeListSig",
+    NodeListSigRoute: Get NODE_LIST_SIG_PATH_TEMPLATE, "nodeListSig",
         None(NoRequest) => IndexSignatureEnvelope, auth None, path_params [NODE_CHANNEL, TARGET],
         responses ["200": "Fetch Ed25519 signature envelope for node release list" => ResponseBody::Json("IndexSignatureEnvelope"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
         contract_only false, mailbox_origin false,

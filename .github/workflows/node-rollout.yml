@@ -1,7 +1,8 @@
 name: Node release rollout
 
 # Hourly: raise the rollout percentage of active stable entries (10 -> 50 after 24 hours,
-# -> 100 after 48 hours). It writes only when a percentage changes.
+# -> 100 after 48 hours), and re-sign every list whose 30-day validity has less than 14 days
+# left (node/v2 lists carry a required expires_at). It writes only when one of those is due.
 # A manual dispatch with full_version also takes that one stable version to 100 at once.
 on:
   schedule:
@@ -80,6 +81,12 @@ jobs:
           args=(advance --env "$ENV_NAME")
           if [ -n "$FULL_VERSION" ]; then args+=(--full "$FULL_VERSION"); fi
           python3 scripts/release/node_list.py "${args[@]}"
+      - name: Re-sign lists that expire soon
+        if: steps.pending.outputs.pending == 'true'
+        env:
+          ENV_NAME: ${{ matrix.env }}
+          LASTDB_DEV_ENVIRONMENTS_JSON: ${{ matrix.env == 'dev' && secrets.LASTDB_DEV_ENVIRONMENTS_JSON || '' }}
+        run: python3 scripts/release/node_list.py refresh --env "$ENV_NAME"
 
   notify:
     name: Notify on failure

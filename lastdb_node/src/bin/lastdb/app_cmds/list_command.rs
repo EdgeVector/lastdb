@@ -136,7 +136,6 @@ fn list_all_apps(
 ) -> Result<(), String> {
     let Catalog {
         list,
-        incompatible,
         range: (min_api, api),
         ..
     } = load_catalog(
@@ -156,17 +155,6 @@ fn list_all_apps(
         );
         for e in &list.apps {
             println!("{}\t{}\t{}", e.app_id, e.app_version, e.sha);
-        }
-        let skipped: Vec<&str> = incompatible
-            .iter()
-            .filter_map(|inc| inc.in_apps.then_some(inc.app_id.as_str()))
-            .collect();
-        if !skipped.is_empty() {
-            eprintln!(
-                "note: skipped {} app(s) requiring a newer LastDB version (run 'lastdb upgrade'): {}",
-                skipped.len(),
-                skipped.join(", ")
-            );
         }
     }
     Ok(())

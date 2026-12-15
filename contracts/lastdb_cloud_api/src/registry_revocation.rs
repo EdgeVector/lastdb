@@ -63,8 +63,12 @@ pub struct AppRevocationStatement {
     pub revoked_at: String,
 }
 
+/// Revocations stay closed: a reader rebuilds the statement bytes to verify it, and a list that
+/// carries a revocation this build cannot read is refused as a whole rather than read without
+/// it. A new revocation form goes in a new list tree.
+///
 /// Root-signed revocation statement carried in `POST /v1/apps/{app_id}/revoke`
-/// and in top-level `revocations` on `list_version: 2` catalogues.
+/// and in top-level `revocations` of signed app lists.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -77,7 +81,6 @@ pub struct SignedAppRevocation {
 /// 2xx response body for `POST /v1/apps/{app_id}/revoke`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct RevokeAppResponse {
     pub status: String,
 }

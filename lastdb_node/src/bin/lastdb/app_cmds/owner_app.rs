@@ -5,7 +5,7 @@ use super::{print_pretty_json, OwnerAppArgs};
 use crate::app_registry_index as registry;
 use lastdb_api::cli::app::AppPublishJson;
 use lastdb_cloud_api::registry::{
-    OwnerAppInterface, OwnerAppResponse, OwnerAppTarball, PublishAppRequest, SignedAppKeyRotation,
+    AppReleaseStatement, KeyRotationRecord, OwnerAppInterface, OwnerAppResponse, OwnerAppTarball,
     SignedAppRevocation,
 };
 use lastdb_node::profile::endpoints::{
@@ -17,7 +17,7 @@ pub(super) fn record_published_location(
     target: &RegistryTarget,
     api_key: &str,
     key_source: &str,
-    payload: &PublishAppRequest,
+    payload: &AppReleaseStatement,
     out: &mut AppPublishJson,
 ) -> Result<Option<String>, String> {
     let audience = payload.audience.as_deref().unwrap_or("public");
@@ -57,7 +57,7 @@ pub(super) fn record_published_location(
 /// them.
 type AppShowSummary = lastdb_api::cli::app_outputs::AppShowSummary<
     OwnerAppInterface,
-    SignedAppKeyRotation,
+    KeyRotationRecord,
     SignedAppRevocation,
     OwnerAppTarball,
 >;
@@ -195,10 +195,16 @@ fn print_owner_supply_chain(summary: &AppShowSummary) {
     }
     println!("Key rotations: {}", summary.key_rotations.len());
     for row in &summary.key_rotations {
-        println!(
-            "  {} -> {}\t{}",
-            row.old_publisher_key, row.new_publisher_key, row.rotated_at,
-        );
+        match app_identity_crypto::verify_key_rotation(row) {
+            Ok(rotation) => println!(
+                "  v{} {} -> {}\t{}",
+                rotation.version,
+                rotation.old_publisher_key,
+                rotation.new_publisher_key,
+                rotation.rotated_at,
+            ),
+            Err(error) => println!("  (unreadable: {error})\t{}", row.rotated_at),
+        }
     }
     println!("Revocations:   {}", summary.revocations.len());
     for row in &summary.revocations {

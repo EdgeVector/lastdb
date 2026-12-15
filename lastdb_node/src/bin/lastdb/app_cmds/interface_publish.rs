@@ -8,7 +8,7 @@ use super::*;
 use crate::app_registry_index as registry;
 use fold_db::schema::types::DeclarativeSchemaDefinition;
 use lastdb_api::local::{AppAudience, AppManifest};
-use lastdb_cloud_api::registry::PublishAppRequest;
+use lastdb_cloud_api::registry::AppReleaseStatement;
 use lastdb_node::exec::normalize_app_manifest_schema;
 use std::process::Command;
 use std::time::Duration;
@@ -148,7 +148,7 @@ pub(super) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
 pub(super) fn publish_payload(
     home: &Path,
     input: &PublishArgs,
-) -> Result<PublishAppRequest, String> {
+) -> Result<AppReleaseStatement, String> {
     build_publish_payload(Some(home), input, None)
 }
 
@@ -208,7 +208,7 @@ pub(super) fn build_publish_payload(
     home: Option<&Path>,
     input: &PublishArgs,
     env_hint: Option<&str>,
-) -> Result<PublishAppRequest, String> {
+) -> Result<AppReleaseStatement, String> {
     build_publish_payload_steps(home, input, env_hint, &mut Steps::default())
 }
 
@@ -219,7 +219,7 @@ pub(super) fn build_publish_payload_steps(
     input: &PublishArgs,
     env_hint: Option<&str>,
     steps: &mut Steps,
-) -> Result<PublishAppRequest, String> {
+) -> Result<AppReleaseStatement, String> {
     let (path, root) = steps.step("git_worktree", read_checkout(input), |(_, root)| {
         format!("clean checkout at {}", root.display())
     })?;
@@ -255,7 +255,8 @@ pub(super) fn build_publish_payload_steps(
         (|| {
             registry::validate_channel(channel)?;
             let (indexers, indexer) = super::publish_links::relationships(&m)?;
-            let payload = PublishAppRequest {
+            let payload = AppReleaseStatement {
+                kind: lastdb_cloud_api::registry::APP_RELEASE_KIND.to_owned(),
                 app_id: m.app_id.clone(),
                 app_version: m.version.clone(),
                 source: source.clone(),
@@ -271,13 +272,11 @@ pub(super) fn build_publish_payload_steps(
                     }
                     .to_owned(),
                 ),
-                dependencies: super::publish_links::manifest_dependencies(&m)?,
+                dependencies: Some(super::publish_links::manifest_dependencies(&m)?),
                 indexers,
                 indexer,
                 description: Some(m.metadata.description.clone()),
                 publisher_delegation: None,
-                publisher_key: String::new(),
-                publisher_sig: String::new(),
             };
             Ok(payload)
         })(),

@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::ListEntry;
 pub use lastdb_cloud_api::registry::Dependencies;
-use lastdb_cloud_api::registry::VersionedInterfaceListEntry;
 
 /// Validate a dependency declaration without adding policy to its wire DTO.
 pub trait DependencyDeclaration {
@@ -17,7 +17,7 @@ pub trait DependencyRequirements {
     fn dependency_requirements(&self) -> Result<BTreeMap<String, String>, String>;
 }
 
-impl DependencyRequirements for VersionedInterfaceListEntry {
+impl DependencyRequirements for ListEntry {
     fn dependency_requirements(&self) -> Result<BTreeMap<String, String>, String> {
         self.dependencies.as_ref().map_or_else(
             || Ok(BTreeMap::new()),

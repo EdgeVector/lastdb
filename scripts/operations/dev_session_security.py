@@ -117,17 +117,25 @@ def sign_revocation_entry(signer, api, target_type, target_value, app_id=APP):
             "sig": encode(signer.sign(json_bytes(stmt)))}
 
 
-def sign_rotation_entry(old_key, new_key, app_id=APP, kind="lastdb:app-key-rotation:v1", extra=None):
-    from dev_session_quickstart import encode, json_bytes
+_ROTATION_VERSIONS = {}
 
-    old_b64 = encode(old_key.public_key().public_bytes_raw())
-    new_b64 = encode(new_key.public_key().public_bytes_raw())
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    stmt = {"kind": kind, "app_id": app_id, "old_publisher_key": old_b64, "new_publisher_key": new_b64}
+
+def sign_rotation_entry(old_key, new_key, app_id=APP, extra=None):
+    """A key rotation record signed by the old and the new key. Each rotation of an app gets the
+    next version, as the registry assigns it."""
+    from dev_session_quickstart import SIGNED_KINDS, encode, json_bytes, sign_labeled
+
+    version = _ROTATION_VERSIONS.get(app_id, 0) + 1
+    _ROTATION_VERSIONS[app_id] = version
+    stmt = {"kind": SIGNED_KINDS["AppKeyRotationStatement"], "app_id": app_id,
+            "old_publisher_key": encode(old_key.public_key().public_bytes_raw()),
+            "new_publisher_key": encode(new_key.public_key().public_bytes_raw()), "version": version}
     if extra:
         stmt.update(extra)
-    return {"app_id": app_id, "old_publisher_key": old_b64, "new_publisher_key": new_b64,
-            "statement": stmt, "old_sig": encode(old_key.sign(json_bytes(stmt))), "rotated_at": now}
+    payload = json_bytes(stmt)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"statement": encode(payload), "old_sig": sign_labeled(old_key, stmt["kind"], payload),
+            "new_sig": sign_labeled(new_key, stmt["kind"], payload), "rotated_at": now}
 
 
 def build_checkout_tar_gz(source, run_fn):
@@ -295,7 +303,8 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
         outer_err = run(source, *prefix, "exec", "owner", "--", "sandbox-exec", "-p", "(version 1)(allow default)", "lastdb", "app", "run", APP, APP, "roundtrip", "Hello", expected=None, capture_err=True)
         require("outer macos seatbelt sandbox" in outer_err.lower(), f"permissive outer Seatbelt did not fail closed: {outer_err}")
 
-    # Unknown fields on a key_rotation refuse the whole catalogue (closed contract decode).
+    # A rotation whose statement carries a member this build does not know is still read: both
+    # signatures cover the exact bytes, and the unknown member is ignored.
     publisher2 = Ed25519PrivateKey.generate()
     rev3, listing3, gz3 = prepare_tarball_release(source, "0.2.0", commit, preview, run)
     (tar_dir / f"{rev3}.tar.gz").write_bytes(gz3)
@@ -306,17 +315,16 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
     fut_k1, fut_k2 = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
     fut_e1 = sign_entry(dict(listing3, app_id="future-rot-app"), fut_k1, source_override=NOGIT_ORIGIN, sha_override="9" * 40, version_override="0.1.0")
     fut_entry = sign_entry(dict(listing3, app_id="future-rot-app"), fut_k2, source_override=NOGIT_ORIGIN, sha_override="f" * 40)
-    fut_rot = sign_rotation_entry(fut_k1, fut_k2, app_id="future-rot-app", kind="lastdb:app-key-rotation:v2", extra={"future_flag": True})
+    fut_rot = sign_rotation_entry(fut_k1, fut_k2, app_id="future-rot-app", extra={"future_flag": True})
     write_catalog(index, catalog, api, seq, [entry3_k2, fut_entry], [entry1, entry2_nogit, entry3_k2, fut_e1, fut_entry],
                   tarballs=tar_meta23, revocations=[rev_k1_by_k2], key_rotations=[rot_k1_k2, fut_rot])
     seq += 1
-    fut_err = run(source, *exec_node, "install", "future-rot-app", "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
-    require(
-        "invalid registry list" in fut_err.lower() or "unknown field" in fut_err.lower(),
-        f"future rotation catalog was not refused closed: {fut_err}",
-    )
+    listed = json.loads(run(source, *exec_node, "list", "--env", "prod", "--channel", "next", "--index", str(index), "--json"))
+    require(any(rot.get("statement") == fut_rot["statement"] for rot in listed["key_rotations"])
+            and "future-rot-app" in [app["app_id"] for app in listed["apps"]],
+            f"a rotation with an unknown statement member was not read: {listed['key_rotations']}")
 
-    # K1 -> K2 where K2 revokes K1 upgrades notes-demo on a closed catalogue (no unknown fields).
+    # K1 -> K2 where K2 revokes K1 upgrades notes-demo.
     write_catalog(index, catalog, api, seq, [entry3_k2], [entry1, entry2_nogit, entry3_k2],
                   tarballs=tar_meta23, revocations=[rev_k1_by_k2], key_rotations=[rot_k1_k2])
     seq += 1

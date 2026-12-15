@@ -17,7 +17,7 @@ fn canonicalize_typed<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
     canonicalize(&as_value).map_err(|e| e.to_string())
 }
 
-/// Map key used in `list_version: 2` top-level `tarballs` objects (`<app_id>@<sha>`).
+/// Map key of the list's top-level `tarballs` object (`<app_id>@<sha>`).
 #[must_use]
 pub fn tarball_key(app_id: &str, sha: &str) -> String {
     format!("{app_id}@{sha}")
@@ -88,14 +88,15 @@ pub fn verify_tarball_meta(
         .map_err(|_| format!("tarball signature does not verify for {app_id}@{sha}"))
 }
 
-pub(crate) fn decode_v2_tarballs(
+/// Verify each listed tarball against the releases that name it. A tarball whose key, size or
+/// signature does not verify, or whose publisher no listed release of it names, is left out
+/// and counted in `skipped`.
+pub(crate) fn decode_tarballs(
     tarballs: &BTreeMap<String, RegistryTarballMeta>,
     apps: &[ListEntry],
     releases: &[ListEntry],
-) -> Result<BTreeMap<String, RegistryTarballMeta>, String> {
-    if tarballs.is_empty() {
-        return Ok(BTreeMap::new());
-    }
+    skipped: &mut usize,
+) -> BTreeMap<String, RegistryTarballMeta> {
     let mut expected_publishers: BTreeMap<(&str, &str), HashSet<&str>> = BTreeMap::new();
     for entry in apps.iter().chain(releases) {
         expected_publishers
@@ -105,23 +106,19 @@ pub(crate) fn decode_v2_tarballs(
     }
     let mut verified = BTreeMap::new();
     for (key, meta) in tarballs {
-        let Some((app_id, sha)) = key.split_once('@') else {
-            return Err("invalid registry tarball key".into());
-        };
-        if !valid_app_id(app_id) || !valid_sha(sha) {
-            return Err("invalid registry tarball key".into());
+        let ok = key.split_once('@').is_some_and(|(app_id, sha)| {
+            expected_publishers
+                .get(&(app_id, sha))
+                .is_none_or(|publishers| publishers.contains(meta.publisher_key.as_str()))
+                && verify_tarball_meta(app_id, sha, meta).is_ok()
+        });
+        if ok {
+            verified.insert(key.clone(), meta.clone());
+        } else {
+            *skipped += 1;
         }
-        if let Some(publishers) = expected_publishers.get(&(app_id, sha)) {
-            if !publishers.contains(meta.publisher_key.as_str()) {
-                return Err(format!(
-                    "tarball publisher key does not match release entry for {app_id}"
-                ));
-            }
-        }
-        verify_tarball_meta(app_id, sha, meta)?;
-        verified.insert(key.clone(), meta.clone());
     }
-    Ok(verified)
+    verified
 }
 
 pub(crate) fn valid_rfc3339(raw: &str) -> bool {

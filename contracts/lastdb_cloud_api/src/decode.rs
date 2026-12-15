@@ -84,3 +84,33 @@ where
         | ResponseBody::Empty => Err(CloudReplyError::Undeclared { status }),
     }
 }
+
+/// One member of a signed list or a reply list, read on its own.
+///
+/// A member this build cannot read is [`Readable::Unreadable`], so a reader skips it and keeps
+/// the rest of the list. Only a member of a list may be read this way; the list itself and its
+/// required members are read whole.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Readable<T> {
+    /// The member, read.
+    Read(T),
+    /// A member this build cannot read.
+    Unreadable,
+}
+
+impl<T> Readable<T> {
+    /// The member, or `None` when it could not be read.
+    pub fn into_read(self) -> Option<T> {
+        match self {
+            Self::Read(member) => Some(member),
+            Self::Unreadable => None,
+        }
+    }
+}
+
+impl<'de, T: serde::de::DeserializeOwned> serde::Deserialize<'de> for Readable<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let member = serde_json::Value::deserialize(deserializer)?;
+        Ok(serde_json::from_value(member).map_or(Self::Unreadable, Self::Read))
+    }
+}

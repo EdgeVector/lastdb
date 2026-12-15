@@ -30,7 +30,7 @@ pub(super) struct DevEndpoints {
     pub(super) cloud_api: &'static str,
     pub(super) registry_index: &'static str,
     pub(super) registry_api: &'static str,
-    pub(super) registry_list_key: &'static str,
+    pub(super) registry_list_keys: &'static [&'static str],
     pub(super) node_index: &'static str,
     pub(super) mailbox_origin: &'static str,
     pub(super) node_release_keys: &'static [&'static str],
@@ -42,7 +42,7 @@ struct RawDevEndpoints {
     cloud_api: Option<String>,
     registry_index: Option<String>,
     registry_api: Option<String>,
-    registry_list_key: Option<String>,
+    registry_list_keys: Vec<String>,
     registry_list_key_shared_with_prod: bool,
     node_index: Option<String>,
     mailbox_origin: Option<String>,
@@ -246,7 +246,10 @@ fn matches_prod_key(candidate: &str) -> bool {
     if key.is_empty() {
         return false;
     }
-    same_key(key, gen::PROD_REGISTRY_LIST_KEY.trim()) || matches_prod_node_key(key)
+    gen::PROD_REGISTRY_LIST_KEYS
+        .iter()
+        .any(|prod| same_key(key, prod.trim()))
+        || matches_prod_node_key(key)
 }
 
 fn matches_prod_node_key(candidate: &str) -> bool {
@@ -285,16 +288,18 @@ fn validate_parsed_dev_endpoints(parsed: &RawDevEndpoints) -> Result<(), String>
     ] {
         validate_dev_url(field, url)?;
     }
-    if parsed.registry_list_key.as_deref().is_some_and(|key| {
+    if let Some(index) = parsed.registry_list_keys.iter().position(|key| {
         matches_prod_key(key)
             && !(parsed.registry_list_key_shared_with_prod
-                && same_key(key.trim(), gen::PROD_REGISTRY_LIST_KEY.trim())
+                && gen::PROD_REGISTRY_LIST_KEYS
+                    .iter()
+                    .any(|prod| same_key(key.trim(), prod.trim()))
                 && !matches_prod_node_key(key))
     }) {
         tracing::warn!(
             "runtime DEV configuration reuses a compiled-in PROD public key; rejecting DEV config"
         );
-        return Err("registry_list_key equals_prod_key".to_owned());
+        return Err(format!("registry_list_keys[{index}] equals_prod_key"));
     }
     if let Some(index) = parsed
         .node_release_keys
@@ -307,13 +312,6 @@ fn validate_parsed_dev_endpoints(parsed: &RawDevEndpoints) -> Result<(), String>
         return Err(format!("node_release_keys[{index}] equals_prod_key"));
     }
     Ok(())
-}
-
-fn leak_non_empty(value: Option<&str>) -> &'static str {
-    value
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map_or("", |s| Box::leak(s.to_owned().into_boxed_str()))
 }
 
 fn leak_normalized_url(value: Option<&str>) -> &'static str {
@@ -368,7 +366,7 @@ fn parse_dev_endpoints(raw: &str) -> ParsedDev {
         cloud_api: leak_normalized_url(parsed.cloud_api.as_deref()),
         registry_index: leak_normalized_url(parsed.registry_index.as_deref()),
         registry_api: leak_normalized_url(parsed.registry_api.as_deref()),
-        registry_list_key: leak_non_empty(parsed.registry_list_key.as_deref()),
+        registry_list_keys: leak_release_keys(&parsed.registry_list_keys),
         node_index: leak_normalized_url(parsed.node_index.as_deref()),
         mailbox_origin: leak_normalized_url(parsed.mailbox_origin.as_deref()),
         node_release_keys: leak_release_keys(&parsed.node_release_keys),

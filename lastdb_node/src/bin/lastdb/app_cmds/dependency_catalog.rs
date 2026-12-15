@@ -299,9 +299,6 @@ pub(super) fn retain_installed(
     }
     catalog.list.apps.retain(|entry| entry == &listing);
     catalog.list.releases.retain(|entry| entry == &listing);
-    catalog
-        .incompatible
-        .retain(|inc| inc.app_id == receipt.app_id);
     if catalog.list.apps.is_empty() && catalog.list.releases.is_empty() {
         if catalog.has_incompatible_app(&receipt.app_id) {
             scope

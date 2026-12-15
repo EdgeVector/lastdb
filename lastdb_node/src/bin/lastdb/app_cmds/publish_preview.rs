@@ -6,7 +6,7 @@ use super::{
 };
 use lastdb_api::cli::app_outputs::{PreviewFailed, PreviewStage, PreviewTarball};
 use lastdb_api::tags::ConstFalse;
-use lastdb_cloud_api::registry::PublishAppRequest;
+use lastdb_cloud_api::registry::AppReleaseStatement;
 use std::path::Path;
 
 fn validate(home: &Path, args: &PublishArgs) -> Result<PreviewSummary, (PreviewStage, String)> {
@@ -48,7 +48,7 @@ fn validate(home: &Path, args: &PublishArgs) -> Result<PreviewSummary, (PreviewS
 }
 
 /// The `--json` report of a publish preview.
-type PreviewSummary = lastdb_api::cli::app_outputs::PreviewSummary<PublishAppRequest>;
+type PreviewSummary = lastdb_api::cli::app_outputs::PreviewSummary<AppReleaseStatement>;
 
 pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
     match validate(home, args) {
