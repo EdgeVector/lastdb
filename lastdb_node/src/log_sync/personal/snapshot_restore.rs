@@ -261,7 +261,7 @@ pub(super) async fn adopt(
     base: &SnapshotBase,
     own: Option<OwnStream>,
 ) -> Result<(), String> {
-    let own_order = own.as_ref().map_or(0, |stream| stream.head.order);
+    let own_order = own.as_ref().map_or(0, |stream| stream.head.time);
     ctx.runtime
         .adopt_restored_snapshot(own)
         .await

@@ -263,7 +263,7 @@ impl CaptureAuthor for DatabaseAuthor {
                 entry_id: EntryId::from_hex(&held.hash)
                     .map_err(|_| "the entry before this one has a bad hash".to_owned())?,
                 seq: held.seq,
-                time: held.order,
+                time: held.time,
             }),
             None => None,
         };

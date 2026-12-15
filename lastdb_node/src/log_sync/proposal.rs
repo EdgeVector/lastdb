@@ -202,7 +202,7 @@ pub(crate) async fn submit(
         .ok()
         .flatten();
     let min_order = now
-        .max(prev.map_or(0, |h| h.order.saturating_add(1)))
+        .max(prev.map_or(0, |h| h.time.saturating_add(1)))
         .max(creation.header().time.saturating_add(1));
     let max_order = now.saturating_add(crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS);
     let (grant_hash, grant_time, grant_until_ms) = book

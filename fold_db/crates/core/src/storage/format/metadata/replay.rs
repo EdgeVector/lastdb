@@ -198,7 +198,7 @@ impl Metadata {
                 Ok(Some(LocalEntry {
                     seq: sent.seq,
                     hash: sent.hash,
-                    order: sent.order,
+                    time: sent.order,
                 }))
             }
             // No entry of this device's stream is in this home: the stream starts here. A spool

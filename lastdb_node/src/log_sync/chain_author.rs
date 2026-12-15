@@ -204,7 +204,7 @@ pub(super) fn head_of(previous: Option<&LocalEntry>) -> Result<Option<StreamHead
             Ok(StreamHead {
                 entry_id: EntryId::from_hex(&held.hash).map_err(|_| ())?,
                 seq: held.seq,
-                time: held.order,
+                time: held.time,
             })
         })
         .transpose()

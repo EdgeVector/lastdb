@@ -48,6 +48,6 @@ where
     Ok(LocalEntry {
         seq,
         hash: signed.hash,
-        order,
+        time: order,
     })
 }

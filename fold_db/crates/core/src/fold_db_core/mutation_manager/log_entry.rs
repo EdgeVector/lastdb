@@ -41,7 +41,7 @@ impl MutationManager {
             // `at_least_order`, without being pulled ahead by a skewed remote member clock.
             let min_order = previous
                 .as_ref()
-                .map_or(0, |held| held.order)
+                .map_or(0, |held| held.time)
                 .checked_add(1)
                 .ok_or_else(|| {
                     SchemaError::InvalidData("mutation author-clock range exhausted".into())
@@ -84,7 +84,7 @@ impl MutationManager {
             let prev = metadata
                 .local_replay_head(&self.writer_id)
                 .await?
-                .map_or(0, |head| head.order.saturating_add(1));
+                .map_or(0, |head| head.time.saturating_add(1));
             let clock = metadata
                 .author_clock(&self.writer_id)
                 .await?

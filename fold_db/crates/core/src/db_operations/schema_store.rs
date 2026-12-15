@@ -227,7 +227,7 @@ impl SchemaStore {
         };
         let order = self
             .metadata
-            .stage_local_author_ms(&self.writer_id, previous.as_ref().map(|p| p.order))
+            .stage_local_author_ms(&self.writer_id, previous.as_ref().map(|p| p.time))
             .await?;
         let head = if captured {
             let staged = match definition {
@@ -249,7 +249,7 @@ impl SchemaStore {
         } else {
             None
         };
-        let (seq, stamp_order) = head.as_ref().map_or((0, order), |h| (h.seq, h.order));
+        let (seq, stamp_order) = head.as_ref().map_or((0, order), |h| (h.seq, h.time));
         let stamp = self
             .metadata
             .local_replay_stamp(&self.writer_id, seq, stamp_order)?;
