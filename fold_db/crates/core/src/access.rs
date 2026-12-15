@@ -194,7 +194,7 @@ pub mod manifest_retention {
                 Some(s) if s < floor => Err(format!(
                     "retention ttl of {s} seconds is below the floor of {floor} seconds. \
                      A TTL deletes records for good, and a value this small is usually a unit \
-                     slip (ttl_seconds: 90 meant as days). Use ttl_days, or set \
+                     slip (ttl_ms counts milliseconds). Check the unit of ttl_ms, or set \
                      {MIN_MANIFEST_TTL_ENV} to lower the floor"
                 )),
                 Some(s) if s <= MAX_MANIFEST_TTL_SECONDS => Ok(s),

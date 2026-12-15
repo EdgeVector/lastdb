@@ -78,7 +78,7 @@ The words of the LastDB sync protocol: the relay, the signed log, the stored syn
 | `through_seq` | seq |
 | `own_seq` | seq |
 | `sequence` | seq |
-| `seconds` | secs (every time or duration ends in _ms or _secs) |
+| `seconds` | ms (every time or duration in the app and owner API ends in _ms; sub-millisecond latency counters end in _ns or _micros) |
 | `issued_at` | issued_at_secs |
 
 ## Exceptions

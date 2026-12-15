@@ -10,9 +10,8 @@ use std::time::Duration;
 use fold_db::access::AccessContext;
 use lastdb_api::{
     AcceptDatabaseLinkRequest, AppDeclareSchemaRequest, CreateDatabaseRequest, DatabaseSelector,
-    DatabaseWriteStatusRequest, DatabasesAcceptLinkRequest, DatabasesCreateRequest,
-    DatabasesDeclareRequest, DatabasesRequest, DatabasesSchemasRequest,
-    DatabasesWriteStatusRequest, Error, ErrorCode, ListSchemasQuery,
+    DatabasesAcceptLinkRequest, DatabasesCreateRequest, DatabasesDeclareRequest, DatabasesRequest,
+    DatabasesSchemasRequest, DatabasesWriteStatusRequest, Error, ErrorCode, ListSchemasQuery,
 };
 
 use super::{bad, ok};
@@ -239,13 +238,10 @@ fn declared_app_id(app_id: Option<String>) -> Result<String, HostError> {
 fn write_status_body(
     request: DatabasesWriteStatusRequest,
     host: &Host,
-) -> Result<(String, DatabaseWriteStatusRequest), HostError> {
+) -> Result<(String, String), HostError> {
     required(&request.mutation_id, "mutation_id")?;
     let id = database_id(request.database.as_ref(), host)?;
-    let body = DatabaseWriteStatusRequest {
-        mutation_id: request.mutation_id,
-    };
-    Ok((id, body))
+    Ok((id, request.mutation_id))
 }
 
 /// The id of the database `selector` names, or the default database's.

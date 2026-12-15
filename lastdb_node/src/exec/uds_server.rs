@@ -9,10 +9,7 @@ use fold_db::access::AccessContext;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::Instrument;
 
-use lastdb_api::route::{
-    AppBindRoute, AppsBindRoute, DatabaseShareLinkRoute, DatabaseWriteStatusRoute, HealthRoute,
-    WriteRoute,
-};
+use lastdb_api::route::{AppBindRoute, AppsBindRoute, HealthRoute, WriteRoute};
 use lastdb_api::{Error, ErrorCode};
 
 use super::app_bindings::{AppBinding, AppBindings};
@@ -238,11 +235,8 @@ impl UdsServer {
             let response = error_reply(refusal);
             return self.finish(&mut stream, &req, call, &response, started);
         }
-        // A write and the bounded database calls (a write's status, a share link) leave the
-        // socket worker while they wait.
-        let deferred = matched.is::<WriteRoute>()
-            || matched.is::<DatabaseWriteStatusRoute>()
-            || matched.is::<DatabaseShareLinkRoute>();
+        // A write leaves the socket worker while it waits.
+        let deferred = matched.is::<WriteRoute>();
         if deferred && retain_permits(&mut lease, &req) {
             self.spawn_deferred(Deferred {
                 stream,

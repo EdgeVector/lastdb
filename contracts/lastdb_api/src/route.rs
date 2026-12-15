@@ -30,7 +30,7 @@ pub struct NoRequest;
 pub trait Route {
     /// HTTP method.
     const METHOD: Method;
-    /// Path template. `{database}` and `{name}` are path parameters.
+    /// Path template. `{name}` is a path parameter.
     const PATH: &'static str;
     /// The facts of this route as data.
     const INFO: RouteInfo;
@@ -121,10 +121,7 @@ pub struct RouteInfo {
 
 use crate::app_bind::{AppBindExtensionReply, AppBindExtensionRequest};
 use crate::changes::{ChangesReply, ChangesRequest};
-use crate::databases_reply::{
-    DatabasesDatabaseReply, DatabasesListReply, DatabasesReply, DatabasesShareLinkReply,
-    DatabasesStatusReply,
-};
+use crate::databases_reply::{DatabasesDatabaseReply, DatabasesListReply, DatabasesReply};
 use crate::databases_req::DatabasesRequest;
 use crate::mailbox::{MailboxReply, MailboxRequest};
 use crate::owner::{
@@ -135,10 +132,9 @@ use crate::owner::{
 };
 use crate::owner_admin::{
     AdminShedReply, BackupSnapshotGetReply, BackupSnapshotPostReply, BackupSnapshotRequest,
-    CloudWakeReply, DatabaseScopeRequest, DatabaseWriteStatusRequest, DbAlternateKeysReply,
-    DbAlternateKeysRequest, DbCleanupReply, DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply,
-    DbSchemaRetentionReply, DbSchemaRetentionRequest, DbSchemasReply, DbStorageReply,
-    DbStorageRequest, StatusReply,
+    CloudWakeReply, DatabaseScopeRequest, DbAlternateKeysReply, DbAlternateKeysRequest,
+    DbCleanupReply, DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply, DbSchemaRetentionReply,
+    DbSchemaRetentionRequest, DbSchemasReply, DbStorageReply, DbStorageRequest, StatusReply,
 };
 use crate::read::{ReadReply, ReadRequest};
 use crate::sdk_routes::{
@@ -259,14 +255,6 @@ routes! {
         Json(AcceptDatabaseLinkRequest) => DatabasesDatabaseReply,
         headers [],
         "Accept a share link and register the database.";
-    DatabaseWriteStatusRoute: Owner Post owner_path!("/databases/{database}/write/status"), "databaseWriteStatus",
-        Json(DatabaseWriteStatusRequest) => DatabasesStatusReply,
-        headers [],
-        "Poll the decision status of a pending write proposal.";
-    DatabaseShareLinkRoute: Owner Post owner_path!("/databases/{database}/share/link"), "databaseShareLink",
-        None(NoRequest) => DatabasesShareLinkReply,
-        headers [],
-        "Mint a share link for a database.";
 
     // Owner routes: schemas and storage. Each acts on the database its request names: the
     // `database` member of the body, or the `database` query parameter of a GET. Omitted:

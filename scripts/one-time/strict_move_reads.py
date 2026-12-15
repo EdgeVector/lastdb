@@ -74,7 +74,22 @@ def tagged_read(item):
 def version_info(sock):
     version = call(sock, "/api/version")
     _APP_API_VERSIONS[str(sock)] = version["app_api_version"]
+    _OWNER_API_VERSIONS[str(sock)] = version["api_version"]
     return version
+
+
+# The owner API version of the pre-freeze batch: a build at or above it names a database with a
+# `database` member or query parameter, not with a `/api/databases/{db}/...` path.
+DATABASE_MEMBER_API = 2
+_OWNER_API_VERSIONS = {}
+
+
+def names_database_by_member(sock):
+    """True when the build behind `sock` takes the `database` member (the target of a move)."""
+    version = _OWNER_API_VERSIONS.get(str(sock))
+    if version is None:
+        version = version_info(sock)["api_version"]
+    return STRICT_API > version >= DATABASE_MEMBER_API
 
 
 # The first owner API of the unified protocol (cf3055287); every build below it is pre-strict.
@@ -111,7 +126,12 @@ def keys_read(schema, db=None, cursor=None):
 
 
 def catalog(sock, db=None):
-    path = SCHEMAS if db is None else f"/api/databases/{db}/schemas?" + SCHEMAS.split("?", 1)[1]
+    if db is None:
+        path = SCHEMAS
+    elif names_database_by_member(sock):
+        path = f"{SCHEMAS}&database={db}"
+    else:
+        path = f"/api/databases/{db}/schemas?" + SCHEMAS.split("?", 1)[1]
     rows = call(sock, path)["schemas"]
     return {row["name"]: row for row in rows if row.get("definition")}
 
@@ -130,3 +150,32 @@ def keys_of(sock, schema, db=None):
         cursor = page.get("next_cursor")
         if not cursor:
             return found
+
+
+def wire_type(value):
+    """A field type in the snake_case wire names of the target (`DateTime` -> `date_time`, `{"Array": x}`
+    -> `{"array": x}`). A name already in that form is kept, so both sides of a comparison normalize alike."""
+    def snake(name):
+        return "".join("_" + c.lower() if c.isupper() and i else c.lower() for i, c in enumerate(name))
+    if isinstance(value, str):
+        return snake(value)
+    if isinstance(value, dict) and len(value) == 1:
+        (tag, inner), = value.items()
+        tag = snake(tag)
+        if tag == "object":
+            return {tag: {name: wire_type(member) for name, member in inner.items()}}
+        if tag == "one_of":
+            return {tag: [wire_type(variant) for variant in inner]}
+        return {tag: wire_type(inner)}
+    return value
+
+
+def wire_keys(keys):
+    """record_keys with the primary range type in the wire names of the target."""
+    keys = dict(keys or {})
+    primary = dict(keys.get("primary") or {})
+    if primary.get("range_type") is not None:
+        primary["range_type"] = wire_type(primary["range_type"])
+    if primary:
+        keys["primary"] = primary
+    return keys

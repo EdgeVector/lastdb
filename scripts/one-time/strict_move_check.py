@@ -18,20 +18,22 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from strict_move_reads import call, catalog, keys_of, selector  # noqa: E402
+from strict_move_reads import call, catalog, keys_of, selector, wire_keys, wire_type  # noqa: E402
 
 READ_BATCH = 64
 ID_MAP_KIND = "lastdb-home-move-id-map"
 
 
 def schema_shape(row):
-    """What a copied schema must keep: its fields, its primary key, its marked fields, its field types."""
+    """What a copied schema must keep: its fields, its primary key, its marked fields, its field types. The
+    source lists types in its old names and the target in snake_case; both are compared in the target's names.
+    The layout is part of record_keys.primary.kind."""
     definition = row.get("definition") or {}
-    keys = dict(definition.get("record_keys") or {})
+    keys = wire_keys(definition.get("record_keys"))
     keys.pop("alternates", None)
-    return {"fields": sorted(definition.get("fields") or []), "schema_type": definition.get("schema_type"),
-            "record_keys": keys, "field_keys": row.get("field_keys") or None,
-            "field_types": definition.get("field_types") or None}
+    types = {name: wire_type(kind) for name, kind in (definition.get("field_types") or {}).items()}
+    return {"fields": sorted(definition.get("fields") or []), "record_keys": keys,
+            "field_keys": row.get("field_keys") or None, "field_types": types or None}
 
 
 def read_rows(sock, schema, keys, db, file_dir=None):

@@ -113,8 +113,6 @@ Owner routes, served on the owner socket only (`owner.sock` in the node home):
 | GET | `/api/v2/databases` | none | `DatabasesListReply` | List registered databases on this node. |
 | POST | `/api/v2/databases` | `CreateDatabaseRequest` | `DatabasesDatabaseReply` | Create or join an owned database. |
 | POST | `/api/v2/databases/accept` | `AcceptDatabaseLinkRequest` | `DatabasesDatabaseReply` | Accept a share link and register the database. |
-| POST | `/api/v2/databases/{database}/write/status` | `DatabaseWriteStatusRequest` | `DatabasesStatusReply` | Poll the decision status of a pending write proposal. |
-| POST | `/api/v2/databases/{database}/share/link` | none | `DatabasesShareLinkReply` | Mint a share link for a database. |
 | GET | `/api/v2/schemas` | query `ListSchemasQuery` | `SchemasListReply` | List loaded schemas. |
 | GET | `/api/v2/schema/{name}` | query `DatabaseScopeQuery` | `SchemaDetailReply` | Read one schema and its alternate-key fill states. |
 | POST | `/api/v2/apps/declare-schema` | `AppDeclareSchemaRequest` | `AppDeclareSchemaReply` | Declare an app-owned schema. |
@@ -572,13 +570,13 @@ requires the extension.
 | `heads` | `DatabasesHeadsRequest` | `DatabasesHeadsReply` | none: the held publisher stream tips |
 | `relays` | `DatabasesRelaysRequest` | `DatabasesRelaysReply` | none: the latest signed relays entry |
 | `bootstrap_relay` | `DatabasesBootstrapRelayRequest` | `DatabasesBootstrapRelayReply` | none: the first signed relay URL |
-| `share_link` | `DatabasesShareLinkRequest` | `DatabasesShareLinkReply` | `POST /api/v2/databases/{database}/share/link` |
-| `write_status` | `DatabasesWriteStatusRequest` | `DatabasesStatusReply` | `POST /api/v2/databases/{database}/write/status` |
+| `share_link` | `DatabasesShareLinkRequest` | `DatabasesShareLinkReply` | none: local open material |
+| `write_status` | `DatabasesWriteStatusRequest` | `DatabasesStatusReply` | none: the rows of the store |
 | `publication_status` | `DatabasesPublicationStatusRequest` | `DatabasesGrantReply` | none: durable relay ack of an authored grant |
 
 - `database` is the id or the name. Omit it and the call uses the default database. A bad value is `invalid_request` and the message is `invalid database identifier`. `list`, `create`, and `accept` reject the field as `unknown field database`.
 - `accept` takes open material: required `link` and optional `name`. It registers a received `signed_log` database. A malformed token is `invalid link`. Sealed LastDB Cloud invitations are not accepted.
-- `share_link` mints local open material. It sends an empty body to `POST /api/v2/databases/{database}/share/link`. The reply field `link` is one opaque token, a share link v2 (`contracts/portable_formats`, with sample vectors): `lastdb-read-v2.` plus base64url of RFC 8785 JSON. It is not a URL, so the content key does not land in a query string, a browser history, or a proxy log. The token carries the relay that serves the database (`relay`), the database id, the owner's node key (`owner`), the owner's stream (`stream`), the key epoch (`key_epoch`) and the content key, from this node's relay connection and the home identity. A reader ignores members it does not know; a link of a newer version is refused with an error that says to update the app. It does not call LastDB Cloud (`blob/bytes` or share members). It carries no member identity and it is not sealed to a recipient. People may wrap the token as a hand-off consent code. Membership is only the signed grant chain (`grant` / `grants`). A credentials failure uses the two connection answers in Errors.
+- `share_link` mints local open material. The reply field `link` is one opaque token, a share link v2 (`contracts/portable_formats`, with sample vectors): `lastdb-read-v2.` plus base64url of RFC 8785 JSON. It is not a URL, so the content key does not land in a query string, a browser history, or a proxy log. The token carries the relay that serves the database (`relay`), the database id, the owner's node key (`owner`), the owner's stream (`stream`), the key epoch (`key_epoch`) and the content key, from this node's relay connection and the home identity. A reader ignores members it does not know; a link of a newer version is refused with an error that says to update the app. It does not call LastDB Cloud (`blob/bytes` or share members). It carries no member identity and it is not sealed to a recipient. People may wrap the token as a hand-off consent code. Membership is only the signed grant chain (`grant` / `grants`). A credentials failure uses the two connection answers in Errors.
 - A successful `share_link` confirms local ownership and verified connection metadata. It does not confirm cloud payment, grant publication, or delivery; each cloud operation checks its own authorization. Historical sync errors remain visible in status and do not authorize or refuse this local content-key export. A hand-off must separately confirm its grant publication and paid transport operations.
 - A database has no kind and a node keeps no sharing spec. A create that names `kind`, `spec` or `sharingMode` is `invalid_request`, and a row carries none of them.
 - A present `Idempotency-Key` header on `create` is forwarded. On any create it is a retry key: 1 to 128 visible ASCII bytes (a 64-hex value is still accepted, as a key). The node derives the database key from its node seed and the key, so the database id is not the key; read it from the reply. It also derives the birth salt and authors the birth at a fixed time, so a retry returns the same database and every device of the owner signs the same birth. A key out of shape is `invalid_request`. An absent header makes a database with a random key.
@@ -1551,15 +1549,15 @@ A key that may do neither is refused. No call exists for one kind of database:
 `submit`, `change` and `submission_status` do not exist, and a node keeps no sharing spec.
 
 ```
-POST /api/v2/databases/{id}/write/status
-{ "mutation_id": "<uuid>" }
+POST /app/v6/x/databases
+{ "action": "write_status", "database": "<id>", "mutation_id": "<uuid>" }
 
 200
 { "mutation_id": "<uuid>", "status": "pending" }
 ```
 
 - This is the one status call of a write that waits, for any database of the
-  node. On the app socket it is the `databases` action `write_status`. Its
+  node, on the app socket and the owner socket alike. Its
   answer is `pending`, `published`, `not_accepted`, or `unknown`: `unknown`
   means this node signed no write that waits under that id (a write the node
   applied itself does not wait).

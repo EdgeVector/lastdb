@@ -370,12 +370,3 @@ pub struct BackupSnapshotGetReply {
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub error: Option<String>,
 }
-
-/// `POST /api/v2/databases/{database}/write/status` request body.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct DatabaseWriteStatusRequest {
-    pub mutation_id: String,
-}

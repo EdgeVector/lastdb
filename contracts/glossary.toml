@@ -326,7 +326,7 @@ match = "part"
 
 [[retired]]
 name = "seconds"
-use = "secs (every time or duration ends in _ms or _secs)"
+use = "ms (every time or duration in the app and owner API ends in _ms; sub-millisecond latency counters end in _ns or _micros)"
 match = "part"
 
 [[retired]]

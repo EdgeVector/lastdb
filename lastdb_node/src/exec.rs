@@ -240,8 +240,7 @@ pub(in crate::exec) async fn node_route(
     // Databases.
     let databases_route = matched.is::<DatabasesListRoute>()
         || matched.is::<DatabasesCreateRoute>()
-        || matched.is::<DatabasesAcceptRoute>()
-        || matched.database.is_some();
+        || matched.is::<DatabasesAcceptRoute>();
     if databases_route && !ctx.is_owner {
         return crate::lastdb_uds::uds_router::not_found_response();
     }
@@ -260,18 +259,6 @@ pub(in crate::exec) async fn node_route(
         return call!(DatabasesAcceptRoute, json, req, async |request| {
             database_owned::accept(request, host)
         });
-    }
-    if let Some(selector) = matched.database.as_deref() {
-        if matched.is::<DatabaseWriteStatusRoute>() {
-            return call!(DatabaseWriteStatusRoute, json, req, async |request| {
-                database_write_status::write_status(request, selector, host)
-            });
-        }
-        if matched.is::<DatabaseShareLinkRoute>() {
-            return call!(DatabaseShareLinkRoute, no_body, req, |_request| {
-                database_share::share_link(selector, host)
-            });
-        }
     }
     store_route(matched, req, ctx, host).await
 }

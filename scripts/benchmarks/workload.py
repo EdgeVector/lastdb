@@ -49,13 +49,12 @@ def benchmark_schema():
 
 
 def old_benchmark_schema():
-    """The same schema in the old list form, for a baseline build from before the `fields` map."""
+    """The same schema with the PascalCase type names of a baseline main build from before the
+    snake_case wire names."""
     return {
         "name": SCHEMA, "descriptive_name": SCHEMA,
-        "schema_type": "HashRange",
         "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"}},
-        "fields": FIELDS, "field_types": dict.fromkeys(FIELDS, "String"),
-        "field_descriptions": {f: f"generated benchmark {f}" for f in FIELDS},
+        "fields": {f: {"type": "String", "description": f"generated benchmark {f}"} for f in FIELDS},
     }
 
 
@@ -109,11 +108,11 @@ SEED_PATH = "/api/schemas/seed-system"
 
 
 def seed_schema(node):
-    """Seed the benchmark schema on either build of a comparison. The candidate takes the `fields`
-    map. While the comparison baseline is a main build from before the map (the same owner API
-    version, so the version cannot tell them apart), that baseline refuses the map as an invalid
-    `fields` value (a map where it expects a list); only that refusal gets the old list form, unchecked. Not measured. Once main
-    holds the map, no baseline refuses it and the old form goes."""
+    """Seed the benchmark schema on either build of a comparison. The candidate takes snake_case
+    type names. While the comparison baseline is a main build from before those names (the same
+    owner API version, so the version cannot tell them apart), that baseline refuses `string` as an
+    unknown type; only that refusal gets the PascalCase names, unchecked. Not measured. Once main
+    holds the snake_case names, no baseline refuses them and this resend goes."""
     request = seed_request()
     headers = {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"}
     status, raw, _, _, _ = send_unix_request(node.socket, "POST", node.wire_path(SEED_PATH), request, headers,
@@ -121,14 +120,14 @@ def seed_schema(node):
     if status == 200:
         v1.contract.check_reply(v1.contract.operation_for("POST", SEED_PATH), status, json.loads(raw), request)
         return
-    if status != 400 or not (b"fields" in raw or b"invalid type: map, expected a sequence" in raw):
+    if status != 400 or b"`string`" not in raw:
         raise RuntimeError(f"{SEED_PATH}: HTTP {status}: {raw[:600]!r}")
     refusal = raw[:600]
     old = {"isolated_copy": True, "schema": old_benchmark_schema()}
     status, raw, _, _, _ = send_unix_request(node.socket, "POST", node.wire_path(SEED_PATH), old, headers,
                                              timeout=60, contract_check=False)
     if status != 200:
-        raise RuntimeError(f"{SEED_PATH} refused the fields map ({refusal!r}) and the old list form: "
+        raise RuntimeError(f"{SEED_PATH} refused the snake_case type names ({refusal!r}) and the PascalCase ones: "
                            f"HTTP {status}: {raw[:600]!r}")
 
 

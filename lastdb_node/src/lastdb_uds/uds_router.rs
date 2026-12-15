@@ -123,8 +123,6 @@ pub fn valid_selector(selector: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Matched {
     pub info: &'static RouteInfo,
-    /// The `{database}` path segment.
-    pub database: Option<String>,
     /// The `{name}` path segment, as sent (percent-encoded).
     pub name: Option<String>,
 }
@@ -154,16 +152,11 @@ fn match_path(info: &'static RouteInfo, segments: &[&str]) -> Option<Matched> {
     if template.len() != segments.len() {
         return None;
     }
-    let mut matched = Matched {
-        info,
-        database: None,
-        name: None,
-    };
+    let mut matched = Matched { info, name: None };
     for (want, got) in template.iter().zip(segments) {
         match *want {
-            "{database}" if valid_selector(got) => matched.database = Some((*got).to_owned()),
             "{name}" if !got.is_empty() => matched.name = Some((*got).to_owned()),
-            "{database}" | "{name}" => return None,
+            "{name}" => return None,
             literal if literal == *got => {}
             _ => return None,
         }

@@ -135,14 +135,6 @@ impl crate::sdk_routes::CreateDatabaseRequest {
     }
 }
 
-impl crate::owner_admin::DatabaseWriteStatusRequest {
-    /// The value with the required fields; every optional field is absent.
-    #[must_use]
-    pub fn new(mutation_id: String) -> Self {
-        Self { mutation_id }
-    }
-}
-
 impl crate::databases_req::DatabasesAcceptLinkRequest {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
