@@ -96,7 +96,7 @@ pub(crate) fn seal_export(
         account,
         owner,
         seed: app_identity_crypto::hex_lower(seed),
-        default_database: registry.default_id.clone(),
+        default_database: registry.default_id,
         databases,
     };
     // The header states when the object was issued; the expiry is the code's, in the bundle.

@@ -133,8 +133,7 @@ fn link_relay(host: &Host, database: &Database) -> Result<String, IssueError> {
             }
         }
     }
-    let relay = crate::log_sync::database_relay_url_by_id(host, &database.id)
-        .ok_or_else(IssueError::cloud_connection)?;
+    let relay = database_relay(host, database).ok_or_else(IssueError::cloud_connection)?;
     let relay = relay.trim().trim_end_matches('/').to_owned();
     if !portable_formats::share_link::relay_is_valid(&relay) {
         return Err(IssueError::unavailable(
@@ -142,6 +141,29 @@ fn link_relay(host: &Host, database: &Database) -> Result<String, IssueError> {
         ));
     }
     Ok(relay)
+}
+
+/// The relay this node uses for `database`: its own relay for a database its seed derives;
+/// for a received one, the relay its registry row keeps, else the one its link names.
+fn database_relay(host: &Host, database: &Database) -> Option<String> {
+    if matches!(database.keys, KeySource::SeedAndId) {
+        return host.relay_base_url();
+    }
+    if let Some(url) = host
+        .relay_url_override
+        .clone()
+        .or_else(crate::cloud::explicit_relay_url)
+    {
+        return Some(url);
+    }
+    let row = host.owned.row_of(&database.id)?;
+    if let Some(relay) = row.relay.filter(|relay| !relay.trim().is_empty()) {
+        return Some(relay);
+    }
+    match &row.read_key {
+        owned::ReadKey::Given { link, .. } => open(link).ok().map(|opened| opened.0.relay.clone()),
+        owned::ReadKey::Derived => host.relay_base_url(),
+    }
 }
 
 /// Mint the token from this owner's database and identity.
