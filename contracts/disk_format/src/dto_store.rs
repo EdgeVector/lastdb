@@ -13,10 +13,10 @@ use serde_json::Value;
 use crate::versions::{MAX_INLINE_FILE_BYTES, MAX_INLINE_LABEL_BYTES};
 
 pub use crate::dto_store_spool::{
-    accepted_kind, AcceptedBodyRow, AcceptedFileSectionRow, AcceptedInlineSectionRow,
-    AuthorClockRow, ChangeFeedRow, CloudScopeRow, LocalAuthorRow, ReplayStreamHeadRow,
-    RetentionSourceRow, SchemaRetentionPolicyRow, SpoolEntryMetaRow, SpoolStateRow,
-    SpoolUploadCheckpointRow, StreamProgressRow,
+    accepted_kind, accepted_member, AcceptedBodyRow, AcceptedFileSectionRow,
+    AcceptedInlineSectionRow, AuthorClockRow, ChangeFeedRow, CloudScopeRow, LocalAuthorRow,
+    ReplayStreamHeadRow, RetentionSourceRow, SchemaRetentionPolicyRow, SpoolEntryMetaRow,
+    SpoolStateRow, SpoolUploadCheckpointRow, StreamProgressRow,
 };
 
 /// Validation error for [`StreamId`], [`PositionRow`], and [`StreamProgressRow`].

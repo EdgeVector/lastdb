@@ -203,18 +203,57 @@ pub mod accepted_kind {
     }
 }
 
+/// The members of [`AcceptedBodyRow`] this build reads: the names a `crit` list may hold and
+/// still be understood.
+pub mod accepted_member {
+    /// Every member this build reads.
+    pub const ALL: [&str; 13] = [
+        "version",
+        "mutation_id",
+        "kind",
+        "crit",
+        "schema",
+        "action",
+        "key",
+        "fields",
+        "file",
+        "inline_file",
+        "definition_id",
+        "definition",
+        "contribution",
+    ];
+
+    /// True when this build reads the member `name`.
+    #[must_use]
+    pub fn known(name: &str) -> bool {
+        ALL.contains(&name)
+    }
+}
+
 /// Canonical plaintext body sealed inside each signed log entry (`version = 1`).
 ///
-/// The form is open: a member this build does not know is read past and the entry is applied.
-/// The member is not lost: it stays in the signed frame, whose exact bytes every holder keeps
-/// and passes on. A `kind` this build does not know is not a member: the entry is not applied,
-/// and its stream waits for a build that knows the kind.
+/// A reader takes `version`, `kind` and `crit` first, before any other member:
+///
+/// - A `version` above [`crate::versions::ACCEPTED_BODY_VERSION`] needs a newer LastDB. It is
+///   not damage: the entry is not applied, and its stream waits for a build that reads it.
+/// - A `kind` this build does not know ([`accepted_kind`]) is read the same way.
+/// - `crit` lists the members a reader must understand to apply the body. A name in it that
+///   this build does not read ([`accepted_member`]) is read the same way. A writer lists a new
+///   member here when applying the body without it would be wrong.
+///
+/// Every other member is open: a member this build does not know is read past and the entry is
+/// applied. The member is not lost: it stays in the signed frame, whose exact bytes every
+/// holder keeps and passes on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct AcceptedBodyRow<'a> {
     pub version: u16,
     pub mutation_id: Cow<'a, str>,
     pub kind: Cow<'a, str>,
+    /// The members a reader must understand to apply the body. Empty in every body this build
+    /// writes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crit: Vec<Cow<'a, str>>,
     pub schema: Cow<'a, str>,
     pub action: Cow<'a, str>,
     #[serde(skip_serializing_if = "Option::is_none")]
