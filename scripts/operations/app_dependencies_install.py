@@ -6,8 +6,6 @@ operation. No cloud endpoint or primary data is used.
 """
 
 import argparse
-from datetime import datetime, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,7 +15,7 @@ import tempfile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from app_dependencies_install_isolation import catalog_entry_isolation
-from dev_session_quickstart import encode, json_bytes, release_key, require
+from dev_session_quickstart import require, sign_release, write_catalog
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from harness import send_unix_request  # noqa: E402
@@ -83,7 +81,7 @@ class Operation:
         return self.app(action, app, "--env", "prod", "--channel", "next", "--index",
                         str(self.index), "--json", *flags, succeeds=succeeds, extra_env=extra_env)
 
-    def release(self, app, version, dependencies=None, fail=False):
+    def release(self, app, version, dependencies=None, fail=False, extra_statement=None):
         source = self.root / app
         origin = f"https://github.com/lastdb-ci/{app}.git"
         if not source.exists():
@@ -113,10 +111,8 @@ class Operation:
                   "api_version": self.version["app_api_version"], "lastdb_build": self.version["build"],
                   "channel": "next", "audience": "public", "dependencies": dependencies,
                   "access": {"read": {}, "write": {}, "extensions": []}}
-        entry = {**signed, "publisher_sig": encode(self.publisher.sign(json_bytes(signed))),
-                 "publisher_key": encode(self.publisher.public_key().public_bytes_raw()),
-                 "publisher_account": "local-dependency-operation", "status": "listed",
-                 "published_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        signed.update(extra_statement or {})
+        entry = sign_release(signed, self.publisher, account="local-dependency-operation")
         self.entries.append(entry)
         return entry
 
@@ -129,19 +125,8 @@ class Operation:
             if current is None or version(entry) > version(current):
                 latest[entry["app_id"]] = entry
         self.seq += 1
-        api = self.version["app_api_version"]
-        payload = json_bytes({"list_version": 2, "channel": "next", "api_version": api,
-                              "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                              "seq": self.seq, "apps": list(latest.values()), "releases": entries})
-        target = self.index / release_key("next", api)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        digest = hashlib.sha256(payload).hexdigest()
-        public = self.catalog.public_key().public_bytes_raw()
-        signature = {
-            "alg": "ed25519", "key_id": hashlib.sha256(public).hexdigest(),
-            "payload_sha256": digest, "sig": encode(self.catalog.sign(digest.encode("ascii"))),
-        }
-        target.write_bytes(json_bytes({"payload": encode(payload), "signature": signature}))
+        write_catalog(self.index, self.catalog, self.version["app_api_version"], self.seq,
+                      list(latest.values()), entries)
 
     def receipt(self, app):
         return json.loads((self.apps / app / "current/lastdb-app-install.json").read_text())

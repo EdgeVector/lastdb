@@ -1027,9 +1027,14 @@ listing.
 Each `.signed.json` object holds the base64 exact bytes of the document in
 `payload` and its KMS Ed25519 signature envelope in `signature` in one atomic
 read, so a concurrent publication cannot mix one payload with another's
-signature. The decoded catalogue has `list_version: 2`: its `apps` array contains
-the latest entry per app, and `releases` contains currently eligible versions.
-Each entry retains its publisher signature. Withdrawals remove every selectable
+signature over `registry.list ‖ 0x00 ‖ SHA-256(payload)`, by the pinned registry list key
+whose id the signature names. The decoded list has `kind: registry.list` and a required
+`expires_at` and `environment`: its `apps` array contains the latest entry per app, and
+`releases` contains currently eligible versions. Each entry carries the base64 exact bytes
+of its `app.release` statement and the publisher signature over
+`app.release ‖ 0x00 ‖ SHA-256(statement)`. A reader verifies the bytes, then reads them,
+ignores members it does not know, and skips an entry, rotation or tarball it cannot verify
+or read; the rest of the list stays usable. Withdrawals remove every selectable
 version in that interface. The client requires a live fetch and keeps a separate
 anti-rollback witness; cached history cannot authorize an installation.
 
@@ -1053,7 +1058,7 @@ Failed activation restores executable state and reports any schema/data effects
 that remain; executable recovery is not a database rollback.
 
 When an app manifest declares `"audience": "private"`, the registry writes its
-signed list under `/v5/lists/private/<32-hex>` instead of the public list.
+signed list under `/lists/v3/private/<32-hex>` instead of the public list.
 `lastdb app publish` reads the owner metadata, saves the private prefix in a
 mode-0600 `private-lists.json` file under the managed apps root, and reports the
 non-secret locator `private:<env>:<account>` in its reply. `lastdb app install <app>`
@@ -1071,7 +1076,7 @@ automatically runs `git archive --format=tar.gz <HEAD>`, computes
 publisher or delegated CI Ed25519 key, and uploads it via
 `POST /v5/apps/{app_id}/tarballs` (where the Registry validates archive safety
 and stores it in S3 at `tarballs/<app_id>/<sha>.tar.gz`) before listing on
-`POST /v5/apps`. The registry projects that signed metadata into the `tarballs`
+`POST /v5/apps/{app_id}/releases`. The registry projects that signed metadata into the `tarballs`
 map of `releases.signed.json`. `lastdb app install` and `lastdb app upgrade`
 fetch, verify, and unpack that S3 source tarball directly (recording
 `.lastdb-tarball-manifest.json` and a `.git/lastdb-tarball-head` detached-HEAD
@@ -1107,7 +1112,7 @@ grant, marking its receipt `inactive`, holding the revoked SHA in
 `rejected-source`, and refusing launches until a clean release is installed).
 
 `lastdb app rotate-key <app> --new-key <pubkey>` submits a continuity handoff
-signed by the current root publisher key to `POST /v5/apps/<app>/rotate-key`.
+signed by the current root publisher key to `POST /v5/apps/<app>/key-rotations`.
 Signed rotation links travel in the v2 catalogue so existing clients verify an
 unrevoked rotation chain from the installed receipt's publisher key to the new
 listing's key and upgrade unattended without `--accept-publisher`.

@@ -88,7 +88,6 @@ pub struct UploadTarballRequest {
 /// 2xx response body for `POST /v5/apps/{app_id}/tarballs`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct UploadTarballResponse {
     pub app_id: String,
     pub sha: String,
@@ -97,11 +96,10 @@ pub struct UploadTarballResponse {
     pub status: String,
 }
 
-/// Publisher-signed source tarball metadata projected at top-level `tarballs`
-/// on `list_version: 2` (`releases.signed.json`), keyed by `"<app_id>@<sha>"`.
+/// Publisher-signed source tarball metadata at top-level `tarballs` of a signed app list,
+/// keyed by `"<app_id>@<sha>"`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct RegistryTarballMeta {
     pub sha256: String,
     pub size: u64,

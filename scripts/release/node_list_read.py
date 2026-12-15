@@ -13,7 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from node_list_rules import ListError, canonical, check_list
+from node_list_rules import NODE_LIST_KIND, ListError, canonical, check_list
 
 _SCRIPTS_LIB = Path(__file__).resolve().parents[1] / "lib"
 if str(_SCRIPTS_LIB) not in sys.path:
@@ -21,7 +21,9 @@ if str(_SCRIPTS_LIB) not in sys.path:
 import lastdb_contract as _contract  # noqa: E402
 
 PROFILE = Path(__file__).resolve().parents[2] / "lastdb_node" / "environments.json"
-MAX_OBJECT = 256 * 1024
+MAX_OBJECT = 1024 * 1024
+# The legacy node list tree that released LastDB builds read. Retire after move day.
+LEGACY_NODE_TREE = "/v1/node"
 ENVELOPE_KEYS = set(_contract.ENVELOPE_KEYS)
 
 
@@ -79,13 +81,19 @@ def node_index(env):
     if data.get("node_index"):
         return data["node_index"].rstrip("/")
     base = data["registry_index"].rstrip("/")
-    # Releases are published to the configured storage namespace. Only the
-    # collection name changes when deriving its sibling node object directory.
-    root, _, collection = base.rpartition("/")
-    source = _contract.SIGNED_OBJECTS["registrySignedReleaseList"][0].rsplit("/", 1)[1]
-    if not root or collection != source:
-        raise ListError(f"registry_index does not end in /{source}, so node_index cannot be derived")
-    return root + "/" + _contract.SIGNED_OBJECTS["nodeList"][0].rsplit("/", 1)[1]
+    source = _contract.SIGNED_OBJECTS["registrySignedReleaseList"][0]
+    if not base.endswith(source):
+        raise ListError(f"registry_index does not end in {source}, so node_index cannot be derived")
+    return base[: -len(source)] + _contract.SIGNED_OBJECTS["nodeList"][0]
+
+
+def legacy_node_index(env):
+    """The legacy tree (`v1/node`) beside the current one in the same bucket. Retire after move day."""
+    index = node_index(env)
+    current = _contract.SIGNED_OBJECTS["nodeList"][0]
+    if not index.endswith(current):
+        raise ListError(f"node_index does not end in {current}")
+    return index[: -len(current)] + LEGACY_NODE_TREE
 
 
 def pinned_keys(env, extra=()):
@@ -117,7 +125,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def fetch(url, operation, missing_statuses=(403, 404)):
-    """HTTPS only, no redirect, at most 256 KiB. Selected HTTP statuses give None."""
+    """HTTPS only, no redirect, at most 1 MiB. Selected HTTP statuses give None."""
     if not url.startswith("https://"):
         raise ListError("A list is read over HTTPS only")
     opener = urllib.request.build_opener(_NoRedirect)
@@ -133,11 +141,19 @@ def fetch(url, operation, missing_statuses=(403, 404)):
     except urllib.error.URLError as error:
         raise ListError(f"Reading {url} failed: {error.reason}") from error
     if len(raw) > MAX_OBJECT:
-        raise ListError("A list object exceeds 256 KiB")
+        raise ListError("A list object exceeds 1 MiB")
     return raw
 
 
-def verify_pair(raw, sig_raw, keys, channel, target):
+def signed_message(raw, legacy=False):
+    """What the signature covers: `node.list ‖ 0x00 ‖ SHA-256(bytes)`, or for the legacy tree the
+    hex SHA-256 as ASCII."""
+    if legacy:
+        return hashlib.sha256(raw).hexdigest().encode("ascii")
+    return NODE_LIST_KIND.encode("ascii") + b"\0" + hashlib.sha256(raw).digest()
+
+
+def verify_pair(raw, sig_raw, keys, channel, target, legacy=False):
     """Verify the exact bytes before they are parsed, then apply every rule. Returns the list."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -158,14 +174,14 @@ def verify_pair(raw, sig_raw, keys, channel, target):
         signature = base64.b64decode(envelope["sig"], validate=True)
         if len(signature) != 64:
             raise ValueError
-        Ed25519PublicKey.from_public_bytes(matching[0]).verify(signature, digest.encode("ascii"))
+        Ed25519PublicKey.from_public_bytes(matching[0]).verify(signature, signed_message(raw, legacy))
     except (ValueError, InvalidSignature, TypeError) as error:
         raise ListError("The list signature does not verify") from error
     try:
         doc = json.loads(raw)
     except ValueError as error:
         raise ListError("The list is not JSON") from error
-    check_list(doc, channel, target)
+    check_list(doc, channel, target, legacy)
     if canonical(doc) != raw:
         raise ListError("The list bytes are not the canonical form")
     return doc
@@ -178,7 +194,7 @@ def read_pair(index, channel, target, missing_statuses=(403, 404)):
     return read("nodeList"), read("nodeListSig")
 
 
-def read_verified(index, channel, target, keys, missing_statuses=(403, 404)):
+def read_verified(index, channel, target, keys, missing_statuses=(403, 404), legacy=False):
     """The verified list, or None when both objects are missing. One retry after a mismatch."""
     for attempt in (1, 2):
         raw, sig = read_pair(index, channel, target, missing_statuses)
@@ -190,7 +206,7 @@ def read_verified(index, channel, target, keys, missing_statuses=(403, 404)):
                 continue
             raise ListError(f"{channel}/{target}: only one of .json and .sig exists")
         try:
-            return verify_pair(raw, sig, keys, channel, target), raw
+            return verify_pair(raw, sig, keys, channel, target, legacy), raw
         except ListError:
             if attempt == 2:
                 raise

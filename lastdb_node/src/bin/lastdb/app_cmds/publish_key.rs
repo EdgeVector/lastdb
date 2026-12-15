@@ -8,7 +8,9 @@ use app_identity_crypto::{
 };
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD};
 use base64::Engine as _;
-use lastdb_api::cli::developer::{PublishKeyCreatedJson, PublishKeyListJson, PublishKeyRevokedJson};
+use lastdb_api::cli::developer::{
+    PublishKeyCreatedJson, PublishKeyListJson, PublishKeyRevokedJson,
+};
 use lastdb_node::cloud::{app_publisher_signing_key, is_valid_developer_key};
 use lastdb_node::profile::endpoints::Environment;
 use rand::rngs::OsRng;
@@ -211,7 +213,7 @@ pub(super) fn ci_registry_target(
 
 /// A key scoped to one app cannot publish another.
 pub(super) fn check_ci_key_scope(
-    payload: &lastdb_cloud_api::registry::PublishAppRequest,
+    payload: &lastdb_cloud_api::registry::AppReleaseStatement,
     ci_key: &ParsedPublishKey,
 ) -> Result<(), String> {
     if let Some(scoped) = ci_key.delegation.app_id.as_deref() {

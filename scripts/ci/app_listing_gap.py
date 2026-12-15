@@ -75,7 +75,16 @@ def fetch_apps(index: str, channel: str, api: int) -> tuple[dict[str, dict] | No
         return None, f"HTTP {e.code}"
     except (OSError, ValueError, KeyError) as e:
         return None, f"{type(e).__name__}: {e}"
-    return {a["app_id"]: a for a in payload.get("apps", []) if "app_id" in a}, "ok"
+    apps = {}
+    for row in payload.get("apps", []):
+        # Each row carries its signed release statement as base64 of the exact signed bytes.
+        try:
+            statement = json.loads(base64.b64decode(row["statement"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if isinstance(statement, dict) and "app_id" in statement:
+            apps[statement["app_id"]] = statement
+    return apps, "ok"
 
 
 def main() -> int:
@@ -111,8 +120,7 @@ def main() -> int:
     index = args.index
     if not index:
         with open(ENVIRONMENTS_FILE, encoding="utf-8") as f:
-            origin = json.load(f)["environments"]["prod"]["registry_api"]
-            index = origin.rstrip("/") + SIGNED_OBJECTS["registrySignedReleaseList"][0]
+            index = json.load(f)["environments"]["prod"]["registry_index"]
     index = index.rstrip("/")
     lines.append(
         f"App API version {old_api} -> {new_api}. "

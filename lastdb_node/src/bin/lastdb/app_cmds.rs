@@ -57,7 +57,7 @@ pub(super) mod skills;
 #[path = "app_cmds/withdraw.rs"]
 mod withdraw;
 
-/// Substring identifying a catalog entry that requires a newer LastDB build.
+/// Substring identifying an app the list may carry in a form that needs a newer LastDB build.
 pub(super) const INCOMPATIBLE_APP_NEEDLE: &str = "uses a newer registry format";
 
 pub(super) fn incompatible_app_error(app: &str) -> String {
@@ -69,7 +69,8 @@ pub(super) fn incompatible_app_error(app: &str) -> String {
 /// The apps the running node can install, with where and how they were read.
 struct Catalog {
     list: registry::InterfaceList,
-    incompatible: Vec<registry::IncompatibleEntry>,
+    /// List members this build skipped because it cannot read or verify them.
+    skipped: usize,
     location: registry::IndexLocation,
     trust: String,
     /// Build and where it was read from.
@@ -79,10 +80,10 @@ struct Catalog {
 }
 
 impl Catalog {
+    /// The list skipped members this build cannot read, and `app_id` is not among those it
+    /// read: the app may be listed in a form that needs a newer LastDB.
     fn has_incompatible_app(&self, app_id: &str) -> bool {
-        self.incompatible
-            .iter()
-            .any(|inc| inc.in_apps && inc.app_id == app_id)
+        self.skipped > 0 && !self.list.apps.iter().any(|entry| entry.app_id == app_id)
     }
 }
 
@@ -154,7 +155,7 @@ fn load_catalog(
     });
     Ok(Catalog {
         list,
-        incompatible: loaded.incompatible,
+        skipped: loaded.skipped,
         location: loc,
         trust,
         node: (build, node_src),

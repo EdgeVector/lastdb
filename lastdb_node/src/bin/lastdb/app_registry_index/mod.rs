@@ -72,8 +72,8 @@ pub(crate) use access_diff::{
     diff as access_diff, preview_lines as access_preview_lines, AccessDiff,
 };
 pub use app_identity_crypto::{
-    valid_app_id, valid_source, validate_channel, IncompatibleEntry, InterfaceList, ListEntry,
-    LoadedInterfaceList, SignedAppKeyRotation, SignedAppRevocation,
+    valid_app_id, valid_source, validate_channel, InterfaceList, ListEntry, LoadedInterfaceList,
+    SignedAppKeyRotation, SignedAppRevocation,
 };
 pub use fetch_cache::{fetch_supported, fetch_supported_fresh};
 pub(crate) use fetch_cache_path::enter_mutating_catalog;
@@ -198,7 +198,7 @@ impl IndexLocation {
         }
         if raw.starts_with("http://") || raw.starts_with("https://") {
             return Ok(Self::Url {
-                base: lastdb_node::profile::endpoints::registry_list_identity_url(raw)?,
+                base: raw.to_string(),
                 locator: None,
             });
         }
@@ -225,39 +225,7 @@ pub(crate) fn registry_http_client() -> Result<&'static reqwest::Client, String>
     CLIENT.get().ok_or_else(|| "HTTP client unavailable".into())
 }
 
-/// Signed catalogue and release reads share a rate-limited API. Spread out at
-/// most two retries. A longer or unrecognized Retry-After ends this request.
-fn registry_retry_delay(url: &str, response: &reqwest::Response, attempt: u32) -> Option<Duration> {
-    use lastdb_node::profile::endpoints::{registry_api_url_for, Environment};
-    use rand::Rng;
-
-    if response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS || attempt >= 2 {
-        return None;
-    }
-    let official = [Environment::Prod, Environment::Dev]
-        .into_iter()
-        .any(|env| {
-            let base = registry_api_url_for(env).trim_end_matches('/');
-            !base.is_empty()
-                && url
-                    .strip_prefix(base)
-                    .is_some_and(|path| path.starts_with('/'))
-        });
-    if !official {
-        return None;
-    }
-    let minimum = match response.headers().get(reqwest::header::RETRY_AFTER) {
-        Some(value) => value.to_str().ok()?.trim().parse::<u64>().ok()?,
-        None => 0,
-    };
-    if minimum > 3 {
-        return None;
-    }
-    let jitter = rand::thread_rng().gen_range(250_u64..=1000) << attempt;
-    Some(Duration::from_secs(minimum) + Duration::from_millis(jitter))
-}
-
-/// A GET with the registry's error shapes and a byte cap. A 403 or 404 is the
+/// One GET with the registry's error shapes and a byte cap. A 403 or 404 is the
 /// [`ABSENT`] error, because the bucket answers 403 for a missing object.
 pub(crate) async fn fetch_url_capped(
     client: &reqwest::Client,
@@ -266,20 +234,11 @@ pub(crate) async fn fetch_url_capped(
     cap: u64,
 ) -> Result<Vec<u8>, String> {
     // A transport failure names the host and the cause, not the long object URL.
-    let mut attempt = 0;
-    let resp = loop {
-        let response = client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| lastdb_node::net_error::describe(&e, url))?;
-        let Some(delay) = registry_retry_delay(url, &response, attempt) else {
-            break response;
-        };
-        drop(response);
-        tokio::time::sleep(delay).await;
-        attempt += 1;
-    };
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| lastdb_node::net_error::describe(&e, url))?;
     let code = resp.status().as_u16();
     if code == 403 || code == 404 {
         return Err(format!("{ABSENT}: GET {shown} returned {code}"));
@@ -313,13 +272,16 @@ pub(crate) fn archive_http_client() -> Result<reqwest::Client, String> {
         .map_err(str_err)
 }
 
+/// The registry list keys a list must be signed by, and the trust label a receipt records.
+/// A pinned label names the first pinned key; the list may be signed by any pinned key, the
+/// one its signature's `key_id` names.
 pub fn resolve_list_trust_key(
     flag: Option<&str>,
     location: &IndexLocation,
     env_override: Option<lastdb_node::profile::endpoints::Environment>,
-) -> Result<(VerifyingKey, String), String> {
+) -> Result<(Vec<VerifyingKey>, String), String> {
     use lastdb_node::profile::endpoints::{
-        environment_for_registry_index_url, registry_list_key_for, Environment,
+        environment_for_registry_index_url, registry_list_keys_for, Environment,
     };
     let env = std::env::var(TRUST_KEY_ENV)
         .ok()
@@ -350,15 +312,19 @@ pub fn resolve_list_trust_key(
                 .unwrap_or_else(Environment::from_env_or_prod),
             IndexLocation::Dir(_) => env_override.unwrap_or_else(Environment::from_env_or_prod),
         };
-        let raw_key = registry_list_key_for(target);
-        if raw_key.is_empty() {
+        let raw_keys = registry_list_keys_for(target);
+        if raw_keys.is_empty() {
             return Err(lastdb_node::profile::endpoints::dev_setting_not_configured(
                 target,
-                "registry list key",
+                "registry list keys",
             ));
         }
-        let k = verifying_key_from_base64(raw_key).map_err(str_err)?;
-        return Ok((k, format!("pinned:{}", key_id(&k))));
+        let keys = raw_keys
+            .iter()
+            .map(|raw| verifying_key_from_base64(raw).map_err(str_err))
+            .collect::<Result<Vec<_>, _>>()?;
+        let label = format!("pinned:{}", key_id(&keys[0]));
+        return Ok((keys, label));
     };
     let raw = raw.trim();
     let text = if Path::new(raw).is_file() {
@@ -369,7 +335,8 @@ pub fn resolve_list_trust_key(
     let k = verifying_key_from_base64(text.trim())
         .map_err(|e| format!("{what} is not a valid base64 Ed25519 public key: {e:?}"))?;
     eprintln!("note: index trust key overridden by {note}");
-    Ok((k, format!("{tag}:{}", key_id(&k))))
+    let label = format!("{tag}:{}", key_id(&k));
+    Ok((vec![k], label))
 }
 
 #[derive(Debug, Clone)]

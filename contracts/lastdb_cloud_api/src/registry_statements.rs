@@ -1,6 +1,8 @@
-//! Canonical JSON statement shapes signed by publisher keys (RFC 8785 JCS).
+//! Statements signed by publisher keys (RFC 8785 JCS bytes).
 //!
-//! These are the signed payloads, not HTTP request bodies. They stay closed.
+//! A release statement is sent and listed as its exact bytes; a reader verifies the bytes, then
+//! parses them and ignores a member it does not know. The delegation and tarball statements are
+//! rebuilt by their readers, so they stay closed.
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -11,11 +13,16 @@ use crate::registry::{
 };
 use crate::registry_tarball::APP_TARBALL_KIND;
 
-/// Fields of a catalogue entry that the publisher signs (excludes key, sig, status, timestamps).
+/// The `kind` of an app release statement, and the label of its signature.
+pub const APP_RELEASE_KIND: &str = "app.release";
+
+/// What a publisher signs for one app release. Every member is signed, `description`
+/// included. `kind` is [`APP_RELEASE_KIND`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct EntrySignedFields {
+pub struct AppReleaseStatement {
+    #[cfg_attr(feature = "schema", schemars(extend("const" = APP_RELEASE_KIND)))]
+    pub kind: String,
     pub app_id: String,
     pub channel: String,
     pub app_version: String,
@@ -33,6 +40,8 @@ pub struct EntrySignedFields {
     pub indexers: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub indexer: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publisher_delegation: Option<PublisherDelegation>,
 }

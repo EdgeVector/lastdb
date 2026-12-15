@@ -2,13 +2,13 @@
   "components": {
     "schemas": {
       "AppKeyRotationStatement": {
-        "additionalProperties": false,
-        "description": "Canonical RFC 8785 statement signed by `old_publisher_key`.",
+        "description": "What the old and the new root publisher key both sign to move an app to the new key.\n\n`version` counts the rotations of one app: the first is 1, and each next one is one more\nthan the last. A reader keeps the rotation with the highest version it can verify.",
         "properties": {
           "app_id": {
             "type": "string"
           },
           "kind": {
+            "const": "app.key-rotation",
             "type": "string"
           },
           "new_publisher_key": {
@@ -16,13 +16,117 @@
           },
           "old_publisher_key": {
             "type": "string"
+          },
+          "version": {
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "kind",
           "app_id",
           "old_publisher_key",
-          "new_publisher_key"
+          "new_publisher_key",
+          "version"
+        ],
+        "type": "object"
+      },
+      "AppReleaseStatement": {
+        "description": "What a publisher signs for one app release. Every member is signed, `description`\nincluded. `kind` is [`APP_RELEASE_KIND`].",
+        "properties": {
+          "access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InterfaceAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "dependencies": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Dependencies"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "indexer": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "indexers": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "kind": {
+            "const": "app.release",
+            "type": "string"
+          },
+          "lastdb_build": {
+            "type": "string"
+          },
+          "publisher_delegation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PublisherDelegation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sha": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "app_id",
+          "channel",
+          "app_version",
+          "source",
+          "sha",
+          "api_version",
+          "lastdb_build"
         ],
         "type": "object"
       },
@@ -109,7 +213,6 @@
         ]
       },
       "Binary": {
-        "additionalProperties": false,
         "description": "One packaged executable verified inside a release archive (`lastdb` or `lastdbd`).",
         "properties": {
           "name": {
@@ -574,23 +677,22 @@
         "type": "object"
       },
       "IndexSignatureEnvelope": {
-        "additionalProperties": false,
-        "description": "Detached KMS Ed25519 signature envelope (`.json.sig`) authenticating signed index,\nrank, and node release objects.",
+        "description": "Detached Ed25519 signature of a signed document.\n\n`sig` is Ed25519 over `label ‖ 0x00 ‖ SHA-256(payload)`, with `label` the `kind` of the\ndocument the reader asked for. `key_id` selects the key among the reader's pinned keys.",
         "properties": {
           "alg": {
             "description": "Signature algorithm (`\"ed25519\"`).",
             "type": "string"
           },
           "key_id": {
-            "description": "SHA-256 hex digest of the 32-byte raw Ed25519 verifying key.",
+            "description": "Lowercase hex SHA-256 of the 32-byte raw Ed25519 verifying key that signed.",
             "type": "string"
           },
           "payload_sha256": {
-            "description": "SHA-256 hex digest of the exact signed JSON bytes.",
+            "description": "Lowercase hex SHA-256 of the exact payload bytes.",
             "type": "string"
           },
           "sig": {
-            "description": "Standard base64 64-byte Ed25519 signature over `payload_sha256` ASCII bytes.",
+            "description": "Standard base64 64-byte Ed25519 signature over `label ‖ 0x00 ‖ SHA-256(payload)`.",
             "type": "string"
           }
         },
@@ -603,8 +705,7 @@
         "type": "object"
       },
       "InterfaceAccess": {
-        "additionalProperties": false,
-        "description": "Signed access declaration carried in publish requests and interface listings.",
+        "description": "Signed access declaration of an app release.",
         "properties": {
           "extensions": {
             "items": {
@@ -639,6 +740,30 @@
             "type": "string"
           }
         ]
+      },
+      "KeyRotationRecord": {
+        "description": "A key rotation as sent and listed.\n\n`statement` is standard base64 of the exact RFC 8785 bytes of an\n[`AppKeyRotationStatement`]. `old_sig` and `new_sig` are Ed25519 over\n`\"app.key-rotation\" ‖ 0x00 ‖ SHA-256(statement bytes)` by the old and the new key.",
+        "properties": {
+          "new_sig": {
+            "type": "string"
+          },
+          "old_sig": {
+            "type": "string"
+          },
+          "rotated_at": {
+            "type": "string"
+          },
+          "statement": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "statement",
+          "old_sig",
+          "new_sig",
+          "rotated_at"
+        ],
+        "type": "object"
       },
       "MailboxInviteUploadRequest": {
         "additionalProperties": false,
@@ -791,33 +916,23 @@
         "type": "object"
       },
       "NodeList": {
-        "additionalProperties": false,
-        "description": "Signed node release list served at `GET /v5/node/{channel}/{target}.json`.",
+        "description": "Signed node release list served at `GET /node/v2/{channel}/{target}.json`.\n\nA reader refuses a list whose kind, channel, target or environment differs from what it\nasked for, or whose `expires_at` has passed. It ignores members it does not know.",
         "properties": {
           "channel": {
             "type": "string"
           },
           "environment": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "expires_at": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "generated_at": {
             "type": "string"
           },
           "kind": {
+            "const": "node.list",
             "type": "string"
-          },
-          "list_version": {
-            "minimum": 0,
-            "type": "integer"
           },
           "releases": {
             "items": {
@@ -834,11 +949,12 @@
           }
         },
         "required": [
-          "list_version",
           "kind",
           "channel",
           "target",
           "generated_at",
+          "expires_at",
+          "environment",
           "seq",
           "releases"
         ],
@@ -858,7 +974,6 @@
         "type": "object"
       },
       "OwnerAppInterface": {
-        "additionalProperties": false,
         "description": "One listed interface row returned by `GET /v5/apps/{app_id}`.",
         "properties": {
           "api_version": {
@@ -892,7 +1007,6 @@
         "type": "object"
       },
       "OwnerAppMetadata": {
-        "additionalProperties": false,
         "description": "Owner metadata block returned by `GET /v5/apps/{app_id}`.",
         "properties": {
           "account": {
@@ -931,7 +1045,6 @@
         "type": "object"
       },
       "OwnerAppResponse": {
-        "additionalProperties": false,
         "description": "2xx response body for `GET /v5/apps/{app_id}`.",
         "properties": {
           "interfaces": {
@@ -941,8 +1054,9 @@
             "type": "array"
           },
           "key_rotations": {
+            "description": "Rotations of this grammar; a member of another grammar is left out when read.",
             "items": {
-              "$ref": "#/components/schemas/SignedAppKeyRotation"
+              "$ref": "#/components/schemas/KeyRotationRecord"
             },
             "type": "array"
           },
@@ -968,7 +1082,6 @@
         "type": "object"
       },
       "OwnerAppTarball": {
-        "additionalProperties": false,
         "description": "One mirrored source tarball row returned by `GET /v5/apps/{app_id}`.",
         "properties": {
           "sha": {
@@ -1079,103 +1192,27 @@
       },
       "PublishAppRequest": {
         "additionalProperties": false,
-        "description": "Request body for `POST /v5/apps`.",
+        "description": "Request body for `POST /v5/apps/{app_id}/releases`.\n\n`statement` is standard base64 of the exact RFC 8785 bytes of an [`AppReleaseStatement`];\n`publisher_sig` is Ed25519 over `\"app.release\" ‖ 0x00 ‖ SHA-256(statement bytes)` by\n`publisher_key`, or by the delegate key the statement's `publisher_delegation` names.",
         "properties": {
-          "access": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/InterfaceAccess"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "api_version": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "app_id": {
-            "type": "string"
-          },
-          "app_version": {
-            "type": "string"
-          },
-          "audience": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "channel": {
-            "type": "string"
-          },
-          "dependencies": {
-            "$ref": "#/components/schemas/Dependencies"
-          },
-          "description": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "indexer": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "indexers": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "lastdb_build": {
-            "type": "string"
-          },
-          "publisher_delegation": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PublisherDelegation"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "publisher_key": {
             "type": "string"
           },
           "publisher_sig": {
             "type": "string"
           },
-          "sha": {
-            "type": "string"
-          },
-          "source": {
+          "statement": {
             "type": "string"
           }
         },
         "required": [
-          "app_id",
-          "app_version",
-          "source",
-          "sha",
-          "channel",
-          "api_version",
-          "lastdb_build",
+          "statement",
           "publisher_key",
           "publisher_sig"
         ],
         "type": "object"
       },
       "PublishAppResponse": {
-        "additionalProperties": false,
-        "description": "2xx response body for `POST /v5/apps`.",
+        "description": "2xx response body for `POST /v5/apps/{app_id}/releases`.",
         "properties": {
           "status": {
             "type": "string"
@@ -1187,8 +1224,7 @@
         "type": "object"
       },
       "PublisherDelegation": {
-        "additionalProperties": false,
-        "description": "Root-signed authorization allowing an independent Ed25519 CI key to sign app listings\nunder the account's pinned root `publisher_key`.",
+        "description": "Root-signed authorization allowing an independent Ed25519 CI key to sign app releases\nunder the account's pinned root `publisher_key`.",
         "properties": {
           "app_id": {
             "description": "Optional app id scope restricting which app this delegate key may sign.",
@@ -1198,7 +1234,7 @@
             ]
           },
           "delegate_key": {
-            "description": "Canonical standard base64 32-byte Ed25519 verifying key that signs the listing.",
+            "description": "Canonical standard base64 32-byte Ed25519 verifying key that signs the release.",
             "type": "string"
           },
           "root_sig": {
@@ -1213,8 +1249,7 @@
         "type": "object"
       },
       "RankDocumentDto": {
-        "additionalProperties": false,
-        "description": "Signed rank document: the payload of the bundle at\n`GET /v5/rank/{channel}/api/{api_version}/rank.signed.json`. `api_version` is the\napp API version it is filed under; a reader refuses a document that states\nanother one than it asked for.",
+        "description": "Signed rank document: the payload of the bundle at\n`GET /rank/v2/{channel}/api/{api_version}/rank.signed.json`. `kind` is [`RANK_KIND`].\n`api_version` is the app API version it is filed under; a reader refuses a document that\nstates another kind, channel, app API version or environment than it asked for, or whose\n`expires_at` has passed.",
         "properties": {
           "api_version": {
             "minimum": 0,
@@ -1229,12 +1264,18 @@
           "channel": {
             "type": "string"
           },
+          "environment": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
           "generated_at": {
             "type": "string"
           },
-          "rank_version": {
-            "minimum": 0,
-            "type": "integer"
+          "kind": {
+            "const": "registry.rank",
+            "type": "string"
           },
           "schemas": {
             "items": {
@@ -1248,10 +1289,12 @@
           }
         },
         "required": [
-          "rank_version",
+          "kind",
           "channel",
           "api_version",
           "generated_at",
+          "expires_at",
+          "environment",
           "seq",
           "apps",
           "schemas"
@@ -1259,7 +1302,6 @@
         "type": "object"
       },
       "RankLinksDto": {
-        "additionalProperties": false,
         "description": "Link counts in a signed rank document. Every counter is required.",
         "properties": {
           "adoption": {
@@ -1290,7 +1332,6 @@
         "type": "object"
       },
       "RankedAppDto": {
-        "additionalProperties": false,
         "description": "One ranked app row inside [`RankDocumentDto`].",
         "properties": {
           "app_id": {
@@ -1312,7 +1353,6 @@
         "type": "object"
       },
       "RankedSchemaDto": {
-        "additionalProperties": false,
         "description": "One ranked schema row inside [`RankDocumentDto`].",
         "properties": {
           "apps": {
@@ -1345,7 +1385,6 @@
         "type": "object"
       },
       "RegistryHealthResponse": {
-        "additionalProperties": false,
         "description": "2xx response body for `GET /v5/health`.",
         "properties": {
           "environment": {
@@ -1363,8 +1402,7 @@
         "type": "object"
       },
       "RegistryTarballMeta": {
-        "additionalProperties": false,
-        "description": "Publisher-signed source tarball metadata projected at top-level `tarballs`\non `list_version: 2` (`releases.signed.json`), keyed by `\"<app_id>@<sha>\"`.",
+        "description": "Publisher-signed source tarball metadata at top-level `tarballs` of a signed app list,\nkeyed by `\"<app_id>@<sha>\"`.",
         "properties": {
           "publisher_delegation": {
             "oneOf": [
@@ -1399,7 +1437,6 @@
         "type": "object"
       },
       "Release": {
-        "additionalProperties": false,
         "description": "One candidate or withdrawn LastDB node release inside [`NodeList`].",
         "properties": {
           "archive_bytes": {
@@ -1463,8 +1500,39 @@
         ],
         "type": "object"
       },
+      "ReleaseListEntry": {
+        "description": "One publisher-signed app release in a signed list.\n\n`statement` is standard base64 of the exact [`AppReleaseStatement`] bytes the publisher\nsigned. A reader verifies `publisher_sig` over those bytes, then parses them; it skips an\nentry whose statement does not verify or does not parse, and keeps the rest of the list.",
+        "properties": {
+          "published_at": {
+            "type": "string"
+          },
+          "publisher_account": {
+            "type": "string"
+          },
+          "publisher_key": {
+            "type": "string"
+          },
+          "publisher_sig": {
+            "type": "string"
+          },
+          "statement": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "statement",
+          "publisher_key",
+          "publisher_sig",
+          "publisher_account",
+          "status",
+          "published_at"
+        ],
+        "type": "object"
+      },
       "RevokeAppResponse": {
-        "additionalProperties": false,
         "description": "2xx response body for `POST /v5/apps/{app_id}/revoke`.",
         "properties": {
           "status": {
@@ -1477,7 +1545,6 @@
         "type": "object"
       },
       "Rollout": {
-        "additionalProperties": false,
         "description": "Staged rollout window inside [`Release`].",
         "properties": {
           "percent": {
@@ -1496,32 +1563,27 @@
       },
       "RotateAppKeyRequest": {
         "additionalProperties": false,
-        "description": "Request body for `POST /v5/apps/{app_id}/rotate-key`.",
+        "description": "Request body for `POST /v5/apps/{app_id}/key-rotations`.",
         "properties": {
-          "kind": {
-            "type": "string"
-          },
-          "new_publisher_key": {
-            "type": "string"
-          },
-          "old_publisher_key": {
+          "new_sig": {
             "type": "string"
           },
           "old_sig": {
             "type": "string"
+          },
+          "statement": {
+            "type": "string"
           }
         },
         "required": [
-          "kind",
-          "old_publisher_key",
-          "new_publisher_key",
-          "old_sig"
+          "statement",
+          "old_sig",
+          "new_sig"
         ],
         "type": "object"
       },
       "RotateAppKeyResponse": {
-        "additionalProperties": false,
-        "description": "2xx response body for `POST /v5/apps/{app_id}/rotate-key`.",
+        "description": "2xx response body for `POST /v5/apps/{app_id}/key-rotations`.",
         "properties": {
           "app_id": {
             "type": "string"
@@ -1542,42 +1604,9 @@
         ],
         "type": "object"
       },
-      "SignedAppKeyRotation": {
-        "additionalProperties": false,
-        "description": "Root-signed key-rotation link projected in top-level `key_rotations` on `list_version: 2` catalogues.",
-        "properties": {
-          "app_id": {
-            "type": "string"
-          },
-          "new_publisher_key": {
-            "type": "string"
-          },
-          "old_publisher_key": {
-            "type": "string"
-          },
-          "old_sig": {
-            "type": "string"
-          },
-          "rotated_at": {
-            "type": "string"
-          },
-          "statement": {
-            "$ref": "#/components/schemas/AppKeyRotationStatement"
-          }
-        },
-        "required": [
-          "app_id",
-          "old_publisher_key",
-          "new_publisher_key",
-          "statement",
-          "old_sig",
-          "rotated_at"
-        ],
-        "type": "object"
-      },
       "SignedAppRevocation": {
         "additionalProperties": false,
-        "description": "Root-signed revocation statement carried in `POST /v5/apps/{app_id}/revoke`\nand in top-level `revocations` on `list_version: 2` catalogues.",
+        "description": "Revocations stay closed: a reader rebuilds the statement bytes to verify it, and a list that\ncarries a revocation this build cannot read is refused as a whole rather than read without\nit. A new revocation form goes in a new list tree.\n\nRoot-signed revocation statement carried in `POST /v5/apps/{app_id}/revoke`\nand in top-level `revocations` of signed app lists.",
         "properties": {
           "sig": {
             "type": "string"
@@ -1597,8 +1626,7 @@
         "type": "object"
       },
       "SignedInterfaceListEnvelope": {
-        "additionalProperties": false,
-        "description": "Atomic signed object; payload is base64 of the exact signed bytes: a catalogue\n(`releases.signed.json`) or a rank document (`rank.signed.json`).",
+        "description": "Atomic signed object; `payload` is base64 of the exact signed bytes: an app list\n(`releases.signed.json`) or a rank document (`rank.signed.json`).",
         "properties": {
           "payload": {
             "description": "Base64 of the exact bytes of a [`VersionedInterfaceListDoc`] or a [`RankDocumentDto`].",
@@ -1667,7 +1695,6 @@
         "type": "object"
       },
       "UploadTarballResponse": {
-        "additionalProperties": false,
         "description": "2xx response body for `POST /v5/apps/{app_id}/tarballs`.",
         "properties": {
           "app_id": {
@@ -3790,9 +3817,8 @@
         ],
         "type": "object"
       },
-      "VersionedInterfaceListDoc": {
-        "additionalProperties": false,
-        "description": "The signed app catalogue: the payload of a [`SignedInterfaceListEnvelope`]\n(`releases.signed.json`). `list_version` is [`INTERFACE_RELEASE_LIST_VERSION`].",
+      "VerifiedInterfaceList": {
+        "description": "A signed list as a reader holds it after verification: only the members it verified.\n\nIt is never sent on the wire; `lastdb app list --json` prints it.",
         "properties": {
           "api_version": {
             "minimum": 0,
@@ -3800,7 +3826,7 @@
           },
           "apps": {
             "items": {
-              "$ref": "#/components/schemas/VersionedInterfaceListEntry"
+              "$ref": "#/components/schemas/VerifiedListEntry"
             },
             "type": "array"
           },
@@ -3808,33 +3834,23 @@
             "type": "string"
           },
           "environment": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "expires_at": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "generated_at": {
             "type": "string"
           },
           "key_rotations": {
             "items": {
-              "$ref": "#/components/schemas/SignedAppKeyRotation"
+              "$ref": "#/components/schemas/KeyRotationRecord"
             },
             "type": "array"
           },
-          "list_version": {
-            "minimum": 0,
-            "type": "integer"
-          },
           "releases": {
             "items": {
-              "$ref": "#/components/schemas/VersionedInterfaceListEntry"
+              "$ref": "#/components/schemas/VerifiedListEntry"
             },
             "type": "array"
           },
@@ -3856,18 +3872,22 @@
           }
         },
         "required": [
-          "list_version",
           "channel",
           "api_version",
           "generated_at",
+          "expires_at",
+          "environment",
           "seq",
-          "apps"
+          "apps",
+          "releases",
+          "tarballs",
+          "revocations",
+          "key_rotations"
         ],
         "type": "object"
       },
-      "VersionedInterfaceListEntry": {
-        "additionalProperties": false,
-        "description": "One publisher-signed release of a catalogue.\n\nClosed: unknown fields refuse the entry (and the catalogue that carries it).",
+      "VerifiedListEntry": {
+        "description": "One release of a signed list as a reader holds it after verification: the fields of its\n[`AppReleaseStatement`](crate::registry::AppReleaseStatement) with the unsigned row data of its [`ReleaseListEntry`](crate::registry::ReleaseListEntry).\n\nIt is never sent on the wire; `lastdb app list APP --json` prints it.",
         "properties": {
           "access": {
             "oneOf": [
@@ -3980,6 +4000,76 @@
         ],
         "type": "object"
       },
+      "VersionedInterfaceListDoc": {
+        "description": "The signed app list: the payload of a [`SignedInterfaceListEnvelope`] at\n`/lists/v3/{channel}/api/{api_version}/releases.signed.json`.\n\n`kind` is [`LIST_KIND`]. A reader refuses a list whose kind, channel, app API version or\nenvironment differs from what it asked for, or whose `expires_at` has passed.",
+        "properties": {
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/ReleaseListEntry"
+            },
+            "type": "array"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "generated_at": {
+            "type": "string"
+          },
+          "key_rotations": {
+            "items": {
+              "$ref": "#/components/schemas/KeyRotationRecord"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "const": "registry.list",
+            "type": "string"
+          },
+          "releases": {
+            "items": {
+              "$ref": "#/components/schemas/ReleaseListEntry"
+            },
+            "type": "array"
+          },
+          "revocations": {
+            "items": {
+              "$ref": "#/components/schemas/SignedAppRevocation"
+            },
+            "type": "array"
+          },
+          "seq": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tarballs": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RegistryTarballMeta"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "kind",
+          "channel",
+          "api_version",
+          "generated_at",
+          "expires_at",
+          "environment",
+          "seq",
+          "apps"
+        ],
+        "type": "object"
+      },
       "WithdrawAppRequest": {
         "additionalProperties": false,
         "description": "Request body for `POST /v5/apps/{app_id}/withdraw`.",
@@ -4005,7 +4095,6 @@
         "type": "object"
       },
       "WithdrawAppResponse": {
-        "additionalProperties": false,
         "description": "2xx response body for `POST /v5/apps/{app_id}/withdraw`.",
         "properties": {
           "status": {
@@ -4027,7 +4116,7 @@
     }
   },
   "info": {
-    "description": "Generated from the lastdb_cloud_api crate by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{address}` and `GET /d/{address}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration. Every request object and every reply object is closed: an unknown field is refused.",
+    "description": "Generated from the lastdb_cloud_api crate by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed app list (`/lists/v3`), rank (`/rank/v2`) and node release list (`/node/v2`) documents, whose trees are versioned by their own grammar, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{address}` and `GET /d/{address}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration. A request object is closed: an unknown field is refused. A reply object and a signed document are open: a reader ignores a member it does not know.",
     "title": "LastDB Cloud API (non-relay)",
     "version": "5"
   },
@@ -4078,6 +4167,103 @@
         ],
         "summary": "Public GET of one deliver object",
         "x-lastdb-cloud-status": "contract-only"
+      }
+    },
+    "/lists/v3/private/{prefix}/{channel}/api/{api_version}/releases.signed.json": {
+      "get": {
+        "operationId": "registryPrivateSignedReleaseList",
+        "parameters": [
+          {
+            "description": "32-character lowercase hex owner private list prefix",
+            "in": "path",
+            "name": "prefix",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedInterfaceListEnvelope"
+                }
+              }
+            },
+            "description": "Fetch atomic versioned catalogue and signature"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch atomic versioned catalogue and signature"
+      }
+    },
+    "/lists/v3/{channel}/api/{api_version}/releases.signed.json": {
+      "get": {
+        "operationId": "registrySignedReleaseList",
+        "parameters": [
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedInterfaceListEnvelope"
+                }
+              }
+            },
+            "description": "Fetch atomic versioned catalogue and signature"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch atomic versioned catalogue and signature"
       }
     },
     "/m/{address}": {
@@ -4377,9 +4563,360 @@
         "x-lastdb-cloud-status": "contract-only"
       }
     },
-    "/v5/apps": {
+    "/node/v2/{channel}/{target}.json": {
+      "get": {
+        "operationId": "nodeList",
+        "parameters": [
+          {
+            "description": "Node release channel (stable | nightly)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Target triple (e.g. aarch64-apple-darwin)",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeList"
+                }
+              }
+            },
+            "description": "Fetch signed LastDB node release list"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch signed LastDB node release list"
+      }
+    },
+    "/node/v2/{channel}/{target}.json.sig": {
+      "get": {
+        "operationId": "nodeListSig",
+        "parameters": [
+          {
+            "description": "Node release channel (stable | nightly)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Target triple (e.g. aarch64-apple-darwin)",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexSignatureEnvelope"
+                }
+              }
+            },
+            "description": "Fetch Ed25519 signature envelope for node release list"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch Ed25519 signature envelope for node release list"
+      }
+    },
+    "/rank/v2/{channel}/api/{api_version}/rank.signed.json": {
+      "get": {
+        "operationId": "registrySignedRank",
+        "parameters": [
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedInterfaceListEnvelope"
+                }
+              }
+            },
+            "description": "Fetch atomic signed rank document and signature"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch atomic signed rank document and signature"
+      }
+    },
+    "/v5/apps/{app_id}": {
+      "get": {
+        "operationId": "registryInspect",
+        "parameters": [
+          {
+            "description": "Lowercase app identifier",
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerAppResponse"
+                }
+              }
+            },
+            "description": "Owner app metadata and interfaces"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid app ID"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected developer API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Publisher scope required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "App not found or not owned by caller"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Inspect owned app metadata, private list prefix, and published interfaces"
+      }
+    },
+    "/v5/apps/{app_id}/key-rotations": {
       "post": {
-        "operationId": "registryPublish",
+        "operationId": "registryKeyRotation",
+        "parameters": [
+          {
+            "description": "Lowercase app identifier",
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateAppKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotateAppKeyResponse"
+                }
+              }
+            },
+            "description": "Rotated root publisher key confirmation"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid key or rotation signature"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected developer API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Root owner key required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "App not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Stale publisher key"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Request exceeds the registry limit"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "The registry rejected a catalog consistency check"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Rotate the root publisher key of an owned app with a statement signed by the old and the new key"
+      }
+    },
+    "/v5/apps/{app_id}/releases": {
+      "post": {
+        "operationId": "registryPublishRelease",
+        "parameters": [
+          {
+            "description": "Lowercase app identifier",
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -4477,91 +5014,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Publish a signed app interface release to the registry"
-      }
-    },
-    "/v5/apps/{app_id}": {
-      "get": {
-        "operationId": "registryInspect",
-        "parameters": [
-          {
-            "description": "Lowercase app identifier",
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OwnerAppResponse"
-                }
-              }
-            },
-            "description": "Owner app metadata and interfaces"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid app ID"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected developer API key"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Publisher scope required"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "App not found or not owned by caller"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Registry service unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Inspect owned app metadata, private list prefix, and published interfaces"
+        "summary": "Publish the exact bytes of a signed app release statement"
       }
     },
     "/v5/apps/{app_id}/revoke": {
@@ -4686,130 +5139,6 @@
           }
         ],
         "summary": "Submit a root-signed app release or key revocation"
-      }
-    },
-    "/v5/apps/{app_id}/rotate-key": {
-      "post": {
-        "operationId": "registryRotateKey",
-        "parameters": [
-          {
-            "description": "Lowercase app identifier",
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RotateAppKeyRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RotateAppKeyResponse"
-                }
-              }
-            },
-            "description": "Rotated root publisher key confirmation"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid key or rotation signature"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected developer API key"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Root owner key required"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "App not found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Stale publisher key"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Request exceeds the registry limit"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "The registry rejected a catalog consistency check"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Registry service unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Rotate the root publisher key for an owned app"
       }
     },
     "/v5/apps/{app_id}/tarballs": {
@@ -5872,235 +6201,6 @@
         "summary": "Check app registry API health, active environment, and deployed commit"
       }
     },
-    "/v5/lists/private/{prefix}/{channel}/api/{api_version}/releases.signed.json": {
-      "get": {
-        "operationId": "registryPrivateSignedReleaseList",
-        "parameters": [
-          {
-            "description": "32-character lowercase hex owner private list prefix",
-            "in": "path",
-            "name": "prefix",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Release channel (stable | next)",
-            "in": "path",
-            "name": "channel",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "App API major version (e.g. 1)",
-            "in": "path",
-            "name": "api_version",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SignedInterfaceListEnvelope"
-                }
-              }
-            },
-            "description": "Fetch atomic versioned catalogue and signature"
-          },
-          "403": {
-            "description": "Object absent or inaccessible"
-          },
-          "404": {
-            "description": "Object absent"
-          }
-        },
-        "summary": "Fetch atomic versioned catalogue and signature"
-      }
-    },
-    "/v5/lists/{channel}/api/{api_version}/releases.signed.json": {
-      "get": {
-        "operationId": "registrySignedReleaseList",
-        "parameters": [
-          {
-            "description": "Release channel (stable | next)",
-            "in": "path",
-            "name": "channel",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "App API major version (e.g. 1)",
-            "in": "path",
-            "name": "api_version",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SignedInterfaceListEnvelope"
-                }
-              }
-            },
-            "description": "Fetch atomic versioned catalogue and signature"
-          },
-          "403": {
-            "description": "Object absent or inaccessible"
-          },
-          "404": {
-            "description": "Object absent"
-          }
-        },
-        "summary": "Fetch atomic versioned catalogue and signature"
-      }
-    },
-    "/v5/node/{channel}/{target}.json": {
-      "get": {
-        "operationId": "nodeList",
-        "parameters": [
-          {
-            "description": "Node release channel (stable | nightly)",
-            "in": "path",
-            "name": "channel",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Target triple (e.g. aarch64-apple-darwin)",
-            "in": "path",
-            "name": "target",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NodeList"
-                }
-              }
-            },
-            "description": "Fetch signed LastDB node release list"
-          },
-          "403": {
-            "description": "Object absent or inaccessible"
-          },
-          "404": {
-            "description": "Object absent"
-          }
-        },
-        "summary": "Fetch signed LastDB node release list"
-      }
-    },
-    "/v5/node/{channel}/{target}.json.sig": {
-      "get": {
-        "operationId": "nodeListSig",
-        "parameters": [
-          {
-            "description": "Node release channel (stable | nightly)",
-            "in": "path",
-            "name": "channel",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Target triple (e.g. aarch64-apple-darwin)",
-            "in": "path",
-            "name": "target",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IndexSignatureEnvelope"
-                }
-              }
-            },
-            "description": "Fetch Ed25519 signature envelope for node release list"
-          },
-          "403": {
-            "description": "Object absent or inaccessible"
-          },
-          "404": {
-            "description": "Object absent"
-          }
-        },
-        "summary": "Fetch Ed25519 signature envelope for node release list"
-      }
-    },
-    "/v5/rank/{channel}/api/{api_version}/rank.signed.json": {
-      "get": {
-        "operationId": "registrySignedRank",
-        "parameters": [
-          {
-            "description": "Release channel (stable | next)",
-            "in": "path",
-            "name": "channel",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "App API major version (e.g. 1)",
-            "in": "path",
-            "name": "api_version",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SignedInterfaceListEnvelope"
-                }
-              }
-            },
-            "description": "Fetch atomic signed rank document and signature"
-          },
-          "403": {
-            "description": "Object absent or inaccessible"
-          },
-          "404": {
-            "description": "Object absent"
-          }
-        },
-        "summary": "Fetch atomic signed rank document and signature"
-      }
-    },
     "/v5/usage": {
       "post": {
         "operationId": "usageEvent",
@@ -6149,7 +6249,7 @@
       }
     },
     {
-      "description": "Signed static app list, rank, and node release index origin (environments.json: registry_index / node_index)",
+      "description": "Signed app list, rank, and node release list trees (environments.json: registry_api)",
       "url": "https://{index_host}",
       "variables": {
         "index_host": {

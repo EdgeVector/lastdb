@@ -2,7 +2,7 @@
 
 import argparse
 import base64
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -18,7 +18,7 @@ from dev_session_hardening import exercise_round9_hardening
 from dev_session_security import exercise_security_controls
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from lastdb_contract import SIGNED_OBJECTS  # noqa: E402
+from lastdb_contract import SIGNED_KINDS, SIGNED_OBJECTS  # noqa: E402
 
 def release_key(channel, api):
     return SIGNED_OBJECTS["registrySignedReleaseList"][1].format(channel=channel, api_version=api)
@@ -97,26 +97,50 @@ def json_bytes(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
 
 
+def sign_labeled(key, label, payload):
+    """Ed25519 over `label ‖ 0x00 ‖ SHA-256(payload)`, the one rule every registry signature uses."""
+    return encode(key.sign(label.encode("ascii") + b"\0" + hashlib.sha256(payload).digest()))
+
+
+class ListedRow(dict):
+    """A list row as sent (`statement`, `publisher_key`, ...). Reading a field the row does not
+    carry reads it from the decoded statement, so callers can ask a row for `api_version`."""
+
+    def __init__(self, row, statement):
+        super().__init__(row)
+        self.statement = statement
+
+    def __missing__(self, key):
+        return self.statement[key]
+
+
+def sign_release(statement, publisher, account="local-quickstart-proof"):
+    """Sign the exact bytes of a release statement and return its list row."""
+    statement = dict(statement, kind=SIGNED_KINDS["AppReleaseStatement"])
+    payload = json_bytes(statement)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return ListedRow({"statement": encode(payload),
+                      "publisher_key": encode(publisher.public_key().public_bytes_raw()),
+                      "publisher_sig": sign_labeled(publisher, statement["kind"], payload),
+                      "publisher_account": account, "status": "listed", "published_at": now}, statement)
+
+
 def sign_entry(listing, publisher, source_override=None, sha_override=None, version_override=None):
-    # The publisher signs the listing without its description and without the empty key and
-    # signature fields a dry run prints.
-    entry = {key: value for key, value in listing.items()
-             if key not in ("description", "publisher_key", "publisher_sig")}
+    # `listing` is the release statement a dry run prints; every field of it is signed.
+    statement = dict(listing)
     for key, val in (("source", source_override), ("sha", sha_override), ("app_version", version_override)):
         if val:
-            entry[key] = val
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    entry.update(publisher_sig=encode(publisher.sign(json_bytes(entry))),
-                 publisher_key=encode(publisher.public_key().public_bytes_raw()),
-                 publisher_account="local-quickstart-proof", status="listed", published_at=now)
-    return entry
+            statement[key] = val
+    return sign_release(statement, publisher)
 
 
 def write_catalog(directory, catalog, api, seq, apps, releases, tarballs=None, revocations=None, key_rotations=None,
-                  *, channel="next"):
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    doc = {"list_version": 2, "channel": channel, "api_version": api, "generated_at": now,
-           "seq": seq, "apps": apps, "releases": releases}
+                  *, channel="next", environment="dev"):
+    now = datetime.now(timezone.utc)
+    doc = {"kind": SIGNED_KINDS["VersionedInterfaceListDoc"], "channel": channel, "api_version": api,
+           "generated_at": now.isoformat(timespec="seconds"),
+           "expires_at": (now + timedelta(days=1)).isoformat(timespec="seconds"),
+           "environment": environment, "seq": seq, "apps": apps, "releases": releases}
     if tarballs:
         doc["tarballs"] = tarballs
     if revocations:
@@ -124,12 +148,12 @@ def write_catalog(directory, catalog, api, seq, apps, releases, tarballs=None, r
     if key_rotations:
         doc["key_rotations"] = key_rotations
     payload = json_bytes(doc)
-    digest = hashlib.sha256(payload).hexdigest()
     public = catalog.public_key().public_bytes_raw()
     target = directory / release_key(channel, api)
     target.parent.mkdir(parents=True, exist_ok=True)
     sig = {"alg": "ed25519", "key_id": hashlib.sha256(public).hexdigest(),
-           "payload_sha256": digest, "sig": encode(catalog.sign(digest.encode("ascii")))}
+           "payload_sha256": hashlib.sha256(payload).hexdigest(),
+           "sig": sign_labeled(catalog, doc["kind"], payload)}
     target.write_bytes(json_bytes({"payload": encode(payload), "signature": sig}))
 
 
@@ -220,7 +244,7 @@ def configure_catalog(environments, key_file, default_index):
     with os.fdopen(os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
         stream.write(catalog.private_bytes_raw())
     config = json.loads(environments.read_text())
-    config["environments"]["prod"]["registry_list_key"] = encode(catalog.public_key().public_bytes_raw())
+    config["environments"]["prod"]["registry_list_keys"] = [encode(catalog.public_key().public_bytes_raw())]
     config["environments"]["prod"]["registry_index"] = str(default_index)
     environments.write_text(json.dumps(config, indent=2) + "\n")
 

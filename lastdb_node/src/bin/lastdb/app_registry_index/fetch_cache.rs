@@ -24,20 +24,13 @@ fn check_list_constraints(location: &IndexLocation, list: &InterfaceList) -> Res
     } else {
         None
     };
-    if let Some(expected) = expected.filter(|env| {
-        list.environment
-            .as_deref()
-            .is_some_and(|listed| listed != env.as_str())
-    }) {
+    if let Some(expected) = expected.filter(|env| list.environment != env.as_str()) {
         return Err(format!(
             "registry list is bound to another environment, not {}",
             expected.as_str()
         ));
     }
-    let Some(expires_at) = list.expires_at.as_deref() else {
-        return Ok(());
-    };
-    let exp = chrono::DateTime::parse_from_rfc3339(expires_at)
+    let exp = chrono::DateTime::parse_from_rfc3339(&list.expires_at)
         .map_err(|_| "registry list has invalid expires_at".to_owned())?;
     if chrono::DateTime::parse_from_rfc3339(&list.generated_at)
         .is_ok_and(|generated| exp <= generated)
@@ -45,7 +38,7 @@ fn check_list_constraints(location: &IndexLocation, list: &InterfaceList) -> Res
         return Err("registry list expires_at is not after generated_at".into());
     }
     if chrono::Utc::now() > exp.with_timezone(&chrono::Utc) {
-        return Err(format!("registry list expired at {expires_at}"));
+        return Err(format!("registry list expired at {}", list.expires_at));
     }
     Ok(())
 }
@@ -54,7 +47,7 @@ fn verify_downloaded_list(
     location: &IndexLocation,
     channel: &str,
     api: u32,
-    trust: &VerifyingKey,
+    trust: &[VerifyingKey],
     fetched: Result<(Vec<u8>, Vec<u8>), String>,
 ) -> Download {
     match fetched {
@@ -64,6 +57,12 @@ fn verify_downloaded_list(
             )
             .and_then(|loaded| {
                 check_list_constraints(location, &loaded.list)?;
+                if loaded.skipped > 0 {
+                    eprintln!(
+                        "note: skipped {} registry list member(s) this LastDB cannot read or verify (run 'lastdb upgrade' for newer ones)",
+                        loaded.skipped
+                    );
+                }
                 Ok(loaded)
             }) {
                 Ok(loaded) => {
@@ -96,7 +95,7 @@ async fn fetch_list(
     location: &IndexLocation,
     channel: &str,
     api: u32,
-    trust: &VerifyingKey,
+    trust: &[VerifyingKey],
     fresh: bool,
 ) -> Result<LoadedInterfaceList, String> {
     validate_channel(channel)?;
@@ -204,7 +203,7 @@ pub async fn fetch_supported(
     location: &IndexLocation,
     channel: &str,
     (min_api, api): (u32, u32),
-    trust: &VerifyingKey,
+    trust: &[VerifyingKey],
 ) -> Result<LoadedInterfaceList, String> {
     fetch_supported_with_freshness(location, channel, (min_api, api), trust, false).await
 }
@@ -215,7 +214,7 @@ pub async fn fetch_supported_fresh(
     location: &IndexLocation,
     channel: &str,
     range: (u32, u32),
-    trust: &VerifyingKey,
+    trust: &[VerifyingKey],
 ) -> Result<LoadedInterfaceList, String> {
     fetch_supported_with_freshness(location, channel, range, trust, true).await
 }
@@ -224,7 +223,7 @@ async fn fetch_supported_with_freshness(
     location: &IndexLocation,
     channel: &str,
     (min_api, api): (u32, u32),
-    trust: &VerifyingKey,
+    trust: &[VerifyingKey],
     fresh: bool,
 ) -> Result<LoadedInterfaceList, String> {
     let mut merged: Option<LoadedInterfaceList> = None;

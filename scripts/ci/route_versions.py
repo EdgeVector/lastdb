@@ -7,6 +7,7 @@ Decision: decision-2026-12-15-route-path-version-equals-contract-version.
 1. Each contract version is written once, in a macro of its contract crate, and each route
    prefix expands that macro: app `/app/v<APP_API_VERSION>/`, owner `/api/v<API_VERSION>/`,
    relay `/relay/v<PROTOCOL>/`, Cloud `/v<CLOUD_API_VERSION>/` and `/mailbox/v<CLOUD_API_VERSION>/`.
+   Signed files use the version of their own grammar.
    A Rust route string that writes a version by hand is refused.
 2. Every path of a generated contract document is under its contract's prefix, and the
    document's `info.version` is the contract version.
@@ -38,19 +39,28 @@ SNAP = "contracts/snapshots"
 # Only a GET with the expected operation and origin can use either unversioned path.
 MAILBOX_OBJECTS = {"/m/{address}": "mailboxPublicRead", "/d/{address}": "deliverPublicRead"}
 
+# Each tree has its own signed document format. Only these GETs use its prefix.
+SIGNED_TREES = {
+    "lists": ("LIST_GRAMMAR", "registry.rs",
+              {"registrySignedReleaseList", "registryPrivateSignedReleaseList"}),
+    "rank": ("RANK_GRAMMAR", "registry_rank.rs", {"registrySignedRank"}),
+    "node": ("NODE_LIST_GRAMMAR", "node_release.rs", {"nodeList", "nodeListSig"}),
+}
+
 # Deliberate mentions outside the API surface. (path glob, regex, reason).
 EXCEPTIONS = [
     ("docs/home-format-change.md", r"/relay/v1/",
      "describes the relay protocol 1 that an old node speaks during a home move"),
-    ("lastdb_node/environments.json", r'^\s*"registry_index": "https://[^/]+/v1/lists",?$',
-     "installed apps retain the configured list storage identity across API releases"),
-    ("lastdb_node/environments.json", r'^\s*"node_index": "https://[^/]+/v1/node",?$',
-     "release publishers keep the configured node storage namespace across API releases"),
+    ("docs/designs/node-self-update.md", r"legacy `/v1/node` tree",
+     "documents when to retire the legacy node tree"),
+    ("scripts/release/node_list_read.py", r'^LEGACY_NODE_TREE = "/v1/node"$',
+     "the publisher also writes the legacy node tree until move day"),
     ("scripts/ci/route_versions.py", r".*", "this check names the families it checks"),
 ]
 
 FAMILIES = {
     # family: (regex with the version as group 1, contract)
+    **{tree: (rf"/{tree}/v(\d+)\b", name) for tree, (name, _, _) in SIGNED_TREES.items()},
     "app": (r"/app/v(\d+)/", "APP_API_VERSION"),
     "owner": (r"/api/v(\d+)/", "API_VERSION"),
     "relay": (r"/relay/v(\d+)/", "PROTOCOL"),
@@ -67,7 +77,7 @@ DOCUMENTS = {
 }
 
 # Rust route tables write no version by hand.
-HAND_WRITTEN = re.compile(r'"/?(?:(?:app|api|relay|mailbox)/v\d|v\d+/)')
+HAND_WRITTEN = re.compile(r'"/?(?:(?:app|api|relay|mailbox|lists|rank|node)/v\d|v\d+/)')
 UNVERSIONED_CLOUD = re.compile(r"""(?:/|["'])api/(?:auth|developer)/""")
 RUST_ROOTS = ("contracts/", "lastdb_node/src/", "reference_relay/src/", "lastdb_app_client/")
 
@@ -108,6 +118,8 @@ def versions(base: str | None = None) -> dict[str, int | None]:
         "API_VERSION": constant(api, "API_VERSION"),
         "PROTOCOL": constant(relay, "PROTOCOL", "&str"),
         "CLOUD_API_VERSION": constant(cloud, "CLOUD_API_VERSION"),
+        **{name: constant(read(f"contracts/lastdb_cloud_api/src/{file}", base) or "", name)
+           for name, file, _ in SIGNED_TREES.values()},
     }
 
 
@@ -155,14 +167,22 @@ def check_documents(current: dict[str, int | None], errors: list[str]) -> None:
             errors.append(f"{SNAP}/{name}: info.version {document.get('info', {}).get('version')} "
                           f"is not {constant_name} {version}")
         for path, methods in document.get("paths", {}).items():
+            expected = constant_name
             want = prefix.format(version)
             if constant_name == "CLOUD_API_VERSION":
                 if mailbox_object(path, methods):
                     continue
                 if any(op.get("operationId", "").startswith("mailbox") for op in methods.values()):
                     want = f"/mailbox/v{version}/"
+                if set(methods) == {"get"}:
+                    operation = methods["get"].get("operationId")
+                    for tree, (grammar, _, operations) in SIGNED_TREES.items():
+                        if operation in operations:
+                            expected = grammar
+                            want = f"/{tree}/v{current[grammar]}/"
+                            break
             if not path.startswith(want):
-                errors.append(f"{SNAP}/{name}: {path} is not under {want} ({constant_name} {version})")
+                errors.append(f"{SNAP}/{name}: {path} is not under {want} ({expected})")
 
 
 def check_tree(current: dict[str, int | None], errors: list[str]) -> None:

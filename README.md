@@ -312,7 +312,7 @@ External developers need no AWS or S3 credentials:
   `{kind: "lastdb:app-tarball:v1", app_id, sha, tarball_sha256, size}` with your
   publisher or delegated CI Ed25519 key, and uploads it via
   `POST /v5/apps/{app_id}/tarballs` (where the Registry validates archive safety
-  and stores it in S3) before listing on `POST /v5/apps`.
+  and stores it in S3) before listing on `POST /v5/apps/{app_id}/releases`.
 - The account is the home's LastDB Cloud account. LastDB asks LastDB Cloud for a temporary
   developer API key, sends the publish with it and revokes it when the request
   ends. LastDB Cloud issues and accepts that key only for an active paid account
@@ -392,10 +392,11 @@ changes are refused. Before publishing, `lastdb app install --from-checkout <dir
 installs an unlisted local checkout directory through the same managed pipeline.
 
 Versioned publications use only the atomic signed
-`<channel>/api/v2/<n>/releases.signed.json` catalogue (`list_version: 2`, under
-the public or private index) and `<channel>/api/v2/<n>/rank.signed.json` for schema
-and dependency ranking; legacy `<channel>/api/v2/<n>.json` (`list_version: 1`)
-projections and detached `.json`/`.sig` files are retired. The catalogue
+`/lists/v3/<channel>/api/<n>/releases.signed.json` list (`kind: registry.list`, under
+the public or private tree) and `/rank/v2/<channel>/api/<n>/rank.signed.json` for schema
+and dependency ranking. Each tree is versioned by its own document grammar. Each release
+row carries the exact bytes of its publisher-signed `app.release` statement; a reader
+verifies those bytes, then reads them, and skips a row it cannot verify or read. The catalogue
 includes current eligible release history, signed key-rotation links, signed
 revocations, and publisher-signed registry source tarball metadata
 (`tarballs/<app>/<sha>.tar.gz`), which `lastdb app install` and

@@ -3,11 +3,11 @@
 
 The contract is docs/designs/node-self-update.md, sections 2 to 7. One list covers one
 channel and one target. This script reads and verifies the current list, applies one
-change, writes canonical JSON with seq + 1, signs the SHA-256 of the bytes with the
+change, writes canonical JSON with seq + 1, signs `node.list ‖ 0x00 ‖ SHA-256(bytes)` with the
 environment's KMS key, uploads the .json and then the .sig, and downloads both again to
 verify them with the pinned key before it exits 0.
 
-Subcommands: publish, advance, withdraw, verify.
+Subcommands: publish, advance, refresh, withdraw, verify.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from node_list_read import node_index, pinned_keys, read_verified
 from node_list_release import REPOS, build_entry, find_release
 from node_list_rules import (CHANNELS, MAX_RELEASES, NIGHTLY_VERSION, STABLE_VERSION, TARGETS,
                              ListError, desired_rollout_percent, fmt, now_utc, parse_time)
-from node_list_write import commit, load_current
+from node_list_write import commit, load_current, needs_refresh
 
 ENVS = ("prod", "dev")
 
@@ -107,6 +107,18 @@ def cmd_advance(args):
             print(f"{args.env} stable/{target}: no rollout change")
             continue
         commit(args, "stable", target, current, releases, keys, "advanced " + ", ".join(moved))
+
+
+def cmd_refresh(args):
+    """Re-sign each list whose validity ends within REFRESH_BEFORE, with the same releases."""
+    keys = pinned_keys(args.env)
+    for channel in CHANNELS:
+        for target in (args.target or TARGETS):
+            if not needs_refresh(args.env, channel, target, keys):
+                print(f"{args.env} {channel}/{target}: still valid")
+                continue
+            current = load_current(args, channel, target, keys)
+            commit(args, channel, target, current, current["releases"], keys, "re-signed")
 
 
 def cmd_withdraw(args):
@@ -199,6 +211,10 @@ def main():
     advance.add_argument("--full", metavar="VERSION",
                          help="also take this active stable version to 100%% now (manual dispatch)")
     advance.set_defaults(run=cmd_advance)
+
+    refresh = sub.add_parser("refresh", help="re-sign lists that expire soon, with the same releases")
+    common(refresh)
+    refresh.set_defaults(run=cmd_refresh)
 
     withdraw = sub.add_parser("withdraw", help="withdraw one release; never undone")
     common(withdraw)

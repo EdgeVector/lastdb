@@ -10,7 +10,9 @@ use app_identity_crypto::{
     MAX_SIGNED_INDEX_BYTES,
 };
 use lastdb_api::local::AppManifest;
-use lastdb_node::profile::endpoints::{registry_index_url_for, registry_list_key_for, Environment};
+use lastdb_node::profile::endpoints::{
+    registry_index_url_for, registry_list_keys_for, Environment,
+};
 use schema_service_core::ranking::{rank_bundle_path, RankDocument};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,7 +41,7 @@ impl RegistryClient {
 
     /// Fetch and verify `{channel}/api/{APP_API_VERSION}/rank.signed.json`.
     pub(crate) fn load_rank(&self) -> Result<RankDocument, String> {
-        let trust = self.trust_key()?;
+        let trust = self.trust_keys()?;
         let base = self.rank_base()?;
         let bundle_url = format!(
             "{base}/{}",
@@ -50,8 +52,17 @@ impl RegistryClient {
             &envelope_bytes,
             &trust,
             &self.channel,
+            self.environment.as_str(),
             lastdb_api::APP_API_VERSION,
         )
+        .and_then(|rank| {
+            let expires_at = chrono::DateTime::parse_from_rfc3339(&rank.expires_at)
+                .map_err(|_| "registry rank has an invalid expires_at".to_owned())?;
+            if chrono::Utc::now() > expires_at.with_timezone(&chrono::Utc) {
+                return Err(format!("registry rank expired at {}", rank.expires_at));
+            }
+            Ok(rank)
+        })
         .map_err(|error| {
             format!(
                 "registry rank for {}/{} could not be verified: {error}",
@@ -133,13 +144,18 @@ impl RegistryClient {
         lastdb_node::profile::endpoints::dev_setting_not_configured(self.environment, what)
     }
 
-    fn trust_key(&self) -> Result<VerifyingKey, String> {
-        let raw_key = registry_list_key_for(self.environment);
-        if raw_key.is_empty() {
-            return Err(self.missing_config("registry list key"));
+    fn trust_keys(&self) -> Result<Vec<VerifyingKey>, String> {
+        let raw_keys = registry_list_keys_for(self.environment);
+        if raw_keys.is_empty() {
+            return Err(self.missing_config("registry list keys"));
         }
-        verifying_key_from_base64(raw_key)
-            .map_err(|error| format!("pinned registry list key is invalid: {error}"))
+        raw_keys
+            .iter()
+            .map(|raw| {
+                verifying_key_from_base64(raw)
+                    .map_err(|error| format!("pinned registry list key is invalid: {error}"))
+            })
+            .collect()
     }
 
     fn index_base(&self) -> Result<String, String> {
@@ -154,8 +170,14 @@ impl RegistryClient {
     }
 
     fn rank_base(&self) -> Result<String, String> {
-        self.index_base()?;
-        lastdb_node::profile::endpoints::registry_rank_request_base_for(self.environment)
+        let index = self.index_base()?;
+        let Some(root) = index.strip_suffix(lastdb_cloud_api::registry::list_base_path()) else {
+            return Err(format!("invalid registry list endpoint: {index}"));
+        };
+        Ok(format!(
+            "{root}{}",
+            lastdb_cloud_api::registry::rank_base_path()
+        ))
     }
 
     /// Fetch and verify `{channel}/api/{APP_API_VERSION}/releases.signed.json`.
@@ -168,31 +190,26 @@ impl RegistryClient {
     pub(crate) fn load_list_with_descriptions(
         &self,
     ) -> Result<(InterfaceList, BTreeMap<String, String>), String> {
-        let trust = self.trust_key()?;
-        let base =
-            lastdb_node::profile::endpoints::registry_list_request_base(&self.index_base()?)?;
+        let (trust, base) = (self.trust_keys()?, self.index_base()?);
         let api = lastdb_api::APP_API_VERSION;
         let bundle_url = format!(
             "{base}/{}",
             lastdb_cloud_api::registry::release_bundle_path(&self.channel, api)
         );
         let envelope_bytes = self.fetch_bytes(&bundle_url, MAX_SIGNED_INDEX_BYTES as u64)?;
-        let (mut list, raw_bytes) = app_identity_crypto::load_interface_list_bundle_with_bytes(
+        let (mut list, _) = app_identity_crypto::load_interface_list_bundle_with_bytes(
             &envelope_bytes,
             &trust,
             &self.channel,
             api,
         )
         .map_err(|e| self.list_verify_error(&e))?;
-        if let Some(env) = list
-            .environment
-            .as_deref()
-            .filter(|env| *env != self.environment.as_str())
-        {
+        if list.environment != self.environment.as_str() {
             return Err(format!(
-                "registry list for {}/{} belongs to environment {env}",
+                "registry list for {}/{} belongs to environment {}",
                 self.environment.as_str(),
-                self.channel
+                self.channel,
+                list.environment
             ));
         }
         let revocations = list.revocations.clone();
@@ -224,7 +241,12 @@ impl RegistryClient {
                 && !revoked_tarballs
                     .contains(&app_identity_crypto::tarball_key(&entry.app_id, &entry.sha))
         });
-        Ok((list, super::search::extract_descriptions(&raw_bytes)))
+        let descriptions = list
+            .apps
+            .iter()
+            .filter_map(|entry| Some((entry.app_id.clone(), entry.description.clone()?)))
+            .collect();
+        Ok((list, descriptions))
     }
 
     fn list_verify_error(&self, error: &str) -> String {

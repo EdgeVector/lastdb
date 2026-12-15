@@ -72,29 +72,6 @@ pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn extract_descriptions(bytes: &[u8]) -> BTreeMap<String, String> {
-    /// The two fields of a list row this reads; the signed list is verified elsewhere.
-    #[derive(serde::Deserialize)]
-    struct Row {
-        app_id: String,
-        #[serde(default)]
-        description: Option<String>,
-    }
-    #[derive(serde::Deserialize)]
-    struct Doc {
-        #[serde(default)]
-        apps: Vec<Row>,
-    }
-    serde_json::from_slice::<Doc>(bytes)
-        .map(|doc| {
-            doc.apps
-                .into_iter()
-                .filter_map(|row| Some((row.app_id, row.description?)))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 fn load_rank_scores(client: &RegistryClient) -> BTreeMap<String, u64> {
     match client.load_rank() {
         Ok(doc) => doc

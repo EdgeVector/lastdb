@@ -107,10 +107,12 @@ from its contract's version, which is written once, in a macro of the contract c
 
 Cloud and the registry accept the previous paths for released clients and existing
 webhook registrations. Enable the new paths on both services before switching
-callers. Retire an old path once its callers have migrated. The registry serves
-signed lists, ranks and node releases from the same stored objects at either
-address. Storage keys and signed contents keep their own formats. In a catalogue
-URL, `{api_version}` still selects the app API supported by the listed releases.
+callers. Retire an old path once its callers have migrated.
+
+Signed files have their own format versions. App lists use `/lists/v3`, rankings
+use `/rank/v2` and node releases use `/node/v2`. Each path and its grammar
+constant come from the same macro. Older readers keep their original trees.
+In a catalogue URL, `{api_version}` still selects the app API supported by the listed releases.
 The two permanent object links `/m/{address}` and `/d/{address}` use the separate
 `mailbox_origin` and stay unchanged.
 

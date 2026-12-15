@@ -208,7 +208,16 @@ def load_cloud_contract():
         objects[name] = (base, marker[1:] + rest, success[0])
     if len(objects) != 3:
         fail("cloud", "missing signed object route")
-    return schemas, objects, paths
+    # The `kind` of each signed document and statement is also the label its signature
+    # covers (`label ‖ 0x00 ‖ SHA-256(bytes)`). Scripts take it from here, never write it.
+    kinds = {}
+    for name in ("VersionedInterfaceListDoc", "RankDocumentDto", "NodeList", "AppReleaseStatement",
+                 "AppKeyRotationStatement"):
+        kind = ((document["components"]["schemas"].get(name) or {}).get("properties") or {}).get("kind") or {}
+        if not isinstance(kind.get("const"), str):
+            fail(name, "a signed document must state its kind as a const")
+        kinds[name] = kind["const"]
+    return schemas, objects, kinds, paths
 
 
 def contract(documents):
@@ -240,7 +249,7 @@ def contract(documents):
         for name in names:
             if name is not None and name not in schemas:
                 fail(operation_id, f"names unknown component {name}")
-    cloud_schemas, objects, cloud_paths = load_cloud_contract()
+    cloud_schemas, objects, kinds, cloud_paths = load_cloud_contract()
     list_required, list_optional = object_key_sets(cloud_schemas, "NodeList")
     entry_required, entry_optional = object_key_sets(cloud_schemas, "Release")
     envelope_required, envelope_optional = object_key_sets(cloud_schemas, "IndexSignatureEnvelope")
@@ -251,6 +260,7 @@ def contract(documents):
     return {
         "CLOUD_PATHS": cloud_paths,
         "SIGNED_OBJECTS": objects,
+        "SIGNED_KINDS": kinds,
         "ERROR_HTTP_STATUS": documents["app"]["x-lastdb-error-http-status"],
         "API_VERSION": int(versions["owner"]),
         "APP_API_VERSION": documents["app"].get("x-lastdb-app-api-version"),

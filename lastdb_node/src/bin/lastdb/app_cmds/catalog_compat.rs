@@ -1,7 +1,7 @@
 //! Compatibility tracking for catalogue resolution failure details.
 //!
-//! Closed contract decode leaves `Catalog.incompatible` empty; unknown fields refuse the
-//! whole list before this tracker runs. The incompatible hooks remain for callers.
+//! A list member this build cannot read is skipped. An app that is missing from a list that
+//! skipped members is recorded as possibly needing a newer LastDB.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,20 +38,6 @@ impl CompatibilityTracker {
                 channel.clone(),
                 entry.app_version.clone(),
             ));
-        }
-        for inc in &catalog.incompatible {
-            self.incompatible_any.insert(inc.app_id.clone());
-            if inc.in_apps {
-                self.incompatible_current
-                    .insert((inc.app_id.clone(), channel.clone()));
-            }
-            let versions = self
-                .incompatible_versions
-                .entry((inc.app_id.clone(), channel.clone()))
-                .or_default();
-            if !versions.contains(&inc.app_version) {
-                versions.push(inc.app_version.clone());
-            }
         }
     }
 

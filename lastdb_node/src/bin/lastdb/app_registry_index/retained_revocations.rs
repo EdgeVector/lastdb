@@ -9,9 +9,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use app_identity_crypto::{
-    verify_key_rotation, verify_revocation, SignedAppKeyRotation, SignedAppRevocation,
-};
+use app_identity_crypto::{verify_revocation, SignedAppKeyRotation, SignedAppRevocation};
 
 use super::str_err;
 
@@ -76,8 +74,9 @@ pub(super) fn merge_and_persist_rotations(
     let mut retained = read_verified_rotations(&path)?;
     let initial_len = retained.len();
 
+    // Every rotation here was verified when it was read: a SignedAppKeyRotation exists
+    // only from a record whose two signatures verify.
     for rot in prior_cached.iter().chain(current.iter()) {
-        verify_key_rotation(rot)?;
         if !retained.contains(rot) {
             retained.push(rot.clone());
         }
@@ -129,11 +128,11 @@ fn read_verified_rotations(path: &Path) -> Result<Vec<SignedAppKeyRotation>, Str
         return Ok(Vec::new());
     }
     let raw = fs::read(path).map_err(str_err)?;
+    // Each stored record is verified as it deserializes.
     let stored: Vec<SignedAppKeyRotation> = serde_json::from_slice(&raw)
         .map_err(|e| format!("invalid retained rotations cache: {e}"))?;
     let mut verified = Vec::with_capacity(stored.len());
     for rot in stored {
-        verify_key_rotation(&rot)?;
         if !verified.contains(&rot) {
             verified.push(rot);
         }
@@ -193,11 +192,7 @@ pub(super) fn merge_lower_api_level(
     loaded: super::LoadedInterfaceList,
 ) {
     for entry in loaded.list.apps {
-        let shadowed = top.list.apps.iter().any(|e| e.app_id == entry.app_id)
-            || top
-                .incompatible
-                .iter()
-                .any(|inc| inc.in_apps && inc.app_id == entry.app_id);
+        let shadowed = top.list.apps.iter().any(|e| e.app_id == entry.app_id);
         if !shadowed {
             top.list.apps.push(entry);
         }
@@ -207,36 +202,12 @@ pub(super) fn merge_lower_api_level(
             .list
             .releases
             .iter()
-            .any(|old| old.app_id == entry.app_id && old.app_version == entry.app_version)
-            || top.incompatible.iter().any(|inc| {
-                inc.app_id == entry.app_id
-                    && (inc.app_version.as_deref() == Some(entry.app_version.as_str())
-                        || (inc.in_apps && inc.app_version.is_none()))
-            });
+            .any(|old| old.app_id == entry.app_id && old.app_version == entry.app_version);
         if !shadowed {
             top.list.releases.push(entry);
         }
     }
-    for inc in loaded.incompatible {
-        let shadowed = if inc.in_apps {
-            top.list.apps.iter().any(|e| e.app_id == inc.app_id)
-                || top
-                    .incompatible
-                    .iter()
-                    .any(|old| old.in_apps && old.app_id == inc.app_id)
-        } else {
-            top.list.releases.iter().any(|old| {
-                old.app_id == inc.app_id
-                    && inc.app_version.as_deref() == Some(old.app_version.as_str())
-            }) || top
-                .incompatible
-                .iter()
-                .any(|old| old.app_id == inc.app_id && old.app_version == inc.app_version)
-        };
-        if !shadowed {
-            top.incompatible.push(inc);
-        }
-    }
+    top.skipped += loaded.skipped;
     for (key, meta) in loaded.list.tarballs {
         top.list.tarballs.entry(key).or_insert(meta);
     }
@@ -250,5 +221,4 @@ pub(super) fn merge_lower_api_level(
             top.list.key_rotations.push(rot);
         }
     }
-    top.list.list_version = top.list.list_version.max(loaded.list.list_version);
 }

@@ -8,14 +8,11 @@ use lastdb_cloud_api::registry::{SignedInterfaceListEnvelope, MAX_SIGNED_INDEX_O
 use super::{fetch_url_capped, registry_http_client, validate_channel, IndexLocation, ABSENT};
 
 impl IndexLocation {
-    pub(super) fn releases_address(&self, channel: &str, api: u32) -> Result<String, String> {
+    pub(super) fn releases_address(&self, channel: &str, api: u32) -> String {
         let path = lastdb_cloud_api::registry::release_bundle_path(channel, api);
         match self {
-            Self::Url { base, .. } => {
-                let base = lastdb_node::profile::endpoints::registry_list_request_base(base)?;
-                Ok(format!("{base}/{path}"))
-            }
-            Self::Dir(dir) => Ok(dir.join(path).display().to_string()),
+            Self::Url { base, .. } => format!("{base}/{path}"),
+            Self::Dir(dir) => dir.join(path).display().to_string(),
         }
     }
 
@@ -25,7 +22,7 @@ impl IndexLocation {
         api: u32,
     ) -> Result<(Vec<u8>, Vec<u8>), String> {
         validate_channel(channel)?;
-        let address = self.releases_address(channel, api)?;
+        let address = self.releases_address(channel, api);
         let shown = format!("{} release history", self.describe_interface(channel, api));
         let encoded = if matches!(self, Self::Dir(_)) {
             if !Path::new(&address).exists() {

@@ -15,6 +15,7 @@ mod dependencies;
 mod envelope;
 mod list;
 mod list_compat;
+mod list_entry;
 mod revocation;
 mod rotation;
 mod tarball;
@@ -34,15 +35,14 @@ pub use dependencies::{
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
 pub use envelope::{
     decode_signed_bundle, decode_signed_bundle_with_limit, verify_detached_index_signature,
-    verify_detached_index_signature_with_key, verify_index_envelope,
-    verify_index_envelope_with_key, verify_signed_bytes, IndexSignatureEnvelope,
+    verify_index_envelope, verify_signed_bytes, IndexSignatureEnvelope,
     IndexSignatureEnvelope as IndexSignature, SignedIndexEnvelope, MAX_SIGNATURE_ENVELOPE_BYTES,
     MAX_SIGNED_INDEX_BYTES,
 };
 pub use list::{
     github_repo, load_interface_list, load_interface_list_bundle,
-    load_interface_list_bundle_with_bytes, load_interface_list_detailed, valid_app_id,
-    valid_dependencies, valid_source, validate_channel, IncompatibleEntry, InterfaceList,
+    load_interface_list_bundle_with_bytes, load_interface_list_detailed, release_statement,
+    sign_release, valid_app_id, valid_dependencies, valid_source, validate_channel, InterfaceList,
     ListEntry, LoadedInterfaceList, MAX_DEPENDENCIES,
 };
 pub use revocation::{
@@ -53,7 +53,8 @@ pub use revocation::{
 };
 pub use rotation::{
     has_unrevoked_rotation_path, key_rotation_statement, sign_key_rotation, verify_key_rotation,
-    AppKeyRotationStatement, SignedAppKeyRotation, APP_KEY_ROTATION_KIND, MAX_KEY_ROTATION_HOPS,
+    AppKeyRotationStatement, KeyRotationRecord, SignedAppKeyRotation, APP_KEY_ROTATION_KIND,
+    MAX_KEY_ROTATION_HOPS,
 };
 pub use tarball::{
     sign_tarball, tarball_key, tarball_statement, valid_sha256_hex, verify_tarball_meta,
@@ -145,6 +146,44 @@ fn is_canonical_y(bytes: &[u8; PUBLIC_KEY_LEN]) -> bool {
 /// Sign `payload` with `signing_key`. Returns the raw 64-byte signature.
 pub fn sign(signing_key: &SigningKey, payload: &[u8]) -> [u8; SIGNATURE_LEN] {
     signing_key.sign(payload).to_bytes()
+}
+
+/// The bytes every registry signature covers: `label ‖ 0x00 ‖ SHA-256(bytes)`.
+///
+/// `label` is the `kind` of the signed document or statement (`registry.list`,
+/// `registry.rank`, `node.list`, `app.release`, `app.key-rotation`); `bytes` are its exact
+/// bytes as sent.
+#[must_use]
+pub fn signed_message(label: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(label.len() + 1 + 32);
+    out.extend_from_slice(label.as_bytes());
+    out.push(0);
+    out.extend_from_slice(&Sha256::digest(bytes));
+    out
+}
+
+/// Sign `bytes` under `label` (see [`signed_message`]) and return standard base64.
+#[must_use]
+pub fn sign_labeled(signing_key: &SigningKey, label: &str, bytes: &[u8]) -> String {
+    BASE64.encode(sign(signing_key, &signed_message(label, bytes)))
+}
+
+/// Verify a standard base64 Ed25519 signature over `bytes` under `label` (see
+/// [`signed_message`]).
+pub fn verify_labeled(
+    verifying_key: &VerifyingKey,
+    sig_b64: &str,
+    label: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let raw = BASE64
+        .decode(sig_b64.trim())
+        .map_err(|_| format!("{label} signature is not valid base64"))?;
+    let sig: [u8; SIGNATURE_LEN] = raw
+        .try_into()
+        .map_err(|_| format!("{label} signature is not 64 bytes"))?;
+    verify(verifying_key, &sig, &signed_message(label, bytes))
+        .map_err(|_| format!("{label} signature does not verify"))
 }
 
 /// Verify that `sig` is a strict Ed25519 signature over `payload` under `verifying_key`.
