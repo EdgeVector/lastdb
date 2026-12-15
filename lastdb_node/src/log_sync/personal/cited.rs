@@ -24,8 +24,10 @@
 //!   in its own commit, so a proposal is decided once.
 //! - `share/decided/<hash>`: `published` or `not_accepted`.
 //! - `share/mine/<mutation id>`: a member's own proposal, by idempotency key.
-//! - `share/relays` and `share/heads`: the owner's latest relay list and device
-//!   heads.
+//! - `share/heads`: the owner's latest device heads.
+//!
+//! No row holds a relay list: no entry kind writes one since the `relays` kind was dropped,
+//! and the snapshot format has no such row.
 
 use std::collections::HashMap;
 
@@ -44,13 +46,11 @@ mod codec;
 mod read;
 pub(super) use read::mine_rows;
 pub(in crate::log_sync) use read::{
-    birth, decided, grant_book, has_undecided_mine, heads, inbox, mine, named_grant, relays,
+    birth, decided, grant_book, has_undecided_mine, heads, inbox, mine, named_grant,
 };
 
 /// The row of the signed birth.
 pub(super) const BIRTH: &str = crate::database_birth::BIRTH_ROW;
-/// The row of the owner's relay list.
-pub(super) const RELAYS: &str = disk_format::kv::SIGNED_LOG_SHARE_RELAYS;
 /// The row of the owner's latest device heads.
 const HEADS: &str = disk_format::kv::SIGNED_LOG_SHARE_HEADS;
 const CITED: &str = disk_format::kv::SIGNED_LOG_SHARE_CITED_PREFIX;

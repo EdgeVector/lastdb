@@ -40,6 +40,12 @@ footer bytes 56 to 59, descriptor bytes 12 to 15 and 32 to 59. A reader uses the
 bloom filter states (S5). A path in a snapshot this build does not know is skipped when it fits
 and refused when it does not (S4), and the `layout` entry is read before any download. The
 4096-file cap is a writer limit, not part of the format.
+Format 27 (2026-12-15) places every kind of row of the snapshot (amendment 7): `share/heads` and
+`signed-replay-receipt:*` are sync state; the work rows of an alternate key and the three retention
+rows are frozen data; `share/versions/*` and `operation/grant/*` are device-local. A restorer removes
+every device-local row of the files when it adopts them, and a device that catches up writes its own
+`share/mine/*` and `operation/grant/*` rows again. The `share/relays` row is gone: no entry kind
+wrote it.
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 
@@ -385,7 +391,7 @@ relay are the ones named by content (the SHA-256 of the stored bytes).
 | `signed-replay-chain:<device id>` | `seq`, `hash`, `order` | The newest entry of this device's stream, written by the commit that signed it. The next commit signs the entry after it. It can be ahead of this device's `signed-replay-head` row by the entries the relay has not acknowledged. |
 | `signed-replay-head:<node key>:<device id>` | `seq`, `hash`, `order`, `frozen` | The last entry of one device stream that this node applied, and for its own stream the last entry the relay acknowledged. |
 | `signed-replay-receipt:<receipt id>` | The digest of a completed schema drop. | Makes the store's paged schema removal idempotent once finished. |
-| `signed-log:<key>` | Opaque bytes, at most 64 KiB. | Rows the node keeps for a signed log. A shared database keeps its birth, grants, proposal inbox, decisions, relays and device heads here, under `share/` (`share/cited/birth`, `share/relays`, `share/heads`, `share/versions/*` (the LastDB versions read on each stream, 12 bytes), `share/cited/*`, `share/grant/*`, `share/decided/*`, `share/inbox/*`, `share/mine/*`; `designs/shared-databases.md`, "Signed-log rows"). The personal database keeps its birth there too (`share/cited/birth`, the signed birth entry) with the head row of its birth stream (`signed-replay-head:<owner key>:<birth device>`); its first sync turn writes both in one transaction if they are missing, and it has no other `share/` row while it has no grants. The node owns the key and the value; the store does not read them. A row is written in the transaction of the write or applied entry it belongs to, so it travels in a snapshot like the other rows here. |
+| `signed-log:<key>` | Opaque bytes, at most 64 KiB. | Rows the node keeps for a signed log. A shared database keeps its birth, grants, proposal inbox, decisions and device heads here, under `share/` (`share/cited/birth`, `share/heads`, `share/versions/*` (the LastDB versions read on each stream, 12 bytes), `share/cited/*`, `share/grant/*`, `share/decided/*`, `share/inbox/*`, `share/mine/*`; `designs/shared-databases.md`, "Signed-log rows"). The personal database keeps its birth there too (`share/cited/birth`, the signed birth entry) with the head row of its birth stream (`signed-replay-head:<owner key>:<birth device>`); its first sync turn writes both in one transaction if they are missing, and it has no other `share/` row while it has no grants. The node owns the key and the value; the store does not read them. A row is written in the transaction of the write or applied entry it belongs to, so it travels in a snapshot like the other rows here. A restorer removes the device-local rows of the snapshot format (`contracts/disk_format/src/snapshot.rs`, group `device_local_reset`) when it adopts the files. |
 | `mutation_author_clock:<sha256_hex(device_id)>` | Physical nanosecond floor and logical counter. | Stamps local writes and rises past every remote entry applied here. Key suffix is the lowercase hex SHA-256 of the device id. |
 | `changes:<stream>:<seq>` | One changed key. The newest 250,000. | The local changes list for apps. It is not the cloud log. |
 | `portable-local-author` | The local author stream. | Numbers local writes. The changes list reuses its numbers. |

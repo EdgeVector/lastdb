@@ -197,7 +197,6 @@ const KV_METADATA: &[Stored] = &[
     own!("kv:metadata", "signed-replay-head:<stream>", "json", store::ReplayStreamHeadRow),
     plain!("kv:metadata", "signed-replay-receipt:<mutation id hex>", "32 raw bytes: a digest"),
     foreign!("kv:metadata", "signed-log:share/cited/birth", "bytes: the frame of a signed entry", "mutation_log::SignedEntry"),
-    own!("kv:metadata", "signed-log:share/relays", "json array", share::ShareRelayRow),
     own!("kv:metadata", "signed-log:share/heads", "json array", share::ShareHeadRow),
     own!("kv:metadata", "signed-log:share/cited/<hash>, signed-log:share/grant/<grantee>/<hash>", "json", replay::ShareStubRow),
     plain!("kv:metadata", "signed-log:share/decided/<proposal hash>", "text: kv.SHARE_DECIDED_PUBLISHED or kv.SHARE_DECIDED_NOT_ACCEPTED"),

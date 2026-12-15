@@ -106,6 +106,65 @@ impl Metadata {
             .await
     }
 
+    /// Remove from a restored store every device-local row of the snapshot format
+    /// (`disk_format::snapshot::RowGroup::DeviceLocal`): the rows of the device that took the
+    /// snapshot. The local author row is replaced by [`Self::fork_restored_author`] and the
+    /// spool by `reset_accepted`, so they are not removed here. One commit per page; the reset
+    /// can run again after a stop, since it only removes rows that a restorer never keeps.
+    pub(in crate::storage) async fn reset_device_local(
+        runtime: &Arc<PackRuntime>,
+    ) -> StorageResult<()> {
+        use disk_format::kv::{MAIN_NAMESPACE, RECORDS_COLLECTION};
+        use disk_format::snapshot::{RowGroup, ROW_KINDS};
+        const PAGE: usize = 500;
+        for kind in ROW_KINDS
+            .iter()
+            .filter(|kind| kind.group == RowGroup::DeviceLocal)
+        {
+            let namespace = match kind.collection {
+                RECORDS_COLLECTION => MAIN_NAMESPACE,
+                METADATA_NAMESPACE => METADATA_NAMESPACE,
+                _ => continue,
+            };
+            let prefix = kind.prefix.concat();
+            if prefix.is_empty() || prefix == LOCAL_AUTHOR_KEY {
+                continue;
+            }
+            let (mut start, upper) = lastdb_model::kind_partition::exact_prefix_bounds(&prefix);
+            loop {
+                let metadata = Self::new(runtime.open_store(namespace), Arc::clone(runtime));
+                let from = start.clone();
+                let upper = upper.clone();
+                let last = runtime
+                    .replay_accepted(transaction::scope(Arc::clone(runtime), async move {
+                        let rows = metadata
+                            .store
+                            .scan_range_paged(from.as_bytes(), upper.as_bytes(), PAGE)
+                            .await?;
+                        let full = rows.len() == PAGE;
+                        let mut deletes = Vec::with_capacity(rows.len());
+                        for (key, _) in rows {
+                            let key = String::from_utf8(key).map_err(|_| {
+                                StorageError::invalid(
+                                    "a device-local row has a key that is not text",
+                                )
+                            })?;
+                            deletes.push((key, None));
+                        }
+                        let last = deletes.last().map(|(key, _)| key.clone());
+                        metadata.stage(deletes).await?;
+                        Ok::<_, StorageError>(last.filter(|_| full))
+                    }))
+                    .await?;
+                let Some(last) = last else {
+                    break;
+                };
+                start = format!("{last}\0");
+            }
+        }
+        Ok(())
+    }
+
     /// Name the newest entry this device signed in a restored store. The installed files hold
     /// no chain row of this device, or an older one. The next captured write follows `head`.
     pub(in crate::storage) async fn continue_restored_stream(

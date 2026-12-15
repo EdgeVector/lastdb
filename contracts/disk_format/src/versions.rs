@@ -2,12 +2,12 @@
 
 manifest_consts! {
     /// Current LastDB home disk format version.
-    pub const HOME_FORMAT: u32 = 26;
+    pub const HOME_FORMAT: u32 = 27;
 
     /// Exact contents of `<id>/data/home-format` for [`HOME_FORMAT`]. The file is local to
     /// the home and never in a snapshot; `lastdb upgrade` compares it with
     /// `lastdbd --accepted-home-format`.
-    pub const HOME_FORMAT_BYTES: &[u8] = b"format=26\n";
+    pub const HOME_FORMAT_BYTES: &[u8] = b"format=27\n";
 
     /// The name in the marker of the snapshot layout (`<id>/data/layout`).
     pub const LAYOUT_NAME: &str = "lastdb-store";

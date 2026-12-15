@@ -85,7 +85,7 @@ A shared database keeps no files of entries. Its store keeps, under `share/`, as
 | `share/inbox/<lamport>/<hash>` | An owner device only: a proposal no owner device decided yet. |
 | `share/decided/<hash>` | `published` or `not_accepted`. A member keeps it only for its own proposals. |
 | `share/mine/<idempotency key>` | A member's own proposal. |
-| `share/relays`, `share/heads` | The owner's latest relay list and device heads. |
+| `share/heads` | The owner's latest device heads. |
 
 A restart replays nothing: the rows, the head rows and the spool agree. `birth.json` under `log-sync/<id>/` holds the birth salt of a database this device minted (`../home-format.md`).
 
