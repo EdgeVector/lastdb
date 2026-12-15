@@ -279,9 +279,9 @@ pub fn restore_from_recovery_phrase(
     .map_err(FfiError::node)
 }
 
+#[uniffi::export]
 impl Node {
-    /// True when a database still has spool entries the relay has not acked.
-    /// The proof calls this. It is not part of the UniFFI surface.
+    /// True while an open database has entries the relay has not acknowledged.
     ///
     /// # Errors
     ///

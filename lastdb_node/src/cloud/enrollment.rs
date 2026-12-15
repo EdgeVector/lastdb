@@ -1,12 +1,13 @@
 //! Home identity key loading, recovery-phrase derivation, environment pinning, and device enrollment.
-use super::{load_saved_credentials, SavedConnection};
+use super::{load_saved_credentials, SavedConnection, SavedCredentials};
 use crate::cloud_backup_client::{build_shared_http_client, https, read_bounded_bytes};
 use crate::profile::endpoints::{self, cloud_api_url_for, Environment};
 use crate::profile::user_hash_from_pubkey;
 use app_identity_crypto::SigningKey;
 use fold_db::security::Ed25519KeyPair;
 use hkdf::Hkdf;
-use lastdb_cloud_api::scalar::AccountId;
+use lastdb_cloud_api::scalar::{AccountId, Id};
+use rand::RngCore;
 use sha2::Sha256;
 use std::path::Path;
 use std::time::Duration;
@@ -223,4 +224,52 @@ pub async fn register_native_device(
     (user_hash == expected)
         .then_some((api_key, user_hash))
         .ok_or_else(|| "Register returned credentials for another signed account".into())
+}
+
+pub fn canonical_backup_endpoint(env: Environment) -> Result<String, String> {
+    let url = cloud_api_url_for(env);
+    if url.is_empty() {
+        return Err(crate::profile::endpoints::dev_setting_not_configured(
+            env,
+            "LastDB Cloud API URL",
+        ));
+    }
+    crate::cloud_backup_client::canonical_backup_endpoint(url).map_err(|e| e.to_string())
+}
+
+pub fn encode_connected_credentials(
+    env: Environment,
+    account_id: &AccountId,
+    api_key: String,
+    existing_home: Option<Id>,
+) -> Result<Zeroizing<Vec<u8>>, String> {
+    let endpoint = canonical_backup_endpoint(env)?;
+    let source_home = if let Some(id) = existing_home {
+        id
+    } else {
+        fresh_connection_home_id()?
+    };
+    let mut creds = SavedCredentials::new(cloud_api_url_for(env), api_key);
+    creds.connection = Some(SavedConnection {
+        account_id: account_id.clone(),
+        source_home,
+        environment: env.as_str().to_owned(),
+        endpoint,
+    });
+    creds
+        .to_json()
+        .map_err(|_| "cannot encode cloud credentials".into())
+}
+
+fn fresh_connection_home_id() -> Result<Id, String> {
+    for _ in 0..8 {
+        let mut seed = [0u8; 32];
+        rand::rngs::OsRng.fill_bytes(&mut seed);
+        let key = app_identity_crypto::SigningKey::from_bytes(&seed);
+        let hex = app_identity_crypto::hex_lower(&key.verifying_key().to_bytes());
+        if let Ok(id) = Id::try_from(hex) {
+            return Ok(id);
+        }
+    }
+    Err("cannot name this home".to_owned())
 }

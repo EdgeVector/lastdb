@@ -149,7 +149,7 @@ impl Node {
     }
 
     /// True when an open database still has spool entries the relay has not
-    /// acked. The proof uses this. It is not part of the phone API.
+    /// acked. A phone can keep an invitation pending until publication.
     ///
     /// # Errors
     ///
