@@ -14,6 +14,11 @@ is a fresh home of the build under test with the same `identity.key`. Synthetic 
 3. A second copy writes nothing and keeps every new id. `verify` prints VERIFIED; no record's authors change.
 4. The new node restarts on the copied home. This script reads every record of every database by key on both nodes,
    by its own reads, and compares them (fields, file, authors).
+4b. Apps are pointed at the new ids (`strict_move.py apps --id-map`). A synthetic apps folder holds the old ids where
+   apps keep them: LastDB's per-database app data folders (`<app>/data/databases/<id>`), an app settings file, and a
+   file inside a per-database folder; the personal database holds an app record that names an old id. The step renames
+   the per-database folders and lists the file and the record; the synthetic app rewrites its own file and record from
+   the id map; the step run again finds no old id, and each place names the new id.
 5. The new home connects to a relay (a reference relay, or LastDB Cloud DEV) and publishes the first snapshot of
    each database under its new id. A fresh home of the build under test restores all of them from the recovery
    phrase alone and equals the new home. On a reference relay, the relay holds nothing under an old id.
@@ -178,6 +183,63 @@ def move(args, mode, source, target, work, *extra):
     return done
 
 
+def apps_step(args, old, new, work, id_map, *extra):
+    done = move(args, "apps", old, new, work, "--apps-root", str(work / "apps"), "--id-map", str(id_map),
+                "--report", str(work / "apps.json"), *extra)
+    require(done.returncode == 0, f"the apps step failed: {done.stdout[-600:]}")
+    return json.loads((work / "apps.json").read_text())["repoint"], done.stdout
+
+
+def repoint_apps(args, old, new, work, id_map, old_ids, new_ids):
+    """Step 4b: a synthetic apps folder and an app record hold old ids; after the apps step and the app's own rewrite,
+    each names the new id."""
+    data = work / "apps" / APP / "data"
+    scopes = data / "databases"
+    for path in (scopes / old_ids[EXTRA], scopes / new_ids[EXTRA] / "tmp", scopes / old_ids[SHARED], work / "apps" / "other" / "data"):
+        path.mkdir(mode=0o700, parents=True)
+    (scopes / old_ids[EXTRA] / "canvas.json").write_text(json.dumps({"name": EXTRA}))
+    (scopes / old_ids[SHARED] / "invite.json").write_text(json.dumps({"databaseId": old_ids[SHARED]}))
+    (data / "settings.json").write_text(json.dumps({"database_id": old_ids["(default)"]}))
+    (work / "apps" / "other" / "data" / "notes.txt").write_text("no database id here")
+    planned, _ = apps_step(args, old, new, work, id_map, "--check", "--target-socket", str(new.node.socket))
+    require(sorted(r["database"] for r in planned["moved_folders"]) == sorted([EXTRA, SHARED])
+            and not any(r.get("done") for r in planned["moved_folders"]) and (scopes / old_ids[EXTRA]).is_dir(),
+            f"--check: {planned['moved_folders']!r}")
+    records = [(r["schema"], r["field"], r["names_old_id_of"], r["count"]) for r in planned["records"]]
+    require(records == [(f"{APP}/Link", "database_id", EXTRA, 1)], f"--check found records {records!r}")
+    found = sorted((Path(f["path"]).name, f["old_id"]) for f in planned["files"])
+    require(found == sorted([("settings.json", old_ids["(default)"]), ("invite.json", old_ids[SHARED])]),
+            f"--check found files {found!r}")
+    done, _ = apps_step(args, old, new, work, id_map, "--target-socket", str(new.node.socket))
+    require(all(r.get("done") for r in done["moved_folders"]) and len(done["moved_folders"]) == 2, f"{done['moved_folders']!r}")
+    require(not (scopes / old_ids[EXTRA]).exists() and not (scopes / old_ids[SHARED]).exists()
+            and json.loads((scopes / new_ids[EXTRA] / "canvas.json").read_text()) == {"name": EXTRA},
+            f"the per-database folders were not renamed: {sorted(os.listdir(scopes))}")
+    # The synthetic app's own one-time step: it rewrites its file and its record from the id map.
+    mapped = {e["old_id"]: e["new_id"] for e in json.loads(id_map.read_text())["databases"]}
+    for path in (data / "settings.json", scopes / new_ids[SHARED] / "invite.json"):
+        path.write_text(json.dumps({k: mapped.get(v, v) for k, v in json.loads(path.read_text()).items()}))
+    held = v1.read_items(new.node, [v1.point(f"{APP}/Link", {"hash": "link"})])[0]["records"][0]["record"]
+    v1.commit(new.node, [v1.replace_item(f"{APP}/Link", {"hash": "link"}, {**held, "database_id": mapped[held["database_id"]]})])
+    left, stdout = apps_step(args, old, new, work, id_map, "--check", "--target-socket", str(new.node.socket))
+    require(not left["moved_folders"] and not left["files"] and not left["records"] and "nothing left to point" in stdout,
+            f"after the apps step and the app's rewrite an old id is left: {left!r}")
+    now = {
+        "settings.json": json.loads((data / "settings.json").read_text())["database_id"] == new_ids["(default)"],
+        "invite.json": json.loads((scopes / new_ids[SHARED] / "invite.json").read_text())["databaseId"] == new_ids[SHARED],
+        f"{APP}/Link": v1.read_items(new.node, [v1.point(f"{APP}/Link", {"hash": "link"})])[0]["records"][0]["record"]
+        ["database_id"] == new_ids[EXTRA],
+        f"databases/{EXTRA}": (scopes / new_ids[EXTRA] / "canvas.json").is_file(),
+        f"databases/{SHARED}": (scopes / new_ids[SHARED] / "invite.json").is_file(),
+    }
+    require(all(now.values()), f"a place does not name the new id: {now!r}")
+    print(f"4b. apps pointed at the new ids: 2 per-database app folders renamed; the apps step listed 2 files and 1 "
+          f"record holding old ids; after the app's own rewrite it read {left['records_read']} records and 0 files or "
+          f"records hold an old id; each place names the new id: {sorted(now)}", flush=True)
+    return {"folders_moved": 2, "listed_files": 2, "listed_records": 1, "records_read": left["records_read"],
+            "names_new_id": sorted(now)}
+
+
 def snapshot(device, database=None):
     named = ["--database", database] if database else []
     report = device.run(["cloud", "snapshot", *named, "--wait"],
@@ -212,6 +274,10 @@ def prove(args, relay, out, work):
         made = old.node.call("/api/databases", {"name": name})[0]["database"]["id"]
         seeded[name] = seed(old.node, media, database=made, items=size, ranged=8 if name == EXTRA else 0, docs=2 if name == EXTRA else 1)
     old_ids = databases(old.node)
+    # An app record that names a database by id, as People's circles and bindings do.
+    home_copy_proof.declare(old.node, APP, "Link", ["id", "database_id"])
+    v1.write_items(old.node, [v1.create_item(f"{APP}/Link", {"hash": "link"}, {"id": "link", "database_id": old_ids[EXTRA]})])
+    seeded["(default)"][f"{APP}/Link"] = 1
     member = share(old, old_ids[SHARED])
     total = sum(sum(v.values()) for v in seeded.values())
     print(f"1. the old home holds {total} records in {sum(len(v) for v in seeded.values())} schemas of 3 databases "
@@ -274,6 +340,7 @@ def prove(args, relay, out, work):
     counts = equal_homes(old.node, new.node, old_ids, new_ids, work, "after a restart")
     report["read_back"] = counts
     print(f"4. the new node restarted on the copied home; every record read by key equals the old node's: {counts}", flush=True)
+    report["apps"] = repoint_apps(args, old, new, work, id_map, old_ids, new_ids)
 
     # 5. The new home connects and publishes a first snapshot of each database under its new id.
     new.stop()

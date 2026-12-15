@@ -84,7 +84,8 @@ def write_private(path, data):
 def tidy_apps(args):
     """The apps folder lies outside the home, so the copy does not move it. Make what a strict CLI reads there readable:
     drop the account-only keys of private-lists.json that a per-app key repeats (the old file is kept beside it), and
-    report receipts a strict CLI cannot read. --check changes nothing."""
+    report receipts a strict CLI cannot read. With --id-map, also point the apps at the new database ids
+    (strict_move_repoint.py). --check changes nothing."""
     root = apps_root(args.apps_root)
     report = {"apps_root": str(root), "dropped": [], "problems": receipt_problems(root) if root.is_dir() else []}
     path = root / PRIVATE_LISTS
@@ -102,9 +103,15 @@ def tidy_apps(args):
                     write_private(root / PRIVATE_LISTS_KEPT, raw)
                     write_private(path, json.dumps({"version": 1, "lists": kept}, indent=2, sort_keys=True).encode() + b"\n")
                     report["kept_old_file"] = str(root / PRIVATE_LISTS_KEPT)
-    if args.report:
-        Path(args.report).write_text(json.dumps(report, indent=1, sort_keys=True))
     print(json.dumps(report, sort_keys=True), flush=True)
     for line in report["problems"]:
         print(f"PROBLEM: {line}", flush=True)
-    return 1 if report["problems"] else 0
+    failed = bool(report["problems"])
+    if getattr(args, "id_map", None):
+        from strict_move_repoint import print_repoint, repoint_apps
+        report["repoint"] = repoint_apps(args, root)
+        print_repoint(report["repoint"])
+        failed = failed or bool(report["repoint"]["problems"])
+    if args.report:
+        Path(args.report).write_text(json.dumps(report, indent=1, sort_keys=True))
+    return 1 if failed else 0
