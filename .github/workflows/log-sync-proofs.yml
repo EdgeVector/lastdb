@@ -741,12 +741,17 @@ jobs:
             echo "::error::A workflow or release script other than log-sync-proofs.yml names proof-future-label or --all-features."
             exit 1
           fi
-          for manifest in contracts/mutation_log/Cargo.toml lastdb_node/Cargo.toml reference_relay/Cargo.toml; do
+          for manifest in contracts/mutation_log/Cargo.toml lastdb_node/Cargo.toml; do
             if grep -E '^default *=.*proof-future-label' "$manifest"; then
               echo "::error::$manifest turns proof-future-label on by default."
               exit 1
             fi
           done
+          # The relay has no proof build: a relay keeps an entry of a kind it does not know.
+          if grep -n 'proof-future-label' reference_relay/Cargo.toml; then
+            echo "::error::reference_relay names proof-future-label; the relay of the proof is the normal build."
+            exit 1
+          fi
           echo "proof-future-label is named by no workflow or release script but log-sync-proofs.yml, and is in no default feature set." >> "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -760,13 +765,14 @@ jobs:
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
           mkdir -p "${RUNNER_TEMP}/bin-normal"
           cp target/debug/reference_relay target/debug/entry_audit target/debug/lastdbd target/debug/lastdb "${RUNNER_TEMP}/bin-normal/"
-      - name: Build the proof reference_relay and lastdbd (feature proof-future-label)
+      - name: Build the proof lastdbd (feature proof-future-label)
         run: |
           set -euo pipefail
-          cargo build --locked -p reference_relay --features proof-future-label --bin reference_relay
+          # Only the node that signs the entry is a proof build. The relay is the normal build
+          # in both parts: it stores an entry of a kind it does not know.
           cargo build --locked -p lastdb_node --features proof-future-label --bin lastdbd
           mkdir -p "${RUNNER_TEMP}/bin-proof"
-          cp target/debug/reference_relay target/debug/lastdbd "${RUNNER_TEMP}/bin-proof/"
+          cp target/debug/lastdbd "${RUNNER_TEMP}/bin-proof/"
           # The normal binaries do not hold the label; the proof binaries do. The label is read
           # from its one definition, the contract crate.
           label="$(sed -n 's/^ *pub const LOG_PROOF_FUTURE: &str = "\(.*\)";$/\1/p' contracts/mutation_log/src/labels.rs)"
@@ -787,7 +793,6 @@ jobs:
             --daemon "${RUNNER_TEMP}/bin-normal/lastdbd" --cli "${RUNNER_TEMP}/bin-normal/lastdb" \
             --proof-daemon "${RUNNER_TEMP}/bin-proof/lastdbd" \
             --relay-bin "${RUNNER_TEMP}/bin-normal/reference_relay" \
-            --proof-relay-bin "${RUNNER_TEMP}/bin-proof/reference_relay" \
             --entry-audit "${RUNNER_TEMP}/bin-normal/entry_audit" \
             --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
       - name: The entry is on a member's stream; only that stream waits and resumes
@@ -799,7 +804,6 @@ jobs:
             --daemon "${RUNNER_TEMP}/bin-normal/lastdbd" --cli "${RUNNER_TEMP}/bin-normal/lastdb" \
             --proof-daemon "${RUNNER_TEMP}/bin-proof/lastdbd" \
             --relay-bin "${RUNNER_TEMP}/bin-normal/reference_relay" \
-            --proof-relay-bin "${RUNNER_TEMP}/bin-proof/reference_relay" \
             --entry-audit "${RUNNER_TEMP}/bin-normal/entry_audit" \
             --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

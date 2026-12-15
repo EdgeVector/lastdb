@@ -29,7 +29,8 @@ Part `owner` (the entry is on a stream of the owner, so the whole database waits
 Part `member` (the entry is on a member's stream, so only that stream waits):
 
 1. An owner and a writer V (normal build) and a writer W (proof build) share a database, on a relay
-   of the proof build (a relay of a normal build refuses a member's entry of a label it does not know).
+   of the normal build: a relay stores an entry of a kind it does not know from a member with a write
+   grant, as it stores a direct entry.
 2. W signs one entry of the extra label, then writes one more record.
 3. The owner says `needs_upgrade` for W's stream, with `database_paused` false. It does not hold W's
    later record. It still applies V's writes, and its own local write succeeds (only a wait of the
@@ -286,7 +287,7 @@ def prove_member(args, relay, out):
                       lambda: unknown_on_relay(args, relay, owner.db, device, signed))
         require(stream["node_key"] == w.key, f"the unknown entry is on a stream of {stream['node_key']}, not of W")
         print(f"2. W signed {label} at entry {seq} of its stream and wrote one more record; the relay "
-              "(proof build) stores them", flush=True)
+              "(normal build) stores them", flush=True)
 
         expected = {"unknown": label, "stream": f"{w.key}:{device}", "seq": seq, "database_paused": False, "streams": 1}
         shown = wait("the owner to say needs_upgrade for W's stream", lambda: needs_upgrade(owner.node, owner.db))
@@ -330,7 +331,7 @@ def prove_member(args, relay, out):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    for name in ("daemon", "cli", "proof-daemon", "relay-bin", "proof-relay-bin", "entry-audit", "revision"):
+    for name in ("daemon", "cli", "proof-daemon", "relay-bin", "entry-audit", "revision"):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--part", required=True, choices=("owner", "member"))
@@ -339,7 +340,7 @@ def main():
         raise SystemExit("this product operation requires an isolated CI runner")
     args.output.mkdir(parents=True, exist_ok=True)
     devices = []
-    relay = Relay(Path(args.relay_bin if args.part == "owner" else args.proof_relay_bin), args.output)
+    relay = Relay(Path(args.relay_bin), args.output)
     relay.start()
     try:
         if args.part == "owner":

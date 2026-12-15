@@ -117,7 +117,13 @@ fn check_member_lamport(
     }
     let max_lamport = now_ms().saturating_add(MAX_MEMBER_FUTURE_SKEW_MS);
     for entry in entries {
-        if let SignedEntry::Data { header, .. } = entry {
+        // A member deposits data, or an entry of a kind this relay does not know. The cap is
+        // on the header, which the relay reads of both.
+        if matches!(
+            entry,
+            SignedEntry::Data { .. } | SignedEntry::NotUnderstood { .. }
+        ) {
+            let header = entry.header();
             if header.time > max_lamport {
                 return Err(ApiError::invalid(error_fields::ENTRIES_LAMPORT));
             }

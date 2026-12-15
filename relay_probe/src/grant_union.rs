@@ -15,11 +15,12 @@
 //! and makes the call: the relay must answer HTTP 403 exactly where `admit` refuses. The step
 //! also says what each answer must be, so a change of the rule itself fails here.
 //!
-//! Also here, because a node never sends them: the same batch of grants appended twice is
-//! stored once; a `write` member's direct entries on two devices come back from one read by writer;
-//! and a signed frame of a label that is no kind of entry (`log.lease`) or a grant with a role
-//! byte that is no role is refused as not an entry at all (HTTP 400), from the owner and from a
-//! member.
+//! Also here, because a node of this build never sends them: the same batch of grants appended
+//! twice is stored once; a `write` member's direct entries on two devices come back from one
+//! read by writer; a signed frame of a label that is no kind of entry this build knows
+//! (`log.lease`) is stored and served byte for byte from the owner and from a member with a
+//! `write` grant, and refused from a member with none (HTTP 403); and a grant with a role byte
+//! that is no role is refused as not an entry at all (HTTP 400).
 
 use bytes::Bytes;
 use mutation_log::{
@@ -166,7 +167,7 @@ pub async fn prove(
     };
     let root = stage.client(&owner, chain.device_id);
     root.append(std::slice::from_ref(&born)).await?;
-    refused::retired_from_owner(&root, &publisher, &chain).await?;
+    refused::unknown_and_retired_from_owner(&stage, &root, &publisher, &chain).await?;
 
     let short_end = now_ms() + SHORT_GRANT_MS;
     let long_end = now_ms() + LONG_GRANT_MS;
@@ -231,6 +232,7 @@ pub async fn prove(
         "duplicate_batch_stored_once": true,
         "two_device_entries": two_devices,
         "retired_kinds_refused": true,
+        "unknown_kind_kept": true,
         "renewed_stream_seq": stream_seq,
     }))
 }
@@ -262,7 +264,7 @@ impl Stage<'_> {
             self.check("before_end", unioned, tried, true).await?;
         }
         let two_devices = self.second_device(root, unioned).await?;
-        self.member_entries_refused(unioned).await?;
+        self.member_unknown_kind(unioned, short).await?;
         Ok(two_devices)
     }
 

@@ -109,10 +109,15 @@ impl<'a> TrimItem<'a> {
 /// May a trim drop this stored item?
 ///
 /// On a device stream that a snapshot covers (`snapshot_stream` false): a data entry or a
-/// proposal (both are sealed), a segment, and the owner's grant and heads entries, which the
-/// snapshot carries as signed-log rows. On the snapshot stream: only snapshot entries. Never
-/// the creation. A relay refuses the call for an item this function does not permit (403
-/// `forbidden`, field `namespace`).
+/// proposal (both are sealed), a segment, the owner's grant and heads entries, which the
+/// snapshot carries as signed-log rows, and an entry of a kind this build does not know. On the
+/// snapshot stream: only snapshot entries. Never the creation. A relay refuses the call for an
+/// item this function does not permit (403 `forbidden`, field `namespace`).
+///
+/// An entry of a kind the relay does not know goes by the same rule as the entries it knows:
+/// only the owner trims, only with a snapshot entry the relay accepts, and only up to the
+/// position of the stream that the snapshot names. So it is dropped only by a trim whose
+/// position is at or after it. The relay cannot check more of it, and does not try.
 #[must_use]
 pub const fn trim_permits(snapshot_stream: bool, item: TrimItem<'_>) -> bool {
     let TrimItem::Entry(entry) = item else {
@@ -124,7 +129,10 @@ pub const fn trim_permits(snapshot_stream: bool, item: TrimItem<'_>) -> bool {
     }
     matches!(
         entry,
-        SignedEntry::Data { .. } | SignedEntry::Grant { .. } | SignedEntry::Heads { .. }
+        SignedEntry::Data { .. }
+            | SignedEntry::Grant { .. }
+            | SignedEntry::Heads { .. }
+            | SignedEntry::NotUnderstood { .. }
     )
 }
 
