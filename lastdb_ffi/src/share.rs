@@ -128,6 +128,37 @@ impl Node {
         self.inner.mailbox_put(&object).map_err(FfiError::node)
     }
 
+    /// Register a one-use reply voucher as a paid DEV sender.
+    ///
+    /// # Errors
+    ///
+    /// The voucher, address or expiry is invalid, or the service refused registration.
+    pub fn mailbox_register_voucher(
+        &self,
+        address: &str,
+        voucher: &str,
+        ends_at_ms: u64,
+    ) -> Result<(), FfiError> {
+        self.inner
+            .mailbox_register_voucher(address, voucher, ends_at_ms)
+            .map_err(FfiError::node)
+    }
+
+    /// Upload a sealed reply without billing the recipient.
+    ///
+    /// # Errors
+    ///
+    /// The voucher or object is invalid, or the service refused delivery.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI lifts Swift Data as Vec<u8>"
+    )]
+    pub fn mailbox_put_with_voucher(&self, object: Vec<u8>, voucher: &str) -> Result<(), FfiError> {
+        self.inner
+            .mailbox_put_with_voucher(&object, voucher)
+            .map_err(FfiError::node)
+    }
+
     /// The object at `address`, or none.
     ///
     /// # Errors
