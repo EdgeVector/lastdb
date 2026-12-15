@@ -29,3 +29,22 @@ def wire_path(path, version):
     if version < FIRST_CURRENT:
         return _RULE["legacy"] + path[len(CURRENT):]
     return path
+
+
+# The app API version of the pre-freeze batch (app 6, owner 2). A client of a released build
+# chooses the request form from the app API version that build reports, never from a refusal.
+BATCH_APP_API = 6
+
+
+def previous_form(path, body, version):
+    """`body` as a build of app API `version` takes it. Before the batch, read items carry no
+    `kind` and a key list is `keys_only`. A body for the batch or later is returned as it is."""
+    if version is None or version >= BATCH_APP_API or body is None or alias_form(path) != f"{CURRENT}read":
+        return body
+    reads = []
+    for item in body["reads"]:
+        old = {name: value for name, value in item.items() if name != "kind"}
+        if item.get("kind") == "key_list":
+            old["keys_only"] = True
+        reads.append(old)
+    return {**body, "reads": reads}

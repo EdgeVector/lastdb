@@ -12,6 +12,7 @@ import sys
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
+import app_namespace  # noqa: E402
 from benchmarks.node import Node  # noqa: E402
 from harness import send_unix_request  # noqa: E402
 
@@ -24,6 +25,9 @@ class PreviousBuildNode(Node):
     def _exchange(self, path, body=None, receipt=False, request_id=None, transport=None, timeout=60,
                   method=None, check=True):
         method = method or ("GET" if body is None else "POST")
+        if isinstance(body, (bytes, bytearray)):
+            body = json.loads(body)
+        body = app_namespace.previous_form(path, body, self.app_api_version)
         path = self.wire_path(path)
         headers = {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"}
         if request_id is not None:

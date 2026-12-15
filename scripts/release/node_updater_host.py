@@ -61,14 +61,19 @@ def call(sock, path, body=None):
     operation = None
     contract = _contract()
     if path.startswith(app_namespace.CURRENT):
-        operation = contract.operation_for(method, path)
-        contract.check_request(operation, body)
         app_api_version = _app_api_version(sock)
         wire_path = app_namespace.wire_path(path, app_api_version)
+        if app_api_version >= app_namespace.BATCH_APP_API:
+            operation = contract.operation_for(method, path)
+            contract.check_request(operation, body)
+        else:
+            # A released build speaks the contract of its own app API version: send it the old
+            # form, unchecked. The version decides, never a refusal.
+            body = app_namespace.previous_form(path, body, app_api_version)
     status, raw, _, _, _ = send_unix_request(
         sock, method, wire_path, body,
         {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"},
-        timeout=60, contract_check=operation is None,
+        timeout=60, contract_check=operation is None and not path.startswith(app_namespace.CURRENT),
     )
     require(status == 200, f"{wire_path}: HTTP {status}: {raw[:300]!r}")
     reply = json.loads(raw) if raw else {}

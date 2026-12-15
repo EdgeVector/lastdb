@@ -75,7 +75,8 @@ def as_app(action, database):
     schema = "devother/Note" if action == "read-other" else f"{app}/Note"
     item = {"kind": "key", "database": database, "schema": schema, "key": {"hash": "k1"}}
     if action == "write":
-        status, body = post(socket_path, "/app/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
+        mutation = {name: value for name, value in item.items() if name != "kind"}
+        status, body = post(socket_path, "/app/write", {"mutations": [{**mutation, "op": "create", "record": {"text": "hi"}}]}, app)
     else:
         status, body = post(socket_path, "/app/read", {"reads": [item]}, app)
     return {"status": status, "body": body, "refused": refused(status, body)}
