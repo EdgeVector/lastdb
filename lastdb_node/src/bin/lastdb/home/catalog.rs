@@ -75,15 +75,17 @@ pub(super) fn client(socket: &Endpoint) -> Client {
     }
 }
 
-/// The first owner API whose schema routes name a database in the `database` member. A
-/// released build of a lower owner API names it in the path (`previous_database_path`).
-const DATABASE_MEMBER_API: u32 = 2;
+/// The app API version of the pre-freeze batch, the first whose schema routes name a database in
+/// the `database` member. A released build that reports a lower app API version names it in the
+/// path (`previous_database_path`). The app API version decides because it only grows; the owner
+/// API version was renumbered.
+const DATABASE_MEMBER_APP_API: u32 = 6;
 
 /// The client of a schema route on `database` of `socket`, and the `database` member of its
 /// request. A build that predates the member names the database in the path instead.
 fn database_client(socket: &Endpoint, database: Option<&str>) -> (Client, Option<String>) {
     match database {
-        Some(db) if socket.version.api_version < DATABASE_MEMBER_API => {
+        Some(db) if socket.version.app_api_version < DATABASE_MEMBER_APP_API => {
             (client(socket).previous_database_path(db), None)
         }
         db => (client(socket), db.map(str::to_owned)),

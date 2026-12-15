@@ -51,9 +51,9 @@ class PreviousBuildNode(Node):
         return result, elapsed, None
 
 
-def takes_list_form(socket):
-    """Whether the build behind `socket` predates the `fields` map declaration: an app API version
-    below the pre-freeze batch, as that build reports it."""
+def before_batch(socket):
+    """Whether the build behind `socket` predates the pre-freeze batch: the app API version it
+    reports is below 6. The app API version only grows; the owner API version was renumbered."""
     status, raw, _, _, _ = send_unix_request(socket, "GET", "/api/version", None,
                                              {"X-LastDB-Client": "previous-build"}, timeout=60,
                                              contract_check=False)
@@ -65,11 +65,8 @@ def takes_list_form(socket):
     return version < app_namespace.BATCH_APP_API
 
 
-# The owner API version whose schema and store routes name a database in the `database` member of the
-# body (POST) or the `database` query parameter (GET). A build that reports a lower owner API version
-# names it in the path, `/api/databases/<database>/<route>`. Only proof tooling that speaks to such a
-# released build sends that form.
-DATABASE_MEMBER_API = 2
+# A build before the batch takes the declaration list form and names a database in the path.
+takes_list_form = before_batch
 
 
 def database_route(node, method, path, database, body=None):
@@ -78,7 +75,7 @@ def database_route(node, method, path, database, body=None):
     unchecked `PreviousBuildNode`) of an older owner API names it in the path."""
     if database is None:
         return path, body
-    if not getattr(node, "contract_bound", True) and reported_api_version(node.socket) < DATABASE_MEMBER_API:
+    if not getattr(node, "contract_bound", True) and before_batch(node.socket):
         return path.replace("/api/", f"/api/databases/{database}/", 1), body
     if method == "GET":
         return f"{path}{'&' if '?' in path else '?'}database={quote(database, safe='')}", body

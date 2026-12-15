@@ -74,22 +74,20 @@ def tagged_read(item):
 def version_info(sock):
     version = call(sock, "/api/version")
     _APP_API_VERSIONS[str(sock)] = version["app_api_version"]
-    _OWNER_API_VERSIONS[str(sock)] = version["api_version"]
     return version
 
 
-# The owner API version of the pre-freeze batch: a build at or above it names a database with a
-# `database` member or query parameter, not with a `/api/databases/{db}/...` path.
-DATABASE_MEMBER_API = 2
-_OWNER_API_VERSIONS = {}
+# A build at or above the pre-freeze batch (app API 6) names a database with a `database` member
+# or query parameter, not with a `/api/databases/{db}/...` path, and tags each read with `kind`.
+# The app API version only grows; the owner API version was renumbered.
 
 
 def names_database_by_member(sock):
-    """True when the build behind `sock` takes the `database` member (the target of a move)."""
-    version = _OWNER_API_VERSIONS.get(str(sock))
+    """True when the build behind `sock` speaks the pre-freeze batch (the target of a move)."""
+    version = _APP_API_VERSIONS.get(str(sock))
     if version is None:
-        version = version_info(sock)["api_version"]
-    return STRICT_API > version >= DATABASE_MEMBER_API
+        version = version_info(sock)["app_api_version"]
+    return version >= app_namespace.BATCH_APP_API
 
 
 # The first owner API of the unified protocol (cf3055287); every build below it is pre-strict.
