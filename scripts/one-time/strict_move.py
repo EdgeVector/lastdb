@@ -48,12 +48,12 @@ import sys
 import tempfile
 import time
 
-from strict_move_reads import call, catalog, database_rows, keys_of, selector, version_info  # noqa: E402
+from strict_move_reads import (  # noqa: E402
+    STRICT_API, call, catalog, database_rows, keys_of, selector, unified, version_info)
 from strict_move_apps import tidy_apps  # noqa: E402
 from strict_move_check import compare, new_counts, print_counts, write_id_map  # noqa: E402
 
 READ_BATCH = 64
-STRICT_API = 57  # the first strict build (cf3055287); every build below it is pre-strict
 WRITE_BATCH = 100
 WRITE_BYTES = 2_000_000
 
@@ -299,9 +299,9 @@ def run(args):
     started = time.monotonic()
     src, dst = args.source_socket, args.target_socket
     versions = [version_info(src), version_info(dst)]
-    if versions[0]["api_version"] >= STRICT_API:
+    if unified(src, versions[0]):
         sys.exit(f"the source speaks API {versions[0]['api_version']}: it is not a build of the old protocol, so use its `lastdb home` instead")
-    if versions[1]["api_version"] < STRICT_API:
+    if not unified(dst, versions[1]):
         sys.exit(f"the target speaks API {versions[1]['api_version']}: it must be a build of the unified protocol")
     report = {"source_api": versions[0]["api_version"], "target_api": versions[1]["api_version"], "schemas": {},
               "joined_databases": [], "database_ids": {}}

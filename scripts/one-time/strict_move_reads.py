@@ -67,6 +67,26 @@ def version_info(sock):
     return version
 
 
+# The first owner API of the unified protocol (cf3055287); every build below it is pre-strict.
+STRICT_API = 57
+# Since 2026-12-15 the owner API version is a contract version that was reset to 1, and the owner
+# routes carry it (`/api/v<N>/`). A build that serves its versioned version route is unified.
+VERSIONED_OWNER_PROBES = ("/api/v1/version",)
+
+
+def unified(sock, version):
+    """True for a build of the unified protocol, false for a pre-strict build."""
+    if version["api_version"] >= STRICT_API:
+        return True
+    for path in VERSIONED_OWNER_PROBES:
+        try:
+            call(sock, path)
+            return True
+        except RuntimeError:
+            continue
+    return False
+
+
 def selector(db):
     """The `database` member of a read or a write item. The default database names none."""
     return {"database": db} if db else {}
