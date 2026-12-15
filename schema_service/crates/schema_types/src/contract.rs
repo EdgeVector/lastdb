@@ -227,17 +227,11 @@ impl DeclarativeSchemaDefinition {
     ///
     /// # Errors
     ///
-    /// A message when the layout is not one a declaration accepts (Hash or
-    /// HashRange), or when the definition has no record keys.
+    /// A message when the definition has no record keys.
     pub fn to_declared(&self) -> Result<DatabasesSchema, String> {
         let schema_type = match self.schema_type {
             DeclarativeSchemaType::Hash => DeclaredSchemaType::Hash,
             DeclarativeSchemaType::HashRange => DeclaredSchemaType::HashRange,
-            ref other => {
-                return Err(format!(
-                    "schema_type {other:?} cannot be declared; a declaration is Hash or HashRange"
-                ))
-            }
         };
         let record_keys = self
             .record_keys
