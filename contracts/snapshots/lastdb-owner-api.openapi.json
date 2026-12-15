@@ -25,7 +25,7 @@
     "schemas": {
       "AcceptDatabaseLinkRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/databases/accept` request body.",
+        "description": "`POST /api/v1/databases/accept` request body.",
         "properties": {
           "link": {
             "type": "string"
@@ -41,7 +41,7 @@
       },
       "AdminShedReply": {
         "additionalProperties": false,
-        "description": "`POST /api/admin/shed` reply body.",
+        "description": "`POST /api/v1/admin/shed` reply body.",
         "properties": {
           "ok": {
             "type": "boolean"
@@ -211,7 +211,7 @@
       },
       "AppBindReply": {
         "additionalProperties": false,
-        "description": "`POST /api/apps/bind` 200 OK reply body (raw JSON, no `ok` envelope).",
+        "description": "`POST /api/v1/apps/bind` 200 OK reply body (raw JSON, no `ok` envelope).",
         "properties": {
           "data_dir": {
             "type": "string"
@@ -228,7 +228,7 @@
       },
       "AppBindRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/apps/bind` request body.",
+        "description": "`POST /api/v1/apps/bind` request body.",
         "properties": {
           "app": {
             "type": "string"
@@ -365,7 +365,7 @@
       },
       "AppDeclareSchemaReply": {
         "additionalProperties": false,
-        "description": "`POST /api/apps/declare-schema` reply body.",
+        "description": "`POST /api/v1/apps/declare-schema` reply body.",
         "properties": {
           "app_id": {
             "type": "string"
@@ -435,7 +435,7 @@
       },
       "AppDeclareSchemaRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/apps/declare-schema` (and `/api/databases/{database}/apps/declare-schema`) request body.",
+        "description": "`POST /api/v1/apps/declare-schema` (and `/api/v1/databases/{database}/apps/declare-schema`) request body.",
         "properties": {
           "app_id": {
             "type": "string"
@@ -568,7 +568,7 @@
       },
       "AppRegisterReply": {
         "additionalProperties": false,
-        "description": "`POST /api/apps/register` reply body.",
+        "description": "`POST /api/v1/apps/register` reply body.",
         "properties": {
           "app": {
             "type": "string"
@@ -589,7 +589,7 @@
       },
       "AppRegisterRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/apps/register` request body.",
+        "description": "`POST /api/v1/apps/register` request body.",
         "properties": {
           "access": {
             "$ref": "#/components/schemas/AppRegisterAccess"
@@ -1146,7 +1146,7 @@
       },
       "AppUnregisterReply": {
         "additionalProperties": false,
-        "description": "`POST /api/apps/unregister` reply body.",
+        "description": "`POST /api/v1/apps/unregister` reply body.",
         "properties": {
           "app": {
             "type": "string"
@@ -1171,7 +1171,7 @@
       },
       "AppUnregisterRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/apps/unregister` request body.",
+        "description": "`POST /api/v1/apps/unregister` request body.",
         "properties": {
           "app": {
             "type": "string"
@@ -1218,7 +1218,7 @@
       },
       "AutoIdentityReply": {
         "additionalProperties": false,
-        "description": "`GET /api/system/auto-identity` reply body (raw JSON, no `ok` envelope).",
+        "description": "`GET /api/v1/system/auto-identity` reply body (raw JSON, no `ok` envelope).",
         "properties": {
           "public_key": {
             "type": "string"
@@ -1269,7 +1269,7 @@
       },
       "BackupSnapshotGetReply": {
         "additionalProperties": false,
-        "description": "`GET /api/backup/snapshot` reply body.",
+        "description": "`GET /api/v1/backup/snapshot` reply body.",
         "properties": {
           "database_id": {
             "type": "string"
@@ -1299,7 +1299,7 @@
       },
       "BackupSnapshotPostReply": {
         "additionalProperties": false,
-        "description": "`POST /api/backup/snapshot` reply body.",
+        "description": "`POST /api/v1/backup/snapshot` reply body.",
         "properties": {
           "database_id": {
             "type": "string"
@@ -1377,7 +1377,7 @@
       },
       "BackupSnapshotRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/backup/snapshot` request body.",
+        "description": "`POST /api/v1/backup/snapshot` request body.",
         "properties": {
           "database": {
             "type": "string"
@@ -1649,7 +1649,7 @@
       },
       "BootIdentityReply": {
         "additionalProperties": false,
-        "description": "`GET /api/system/boot-identity` reply body (raw JSON, no `ok` envelope).",
+        "description": "`GET /api/v1/system/boot-identity` reply body (raw JSON, no `ok` envelope).",
         "properties": {
           "build": {
             "type": "string"
@@ -1688,7 +1688,7 @@
         "type": "object"
       },
       "Capability": {
-        "description": "A capability the node advertises on `/health`, `/api/version` and `/app/version`. The\nlist is closed and sorted.",
+        "description": "A capability the node advertises on `/api/v1/health`, `/api/v1/version` and `/app/v5/version`. The\nlist is closed and sorted.",
         "enum": [
           "atomic_owned_mutations_v1",
           "compound_alternate_keys_v1",
@@ -1735,7 +1735,7 @@
       },
       "CliOpsJson": {
         "additionalProperties": false,
-        "description": "Live `GET /api/ops` and `lastdb ops --json` output shape.",
+        "description": "Live `GET /api/v1/ops` and `lastdb ops --json` output shape.",
         "properties": {
           "calls": {
             "items": {
@@ -2000,7 +2000,7 @@
       },
       "CliWarmSet": {
         "additionalProperties": false,
-        "description": "The warm set counters of `lastdb status --json`, from `native_disk` of `/api/db/native-status`.",
+        "description": "The warm set counters of `lastdb status --json`, from `native_disk` of `/api/v1/db/native-status`.",
         "properties": {
           "hits": {
             "minimum": 0,
@@ -2479,7 +2479,7 @@
       },
       "CloudWakeReply": {
         "additionalProperties": false,
-        "description": "`POST /api/cloud/wake` reply body.",
+        "description": "`POST /api/v1/cloud/wake` reply body.",
         "properties": {
           "ok": {
             "type": "boolean"
@@ -2500,7 +2500,7 @@
       },
       "CreateDatabaseRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/databases` request body.",
+        "description": "`POST /api/v1/databases` request body.",
         "properties": {
           "database_id": {
             "type": "string"
@@ -2531,7 +2531,7 @@
       },
       "DatabaseWriteStatusRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/databases/{database}/write/status` request body.",
+        "description": "`POST /api/v1/databases/{database}/write/status` request body.",
         "properties": {
           "mutation_id": {
             "type": "string"
@@ -2902,7 +2902,7 @@
         "type": "object"
       },
       "DbAlternateIndexAction": {
-        "description": "The `action` of `POST /api/db/alternate-index`.",
+        "description": "The `action` of `POST /api/v1/db/alternate-index`.",
         "enum": [
           "check",
           "rebuild"
@@ -2911,7 +2911,7 @@
       },
       "DbAlternateIndexReply": {
         "additionalProperties": false,
-        "description": "`POST /api/db/alternate-index` reply body.",
+        "description": "`POST /api/v1/db/alternate-index` reply body.",
         "properties": {
           "alternate_index": {
             "$ref": "#/components/schemas/AlternateIndexBody"
@@ -2932,7 +2932,7 @@
       },
       "DbAlternateIndexRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/db/alternate-index` request body.",
+        "description": "`POST /api/v1/db/alternate-index` request body.",
         "properties": {
           "action": {
             "$ref": "#/components/schemas/DbAlternateIndexAction"
@@ -3170,7 +3170,7 @@
       },
       "DbCleanupReply": {
         "additionalProperties": false,
-        "description": "`GET | POST /api/db/cleanup` reply body.",
+        "description": "`GET | POST /api/v1/db/cleanup` reply body.",
         "properties": {
           "cleanup": {
             "$ref": "#/components/schemas/DbCleanupStatus"
@@ -3191,7 +3191,7 @@
       },
       "DbCleanupRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/db/cleanup` request body.",
+        "description": "`POST /api/v1/db/cleanup` request body.",
         "properties": {
           "request_id": {
             "type": "string"
@@ -3394,7 +3394,7 @@
       },
       "DbDeleteLedgerReply": {
         "additionalProperties": false,
-        "description": "`GET /api/db/delete-ledger` reply body.",
+        "description": "`GET /api/v1/db/delete-ledger` reply body.",
         "properties": {
           "delete_ledger": {
             "$ref": "#/components/schemas/DeleteLedgerBody"
@@ -3415,7 +3415,7 @@
       },
       "DbFlushReply": {
         "additionalProperties": false,
-        "description": "`POST /api/db/flush` reply body.",
+        "description": "`POST /api/v1/db/flush` reply body.",
         "properties": {
           "durable": {
             "type": "boolean"
@@ -3458,7 +3458,7 @@
       },
       "DbNativeDisk": {
         "additionalProperties": false,
-        "description": "`native_disk` of `/api/db/native-status`.",
+        "description": "`native_disk` of `/api/v1/db/native-status`.",
         "properties": {
           "accepted_batch": {
             "type": "boolean"
@@ -3549,7 +3549,7 @@
       },
       "DbNativeFlush": {
         "additionalProperties": false,
-        "description": "`native_flush` of `POST /api/db/flush`.",
+        "description": "`native_flush` of `POST /api/v1/db/flush`.",
         "properties": {
           "completed_sequence": {
             "minimum": 0,
@@ -3578,7 +3578,7 @@
       },
       "DbNativeStatusReply": {
         "additionalProperties": false,
-        "description": "`GET | POST /api/db/native-status` reply body.",
+        "description": "`GET | POST /api/v1/db/native-status` reply body.",
         "properties": {
           "native_disk": {
             "$ref": "#/components/schemas/DbNativeDisk"
@@ -3602,7 +3602,7 @@
       },
       "DbNativeStatusRequest": {
         "additionalProperties": false,
-        "description": "Optional `POST /api/db/native-status` request body when `LASTDB_SNAPSHOT_TIMING` is enabled.",
+        "description": "Optional `POST /api/v1/db/native-status` request body when `LASTDB_SNAPSHOT_TIMING` is enabled.",
         "properties": {
           "inventory": {
             "type": "boolean"
@@ -3677,7 +3677,7 @@
         "type": "object"
       },
       "DbSchemaRetentionAction": {
-        "description": "The `action` of `POST /api/db/schema-retention`.",
+        "description": "The `action` of `POST /api/v1/db/schema-retention`.",
         "enum": [
           "get",
           "set",
@@ -3688,7 +3688,7 @@
       },
       "DbSchemaRetentionPartitionsReply": {
         "additionalProperties": false,
-        "description": "`POST /api/db/schema-retention` reply for `action = \"partitions\"`.",
+        "description": "`POST /api/v1/db/schema-retention` reply for `action = \"partitions\"`.",
         "properties": {
           "next_cursor": {
             "type": [
@@ -3723,7 +3723,7 @@
       },
       "DbSchemaRetentionPolicyReply": {
         "additionalProperties": false,
-        "description": "`POST /api/db/schema-retention` reply for `action = \"get\" | \"set\" | \"clear\"`.",
+        "description": "`POST /api/v1/db/schema-retention` reply for `action = \"get\" | \"set\" | \"clear\"`.",
         "properties": {
           "anchor": {
             "type": "string"
@@ -3762,7 +3762,7 @@
         "type": "object"
       },
       "DbSchemaRetentionReply": {
-        "description": "`POST /api/db/schema-retention` reply union.",
+        "description": "`POST /api/v1/db/schema-retention` reply union.",
         "oneOf": [
           {
             "$ref": "#/components/schemas/DbSchemaRetentionPartitionsReply"
@@ -3774,7 +3774,7 @@
       },
       "DbSchemaRetentionRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/db/schema-retention` request body.",
+        "description": "`POST /api/v1/db/schema-retention` request body.",
         "properties": {
           "action": {
             "$ref": "#/components/schemas/DbSchemaRetentionAction"
@@ -3842,7 +3842,7 @@
       },
       "DbSchemaStorageReport": {
         "additionalProperties": false,
-        "description": "`schema_storage` of `GET /api/db/schemas`.",
+        "description": "`schema_storage` of `GET /api/v1/db/schemas`.",
         "properties": {
           "heavy": {
             "type": "boolean"
@@ -3887,7 +3887,7 @@
       },
       "DbSchemasReply": {
         "additionalProperties": false,
-        "description": "`GET /api/db/schemas` reply body.",
+        "description": "`GET /api/v1/db/schemas` reply body.",
         "properties": {
           "ok": {
             "type": "boolean"
@@ -3908,7 +3908,7 @@
       },
       "DbStorageDiagnostics": {
         "additionalProperties": false,
-        "description": "`storage_diagnostics` of `/api/db/native-status`.",
+        "description": "`storage_diagnostics` of `/api/v1/db/native-status`.",
         "properties": {
           "cas": {
             "$ref": "#/components/schemas/DbRunHomeDiagnostics"
@@ -4219,7 +4219,7 @@
       },
       "DropSchemaReply": {
         "additionalProperties": false,
-        "description": "`POST /api/schemas/drop` reply body.",
+        "description": "`POST /api/v1/schemas/drop` reply body.",
         "properties": {
           "dropped": {
             "items": {
@@ -4252,7 +4252,7 @@
         "type": "object"
       },
       "DropSchemaRequest": {
-        "description": "`POST /api/schemas/drop` request body: one schema by name, or every schema one app owns.\nEach branch is closed, so a body that names both, or neither, is refused.",
+        "description": "`POST /api/v1/schemas/drop` request body: one schema by name, or every schema one app owns.\nEach branch is closed, so a body that names both, or neither, is refused.",
         "oneOf": [
           {
             "$ref": "#/components/schemas/DropSchemaByName"
@@ -4464,7 +4464,7 @@
         ],
         "type": "object",
         "x-lastdb-status-codes": {
-          "400": "invalid_request, key_filling, invalid_share_configuration, read_resource_limit, unknown_fields. invalid_request: also a known path with another method, and an HTTP version other than 1.0 and 1.1. unknown_fields: a request or mutation names a field, an action or another name its type does not have, on both sockets. read_resource_limit: a read over its resource limit. key_filling: a read through an alternate key that is still being filled, after the node's 10 second wait (Retry-After on a whole-request refusal; an item of a /app/read list carries the code only). invalid_share_configuration: the share configuration is refused.",
+          "400": "invalid_request, key_filling, invalid_share_configuration, read_resource_limit, unknown_fields. invalid_request: also a known path with another method, and an HTTP version other than 1.0 and 1.1. unknown_fields: a request or mutation names a field, an action or another name its type does not have, on both sockets. read_resource_limit: a read over its resource limit. key_filling: a read through an alternate key that is still being filled, after the node's 10 second wait (Retry-After on a whole-request refusal; an item of a /app/v5/read list carries the code only). invalid_share_configuration: the share configuration is refused.",
           "402": "payment_required. payment_required: the cloud account must pay before this call.",
           "403": "permission_denied, not_record_creator. not_record_creator: a submit member's change to a record another node created, refused by this node before it is sent.",
           "404": "not_found, schema_absent. not_found, also for an unknown route. schema_absent: a schema name that no schema on this node has.",
@@ -4875,7 +4875,7 @@
       },
       "ErrorEnvelope": {
         "additionalProperties": false,
-        "description": "The error body of every route at every error status, and the per-item `/app/read` error entry.",
+        "description": "The error body of every route at every error status, and the per-item `/app/v5/read` error entry.",
         "properties": {
           "error": {
             "$ref": "#/components/schemas/Error"
@@ -4895,7 +4895,7 @@
         "type": "string"
       },
       "Extension": {
-        "description": "An app API extension served under `/app/x/<name>`. The list is closed and sorted.",
+        "description": "An app API extension served under `/app/v5/x/<name>`. The list is closed and sorted.",
         "enum": [
           "app_bind",
           "changes",
@@ -4906,7 +4906,7 @@
       },
       "HealthOkReply": {
         "additionalProperties": false,
-        "description": "`GET /health` 200 OK reply body (raw JSON, no `ok` envelope). A node whose storage\nrequires recovery answers 503 with the error envelope (code busy, message\nstorage_requires_recovery).",
+        "description": "`GET /api/v1/health` 200 OK reply body (raw JSON, no `ok` envelope). A node whose storage\nrequires recovery answers 503 with the error envelope (code busy, message\nstorage_requires_recovery).",
         "properties": {
           "api_version": {
             "minimum": 0,
@@ -5587,7 +5587,7 @@
       },
       "OpsCallRow": {
         "additionalProperties": false,
-        "description": "One row of `calls` in `GET /api/ops` and `lastdb ops --json`.",
+        "description": "One row of `calls` in `GET /api/v1/ops` and `lastdb ops --json`.",
         "properties": {
           "call": {
             "type": "string"
@@ -5645,7 +5645,7 @@
       },
       "OpsSchemaRow": {
         "additionalProperties": false,
-        "description": "One row of `schemas` in `GET /api/ops` and `lastdb ops --json`.",
+        "description": "One row of `schemas` in `GET /api/v1/ops` and `lastdb ops --json`.",
         "properties": {
           "caller": {
             "type": "string"
@@ -5707,7 +5707,7 @@
       },
       "OpsWritePhases": {
         "additionalProperties": false,
-        "description": "Write phase timing summary in `GET /api/ops` and `lastdb ops --json`.",
+        "description": "Write phase timing summary in `GET /api/v1/ops` and `lastdb ops --json`.",
         "properties": {
           "phases": {
             "items": {
@@ -5876,7 +5876,7 @@
       },
       "PrepareStopCancelReply": {
         "additionalProperties": false,
-        "description": "`POST /api/system/prepare-stop/cancel` reply body (raw JSON, no `ok` envelope).",
+        "description": "`POST /api/v1/system/prepare-stop/cancel` reply body (raw JSON, no `ok` envelope).",
         "properties": {
           "holding": {
             "type": "boolean"
@@ -5893,7 +5893,7 @@
       },
       "PrepareStopReply": {
         "additionalProperties": false,
-        "description": "`POST /api/system/prepare-stop` reply body (raw JSON, no `ok` envelope).",
+        "description": "`POST /api/v1/system/prepare-stop` reply body (raw JSON, no `ok` envelope).",
         "properties": {
           "acked": {
             "minimum": 0,
@@ -5935,7 +5935,7 @@
       },
       "PrepareStopRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/system/prepare-stop` request body.",
+        "description": "`POST /api/v1/system/prepare-stop` request body.",
         "properties": {
           "deadline_ms": {
             "minimum": 0,
@@ -6538,7 +6538,7 @@
       },
       "SchemaDetailReply": {
         "additionalProperties": false,
-        "description": "`GET /api/schema/{name}` reply body.",
+        "description": "`GET /api/v1/schema/{name}` reply body.",
         "properties": {
           "key_states": {
             "additionalProperties": {
@@ -6693,7 +6693,7 @@
       },
       "SchemaListRow": {
         "additionalProperties": false,
-        "description": "One schema of GET /api/schemas and of the databases schemas action. Without\ninclude_full only name, descriptive_name, purpose_statement, schema_type, record_keys,\nfields, identity_hash, owner_app_id and state come from the definition; include_full\nadds the other definition fields.",
+        "description": "One schema of GET /api/v1/schemas and of the databases schemas action. Without\ninclude_full only name, descriptive_name, purpose_statement, schema_type, record_keys,\nfields, identity_hash, owner_app_id and state come from the definition; include_full\nadds the other definition fields.",
         "properties": {
           "definition": {
             "description": "With include_definitions. The wire form the definition id hashes; null when the schema is not loaded.",
@@ -6976,7 +6976,7 @@
       },
       "SchemaWithState": {
         "additionalProperties": false,
-        "description": "GET /api/schema/{name}: the stored definition with its state.",
+        "description": "GET /api/v1/schema/{name}: the stored definition with its state.",
         "properties": {
           "descriptive_name": {
             "type": "string"
@@ -7085,7 +7085,7 @@
       },
       "SchemasListReply": {
         "additionalProperties": false,
-        "description": "`GET /api/schemas` reply body.",
+        "description": "`GET /api/v1/schemas` reply body.",
         "properties": {
           "count": {
             "minimum": 0,
@@ -7143,7 +7143,7 @@
       },
       "SeedSystemSchemaReply": {
         "additionalProperties": false,
-        "description": "`POST /api/schemas/seed-system` reply body.",
+        "description": "`POST /api/v1/schemas/seed-system` reply body.",
         "properties": {
           "ok": {
             "type": "boolean"
@@ -7168,7 +7168,7 @@
       },
       "SeedSystemSchemaRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/schemas/seed-system` request body.",
+        "description": "`POST /api/v1/schemas/seed-system` request body.",
         "properties": {
           "isolated_copy": {
             "type": "boolean"
@@ -7506,7 +7506,7 @@
       },
       "StatusCloudSync": {
         "additionalProperties": false,
-        "description": "`status.cloud_sync` of `GET /api/status`. `snapshot` and `sweep` are the default (personal) database's.",
+        "description": "`status.cloud_sync` of `GET /api/v1/status`. `snapshot` and `sweep` are the default (personal) database's.",
         "properties": {
           "captures_accepted": {
             "type": "boolean"
@@ -7915,7 +7915,7 @@
       },
       "StatusReply": {
         "additionalProperties": false,
-        "description": "`GET /api/status` reply body.",
+        "description": "`GET /api/v1/status` reply body.",
         "properties": {
           "ok": {
             "type": "boolean"
@@ -8933,7 +8933,7 @@
       },
       "VersionReply": {
         "additionalProperties": false,
-        "description": "`GET /api/version` reply body.",
+        "description": "`GET /api/v1/version` reply body.",
         "properties": {
           "api_version": {
             "minimum": 0,
@@ -8988,18 +8988,18 @@
     }
   },
   "info": {
-    "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi -- --owner`. Do not edit: change the types under `contracts/lastdb_api`. Owner-only control and maintenance API served on `owner.sock`. info.version is the node api_version; any change to this document changes it. The owner socket also serves every `/app/*` route of `contracts/snapshots/lastdb-app-api.openapi.json` without requiring `X-LastDB-App` or enforcing the app body cap (an `X-LastDB-App` header is honored on `declare_schema`, `/api/apps/declare-schema`, and `/api/databases/{database}/apps/declare-schema` to apply cross-namespace `retention` and `field_keys` limits when it differs from `app_id`). Every request object and every reply object is closed, and every refusal is an ErrorEnvelope.",
+    "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi -- --owner`. Do not edit: change the types under `contracts/lastdb_api`. Owner-only control and maintenance API served on `owner.sock`. info.version is the node api_version; any change to this document changes it. The owner socket also serves every `/app/v5/*` route of `contracts/snapshots/lastdb-app-api.openapi.json` without requiring `X-LastDB-App` or enforcing the app body cap (an `X-LastDB-App` header is honored on `declare_schema`, `/api/v1/apps/declare-schema`, and `/api/v1/databases/{database}/apps/declare-schema` to apply cross-namespace `retention` and `field_keys` limits when it differs from `app_id`). Every request object and every reply object is closed, and every refusal is an ErrorEnvelope.",
     "title": "LastDB owner socket API",
-    "version": "72"
+    "version": "1"
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/admin/shed": {
+    "/api/v1/admin/shed": {
       "post": {
         "operationId": "adminShed",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9028,12 +9028,12 @@
         "x-lastdb-reply": "AdminShedReply"
       }
     },
-    "/api/apps/bind": {
+    "/api/v1/apps/bind": {
       "post": {
         "operationId": "appsBind",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9107,12 +9107,12 @@
         "x-lastdb-request": "AppBindRequest"
       }
     },
-    "/api/apps/declare-schema": {
+    "/api/v1/apps/declare-schema": {
       "post": {
         "operationId": "appsDeclareSchema",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9163,12 +9163,12 @@
         "x-lastdb-request": "AppDeclareSchemaRequest"
       }
     },
-    "/api/apps/register": {
+    "/api/v1/apps/register": {
       "post": {
         "operationId": "appsRegister",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9208,12 +9208,12 @@
         "x-lastdb-request": "AppRegisterRequest"
       }
     },
-    "/api/apps/unregister": {
+    "/api/v1/apps/unregister": {
       "post": {
         "operationId": "appsUnregister",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9253,12 +9253,12 @@
         "x-lastdb-request": "AppUnregisterRequest"
       }
     },
-    "/api/backup/snapshot": {
+    "/api/v1/backup/snapshot": {
       "get": {
         "operationId": "backupSnapshotStatus",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9318,7 +9318,7 @@
         "operationId": "backupSnapshotRequest",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9358,12 +9358,12 @@
         "x-lastdb-request": "BackupSnapshotRequest"
       }
     },
-    "/api/cloud/wake": {
+    "/api/v1/cloud/wake": {
       "post": {
         "operationId": "cloudWake",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9392,12 +9392,12 @@
         "x-lastdb-reply": "CloudWakeReply"
       }
     },
-    "/api/databases": {
+    "/api/v1/databases": {
       "get": {
         "operationId": "databasesList",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9429,7 +9429,7 @@
         "operationId": "databasesCreate",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9482,12 +9482,12 @@
         "x-lastdb-request": "CreateDatabaseRequest"
       }
     },
-    "/api/databases/accept": {
+    "/api/v1/databases/accept": {
       "post": {
         "operationId": "databasesAccept",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9527,12 +9527,12 @@
         "x-lastdb-request": "AcceptDatabaseLinkRequest"
       }
     },
-    "/api/databases/{database}/admin/shed": {
+    "/api/v1/databases/{database}/admin/shed": {
       "post": {
         "operationId": "databaseAdminShed",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9573,12 +9573,12 @@
         "x-lastdb-reply": "AdminShedReply"
       }
     },
-    "/api/databases/{database}/apps/declare-schema": {
+    "/api/v1/databases/{database}/apps/declare-schema": {
       "post": {
         "operationId": "databaseAppsDeclareSchema",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9641,12 +9641,12 @@
         "x-lastdb-request": "AppDeclareSchemaRequest"
       }
     },
-    "/api/databases/{database}/db/alternate-index": {
+    "/api/v1/databases/{database}/db/alternate-index": {
       "post": {
         "operationId": "databaseDbAlternateIndex",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9698,12 +9698,12 @@
         "x-lastdb-request": "DbAlternateIndexRequest"
       }
     },
-    "/api/databases/{database}/db/cleanup": {
+    "/api/v1/databases/{database}/db/cleanup": {
       "get": {
         "operationId": "databaseDbCleanupStatus",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9747,7 +9747,7 @@
         "operationId": "databaseDbCleanupRequest",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9799,12 +9799,12 @@
         "x-lastdb-request": "DbCleanupRequest"
       }
     },
-    "/api/databases/{database}/db/delete-ledger": {
+    "/api/v1/databases/{database}/db/delete-ledger": {
       "get": {
         "operationId": "databaseDbDeleteLedger",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9856,12 +9856,12 @@
         "x-lastdb-request": "DeleteLedgerQuery"
       }
     },
-    "/api/databases/{database}/db/flush": {
+    "/api/v1/databases/{database}/db/flush": {
       "post": {
         "operationId": "databaseDbFlush",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9902,12 +9902,12 @@
         "x-lastdb-reply": "DbFlushReply"
       }
     },
-    "/api/databases/{database}/db/native-status": {
+    "/api/v1/databases/{database}/db/native-status": {
       "get": {
         "operationId": "databaseDbNativeStatusGet",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -9951,7 +9951,7 @@
         "operationId": "databaseDbNativeStatusPost",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10003,12 +10003,12 @@
         "x-lastdb-request": "DbNativeStatusRequest"
       }
     },
-    "/api/databases/{database}/db/schema-retention": {
+    "/api/v1/databases/{database}/db/schema-retention": {
       "post": {
         "operationId": "databaseDbSchemaRetention",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10060,12 +10060,12 @@
         "x-lastdb-request": "DbSchemaRetentionRequest"
       }
     },
-    "/api/databases/{database}/db/schemas": {
+    "/api/v1/databases/{database}/db/schemas": {
       "get": {
         "operationId": "databaseDbSchemas",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10106,12 +10106,12 @@
         "x-lastdb-reply": "DbSchemasReply"
       }
     },
-    "/api/databases/{database}/schema/{name}": {
+    "/api/v1/databases/{database}/schema/{name}": {
       "get": {
         "operationId": "databaseGetSchema",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10163,12 +10163,12 @@
         "x-lastdb-reply": "SchemaDetailReply"
       }
     },
-    "/api/databases/{database}/schemas": {
+    "/api/v1/databases/{database}/schemas": {
       "get": {
         "operationId": "databaseListSchemas",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10237,12 +10237,12 @@
         "x-lastdb-request": "ListSchemasQuery"
       }
     },
-    "/api/databases/{database}/schemas/drop": {
+    "/api/v1/databases/{database}/schemas/drop": {
       "post": {
         "operationId": "databaseDropSchema",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10294,12 +10294,12 @@
         "x-lastdb-request": "DropSchemaRequest"
       }
     },
-    "/api/databases/{database}/schemas/seed-system": {
+    "/api/v1/databases/{database}/schemas/seed-system": {
       "post": {
         "operationId": "databaseSeedSystemSchema",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10351,12 +10351,12 @@
         "x-lastdb-request": "SeedSystemSchemaRequest"
       }
     },
-    "/api/databases/{database}/share/link": {
+    "/api/v1/databases/{database}/share/link": {
       "post": {
         "operationId": "databaseShareLink",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10397,12 +10397,12 @@
         "x-lastdb-reply": "DatabasesShareLinkReply"
       }
     },
-    "/api/databases/{database}/write/status": {
+    "/api/v1/databases/{database}/write/status": {
       "post": {
         "operationId": "databaseWriteStatus",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10454,12 +10454,12 @@
         "x-lastdb-request": "DatabaseWriteStatusRequest"
       }
     },
-    "/api/db/alternate-index": {
+    "/api/v1/db/alternate-index": {
       "post": {
         "operationId": "dbAlternateIndex",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10499,12 +10499,12 @@
         "x-lastdb-request": "DbAlternateIndexRequest"
       }
     },
-    "/api/db/cleanup": {
+    "/api/v1/db/cleanup": {
       "get": {
         "operationId": "dbCleanupStatus",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10536,7 +10536,7 @@
         "operationId": "dbCleanupRequest",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10576,12 +10576,12 @@
         "x-lastdb-request": "DbCleanupRequest"
       }
     },
-    "/api/db/delete-ledger": {
+    "/api/v1/db/delete-ledger": {
       "get": {
         "operationId": "dbDeleteLedger",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10621,12 +10621,12 @@
         "x-lastdb-request": "DeleteLedgerQuery"
       }
     },
-    "/api/db/flush": {
+    "/api/v1/db/flush": {
       "post": {
         "operationId": "dbFlush",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10655,12 +10655,12 @@
         "x-lastdb-reply": "DbFlushReply"
       }
     },
-    "/api/db/native-status": {
+    "/api/v1/db/native-status": {
       "get": {
         "operationId": "dbNativeStatusGet",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10692,7 +10692,7 @@
         "operationId": "dbNativeStatusPost",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10732,12 +10732,12 @@
         "x-lastdb-request": "DbNativeStatusRequest"
       }
     },
-    "/api/db/schema-retention": {
+    "/api/v1/db/schema-retention": {
       "post": {
         "operationId": "dbSchemaRetention",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10777,12 +10777,12 @@
         "x-lastdb-request": "DbSchemaRetentionRequest"
       }
     },
-    "/api/db/schemas": {
+    "/api/v1/db/schemas": {
       "get": {
         "operationId": "dbSchemas",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10811,12 +10811,46 @@
         "x-lastdb-reply": "DbSchemasReply"
       }
     },
-    "/api/ops": {
+    "/api/v1/health": {
+      "get": {
+        "operationId": "health",
+        "parameters": [
+          {
+            "description": "Optional client label reported by GET /api/v1/ops.",
+            "in": "header",
+            "name": "X-LastDB-Client",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-lastdb-header-source": "client_name"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthOkReply"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Liveness and protocol capabilities probe.",
+        "x-lastdb-reply": "HealthOkReply"
+      }
+    },
+    "/api/v1/ops": {
       "get": {
         "operationId": "ops",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10845,12 +10879,12 @@
         "x-lastdb-reply": "CliOpsJson"
       }
     },
-    "/api/schema/{name}": {
+    "/api/v1/schema/{name}": {
       "get": {
         "operationId": "getSchema",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10890,12 +10924,12 @@
         "x-lastdb-reply": "SchemaDetailReply"
       }
     },
-    "/api/schemas": {
+    "/api/v1/schemas": {
       "get": {
         "operationId": "listSchemas",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10952,12 +10986,12 @@
         "x-lastdb-request": "ListSchemasQuery"
       }
     },
-    "/api/schemas/drop": {
+    "/api/v1/schemas/drop": {
       "post": {
         "operationId": "dropSchema",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -10997,12 +11031,12 @@
         "x-lastdb-request": "DropSchemaRequest"
       }
     },
-    "/api/schemas/seed-system": {
+    "/api/v1/schemas/seed-system": {
       "post": {
         "operationId": "seedSystemSchema",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -11042,12 +11076,12 @@
         "x-lastdb-request": "SeedSystemSchemaRequest"
       }
     },
-    "/api/status": {
+    "/api/v1/status": {
       "get": {
         "operationId": "status",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -11076,12 +11110,12 @@
         "x-lastdb-reply": "StatusReply"
       }
     },
-    "/api/system/auto-identity": {
+    "/api/v1/system/auto-identity": {
       "get": {
         "operationId": "systemAutoIdentity",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -11110,12 +11144,12 @@
         "x-lastdb-reply": "AutoIdentityReply"
       }
     },
-    "/api/system/boot-identity": {
+    "/api/v1/system/boot-identity": {
       "get": {
         "operationId": "systemBootIdentity",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -11144,12 +11178,12 @@
         "x-lastdb-reply": "BootIdentityReply"
       }
     },
-    "/api/system/prepare-stop": {
+    "/api/v1/system/prepare-stop": {
       "post": {
         "operationId": "systemPrepareStop",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -11189,12 +11223,12 @@
         "x-lastdb-request": "PrepareStopRequest"
       }
     },
-    "/api/system/prepare-stop/cancel": {
+    "/api/v1/system/prepare-stop/cancel": {
       "post": {
         "operationId": "systemPrepareStopCancel",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -11223,12 +11257,12 @@
         "x-lastdb-reply": "PrepareStopCancelReply"
       }
     },
-    "/api/version": {
+    "/api/v1/version": {
       "get": {
         "operationId": "version",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional client label reported by GET /api/v1/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -11255,40 +11289,6 @@
         },
         "summary": "Protocol version, build, capabilities, and extensions.",
         "x-lastdb-reply": "VersionReply"
-      }
-    },
-    "/health": {
-      "get": {
-        "operationId": "health",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HealthOkReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Liveness and protocol capabilities probe.",
-        "x-lastdb-reply": "HealthOkReply"
       }
     }
   },

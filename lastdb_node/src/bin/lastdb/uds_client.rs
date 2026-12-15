@@ -12,7 +12,7 @@ mod framing;
 use lastdb_api::limits::headers::X_LASTDB_CLIENT;
 use lastdb_api::limits::sockets::OWNER_SOCKET_FILE_NAME;
 use lastdb_api::read::{ReadItem, ReadRequest, ReadResult};
-use lastdb_api::route::{ReadRoute, Surface};
+use lastdb_api::route::ReadRoute;
 use lastdb_api::{Body, Error, ErrorCode, ErrorEnvelope, Method, NoRequest, Route};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -151,17 +151,6 @@ impl Client {
             }
             reply => reply,
         }
-    }
-
-    /// The pre-v5 app namespace of the explicit home migration client, for an alias path.
-    fn legacy_path<R: Route>(&self, path: String) -> String {
-        if let (Some((current, legacy)), Surface::App) = (&self.legacy_app_routes, R::INFO.surface)
-        {
-            if let Some(rest) = path.strip_prefix(current.as_str()) {
-                return format!("{legacy}{rest}");
-            }
-        }
-        path
     }
 
     fn send_to<R>(

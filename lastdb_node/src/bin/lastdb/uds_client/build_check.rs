@@ -37,6 +37,17 @@ impl Client {
         self.legacy_app_routes = Some((current.to_owned(), legacy.to_owned()));
         self
     }
+
+    /// The pre-v5 app namespace of the explicit home migration client, for an alias path.
+    pub(super) fn legacy_path<R: Route>(&self, path: String) -> String {
+        if let (Some((current, legacy)), Surface::App) = (&self.legacy_app_routes, R::INFO.surface)
+        {
+            if let Some(rest) = path.strip_prefix(current.as_str()) {
+                return format!("{legacy}{rest}");
+            }
+        }
+        path
+    }
 }
 
 /// Refuse route `R` when the daemon on the client's socket is another build. A daemon that
