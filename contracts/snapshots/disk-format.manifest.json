@@ -80,10 +80,6 @@
       "hex": "6c61737464623a6170702d72656769737472793a7075626c69736865722d6b65793a7631",
       "utf8": "lastdb:app-registry:publisher-key:v1"
     },
-    "CONTENT_KEY_INFO": {
-      "hex": "666f6c643a636f6e74656e742d6b6579",
-      "utf8": "fold:content-key"
-    },
     "CONTENT_KEY_PROOF_KEY": {
       "hex": "5f5f636f6e74656e745f6b65795f70726f6f665f7631",
       "utf8": "__content_key_proof_v1"
@@ -91,10 +87,6 @@
     "CONTENT_KEY_PROOF_VALUE": {
       "hex": "6c61737464622d636f6e74656e742d6b65792d70726f6f662d7631",
       "utf8": "lastdb-content-key-proof-v1"
-    },
-    "CONTENT_KEY_SALT": {
-      "hex": "666f6c643a6532653a7631",
-      "utf8": "fold:e2e:v1"
     },
     "CREDENTIALS_RECOVERY_DEVICE_ID_INFO": {
       "hex": "6c61737464623a63726564656e7469616c732d7265636f766572793a6465766963652d69643a7631",
@@ -109,14 +101,6 @@
     "KEY_BLOB_NONCE": "key.blob-nonce",
     "KEY_COMPARISON_PREFIX": "kc1:",
     "KEY_COMPARISON_TAG": "lastdb-key-comparison-v2",
-    "LOCAL_FILE_REFS_AAD": {
-      "hex": "6c61737464622d6c6f63616c2d66696c652d726566732d7631",
-      "utf8": "lastdb-local-file-refs-v1"
-    },
-    "LOCAL_FILE_REFS_KEY_INFO": {
-      "hex": "6c61737464622d6c6f63616c2d66696c652d726566732d7631",
-      "utf8": "lastdb-local-file-refs-v1"
-    },
     "PERSONAL_SALT_CONTEXT": {
       "hex": "706572736f6e616c",
       "utf8": "personal"
@@ -148,6 +132,8 @@
     },
     "STORE_BLOBS_LABEL": "store.blobs",
     "STORE_BLOCK_LABEL": "store.block",
+    "STORE_CONTENT_LABEL": "store.content",
+    "STORE_FILE_REFS_LABEL": "store.file-refs",
     "STORE_RECORDS_LABEL": "store.records"
   },
   "generated_by": "Generated from the disk_format crate by `cargo run -p disk_format --features schema --bin disk-format-manifest`. Do not edit: change the definitions under `contracts/disk_format`.",
@@ -223,8 +209,8 @@
     "SIGNED_LOG_GRANT_OPERATION_PREFIX": "operation/grant/",
     "SIGNED_LOG_MAX_KEY_BYTES": 512,
     "SIGNED_LOG_PREFIX": "signed-log:",
-    "SIGNED_LOG_SHARE_CREATION": "share/cited/creation",
     "SIGNED_LOG_SHARE_CITED_PREFIX": "share/cited/",
+    "SIGNED_LOG_SHARE_CREATION": "share/cited/creation",
     "SIGNED_LOG_SHARE_DECIDED_PREFIX": "share/decided/",
     "SIGNED_LOG_SHARE_GRANT_PREFIX": "share/grant/",
     "SIGNED_LOG_SHARE_HEADS": "share/heads",
@@ -2288,7 +2274,7 @@
       ]
     },
     "ReplayCreationRow": {
-      "description": "First write of a record's current live epoch (`metadata/signed-replay-created:record:<hash>`)\nor live-epoch declaration stamp of a schema (`metadata/signed-replay-created:schema:<hash>` and\n`metadata/signed-replay-created:schema-decl:<hash>:<ordering_ms_hex>:<writer_seq_hex>:<stream_sha256>`,\nwith `created_by` omitted).",
+      "description": "First write of a record's current live epoch (`metadata/signed-replay-created:record:<hash>`)\nor live-epoch declaration stamp of a schema (`metadata/signed-replay-created:schema:<hash>` and\n`metadata/signed-replay-created:schema-decl:<hash>:<time_ms_hex>:<writer_seq_hex>:<stream_sha256>`,\nwith `created_by` omitted).",
       "properties": {
         "created_by": {
           "type": "string"
@@ -2306,13 +2292,13 @@
       "additionalProperties": true,
       "description": "Last-writer replay order stamp stored under `metadata/signed-replay-{winner,file-winner,inline-winner,delete-winner,drop-winner}:...`.\n\nEquality and order are of the four known members only, in their declared order: the\nunknown members a newer build wrote are kept but never decide a winner.",
       "properties": {
-        "ordering_ms": {
+        "stream": {
+          "type": "string"
+        },
+        "time_ms": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
-        },
-        "writer_device": {
-          "type": "string"
         },
         "writer_key": {
           "type": "string"
@@ -2324,9 +2310,9 @@
         }
       },
       "required": [
-        "ordering_ms",
+        "time_ms",
         "writer_key",
-        "writer_device",
+        "stream",
         "writer_seq"
       ],
       "type": "object"
@@ -2427,7 +2413,7 @@
         "meta": {
           "$ref": "#/schemas/RecordMetadataRow"
         },
-        "ordering_ms": {
+        "time_ms": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
