@@ -99,7 +99,7 @@ st, wr = post(sock_path, "/app/write", {"mutations": [{
     "record": {"id": "app-bind-e2e", "bucket": "binding", "value": "from-launched-target"},
 }]})
 assert st == 200 and wr.get("written") == 1, f"target write failed: {st} {wr}"
-st, rd = post(sock_path, "/app/read", {"reads": [{"schema": "RecordById", "key": {"hash": "app-bind-e2e"}}]})
+st, rd = post(sock_path, "/app/read", {"reads": [{"kind": "key", "schema": "RecordById", "key": {"hash": "app-bind-e2e"}}]})
 assert st == 200 and rd["results"][0]["records"][0]["record"]["value"] == "from-launched-target"
 st, denied = post(sock_path, "/app/x/app_bind", {"app": "targetrun"})
 assert st == 403 and denied["error"]["code"] == "permission_denied", f"target called app_bind: {st} {denied}"
@@ -124,7 +124,7 @@ def create(socket, value):
 
 
 def read(socket, app=APP, **extra):
-    item = {"schema": "RecordById", "key": {"hash": "app-binding"}, **extra}
+    item = {"kind": "key", "schema": "RecordById", "key": {"hash": "app-binding"}, **extra}
     status, reply = call(socket, "/app/read", {"reads": [item]}, app=app)
     require(status == 200, f"app read failed: {reply}")
     return reply["results"][0]
@@ -252,11 +252,11 @@ def _exercise_app_bind_extension(node, normal, bound, base, work_id, cli):
         require(res.returncode == 0, f"app run wrapper failed: {res.stdout}\n{res.stderr}")
         tracked_dirs.append(Path("/tmp") / res.stdout.strip().splitlines()[-1])
         st, rd = call(launched_sock, "/app/read",
-                      {"reads": [{"schema": "RecordById", "key": {"hash": "app-bind-e2e"}}]})
+                      {"reads": [{"kind": "key", "schema": "RecordById", "key": {"hash": "app-bind-e2e"}}]})
         require(st == 200 and rd["results"][0]["records"][0]["record"]["value"] == "from-launched-target",
                 f"target record missing in work db: {rd}")
         st, p_rd = call(normal, "/app/read",
-                        {"reads": [{"schema": "RecordById", "key": {"hash": "app-bind-e2e"}}]})
+                        {"reads": [{"kind": "key", "schema": "RecordById", "key": {"hash": "app-bind-e2e"}}]})
         require(st == 200 and p_rd["results"][0]["records"] == [],
                 f"target record leaked into personal db: {p_rd}")
     node.call("/api/apps/unregister", {"app": WRAPPER})
@@ -293,7 +293,7 @@ def exercise(node, cli=None):
     status, reply = call(bound, "/app/x/databases", {"action": "list"})
     require(status == 200 and [(row["id"], row["default"]) for row in reply["databases"]] == [(work_id, True)],
             "the bound database list must name only the selected database as default")
-    status, reply = call(bound, "/app/read", {"reads": [{"schema": "RecordByBucket", "key": {"hash": "app-binding"}}]})
+    status, reply = call(bound, "/app/read", {"reads": [{"kind": "key", "schema": "RecordByBucket", "key": {"hash": "app-binding"}}]})
     require(status == 200 and reply["results"][0]["error"]["code"] == "permission_denied",
             "bound socket widened the app grant")
 
@@ -302,7 +302,7 @@ def exercise(node, cli=None):
         record_sandbox_databases.exercise(node, cli, work_id, install_local_app)
 
     node.call("/api/apps/unregister", {"app": APP})
-    status, _ = call(bound, "/app/read", {"reads": [{"schema": "RecordById", "key": {"hash": "app-binding"}}]})
+    status, _ = call(bound, "/app/read", {"reads": [{"kind": "key", "schema": "RecordById", "key": {"hash": "app-binding"}}]})
     require(status == 403, "bound app socket kept a revoked grant")
     print("App database binding & app_bind extension: independent records, scoped listing, launcher isolation, and preserved grants passed", flush=True)
     return tracked_dirs

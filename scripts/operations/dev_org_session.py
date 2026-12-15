@@ -37,7 +37,7 @@ def participant(action, argument=None):
                        "schema_type": "Hash", "record_keys": {"primary": {"kind": "hash"}},
                        "fields": ["text"], "field_types": {"text": "String"},
                        "field_descriptions": {"text": "Note text."}}})
-    item = {"database": db, "schema": SCHEMA, "key": {"hash": "offline-edit"}}
+    item = {"kind": "key", "database": db, "schema": SCHEMA, "key": {"hash": "offline-edit"}}
     if action == "read":
         result = socket_request(sock, "/app/read", {"reads": [item]})["results"][0]
         # A database that is not open yet answers an item error and no records.

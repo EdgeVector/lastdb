@@ -95,6 +95,7 @@ pub(super) async fn list(ctx: &AccessContext, host: &Host) -> Result<DatabasesLi
         databases.push(describe_entry(host, entry).await);
     }
     Ok(DatabasesListReply {
+        next_cursor: None,
         ok: true,
         user_hash: ctx.user_id.clone(),
         databases,

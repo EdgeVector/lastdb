@@ -2,7 +2,16 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::define_literal_tag;
 use crate::types::OrderValue;
+
+define_literal_tag!(const RangeKindAll = "all");
+define_literal_tag!(const RangeKindPrefix = "prefix");
+define_literal_tag!(const RangeKindBounds = "bounds");
+define_literal_tag!(const RangeKindSorted = "sorted");
+define_literal_tag!(const RangeKindFieldPrefix = "field_prefix");
+define_literal_tag!(const RangeKindFieldFrom = "field_from");
+define_literal_tag!(const RangeKindFieldUntil = "field_until");
 
 /// Every record under one hash.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,6 +19,8 @@ use crate::types::OrderValue;
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct RangeAll {
+    /// Always `all`.
+    pub kind: RangeKindAll,
     pub hash: String,
 }
 
@@ -19,6 +30,8 @@ pub struct RangeAll {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct RangePrefix {
+    /// Always `prefix`.
+    pub kind: RangeKindPrefix,
     pub hash: String,
     pub prefix: String,
 }
@@ -30,16 +43,21 @@ pub struct RangePrefix {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct RangeBounds {
+    /// Always `bounds`.
+    pub kind: RangeKindBounds,
     pub hash: String,
     pub start: String,
     pub end: String,
 }
 
-/// Every record, in the order of a field marked as sorted. An empty object: a sorted field takes no hash.
+/// Every record, in the order of a field marked as sorted. A sorted field takes no hash.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct RangeSorted {}
+pub struct RangeSorted {
+    /// Always `sorted`.
+    pub kind: RangeKindSorted,
+}
 
 #[cfg(feature = "schema")]
 impl schemars::JsonSchema for RangeSorted {
@@ -55,8 +73,9 @@ impl schemars::JsonSchema for RangeSorted {
         schemars::json_schema!({
             "type": "object",
             "additionalProperties": false,
-            "description": "Every record, in the order of a field marked as sorted. An empty object: a sorted field takes no hash.",
-            "properties": {}
+            "description": "Every record, in the order of a field marked as sorted. A sorted field takes no hash.",
+            "properties": { "kind": { "const": "sorted", "description": "Always `sorted`." } },
+            "required": ["kind"]
         })
     }
 }
@@ -67,6 +86,8 @@ impl schemars::JsonSchema for RangeSorted {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct RangeFieldPrefix {
+    /// Always `field_prefix`.
+    pub kind: RangeKindFieldPrefix,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
@@ -80,6 +101,8 @@ pub struct RangeFieldPrefix {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct RangeFieldFrom {
+    /// Always `field_from`.
+    pub kind: RangeKindFieldFrom,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
@@ -97,6 +120,8 @@ pub struct RangeFieldFrom {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct RangeFieldUntil {
+    /// Always `field_until`.
+    pub kind: RangeKindFieldUntil,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
@@ -104,8 +129,8 @@ pub struct RangeFieldUntil {
     pub end: Vec<OrderValue>,
 }
 
-/// One of the range forms. The first three take text and serve the primary key; the first also reads every record under one value of a field marked as an alternate key. The others serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other combination is refused: the request is HTTP 400 invalid_request. JSON null for prefix, start, or end is not one of these forms and is refused.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One of the range forms, named by its required `kind`. all, prefix and bounds take text and serve the primary key; all also reads every record under one value of a field marked as an alternate key. sorted, field_prefix, field_from and field_until serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other kind or member is refused: the request is HTTP 400 invalid_request. JSON null for prefix, start, or end is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -117,4 +142,24 @@ pub enum Range {
     FieldPrefix(RangeFieldPrefix),
     FieldFrom(RangeFieldFrom),
     FieldUntil(RangeFieldUntil),
+}
+
+impl<'de> Deserialize<'de> for Range {
+    /// The `kind` names the form; the form is then parsed as a closed object.
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        let value = serde_json::Value::deserialize(d)?;
+        let parsed = match crate::kind_of(&value) {
+            Some("all") => RangeAll::deserialize(value).map(Self::All),
+            Some("prefix") => RangePrefix::deserialize(value).map(Self::Prefix),
+            Some("bounds") => RangeBounds::deserialize(value).map(Self::Bounds),
+            Some("sorted") => RangeSorted::deserialize(value).map(Self::Sorted),
+            Some("field_prefix") => RangeFieldPrefix::deserialize(value).map(Self::FieldPrefix),
+            Some("field_from") => RangeFieldFrom::deserialize(value).map(Self::FieldFrom),
+            Some("field_until") => RangeFieldUntil::deserialize(value).map(Self::FieldUntil),
+            Some(other) => return Err(D::Error::custom(format!("unknown range kind `{other}`"))),
+            None => return Err(D::Error::custom("a range needs a kind: all, prefix, bounds, sorted, field_prefix, field_from or field_until")),
+        };
+        parsed.map_err(D::Error::custom)
+    }
 }

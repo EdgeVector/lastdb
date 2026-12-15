@@ -33,7 +33,7 @@ if (command === '--version') {
     throw new Error(`Expected a local write to apply, received ${write.status}.`);
   }
 
-  const { results: [result] } = await db.read({ reads: [{ schema, key }] });
+  const { results: [result] } = await db.read({ reads: [{ kind: 'key', schema, key }] });
   if (result && 'error' in result) {
     throw new Error(`${result.error.code}: ${result.error.message}`);
   }

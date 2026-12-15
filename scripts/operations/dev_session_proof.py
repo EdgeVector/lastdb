@@ -73,7 +73,7 @@ def as_app(action, database):
     if action == "env":
         return {"app": app, "socket": socket_path, "data": os.environ["LASTDB_APP_DATA"]}
     schema = "devother/Note" if action == "read-other" else f"{app}/Note"
-    item = {"database": database, "schema": schema, "key": {"hash": "k1"}}
+    item = {"kind": "key", "database": database, "schema": schema, "key": {"hash": "k1"}}
     if action == "write":
         status, body = post(socket_path, "/app/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
     else:
@@ -102,7 +102,7 @@ def app_proof(dev, cli, status, parent):
     check(not read["refused"] and "hi" in json.dumps(read["body"]), f"a granted read failed: {read}")
     other = run("read-other")
     check(other["refused"], f"a schema outside the grant was served: {other}")
-    status_code, answer = post(node["app_socket"], "/app/read", {"reads": [{"database": database, "schema": "devproof/Note",
+    status_code, answer = post(node["app_socket"], "/app/read", {"reads": [{"kind": "key", "database": database, "schema": "devproof/Note",
                           "key": {"hash": "k1"}}]}, "nobody")
     check(refused(status_code, answer), f"an ungranted app id was served: {status_code} {answer}")
     check(subprocess.run([cli, "dev", "exec", "--as-app", "nobody", "owner", "--", "true"]).returncode != 0,
@@ -201,7 +201,7 @@ def check_post_install():
             denied = True
         check(denied, "Seatbelt allowed post_install to write to checkout source directory")
     (data / "post-installed").write_text("done")
-    item = {"schema": "checkproof/Note", "key": {"hash": "post-proof"}}
+    item = {"kind": "key", "schema": "checkproof/Note", "key": {"hash": "post-proof"}}
     status, body = post(path, "/app/write", {"mutations": [{**item, "op": "create", "record": {"text": "post"}}]}, app)
     check(not refused(status, body), f"post_install could not use its installed grant: {status} {body}")
 
@@ -232,9 +232,9 @@ def check_app_identity(marker_path, caller_home_str):
     (data / "checked-data").write_text(str(data))
     if os.environ.get("LASTDB_IN_APP_SANDBOX") == "1":
         assert_sandbox_denies(Path(caller_home_str))
-    status, read_post = post(path, "/app/read", {"reads": [{"schema": "checkproof/Note", "key": {"hash": "post-proof"}}]}, app)
+    status, read_post = post(path, "/app/read", {"reads": [{"kind": "key", "schema": "checkproof/Note", "key": {"hash": "post-proof"}}]}, app)
     check(not refused(status, read_post) and "post" in json.dumps(read_post), f"probe missed post_install record: {read_post}")
-    item = {"schema": "checkproof/Note", "key": {"hash": "proof"}}
+    item = {"kind": "key", "schema": "checkproof/Note", "key": {"hash": "proof"}}
     status, body = post(path, "/app/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
     check(not refused(status, body), f"probe could not use its installed grant: {status} {body}")
     Path(marker_path).write_text(json.dumps({"data": str(data), "probe_home": str(probe_home)}))

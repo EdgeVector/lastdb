@@ -175,6 +175,7 @@ async fn list_keys(host: &Host, item: ReadKeyList) -> Result<ReadKeysPage, HostE
             })
             .collect();
         Ok(ReadKeysPage {
+            kind: lastdb_api::ResultKindKeys,
             keys,
             next_cursor: report.next_cursor,
         })
@@ -248,6 +249,7 @@ async fn read_in(
         let (mut records, metadata, next_cursor) = records_page(page)?;
         super::file_place::attach(host, schema, &mut records, &metadata, with_paths, dir).await?;
         Ok(ReadResult::Records(ReadRecordsPage {
+            kind: lastdb_api::ResultKindRecords,
             records,
             next_cursor,
         }))
@@ -284,6 +286,7 @@ fn key_of(key: fold_db::schema::types::KeyValue) -> Key {
 
 fn keys_page(page: QueryPage) -> Result<ReadKeysPage, HostError> {
     Ok(ReadKeysPage {
+        kind: lastdb_api::ResultKindKeys,
         next_cursor: next_cursor(&page)?,
         keys: page.rows.into_iter().map(|row| key_of(row.key)).collect(),
     })

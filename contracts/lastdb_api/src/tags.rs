@@ -97,13 +97,22 @@ impl schemars::JsonSchema for PublishOutcome {
     }
 }
 
-/// HTTP status code or symbolic failure status on [`crate::DatabasesPublishAttempt`].
+/// The status of a [`crate::DatabasesPublishAttempt`], named by its `kind`: `http` with the
+/// HTTP `status` the relay answered, or `failure` with the `reason` the turn stopped before an
+/// answer. A reader keeps a kind it does not know as `Unknown`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum PublishStatus {
-    Http(u16),
-    Reason(PublishFailure),
+    Http {
+        status: u16,
+    },
+    Failure {
+        reason: PublishFailure,
+    },
+    /// A kind this build does not know: a newer node sent it. Never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 /// Why a relay append stopped when no HTTP status names it.
@@ -135,8 +144,24 @@ impl schemars::JsonSchema for NullablePublishStatus {
         schemars::json_schema!({
             "oneOf": [
                 { "type": "null" },
-                { "type": "integer" },
-                { "type": "string", "enum": ["no_credentials"], "x-lastdb-open": true }
+                {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "properties": {
+                        "kind": { "const": "http" },
+                        "status": { "type": "integer", "minimum": 0, "maximum": 65535 }
+                    },
+                    "required": ["kind", "status"]
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "properties": {
+                        "kind": { "const": "failure" },
+                        "reason": { "type": "string", "enum": ["no_credentials"], "x-lastdb-open": true }
+                    },
+                    "required": ["kind", "reason"]
+                }
             ]
         })
     }

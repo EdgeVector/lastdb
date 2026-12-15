@@ -87,7 +87,7 @@ await db.write({
 });
 
 const { results: [page] } = await db.read({
-  reads: [{ schema: 'my-app/Concept', key: { hash: 'c1' } }],
+  reads: [{ kind: 'key', schema: 'my-app/Concept', key: { hash: 'c1' } }],
 });
 if (page !== undefined && 'records' in page) {
   console.log(page.records[0]);
@@ -189,7 +189,7 @@ default database.
 const root = connectApp({ appId: 'photos' });
 const { database } = await root.databasesCreateAction({ action: 'create', name: 'photo-drafts' });
 const { results: [album] } = await root.read({
-  reads: [{ database: database.id, schema: 'photos/Album', key: { hash: 'vacation' } }],
+  reads: [{ kind: 'key', database: database.id, schema: 'photos/Album', key: { hash: 'vacation' } }],
 });
 ```
 
@@ -296,7 +296,7 @@ outcome is then unknown.
 ```ts
 import { ConflictError } from '@lastdb/app-sdk';
 
-const { results: [page] } = await db.read({ reads: [{ schema: 'notes/Note', key: { hash: 'n1' } }] });
+const { results: [page] } = await db.read({ reads: [{ kind: 'key', schema: 'notes/Note', key: { hash: 'n1' } }] });
 const current = page !== undefined && 'records' in page ? page.records[0] : undefined;
 if (current !== undefined && current.key.hash !== null) {
   try {

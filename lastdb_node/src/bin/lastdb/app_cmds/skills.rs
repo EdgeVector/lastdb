@@ -28,7 +28,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, action: AppSkillsCommand) -> Result
                 skills::discover()?
             };
             if json {
-                print_pretty_json(&apps);
+                crate::uds_client::print_items(&apps);
             } else {
                 for app in apps {
                     for skill in app.skills {

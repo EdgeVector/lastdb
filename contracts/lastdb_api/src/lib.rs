@@ -87,8 +87,8 @@ pub use databases_req::{
     DATABASES_ACTION_REPLIES,
 };
 pub use error::{
-    CasConflictDetail, Error, ErrorCode, ErrorDetail, ErrorEnvelope, ErrorReason,
-    FieldValueTooLargeDetail, StorageFullDetail, UnknownFieldsDetail,
+    CasConflictDetail, EnvelopeKindError, Error, ErrorCode, ErrorDetail, ErrorEnvelope,
+    ErrorReason, FieldValueTooLargeDetail, StorageFullDetail, UnknownFieldsDetail,
 };
 pub use error::{RETRY_ATTEMPTS, RETRY_FIRST_DELAY_MS, RETRY_MAX_WAIT_SECS};
 pub use grantee::GranteeSelector;
@@ -137,12 +137,14 @@ pub use owner_status::{
     StatusSweep, StatusUdsPool, StatusUnavailableDatabase, StatusUploadSync, StatusVersions,
 };
 pub use range::{
-    Range, RangeAll, RangeBounds, RangeFieldFrom, RangeFieldPrefix, RangeFieldUntil, RangePrefix,
-    RangeSorted,
+    Range, RangeAll, RangeBounds, RangeFieldFrom, RangeFieldPrefix, RangeFieldUntil, RangeKindAll,
+    RangeKindBounds, RangeKindFieldFrom, RangeKindFieldPrefix, RangeKindFieldUntil,
+    RangeKindPrefix, RangeKindSorted, RangePrefix, RangeSorted,
 };
 pub use read::{
     FileInfo, InlineFileInfo, ReadByKey, ReadByRange, ReadItem, ReadKeyList, ReadKeysPage,
-    ReadRecordsPage, ReadReply, ReadRequest, ReadResult, Record,
+    ReadKindKey, ReadKindKeyList, ReadKindRange, ReadRecordsPage, ReadReply, ReadRequest,
+    ReadResult, Record, ResultKindKeys, ResultKindRecords,
 };
 pub use route::{
     BackupSnapshotQuery, Body, DeleteLedgerQuery, ListSchemasQuery, Method, NoRequest, Route,
@@ -178,3 +180,8 @@ pub use write::{
     FileLink, FilePatch, WriteCreate, WriteDelete, WriteItem, WritePending, WriteReplace,
     WriteReply, WriteRequest, WriteResult,
 };
+
+/// The `kind` member of a JSON object, when it is a string.
+pub(crate) fn kind_of(value: &serde_json::Value) -> Option<&str> {
+    value.get("kind")?.as_str()
+}

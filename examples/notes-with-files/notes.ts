@@ -81,23 +81,23 @@ async function pages(db: AppClient, item: ReadItem): Promise<Array<Note | Key>> 
 
 /** Every note of one notebook, in range order: a range read under one hash. */
 export async function listNotebook(db: AppClient, notebook: string): Promise<Note[]> {
-  return (await pages(db, { schema, range: { hash: notebook } })) as Note[];
+  return (await pages(db, { kind: 'range', schema, range: { kind: 'all', hash: notebook } })) as Note[];
 }
 
 /** Every note that carries a tag, in any notebook: a read through the alternate key. */
 export async function listTagged(db: AppClient, tag: string): Promise<Note[]> {
-  return (await pages(db, { schema, via: 'note_tag', range: { hash: tag } })) as Note[];
+  return (await pages(db, { kind: 'range', schema, via: 'note_tag', range: { kind: 'all', hash: tag } })) as Note[];
 }
 
 /** The primary key of every note. LastDB has no filter on a field value: list keys, then read by key. */
 export async function listKeys(db: AppClient): Promise<Key[]> {
-  return (await pages(db, { schema, keys_only: true })) as Key[];
+  return (await pages(db, { kind: 'key_list', schema })) as Key[];
 }
 
 /** Read many notes by key in one list. The client splits a list over 64 reads into several calls. */
 export async function readNotes(db: AppClient, keys: Key[], withFile = false): Promise<Note[]> {
   if (keys.length === 0) return [];
-  const reads: ReadItem[] = keys.map((key) => ({ schema, key: keyInput(key), ...(withFile ? { file: true } : {}) }));
+  const reads: ReadItem[] = keys.map((key) => ({ kind: 'key', schema, key: keyInput(key), ...(withFile ? { file: true } : {}) }));
   const notes: Note[] = [];
   for (const result of (await db.read({ reads })).results) {
     if ('error' in result) throw new Error(`${result.error.code}: ${result.error.message}`);

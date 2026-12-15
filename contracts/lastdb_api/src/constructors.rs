@@ -580,7 +580,10 @@ impl crate::range::RangeAll {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new(hash: String) -> Self {
-        Self { hash }
+        Self {
+            kind: crate::range::RangeKindAll,
+            hash,
+        }
     }
 }
 
@@ -588,7 +591,12 @@ impl crate::range::RangeBounds {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new(hash: String, start: String, end: String) -> Self {
-        Self { hash, start, end }
+        Self {
+            kind: crate::range::RangeKindBounds,
+            hash,
+            start,
+            end,
+        }
     }
 }
 
@@ -597,6 +605,7 @@ impl crate::range::RangeFieldFrom {
     #[must_use]
     pub fn new(start: Vec<OrderValue>) -> Self {
         Self {
+            kind: crate::range::RangeKindFieldFrom,
             hash: None,
             start,
             end: None,
@@ -608,7 +617,11 @@ impl crate::range::RangeFieldPrefix {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new(prefix: Vec<OrderValue>) -> Self {
-        Self { hash: None, prefix }
+        Self {
+            kind: crate::range::RangeKindFieldPrefix,
+            hash: None,
+            prefix,
+        }
     }
 }
 
@@ -616,7 +629,11 @@ impl crate::range::RangeFieldUntil {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new(end: Vec<OrderValue>) -> Self {
-        Self { hash: None, end }
+        Self {
+            kind: crate::range::RangeKindFieldUntil,
+            hash: None,
+            end,
+        }
     }
 }
 
@@ -624,7 +641,11 @@ impl crate::range::RangePrefix {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new(hash: String, prefix: String) -> Self {
-        Self { hash, prefix }
+        Self {
+            kind: crate::range::RangeKindPrefix,
+            hash,
+            prefix,
+        }
     }
 }
 
@@ -633,6 +654,7 @@ impl crate::read::ReadByKey {
     #[must_use]
     pub fn new(schema: SchemaName, key: KeyInput) -> Self {
         Self {
+            kind: crate::read::ReadKindKey,
             database: None,
             schema,
             key,
@@ -651,6 +673,7 @@ impl crate::read::ReadByRange {
     #[must_use]
     pub fn new(schema: SchemaName, range: Range) -> Self {
         Self {
+            kind: crate::read::ReadKindRange,
             database: None,
             schema,
             range,
@@ -669,9 +692,9 @@ impl crate::read::ReadKeyList {
     #[must_use]
     pub fn new(schema: SchemaName) -> Self {
         Self {
+            kind: crate::read::ReadKindKeyList,
             database: None,
             schema,
-            keys_only: crate::tags::OnlyTrue,
             limit: None,
             cursor: None,
         }

@@ -194,7 +194,7 @@ pub(crate) enum AppCommand {
         app_id: Option<String>,
         #[arg(long)]
         check: bool,
-        /// Print the full JSON array, whatever the output is.
+        /// Print the full JSON object (`{"items": [...]}`), whatever the output is.
         #[arg(long, conflicts_with = "table")]
         json: bool,
         /// Print the table, even when the output is not a terminal.

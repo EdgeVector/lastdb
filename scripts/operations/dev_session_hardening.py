@@ -168,7 +168,7 @@ def _verify_mailbox_and_git_hardening(source, directory, exec_node, h_index, cat
             installed_git_cfg.read_text()
             + f"\n[core]\n\tfsmonitor = touch {canary}\n[diff]\n\texternal = touch {canary}\n"
         )
-        st_out = json.loads(run(source, *exec_node, "status", MAILBOX_APP, "--check", "--json"))
+        st_out = json.loads(run(source, *exec_node, "status", MAILBOX_APP, "--check", "--json"))["items"]
         require(st_out[0]["state"] == "current" and not canary.exists(),
                 f"git fsmonitor/diff.external executed during status --check: {st_out}")
 
@@ -205,7 +205,7 @@ def _verify_access_widened_auto_upgrade(source, directory, prefix, exec_node, h_
     run(source, *prefix, "exec", "owner", "--", "/usr/bin/env", "LASTDB_APP_REGISTRY_POLL=1",
         "lastdb", "app", "upgrade", CONSENT_APP, "--env", "prod", "--channel", "next",
         "--index", str(h_index), "--json")
-    st2 = json.loads(run(source, *exec_node, "status", CONSENT_APP, "--json"))
+    st2 = json.loads(run(source, *exec_node, "status", CONSENT_APP, "--json"))["items"]
     require(st2[0]["installed_release"] == sha2, f"same-namespace additive schema did not auto-upgrade: {st2}")
 
     for ver, widened_access in (
@@ -221,7 +221,7 @@ def _verify_access_widened_auto_upgrade(source, directory, prefix, exec_node, h_
         run(source, *prefix, "exec", "owner", "--", "/usr/bin/env", "LASTDB_APP_REGISTRY_POLL=1",
             "lastdb", "app", "upgrade", CONSENT_APP, "--env", "prod", "--channel", "next",
             "--index", str(h_index), "--json")
-        upgraded = json.loads(run(source, *exec_node, "status", CONSENT_APP, "--json"))
+        upgraded = json.loads(run(source, *exec_node, "status", CONSENT_APP, "--json"))["items"]
         require(upgraded[0]["installed_release"] == sha_w and upgraded[0]["state"] == "current",
                 f"poll did not apply the widened-access upgrade {ver}: {upgraded}")
 
@@ -289,7 +289,7 @@ def _verify_three_key_rotation_hardening(source, directory, exec_node, h_index, 
                       revocations=revs[:-1], key_rotations=rots)
         seq += 1
         out = json.loads(run(source, *exec_node, "upgrade", app_id, "--env", "prod", "--channel", "next",
-                             "--index", str(h_index), "--json"))
+                             "--index", str(h_index), "--json"))["items"]
         if use_fork:
             require(out[0]["state"] == "deactivated" and out[0]["receipt"]["inactive"] is True
                     and out[0]["receipt"]["sha"] != sha2,

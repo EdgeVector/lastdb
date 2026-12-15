@@ -61,7 +61,7 @@ def _run(node, folder):
     require(point["file"] is not None and point["file"]["name"] == "attachment.bin",
             "point read dropped regular file beside inline_file")
 
-    via_range = read(node, {"schema": BY_ID, "via": "bucket", "range": {"hash": "binline"}})[0]["records"]
+    via_range = read(node, {"kind": "range", "schema": BY_ID, "via": "bucket", "range": {"kind": "all", "hash": "binline"}})[0]["records"]
     require(len(via_range) == 1 and via_range[0]["inline_file"] == want1,
             "range read inline_file differs: " + repr(via_range))
 
@@ -71,14 +71,14 @@ def _run(node, folder):
     )[0]["app"]
     status, raw, _, _, _ = send_unix_request(
         Path(node.socket).with_name("apps.sock"), "POST", "/app/read",
-        {"reads": [{"schema": BY_ID, "key": {"hash": "inlined"}}]},
+        {"reads": [{"kind": "key", "schema": BY_ID, "key": {"hash": "inlined"}}]},
         {"Content-Type": "application/json", "X-LastDB-App": app_id},
     )
     app_inline = json.loads(raw)["results"][0]["records"][0]["inline_file"]
     require(status == 200 and app_inline == want1,
             f"app socket read did not return inline_file data: {status} {app_inline!r}")
 
-    keys_page = read(node, {"schema": BY_ID, "keys_only": True, "limit": 50})[0]
+    keys_page = read(node, {"kind": "key_list", "schema": BY_ID, "limit": 50})[0]
     require("records" not in keys_page and any(k["hash"] == "inlined" for k in keys_page["keys"]),
             "keys_only read did not omit records or missed key")
 

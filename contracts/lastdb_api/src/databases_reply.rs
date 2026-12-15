@@ -164,6 +164,10 @@ pub struct DatabasesListReply {
     pub ok: bool,
     pub user_hash: String,
     pub databases: Vec<DatabasesListItem>,
+    /// Null when the list is whole, the only answer today. A later node may page this list:
+    /// a reader that finds a cursor sends it back as `cursor` until this is null.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub next_cursor: Option<String>,
 }
 
 /// create and accept. database is the owner row.
@@ -243,6 +247,10 @@ pub struct DatabasesGrantsReply {
     pub user_hash: String,
     pub database_id: String,
     pub members: Vec<DatabasesGrantMember>,
+    /// Null when the list is whole, the only answer today. A later node may page this list:
+    /// a reader that finds a cursor sends it back as `cursor` until this is null.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub next_cursor: Option<String>,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "AnyRole"))]
@@ -301,6 +309,10 @@ pub struct DatabasesRelaysReply {
     pub user_hash: String,
     pub database_id: String,
     pub urls: Vec<String>,
+    /// Null when the list is whole, the only answer today. A later node may page this list:
+    /// a reader that finds a cursor sends it back as `cursor` until this is null.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub next_cursor: Option<String>,
 }
 
 /// bootstrap_relay.

@@ -194,36 +194,37 @@ sockets; relaunch the app to bind a fresh socket with the same data files.
 ## Read
 
 `POST /app/v6/read` takes a `ReadRequest`: `reads`, a list of 1 to 64 `ReadItem`s.
-A read item is one of three closed forms, chosen by its members:
+A read item is one of three closed forms, named by its required `kind`:
 
-| Form | Type | Selected by |
+| `kind` | Type | Reads |
 |---|---|---|
-| One key | `ReadByKey` | `key`, a `KeyInput` (`hash`, and `range` when the schema has one) |
-| A range under one hash | `ReadByRange` | `range`, a `Range` |
-| The schema's primary keys | `ReadKeyList` | neither `key` nor `range`; `keys_only` must be `true` |
+| `key` | `ReadByKey` | One key: `key`, a `KeyInput` (`hash`, and `range` when the schema has one) |
+| `range` | `ReadByRange` | A range under one hash: `range`, a `Range` |
+| `key_list` | `ReadKeyList` | The schema's primary keys |
 
 <!-- contract: ReadRequest -->
 ```json
 {
   "reads": [
-    { "schema": "notes/Note", "key": { "hash": "n1" } },
-    { "schema": "notes/Tag", "range": { "hash": "work" }, "limit": 100, "keys_only": true },
-    { "schema": "notes/Note", "via": "by_author", "range": { "hash": "ana" } },
-    { "database": "work", "schema": "notes/Note", "key": { "hash": "n1" } },
-    { "schema": "notes/Note", "keys_only": true, "limit": 100 }
+    { "kind": "key", "schema": "notes/Note", "key": { "hash": "n1" } },
+    { "kind": "range", "schema": "notes/Tag", "range": { "kind": "all", "hash": "work" }, "limit": 100, "keys_only": true },
+    { "kind": "range", "schema": "notes/Note", "via": "by_author", "range": { "kind": "all", "hash": "ana" } },
+    { "kind": "key", "database": "work", "schema": "notes/Note", "key": { "hash": "n1" } },
+    { "kind": "key_list", "schema": "notes/Note", "limit": 100 }
   ]
 }
 ```
 
 The reply is a `ReadReply`: `results`, one `ReadResult` per read, in order. A
-result is a `ReadRecordsPage`, a `ReadKeysPage`, or an `ErrorEnvelope` for that
-one read. The status of the reply is 200 when the request itself is valid.
+result is a `ReadRecordsPage` (`kind` `records`), a `ReadKeysPage` (`kind`
+`keys`), or an `ErrorEnvelope` (`kind` `error`) for that one read. The status of the reply is 200 when the request itself is valid.
 
 <!-- contract: ReadReply -->
 ```json
 {
   "results": [
     {
+      "kind": "records",
       "records": [
         {
           "key": { "hash": "n1", "range": null },
@@ -237,25 +238,25 @@ one read. The status of the reply is 200 when the request itself is valid.
       ],
       "next_cursor": null
     },
-    { "keys": [ { "hash": "work", "range": "2026-11-16" } ], "next_cursor": "b3f1" },
-    { "records": [], "next_cursor": null },
-    { "error": { "code": "not_found", "message": "database is not registered on this node", "retryable": false } },
-    { "keys": [ { "hash": "n1", "range": null } ], "next_cursor": "7a09" }
+    { "kind": "keys", "keys": [ { "hash": "work", "range": "2026-11-16" } ], "next_cursor": "b3f1" },
+    { "kind": "records", "records": [], "next_cursor": null },
+    { "kind": "error", "error": { "code": "not_found", "message": "database is not registered on this node", "retryable": false } },
+    { "kind": "keys", "keys": [ { "hash": "n1", "range": null } ], "next_cursor": "7a09" }
   ]
 }
 ```
 
-`Range` is one of these closed forms:
+`Range` is one of these closed forms, named by its required `kind`:
 
-| Form | Members | Records |
-|---|---|---|
-| `RangeAll` | `hash` | Every record under the hash |
-| `RangePrefix` | `hash`, `prefix` | Ranges that start with the prefix string |
-| `RangeBounds` | `hash`, `start`, `end` | Ranges from `start` (included) up to `end` (not included). Every form with a start and an end uses this one convention |
-| `RangeSorted` | none | Every record, in the order of a `sorted` field (with `via`) |
-| `RangeFieldPrefix` | `prefix`, optional `hash` | Typed values (`OrderValue` list) that start with the prefix |
-| `RangeFieldFrom` | `start`, optional `end`, optional `hash` | Typed values from `start` |
-| `RangeFieldUntil` | `end`, optional `hash` | Typed values up to `end` |
+| `kind` | Type | Members | Records |
+|---|---|---|---|
+| `all` | `RangeAll` | `hash` | Every record under the hash |
+| `prefix` | `RangePrefix` | `hash`, `prefix` | Ranges that start with the prefix string |
+| `bounds` | `RangeBounds` | `hash`, `start`, `end` | Ranges from `start` (included) up to `end` (not included). Every form with a start and an end uses this one convention |
+| `sorted` | `RangeSorted` | none | Every record, in the order of a `sorted` field (with `via`) |
+| `field_prefix` | `RangeFieldPrefix` | `prefix`, optional `hash` | Typed values (`OrderValue` list) that start with the prefix |
+| `field_from` | `RangeFieldFrom` | `start`, optional `end`, optional `hash` | Typed values from `start` |
+| `field_until` | `RangeFieldUntil` | `end`, optional `hash` | Typed values up to `end` |
 
 The typed forms apply to a read through a field marked as an alternate key with
 `order_by` or as `sorted` (see
@@ -284,8 +285,8 @@ The typed forms apply to a read through a field marked as an alternate key with
 - On the app socket the schema must be in the app's `access.read`, or the app
   must have `"*"`.
 - Each read gets its own result or its own error, in order. A request that is
-  not a valid `ReadRequest` (no form matches, a key and a range together, an
-  unknown member) is refused as a whole: `400 invalid_request`, with `index` set
+  not a valid `ReadRequest` (a missing or unknown `kind`, a member its form does
+  not have) is refused as a whole: `400 invalid_request`, with `index` set
   to the position of the read.
 
 A record carries its `revision` beside its key. It also carries `created_by` and
@@ -345,7 +346,7 @@ without knowing it.
 
 <!-- contract: ErrorEnvelope -->
 ```json
-{ "error": { "code": "conflict", "message": "mutation 1: the record is at another revision", "retryable": false, "index": 1, "reason": "revision" } }
+{ "kind": "error", "error": { "code": "conflict", "message": "mutation 1: the record is at another revision", "retryable": false, "index": 1, "reason": "revision" } }
 ```
 
 - `key` is the address of the record. It is separate from the record body:
@@ -600,11 +601,12 @@ requires the extension.
 - Except for `action: "schemas"`, an app that did not declare `databases` is `permission_denied` with `the app {id} did not declare the extension databases`, before the body is checked. A body that is not one of the action types (an unknown `action`, an unknown member, a missing member, a value of another type) is `invalid_request`.
 - A success reply is the reply type of the action. A refusal is the error envelope. `no_cloud_account` is 409 and the message is `this node has no cloud account`.
 - `grant`, `grants`, `heads`, `relays`, and `bootstrap_relay` ask the node for this database's cloud state before they author or read signed log. `share_link` needs saved local cloud credentials for environment and account scope, and does not call LastDB Cloud. No cloud account is final: the code is `no_cloud_account`, do not retry. Connected and unconfirmed is `busy`: the signed entry or saved credentials could not be confirmed. The cloud enforces payment on its paid operations.
+- The replies of `list`, `grants`, `relays` and `schemas` carry `next_cursor`. It is null today: each list is whole. A later node may page a list; a reader that finds a cursor sends it back as `cursor` until `next_cursor` is null.
 - Every row of `list`, and the `database` object of `create` and `accept`, says the same things about any database of this node. `default` is true for the one database a call reaches when it names none. `may` is what the node's key may do there now: `{ "read", "write", "propose", "attach_files", "grant", "snapshot", "cleanup" }`, each true or false. Each is one answer of the admission function the relays also run (`mutation_log::admit`), from the birth and the grants the store of the database holds. The key that signed the birth holds all of them. A key with a `read` grant holds `read`. A key with a `submit` grant holds `read` and `propose`. A key with a `write` grant holds `read`, `write`, and `attach_files` (`propose` is `false`: it writes directly on its own stream rather than proposing). `role` is the role the grants give this node's key, when they give one. A database whose store is not open yet has no `may`. A row names no kind of database: the fields `kind`, `access` and `selfAccess` are removed in API version 50.
 - `grant`, `remove_member`, `share_link`, a schema declaration, and `POST /api/v2/backup/snapshot` are owner-only operations (served where this node owns the database, i.e. signed its birth, and refused with 403 for any member grant including `write`). The messages name the key: `this node's key may not sign that entry in this database` (grant, remove_member), `this node's key may not share this database` (share_link), `this node's key may not change the schemas of this database` (a schema declaration, seed or drop), `this node's key may not publish a snapshot or sweep the relay storage of this database`. `grants`, `heads`, `relays` and `bootstrap_relay` read the signed chain of any database of the node.
 - Every database — the default database included — follows one sharing rule with no exemptions: what the signed grants let this node's key do there (`may.grant`). A default database, a database this node made, and a database that a restore brought back are all the same case: the node holds the key that signed its birth, so it may make grants and mint a `share_link`. A node keeps no sharing spec and a restore needs none. A link is made only where this node owns the database (its key signed the birth, `may.grant`); otherwise the refusal is 403 `this node's key may not share this database`. Accepting a link that names a database this node already owns (default or otherwise) is refused uniformly with 400 `database selector already in use`. App access declarations cover schemas and extensions. A database-bound launch sets the scope for that connection.
 - `role` is `read`, `submit` or `write`. The key that signed the birth reports `write`. A public `any` grant gives `read`. A key whose grants have all ended has no role, and the row omits `role` unless public `any: read` is in force. The list reads it from the grants the store holds. It does not call the cloud. The row field `state` is `ready` when this node holds the signed birth of the database, and `restoring` otherwise.
-- A received database in `list`, and the `database` object from `accept`, includes `publish`. An owned database omits it. `pending` is how many of this node's signed entries the relay has not yet acknowledged: the signed log entries past the upload cursor. It is null until a path in this process reads the log and records the count, including after a restart. It is 0 when the registration is not a signed log. A number is the count last recorded. The list does not open a store to read it. `last_attempt` is null until this process tries to upload that log, and null again after a restart. It is `{at, outcome, status}`. `at` is RFC 3339 UTC with second precision. `outcome` is `confirmed`, `refused`, or `unconfirmed`. `status` is the HTTP status when the relay answered, or a string when the turn stopped before that answer (for example `no_credentials`), or null when the attempt failed before a status. `confirmed` means the relay accepted the append batch. `refused` is HTTP 401 or HTTP 403. Any other unconfirmed append stays past the upload cursor and is retried.
+- A received database in `list`, and the `database` object from `accept`, includes `publish`. An owned database omits it. `pending` is how many of this node's signed entries the relay has not yet acknowledged: the signed log entries past the upload cursor. It is null until a path in this process reads the log and records the count, including after a restart. It is 0 when the registration is not a signed log. A number is the count last recorded. The list does not open a store to read it. `last_attempt` is null until this process tries to upload that log, and null again after a restart. It is `{at, outcome, status}`. `at` is RFC 3339 UTC with second precision. `outcome` is `confirmed`, `refused`, or `unconfirmed`. `status` is `{"kind": "http", "status": <HTTP status>}` when the relay answered, `{"kind": "failure", "reason": <reason>}` when the turn stopped before that answer (for example `no_credentials`), or null when the attempt failed before a status. `confirmed` means the relay accepted the append batch. `refused` is HTTP 401 or HTTP 403. Any other unconfirmed append stays past the upload cursor and is retried.
 - Record reads and writes in a named database stay on `/app/v6/read` and `/app/v6/write` under the app's schema grants. This extension adds none.
 - The call does not serve backup, cloud, status, registration, or members.
 - The app socket does not serve `POST /api/v2/databases/{database}/apps/declare-schema`. An app places a schema with `declare_schema`.
@@ -617,12 +619,12 @@ and this mapping before retrying a refused call. A failed item inside a read
 list has no HTTP status of its own. The list can still return HTTP 200.
 
 Every refusal of every route, at every status, has one body: an `ErrorEnvelope`
-whose `error` is an `Error`. Each item error of a read reply is the same
-envelope.
+with `kind` `error` and an `error` that is an `Error`. Each item error of a read
+reply is the same envelope; its `kind` tells it apart from a records or keys page.
 
 <!-- contract: ErrorEnvelope -->
 ```json
-{ "error": { "code": "invalid_request", "message": "unknown field kind", "retryable": false } }
+{ "kind": "error", "error": { "code": "invalid_request", "message": "unknown field kind", "retryable": false } }
 ```
 
 `Error` has these members:
@@ -690,6 +692,7 @@ list is open: a client reads a `kind` it does not know as `unknown` and acts on
 <!-- contract: ErrorEnvelope -->
 ```json
 {
+  "kind": "error",
   "error": {
     "code": "unknown_fields",
     "message": "Field 'colour' not writable on schema 'notes/Note'. Available: author, title",
@@ -1288,13 +1291,13 @@ The mark is the field's entry in the map `field_keys`, beside its type in
 A read through a marked field:
 
 ```
-{ "schema": "papercuts/Defect", "via": "symptom", "key": { "hash": "abc" } }
-{ "schema": "papercuts/Defect", "via": "state", "range": { "hash": "open" } }
-{ "schema": "papercuts/Defect", "via": "state", "range": { "hash": "open", "prefix": [2] } }
-{ "schema": "papercuts/Defect", "via": "state",
-  "range": { "hash": "open", "start": [2], "end": [10] } }
-{ "schema": "papercuts/Defect", "via": "updated_at",
-  "range": { "start": ["2026-11-30T00:00:00Z"] }, "limit": 20 }
+{ "kind": "key", "schema": "papercuts/Defect", "via": "symptom", "key": { "hash": "abc" } }
+{ "kind": "range", "schema": "papercuts/Defect", "via": "state", "range": { "kind": "all", "hash": "open" } }
+{ "kind": "range", "schema": "papercuts/Defect", "via": "state", "range": { "kind": "field_prefix", "hash": "open", "prefix": [2] } }
+{ "kind": "range", "schema": "papercuts/Defect", "via": "state",
+  "range": { "kind": "field_from", "hash": "open", "start": [2], "end": [10] } }
+{ "kind": "range", "schema": "papercuts/Defect", "via": "updated_at",
+  "range": { "kind": "field_from", "start": ["2026-11-30T00:00:00Z"] }, "limit": 20 }
 ```
 
 - `hash` is the marked field's value, as text (`"7"`, `"true"`, a time in RFC

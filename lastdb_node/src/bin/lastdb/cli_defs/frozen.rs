@@ -25,6 +25,8 @@ struct JsonOut {
     when: &'static str,
     #[serde(rename = "type")]
     name: &'static str,
+    /// The output is `{"items": [<type>, ...]}` (`lastdb_api::cli::CliItems`), never a
+    /// top-level array.
     list: bool,
     document: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]

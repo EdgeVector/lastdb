@@ -44,6 +44,10 @@ pub struct SchemasListReply {
     pub ok: bool,
     pub user_hash: String,
     pub schemas: Vec<SchemaListRow>,
+    /// Null when the list is whole, the only answer today. A later node may page this list:
+    /// a reader that finds a cursor sends it back as `cursor` until this is null.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub next_cursor: Option<String>,
     pub count: usize,
     pub ready: bool,
     pub counts_included: bool,

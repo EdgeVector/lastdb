@@ -108,7 +108,7 @@ def seed_and_write(sock, value):
 
 
 def read_record(sock):
-    reply = call(sock, "/app/read", {"reads": [{"schema": SCHEMA, "key": {"hash": KEY}}]})
+    reply = call(sock, "/app/read", {"reads": [{"kind": "key", "schema": SCHEMA, "key": {"hash": KEY}}]})
     records = reply["results"][0]["records"]
     require(len(records) == 1, f"the known record reads as {records!r}")
     return records[0]["record"]

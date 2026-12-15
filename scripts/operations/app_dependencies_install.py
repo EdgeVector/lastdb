@@ -248,7 +248,7 @@ def refusals_and_recovery(operation):
     polling = op.app("upgrade", "--all", "--env", "prod", "--channel", "next",
                      "--index", str(op.index), "--json", succeeds=False,
                      extra_env={"LASTDB_APP_REGISTRY_POLL": "1"})
-    rows = json.loads(polling.stdout)
+    rows = json.loads(polling.stdout)["items"]
     require(not any(str(row.get("state", "")).startswith("needs_") for row in rows),
             f"the background updater waited for approval: {polling.stdout}")
     require(any("executable recovery: completed" in str(row.get("error", "")) for row in rows),

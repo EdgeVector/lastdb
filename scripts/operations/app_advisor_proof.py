@@ -60,7 +60,7 @@ def main() -> int:
         note = review.stderr.strip().splitlines()[-1]
         print(f"app review: catalog not checked. The PROD stable rank is absent: {note}", flush=True)
         summary["review_catalog"] = f"not checked: {note}"
-    findings = json.loads(review.stdout)
+    findings = json.loads(review.stdout)["items"]
     if not isinstance(findings, list) or not findings or not findings[0].get("findings"):
         raise SystemExit(f"review returned no findings: {review.stdout!r}")
     summary["review_findings"] = len(findings[0]["findings"])

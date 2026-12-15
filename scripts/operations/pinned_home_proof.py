@@ -43,7 +43,7 @@ SECOND_KEY = "candidate-record"
 
 
 def read(sock, key):
-    reply = call(sock, "/app/read", {"reads": [{"schema": SCHEMA, "key": {"hash": key}}]})
+    reply = call(sock, "/app/read", {"reads": [{"kind": "key", "schema": SCHEMA, "key": {"hash": key}}]})
     records = reply["results"][0]["records"]
     require(len(records) == 1, f"{key} reads as {records!r}")
     return records[0]["record"]["note"]

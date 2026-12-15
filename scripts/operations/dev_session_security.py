@@ -328,7 +328,7 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
     write_catalog(index, catalog, api, seq, [entry3_k2], [entry1, entry2_nogit, entry3_k2],
                   tarballs=tar_meta23, revocations=[rev_k1_by_k2], key_rotations=[rot_k1_k2])
     seq += 1
-    upg3 = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json"))
+    upg3 = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json"))["items"]
     require(upg3[0]["state"] == "current" and upg3[0]["receipt"]["sha"] == rev3, f"K1->K2 rotation with K1 revoked did not upgrade cleanly: {upg3}")
     require(run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB") == TITLE, "K2 release roundtrip failed")
 
@@ -342,7 +342,7 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
     real_rev_k2 = sign_revocation_entry(publisher2, api, "publisher_key", encode(publisher2.public_key().public_bytes_raw()))
     write_catalog(index, catalog, api, seq, [entry3_k2], [entry3_k2], tarballs=tar_meta23, revocations=[real_rev_k2])
     seq += 1
-    deact = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json"))
+    deact = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json"))["items"]
     require(deact[0]["state"] == "deactivated" and deact[0]["receipt"]["inactive"] is True, f"not deactivated: {deact}")
     run_err = run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello", expected=None, capture_err=True)
     require("deactivated" in run_err, f"deactivated app was allowed to run: {run_err}")

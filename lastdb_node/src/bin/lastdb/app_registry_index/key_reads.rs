@@ -158,13 +158,17 @@ pub(crate) fn read_each(
             .iter()
             .map(|k| {
                 let range = if k.sorted {
-                    Range::Sorted(RangeSorted {})
+                    Range::Sorted(RangeSorted {
+ kind: lastdb_api::RangeKindSorted,
+ })
                 } else {
                     Range::All(RangeAll {
+ kind: lastdb_api::RangeKindAll,
                         hash: k.hash.clone(),
                     })
                 };
                 ReadItem::ByRange(ReadByRange {
+ kind: lastdb_api::ReadKindRange,
                     database: None,
                     schema: SchemaName(k.schema.clone()),
                     range,

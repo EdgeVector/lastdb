@@ -325,6 +325,11 @@ pub(crate) fn print_pretty_json<T: Serialize + ?Sized>(value: &T) {
     );
 }
 
+/// A list output: one object whose `items` holds the list, never a top-level array.
+pub(crate) fn print_items<T: Serialize>(items: &[T]) {
+    print_pretty_json(&lastdb_api::cli::CliItems { items });
+}
+
 #[path = "uds_client/build_check.rs"]
 mod build_check;
 #[path = "uds_client/probe.rs"]

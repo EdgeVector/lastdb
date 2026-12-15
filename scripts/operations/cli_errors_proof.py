@@ -61,7 +61,7 @@ def check_data_dir(bin_path: Path, home: Path, scratch: Path) -> None:
     a_file.write_text("x")
     # `lastdb read` takes a contract ReadRequest from an absolute path. The data-dir check runs first.
     request = scratch / "read-request.json"
-    request.write_text(json.dumps({"reads": [{"schema": "any", "key": {"hash": "any"}}]}))
+    request.write_text(json.dumps({"reads": [{"kind": "key", "schema": "any", "key": {"hash": "any"}}]}))
     for args in (["status"], ["read", str(request)], ["db", "list"]):
         done = run(bin_path, home, ["--data-dir", str(a_file), *args])
         require(done.returncode == 1, f"{args[0]} with a file as --data-dir exits 1")
