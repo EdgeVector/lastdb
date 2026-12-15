@@ -247,7 +247,7 @@ spool; nothing is dropped.
 Verbs: (none), `--check`, `--version <v>`, `--channel <c>`, `--pair <dir>`, `--rollback`,
 `--status`, `--auto`, `--clear-rejected <v>`, `--accept-backup-behind`, `--json`.
 
-Exit codes: `0` upgraded or already current; `2` refused before any change; `3` rolled
+Exit codes: `0` upgraded or already current; `6` refused before any change (`2` before 2026-12-15); `3` rolled
 back; `4` needs a human; `5` busy (another holder of the lock). Each run prints one
 sentence that says which.
 

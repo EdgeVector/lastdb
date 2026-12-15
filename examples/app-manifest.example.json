@@ -1,7 +1,7 @@
 {
   "app_id": "example-notes",
   "version": "0.1.0",
-  "app_api_version": 5,
+  "app_api_version": 6,
   "audience": "public",
   "metadata": {
     "display_name": "Example Notes",

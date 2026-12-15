@@ -115,15 +115,11 @@ impl ApiError {
         self.error.code
     }
 
-    /// The same request can pass later ([`RETRYABLE_CODES`]). A code this build does not know
-    /// ([`ErrorCode::Unknown`]) is retryable only as a 503 with `Retry-After`
-    /// ([`ErrorCode::retry_unknown`], `x-lastdb-retry-unknown`).
+    /// The same request can pass later: the refusal's own `retryable`, also for a code this
+    /// build does not know ([`ErrorCode::Unknown`]).
     #[must_use]
     pub fn retryable(&self) -> bool {
-        if self.error.code == ErrorCode::Unknown {
-            return ErrorCode::retry_unknown(self.status, self.retry_after.is_some());
-        }
-        RETRYABLE_CODES.contains(&self.error.code)
+        self.error.retryable
     }
 
 @@CODE_METHODS@@
@@ -373,6 +369,11 @@ fn refusal(route: &RouteFacts, reply: &http::Response) -> Result<ApiError> {
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("retry-after"))
         .and_then(|(_, value)| value.trim().parse::<u64>().ok());
+    let retry_after = envelope
+        .error
+        .retry_after_ms
+        .map(|ms| ms.div_ceil(1000))
+        .or(retry_after);
     Ok(ApiError {
         status: reply.status,
         error: envelope.error,

@@ -1,4 +1,4 @@
-//! `POST /app/v5/x/mailbox`: app-scoped signatures, sealed opaque objects and mailbox transport.
+//! `POST /app/v6/x/mailbox`: app-scoped signatures, sealed opaque objects and mailbox transport.
 //!
 //! The request is one closed object per action, selected by `action`. Each action has its
 //! own reply type ([`MAILBOX_ACTION_REPLIES`]). Application protocols belong to the caller.
@@ -235,7 +235,7 @@ pub struct MailboxFetchRequest {
 
 action_contract! {
     request {
-        /// POST /app/v5/x/mailbox. Requires the mailbox extension. One closed object per action.
+        /// POST /app/v6/x/mailbox. Requires the mailbox extension. One closed object per action.
         #[derive(Clone, PartialEq)]
         pub enum MailboxRequest by "action" {
             Identity(MailboxIdentityRequest) = MailboxActionIdentity("identity") => MailboxIdentityReply as Identity,
@@ -353,7 +353,7 @@ pub struct MailboxFetchReply {
     pub object: Option<String>,
 }
 
-/// Successful POST /app/v5/x/mailbox reply. The shape follows the request action; the reply
+/// Successful POST /app/v6/x/mailbox reply. The shape follows the request action; the reply
 /// carries no action field. seal and fetch replies have the same fields, so a client parses
 /// the reply type of the action it sent ([`MAILBOX_ACTION_REPLIES`]) rather than this union.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -395,7 +395,7 @@ impl schemars::JsonSchema for MailboxReply {
             generator.subschema_for::<MailboxFetchReply>().to_value(),
         ];
         schemars::Schema::try_from(serde_json::json!({
-            "description": "Successful POST /app/v5/x/mailbox reply. The shape follows the request action; the reply carries no action field.",
+            "description": "Successful POST /app/v6/x/mailbox reply. The shape follows the request action; the reply carries no action field.",
             "x-lastdb-keep-any-of": true,
             "anyOf": branches
         }))

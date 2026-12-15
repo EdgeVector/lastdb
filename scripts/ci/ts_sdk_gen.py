@@ -750,27 +750,24 @@ export class AppApiError extends LastDbError {
     readonly status: number,
     /** The refusal as the node sent it. */
     readonly error: C.Error,
-    /** Seconds from the `Retry-After` header, when the node sent one. */
+    /** Seconds before a retry: the refusal's `retry_after_ms` rounded up, else the `Retry-After` header. */
     readonly retryAfter?: number,
   ) {
     super(`LastDB ${status} ${error.code}: ${error.message}`);
     this.code = error.code;
   }
 
-  /**
-   * The same request can pass later (`x-lastdb-retryable`). A code this SDK does not know is
-   * retryable only as a 503 with `Retry-After` (`x-lastdb-retry-unknown`).
-   */
+  /** The same request can pass later: the refusal's own `retryable`, also for a code this SDK does not know. */
   get retryable(): boolean {
-    if (knownCode(this.code)) return RETRYABLE_CODES.includes(this.code);
-    return this.status === 503 && this.retryAfter !== undefined;
+    return this.error.retryable;
   }
 }
 '''
 
 CLIENT_MIDDLE = r'''
 /** The typed error of one refusal. Also takes the error of one failed item of a read list (status 200). */
-export function apiError(status: number, error: C.Error, retryAfter?: number): AppApiError {
+export function apiError(status: number, error: C.Error, header?: number): AppApiError {
+  const retryAfter = error.retry_after_ms !== undefined ? Math.ceil(error.retry_after_ms / 1000) : header;
   const known = knownCode(error.code) ? ERROR_CLASSES[error.code as keyof typeof ERROR_CLASSES] : undefined;
   return new (known ?? AppApiError)(status, error, retryAfter);
 }
@@ -904,11 +901,10 @@ function queryString(request: unknown): string {
   return text.length > 0 ? `?${text}` : '';
 }
 
-/** A list item that is one item's refusal (an `ErrorEnvelope`) with a retryable code. */
+/** A list item that is one item's refusal (an `ErrorEnvelope`) marked `retryable`. */
 function retryableItem(result: unknown): boolean {
   if (!isPlainObject(result) || !('error' in result) || contractMismatch('ErrorEnvelope', result) !== null) return false;
-  // An item carries no Retry-After, so an item code this SDK does not know is never sent again.
-  return RETRYABLE_CODES.includes((result as unknown as C.ErrorEnvelope).error.code);
+  return (result as unknown as C.ErrorEnvelope).error.retryable;
 }
 
 function describe(error: unknown): string {

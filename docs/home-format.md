@@ -598,7 +598,7 @@ acknowledge.
 - A file that a record holds by path is sealed into a private copy of the file
   store for the snapshot, as one value. A value holds at most 32 MiB
   (`MAX_RUN_VALUE_BYTES`), so a record file is at most `MAX_RECORD_FILE_BYTES`
-  (32 MiB less 29 bytes of sealing). `/app/v5/write` refuses a larger file with a 400
+  (32 MiB less 29 bytes of sealing). `/app/v6/write` refuses a larger file with a 400
   that states both sizes: a file the snapshot cannot carry is never accepted.
 - A restore installs the files with no store open, checks that the head rows
   equal the positions in the entry, and reads each stream after its position.

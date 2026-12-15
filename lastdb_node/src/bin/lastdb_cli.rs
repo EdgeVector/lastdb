@@ -121,6 +121,11 @@ fn telemetry_home_from_args() -> Option<std::path::PathBuf> {
     lastdb_node::host::resolve_home(data_dir).ok()
 }
 
+/// `--json` on the command line: a failure prints the one error envelope on stdout.
+fn json_requested() -> bool {
+    std::env::args_os().skip(1).any(|arg| arg == "--json")
+}
+
 fn main() {
     // The contracts job of CI reads the frozen command list from the program that ships.
     if std::env::args_os()
@@ -170,7 +175,11 @@ fn main() {
     let result = run(cli_errors::parse_cli());
     lastdb_node::usage::finish();
     if let Err(error) = result {
-        eprintln!("error: {error}");
+        if json_requested() {
+            app_cmds::print_json_failure(&error);
+        } else {
+            eprintln!("error: {error}");
+        }
         std::process::exit(app_cmds::exit_status_for(&error));
     }
 }
@@ -251,7 +260,7 @@ fn run_command(cli: Cli) -> Result<(), String> {
     match cmd {
         Command::Status { json, timeout } => {
             if !status(cli.data_dir, json, timeout)? {
-                std::process::exit(1);
+                std::process::exit(app_cmds::NOT_RUNNING_EXIT);
             }
             Ok(())
         }

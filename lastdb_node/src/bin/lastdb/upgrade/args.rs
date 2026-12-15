@@ -7,8 +7,8 @@ use std::path::PathBuf;
 /// Switch this host to a newer LastDB program pair, safely.
 ///
 /// With no verb it installs the newest release this install may take. Exit codes:
-/// 0 upgraded or already current, 2 refused before any change, 3 rolled back,
-/// 4 needs a human, 5 busy (another upgrade holds the lock).
+/// 0 upgraded or already current, 3 rolled back, 4 needs a human, 5 busy (another upgrade
+/// holds the lock), 6 refused before any change. 2 is only a command line the parser refuses.
 #[derive(Args, Debug)]
 pub(crate) struct UpgradeArgs {
     /// Say what would happen. Change nothing.

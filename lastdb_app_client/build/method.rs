@@ -69,7 +69,7 @@ const ITEM_RETRY: &str = "        let mut merged = send(request)?;
                 .enumerate()
                 .filter_map(|(index, item)| {
                     lastdb_api::route::ItemResult::item_error(item)
-                        .is_some_and(|envelope| RETRYABLE_CODES.contains(&envelope.error.code))
+                        .is_some_and(|envelope| envelope.error.retryable)
                         .then_some(index)
                 })
                 .collect();

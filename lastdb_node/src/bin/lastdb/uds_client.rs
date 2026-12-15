@@ -276,7 +276,7 @@ impl Client {
     }
 }
 
-/// One `/app/v5/read` item. An item error is the `Err` value; the `Ok` value is a records page or
+/// One `/app/v6/read` item. An item error is the `Err` value; the `Ok` value is a records page or
 /// a keys page.
 pub(crate) fn read_one(client: &Client, item: ReadItem) -> Result<ReadResult, Error> {
     let mut reply = client.call::<ReadRoute>(&ReadRequest { reads: vec![item] })?;

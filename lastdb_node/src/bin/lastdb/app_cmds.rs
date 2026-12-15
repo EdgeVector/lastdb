@@ -190,12 +190,41 @@ pub(super) fn app_not_found_error(app: &str, channel: &str) -> String {
 }
 
 /// The exit status for a failed `lastdb` command.
+/// The exit status of `lastdb status` when no node answers.
+pub(super) const NOT_RUNNING_EXIT: i32 = 7;
+/// The exit status of a command whose code or list expired (`lastdb pair qr`).
+pub(super) const EXPIRED_EXIT: i32 = 8;
+/// The message of a pairing code that expired before a phone took it.
+const PAIRING_EXPIRED: &str = "pairing code expired";
+
+/// The exit status of a failed command. 2 is only a command line the parser refuses.
 pub(super) fn exit_status_for(error: &str) -> i32 {
     if error.starts_with(APP_NOT_FOUND_PREFIX) {
         APP_NOT_FOUND_EXIT
+    } else if error == PAIRING_EXPIRED {
+        EXPIRED_EXIT
     } else {
         1
     }
+}
+
+/// A failure under `--json`: the one `ErrorEnvelope` of the sockets, on stdout. A message that
+/// ends with a contract code in parentheses (`uds_client::describe`) keeps that code; a missing
+/// app is `not_found`; any other failure is `invalid_request`.
+pub(super) fn print_json_failure(error: &str) {
+    let code = error
+        .strip_suffix(')')
+        .and_then(|head| head.rsplit_once(" ("))
+        .and_then(|(_, code)| lastdb_api::ErrorCode::from_wire(code))
+        .unwrap_or(if error.starts_with(APP_NOT_FOUND_PREFIX) {
+            lastdb_api::ErrorCode::NotFound
+        } else {
+            lastdb_api::ErrorCode::InvalidRequest
+        });
+    let mut failure = lastdb_api::Error::new(code, error);
+    failure.retryable = false;
+    failure.retry_after_ms = None;
+    print_pretty_json(&lastdb_api::ErrorEnvelope::from(failure));
 }
 
 fn missing_app_error(

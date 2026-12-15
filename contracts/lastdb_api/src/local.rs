@@ -27,7 +27,7 @@ pub struct LaunchEnvironment {
     pub lastdb_app_data: String,
     /// Temporary directory the launcher creates at LASTDB_APP_DATA/tmp.
     pub tmpdir: String,
-    /// Set only for an app that declares the app_bind extension: the socket a `lastdb app run` inside the app sends POST /app/v5/x/app_bind to.
+    /// Set only for an app that declares the app_bind extension: the socket a `lastdb app run` inside the app sends POST /app/v6/x/app_bind to.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]

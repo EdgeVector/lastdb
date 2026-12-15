@@ -21,7 +21,7 @@ macro_rules! owner_api_version {
 #[macro_export]
 macro_rules! app_api_version {
     () => {
-        5
+        6
     };
 }
 
@@ -112,7 +112,7 @@ macro_rules! closed_names {
 }
 
 closed_names! {
-    /// A capability the node advertises on `/api/v1/health`, `/api/v1/version` and `/app/v5/version`. The
+    /// A capability the node advertises on `/api/v1/health`, `/api/v1/version` and `/app/v6/version`. The
     /// list is sorted; a newer node may name more.
     Capability, CAPABILITIES {
         AtomicOwnedMutationsV1 => "atomic_owned_mutations_v1",
@@ -125,7 +125,7 @@ closed_names! {
 }
 
 closed_names! {
-    /// An app API extension served under `/app/v5/x/<name>`. The list is sorted; a newer node may
+    /// An app API extension served under `/app/v6/x/<name>`. The list is sorted; a newer node may
     /// name more.
     Extension, EXTENSIONS {
         AppBind => "app_bind",
@@ -145,7 +145,7 @@ pub struct AppFeaturesReply {
     pub operations: Vec<String>,
 }
 
-/// `GET /app/v5/version` reply body: what an app checks before it calls the node. It carries the
+/// `GET /app/v6/version` reply body: what an app checks before it calls the node. It carries the
 /// app API version and never the build's own `api_version`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

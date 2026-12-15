@@ -116,7 +116,7 @@ def prove_format_guard(host, base: Path, lower: Path, next_format: Path, note: s
         before_link = host.link("current")
         base_version = _version_of(base)
         done = host.lastdb(base, "upgrade", "--pair", str(lower), "--json")
-        require(done.returncode == 2, f"upgrade --pair exited {done.returncode}, not 2 (refused)")
+        require(done.returncode == 6, f"upgrade --pair exited {done.returncode}, not 6 (refused)")
         last = host.history()[-1]
         require(
             last["result"] == "refused"
@@ -134,7 +134,7 @@ def prove_format_guard(host, base: Path, lower: Path, next_format: Path, note: s
             path.write_bytes(data)
     require(all(path.read_bytes() == data for path, data in saved.items()), "the home markers were not put back")
     results.append(f"2b upgrade to a format-{raised - 1} build of a home whose minimum reader format is {raised} "
-                   "refused at step download (exit 2), home unchanged: ok")
+                   "refused at step download (exit 6), home unchanged: ok")
 
     say("2c. next-format lastdbd refuses a stopped previous-format home with zero disk mutation")
     stopped_home = host.root / "stopped-old-home"

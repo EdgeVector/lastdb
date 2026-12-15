@@ -146,7 +146,9 @@ class App:
         error = reply.get("error") if isinstance(reply, dict) else None
         require(got == status and isinstance(error, dict) and set(reply) == {"error"} and error.get("code") == code
                 and isinstance(error.get("message"), str) and error["message"]
-                and set(error) <= {"code", "message", "index", "reason", "detail"},
+                and isinstance(error.get("retryable"), bool)
+                and set(error) <= {"code", "message", "retryable", "retry_after_ms", "request_id",
+                                   "index", "reason", "detail"},
                 f"{path} was not refused with {status} {code} in the one error shape: {got} {reply!r}")
         return error
 

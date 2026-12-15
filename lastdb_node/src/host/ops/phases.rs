@@ -1,4 +1,4 @@
-//! Time that committed `POST /app/v5/write` requests spent in each phase of the handler, summed
+//! Time that committed `POST /app/v6/write` requests spent in each phase of the handler, summed
 //! since the node started. One short lock updates the write count and all phase counters
 //! together so the ops history sample never splits a write across two intervals.
 //!

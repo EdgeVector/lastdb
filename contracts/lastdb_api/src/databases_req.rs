@@ -1,4 +1,4 @@
-//! `POST /app/v5/x/databases` requests (all 14 actions) and the reply type of each action.
+//! `POST /app/v6/x/databases` requests (all 14 actions) and the reply type of each action.
 
 use serde::{Deserialize, Serialize};
 

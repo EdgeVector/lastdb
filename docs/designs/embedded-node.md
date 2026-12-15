@@ -178,7 +178,7 @@ node holds the key, so it provides:
 - `mailbox_seal(app, purpose, payload_json, recipient_node_key, address)` and
   `mailbox_open(app, object)`: sign with the node key under `lastdb-app-mailbox-v1` and seal
   to the contact; open and verify. The lines are `mailbox::statement`, shared with the app
-  API's `POST /app/v5/x/mailbox`.
+  API's `POST /app/v6/x/mailbox`.
 - `mailbox_put(object)` and `mailbox_get(address)`: write-once `m/<address>`. Today only a
   loopback development relay stores them for an embedded node (`reference_relay`'s
   `PUT|GET /m/<address>` stand-in). A hosted mailbox upload needs a LastDB Cloud account,

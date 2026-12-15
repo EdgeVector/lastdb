@@ -145,7 +145,7 @@ that value as a field of the record.
 
 ## 5. Reading
 
-A `/app/v5/read` with `via` and the field's name. The hash is the field's value, as text; a sorted
+A `/app/v6/read` with `via` and the field's name. The hash is the field's value, as text; a sorted
 field takes no hash. `prefix`, `start` and `end` are lists of typed values, one for each
 `order_by` part from the left: a leading run of whole parts. `start` is included and `end` is
 not, both in the key's own order, and either may be left out. `keys_only`, pages and cursors as
@@ -182,7 +182,7 @@ already holds.
   A declaration that names a key is refused, with a message that says to mark a field. A write that
   sends `alternates` is refused. The app API version rose by one, and the minimum an app must speak
   is that version, so an app built for the named form is refused by version.
-- **The sidecar.** `PUT` and `GET /app/v5/x/alternate-keys`, the `data/local/alt-keys/` folder, the
+- **The sidecar.** `PUT` and `GET /app/v6/x/alternate-keys`, the `data/local/alt-keys/` folder, the
   background follower, device-declared keys in `via` resolution, and the wait for lookups at the end
   of a catch-up (`catch-up-at-startup.md`). With them went the device-only key (section 8, question C).
 - **Old bytes.** A named key in a stored schema, or in a schema of a database's log or a snapshot,

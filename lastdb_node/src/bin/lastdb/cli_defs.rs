@@ -146,7 +146,7 @@ pub(super) enum Command {
         #[arg(long, value_name = "DURATION")]
         since: Option<String>,
     },
-    /// Send one `ReadRequest` to `POST /app/v5/read` and print the `ReadReply`.
+    /// Send one `ReadRequest` to `POST /app/v6/read` and print the `ReadReply`.
     ///
     /// The request is the contract JSON as is: each read names its schema, and its
     /// database when it is not the default one.
@@ -155,7 +155,7 @@ pub(super) enum Command {
         #[arg(value_name = "REQUEST")]
         request: Option<PathBuf>,
     },
-    /// Send one `WriteRequest` to `POST /app/v5/write` and print the `WriteReply`.
+    /// Send one `WriteRequest` to `POST /app/v6/write` and print the `WriteReply`.
     ///
     /// The request is the contract JSON as is. A file link names a path; the node
     /// does not copy the file, so it must stay where it is.

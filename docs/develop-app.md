@@ -132,7 +132,7 @@ manifest probe against an isolated node before publishing. See the
 [Rust client](../lastdb_app_client/src/lib.rs). Neither defines a wire type:
 every request, reply and error is a type of the `lastdb_api` contract crate
 (the Rust client re-exports it). Both speak the [same app API](app-api.md).
-The manifest declares `"app_api_version": 5`; a node registers no app that
+The manifest declares `"app_api_version": 6`; a node registers no app that
 declares another version. To exercise sharing, see
 the [multi-node Org recipe](../lastdb_app_sdk/README.md#run-a-local-org).
 

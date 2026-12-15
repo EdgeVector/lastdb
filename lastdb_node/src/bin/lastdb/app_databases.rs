@@ -1,4 +1,4 @@
-//! Call `POST /app/v5/x/databases` over an external per-app capability socket.
+//! Call `POST /app/v6/x/databases` over an external per-app capability socket.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -24,7 +24,7 @@ pub(crate) fn external_socket(home: &Path) -> Option<PathBuf> {
     app_sandbox::is_external_socket(home, &socket).then_some(socket)
 }
 
-/// Send one `POST /app/v5/x/databases` action as the calling app (`LASTDB_APP`), if any.
+/// Send one `POST /app/v6/x/databases` action as the calling app (`LASTDB_APP`), if any.
 /// The reply is the reply type of that action.
 pub(crate) fn post_databases(
     socket: &Path,
