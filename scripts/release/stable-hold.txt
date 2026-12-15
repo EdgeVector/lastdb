@@ -1,0 +1,14 @@
+Stable LastDB releases are held until move day.
+
+The workspace version is 0.24.0, the first unified-protocol version. It is a
+clean slate and does not read the old format. Homebrew stable, the alpha user
+and Tom's primary still run the old format (0.23.x). A stable release cut now
+would be named 0.24.0 and ship the new protocol and home format 26 before Tom
+declares move day.
+
+While this file exists, scripts/release/stable_plan.py refuses every stable run
+that would publish (scheduled on-cadence runs and manual dispatches of
+.github/workflows/stable-release.yml). Pull request previews still run. Nightly
+and the `next` channel are not affected.
+
+Lift on move day, Tom's call: delete this file in a PR to main.

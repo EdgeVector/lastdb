@@ -45,6 +45,11 @@ def load(path):
 CADENCE_START = date(2026, 12, 14)
 
 
+# While this file exists, no stable release publishes (the unified protocol waits for move day).
+# It is the one hold for every stable path: the tap receiver only accepts candidates this plan made.
+STABLE_HOLD = Path(__file__).resolve().parent / "stable-hold.txt"
+
+
 def cadence_due(today):
     days = (today - CADENCE_START).days
     return days >= 0 and days % 14 == 0
@@ -59,6 +64,11 @@ def make(output):
     if _capture(["git", "status", "--porcelain"]).strip():
         raise ValueError("Release source must be clean")
     off_week = event == "schedule" and not cadence_due(datetime.now(timezone.utc).date())
+    if publish and not off_week and STABLE_HOLD.exists():
+        raise SystemExit("Stable release held: scripts/release/stable-hold.txt exists. "
+                         "Stable releases are held until move day for the unified protocol (Tom's call). "
+                         "Nightly and next are not affected. Lift it by deleting that file in a PR to main.\n\n"
+                         + STABLE_HOLD.read_text())
     if publish and not off_week:
         # Stop at once when a gate of this source was cancelled or failed; wait only for running gates.
         choose_source(source)
