@@ -66,7 +66,7 @@ pub fn document() -> Value {
         "info": {
             "title": "LastDB relay protocol",
             "version": PROTOCOL,
-            "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md. Every request object and every answer object is closed: an unknown field is refused. A signed entry is one string: the exact bytes of its frame in base64url without padding."
+            "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md. Every request object is closed: a relay refuses an unknown field. Every answer object is open: a client ignores a field it does not know, and skips a `log.read` item of a `kind` it does not know. The request signature covers the host the request is sent to (`relay_protocol::signed_message`). A signed entry is one string: the exact bytes of its frame in base64url without padding."
         },
         "x-relay-limits": {
             "list_page": crate::LIST_PAGE,
@@ -75,6 +75,10 @@ pub fn document() -> Value {
             "max_changed_databases": crate::MAX_CHANGED_DATABASES,
             "max_drop_heads": crate::MAX_DROP_HEADS,
             "max_member_future_skew_ms": crate::MAX_MEMBER_FUTURE_SKEW_MS,
+            "max_segment_bytes": crate::MAX_SEGMENT_BYTES,
+            "max_segment_frame_bytes": crate::MAX_SEGMENT_FRAME_BYTES,
+            "max_answer_bytes": crate::MAX_ANSWER_BYTES,
+            "platform_payload_max_bytes": crate::PLATFORM_PAYLOAD_MAX_BYTES,
         },
         "paths": paths,
         "components": { "schemas": schemas },
@@ -111,7 +115,6 @@ fn operation(info: &RouteInfo) -> (String, Value) {
         ),
         header_param(headers::SIGNER, &hex64),
         header_param(headers::DATABASE_ID, &hex64),
-        header_param(headers::STREAM, &hex64),
         header_param(
             headers::ISSUED_AT_SECS,
             &json!({ "type": "string", "pattern": "^[0-9]+$" }),

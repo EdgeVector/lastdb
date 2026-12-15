@@ -18,8 +18,8 @@ use super::RelayClient;
 const RETRIES: u32 = 3;
 const RETRY_BASE: Duration = Duration::from_millis(250);
 const FAST_TRANSPORT_LIMIT: Duration = Duration::from_secs(5);
-/// Maximum JSON response payload read from the relay routes (8 MiB above the 6 MiB wire cap).
-const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum JSON response payload read from the relay routes (the contract's read cap).
+const MAX_RESPONSE_BYTES: usize = relay_protocol::MAX_ANSWER_BYTES;
 
 /// A relay call that failed: the text a caller prints, and the relay's answer when it gave one
 /// other than 200.
@@ -129,7 +129,7 @@ impl RelayClient {
             let headers = sign_headers(
                 &self.signing_key,
                 &self.signer_hex,
-                &self.stream,
+                &self.host,
                 database_id,
                 path,
                 &raw,
@@ -309,11 +309,11 @@ fn retry_wait(retried: u32) -> Duration {
 fn sign_headers(
     key: &SigningKey,
     signer: &str,
-    stream: &str,
+    host: &str,
     database_id: &str,
     path: &str,
     body: &[u8],
-) -> [(&'static str, String); 8] {
+) -> [(&'static str, String); 7] {
     let issued_at_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -322,7 +322,7 @@ fn sign_headers(
         key,
         &SignInput {
             signer,
-            stream,
+            host,
             database_id,
             path,
             body,

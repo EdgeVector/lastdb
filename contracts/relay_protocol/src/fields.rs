@@ -13,7 +13,7 @@ pub mod error_fields {
     /// `log.changed` `databases` is empty, too long, repeats a database, or does not start with
     /// `database_id`.
     pub const DATABASES: &str = "databases";
-    /// Request header `X-LastDB-Stream`, or a body `stream` field, is missing or malformed.
+    /// A body `stream` field is missing or malformed.
     pub const STREAM: &str = "stream";
     /// Request header `X-LastDB-Issued-At` is missing, malformed, or outside skew window.
     pub const ISSUED_AT_SECS: &str = "issued_at_secs";

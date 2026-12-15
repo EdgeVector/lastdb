@@ -50,16 +50,19 @@ pub struct RelayClient {
     signing_key: SigningKey,
     signer_hex: String,
     pub(crate) database_hex: String,
-    device_hex: String,
+    /// The host of `base` that every request signature covers.
+    host: String,
 }
 
 impl RelayClient {
+    /// A client of `actor` on `database_id`. `_stream` is the caller's stream; a request no
+    /// longer names it (the relay protocol has no stream header), so the client keeps none.
     pub fn new(
         base: &str,
         http: &reqwest::Client,
         actor: &Actor,
         database_id: DatabaseId,
-        stream: StreamId,
+        _stream: StreamId,
     ) -> Self {
         Self {
             base: base.trim_end_matches('/').to_owned(),
@@ -67,7 +70,7 @@ impl RelayClient {
             signing_key: actor.signing_key.clone(),
             signer_hex: actor.signer_hex(),
             database_hex: database_id.to_hex(),
-            device_hex: stream.to_hex(),
+            host: relay_protocol::request_host(base).unwrap_or_default(),
         }
     }
 
@@ -163,9 +166,12 @@ impl RelayClient {
             .entries
             .into_iter()
             .map(|item| match item {
-                ReadItem::Entry(entry) => Ok(*entry),
+                ReadItem::Entry { entry } => Ok(*entry),
                 ReadItem::Segment { .. } => {
                     Err("log.read entries: a log segment, which this client does not read".into())
+                }
+                ReadItem::Unknown => {
+                    Err("log.read entries: an item of a kind this client does not know".into())
                 }
             })
             .collect()
@@ -353,13 +359,13 @@ impl RelayClient {
     }
 
     /// [`relay_protocol::signed_message`] signed by this client's node key.
-    fn sign_headers(&self, path: &str, raw: &[u8]) -> [(&'static str, String); 8] {
+    fn sign_headers(&self, path: &str, raw: &[u8]) -> [(&'static str, String); 7] {
         let nonce = nonce_hex();
         relay_protocol::sign_request_headers(
             &self.signing_key,
             &SignInput {
                 signer: &self.signer_hex,
-                stream: &self.device_hex,
+                host: &self.host,
                 database_id: &self.database_hex,
                 path,
                 body: raw,

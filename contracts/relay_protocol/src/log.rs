@@ -6,8 +6,8 @@ use mutation_log::SignedEntry;
 use serde::{Deserialize, Serialize};
 
 /// `log.append`: signed entries on the caller's streams, or one log segment on the caller's
-/// stream. The untagged variants require exactly one body form, reject `null`, and deny unknown
-/// siblings.
+/// stream. A request: the untagged variants require exactly one body form, reject `null`, and
+/// deny unknown siblings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged, deny_unknown_fields)]
@@ -108,7 +108,6 @@ impl SegmentAppend {
 /// The answer to a `log.append`, counted in entries.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct LogAppendAnswer {
     /// Entries of this call the relay now holds, counting those it held already; for a segment,
     /// the entries the segment holds. Equal to the entries sent when the call succeeds.
@@ -149,7 +148,6 @@ pub struct LogReadRequest {
 /// not the end of a stream: the reader follows `cursor`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct LogReadAnswer {
     /// The entries in stream order; a stored segment stands in its place as one item.
     pub entries: Vec<ReadItem>,
@@ -158,18 +156,27 @@ pub struct LogReadAnswer {
     pub cursor: Option<String>,
 }
 
-/// One item of a `log.read` page.
+/// One item of a `log.read` page, tagged by `kind`: `{"kind": "entry", "entry": <frame>}` or
+/// `{"kind": "segment", "segment": {...}}`. A reader skips an item of a kind it does not know
+/// ([`ReadItem::Unknown`]): its stream reads as having a gap there, so the reader stops that
+/// stream at it, as at any gap, until an upgrade reads the item.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReadItem {
+    /// One signed entry (boxed: the enum would otherwise trip `large_enum_variant`).
+    Entry {
+        /// The entry: its frame in base64url without padding.
+        entry: Box<SignedEntry>,
+    },
     /// A stored log segment, in its place in the stream.
     Segment {
         /// The segment and a presigned download of its blob.
         segment: SegmentRef,
     },
-    /// One signed entry (boxed: the enum would otherwise trip `large_enum_variant`).
-    Entry(Box<SignedEntry>),
+    /// An item of a kind this build does not know. A relay never sends it; a reader skips it.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A stored log segment as `log.read` names it, with the `blob.get` answer for its blob. The
@@ -177,7 +184,6 @@ pub enum ReadItem {
 /// stream, in order, and that the id of the last one is `last_entry_id`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SegmentRef {
     /// The signer, 64 lowercase hex.
     pub signer: String,
@@ -217,7 +223,6 @@ pub struct LogStreamsRequest {
 /// The answer to a `log.streams`. A signer with no stream gets an empty list.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct LogStreamsAnswer {
     /// Streams sorted by signer and stream. A stream whose entry 1 is not stored is not listed.
     pub streams: Vec<StreamHead>,
@@ -226,7 +231,6 @@ pub struct LogStreamsAnswer {
 /// One stream and its contiguous head.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct StreamHead {
     /// Stream signer when listing the entire database. Implicit in a request for one signer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -255,7 +259,6 @@ pub struct LogChangedRequest {
 /// The answer to a `log.changed`, one item for each requested database in request order.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct LogChangedAnswer {
     /// The versions, in the order of the request.
     pub databases: Vec<DatabaseVersion>,
@@ -264,7 +267,6 @@ pub struct LogChangedAnswer {
 /// The version of one database.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct DatabaseVersion {
     /// The database, 64 lowercase hex.
     pub database_id: String,
@@ -322,7 +324,6 @@ pub struct LogTrimRequest {
 /// `done` is false and adds the counts of every answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct LogTrimAnswer {
     /// Nothing more to drop.
     pub done: bool,

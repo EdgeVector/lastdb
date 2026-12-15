@@ -14,7 +14,11 @@
 //! # The rule
 //!
 //! [`PROTOCOL`] is the one version of this contract, and it names the path prefix
-//! (`/relay/v5/`). Every request and answer object refuses unknown fields. A relay answers a
+//! (`/relay/v5/`). A request object refuses unknown fields; an answer, a stored row and a
+//! segment reference read tolerantly: a reader ignores a field it does not know, and skips a
+//! `log.read` item of a kind it does not know. So the contract only grows: a later relay may add
+//! a field to an answer, and an older node reads on (decision
+//! `decision-2026-12-14-lastdb-freeze-once-additive-only-tolerant-readers`). A relay answers a
 //! request that names another protocol with 426 `upgrade_required`. The protocols before the
 //! unified protocol (1 to 4) are gone from this crate.
 //!
@@ -30,8 +34,9 @@
 //!
 //! A request is signed by the Unified signing rule under the label [`REQUEST_LABEL`]:
 //! `Ed25519(signer, "cloud.request" ‖ 0x00 ‖ message)`, with the message of
-//! [`signed_message`]. The protocol number is not in the signed bytes. Nothing stored is
-//! signed with this label.
+//! [`signed_message`]. The message names the host the request is sent to ([`request_host`]),
+//! so a request signed for one relay (DEV) does not verify at another (PROD). The protocol
+//! number is not in the signed bytes. Nothing stored is signed with this label.
 
 mod auth;
 mod blob;
@@ -106,8 +111,6 @@ pub mod headers {
     /// The database the request is about, 64 lowercase hex. It must equal the body's
     /// `database_id`.
     pub const DATABASE_ID: &str = "X-LastDB-Database-Id";
-    /// The caller's stream, 64 lowercase hex. Not part of the signature or the grant gate.
-    pub const STREAM: &str = "X-LastDB-Stream";
     /// Unix seconds when the request was signed (the relay allows 60 seconds either way).
     pub const ISSUED_AT_SECS: &str = "X-LastDB-Issued-At";
     /// 32 random bytes, 64 lowercase hex. The relay refuses a nonce it has seen, and consumes the
@@ -129,9 +132,11 @@ pub fn user_agent(build_version: &str) -> String {
 /// The label a request signature is made under, by the Unified signing rule.
 pub const REQUEST_LABEL: &str = "cloud.request";
 /// The message of a request. Its signature covers `"cloud.request" ‖ 0x00 ‖ message`:
-/// `POST\n<path>\n<signer>\n<database_id>\n<body_sha256 hex>\n<issued_at_secs>\n<nonce>`.
+/// `POST\n<host>\n<path>\n<signer>\n<database_id>\n<body_sha256 hex>\n<issued_at_secs>\n<nonce>`.
+/// `host` is lowercase ([`request_host`]).
 #[must_use]
 pub fn signed_message(
+    host: &str,
     path: &str,
     signer: &str,
     database_id: &str,
@@ -140,6 +145,7 @@ pub fn signed_message(
     nonce: &str,
 ) -> String {
     auth::message_for(
+        &host.to_ascii_lowercase(),
         path,
         [signer, database_id, body_sha256_hex, issued_at_secs, nonce],
     )

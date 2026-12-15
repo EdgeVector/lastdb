@@ -62,6 +62,8 @@ impl StreamHead {
 
 pub(super) struct RelayClient {
     pub(super) base: String,
+    /// The host of `base` that every request signature covers ([`relay_protocol::request_host`]).
+    pub(super) host: String,
     pub(super) signing_key: SigningKey,
     pub(super) signer_hex: String,
     pub(super) stream: String,
@@ -102,8 +104,11 @@ impl RelayClient {
         let transfer =
             relay_transfer::upload_client_with_resolver(Some(std::sync::Arc::clone(&resolver)))?;
         let download = relay_transfer::download_client_with_resolver(Some(resolver))?;
+        let host = relay_protocol::request_host(base)
+            .ok_or_else(|| format!("relay url {base} names no http or https host"))?;
         Ok(Self {
             base: base.trim_end_matches('/').to_owned(),
+            host,
             signing_key,
             signer_hex,
             stream: stream.to_string(),

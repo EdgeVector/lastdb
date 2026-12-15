@@ -36,8 +36,18 @@ pub const BATCH_BYTES: u64 = 2 * 1024 * 1024;
 /// Maximum byte length of a `log.read` cursor token.
 pub const CURSOR_MAX_LEN: usize = 256;
 
-/// Maximum byte length of a single log segment blob accepted on read (16 MiB).
+/// Maximum byte length of a single log segment blob, written and read (16 MiB).
 pub const MAX_SEGMENT_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Maximum byte length of one frame in a log segment, written and read (1 MiB). A relay-level
+/// read cap: a frame of a `log.append` or a `log.read` page is bounded by
+/// [`PLATFORM_PAYLOAD_MAX_BYTES`] already. When `mutation_log` declares `MAX_FRAME_BYTES`, this
+/// cap becomes that constant.
+pub const MAX_SEGMENT_FRAME_BYTES: usize = 1024 * 1024;
+
+/// Maximum byte length of a relay JSON answer a client reads (8 MiB): the 6 MiB
+/// [`PLATFORM_PAYLOAD_MAX_BYTES`] wire cap and room for a gateway's headers.
+pub const MAX_ANSWER_BYTES: usize = 8 * 1024 * 1024;
 
 /// The most stream heads one `blob.drop` may name, the snapshot stream not counted.
 pub const MAX_DROP_HEADS: usize = 1024;

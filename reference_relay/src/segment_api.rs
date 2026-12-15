@@ -59,7 +59,7 @@ fn read_item(
     item: StoredLogItem,
 ) -> ApiResult<ReadItem> {
     match item {
-        StoredLogItem::Entry(entry) => Ok(ReadItem::Entry(entry)),
+        StoredLogItem::Entry(entry) => Ok(ReadItem::Entry { entry }),
         StoredLogItem::Segment { segment: stored } => {
             if !state
                 .store
@@ -98,7 +98,8 @@ pub(crate) fn entries_held(items: &[ReadItem]) -> usize {
         .iter()
         .map(|item| match item {
             ReadItem::Segment { segment } => (segment.last_seq - segment.first_seq + 1) as usize,
-            ReadItem::Entry(_) => 1,
+            ReadItem::Entry { .. } => 1,
+            ReadItem::Unknown => 0,
         })
         .sum()
 }

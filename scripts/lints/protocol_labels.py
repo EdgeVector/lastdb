@@ -31,7 +31,7 @@ LABELS = ("log.create", "log.grant", "log.data", "log.proposal", "log.heads", "l
 # The store bytes of a snapshot (`disk_format::crypto`, `disk_format::binary`, `disk_format::layout`,
 # `disk_format::versions`).
 STORE = ("store.records", "store.blobs", "store.block", "key.blob", "key.blob-nonce", "key.blind",
-         "LDBSTORE", "LDBCUR", "LDBF", "LDBRUN", "LDRCAS1", "LDRCLN1", "lastdb-store")
+         "LDBSTORE", "LDBCUR", "LDBF", "LDBRUN", "LDRCAS1", "LDRCLN1", "lastdb-store", "LDBSEG01")
 LABEL = re.compile(r"(?<![\w.-])(?:" + "|".join(re.escape(label) for label in LABELS + STORE) + r")(?![\w-])")
 LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
 # path -> why a label literal may stand there.

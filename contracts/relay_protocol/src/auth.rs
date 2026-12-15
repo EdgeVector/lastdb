@@ -18,8 +18,10 @@ const SIGNATURE_B64_LEN: usize = 86;
 pub struct SignInput<'a> {
     /// Caller's Ed25519 public key, 64 lowercase hex.
     pub signer: &'a str,
-    /// Caller's stream, 64 lowercase hex.
-    pub stream: &'a str,
+    /// The host the request is sent to, as [`request_host`] reads it from the relay's base URL
+    /// (`api.lastdb.com`, `127.0.0.1:8080`). The signature covers it, so a request signed for
+    /// one relay (DEV) does not verify at another (PROD).
+    pub host: &'a str,
     /// Target database id, 64 lowercase hex.
     pub database_id: &'a str,
     /// Canonical route path (e.g. `Route::LogAppend.path()`).
@@ -32,16 +34,17 @@ pub struct SignInput<'a> {
     pub nonce: &'a str,
 }
 
-/// Sign a relay `POST` request and return the 7 `X-LastDB-*` headers plus `content-type`.
+/// Sign a relay `POST` request and return the 6 `X-LastDB-*` headers plus `content-type`.
 #[must_use]
 pub fn sign_request_headers(
     key: &SigningKey,
     input: &SignInput<'_>,
-) -> [(&'static str, String); 8] {
+) -> [(&'static str, String); 7] {
     let protocol = PROTOCOL;
     let issued_at_secs = input.issued_at_secs.to_string();
     let body_hash = hex_lower(&Sha256::digest(input.body));
     let message = message_for(
+        &host_of(input.host),
         input.path,
         [
             input.signer,
@@ -57,7 +60,6 @@ pub fn sign_request_headers(
         (headers::PROTOCOL, protocol.to_owned()),
         (headers::SIGNER, input.signer.to_owned()),
         (headers::DATABASE_ID, input.database_id.to_owned()),
-        (headers::STREAM, input.stream.to_owned()),
         (headers::ISSUED_AT_SECS, issued_at_secs),
         (headers::NONCE, input.nonce.to_owned()),
         (headers::SIGNATURE, signature),
@@ -67,9 +69,36 @@ pub fn sign_request_headers(
 
 /// The message of a request. `fields` are the signer, the database id, the SHA-256 of the
 /// body in hex, the issue time and the nonce.
-pub(crate) fn message_for(path: &str, fields: [&str; 5]) -> String {
+pub(crate) fn message_for(host: &str, path: &str, fields: [&str; 5]) -> String {
     let [signer, database_id, body_sha256_hex, issued_at_secs, nonce] = fields;
-    format!("POST\n{path}\n{signer}\n{database_id}\n{body_sha256_hex}\n{issued_at_secs}\n{nonce}")
+    format!(
+        "POST\n{host}\n{path}\n{signer}\n{database_id}\n{body_sha256_hex}\n{issued_at_secs}\n{nonce}"
+    )
+}
+
+/// The host a request signature covers: lowercase, as the client and the relay both write it.
+fn host_of(host: &str) -> String {
+    host.to_ascii_lowercase()
+}
+
+/// The host of a relay base URL as a request signature covers it: the authority after
+/// `https://` or `http://`, without user information, lowercase, and without the default port
+/// of its scheme (`:443`, `:80`). This is the value of the HTTP `Host` header a client sends.
+/// `None` for a URL of another scheme or with no host.
+#[must_use]
+pub fn request_host(base_url: &str) -> Option<String> {
+    let (rest, default_port) = if let Some(rest) = base_url.strip_prefix("https://") {
+        (rest, ":443")
+    } else if let Some(rest) = base_url.strip_prefix("http://") {
+        (rest, ":80")
+    } else {
+        return None;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority.rsplit('@').next().unwrap_or_default();
+    let host = authority.to_ascii_lowercase();
+    let host = host.strip_suffix(default_port).unwrap_or(&host).to_owned();
+    (!host.is_empty()).then_some(host)
 }
 
 /// The bytes a request signature covers: `label ‖ 0x00 ‖ message`, the Unified signing rule.
@@ -81,7 +110,7 @@ fn labelled(message: &str) -> Vec<u8> {
     signed
 }
 
-/// The 7 `X-LastDB-*` request header values extracted from an incoming HTTP request.
+/// The 6 `X-LastDB-*` request header values extracted from an incoming HTTP request.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RequestHeaders<'a> {
     /// `X-LastDB-Relay-Protocol`.
@@ -90,8 +119,6 @@ pub struct RequestHeaders<'a> {
     pub signer: Option<&'a str>,
     /// `X-LastDB-Database-Id`.
     pub database_id: Option<&'a str>,
-    /// `X-LastDB-Stream`.
-    pub stream: Option<&'a str>,
     /// `X-LastDB-Issued-At`.
     pub issued_at_secs: Option<&'a str>,
     /// `X-LastDB-Nonce`.
@@ -107,8 +134,6 @@ pub struct VerifiedCaller {
     pub signer: NodeKey,
     /// Signed `X-LastDB-Database-Id` (64 lowercase hex).
     pub database_id: String,
-    /// Validated `X-LastDB-Stream` (64 lowercase hex).
-    pub stream: String,
     /// Signed `X-LastDB-Nonce` (64 lowercase hex), for replay detection.
     pub nonce: String,
 }
@@ -128,12 +153,14 @@ impl VerifiedCaller {
     }
 }
 
-/// Verify the protocol's request headers ([`headers`]) over `path` and raw `body` at `now_secs`.
+/// Verify the protocol's request headers ([`headers`]) over `host`, `path` and raw `body` at
+/// `now_secs`. `host` is the host this relay was reached at, from a source the relay trusts
+/// (the domain name its gateway reports, or the `Host` header of a local relay).
 ///
 /// Enforces:
 /// - `X-LastDB-Relay-Protocol` present (401 `relay_protocol`) and equal to [`PROTOCOL`]
 ///   (426 `request.protocol`)
-/// - 64 lowercase hex on `signer`, `database_id`, `stream`, `nonce`
+/// - 64 lowercase hex on `signer`, `database_id`, `nonce`
 /// - Decimal `issued_at_secs` within `±SKEW_SECS` of `now_secs`
 /// - Non-weak Ed25519 `signer` (`!vk.is_weak()`)
 /// - Exact 86-character unpadded base64url signature verifying
@@ -144,6 +171,7 @@ impl VerifiedCaller {
 /// Returns a [`Refusal`] with the canonical HTTP status and wire field name.
 pub fn verify_request(
     hdrs: &RequestHeaders<'_>,
+    host: &str,
     path: &str,
     body: &[u8],
     now_secs: u64,
@@ -161,9 +189,6 @@ pub fn verify_request(
     let database_id = hdrs
         .database_id
         .ok_or_else(|| Refusal::unauthorized(error_fields::DATABASE_ID))?;
-    let stream = hdrs
-        .stream
-        .ok_or_else(|| Refusal::unauthorized(error_fields::STREAM))?;
     let issued_at_secs = hdrs
         .issued_at_secs
         .ok_or_else(|| Refusal::unauthorized(error_fields::ISSUED_AT_SECS))?;
@@ -174,7 +199,7 @@ pub fn verify_request(
         .signature
         .ok_or_else(|| Refusal::unauthorized(error_fields::SIGNATURE))?;
 
-    validate_formats(signer, database_id, stream, issued_at_secs, nonce)?;
+    validate_formats(signer, database_id, issued_at_secs, nonce)?;
     check_skew(issued_at_secs, now_secs)?;
 
     let key_bytes =
@@ -187,6 +212,7 @@ pub fn verify_request(
     let sig = decode_signature(signature)?;
     let body_hash = hex_lower(&Sha256::digest(body));
     let message = message_for(
+        &host_of(host),
         path,
         [signer, database_id, &body_hash, issued_at_secs, nonce],
     );
@@ -196,7 +222,6 @@ pub fn verify_request(
     Ok(VerifiedCaller {
         signer: NodeKey::from_bytes(key_bytes),
         database_id: database_id.to_owned(),
-        stream: stream.to_owned(),
         nonce: nonce.to_owned(),
     })
 }
@@ -204,7 +229,6 @@ pub fn verify_request(
 fn validate_formats(
     signer: &str,
     database_id: &str,
-    stream: &str,
     issued_at_secs: &str,
     nonce: &str,
 ) -> Result<(), Refusal> {
@@ -213,9 +237,6 @@ fn validate_formats(
     }
     if !is_hex64(database_id) {
         return Err(Refusal::unauthorized(error_fields::DATABASE_ID));
-    }
-    if !is_hex64(stream) {
-        return Err(Refusal::unauthorized(error_fields::STREAM));
     }
     if issued_at_secs.is_empty()
         || issued_at_secs.len() > 20

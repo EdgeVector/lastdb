@@ -56,6 +56,10 @@ Format 30 (2026-12-15) uses the words of `contracts/glossary.toml` in the sync f
 of the same decision): `creation.json` replaces `birth.json`, the `sweep-*` files replace
 `reclaim-*`, and the stored snapshot, sweep and catch-up rows name `seq`, `last_seq`, `owner`,
 `creation_entry_id`, `blob_id`, `manifest_blob_id` and `time`.
+Format 31 (2026-12-15) changes no stored file. It marks the relay protocol change that an older
+build cannot speak: a request signature covers the host of the relay, `X-LastDB-Stream` is gone,
+a `log.read` item is tagged by `kind` and a segment blob starts with `LDBSEG01`. A home of
+format 30 moves with the one-time move, like any other format change.
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 

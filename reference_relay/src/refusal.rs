@@ -95,7 +95,7 @@ pub(crate) async fn auth_and_refuse(
     let Ok(bytes) = to_bytes(body, crate::PLATFORM_PAYLOAD_MAX_BYTES).await else {
         return ApiError::invalid(error_fields::BODY).into_response();
     };
-    let caller = match auth::verify_request(&parts.headers, parts.uri.path(), &bytes) {
+    let caller = match auth::verify_request(&parts.headers, &parts.uri, parts.uri.path(), &bytes) {
         Ok(caller) => caller,
         Err(err) => return err.into_response(),
     };

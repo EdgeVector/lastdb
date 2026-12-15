@@ -125,9 +125,9 @@ version that caused it.
 
 ### Request signature (`nodeSignature`)
 
-Every request carries the 7 required headers from `relay_protocol::headers` (`X-LastDB-Relay-Protocol`,
-`X-LastDB-Signer`, `X-LastDB-Database-Id`, `X-LastDB-Stream`, `X-LastDB-Issued-At`,
-`X-LastDB-Nonce`, `X-LastDB-Signature`). The Ed25519 signature (86-character unpadded base64url)
+Every request carries the 6 required headers from `relay_protocol::headers` (`X-LastDB-Relay-Protocol`,
+`X-LastDB-Signer`, `X-LastDB-Database-Id`, `X-LastDB-Issued-At`, `X-LastDB-Nonce`,
+`X-LastDB-Signature`). The Ed25519 signature (86-character unpadded base64url)
 is computed by `relay_protocol::sign_request_headers` and verified by `relay_protocol::verify_request`:
 
 | Header | Role |
@@ -135,16 +135,21 @@ is computed by `relay_protocol::sign_request_headers` and verified by `relay_pro
 | `X-LastDB-Relay-Protocol` | the protocol of the path: `"5"` (`relay_protocol::PROTOCOL`) under `/relay/v5/`; any other value → **426** `upgrade_required` |
 | `X-LastDB-Signer` | caller’s non-weak Ed25519 public key (64 lowercase hex) |
 | `X-LastDB-Database-Id` | target database id (64 lowercase hex, must match body `database_id`) |
-| `X-LastDB-Stream` | caller’s device stream id (64 lowercase hex; required header, not signed or grant-gated) |
 | `X-LastDB-Issued-At` | unix seconds (skew ±`relay_protocol::SKEW_SECS`, 60 s) |
 | `X-LastDB-Nonce` | 32 random bytes as 64 lowercase hex (replay protection ≥2× skew retention) |
 | `X-LastDB-Signature` | 86-char unpadded base64url Ed25519 signature over `signed_message` |
 
-Wire lines (`relay_protocol::signed_message`):
+Wire lines (`relay_protocol::signed_message`), signed as `"cloud.request" ‖ 0x00 ‖ message`:
 
 ```
-POST\n<path>\n<protocol>\n<signer>\n<database_id>\n<body_sha256 hex>\n<issued_at>\n<nonce>
+POST\n<host>\n<path>\n<signer>\n<database_id>\n<body_sha256 hex>\n<issued_at>\n<nonce>
 ```
+
+`<host>` is the host the request is sent to, lowercase, without the default port of its scheme
+(`relay_protocol::request_host` of the relay's base URL: the HTTP `Host` value). The relay
+verifies against the host it serves, from a source it trusts (LastDB Cloud: the domain name the
+API gateway reports; the reference relay: the `Host` of the request). So a request signed for
+one relay, DEV, does not verify at another, PROD, inside the clock window.
 
 Bad, replayed, weak-key, out-of-skew, or missing signature headers → **401** `unauthorized`.
 
@@ -432,11 +437,13 @@ The relay cannot hash entries it does not hold, so `last_entry_id` is the owner'
 statement, as the blob's content is. A reader checks both (below). A false statement can
 only damage the owner's own database.
 
-**`log.read`.** A stored segment appears in `entries` in its place in the stream, as an
-object with one field:
+**`log.read`.** Every item of `entries` is tagged by `kind`: an entry is
+`{"kind": "entry", "entry": "<frame>"}`, and a stored segment appears in its place in the
+stream as:
 
 ```json
 {
+  "kind": "segment",
   "segment": {
     "signer": "<hex64>", "stream": "<hex64>",
     "first_seq": 101, "last_seq": 190, "last_entry_id": "<hex64>",
@@ -448,12 +455,16 @@ object with one field:
 
 `url`, `headers` and `expires_at_ms` are the answer `blob.get` gives for that digest (if
 the segment's blob is missing, `log.read` answers 404 `not_found`, field `segment.blob_id`).
-A segment counts as one item toward `limit`. A read from `from_seq` starts with the segment
+A segment counts as one item toward `limit`. A reader skips an item of a `kind` it does not
+know: the node ends the page before it, with no cursor, so that stream reads as ending there
+until a build that knows the kind reads on. A read from `from_seq` starts with the segment
 that holds `from_seq` when one does, so the first segment of a page can start below
 `from_seq`; later items continue it without a gap. A cursor after a segment names
 `last_seq + 1`.
 
-The reader rejects a segment with `bytes == 0` or above 16 MiB (`MAX_SEGMENT_BYTES`), fetches
+The reader rejects a segment with `bytes == 0` or above 16 MiB (`MAX_SEGMENT_BYTES`), a blob
+that does not start with the 8-byte magic `LDBSEG01` (`relay_protocol::SEGMENT_MAGIC`), or a
+frame in it above 1 MiB (`MAX_SEGMENT_FRAME_BYTES`), fetches
 up to 8 segments of a page concurrently, downloads the blob, checks its SHA-256 and length,
 and checks that it holds exactly the entries `first_seq` through `last_seq` of that stream, in
 order, and that the hash of the last is `last_entry_id`. A mismatch is an error, as a bad entry
@@ -834,9 +845,11 @@ unified LastDB protocol: no earlier protocol is kept in this repository, and no 
 earlier form. A new route or schema can be added within the protocol. Existing routes and
 schemas stay fixed, including their optional fields and error codes.
 
-- Request and answer types refuse fields they do not know (`deny_unknown_fields`). A relay
-  never silently drops what a newer node asked for, and a node never silently drops what a
-  newer relay answered.
+- Request types refuse fields they do not know (`deny_unknown_fields`): a relay never silently
+  drops what a newer node asked for. Answers, stored rows and segment references read
+  tolerantly: a reader ignores a field it does not know and skips a `log.read` item of a `kind`
+  it does not know, so a later relay may add to an answer and an older node reads on
+  (`decision-2026-12-14-lastdb-freeze-once-additive-only-tolerant-readers`).
 - A signed entry is its frame (`contracts/mutation_log/src/frame.rs`): `signer(32) ‖
   signature(64) ‖ label ‖ 0x00 ‖ database(32) ‖ stream(32) ‖ seq(8) ‖ prev(32) ‖ time(8) ‖
   needs(6) ‖ written_by(6) ‖ n(2) ‖ n×seen(32) ‖ body`. `needs` and `written_by` are LastDB
@@ -866,14 +879,16 @@ schemas stay fixed, including their optional fields and error codes.
   0.24.0".
 - A request is signed by the same rule under the label `cloud.request`
   (`relay_protocol::REQUEST_LABEL`): the signature covers `"cloud.request" ‖ 0x00 ‖ message`.
-  The protocol number is in the path and in `X-LastDB-Relay-Protocol`, and the path is signed.
-- A log segment is the frames of its entries, each after its four-byte big-endian length
-  (`relay_protocol::encode_segment`, `segment_frames`, `decode_segment`).
+  The protocol number is in the path and in `X-LastDB-Relay-Protocol`; the host and the path
+  are signed.
+- A log segment is the 8-byte magic `LDBSEG01`, then the frames of its entries, each after its
+  four-byte big-endian length (`relay_protocol::encode_segment`, `segment_frames`,
+  `decode_segment`).
 - The version of the contract is `relay_protocol::PROTOCOL` and nothing else. There is no
   revision within a protocol, and a relay announces none.
 - A relay stores the frame its writer signed under a row that names its own version:
-  `relay_protocol::StoredRow`, `{"row": 2, "entry": "<frame>"}` or `{"row": 2, "segment":
-  {...}}`. No other row is read.
+  `relay_protocol::StoredRow`, `{"row": 3, "entry": "<frame>"}` or `{"row": 3, "segment":
+  {...}}`. No other row version is read; a field the reader does not know is ignored.
 
 - LastDB Cloud serves everything a released node speaks. A node that names a protocol the relay
   does not serve gets 426 `upgrade_required`, holds the sync of that database and reports

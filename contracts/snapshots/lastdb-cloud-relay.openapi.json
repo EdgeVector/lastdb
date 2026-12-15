@@ -2,7 +2,6 @@
   "components": {
     "schemas": {
       "BlobDropAnswer": {
-        "additionalProperties": false,
         "description": "The answer to a `blob.drop`.",
         "properties": {
           "absent": {
@@ -64,7 +63,6 @@
         "type": "object"
       },
       "BlobGetAnswer": {
-        "additionalProperties": false,
         "description": "The answer to a `blob.get`: exactly one download path, a presigned URL.",
         "properties": {
           "blob_id": {
@@ -121,7 +119,6 @@
         "type": "object"
       },
       "BlobListAnswer": {
-        "additionalProperties": false,
         "description": "One page of a `blob.list`, at most 1,000 blobs.",
         "properties": {
           "blobs": {
@@ -166,7 +163,6 @@
         "type": "object"
       },
       "BlobListed": {
-        "additionalProperties": false,
         "description": "One committed blob.",
         "properties": {
           "blob_id": {
@@ -186,7 +182,6 @@
         "type": "object"
       },
       "BlobPutAnswer": {
-        "additionalProperties": false,
         "description": "The answer to a `blob.put`.",
         "properties": {
           "blob_id": {
@@ -261,7 +256,6 @@
         ]
       },
       "DatabaseResetAnswer": {
-        "additionalProperties": false,
         "description": "The answer to a `database.reset`.",
         "properties": {
           "blobs_deleted": {
@@ -315,7 +309,6 @@
         "type": "object"
       },
       "DatabaseVersion": {
-        "additionalProperties": false,
         "description": "The version of one database.",
         "properties": {
           "database_id": {
@@ -336,7 +329,6 @@
         "type": "object"
       },
       "ErrorAnswer": {
-        "additionalProperties": false,
         "description": "The body of every answer other than 200.",
         "properties": {
           "code": {
@@ -438,7 +430,6 @@
         ]
       },
       "GrantDenial": {
-        "additionalProperties": false,
         "description": "The grant index a relay consulted for a 403 with field `grant`.",
         "properties": {
           "any_read": {
@@ -500,7 +491,6 @@
         "type": "object"
       },
       "GrantSubject": {
-        "additionalProperties": false,
         "description": "One grant record a relay consulted.",
         "properties": {
           "grantee": {
@@ -524,7 +514,6 @@
         "type": "object"
       },
       "LogAppendAnswer": {
-        "additionalProperties": false,
         "description": "The answer to a `log.append`, counted in entries.",
         "properties": {
           "duplicate": {
@@ -543,7 +532,7 @@
         "type": "object"
       },
       "LogAppendRequest": {
-        "description": "`log.append`: signed entries on the caller's streams, or one log segment on the caller's\nstream. The untagged variants require exactly one body form, reject `null`, and deny unknown\nsiblings.",
+        "description": "`log.append`: signed entries on the caller's streams, or one log segment on the caller's\nstream. A request: the untagged variants require exactly one body form, reject `null`, and\ndeny unknown siblings.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -589,7 +578,6 @@
         ]
       },
       "LogChangedAnswer": {
-        "additionalProperties": false,
         "description": "The answer to a `log.changed`, one item for each requested database in request order.",
         "properties": {
           "databases": {
@@ -628,7 +616,6 @@
         "type": "object"
       },
       "LogReadAnswer": {
-        "additionalProperties": false,
         "description": "One page of a `log.read`. A page stops before the answer would pass 6 MB, so a short page is\nnot the end of a stream: the reader follows `cursor`.",
         "properties": {
           "cursor": {
@@ -703,7 +690,6 @@
         "type": "object"
       },
       "LogStreamsAnswer": {
-        "additionalProperties": false,
         "description": "The answer to a `log.streams`. A signer with no stream gets an empty list.",
         "properties": {
           "streams": {
@@ -741,7 +727,6 @@
         "type": "object"
       },
       "LogTrimAnswer": {
-        "additionalProperties": false,
         "description": "The answer to a `log.trim`. A call does a bounded amount of work; the caller repeats while\n`done` is false and adds the counts of every answer.",
         "properties": {
           "done": {
@@ -792,25 +777,56 @@
         "type": "object"
       },
       "ReadItem": {
-        "description": "One item of a `log.read` page.",
+        "description": "One item of a `log.read` page, tagged by `kind`: `{\"kind\": \"entry\", \"entry\": <frame>}` or\n`{\"kind\": \"segment\", \"segment\": {...}}`. A reader skips an item of a kind it does not know\n([`ReadItem::Unknown`]): its stream reads as having a gap there, so the reader stops that\nstream at it, as at any gap, until an upgrade reads the item.",
         "oneOf": [
           {
-            "additionalProperties": false,
+            "description": "One signed entry (boxed: the enum would otherwise trip `large_enum_variant`).",
+            "properties": {
+              "entry": {
+                "$ref": "#/components/schemas/SignedEntry",
+                "description": "The entry: its frame in base64url without padding."
+              },
+              "kind": {
+                "const": "entry",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "entry"
+            ],
+            "type": "object"
+          },
+          {
             "description": "A stored log segment, in its place in the stream.",
             "properties": {
+              "kind": {
+                "const": "segment",
+                "type": "string"
+              },
               "segment": {
                 "$ref": "#/components/schemas/SegmentRef",
                 "description": "The segment and a presigned download of its blob."
               }
             },
             "required": [
+              "kind",
               "segment"
             ],
             "type": "object"
           },
           {
-            "$ref": "#/components/schemas/SignedEntry",
-            "description": "One signed entry (boxed: the enum would otherwise trip `large_enum_variant`)."
+            "description": "An item of a kind this build does not know. A relay never sends it; a reader skips it.",
+            "properties": {
+              "kind": {
+                "const": "unknown",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -857,7 +873,6 @@
         "type": "object"
       },
       "SegmentRef": {
-        "additionalProperties": false,
         "description": "A stored log segment as `log.read` names it, with the `blob.get` answer for its blob. The\nreader checks that the blob holds exactly entries `first_seq` through `last_seq` of the\nstream, in order, and that the id of the last one is `last_entry_id`.",
         "properties": {
           "blob_id": {
@@ -978,7 +993,6 @@
         "type": "object"
       },
       "StoredRow": {
-        "additionalProperties": false,
         "description": "One stored row: exactly one of `entry` and `segment`.",
         "properties": {
           "entry": {
@@ -1015,7 +1029,6 @@
         "type": "object"
       },
       "StoredSegment": {
-        "additionalProperties": false,
         "description": "A stored log segment: the appended segment and its signer. The entries are in its blob.",
         "properties": {
           "blob_id": {
@@ -1062,7 +1075,6 @@
         "type": "object"
       },
       "StreamHead": {
-        "additionalProperties": false,
         "description": "One stream and its contiguous head.",
         "properties": {
           "head_entry_id": {
@@ -1121,7 +1133,6 @@
         "type": "object"
       },
       "Upload": {
-        "additionalProperties": false,
         "description": "A presigned upload. The client sends exactly `headers` (they carry the checksum the store\nenforces), except `content-length`, which it sets itself.",
         "properties": {
           "expires_at_ms": {
@@ -1150,7 +1161,7 @@
     }
   },
   "info": {
-    "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md. Every request object and every answer object is closed: an unknown field is refused. A signed entry is one string: the exact bytes of its frame in base64url without padding.",
+    "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md. Every request object is closed: a relay refuses an unknown field. Every answer object is open: a client ignores a field it does not know, and skips a `log.read` item of a `kind` it does not know. The request signature covers the host the request is sent to (`relay_protocol::signed_message`). A signed entry is one string: the exact bytes of its frame in base64url without padding.",
     "title": "LastDB relay protocol",
     "version": "5"
   },
@@ -1181,15 +1192,6 @@
           {
             "in": "header",
             "name": "X-LastDB-Database-Id",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-LastDB-Stream",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -1362,15 +1364,6 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Stream",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
             "name": "X-LastDB-Issued-At",
             "required": true,
             "schema": {
@@ -1525,15 +1518,6 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Stream",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
             "name": "X-LastDB-Issued-At",
             "required": true,
             "schema": {
@@ -1670,15 +1654,6 @@
           {
             "in": "header",
             "name": "X-LastDB-Database-Id",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-LastDB-Stream",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -1851,15 +1826,6 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Stream",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
             "name": "X-LastDB-Issued-At",
             "required": true,
             "schema": {
@@ -2006,15 +1972,6 @@
           {
             "in": "header",
             "name": "X-LastDB-Database-Id",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-LastDB-Stream",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2187,15 +2144,6 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Stream",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
             "name": "X-LastDB-Issued-At",
             "required": true,
             "schema": {
@@ -2332,15 +2280,6 @@
           {
             "in": "header",
             "name": "X-LastDB-Database-Id",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-LastDB-Stream",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2513,15 +2452,6 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Stream",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
             "name": "X-LastDB-Issued-At",
             "required": true,
             "schema": {
@@ -2666,15 +2596,6 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Stream",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
             "name": "X-LastDB-Issued-At",
             "required": true,
             "schema": {
@@ -2799,10 +2720,14 @@
   },
   "x-relay-limits": {
     "list_page": 1000,
+    "max_answer_bytes": 8388608,
     "max_batch": 90,
     "max_changed_databases": 64,
     "max_drop_digests": 25,
     "max_drop_heads": 1024,
-    "max_member_future_skew_ms": 300000
+    "max_member_future_skew_ms": 300000,
+    "max_segment_bytes": 16777216,
+    "max_segment_frame_bytes": 1048576,
+    "platform_payload_max_bytes": 6291456
   }
 }
