@@ -82,6 +82,7 @@ jobs:
         id: list
         env:
           GH_TOKEN: ${{ github.token }}
+          NODE_LIST_BUCKET: ${{ vars.NODE_LIST_BUCKET }}
           ENV_NAME: dev
           TAG: ${{ inputs.tag }}
           RUN_NAME: ${{ github.event.workflow_run.name }}
@@ -222,6 +223,7 @@ jobs:
       - name: List the release
         env:
           GH_TOKEN: ${{ github.token }}
+          NODE_LIST_BUCKET: ${{ vars.NODE_LIST_BUCKET }}
           ENV_NAME: prod
           TAG: ${{ needs.publish-dev.outputs.tag }}
         run: |

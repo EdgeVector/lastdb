@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import sys
 import time
 import urllib.error
@@ -108,14 +107,6 @@ def pinned_keys(env, extra=()):
 def object_url(index, channel, target, operation):
     key = _contract.SIGNED_OBJECTS[operation][1].format(channel=channel, target=target)
     return f"{index}/{key}"
-
-
-def s3_location(index):
-    parts = urllib.parse.urlsplit(index)
-    match = re.fullmatch(r"([a-z0-9][a-z0-9.-]+[a-z0-9])\.s3\.([a-z0-9-]+)\.amazonaws\.com", parts.netloc)
-    if parts.scheme != "https" or match is None:
-        raise ListError("node_index is not an S3 virtual-host HTTPS URL")
-    return match[1], match[2], parts.path.strip("/")
 
 
 # ---------------------------------------------------------------- reading
