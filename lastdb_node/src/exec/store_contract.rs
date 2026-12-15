@@ -4,7 +4,6 @@
 //! fails to compile here instead of failing at a request. The store counts in `usize` and
 //! `u32`; the contract counts in `u64`.
 
-use chrono::SecondsFormat;
 use disk_format::dto_store::RecordDeleteLedgerRow;
 use disk_format::dto_store_replay::{KeyWorkPhaseRow, KeyWorkRow};
 use fold_db::db_operations::{AlternateIndexReport, SchemaStorage, SchemaStorageReport};
@@ -29,11 +28,14 @@ fn count(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
 }
 
+/// Milliseconds since the Unix epoch as the contract's `u64`. A time before the epoch is 0.
+fn epoch_ms(millis: i64) -> u64 {
+    u64::try_from(millis).unwrap_or(0)
+}
+
 pub(in crate::exec) fn schema_storage_report(report: SchemaStorageReport) -> DbSchemaStorageReport {
     DbSchemaStorageReport {
-        measured_at: report
-            .measured_at
-            .to_rfc3339_opts(SecondsFormat::AutoSi, true),
+        measured_at_ms: epoch_ms(report.measured_at.timestamp_millis()),
         heavy: report.heavy,
         per_schema: report.per_schema.into_iter().map(schema_storage).collect(),
         total_logical_bytes: report.total_logical_bytes,
@@ -71,9 +73,9 @@ pub(in crate::exec) fn cleanup_status(status: NativeCleanupStatus) -> DbCleanupS
         scope: status.scope,
         main_home: status.main_home,
         cas_home: status.cas_home,
-        requested_at: status.requested_at,
+        requested_at_ms: status.requested_at.map(|secs| secs.saturating_mul(1000)),
         target: status.target.map(cleanup_boundary),
-        completed_at: status.completed_at,
+        completed_at_ms: status.completed_at.map(|secs| secs.saturating_mul(1000)),
         completed_through: status.completed_through.map(cleanup_boundary),
         merge_steps_since_resume: status.merge_steps_since_resume,
         main: cleanup_home(&status.main),
@@ -194,7 +196,10 @@ fn logical_inventory(inventory: &LogicalInventory) -> DbLogicalInventory {
 pub(in crate::exec) fn delete_ledger_entry(row: RecordDeleteLedgerRow) -> DbDeleteLedgerEntry {
     DbDeleteLedgerEntry {
         verb: row.verb,
-        at: row.at,
+        // The ledger stores an RFC 3339 time that this node wrote; a row that does not parse
+        // reports 0.
+        at_ms: chrono::DateTime::parse_from_rfc3339(&row.at)
+            .map_or(0, |time| epoch_ms(time.timestamp_millis())),
         caller: row.caller,
         schema: row.schema,
         key_fingerprint: row.key_fingerprint,

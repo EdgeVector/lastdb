@@ -53,12 +53,13 @@ pub(super) fn health_ok(socket: &Path) -> bool {
     probe_health(socket).is_ok()
 }
 
-/// The pid and start time the daemon reports, and its build.
+/// The pid and start time (Unix seconds, as the flush receipt and the handoff keep it) the
+/// daemon reports, and its build.
 pub(super) fn boot_identity(socket: &Path) -> Result<(u32, u64, String), String> {
     let reply = client(socket)
         .get::<SystemBootRoute>()
         .map_err(|error| format!("boot identity: {}", describe(&error)))?;
-    Ok((reply.pid, reply.process_start_ts, reply.build))
+    Ok((reply.pid, reply.process_start_ms / 1000, reply.build))
 }
 
 pub(super) fn writer_failed(socket: &Path) -> Result<bool, String> {

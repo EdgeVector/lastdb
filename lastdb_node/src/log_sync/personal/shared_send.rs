@@ -44,7 +44,7 @@ pub(super) async fn member(
             Some(message.clone()),
             Some(BlockedUploadStatus {
                 seq: status.acked + 1,
-                time: None,
+                time_ms: None,
                 reason: message,
             }),
             false,

@@ -22,7 +22,8 @@ pub struct EarningsJson {
     pub cleared_cents: u64,
     pub credited_cents: u64,
     pub clawed_back_cents: u64,
-    pub clearing_hold_days: u64,
+    /// How long an earning is pending before it clears, in milliseconds.
+    pub clearing_hold_ms: u64,
 }
 
 /// `lastdb app earnings credit --json`.
@@ -47,7 +48,8 @@ pub struct DevKeySavedJson {
     pub saved: bool,
     pub key_file: String,
     pub prefix: String,
-    pub created_at: i64,
+    /// When the key was created, in milliseconds since the Unix epoch.
+    pub created_at_ms: u64,
     pub environment: String,
 }
 
@@ -59,7 +61,8 @@ pub struct DevKeyShownJson {
     pub saved: bool,
     pub key: String,
     pub prefix: String,
-    pub created_at: i64,
+    /// When the key was created, in milliseconds since the Unix epoch.
+    pub created_at_ms: u64,
     pub environment: String,
 }
 
@@ -78,10 +81,12 @@ pub struct DevKeyListJson {
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevKeyRowJson {
     pub prefix: String,
-    pub created_at: i64,
-    /// Null when the key was never used.
-    #[cfg_attr(feature = "schema", schemars(with = "Nullable<i64>"))]
-    pub last_used_at: Option<i64>,
+    /// When the key was created, in milliseconds since the Unix epoch.
+    pub created_at_ms: u64,
+    /// When the key was last used, in milliseconds since the Unix epoch. Null when the key was
+    /// never used.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub last_used_at_ms: Option<u64>,
     pub is_active: bool,
     /// The delegate key of a CI publish key; absent on an ordinary developer key.
     #[serde(default, deserialize_with = "crate::some")]
@@ -114,7 +119,8 @@ pub struct PublishKeyCreatedJson {
     /// The one app the key may publish; null when it may publish any app of the account.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub app_id: Option<String>,
-    pub created_at: i64,
+    /// When the key was created, in milliseconds since the Unix epoch.
+    pub created_at_ms: u64,
     pub delegate_key: String,
     pub environment: String,
     pub prefix: String,

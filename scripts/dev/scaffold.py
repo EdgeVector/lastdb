@@ -86,9 +86,9 @@ def starter_manifest(app_id):
             },
         }],
         "install": {
-            "prepare": [{"argv": ["bun", "install", "--frozen-lockfile"], "timeout_s": 300}],
+            "prepare": [{"argv": ["bun", "install", "--frozen-lockfile"], "timeout_ms": 300_000}],
             "links": [{"source": launcher, "command": app_id}],
-            "probe": [{"argv": [f"./{launcher}", "--version"], "timeout_s": 10}],
+            "probe": [{"argv": [f"./{launcher}", "--version"], "timeout_ms": 10_000}],
         },
     }
 

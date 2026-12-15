@@ -213,9 +213,9 @@ impl Sum {
             });
         CliOpsSinceJson {
             window: CliOpsWindow {
-                since_secs,
-                from_ts: self.from_ts,
-                to_ts: self.from_ts.map(|_| self.to_ts),
+                since_ms: since_secs.saturating_mul(1000),
+                from_ms: self.from_ts.map(|secs| secs.saturating_mul(1000)),
+                to_ms: self.from_ts.map(|_| self.to_ts.saturating_mul(1000)),
                 lines: self.lines,
                 daemons: self.daemons.len() as u64,
                 builds: self.builds.into_iter().collect(),

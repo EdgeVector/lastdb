@@ -48,8 +48,10 @@ pub struct StatusDatabasesSummary {
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct NodeStatusBody {
     pub build: BuildInfo,
-    pub process_start_ts: u64,
-    pub uptime_secs: u64,
+    /// When the daemon started, in milliseconds since the Unix epoch.
+    pub process_start_ms: u64,
+    /// How long the daemon has run, in milliseconds.
+    pub uptime_ms: u64,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusUdsPool>"))]
     pub uds: Option<StatusUdsPool>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusUdsPool>"))]

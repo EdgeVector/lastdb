@@ -174,7 +174,7 @@ def prepare_tarball_release(source, version_str, commit_fn, preview_fn, run_fn):
     manifest = json.loads(manifest_path.read_text())
     manifest["version"] = version_str
     probe_list = manifest.setdefault("install", {}).setdefault("probe", [])
-    af_probe = {"argv": [f"./bin/{APP}", "af-unix-probe"], "timeout_s": 10}
+    af_probe = {"argv": [f"./bin/{APP}", "af-unix-probe"], "timeout_ms": 10_000}
     if af_probe not in probe_list:
         probe_list.append(af_probe)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")

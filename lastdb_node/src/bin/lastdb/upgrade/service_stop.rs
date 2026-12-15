@@ -67,8 +67,11 @@ fn force_window(label: &str) -> Result<Option<u64>, String> {
 /// The stop window of the job for `--status`, and the time a clean stop of the node needs.
 pub(super) fn stop_window_report(label: &str, stop_timeout_secs: u64) -> UpgradeStopWindowJson {
     UpgradeStopWindowJson {
-        granted_secs: force_window(label).ok().flatten(),
-        needed_secs: needed_stop_secs(Some(stop_timeout_secs)),
+        granted_ms: force_window(label)
+            .ok()
+            .flatten()
+            .map(|secs| secs.saturating_mul(1000)),
+        needed_ms: needed_stop_secs(Some(stop_timeout_secs)).saturating_mul(1000),
         source: if is_mac() {
             "launchd exit timeout"
         } else {

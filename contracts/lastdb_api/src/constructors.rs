@@ -279,10 +279,9 @@ impl crate::databases_req::DatabasesRemoveMemberRequest {
 impl crate::databases_req::DatabasesRetention {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(ttl_ms: u64) -> Self {
         Self {
-            ttl_days: None,
-            ttl_ms: None,
+            ttl_ms,
             confirm_expire_existing: None,
         }
     }

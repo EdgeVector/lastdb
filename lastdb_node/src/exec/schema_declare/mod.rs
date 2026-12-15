@@ -72,8 +72,8 @@ fn calling_app_id(header: Option<&str>) -> Option<String> {
 
 fn manifest_retention(retention: &DatabasesRetention) -> Result<ManifestRetention, HostError> {
     Ok(ManifestRetention {
-        ttl_days: retention.ttl_days,
-        ttl_seconds: retention.ttl_ms.map(whole_seconds).transpose()?,
+        ttl_days: None,
+        ttl_seconds: Some(whole_seconds(retention.ttl_ms)?),
         confirm_expire_existing: retention.confirm_expire_existing,
     })
 }

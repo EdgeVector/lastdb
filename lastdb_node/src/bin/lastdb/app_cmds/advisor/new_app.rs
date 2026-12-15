@@ -74,9 +74,9 @@ fn is_valid_scaffold_app_id(value: &str) -> bool {
 fn manifest(app_id: &str) -> AppManifest {
     let schema = format!("{app_id}/Note");
     let launcher = format!("bin/{app_id}");
-    let step = |argv: Vec<String>, timeout_s: u64| InstallStep {
+    let step = |argv: Vec<String>, timeout_ms: u64| InstallStep {
         argv,
-        timeout_s,
+        timeout_ms,
         accept_exit: vec![0],
     };
     let fields = [
@@ -98,11 +98,11 @@ fn manifest(app_id: &str) -> AppManifest {
         install: AppInstall {
             prepare: vec![step(
                 vec!["bun".into(), "install".into(), "--frozen-lockfile".into()],
-                300,
+                300_000,
             )],
             post_install: Vec::new(),
             uninstall: Vec::new(),
-            probe: vec![step(vec![format!("./{launcher}"), "--version".into()], 10)],
+            probe: vec![step(vec![format!("./{launcher}"), "--version".into()], 10_000)],
             links: vec![InstallLink {
                 source: launcher,
                 command: app_id.to_owned(),

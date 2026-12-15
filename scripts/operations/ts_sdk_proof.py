@@ -137,7 +137,7 @@ try {
   assert.equal(versionCalls, 3);
   versionCalls = 0;
   await assert.rejects(
-    () => spyClient.appVersion({ retry: { attempts: 2, firstDelayMs: 1, maxWaitSecs: 1 } }),
+    () => spyClient.appVersion({ retry: { attempts: 2, firstDelayMs: 1, maxWaitMs: 1000 } }),
     (err) => err instanceof BusyError && err.retryable,
   );
   assert.equal(versionCalls, 2);

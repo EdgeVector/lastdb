@@ -216,8 +216,9 @@ pub struct StatusCloudUsage {
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusBlockedUpload {
     pub seq: u64,
+    /// The entry's time in milliseconds; null when the node has not read the entry.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub time: Option<u64>,
+    pub time_ms: Option<u64>,
     pub reason: String,
 }
 

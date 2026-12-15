@@ -121,7 +121,7 @@ def prove_cross_namespace_refusals(sock, database):
     expect_refused(sock, APP_B, declare_request(database, edit_mark, APP_A), 403, "permission_denied", key_msg)
     clear_mark = decl(SCHEMA, {"a": "string", "b": "string"}, keys={"b": {"alternate_key": False}})
     expect_refused(sock, APP_B, declare_request(database, clear_mark, APP_A), 403, "permission_denied", key_msg)
-    expect_refused(sock, APP_B, declare_request(database, SUBSET_B, APP_A, retention={"ttl_days": 7}),
+    expect_refused(sock, APP_B, declare_request(database, SUBSET_B, APP_A, retention={"ttl_ms": 604_800_000}),
                    403, "permission_denied", f"app '{APP_B}' may not configure retention on namespace '{APP_A}'")
 
     for bad_schema in (

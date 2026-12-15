@@ -269,7 +269,9 @@ pub struct DropSchemaReply {
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct BootReply {
     pub pid: u32,
-    pub process_start_ts: u64,
+    /// When this job started, in milliseconds since the Unix epoch. A process that restarted
+    /// itself in place keeps the time of its first start.
+    pub process_start_ms: u64,
     pub build: String,
     pub restart_cause: RestartCauseClean,
 }

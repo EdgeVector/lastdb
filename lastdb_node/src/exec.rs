@@ -172,7 +172,8 @@ pub(in crate::exec) async fn node_route(
     }
     if matched.is::<OpsRoute>() {
         return call!(OpsRoute, no_body, req, |_request| {
-            let up = fold_db::clock::unix_secs().saturating_sub(host.process_start_ts);
+            let up = fold_db::clock::unix_millis()
+                .saturating_sub(host.process_start_ts.saturating_mul(1000));
             Ok::<_, Error>(host.ops.snapshot(up))
         });
     }
@@ -190,7 +191,7 @@ pub(in crate::exec) async fn node_route(
         return call!(SystemBootRoute, no_body, req, |_request| Ok::<_, Error>(
             lastdb_api::BootReply {
                 pid: std::process::id(),
-                process_start_ts: host.process_start_ts,
+                process_start_ms: host.process_start_ts.saturating_mul(1000),
                 build: crate::version::build_version().to_owned(),
                 restart_cause: lastdb_api::owner::RestartCauseClean,
             }

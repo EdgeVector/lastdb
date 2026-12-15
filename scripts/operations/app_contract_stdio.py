@@ -78,7 +78,7 @@ def exercise(app):
         launcher = source / "bin" / APP
         launcher.write_text("#!" + sys.executable + "\n" + STEP)
         launcher.chmod(0o755)
-        step = {"argv": ["./bin/" + APP, str(log), str(sibling)], "timeout_s": 15}
+        step = {"argv": ["./bin/" + APP, str(log), str(sibling)], "timeout_ms": 15_000}
         schema = APP + "/Output"
         extensions = node.call("/api/version").get("extensions")
         if not isinstance(extensions, list) or not extensions or "mailbox" not in extensions:

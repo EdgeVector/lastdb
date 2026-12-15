@@ -36,7 +36,7 @@ def sample_manifest(app, version, origin, schema, key):
         }],
         "install": {
             "links": [{"source": launcher, "command": app}],
-            "probe": [{"argv": [f"./{launcher}", "--version"], "timeout_s": 10}],
+            "probe": [{"argv": [f"./{launcher}", "--version"], "timeout_ms": 10_000}],
         },
     }
     return contract.validate("AppManifest", manifest)

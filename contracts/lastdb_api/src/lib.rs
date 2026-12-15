@@ -90,7 +90,7 @@ pub use error::{
     CasConflictDetail, EnvelopeKindError, Error, ErrorCode, ErrorDetail, ErrorEnvelope,
     ErrorReason, FieldValueTooLargeDetail, StorageFullDetail, UnknownFieldsDetail,
 };
-pub use error::{RETRY_ATTEMPTS, RETRY_FIRST_DELAY_MS, RETRY_MAX_WAIT_SECS};
+pub use error::{RETRY_ATTEMPTS, RETRY_FIRST_DELAY_MS, RETRY_MAX_WAIT_MS};
 pub use grantee::GranteeSelector;
 pub use limits::sockets::{SocketRule, SOCKET_RULE};
 pub use local::{

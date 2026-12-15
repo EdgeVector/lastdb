@@ -36,7 +36,7 @@ pub(crate) fn developer_earnings(home: &Path, json: bool) -> Result<(), String> 
             cleared_cents: parsed.cleared_cents,
             credited_cents: parsed.credited_cents,
             clawed_back_cents: parsed.clawed_back_cents,
-            clearing_hold_days: parsed.clearing_hold_days,
+            clearing_hold_ms: parsed.clearing_hold_days.saturating_mul(86_400_000),
         });
         return Ok(());
     }

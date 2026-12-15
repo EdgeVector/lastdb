@@ -47,7 +47,7 @@
           "bin/example-notes",
           "--version"
         ],
-        "timeout_s": 10
+        "timeout_ms": 10000
       }
     ]
   }

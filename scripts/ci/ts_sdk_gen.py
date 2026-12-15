@@ -721,8 +721,8 @@ export interface RetryPolicy {
   readonly attempts: number;
   /** The wait before the second run when the node sent no `Retry-After`; it doubles, up to eight times. */
   readonly firstDelayMs: number;
-  /** The longest `Retry-After` obeyed, in seconds. */
-  readonly maxWaitSecs: number;
+  /** The longest `Retry-After` obeyed, in milliseconds. */
+  readonly maxWaitMs: number;
 }
 
 /** The contract's retry policy. */
@@ -872,7 +872,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 function retryWaitMs(policy: RetryPolicy, run: number, retryAfter: number | undefined): number {
-  if (retryAfter !== undefined) return Math.min(retryAfter, policy.maxWaitSecs) * 1000;
+  if (retryAfter !== undefined) return Math.min(retryAfter * 1000, policy.maxWaitMs);
   return policy.firstDelayMs * 2 ** Math.min(run - 1, 3);
 }
 
@@ -1401,7 +1401,7 @@ def render_client(model):
     retry = errors["retry"]
     retry_obj = (
         f"{{ attempts: {retry['attempts']}, firstDelayMs: {retry['first_delay_ms']}, "
-        f"maxWaitSecs: {retry['max_wait_secs']} }}"
+        f"maxWaitMs: {retry['max_wait_ms']} }}"
     )
     classes, table = [], []
     exported = set()

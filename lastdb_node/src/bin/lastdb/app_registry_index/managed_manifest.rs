@@ -135,10 +135,10 @@ impl InstallPlanExt for InstallPlan {
         {
             if s.argv.is_empty()
                 || s.argv[0].is_empty()
-                || !(1..=600).contains(&s.timeout_s)
+                || !(1000..=600_000).contains(&s.timeout_ms)
                 || s.accept_exit.is_empty()
             {
-                return Err("invalid install step or timeout (1..600 seconds)".into());
+                return Err("invalid install step or timeout_ms (1000..600000)".into());
             }
         }
         super::background::validate(&plan.background, &commands)?;

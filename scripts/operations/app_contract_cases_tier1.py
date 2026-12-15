@@ -304,7 +304,7 @@ def managed_app_launcher(app, tag, kept=False):
                                field("body", "Note text."))],
             "install": {
                 "links": [{"source": "bin/" + LAUNCHER_APP, "command": LAUNCHER_APP}],
-                "probe": [{"argv": ["./bin/" + LAUNCHER_APP, "probe"], "timeout_s": 15}],
+                "probe": [{"argv": ["./bin/" + LAUNCHER_APP, "probe"], "timeout_ms": 15_000}],
             },
         }
         contract.validate("AppManifest", manifest)

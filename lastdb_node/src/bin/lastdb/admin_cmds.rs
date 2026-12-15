@@ -158,7 +158,7 @@ pub(super) fn status(
             println!("Build: {ver}");
         }
         if let Some(status) = status_val.as_ref() {
-            println!("Uptime: {}s", status.uptime_secs);
+            println!("Uptime: {}s", status.uptime_ms / 1000);
         }
         if let Some(log) = status_val.as_ref().and_then(|s| s.commit_log.as_ref()) {
             println!("{}", super::status_lines::commit_log_line(log));

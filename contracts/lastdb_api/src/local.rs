@@ -140,8 +140,8 @@ pub struct AppRun {
     pub entrypoint: String,
 }
 
-const fn default_step_timeout_s() -> u64 {
-    30
+const fn default_step_timeout_ms() -> u64 {
+    30_000
 }
 
 fn default_accept_exit() -> Vec<i32> {
@@ -155,9 +155,9 @@ fn default_accept_exit() -> Vec<i32> {
 pub struct InstallStep {
     /// The program and its arguments. No shell runs it.
     pub argv: Vec<String>,
-    /// Seconds before the step is stopped. Default 30.
-    #[serde(default = "default_step_timeout_s")]
-    pub timeout_s: u64,
+    /// Milliseconds before the step is stopped, from 1000 to 600000. Default 30000.
+    #[serde(default = "default_step_timeout_ms")]
+    pub timeout_ms: u64,
     /// Exit codes that count as success. Default `[0]`.
     #[serde(default = "default_accept_exit")]
     pub accept_exit: Vec<i32>,

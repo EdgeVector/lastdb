@@ -89,7 +89,7 @@ def _init_repo(repo_dir, origin, app_id, version, access, script_text, schemas=N
         "schemas": schemas or [],
         "access": access,
         "install": {
-            "probe": [{"argv": [f"./bin/{app_id}", "probe"], "timeout_s": 10}],
+            "probe": [{"argv": [f"./bin/{app_id}", "probe"], "timeout_ms": 10_000}],
             "links": [{"source": f"bin/{app_id}", "command": app_id}],
         },
     }

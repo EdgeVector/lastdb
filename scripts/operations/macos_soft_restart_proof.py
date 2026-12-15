@@ -68,7 +68,7 @@ def job():
 def identity(device):
     """The process id and the start time the daemon reports (`/api/system/boot`)."""
     found = device.node.call("/api/system/boot")[0]
-    return {"pid": found["pid"], "process_start_ts": found["process_start_ts"]}
+    return {"pid": found["pid"], "process_start_ms": found["process_start_ms"]}
 
 
 def quiet(probe):
@@ -241,7 +241,7 @@ def prove(relay, a, b, cli):
     require(shown.returncode == 0, f"lastdb upgrade --status failed: {shown.stderr[-800:]}")
     # The report is the first JSON value of stdout; the outcome line follows it.
     window = json.JSONDecoder().raw_decode(shown.stdout[shown.stdout.index("{"):])[0]["stop_window"]
-    require(window["granted_secs"] == 60 and window["needed_secs"] == 50, f"the updater reports {window!r}")
+    require(window["granted_ms"] == 60_000 and window["needed_ms"] == 50_000, f"the updater reports {window!r}")
     print(f"4. the updater reports the stop window {window!r}; the plist and the loaded job say 60", flush=True)
 
     # A stop with the relay holding every call. First nothing to send (the pull side of a turn waits on
