@@ -21,8 +21,6 @@ it, and takes a third snapshot:
 
 Every blob the relay holds afterwards is accounted for in step 21 (`personal_proof_reconcile.py`).
 """
-import base64
-import hashlib
 import http.client
 import json
 import os
@@ -34,6 +32,7 @@ import time
 import urllib.error
 import urllib.request
 
+from frame_tool import sign_request
 from personal_proof_catch_up import stopped_and_behind
 from personal_proof_segments import stored_row
 from personal_proof_nodes import ALPHA, BETA, converged, create, expect, wait
@@ -149,26 +148,19 @@ def transient(status, answer):
             or (status == 429 and str(answer.get("field", "")).startswith("provider.")))
 
 
-# The relay protocol the node speaks (`relay_protocol::PROTOCOL`); every path below is under `/relay/v5/`.
-RELAY_PROTOCOL = "5"
-# The label a relay request is signed under (`relay_protocol::REQUEST_LABEL`).
-REQUEST_LABEL = b"cloud.request"
-
 
 def relay_post(relay, device, database, node_hex, path, body):
     """One signed request of A to the relay, as the node signs it. Returns (HTTP status, JSON answer).
 
     Each try is signed again, with a new nonce and time.
     """
-    key = Ed25519PrivateKey.from_private_bytes((device.node.home / "identity.key").read_bytes())
-    raw = json.dumps(body, separators=(",", ":")).encode()
+    key = (device.node.home / "identity.key").read_bytes()
+    text = json.dumps(body, separators=(",", ":"))
+    raw = text.encode()
     for tried in range(TRANSIENT_RETRIES + 1):
-        issued, nonce = str(int(time.time())), secrets.token_hex(32)
-        message = f"POST\n{path}\n{node_hex}\n{database}\n{hashlib.sha256(raw).hexdigest()}\n{issued}\n{nonce}"
-        signature = base64.urlsafe_b64encode(key.sign(REQUEST_LABEL + b"\x00" + message.encode())).rstrip(b"=").decode()
-        headers = {"X-LastDB-Relay-Protocol": RELAY_PROTOCOL, "X-LastDB-Node-Key": node_hex, "X-LastDB-Database-Id": database,
-                   "X-LastDB-Device-Id": device.device_id(), "X-LastDB-Issued-At": issued, "X-LastDB-Nonce": nonce,
-                   "X-LastDB-Signature": signature, "content-type": "application/json"}
+        # The product signs: the message, the label and the header names are the contract crate's.
+        headers = sign_request(key, device.device_id(), database, path, text, int(time.time()), secrets.token_hex(32))
+        require(headers.get("X-LastDB-Node-Key") == node_hex, "the request is signed by another node key")
         request = urllib.request.Request(relay.url + path, data=raw, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(request, timeout=60) as answer:

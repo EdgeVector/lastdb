@@ -1,5 +1,5 @@
 {
-  "about": "Byte vectors of the Unified key rule and the Unified encryption wrapper. Written once by a second implementation; `cargo run -p fold_db --example unified_crypto_vectors` checks the product functions against this file.",
+  "about": "Byte vectors of the Unified key rule and the Unified encryption wrapper. Written once by a second implementation; `cargo run -p unified_crypto --bin unified-crypto-vectors` checks the one definition of the rule against this file.",
   "derive": [
     {
       "context": "28448904738e7015d82c83e0362803f70808ab50d516ec586670bb447f64bad1",

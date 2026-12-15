@@ -16,12 +16,12 @@
 
 use bytes::Bytes;
 use mutation_log::{
-    author_data, AuthorCtx, DatabaseId, DeviceId, Grantee, Hex32, NodeKey, Role, SignedEntry,
-    StreamKind,
+    author_data, refused_frames, AuthorCtx, DatabaseId, DeviceId, Grantee, Hex32, NodeKey, Role,
+    SignedEntry, StreamKind,
 };
 use sha2::{Digest, Sha256};
 
-use crate::chain::{bad_signature, data_body, resigned, Chain, Publisher};
+use crate::chain::{bad_signature, data_body, refused_item, Chain, Publisher};
 use crate::identity::{new_device_id, now_ms, Actor};
 use crate::relay::RelayClient;
 
@@ -267,10 +267,10 @@ pub async fn expect_grant_rules(
         Role::Read,
         end,
     )?;
-    // A grant body ends with `until_ms(8) ‖ renew_until_ms(8)`.
-    let endless = resigned(&publisher.actor.signing_key, &whole, None, |signed| {
-        signed.truncate(signed.len().saturating_sub(16));
-    })?;
+    let endless = refused_item(refused_frames::grant_without_times(
+        &publisher.actor.signing_key,
+        &whole,
+    ))?;
     refused(
         "publisher",
         "log.append of a grant with no until_ms",

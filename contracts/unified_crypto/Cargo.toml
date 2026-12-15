@@ -1,0 +1,34 @@
+[package]
+name = "unified_crypto"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+autotests = false
+description = "The key rule and the encryption wrapper of the LastDB unified protocol. No clock, no I/O, no randomness: a caller gives the nonce and the one-time secret."
+
+[lints]
+workspace = true
+
+[dependencies]
+aes-gcm = { version = "0.10", features = ["zeroize"] }
+app_identity_crypto = { path = "../../app_identity_crypto" }
+hkdf = "0.12"
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
+zeroize = { workspace = true }
+
+[lib]
+path = "src/lib.rs"
+test = false
+doctest = false
+bench = false
+
+# Checks the key rule and the wrapper against their byte vectors
+# (`contracts/mutation_log/vectors/keys.json`). The Contract documents job of ci-required runs it.
+[[bin]]
+name = "unified-crypto-vectors"
+path = "src/bin/unified_crypto_vectors.rs"
+test = false
+bench = false

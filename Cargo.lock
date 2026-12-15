@@ -823,6 +823,7 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tracing",
+ "unified_crypto",
  "uuid",
  "x25519-dalek",
  "zeroize",
@@ -2167,6 +2168,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "unified_crypto",
  "url",
 ]
 
@@ -3424,6 +3426,20 @@ dependencies = [
  "textwrap",
  "uniffi_meta",
  "weedle2",
+]
+
+[[package]]
+name = "unified_crypto"
+version = "0.24.0"
+dependencies = [
+ "aes-gcm",
+ "app_identity_crypto",
+ "hkdf",
+ "serde_json",
+ "sha2",
+ "thiserror 1.0.69",
+ "x25519-dalek",
+ "zeroize",
 ]
 
 [[package]]

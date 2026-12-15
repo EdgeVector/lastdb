@@ -163,7 +163,7 @@ jobs:
       - name: cargo clippy (domain & canonical contract libs)
         run: >-
           cargo clippy --locked -p schema_service_core -p app_identity_crypto
-          -p mutation_log -p disk_format -p encrypted_mailbox -p mailbox_limits -p lastdb_cloud_api -p lastdb_api -p lastdb_api_openapi -p openapi_emit -p relay_protocol -p usage_events --lib
+          -p mutation_log -p disk_format -p encrypted_mailbox -p mailbox_limits -p lastdb_cloud_api -p lastdb_api -p lastdb_api_openapi -p openapi_emit -p relay_protocol -p usage_events -p unified_crypto --lib
           -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
       - name: cargo clippy (canonical contracts with optional features)
         run: |
@@ -341,11 +341,16 @@ jobs:
             echo "::error::contracts/mutation_log/vectors/protocol.json differs from what the frame codec writes"
             exit 1
           fi
+      # A label is a byte of the format. A Rust or Python file outside contracts/ that writes one
+      # as a string literal holds a second copy of it (scripts/lints/protocol_labels.py).
+      - name: Protocol labels are written in the contract crates only
+        run: python3 scripts/lints/protocol_labels.py
       # The byte vectors of the Unified key rule and the Unified encryption wrapper: every
       # derivation gives its output, every sealed value and seal to a key opens, and a fresh
-      # seal opens again. The file was written by a second implementation.
+      # seal opens again. The file was written by a second implementation; the rule is defined
+      # once, in contracts/unified_crypto.
       - name: Unified key and encryption vectors match the product functions
-        run: cargo run --locked --quiet -p fold_db --example unified_crypto_vectors -- contracts/mutation_log/vectors/keys.json
+        run: cargo run --locked --quiet -p unified_crypto --bin unified-crypto-vectors -- contracts/mutation_log/vectors/keys.json
       - name: Keep the generated contract snapshots
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

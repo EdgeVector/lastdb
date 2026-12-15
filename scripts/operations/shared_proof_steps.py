@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import threading
 
-from frame_view import entries_in, frame_of
+from frame_tool import as_bytes, entries_in
 from record_runs import held, require
 import v1_records as v1
 
@@ -16,7 +16,7 @@ def log_entry_files(member):
 
 
 def iter_entries(data):
-    """The views of the signed entries in a relay file, a `log/read` answer or the bytes of one frame.
+    """The views of the signed entries in a relay file, a `log/read` answer or the bytes of a log segment.
     A store file yields none."""
     return entries_in(data)
 
@@ -45,7 +45,7 @@ def prove_sealed(members, relay_data, schema, relay_held=()):
                     f"{path} holds plaintext {secret!r}")
         for entry in iter_entries(data):
             # A relay stores a frame as text: the plain content is looked for in its bytes.
-            frame = frame_of(entry["frame"])
+            frame = as_bytes(entry["frame"])
             for secret in secrets:
                 require(secret.encode() not in frame, f"{path} holds plaintext {secret!r} in an entry")
             if entry["kind"] != "data":

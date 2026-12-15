@@ -1,7 +1,7 @@
 """Log segments for the personal database proof: a relay stores the signed entries of a batch as
 one blob, and names it with one item keyed at the last seq (`docs/designs/relay-protocol.md`,
 "Log segments"). These read stored and returned segment items as the entries they hold. An entry
-is read as the view of its frame (`frame_view.view`); its frame is `entry["frame"]`.
+is read as the view of its frame (`frame_tool.view`); its frame is `entry["frame"]`.
 """
 import hashlib
 import json
@@ -9,7 +9,7 @@ import time
 import urllib.error
 import urllib.request
 
-from frame_view import segment_frames, view, views
+from frame_tool import segment_views, view, views
 from record_runs import require
 
 # Presigned store GETs (segment blobs, manifests, named files) can answer a bare 5xx; relay_post
@@ -35,9 +35,9 @@ def store_download(url, headers, label, timeout=120):
 
 def segment_lines(blob):
     """The signed entries a log segment's bytes hold: the frames, each after its length."""
-    found = views(segment_frames(blob))
-    if any(one is None for one in found):
-        raise ValueError("a log segment holds bytes that are no signed frame")
+    found = segment_views(blob)
+    if found is None:
+        raise ValueError("a log segment holds bytes that are no list of signed frames")
     return found
 
 

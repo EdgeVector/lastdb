@@ -37,7 +37,7 @@ import time
 import urllib.error
 import urllib.request
 
-from frame_view import frame_of
+from frame_tool import views
 from personal_proof_deployed_trim import node_hex
 from personal_proof_segments import expand_read, stored_items
 from personal_proof_snapshot import stored_seqs, stream_dirs
@@ -273,7 +273,7 @@ def read_stream(relay, a, database, node, device_id, head):
         require(status == 200 and answer["entries"], f"log/read of {device_id[:8]} at {seq}: {status} {answer!r}")
         segments.update(item["segment"]["sha256"] for item in answer["entries"] if not isinstance(item, str))
         # An entry stored inline weighs the bytes of its frame.
-        inline += sum(len(frame_of(item)) for item in answer["entries"] if isinstance(item, str))
+        inline += sum(one["frame_bytes"] for one in views(item for item in answer["entries"] if isinstance(item, str)))
         # The first segment can begin below `seq`.
         found = [entry for entry in expand_read(answer["entries"]) if entry["writer_seq"] >= seq]
         require(found, f"log/read of {device_id[:8]} at {seq} returned no entry at or after it")

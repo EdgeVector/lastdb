@@ -12,7 +12,6 @@ mod blob_http;
 mod blob_reclaim;
 mod blob_store;
 mod error;
-mod frames;
 mod gate;
 mod grant_index;
 mod grant_load;
@@ -53,8 +52,6 @@ use presign::{BLOB_BYTES_PATH, BLOB_UPLOAD_PATH};
 use reset::database_reset;
 use store::Store;
 use trim::log_trim;
-
-pub use frames::frame_tool;
 
 /// The hosted relay runs on AWS Lambda, which takes at most 6 MB in one request and returns at
 /// most 6 MB in one response. That is the protocol's only request and response size

@@ -1,19 +1,29 @@
 //! Check the Unified key rule and the Unified encryption wrapper against their byte vectors
 //! (`contracts/mutation_log/vectors/keys.json`). The Contract documents job of `ci-required`
-//! runs this with the path of the file. The file was written by a second implementation, so a
-//! pass means the product functions in `fold_db::crypto::unified` and the file agree.
+//! runs this with the path of the file. The file is the lock on the rule: a pass means the one
+//! definition of the rule, this crate, still gives the committed bytes.
 //!
 //! Checked: every derivation gives its output; the bound data of a log seal has its bytes;
 //! every sealed value opens to its plaintext, starts with the wrapper byte and does not open
 //! with other bound data; every seal to a key opens with the recipient's key and derives its
 //! key from the recorded X25519 secret; and a fresh seal and a fresh seal to a key open again.
 
-use ed25519_dalek::SigningKey;
-use fold_db::crypto::unified::{
-    derive, log_seal_bound, open, open_to_key, read_key, seal, seal_to_key, DB_SALT, KEY_READ,
-    SEAL_TO_KEY,
-};
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a program reads its arguments and its file; the library of the crate does not"
+)]
+
+use app_identity_crypto::SigningKey;
 use serde_json::Value;
+use unified_crypto::{
+    derive, log_seal_bound, open, open_to_key, read_key, seal, seal_to_key, DB_SALT, KEY_READ,
+    SEAL_TO_KEY, WRAPPER,
+};
+
+/// A nonce and a one-time secret for the seals this program makes itself. They are fixed: the
+/// program proves that a seal opens again, and keeps nothing it seals.
+const NONCE: [u8; 12] = [0x4e; 12];
+const ONE_TIME_SECRET: [u8; 32] = [0x53; 32];
 
 fn text<'a>(vector: &'a Value, member: &str) -> &'a str {
     vector[member]
@@ -91,7 +101,7 @@ fn check_sealed(document: &Value) -> usize {
             bytes(vector, "plain"),
             bytes(vector, "sealed"),
         );
-        assert!(sealed.first() == Some(&0x01), "wrapper byte: {name}");
+        assert!(sealed.first() == Some(&WRAPPER), "wrapper byte: {name}");
         assert!(sealed.len() == 1 + 12 + plain.len() + 16, "length: {name}");
         let opened = open(&key, &bound, &sealed).expect("a sealed vector opens");
         assert!(opened == plain, "open: {name}");
@@ -99,7 +109,7 @@ fn check_sealed(document: &Value) -> usize {
             open(&key, b"other bound data", &sealed).is_err(),
             "bound: {name}"
         );
-        let fresh = seal(&key, &bound, &plain).expect("seal");
+        let fresh = seal(&key, &bound, &plain, NONCE).expect("seal");
         assert!(fresh.len() == sealed.len(), "fresh length: {name}");
         assert!(
             open(&key, &bound, &fresh).expect("a fresh seal opens") == plain,
@@ -136,7 +146,8 @@ fn check_to_a_key(document: &Value) -> usize {
             open(&key, &bound, sealed).expect("the recorded secret gives the key") == plain,
             "key: {name}"
         );
-        let fresh = seal_to_key(&public, &bound, &plain).expect("seal to a key");
+        let fresh =
+            seal_to_key(&public, &bound, &plain, ONE_TIME_SECRET, NONCE).expect("seal to a key");
         assert!(
             open_to_key(&recipient, &bound, &fresh).expect("a fresh seal to a key opens") == plain,
             "fresh: {name}"
@@ -153,7 +164,7 @@ fn check_to_a_key(document: &Value) -> usize {
 fn main() {
     let path = std::env::args()
         .nth(1)
-        .expect("usage: unified_crypto_vectors <path to keys.json>");
+        .expect("usage: unified-crypto-vectors <path to keys.json>");
     let file = std::fs::read(&path).expect("the vectors file reads");
     let document: Value = serde_json::from_slice(&file).expect("the vectors file is JSON");
     let derived = check_derive(&document);
