@@ -127,11 +127,11 @@ async fn validate_mutation_fields<V>(
     );
     Err(
         HostError::new(lastdb_api::ErrorCode::UnknownFields, msg).with_detail(
-            lastdb_api::ErrorDetail::UnknownFields(lastdb_api::UnknownFieldsDetail::new(
-                requested.to_owned(),
-                unknown,
-                avail,
-            )),
+            lastdb_api::ErrorDetail::UnknownFields(lastdb_api::UnknownFieldsDetail {
+                schema: requested.to_owned(),
+                unknown_fields: unknown,
+                available_fields: avail,
+            }),
         ),
     )
 }

@@ -239,7 +239,7 @@ one read. The status of the reply is 200 when the request itself is valid.
     },
     { "keys": [ { "hash": "work", "range": "2026-11-16" } ], "next_cursor": "b3f1" },
     { "records": [], "next_cursor": null },
-    { "error": { "code": "not_found", "message": "database is not registered on this node" } },
+    { "error": { "code": "not_found", "message": "database is not registered on this node", "retryable": false } },
     { "keys": [ { "hash": "n1", "range": null } ], "next_cursor": "7a09" }
   ]
 }

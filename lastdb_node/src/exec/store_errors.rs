@@ -52,8 +52,12 @@ impl From<SchemaError> for HostError {
                 expected,
                 actual,
             } => {
-                let mut detail = CasConflictDetail::new(schema, conflict_key(&key), expected);
-                detail.actual = actual;
+                let detail = CasConflictDetail {
+                    schema,
+                    key: conflict_key(&key),
+                    expected,
+                    actual,
+                };
                 Self::new(ErrorCode::CasConflict, message)
                     .with_detail(ErrorDetail::CasConflict(detail))
             }
@@ -62,7 +66,10 @@ impl From<SchemaError> for HostError {
                 format!("{message}; {}", fold_db::record_value::RECORD_TOO_LARGE_HINT),
             )
             .with_detail(ErrorDetail::FieldValueTooLarge(
-                FieldValueTooLargeDetail::new(size as u64, limit as u64),
+                FieldValueTooLargeDetail {
+                    size: size as u64,
+                    limit: limit as u64,
+                },
             )),
             SchemaError::ReadResourceLimit { detail } => Self::new(
                 ErrorCode::ReadResourceLimit,
@@ -80,7 +87,7 @@ impl From<SchemaError> for HostError {
                 ErrorCode::StorageFull,
                 format!("{message}; the host filesystem is out of space: free disk space, then send the same write again"),
             )
-            .with_detail(ErrorDetail::StorageFull(StorageFullDetail::new(detail))),
+            .with_detail(ErrorDetail::StorageFull(StorageFullDetail { cause: detail })),
             _ => Self::new(ErrorCode::InvalidRequest, message),
         }
     }
