@@ -48,9 +48,9 @@ impl RelayClient {
             if found.len().saturating_add(page.len()) > MAX_LISTED_BLOBS {
                 return Err("relay blob.list exceeded 1000000 blobs".into());
             }
-            let last_digest = page.last().map(|blob| blob.sha256.clone());
+            let last_digest = page.last().map(|blob| blob.blob_id.clone());
             for blob in page {
-                found.insert(blob.sha256, blob.bytes);
+                found.insert(blob.blob_id, blob.bytes);
             }
             let Some(next) = next else {
                 return Ok(found);
@@ -71,20 +71,20 @@ impl RelayClient {
     /// the head of the snapshot stream is `snapshot` and every stream in `heads` still ends where
     /// it is named. `None` when a stream was not as named: the relay dropped nothing, and the
     /// caller computes its list again. The relay refuses the manifest that the snapshot entry
-    /// names. The caller keeps the account of what was released (`personal::reclaim_count`): the
+    /// names. The caller keeps the account of what was released (`personal::sweep_count`): the
     /// client asks again by itself after a lost answer, and the second answer then says `absent`.
     pub(in crate::log_sync) async fn blob_drop(
         &self,
         database_id: &str,
         snapshot: &HeadAt,
         heads: &[HeadAt],
-        sha256: &[String],
+        blob_id: &[String],
     ) -> Result<Option<(Dropped, bool)>, String> {
         let request = BlobDropRequest {
             database_id: database_id.to_owned(),
             snapshot: snapshot.clone(),
             heads: heads.to_vec(),
-            sha256: sha256.to_vec(),
+            blob_id: blob_id.to_vec(),
         };
         match self.call_tracked::<BlobDrop>(&request).await {
             Ok(pair) => Ok(Some(pair)),
@@ -97,12 +97,12 @@ impl RelayClient {
 fn validate_blob_page(page: &[BlobListed], after: Option<&str>) -> Result<(), String> {
     let mut prev = after;
     for blob in page {
-        mutation_log::Hex32::from_hex(&blob.sha256)
+        mutation_log::Hex32::from_hex(&blob.blob_id)
             .map_err(|_| "relay blob.list returned an invalid blob digest".to_owned())?;
-        if prev.is_some_and(|floor| blob.sha256.as_str() <= floor) {
+        if prev.is_some_and(|floor| blob.blob_id.as_str() <= floor) {
             return Err("relay blob.list returned digests out of ascending order".into());
         }
-        prev = Some(&blob.sha256);
+        prev = Some(&blob.blob_id);
     }
     Ok(())
 }

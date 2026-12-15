@@ -30,7 +30,7 @@ def timed_start(member):
     lines = OPENED.findall((member.node.output / "node.log").read_text(errors="replace"))
     require(lines, f"{member.name} printed no line of the databases it opened")
     count, open_ms = lines[-1]
-    return {"databases": int(count), "open_ms": int(open_ms), "serving_after_seconds": seconds}
+    return {"databases": int(count), "open_ms": int(open_ms), "serving_after_secs": seconds}
 
 
 def prove_many_received(pub, member, wait, relay):

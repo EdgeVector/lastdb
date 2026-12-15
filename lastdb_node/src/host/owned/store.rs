@@ -22,7 +22,7 @@ pub(crate) enum Source {
     /// A random database key: a new id and a random birth.
     Fresh,
     /// A retry key: the database key and the birth salt are derived from the
-    /// node seed and the key (`database_birth::keyed`), so a retry returns the
+    /// node seed and the key (`database_creation::keyed`), so a retry returns the
     /// same database and every device of the owner signs the same birth.
     Keyed(String),
     /// A database another device of this owner created: the id only. This node
@@ -155,8 +155,8 @@ impl Tables {
             }
             Source::Keyed(key) => {
                 let node_seed = Zeroizing::new(signer.secret_key_bytes());
-                let salt = crate::database_birth::keyed_salt(&node_seed, key);
-                let id = crate::database_birth::id_of(signer.public_key_bytes(), salt);
+                let salt = crate::database_creation::keyed_salt(&node_seed, key);
+                let id = crate::database_creation::id_of(signer.public_key_bytes(), salt);
                 Ok((id, Some(salt)))
             }
             Source::Join(id) => {
@@ -183,7 +183,7 @@ impl Tables {
             .map_err(|_| OwnedError::Unavailable)?;
         // This device joins a database another device made: it does not hold the birth. The
         // row is written, and the store opens once the relay gives the birth.
-        if !opening.holds_birth(home) {
+        if !opening.holds_creation(home) {
             self.commit_create(home, entry.clone())
                 .map_err(|error| error.kind)?;
             host.databases.wait(opening, databases::NOT_ASKED);

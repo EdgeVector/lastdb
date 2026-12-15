@@ -99,7 +99,7 @@ fn check_proposed_size(
         .map_err(|_| ContributionError::Invalid)
 }
 
-/// The publisher decision envelope that goes into the signed proposal.
+/// The owner decision envelope that goes into the signed proposal.
 pub(super) fn envelope(
     proposed: &Proposed,
     expected: IntentExpected,

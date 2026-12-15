@@ -9,7 +9,7 @@
 //!   when the relay acknowledges.
 //! - [`snapshot`] freezes a snapshot when one is due, and the snapshot lane uploads it while
 //!   the turns above go on.
-//! - [`reclaim`] sweeps after a snapshot is named: the relay drops every stored file that the
+//! - [`sweep`] sweeps after a snapshot is named: the relay drops every stored file that the
 //!   newest snapshot and the entries after it do not name, so it holds what the store holds.
 //! - [`incoming`] reads the other devices' streams from the head row of each,
 //!   and applies every entry with the stamp that the store keeps beside each
@@ -20,7 +20,7 @@
 //! a `SyncDatabase` names. Every database of the node runs the one turn ([`turn`]), built
 //! from its entry in the table of the node: the database the recovery phrase names, a
 //! database this node made or joined as an owner, and one a link gave. What the turn does
-//! comes from the birth and the grants. An owner device reads the other owner devices and
+//! comes from the creation and the grants. An owner device reads the other owner devices and
 //! the proposal streams of the members, decides each proposal (`incorporate`), publishes the
 //! one snapshot of the database and sweeps. Any other device applies the owner's entries and
 //! sends the proposals in its spool. Every store keeps, as rows beside the head rows, what
@@ -31,7 +31,7 @@
 //! A new device and a restore are the same operation as an ordinary turn: the
 //! recovery phrase gives the node key, the personal database id and the read
 //! key, and the first turn reads every stream from its first entry. The relay
-//! refuses to list the streams of a database whose birth it does not hold. For
+//! refuses to list the streams of a database whose creation it does not hold. For
 //! the personal database that is an owner who has not written anywhere yet,
 //! and it is not an error for a device that has never uploaded.
 
@@ -49,15 +49,10 @@ pub(super) mod hold;
 use engine::list_streams;
 mod incoming;
 mod incoming_kinds;
-mod member_birth;
+mod member_creation;
 mod member_streams;
 mod outgoing;
 mod permission;
-mod reclaim;
-mod reclaim_count;
-mod reclaim_state;
-mod reclaim_verify;
-mod reclaim_view;
 mod restore;
 mod shared_send;
 mod snapshot;
@@ -71,6 +66,11 @@ mod snapshot_restore;
 mod snapshot_state;
 mod snapshot_upload;
 mod startup;
+mod sweep;
+mod sweep_count;
+mod sweep_state;
+mod sweep_verify;
+mod sweep_view;
 mod turn;
 mod verify;
 mod versions;
@@ -78,13 +78,13 @@ mod versions;
 pub(super) use catch_up::{abandon_join, prepare_join, Asked};
 pub(crate) use erase_database::erase_copy as erase_database_copy;
 pub(crate) use permission::{held, write_path, WritePath};
-pub(crate) use reclaim_state::last as last_reclaim;
 pub use restore::{restore_databases, RestoreReport};
 pub(crate) use snapshot_erase::request as request_snapshot_erasing;
 pub(crate) use snapshot_known::known as known_snapshot;
 pub(crate) use snapshot_lane::stop as stop_snapshot_lane;
 #[cfg(feature = "embedded")]
 pub(crate) use snapshot_lane::stop_for_home as stop_snapshot_lanes_for_home;
+pub(crate) use sweep_state::last as last_sweep;
 /// True while this database's snapshot upload lane is running.
 #[cfg(feature = "embedded")]
 pub(crate) fn snapshot_uploading(home: &std::path::Path, database_id: &str) -> bool {
@@ -92,7 +92,7 @@ pub(crate) fn snapshot_uploading(home: &std::path::Path, database_id: &str) -> b
 }
 pub use snapshot_restore::SnapshotBase;
 pub(crate) use snapshot_state::{
-    reclaim_status, request as request_snapshot, request_reclaim, status as snapshot_status,
+    request as request_snapshot, request_sweep, status as snapshot_status, sweep_status,
     NOT_ADMITTED as SNAPSHOT_NOT_ADMITTED,
 };
 pub(super) use startup::{
@@ -139,10 +139,10 @@ impl Ctx<'_> {
 /// The head row as the chain check reads it.
 pub(super) fn chain_head(head: &ReplayStreamHead) -> Result<StreamHead, String> {
     Ok(StreamHead {
-        entry_hash: EntryId::from_hex(&head.hash)
+        entry_id: EntryId::from_hex(&head.hash)
             .map_err(|_| "a stream head row holds a bad hash".to_owned())?,
-        writer_seq: head.seq,
-        lamport: head.order,
+        seq: head.seq,
+        time: head.order,
     })
 }
 
@@ -171,10 +171,10 @@ pub(crate) fn note_behind(host: &Host, database_id: &str) {
     catch_up::note_behind(host, database_id);
 }
 
-/// Whether the store of the registered database `id` is open to requests and holds its birth.
-pub(crate) async fn holds_birth(host: &Host, id: &str) -> bool {
+/// Whether the store of the registered database `id` is open to requests and holds its creation.
+pub(crate) async fn holds_creation(host: &Host, id: &str) -> bool {
     match host.databases.find(id) {
-        Some(Ok(database)) => matches!(cited::birth(&database.store).await, Ok(Some(_))),
+        Some(Ok(database)) => matches!(cited::creation(&database.store).await, Ok(Some(_))),
         _ => false,
     }
 }

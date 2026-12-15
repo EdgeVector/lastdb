@@ -2,7 +2,7 @@
 //!
 //! One call restores the default database and the databases it names. Each goes through the same
 //! steps, the default one included: the newest snapshot of the database is installed
-//! (`snapshot_restore`, birth read from the relay and verified), the registry of the staged home gets a row for it, the one open opens
+//! (`snapshot_restore`, creation read from the relay and verified), the registry of the staged home gets a row for it, the one open opens
 //! its store, the store takes its own author stream and reads every stream after the snapshot
 //! (all of them when the relay holds no snapshot). The recovery phrase is the only input. It
 //! gives the node key, and from the node key and the id it gives the read key of each database
@@ -32,7 +32,7 @@ pub struct RestoreReport {
     pub replayed: u64,
     /// The highest sequence number among them.
     pub through: u64,
-    /// Device streams that were read, not counting the stream of the birth.
+    /// Device streams that were read, not counting the stream of the creation.
     pub devices: usize,
     /// The snapshot that was installed, when the relay held one.
     pub snapshot: Option<SnapshotBase>,
@@ -147,7 +147,7 @@ async fn opened(host: &Host, id: &str) -> Result<Arc<Database>, String> {
         .ok_or_else(|| format!("database {id} did not open"))
 }
 
-/// The steps of an ordinary sync turn that read, for one open database: learn its birth, keep
+/// The steps of an ordinary sync turn that read, for one open database: learn its creation, keep
 /// it in the store, adopt the installed snapshot, read every stream.
 async fn restore_one(
     host: &Host,
@@ -156,26 +156,26 @@ async fn restore_one(
     base: Option<SnapshotBase>,
 ) -> Result<RestoreReport, String> {
     let client = RelayClient::for_host(host, relay_url)?;
-    let birth = turn::birth_of(host, &client, database)
+    let creation = turn::creation_of(host, &client, database)
         .await?
         .ok_or_else(|| none_held(&database.id))?;
-    // The snapshot was verified and installed under the birth the relay gave. The database runs
-    // with the birth `birth_of` found. They must be one birth, or the sync would read other streams.
+    // The snapshot was verified and installed under the creation the relay gave. The database runs
+    // with the creation `creation_of` found. They must be one creation, or the sync would read other streams.
     if let Some(base) = &base {
-        let running = birth.id().to_hex();
-        if running != base.birth_hash() {
+        let running = creation.id().to_hex();
+        if running != base.creation_entry_id() {
             return Err(format!(
-                "the snapshot of database {} was installed under a birth that is not the one this node runs the database with",
+                "the snapshot of database {} was installed under a creation that is not the one this node runs the database with",
                 database.id
             ));
         }
     }
-    let target = Arc::new(SyncDatabase::of(host, database, birth.clone())?);
+    let target = Arc::new(SyncDatabase::of(host, database, creation.clone())?);
     let ctx = Ctx { host, target };
     if let Some(base) = &base {
         adopt(&ctx, base, None).await?;
     }
-    cited::keep_birth(&database.store, &birth).await?;
+    cited::keep_creation(&database.store, &creation).await?;
     let (_, applied) = match incoming::receive(&ctx, &client, false).await {
         Ok(received) => received,
         Err(error) if unpublished_default(host, database, base.is_none(), &error) => {

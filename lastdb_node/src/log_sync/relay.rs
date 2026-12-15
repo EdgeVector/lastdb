@@ -45,26 +45,26 @@ pub(super) fn not_reached(error: &str) -> bool {
 #[derive(Clone, Debug)]
 pub(super) struct StreamHead {
     pub(super) writer: String,
-    pub(super) device_id: String,
+    pub(super) stream: String,
     pub(super) head_seq: u64,
-    pub(super) head_hash: String,
+    pub(super) head_entry_id: String,
 }
 
 impl StreamHead {
     pub(super) fn is(&self, writer: &str, device: &str) -> bool {
-        self.writer == writer && self.device_id == device
+        self.writer == writer && self.stream == device
     }
 
     pub(super) fn row(&self) -> String {
-        format!("{}:{}", self.writer, self.device_id)
+        format!("{}:{}", self.writer, self.stream)
     }
 }
 
 pub(super) struct RelayClient {
     pub(super) base: String,
     pub(super) signing_key: SigningKey,
-    pub(super) node_key_hex: String,
-    pub(super) device_id: String,
+    pub(super) signer_hex: String,
+    pub(super) stream: String,
     pub(super) http: reqwest::Client,
     /// Presigned upload client: no total/read timeout (watched by `blob_transfer`), no idle pool.
     pub(super) transfer: reqwest::Client,
@@ -85,8 +85,8 @@ impl RelayClient {
     pub(super) fn new(
         base: &str,
         signing_key: SigningKey,
-        node_key_hex: String,
-        device_id: &mutation_log::StreamId,
+        signer_hex: String,
+        stream: &mutation_log::StreamId,
     ) -> Result<Self, String> {
         // trace-egress: public — relay gates by grants; node key only in signed headers.
         let http = reqwest::Client::builder()
@@ -105,8 +105,8 @@ impl RelayClient {
         Ok(Self {
             base: base.trim_end_matches('/').to_owned(),
             signing_key,
-            node_key_hex,
-            device_id: device_id.to_string(),
+            signer_hex,
+            stream: stream.to_string(),
             http,
             transfer,
             download,
@@ -148,9 +148,8 @@ impl RelayClient {
             .iter()
             .filter_map(|entry| {
                 let header = entry.header();
-                (header.node_key.to_hex() == self.node_key_hex
-                    && header.device_id.to_hex() == self.device_id)
-                    .then_some(header.writer_seq)
+                (header.signer.to_hex() == self.signer_hex && header.stream.to_hex() == self.stream)
+                    .then_some(header.seq)
             })
             .max();
         if let Some(seq) = max_seq {
@@ -161,10 +160,10 @@ impl RelayClient {
     /// A client for the relay at `base` with this node's keys and device id.
     pub(super) fn for_host(host: &crate::host::Host, base: &str) -> Result<Self, String> {
         let signing_key = SigningKey::from_bytes(&host.keypair.secret_key_bytes());
-        let node_key_hex =
+        let signer_hex =
             mutation_log::NodeKey::from_bytes(host.keypair.public_key_bytes()).to_hex();
-        let device_id = super::device::device_id(&host.home)?;
-        let mut client = Self::new(base, signing_key, node_key_hex, &device_id)?;
+        let stream = super::device::device_id(&host.home)?;
+        let mut client = Self::new(base, signing_key, signer_hex, &stream)?;
         client.refresh_usage(host);
         Ok(client)
     }
@@ -204,38 +203,38 @@ impl RelayClient {
         Ok((stored, duplicate))
     }
 
-    /// Read one writer's entries. Omit `device_id` to receive that writer's
+    /// Read one writer's entries. Omit `stream` to receive that writer's
     /// entries across every device; the response cursor carries the device.
     pub(super) async fn read(
         &self,
         database_id: &str,
-        writer_key: &str,
-        device_id: Option<&str>,
+        signer: &str,
+        stream: Option<&str>,
         from_seq: u64,
         cursor: Option<&str>,
         limit: u32,
     ) -> Result<(Vec<SignedEntry>, Option<String>), String> {
         let page = self
-            .read_page(database_id, writer_key, device_id, from_seq, cursor, limit)
+            .read_page(database_id, signer, stream, from_seq, cursor, limit)
             .await?;
         let entries = page.entries.into_iter().map(|item| item.entry).collect();
         Ok((entries, page.cursor))
     }
 
-    /// Ask the relay to drop what the snapshot entry `writer_seq` of the snapshot stream
-    /// `device_id` covers, and the snapshot entries and files older than it. The relay reads
+    /// Ask the relay to drop what the snapshot entry `seq` of the snapshot stream
+    /// `stream` covers, and the snapshot entries and files older than it. The relay reads
     /// that entry itself. `true` when it has nothing more to drop, `false` when it stopped
     /// at its work limit for one call and a repeat continues.
     pub(super) async fn trim(
         &self,
         database_id: &str,
-        device_id: &str,
-        writer_seq: u64,
+        stream: &str,
+        seq: u64,
     ) -> Result<bool, String> {
         let request = LogTrimRequest {
             database_id: database_id.to_owned(),
-            stream: device_id.to_owned(),
-            seq: writer_seq,
+            stream: stream.to_owned(),
+            seq: seq,
         };
         let answer = self.call::<LogTrim>(&request).await?;
         if let Some(usage) = &self.usage {
@@ -244,17 +243,17 @@ impl RelayClient {
         Ok(answer.done)
     }
 
-    /// The device streams of `writer_key` and how far each reaches: for each,
-    /// the contiguous head (the highest `writer_seq` such that every seq from 1
+    /// The device streams of `signer` and how far each reaches: for each,
+    /// the contiguous head (the highest `seq` such that every seq from 1
     /// up to it is on the relay) and the hash of that entry. A writer with no
     /// stream gives an empty list. Access is the access of an all-devices
     /// `log.read` of the same writer.
     pub(super) async fn streams(
         &self,
         database_id: &str,
-        writer_key: &str,
+        signer: &str,
     ) -> Result<Vec<StreamHead>, String> {
-        self.streams_for(database_id, Some(writer_key)).await
+        self.streams_for(database_id, Some(signer)).await
     }
 
     /// The streams of every writer in a database. Grant-only ListStreams admits every reader.
@@ -262,18 +261,18 @@ impl RelayClient {
         self.streams_for(database_id, None).await
     }
 
-    /// List the streams reclaim inspects and fences: every writer (including expired grants) when
-    /// any write grant exists (`fence_members`), and only the publisher's own streams otherwise.
-    pub(super) async fn reclaim_streams(
+    /// List the streams sweep inspects and fences: every writer (including expired grants) when
+    /// any write grant exists (`fence_members`), and only the owner's own streams otherwise.
+    pub(super) async fn sweep_streams(
         &self,
         database_id: &str,
-        publisher: &str,
+        owner: &str,
         fence_members: bool,
     ) -> Result<Vec<StreamHead>, String> {
         if fence_members {
             self.all_streams(database_id).await
         } else {
-            self.streams(database_id, publisher).await
+            self.streams(database_id, owner).await
         }
     }
 
@@ -307,16 +306,16 @@ impl RelayClient {
                     .map_err(|_| "invalid stream head hash")?;
                 Ok(StreamHead {
                     writer: writer.to_owned(),
-                    device_id: head.stream,
+                    stream: head.stream,
                     head_seq: head.head_seq,
-                    head_hash: head.head_entry_id,
+                    head_entry_id: head.head_entry_id,
                 })
             })
             .collect::<Result<Vec<StreamHead>, String>>()?;
-        if scope.is_none() || scope == Some(self.node_key_hex.as_str()) {
+        if scope.is_none() || scope == Some(self.signer_hex.as_str()) {
             let own = streams
                 .iter()
-                .find(|stream| stream.is(&self.node_key_hex, &self.device_id))
+                .find(|stream| stream.is(&self.signer_hex, &self.stream))
                 .map_or(0, |stream| stream.head_seq);
             self.set_own_head(database_id, own);
         }
@@ -338,10 +337,10 @@ fn append_counts(answer: LogAppendAnswer, sent: u64) -> (u64, u64) {
 /// CI: append against a hung `base` must error inside [`HUNG_PEER_BUDGET`].
 pub async fn hung_relay_must_timeout(base: &str) -> Result<Duration, String> {
     let signing_key = SigningKey::from_bytes(&[7u8; 32]);
-    let node_key_hex =
+    let signer_hex =
         mutation_log::Hex32::from_bytes(signing_key.verifying_key().to_bytes()).to_hex();
-    let device_id = StreamId::from_bytes([3u8; 32]);
-    let client = RelayClient::new(base, signing_key, node_key_hex, &device_id)?;
+    let stream = StreamId::from_bytes([3u8; 32]);
+    let client = RelayClient::new(base, signing_key, signer_hex, &stream)?;
     let database_id = DatabaseId::from_bytes([9u8; 32]).to_hex();
     let started = Instant::now();
     match client.append(&database_id, &[]).await {

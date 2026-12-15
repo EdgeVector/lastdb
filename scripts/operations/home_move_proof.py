@@ -182,7 +182,7 @@ def snapshot(device, database=None):
     named = ["--database", database] if database else []
     report = device.run(["cloud", "snapshot", *named, "--wait"],
                         env={"LASTDB_SOCKET_PATH": str(device.node.socket), "LASTDB_HOME": str(device.node.home)})
-    require(isinstance(report.get("snapshot_seq"), int), f"{device.name}: snapshot {database}: {report!r}")
+    require(isinstance(report.get("seq"), int), f"{device.name}: snapshot {database}: {report!r}")
     return report
 
 
@@ -283,7 +283,7 @@ def prove(args, relay, out, work):
         enroll_publisher(new)
     published = {}
     for name, new_id in new_ids.items():
-        published[name] = snapshot(new, None if name == "(default)" else new_id)["snapshot_seq"]
+        published[name] = snapshot(new, None if name == "(default)" else new_id)["seq"]
     report["published"] = published
     print(f"5. the new home connected to {'LastDB Cloud DEV' if relay.deployed else 'a reference relay'} and published a "
           f"first snapshot of every database under its new id: {published}", flush=True)

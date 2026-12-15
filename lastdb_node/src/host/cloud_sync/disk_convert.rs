@@ -2,11 +2,11 @@
 //! versioned on-disk DTOs (`contracts/disk_format::dto_sync`).
 
 use disk_format::dto_sync::{
-    AsyncOpResultFile, CloudUsageCountsFile, ReclaimLastFile, SnapshotKnownFile,
-    SnapshotKnownState, SnapshotReportFile,
+    AsyncOpResultFile, CloudUsageCountsFile, SnapshotKnownFile, SnapshotKnownState,
+    SnapshotReportFile, SweepLastFile,
 };
 
-use super::types::{CloudUsage, ReclaimStatus, SnapshotState, SnapshotStatus};
+use super::types::{CloudUsage, SnapshotState, SnapshotStatus, SweepStatus};
 
 pub(crate) fn snapshot_state_from_disk(state: SnapshotKnownState) -> SnapshotState {
     match state {
@@ -35,9 +35,9 @@ pub(crate) fn snapshot_from_disk(file: SnapshotKnownFile) -> SnapshotStatus {
         files: file.files,
         bytes: file.bytes,
         relay: file.relay,
-        manifest_sha256: file.manifest_sha256,
-        through_seq: file.through_seq,
-        snapshot_seq: file.snapshot_seq,
+        manifest_blob_id: file.manifest_blob_id,
+        last_seq: file.last_seq,
+        seq: file.seq,
         streams: file.streams,
         message: file.message,
     }
@@ -50,18 +50,18 @@ pub(crate) fn snapshot_to_disk(status: &SnapshotStatus) -> SnapshotKnownFile {
         files: status.files,
         bytes: status.bytes,
         relay: status.relay.clone(),
-        manifest_sha256: status.manifest_sha256.clone(),
-        through_seq: status.through_seq,
-        snapshot_seq: status.snapshot_seq,
+        manifest_blob_id: status.manifest_blob_id.clone(),
+        last_seq: status.last_seq,
+        seq: status.seq,
         streams: status.streams,
         message: status.message.clone(),
     }
 }
 
-pub(crate) fn reclaim_from_disk(file: ReclaimLastFile) -> ReclaimStatus {
-    ReclaimStatus {
+pub(crate) fn sweep_from_disk(file: SweepLastFile) -> SweepStatus {
+    SweepStatus {
         swept_at_ms: file.swept_at_ms,
-        snapshot_seq: file.snapshot_seq,
+        seq: file.seq,
         snapshot_files: file.snapshot_files,
         snapshot_bytes: file.snapshot_bytes,
         snapshot_blobs: file.snapshot_blobs,
@@ -80,10 +80,10 @@ pub(crate) fn reclaim_from_disk(file: ReclaimLastFile) -> ReclaimStatus {
     }
 }
 
-pub(crate) fn reclaim_to_disk(status: &ReclaimStatus) -> ReclaimLastFile {
-    ReclaimLastFile {
+pub(crate) fn sweep_to_disk(status: &SweepStatus) -> SweepLastFile {
+    SweepLastFile {
         swept_at_ms: status.swept_at_ms,
-        snapshot_seq: status.snapshot_seq,
+        seq: status.seq,
         snapshot_files: status.snapshot_files,
         snapshot_bytes: status.snapshot_bytes,
         snapshot_blobs: status.snapshot_blobs,
@@ -134,9 +134,9 @@ impl AsyncReport for SnapshotReportFile {
     }
 }
 
-impl AsyncReport for ReclaimLastFile {
+impl AsyncReport for SweepLastFile {
     fn result(&self, request: &str) -> AsyncOpResultFile {
-        AsyncOpResultFile::Reclaim {
+        AsyncOpResultFile::Sweep {
             request: request.to_owned(),
             report: Box::new(self.clone()),
         }
@@ -149,7 +149,7 @@ pub(crate) fn report_from_disk(file: AsyncOpResultFile) -> lastdb_api::BackupRep
         AsyncOpResultFile::Snapshot { request, report } => {
             lastdb_api::BackupReport::Snapshot(lastdb_api::BackupSnapshotReport {
                 request,
-                snapshot_seq: report.snapshot_seq,
+                seq: report.seq,
                 files: report.files as u64,
                 snapshot_bytes: report.snapshot_bytes,
                 uploaded_files: report.uploaded_files as u64,
@@ -159,11 +159,11 @@ pub(crate) fn report_from_disk(file: AsyncOpResultFile) -> lastdb_api::BackupRep
                 upload_ms: report.upload_ms,
             })
         }
-        AsyncOpResultFile::Reclaim { request, report } => {
-            lastdb_api::BackupReport::Reclaim(lastdb_api::BackupReclaimReport {
+        AsyncOpResultFile::Sweep { request, report } => {
+            lastdb_api::BackupReport::Sweep(lastdb_api::BackupSweepReport {
                 request,
                 swept_at_ms: report.swept_at_ms,
-                snapshot_seq: report.snapshot_seq,
+                seq: report.seq,
                 snapshot_files: report.snapshot_files,
                 snapshot_bytes: report.snapshot_bytes,
                 snapshot_blobs: report.snapshot_blobs,

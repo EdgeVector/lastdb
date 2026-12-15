@@ -163,7 +163,7 @@ pub struct CloudRestoreJson {
 #[serde(deny_unknown_fields)]
 pub struct CloudRestoredDatabase {
     pub database_id: String,
-    /// Device streams read, not counting the stream of the birth.
+    /// Device streams read, not counting the creation stream.
     pub devices: u64,
     /// The highest sequence number applied.
     pub through: u64,
@@ -179,7 +179,7 @@ pub struct CloudRestoredDatabase {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CloudRestoredSnapshot {
-    pub snapshot_seq: u64,
+    pub seq: u64,
     pub files: u64,
     pub bytes: u64,
     pub streams: u64,

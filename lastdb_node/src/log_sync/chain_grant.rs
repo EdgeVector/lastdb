@@ -1,4 +1,4 @@
-//! Publisher grants: signed `grant` entries on the owner's stream.
+//! Owner grants: signed `grant` entries on the owner's stream.
 //!
 //! The signed chain is the only authority. A `write` grant lets a member sign
 //! direct entries on its own stream; a `submit` grant lets it send proposals
@@ -20,7 +20,7 @@ use super::chain_error::{require_enrolled, ChainError};
 use super::chain_read;
 use crate::host::Host;
 
-/// Serializes grant-book inspection and publisher grant signing across `grant`,
+/// Serializes grant-book inspection and owner grant signing across `grant`,
 /// `grant_operation::grant`, `remove_member`, and `chain_renewal::renew_owned`.
 static SIGNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -53,7 +53,7 @@ struct AuthorTarget<'a> {
     user_hash: String,
 }
 
-/// Append a publisher-signed grant. Every grant has a grant end.
+/// Append a owner-signed grant. Every grant has a grant end.
 pub(crate) async fn grant(
     host: &Host,
     selector: &str,
@@ -83,12 +83,12 @@ pub(super) async fn grant_locked(
     Box::pin(author_optional_locked(
         host,
         target,
-        move |authored_at_ms, _| {
+        move |time, _| {
             if let Some(until_ms) = request.until_ms {
                 let min_until = if request.role == Role::Read {
-                    authored_at_ms
+                    time
                 } else {
-                    authored_at_ms.saturating_add(1)
+                    time.saturating_add(1)
                 };
                 if until_ms <= min_until {
                     return Err(ChainError::Invalid(
@@ -101,7 +101,7 @@ pub(super) async fn grant_locked(
                 role: request.role,
                 until_ms: request
                     .until_ms
-                    .unwrap_or_else(|| authored_at_ms.saturating_add(request.period_ms)),
+                    .unwrap_or_else(|| time.saturating_add(request.period_ms)),
                 renew_until_ms: request.renew_until_ms,
             }))
         },
@@ -126,13 +126,13 @@ pub(crate) async fn remove_member(
         selector,
         grantee,
         user_hash,
-        move |authored_at_ms, book| {
+        move |time, book| {
             let newest = book
                 .newest()
                 .into_iter()
                 .find(|newest| newest.body.grantee == grantee)
                 .ok_or(ChainError::NotFound("this grantee holds no grant"))?;
-            Ok(newest.removal(authored_at_ms))
+            Ok(newest.removal(time))
         },
     ))
     .await
@@ -184,10 +184,8 @@ async fn author_optional_locked(
     chain_author::may_sign(host, &id)?;
     require_enrolled(host, &id)?;
     let target = chain_author::owned_target(host, &id)?;
-    if req.grantee == Grantee::Member(target.identity.node_key) {
-        return Err(ChainError::Invalid(
-            "the publisher already holds every role",
-        ));
+    if req.grantee == Grantee::Member(target.identity.signer) {
+        return Err(ChainError::Invalid("the owner already holds every role"));
     }
     let book = super::personal::cited::grant_book(&target.store)
         .await
@@ -195,24 +193,23 @@ async fn author_optional_locked(
     // A grant cites the latest grant, and the latest grant to the same grantee.
     let cites: Vec<_> = book
         .latest()
-        .map(|tip| (tip.entry_hash, tip.lamport))
+        .map(|tip| (tip.entry_id, tip.time))
         .into_iter()
         .chain(book.latest_for(req.grantee))
         .collect();
     let signing_key = &target.identity.signing_key;
     let signed: Mutex<Option<(GrantBody, u64)>> = Mutex::new(None);
     let skipped: Mutex<bool> = Mutex::new(false);
-    let authored = chain_author::author_publisher_rows(
+    let authored = chain_author::author_owner_rows(
         &target,
         &cites,
         &[],
         |ctx| {
-            let Some(body) = make(ctx.authored_at_ms, &book)? else {
+            let Some(body) = make(ctx.time, &book)? else {
                 *skipped.lock().unwrap_or_else(PoisonError::into_inner) = true;
                 return Err(ChainError::Unconfirmed);
             };
-            *signed.lock().unwrap_or_else(PoisonError::into_inner) =
-                Some((body.clone(), ctx.authored_at_ms));
+            *signed.lock().unwrap_or_else(PoisonError::into_inner) = Some((body.clone(), ctx.time));
             author_grant(&ctx, signing_key, body).map_err(|_| ChainError::Unconfirmed)
         },
         |entry| {
@@ -227,7 +224,7 @@ async fn author_optional_locked(
         Err(_) if skipped.into_inner().unwrap_or_else(PoisonError::into_inner) => return Ok(None),
         Err(error) => return Err(error),
     };
-    let (body, authored_at_ms) = signed
+    let (body, time) = signed
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner)
         .ok_or(ChainError::Unconfirmed)?;
@@ -235,11 +232,11 @@ async fn author_optional_locked(
         ok: true,
         user_hash: req.user_hash,
         database_id: id,
-        entry_hash: authored.entry_hash.to_hex(),
-        writer_seq: authored.writer_seq,
+        entry_hash: authored.entry_id.to_hex(),
+        writer_seq: authored.seq,
         role: chain_read::api_role(body.role),
         until_ms: body.until_ms,
-        period_ms: body.until_ms.saturating_sub(authored_at_ms),
+        period_ms: body.until_ms.saturating_sub(time),
         renew_until_ms: body.renew_until_ms,
         status: None,
     }))

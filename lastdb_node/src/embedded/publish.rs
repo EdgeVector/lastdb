@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::run_on_worker;
-use crate::host::cloud_sync::{ReclaimStatus, SnapshotState};
+use crate::host::cloud_sync::{SnapshotState, SweepStatus};
 use crate::host::Host;
 
 pub(super) fn restore_peer(
@@ -34,7 +34,7 @@ pub(super) fn publish_and_sweep(node: &super::Node) -> Result<(), String> {
         let host = Arc::clone(host);
         run_on_worker(node.runtime(), async move {
             // Event-driven: run a sync turn, then wait for the snapshot lane (or
-            // reclaim) to signal, instead of burning a fixed yield budget while
+            // sweep) to signal, instead of burning a fixed yield budget while
             // the lane uploads in the background.
             loop {
                 crate::log_sync::sync_once(&host).await;
@@ -80,14 +80,14 @@ fn blocked(host: &Host) -> Option<String> {
 }
 
 fn swept(host: &Host) -> bool {
-    reclaim(host).is_some_and(|status| status.swept_at_ms.is_some() && status.message.is_none())
+    sweep(host).is_some_and(|status| status.swept_at_ms.is_some() && status.message.is_none())
 }
 
-fn reclaim(host: &Host) -> Option<ReclaimStatus> {
-    crate::log_sync::last_reclaim(&host.home, host.owned.default_id())
+fn sweep(host: &Host) -> Option<SweepStatus> {
+    crate::log_sync::last_sweep(&host.home, host.owned.default_id())
 }
 
-/// True while the default database still has spool, snapshot-request, or reclaim work
+/// True while the default database still has spool, snapshot-request, or sweep work
 /// for another sync turn. False while the snapshot lane is uploading (that wait is the
 /// wake path above).
 fn work_remains(host: &Host) -> bool {

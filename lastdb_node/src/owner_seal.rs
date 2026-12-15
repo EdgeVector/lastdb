@@ -27,9 +27,9 @@ use zeroize::Zeroizing;
 pub(crate) struct ProposalSlot {
     pub(crate) database: DatabaseId,
     pub(crate) owner: NodeKey,
-    pub(crate) node_key: NodeKey,
-    pub(crate) device_id: StreamId,
-    pub(crate) writer_seq: u64,
+    pub(crate) signer: NodeKey,
+    pub(crate) stream: StreamId,
+    pub(crate) seq: u64,
 }
 
 /// The body of a proposal entry for a record of `namespace`, sealed so that only the
@@ -46,9 +46,9 @@ pub(crate) fn seal_proposal(
     );
     let bound = log_seal_bound(
         slot.database.as_bytes(),
-        slot.node_key.as_bytes(),
-        slot.device_id.as_bytes(),
-        slot.writer_seq,
+        slot.signer.as_bytes(),
+        slot.stream.as_bytes(),
+        slot.seq,
     );
     let payload =
         seal_to_key(slot.owner.as_bytes(), &bound, &plain).map_err(|error| error.to_string())?;
@@ -88,9 +88,9 @@ impl OwnerOpener {
         }
         let bound = log_seal_bound(
             self.database.as_bytes(),
-            header.node_key.as_bytes(),
-            header.device_id.as_bytes(),
-            header.writer_seq,
+            header.signer.as_bytes(),
+            header.stream.as_bytes(),
+            header.seq,
         );
         let plain = Zeroizing::new(open_to_key(&self.owner, &bound, &body.payload).ok()?);
         let (namespace, payload) = unpack_hiding_namespace(&plain)?;

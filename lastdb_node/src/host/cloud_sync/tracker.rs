@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use super::types::{empty_snapshot, DatabaseSyncStatus, ReclaimStatus, SnapshotStatus};
+use super::types::{empty_snapshot, DatabaseSyncStatus, SnapshotStatus, SweepStatus};
 use super::{is_payment_refusal, read_home_connection};
 
 pub(super) struct TrackerState {
@@ -24,14 +24,14 @@ pub(super) struct TrackerState {
 #[derive(Clone)]
 pub(super) struct Maintenance {
     pub(super) snapshot: SnapshotStatus,
-    pub(super) reclaim: ReclaimStatus,
+    pub(super) sweep: SweepStatus,
 }
 
 impl Default for Maintenance {
     fn default() -> Self {
         Self {
             snapshot: empty_snapshot(),
-            reclaim: ReclaimStatus::default(),
+            sweep: SweepStatus::default(),
         }
     }
 }
@@ -65,7 +65,7 @@ impl TrackerState {
         for (id, db) in databases {
             let kept = self.maintenance.get(id).cloned().unwrap_or_default();
             db.snapshot = Some(kept.snapshot);
-            db.cleanup = Some(kept.reclaim);
+            db.cleanup = Some(kept.sweep);
         }
     }
 
@@ -73,7 +73,7 @@ impl TrackerState {
         for (id, db) in databases {
             let kept = self.maintenance.get(id).cloned().unwrap_or_default();
             db.snapshot = Some(kept.snapshot);
-            db.cleanup = Some(kept.reclaim);
+            db.cleanup = Some(kept.sweep);
         }
     }
 

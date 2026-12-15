@@ -54,11 +54,11 @@ pub(super) fn manifest_to_disk(manifest: &Manifest) -> SnapshotManifestFile {
                 |FileEntry {
                      path,
                      bytes,
-                     sha256,
+                     blob_id,
                  }| SnapshotFileEntryFile {
                     path: path.clone(),
                     bytes: *bytes,
-                    sha256: sha256.clone(),
+                    blob_id: blob_id.clone(),
                 },
             )
             .collect(),
@@ -80,11 +80,11 @@ pub(super) fn manifest_from_disk(file: SnapshotManifestFile) -> Manifest {
                 |SnapshotFileEntryFile {
                      path,
                      bytes,
-                     sha256,
+                     blob_id,
                  }| FileEntry {
                     path,
                     bytes,
-                    sha256,
+                    blob_id,
                 },
             )
             .collect(),
@@ -93,14 +93,14 @@ pub(super) fn manifest_from_disk(file: SnapshotManifestFile) -> Manifest {
 
 pub(super) fn last_to_disk(last: &Last) -> SnapshotLastFile {
     let Last {
-        own_seq,
+        seq,
         relay,
         through,
         manifest,
         report,
     } = last;
     SnapshotLastFile {
-        own_seq: *own_seq,
+        seq: *seq,
         relay: relay.clone(),
         through: through.iter().map(through_to_disk).collect(),
         manifest: manifest_to_disk(manifest),
@@ -110,14 +110,14 @@ pub(super) fn last_to_disk(last: &Last) -> SnapshotLastFile {
 
 pub(super) fn last_from_disk(file: SnapshotLastFile) -> Result<Last, String> {
     let SnapshotLastFile {
-        own_seq,
+        seq,
         relay,
         through,
         manifest,
         report,
     } = file;
     Ok(Last {
-        own_seq,
+        seq,
         relay,
         through: through
             .into_iter()
@@ -130,57 +130,57 @@ pub(super) fn last_from_disk(file: SnapshotLastFile) -> Result<Last, String> {
 
 pub(super) fn base_to_disk(base: &SnapshotBase) -> SnapshotBaseFile {
     let SnapshotBase {
-        snapshot_seq,
+        seq,
         files,
         bytes,
         download_ms,
-        publisher,
-        birth_hash,
+        owner,
+        creation_entry_id,
         through,
         taken_at_ms,
-        manifest_sha256,
+        manifest_blob_id,
         relay,
     } = base;
     SnapshotBaseFile {
-        snapshot_seq: *snapshot_seq,
+        seq: *seq,
         files: *files,
         bytes: *bytes,
         download_ms: *download_ms,
-        publisher: publisher.to_hex(),
-        birth_hash: birth_hash.clone(),
+        owner: owner.to_hex(),
+        creation_entry_id: creation_entry_id.clone(),
         through: through.iter().map(through_to_disk).collect(),
         taken_at_ms: *taken_at_ms,
-        manifest_sha256: manifest_sha256.clone(),
+        manifest_blob_id: manifest_blob_id.clone(),
         relay: relay.clone(),
     }
 }
 
 pub(super) fn base_from_disk(file: SnapshotBaseFile) -> Result<SnapshotBase, String> {
     let SnapshotBaseFile {
-        snapshot_seq,
+        seq,
         files,
         bytes,
         download_ms,
-        publisher,
-        birth_hash,
+        owner,
+        creation_entry_id,
         through,
         taken_at_ms,
-        manifest_sha256,
+        manifest_blob_id,
         relay,
     } = file;
     Ok(SnapshotBase {
-        snapshot_seq,
+        seq,
         files,
         bytes,
         download_ms,
-        publisher: NodeKey::from_hex(&publisher).map_err(|_| "invalid publisher".to_owned())?,
-        birth_hash,
+        owner: NodeKey::from_hex(&owner).map_err(|_| "invalid owner".to_owned())?,
+        creation_entry_id,
         through: through
             .into_iter()
             .map(through_from_disk)
             .collect::<Result<Vec<_>, _>>()?,
         taken_at_ms,
-        manifest_sha256,
+        manifest_blob_id,
         relay,
     })
 }

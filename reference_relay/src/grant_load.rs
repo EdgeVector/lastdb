@@ -1,17 +1,17 @@
-//! Rebuild the grant index on open from stored birth and publisher grant entries, and from the
+//! Rebuild the grant index on open from stored creation and owner grant entries, and from the
 //! grant entries a `log/trim` dropped from the log and kept apart (`trim_plan::keep_grant`).
-//! The birth is never trimmed, so it is always in the log. Grants only add, so the index is the
+//! The creation is never trimmed, so it is always in the log. Grants only add, so the index is the
 //! union of both places and the order does not matter.
 
 use std::path::{Path, PathBuf};
 
-use mutation_log::{verify_birth, verify_publisher_grant, DatabaseId, Hex32, NodeKey, SignedEntry};
+use mutation_log::{verify_creation, verify_owner_grant, DatabaseId, Hex32, NodeKey, SignedEntry};
 use tokio::fs;
 
 use crate::grant_index::GrantIndex;
 use crate::trim_plan::kept_grants_dir;
 
-/// Scan `<root>/logs` and fold each database's verified birth and publisher grants.
+/// Scan `<root>/logs` and fold each database's verified creation and owner grants.
 pub(crate) async fn rebuild(root: &Path) -> GrantIndex {
     let mut index = GrantIndex::default();
     for dir in sorted_dirs(&root.join("logs")).await {
@@ -22,11 +22,11 @@ pub(crate) async fn rebuild(root: &Path) -> GrantIndex {
 }
 
 async fn load_database(index: &mut GrantIndex, db: &DatabaseId, dir: &Path, root: &Path) {
-    let Some(publisher) = find_birth(index, db, dir).await else {
+    let Some(owner) = find_creation(index, db, dir).await else {
         return;
     };
     let mut files = Vec::new();
-    for device_dir in sorted_dirs(&dir.join(publisher.to_hex())).await {
+    for device_dir in sorted_dirs(&dir.join(owner.to_hex())).await {
         files.extend(sorted_files(&device_dir).await);
     }
     files.extend(sorted_files(&kept_grants_dir(root, &db.to_hex())).await);
@@ -34,25 +34,25 @@ async fn load_database(index: &mut GrantIndex, db: &DatabaseId, dir: &Path, root
         let Some(entry) = read_entry(&file).await else {
             continue;
         };
-        if verify_publisher_grant(db, &publisher, &entry).is_ok() {
+        if verify_owner_grant(db, &owner, &entry).is_ok() {
             index.apply_grant(db, &entry);
         }
     }
 }
 
-async fn find_birth(index: &mut GrantIndex, db: &DatabaseId, dir: &Path) -> Option<NodeKey> {
+async fn find_creation(index: &mut GrantIndex, db: &DatabaseId, dir: &Path) -> Option<NodeKey> {
     for node_dir in sorted_dirs(dir).await {
-        let Some(node_key) = dir_id(&node_dir) else {
+        let Some(signer) = dir_id(&node_dir) else {
             continue;
         };
         for device_dir in sorted_dirs(&node_dir).await {
             let Some(entry) = read_entry(&device_dir.join("1.json")).await else {
                 continue;
             };
-            if let Ok(birth) = verify_birth(db, &entry) {
-                if birth.owner == node_key {
-                    index.install_birth(*db, birth);
-                    return Some(node_key);
+            if let Ok(creation) = verify_creation(db, &entry) {
+                if creation.owner == signer {
+                    index.install_creation(*db, creation);
+                    return Some(signer);
                 }
             }
         }

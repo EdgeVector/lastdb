@@ -294,14 +294,14 @@ def prove(relay, previous, devices, out, summary):
           "entries after it, and equals the upgraded home key by key", flush=True)
 
     # 4. The build under test takes its own snapshot; a restore installs it and replays only the tail after it.
-    # `cloud snapshot --wait` returns after capture and upload. The trim and reclaim of the previous
-    # snapshot run in later sync turns and are reported in `cloud_sync.reclaim`. Wait for that before
+    # `cloud snapshot --wait` returns after capture and upload. The trim and sweep of the previous
+    # snapshot run in later sync turns and are reported in `cloud_sync.sweep`. Wait for that before
     # requiring the relay to hold exactly one snapshot.
     count = snapshots_on(relay, upgraded.database)
     taken = upgraded.snapshot_now()
-    require(taken["snapshot_seq"] == count + 1,
+    require(taken["seq"] == count + 1,
             f"the snapshot of the build under test is not the next on the relay: {taken!r}")
-    swept(upgraded, taken["snapshot_seq"])
+    swept(upgraded, taken["seq"])
     require(snapshots_on(relay, upgraded.database) == 1,
             f"the snapshot of the build under test is not the one snapshot on the relay after reclaim: {taken!r}")
     for key in fresh[2:5]:

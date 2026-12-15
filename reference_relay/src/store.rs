@@ -39,9 +39,9 @@ impl Store {
     pub(crate) fn list_streams(
         &self,
         database_id: &str,
-        writer_key: &str,
+        signer: &str,
     ) -> Vec<relay_protocol::StreamHead> {
-        self.heads.list(database_id, Some(writer_key))
+        self.heads.list(database_id, Some(signer))
     }
 
     pub(crate) fn root(&self) -> &Path {
@@ -90,11 +90,7 @@ impl Store {
                 return Err(ApiError::invalid(error_fields::ENTRIES_DATABASE_ID));
             }
             let hash = heads::hash_of(entry);
-            let stream_key = (
-                meta.node_key.clone(),
-                meta.device_id.clone(),
-                meta.writer_seq,
-            );
+            let stream_key = (meta.signer.clone(), meta.stream.clone(), meta.seq);
             if let Some(prev) = seen.get(&stream_key) {
                 if *prev != entry {
                     return Err(ApiError::conflict(error_fields::ENTRIES_SEQ));
@@ -139,8 +135,8 @@ impl Store {
                 // Absent at or below the contiguous head: a segment holds it. A repeat.
                 let head = self
                     .heads
-                    .head_seq(&meta.database_id, &meta.node_key, &meta.device_id);
-                if head.is_some_and(|head| head >= meta.writer_seq) {
+                    .head_seq(&meta.database_id, &meta.signer, &meta.stream);
+                if head.is_some_and(|head| head >= meta.seq) {
                     return Ok(PreparedEntry::BatchDuplicate);
                 }
                 let bytes = crate::segment::entry_row(entry)
@@ -161,11 +157,11 @@ impl Store {
     fn check_floor_admission(&self, meta: &EntryKey, hash: &str) -> ApiResult<bool> {
         let (floor, floor_hash) =
             self.heads
-                .floor_info(&meta.database_id, &meta.node_key, &meta.device_id);
-        if meta.writer_seq > floor {
+                .floor_info(&meta.database_id, &meta.signer, &meta.stream);
+        if meta.seq > floor {
             return Ok(false);
         }
-        if meta.writer_seq == floor && floor_hash.as_deref().is_some_and(|fh| fh != hash) {
+        if meta.seq == floor && floor_hash.as_deref().is_some_and(|fh| fh != hash) {
             return Err(ApiError::conflict(error_fields::ENTRIES_SEQ));
         }
         Ok(true)
@@ -177,9 +173,9 @@ impl Store {
             PreparedEntry::DiskDuplicate { meta, hash } => {
                 self.heads.record(
                     &meta.database_id,
-                    &meta.node_key,
-                    &meta.device_id,
-                    meta.writer_seq,
+                    &meta.signer,
+                    &meta.stream,
+                    meta.seq,
                     hash,
                 );
                 Ok(AppendOutcome::Duplicate)
@@ -202,9 +198,9 @@ impl Store {
                 }
                 self.heads.record(
                     &meta.database_id,
-                    &meta.node_key,
-                    &meta.device_id,
-                    meta.writer_seq,
+                    &meta.signer,
+                    &meta.stream,
+                    meta.seq,
                     hash,
                 );
                 Ok(AppendOutcome::Stored)
@@ -215,7 +211,7 @@ impl Store {
     pub(crate) fn entry_path(&self, meta: &EntryKey) -> PathBuf {
         self.root.join(format!(
             "logs/{}/{}/{}/{}.json",
-            meta.database_id, meta.node_key, meta.device_id, meta.writer_seq
+            meta.database_id, meta.signer, meta.stream, meta.seq
         ))
     }
 }
@@ -242,21 +238,21 @@ enum PreparedEntry {
 #[derive(Clone)]
 pub(crate) struct EntryKey {
     pub(crate) database_id: String,
-    pub(crate) node_key: String,
-    pub(crate) device_id: String,
-    pub(crate) writer_seq: u64,
+    pub(crate) signer: String,
+    pub(crate) stream: String,
+    pub(crate) seq: u64,
 }
 
 impl EntryKey {
     fn from_header(header: &EntryHeader) -> ApiResult<Self> {
-        if header.writer_seq < 1 {
+        if header.seq < 1 {
             return Err(ApiError::invalid(error_fields::ENTRIES_SEQ));
         }
         Ok(Self {
             database_id: header.database_id.to_hex(),
-            node_key: header.node_key.to_hex(),
-            device_id: header.device_id.to_hex(),
-            writer_seq: header.writer_seq,
+            signer: header.signer.to_hex(),
+            stream: header.stream.to_hex(),
+            seq: header.seq,
         })
     }
 }

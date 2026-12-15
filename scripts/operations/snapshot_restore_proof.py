@@ -44,7 +44,7 @@ from personal_proof_nodes import (  # noqa: E402
 from pause_resume_relay import audit, keep_reading, sweep, watch  # noqa: E402
 from personal_proof_deployed_trim import node_hex  # noqa: E402
 from personal_proof_read import snapshot_visible  # noqa: E402
-from personal_proof_status import reclaim_now  # noqa: E402
+from personal_proof_status import sweep_now  # noqa: E402
 from record_runs import definition, require, system_seed  # noqa: E402
 from shared_proof_relay import enroll_publisher  # noqa: E402
 
@@ -87,7 +87,7 @@ def publish(args, relay, a, state, key):
     a.write([create(ALPHA, key, "published")])
     expect(state, ALPHA, key, "published")
     wait("A to upload", a.synced_up)
-    seq = a.snapshot_now()["snapshot_seq"]
+    seq = a.snapshot_now()["seq"]
 
     def held():
         found = audit(args, relay)
@@ -133,12 +133,12 @@ def prove(args, relay, out):
 
         # 1. Publish.
         first = publish(args, relay, a, state, "published-1")
-        report["publish"] = {"snapshot_seq": first, "relay_snapshots": snapshot_seqs(args, relay)}
+        report["publish"] = {"seq": first, "relay_snapshots": snapshot_seqs(args, relay)}
         print(f"1. A wrote {len(state)} records and published snapshot {first}; the relay holds the snapshot "
               f"entry {first}", flush=True)
 
         # 2. Trim.
-        swept = reclaim_now(a)
+        swept = sweep_now(a)
         trimmed = wait("the relay to trim A's stream", lambda: floors(args, relay).get(a.device_id()) or None)
         report["trim"] = {"floor_of_a": trimmed, "sweep": swept}
         print(f"2. A swept: the relay dropped A's stream through entry {trimmed} (its floor), which the "
@@ -176,11 +176,11 @@ def prove(args, relay, out):
                 or not any((fresh.node.home / "databases").glob("*/data/records")),
                 "the refused restore installed store files")
         line = next((one for one in said.splitlines() if "needs a newer LastDB" in one), said[-300:])
-        report["needs_newer"] = {"snapshot_seq": later, "refusal": line}
+        report["needs_newer"] = {"seq": later, "refusal": line}
         print(f"4. A published snapshot {later} naming a later layout marker; a fresh device of the normal build "
               f"refused to restore it and installed nothing: {line}", flush=True)
         ordinary = publish(args, relay, a, state, "published-again")
-        report["needs_newer"]["next_snapshot_seq"] = ordinary
+        report["needs_newer"]["next_seq"] = ordinary
 
         # 5. Rollback.
         c.restore(phrase)
@@ -193,7 +193,7 @@ def prove(args, relay, out):
         a.write([create(BETA, "while-c-away", "later")])
         expect(state, BETA, "while-c-away", "later")
         newest = publish(args, relay, a, state, "published-while-c-away")
-        reclaim_now(a)
+        sweep_now(a)
         wait("the relay to trim past C's position", lambda: floors(args, relay).get(a.device_id(), 0) > floor_before or None)
         claimed = newest + 1000
         ask(c, KNOWN_SNAPSHOT, str(claimed))
@@ -203,7 +203,7 @@ def prove(args, relay, out):
             time.sleep(10)
             require(c.snapshot() == held_by_c, "C replaced its store with the snapshot it refused")
         cause = refused.get("cause") or json.dumps(refused)
-        report["rollback"] = {"relay_snapshot_seq": newest, "device_holds": claimed, "catch_up": refused}
+        report["rollback"] = {"relay_seq": newest, "device_holds": claimed, "catch_up": refused}
         print(f"5. C was behind and acts as a device that holds snapshot {claimed}; the relay's newest is "
               f"{newest}. C refused it, kept its store and says: {cause}", flush=True)
         unask(c, KNOWN_SNAPSHOT)

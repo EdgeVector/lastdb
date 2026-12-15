@@ -3,12 +3,12 @@
 use super::enrollment_home::FreshHome;
 use super::{print_backup, read_stdin_secret, BackupRestoreArgs, RecoverCredentialsArgs};
 use base64::Engine as _;
-use lastdb_cloud_api::scalar::AccountId;
 use fold_db::security::Ed25519KeyPair;
 use lastdb_api::cli::cloud::{
     CloudCredentialsRecoveryJson, CloudRestoreJson, CloudRestoredDatabase, CloudRestoredSnapshot,
     CREDENTIALS_RECOVERY_SCHEMA,
 };
+use lastdb_cloud_api::scalar::AccountId;
 use lastdb_node::cloud::{register_native_device, SavedCredentials, CLOUD_CREDENTIALS_FILE};
 use lastdb_node::host::{user_hash_from_pubkey, IDENTITY_KEY_FILE};
 use lastdb_node::offline_home::DirInode;
@@ -81,7 +81,7 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
             through: report.through,
             replayed: report.replayed,
             snapshot: report.snapshot.as_ref().map(|base| CloudRestoredSnapshot {
-                snapshot_seq: base.snapshot_seq,
+                seq: base.seq,
                 files: base.files as u64,
                 bytes: base.bytes,
                 streams: base.streams() as u64,

@@ -130,7 +130,7 @@ def prove_owner(args, relay, a, b):
 
     # 2. A signs the entry of the extra label, then writes more.
     signed = ask_for_future_entry(a.node.home, a.database)
-    seq, label = signed["writer_seq"], signed["label"]
+    seq, label = signed["seq"], signed["label"]
     a.write([create(ALPHA, "after-1", "later"), create(BETA, "after-2", "later")])
     after = dict(state)
     expect(after, ALPHA, "after-1", "later")
@@ -138,12 +138,12 @@ def prove_owner(args, relay, a, b):
     wait("A to upload the entry and the later records", a.synced_up)
     stream = wait("the relay to hold the unknown entry and the entries after it",
                   lambda: unknown_on_relay(args, relay, a.database, a.device_id(), signed))
-    report["unknown_entry"] = {"label": label, "seq": seq, "entry_hash": signed["entry_hash"],
+    report["unknown_entry"] = {"label": label, "seq": seq, "entry_id": signed["entry_id"],
                                "entries_of_a_after_it": stream["last"] - seq}
     print(f"2. A signed {label} at entry {seq} and wrote {stream['last'] - seq} entries after it; "
           "the relay (normal build) stores them", flush=True)
     if relay.deployed:
-        report["read_back"] = served(args, relay, a.database, a.device_id(), seq, signed["entry_hash"],
+        report["read_back"] = served(args, relay, a.database, a.device_id(), seq, signed["entry_id"],
                                      "A (the proof build)")
 
     # 3. B waits at the entry and says so.
@@ -181,7 +181,7 @@ def prove_owner(args, relay, a, b):
     # 5. No snapshot and no trim from B.
     code, said = cli_text(b, ["cloud", "snapshot", "--wait"])
     require(code != 0 and "Upgrade LastDB" in said and label in said, f"B's snapshot request: exit {code}: {said[-600:]}")
-    code, swept = cli_text(b, ["cloud", "reclaim", "--wait"])
+    code, swept = cli_text(b, ["cloud", "sweep", "--wait"])
     require(code != 0 and "Upgrade LastDB" in swept and label in swept, f"B's sweep request: exit {code}: {swept[-600:]}")
     time.sleep(SETTLE_SECONDS)
     held = audit(args, relay)
@@ -266,7 +266,7 @@ def prove_member(args, relay, out):
         print("1. an owner and a writer V (normal build) and a writer W (proof build) share a database", flush=True)
 
         signed = ask_for_future_entry(w.node.home, w.db)
-        seq, label = signed["writer_seq"], signed["label"]
+        seq, label = signed["seq"], signed["label"]
         applied(plain(w, "w-after", "after the unknown entry", w.db))
         device = (w.node.home / "log-sync" / "device-id").read_text().strip()
         stream = wait("the relay to hold W's unknown entry and the one after it",
@@ -274,7 +274,7 @@ def prove_member(args, relay, out):
         require(stream["signer"] == w.key, f"the unknown entry is on a stream of {stream['signer']}, not of W")
         print(f"2. W signed {label} at entry {seq} of its stream and wrote one more record; the relay "
               "(normal build) stores them", flush=True)
-        read = (served(args, relay, owner.db, device, seq, signed["entry_hash"], "W (the proof build)")
+        read = (served(args, relay, owner.db, device, seq, signed["entry_id"], "W (the proof build)")
                 if relay.deployed else None)
 
         shown = wait("the owner to say needs_upgrade for W's stream", lambda: needs_upgrade(owner.node, owner.db))
@@ -304,7 +304,7 @@ def prove_member(args, relay, out):
         require(resumed_as == newer, f"the entry needed LastDB {newer}; the build that resumed is {resumed_as}")
         print("4. the owner's home started on the proof build and holds W's later record with no other command",
               flush=True)
-        found = {"unknown_entry": {"label": label, "seq": seq, "entry_hash": signed["entry_hash"]},
+        found = {"unknown_entry": {"label": label, "seq": seq, "entry_id": signed["entry_id"]},
                  "needs_upgrade": shown}
         if relay.deployed:
             found["read_back"] = read

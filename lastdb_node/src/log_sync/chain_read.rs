@@ -1,4 +1,4 @@
-//! Reads of the signed chain of a shared database: grants, publisher heads, and relay URLs.
+//! Reads of the signed chain of a shared database: grants, owner heads, and relay URLs.
 //!
 //! Nothing here asks a side channel. Every answer is a view of the signed-log
 //! rows the database's store keeps (`personal::cited`), for every database of this node.
@@ -21,7 +21,7 @@ use crate::host::{Host, NoDatabase};
 pub(crate) enum View {
     /// The folded grants.
     Grants,
-    /// The publisher-signed device heads.
+    /// The owner-signed device heads.
     Heads,
     /// The signed relay URLs. No entry kind carries a relay list since the `relays` kind was
     /// dropped and no row keeps one, so the list is empty.
@@ -81,9 +81,9 @@ pub(crate) async fn read(
                 .map_err(|_| ChainError::Unconfirmed)?
                 .iter()
                 .map(|head| DatabasesHead {
-                    device_id: head.device_id.to_string(),
-                    writer_seq: head.writer_seq,
-                    entry_hash: head.entry_hash.to_hex(),
+                    device_id: head.stream.to_string(),
+                    writer_seq: head.seq,
+                    entry_hash: head.entry_id.to_hex(),
                 })
                 .collect();
             Ok(DatabasesReply::Heads(DatabasesHeadsReply {
@@ -149,8 +149,8 @@ fn grants(database_id: String, book: &GrantBook, user_hash: String) -> Databases
         any_until_ms,
         any_period_ms,
         any_renew_until_ms,
-        entry_hash: tip.map(|tip| tip.entry_hash.to_hex()),
-        writer_seq: tip.map(|tip| tip.writer_seq),
+        entry_hash: tip.map(|tip| tip.entry_id.to_hex()),
+        writer_seq: tip.map(|tip| tip.seq),
     }
 }
 

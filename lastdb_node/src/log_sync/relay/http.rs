@@ -88,8 +88,8 @@ impl RelayClient {
     ) -> Result<bool, String> {
         let request = LogReadRequest {
             database_id: database_id.to_owned(),
-            signer: Some(self.node_key_hex.clone()),
-            stream: Some(self.device_id.clone()),
+            signer: Some(self.signer_hex.clone()),
+            stream: Some(self.stream.clone()),
             from_seq: Some(seq),
             cursor: None,
             limit: Some(1),
@@ -128,8 +128,8 @@ impl RelayClient {
             // and it rejects a replayed nonce and a request issued too long ago.
             let headers = sign_headers(
                 &self.signing_key,
-                &self.node_key_hex,
-                &self.device_id,
+                &self.signer_hex,
+                &self.stream,
                 database_id,
                 path,
                 &raw,

@@ -48,13 +48,13 @@ impl RelayClient {
 
 /// The presigned GET into the file `dest` through [`relay_transfer::get_presigned_file`], the
 /// node's downloader: the bytes stream to disk, a failed try continues from the bytes it has, a
-/// slow connection is replaced, and the file is checked against `size` and `sha256`. Every
+/// slow connection is replaced, and the file is checked against `size` and `blob_id`. Every
 /// connection that another one follows is printed to stderr, and all are returned.
 pub(crate) async fn download_file(
     relay_base: &str,
     url: &str,
     headers: &BTreeMap<String, String>,
-    sha256: &str,
+    blob_id: &str,
     size: u64,
     dest: &Path,
 ) -> Result<Vec<DownloadAttempt>, String> {
@@ -76,7 +76,7 @@ pub(crate) async fn download_file(
     let blob = relay_transfer::Blob {
         url,
         headers: &signed,
-        sha256,
+        sha256: blob_id,
         size,
         label: "blob download",
     };
@@ -103,7 +103,7 @@ pub(crate) fn attempts_json(attempts: &[DownloadAttempt]) -> Value {
         .iter()
         .map(|attempt| {
             json!({
-                "seconds": attempt.seconds,
+                "secs": attempt.seconds,
                 "offset": attempt.offset,
                 "received_bytes": attempt.received_bytes,
                 "outcome": attempt.outcome,
@@ -119,7 +119,7 @@ pub(crate) fn put_attempts_json(attempts: &[relay_transfer::Attempt]) -> Value {
         .iter()
         .map(|attempt| {
             json!({
-                "seconds": attempt.seconds,
+                "secs": attempt.seconds,
                 "sent_bytes": attempt.sent_bytes,
                 "replaced": attempt.replaced,
                 "outcome": attempt.outcome,
@@ -131,8 +131,8 @@ pub(crate) fn put_attempts_json(attempts: &[relay_transfer::Attempt]) -> Value {
 /// The stages of one `blob.get`: get is the relay call, download is the presigned GET.
 #[derive(Debug)]
 pub struct BlobGetTiming {
-    pub get_seconds: f64,
-    pub download_seconds: f64,
+    pub get_secs: f64,
+    pub download_secs: f64,
     /// Every connection of the presigned download.
     pub attempts: Vec<DownloadAttempt>,
 }
@@ -140,9 +140,9 @@ pub struct BlobGetTiming {
 /// The stages of one `blob.put`: begin and commit are relay calls, put is the presigned upload.
 #[derive(Debug, Default)]
 pub struct BlobPutTiming {
-    pub begin_seconds: f64,
-    pub put_seconds: f64,
-    pub commit_seconds: f64,
+    pub begin_secs: f64,
+    pub put_secs: f64,
+    pub commit_secs: f64,
     /// Every try of the presigned upload; empty when the relay already held the blob.
     pub attempts: Vec<relay_transfer::Attempt>,
 }

@@ -15,16 +15,16 @@ pub struct UploadIdentity {
     /// Database identifier in that scope.
     pub database_id: String,
     /// Device assigning sequence numbers to these edits.
-    pub device_id: String,
+    pub stream: String,
     /// Signing identity of those cloud entries.
-    pub writer_key: String,
+    pub signer: String,
 }
 
 /// The confirmed local coordinates of an upload.
 #[derive(Clone, Copy)]
 pub struct UploadPosition {
     /// Highest writer sequence known to have been saved for this device.
-    pub writer_seq: u64,
+    pub seq: u64,
     /// Accepted spool position confirmed or covered locally.
     pub spool_through: u64,
 }
@@ -37,9 +37,9 @@ pub(super) fn checkpoint_new(identity: &UploadIdentity, position: UploadPosition
         },
         environment: identity.environment.clone(),
         database_id: identity.database_id.clone(),
-        device_id: identity.device_id.clone(),
-        writer_key: identity.writer_key.clone(),
-        writer_seq: position.writer_seq,
+        device_id: identity.stream.clone(),
+        writer_key: identity.signer.clone(),
+        writer_seq: position.seq,
         spool_through: position.spool_through,
     }
 }
@@ -63,13 +63,13 @@ pub(super) fn checkpoint_position(
             != identity.scope.account_generation.get().to_string()
         || checkpoint.environment != identity.environment
         || checkpoint.database_id != identity.database_id
-        || checkpoint.device_id != identity.device_id
-        || checkpoint.writer_key != identity.writer_key
+        || checkpoint.device_id != identity.stream
+        || checkpoint.writer_key != identity.signer
     {
         return Err(Error::Conflict);
     }
     Ok(UploadPosition {
-        writer_seq: checkpoint.writer_seq,
+        seq: checkpoint.writer_seq,
         spool_through: checkpoint.spool_through,
     })
 }

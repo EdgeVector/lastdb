@@ -15,7 +15,7 @@ type HmacSha256 = Hmac<Sha256>;
 const TTL_MS: u64 = 900_000;
 
 /// The path prefix of a presigned upload, `{BLOB_UPLOAD_PATH}/{database_id}/{token}`, and of a
-/// presigned download, `{BLOB_BYTES_PATH}/{database_id}/{sha256}`. These are this reference
+/// presigned download, `{BLOB_BYTES_PATH}/{database_id}/{blob_id}`. These are this reference
 /// relay's stand-in for an object store (a hosted relay presigns its object store's URLs
 /// instead). They are not routes of the relay protocol (`relay_protocol::Route`), and no request
 /// signature covers them: the HMAC query of the presigned URL does.
@@ -58,12 +58,12 @@ pub(crate) fn blob_origin(
     format!("http://{listen_addr}")
 }
 
-/// Build a short-lived download URL for `(database_id, sha256)` under `public_base`.
+/// Build a short-lived download URL for `(database_id, blob_id)` under `public_base`.
 pub(crate) fn make_get_url(
     public_base: &str,
     secret: &[u8],
     database_id: &str,
-    sha256: &str,
+    blob_id: &str,
     now_ms: u64,
 ) -> (String, u64) {
     let expires_at_ms = now_ms.saturating_add(TTL_MS);
@@ -72,12 +72,12 @@ pub(crate) fn make_get_url(
         SignedTarget {
             method: "get",
             database_id,
-            resource: sha256,
+            resource: blob_id,
         },
         expires_at_ms,
     );
     let url =
-        format!("{public_base}{BLOB_BYTES_PATH}/{database_id}/{sha256}?e={expires_at_ms}&s={sig}");
+        format!("{public_base}{BLOB_BYTES_PATH}/{database_id}/{blob_id}?e={expires_at_ms}&s={sig}");
     (url, expires_at_ms)
 }
 
@@ -108,7 +108,7 @@ pub(crate) fn make_put_url(
 pub(crate) fn check_get(
     secret: &[u8],
     database_id: &str,
-    sha256: &str,
+    blob_id: &str,
     expires_at_ms: u64,
     sig: &str,
     now_ms: u64,
@@ -118,7 +118,7 @@ pub(crate) fn check_get(
         SignedTarget {
             method: "get",
             database_id,
-            resource: sha256,
+            resource: blob_id,
         },
         expires_at_ms,
         sig,

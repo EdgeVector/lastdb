@@ -40,7 +40,7 @@ pub(super) async fn at_head(
     rows: &[LogRow],
 ) -> Result<(), String> {
     let manager = ctx.store.mutation_manager();
-    let observed = observed_order(ctx, header.node_key, header.time);
+    let observed = observed_order(ctx, header.signer, header.time);
     manager
         .write_replay_at_head(stream, next, async {
             manager.observe_replay_time(observed).await?;
@@ -108,7 +108,7 @@ async fn records_at_head_inner(
     manager
         .write_replay_batch_at_head(stream, first_seq, next, async {
             for record in records {
-                let by_member = record.stamp.writer_key != ctx.publisher_hex;
+                let by_member = record.stamp.writer_key != ctx.owner_hex;
                 apply_record(ctx, &record.stamp, record.mutation, &[], (by_member, false)).await?;
             }
             Ok(())
@@ -155,7 +155,7 @@ async fn remote_inner(ctx: &Ctx<'_>, entry: RemoteEntry<'_>) -> Result<ApplyOutc
     } = entry;
     let manager = ctx.store.mutation_manager();
     let stamp = stamp_of(header);
-    let by_member = header.node_key != ctx.owner_key();
+    let by_member = header.signer != ctx.owner_key();
     match change {
         Change::Record(mut record) => {
             if let Some(reason) = prepare(ctx, &mut record, header, blob)? {

@@ -10,8 +10,8 @@ pub(crate) mod types;
 use tracker::TrackerState;
 use types::{cloud_sync_status, CloudSyncFacts};
 pub(crate) use types::{
-    BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, ReclaimStatus, SnapshotState,
-    SnapshotStatus,
+    BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, SnapshotState, SnapshotStatus,
+    SweepStatus,
 };
 
 use std::collections::BTreeMap;
@@ -234,14 +234,14 @@ impl CloudSyncTracker {
 
     /// What the relay held of the database after the sweep that just finished, or that the node
     /// kept on disk.
-    pub(crate) fn record_reclaim(&self, database_id: &str, reclaim: ReclaimStatus) {
-        self.lock().maintenance(database_id).reclaim = reclaim;
+    pub(crate) fn record_sweep(&self, database_id: &str, sweep: SweepStatus) {
+        self.lock().maintenance(database_id).sweep = sweep;
     }
 
     /// Say why the sweep of the database that is due waits, or that it waits no longer, keeping
     /// the facts of the last sweep that finished.
-    pub(crate) fn mark_reclaim(&self, database_id: &str, message: Option<String>) {
-        self.lock().maintenance(database_id).reclaim.message = message;
+    pub(crate) fn mark_sweep(&self, database_id: &str, message: Option<String>) {
+        self.lock().maintenance(database_id).sweep.message = message;
     }
 
     /// Attach the snapshot and cleanup status of each database to its entry, once the entry
@@ -271,7 +271,7 @@ impl CloudSyncTracker {
             last_error: guard.effective_last_error(),
             databases,
             snapshot: default.snapshot,
-            reclaim: default.reclaim,
+            sweep: default.sweep,
         })
     }
 

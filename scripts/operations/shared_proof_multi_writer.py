@@ -214,17 +214,17 @@ def deferred_bad_sig_reclaim(args, owner, a, b, reader, restored):
         if entry.get("kind") == "data"
         and entry.get("data_stream") == "direct"
         and entry.get("stream") == own_device
-        and entry.get("seen_heads")
+        and entry.get("seen")
     ])
     template = a_entries[-1]
     deferred_device = secrets.token_hex(32)
     time_ms = max(int(template["time"]), now_ms())
     seq1, entry1_hash = sign_deferred_missing_schema_entry(
-        owner, a, deferred_device, template["seen_heads"], time_ms,
+        owner, a, deferred_device, template["seen"], time_ms,
     )
     key = (a.node.home / "identity.key").read_bytes()
     bad_seq2 = change_signature(sign_data(
-        key, a.db, deferred_device, 2, entry1_hash, time_ms + 1, template["seen_heads"], secrets.token_bytes(64),
+        key, a.db, deferred_device, 2, entry1_hash, time_ms + 1, template["seen"], secrets.token_bytes(64),
     ))
     deferred_signer = SimpleNamespace(
         name=base_signer.name, node=base_signer.node, database=base_signer.database,
@@ -244,7 +244,7 @@ def deferred_bad_sig_reclaim(args, owner, a, b, reader, restored):
     applied(plain(b, "after-deferred-bad-sig", "honest B after deferred bad sig", b.db))
     converge((owner, a, b, reader, restored), "after-deferred-bad-sig",
              "honest B after deferred bad sig", b.key, b.key)
-    cli(owner, "cloud", "reclaim", "--database", owner.db, "--wait")
+    cli(owner, "cloud", "sweep", "--database", owner.db, "--wait")
     status_doc = owner.node.call("/api/status")[0]["status"]
     db_sync = (status_doc.get("cloud_sync") or {}).get("databases", {}).get(owner.db, {})
     require(not db_sync.get("last_turn_error"), f"owner sync turn errored after reclaim: {db_sync!r}")
@@ -289,7 +289,7 @@ def exercise(args, owner, a, b, reader, restored, joined_writer, expiring):
     cli(owner, "cloud", "snapshot", "--database", owner.db, "--wait")
     snapshot = known(owner)
     require(snapshot and snapshot.get("streams", 0) >= 3, "the snapshot missed member positions")
-    cli(owner, "cloud", "reclaim", "--database", owner.db, "--wait")
+    cli(owner, "cloud", "sweep", "--database", owner.db, "--wait")
     join(owner, restored, "read")
     join(owner, joined_writer, "write")
     owner.node.stop()

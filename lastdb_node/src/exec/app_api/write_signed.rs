@@ -14,7 +14,7 @@ use crate::log_sync::wake_loop;
 /// by id learns it from the relay, and until then a write is refused with `birth_pending`.
 pub(super) fn prepare_owned(host: &Host, database_id: &str) -> Result<(), HostError> {
     let author = crate::database_author::of(&host.home, database_id);
-    if author.is_some_and(|author| author.birth().is_none()) {
+    if author.is_some_and(|author| author.creation().is_none()) {
         return Err(HostError::birth_pending());
     }
     Ok(())

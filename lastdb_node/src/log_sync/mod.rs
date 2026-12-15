@@ -21,8 +21,8 @@
 //! Every payload is sealed before it is signed, so the relay cannot read it. The
 //! relay is a mailbox that checks grants but never decides what counts.
 
-pub(crate) mod birth {
-    pub(crate) use crate::database_birth::mint;
+pub(crate) mod creation {
+    pub(crate) use crate::database_creation::mint;
 }
 mod blob_transfer;
 mod chain_author;
@@ -64,9 +64,9 @@ pub(crate) use personal::snapshot_uploading;
 #[cfg(feature = "embedded")]
 pub(crate) use personal::stop_snapshot_lanes_for_home;
 pub(crate) use personal::{
-    erase_database_copy, held, holds_birth, known_snapshot, last_reclaim, reclaim_status,
-    request_reclaim, request_snapshot, request_snapshot_erasing, snapshot_status, write_path,
-    WritePath, SNAPSHOT_NOT_ADMITTED,
+    erase_database_copy, held, holds_creation, known_snapshot, last_sweep, request_snapshot,
+    request_snapshot_erasing, request_sweep, snapshot_status, sweep_status, write_path, WritePath,
+    SNAPSHOT_NOT_ADMITTED,
 };
 // publish_and_sweep is the only caller. The shipping lib has no embedded feature.
 #[cfg(feature = "embedded")]
@@ -106,7 +106,7 @@ pub(crate) fn database_relay_url(
                 return Some(url.to_owned());
             }
             let opened = crate::share_link::open(link).ok()?;
-            if opened.database_id() != entry.id || opened.publisher_hex() != owner {
+            if opened.database_id() != entry.id || opened.owner_hex() != owner {
                 return None;
             }
             let env = opened.environment();

@@ -84,3 +84,15 @@ The words of the LastDB sync protocol: the relay, the signed log, the stored syn
 | File | Name | Reason |
 |---|---|---|
 | `contracts/mutation_log/src/ids.rs` | `node_key` | `NodeKey` is the type of every node's public key (signer, owner, grantee, member); the retired name is the field, not the type. |
+| `scripts/operations/personal_proof_deployed.py` | `node_key` | A summary key (`publisher_node_key`) that lastdb-infra scripts/ops/audit_relay_storage.py reads. |
+| `scripts/operations/personal_proof_deployed.py` | `device_id` | A summary key (`streams[].device_id`) that lastdb-infra scripts/ops/audit_relay_storage.py reads. |
+| `scripts/operations/personal_proof_deployed.py` | `head_hash` | A summary key (`streams[].head_hash`) that lastdb-infra scripts/ops/audit_relay_storage.py reads. |
+| `scripts/operations/shared_proof_permission.py` | `entry_hash` | A field of the app-facing databases API (grant reply, publication status); apps read it, so it keeps its name. |
+| `scripts/operations/shared_proof_permission.py` | `writer_seq` | A field of the app-facing databases API (grant reply, publication status); apps read it, so it keeps its name. |
+| `scripts/operations/shared_proof_permission.py` | `node_key` | `members[].node_key` of the app-facing databases API; apps read it, so it keeps its name. |
+| `scripts/operations/shared_proof_permission.py` | `device_id` | A field of the share-link token payload (lastdb_node/src/share_link.rs `Payload`), outside the sync protocol. |
+| `scripts/operations/shared_proof_permission.py` | `publisher` | A field of the share-link token payload (lastdb_node/src/share_link.rs `Payload`), outside the sync protocol. |
+| `scripts/operations/shared_proof_multi_writer.py` | `node_key` | `members[].node_key` of the app-facing databases API; apps read it, so it keeps its name. |
+| `scripts/operations/personal_proof_by_id.py` | `node_key` | `members[].node_key` of the app-facing databases API; apps read it, so it keeps its name. |
+| `scripts/operations/personal_proof_keys.py` | `order` | The sort order of an alternate-key read (`largest_first`): a data word, not a time. |
+| `scripts/operations/shared_proof_admin.py` | `seconds` | `ttl_seconds` of the schema retention policy in the app and owner API: a data word, out of the sync scope. |

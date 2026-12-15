@@ -1,10 +1,10 @@
-//! Read-back: a node with a `read` grant lists the publisher's streams, reads each from its first
+//! Read-back: a node with a `read` grant lists the owner's streams, reads each from its first
 //! entry, checks what the relay returned, and downloads every blob an entry names.
 //!
 //! The relay is untrusted transport, so the reader checks the bytes itself with the product's
 //! wire code: every entry is a frame whose signature verified when the answer was read, every
 //! stream is one unbroken chain from sequence 1
-//! (`prev_hash` is the hash of the entry before), and the head `log.streams` lists is the hash of
+//! (`prev` is the hash of the entry before), and the head `log.streams` lists is the hash of
 //! the last entry. Each blob comes back into a file through `relay_transfer`, the node's
 //! downloader, which lets the file stand only with the length and the SHA-256 its entry names.
 //! This is the transport half of a restore; which entries count is the node's rule and real nodes
@@ -27,10 +27,10 @@ const RANGE_TAIL_BYTES: u64 = 1024;
 
 /// What the reader got from the relay.
 pub struct ReadBack {
-    /// The publisher's streams, each from its first entry, by device id (hex).
+    /// The owner's streams, each from its first entry, by device id (hex).
     pub streams: BTreeMap<String, Vec<SignedEntry>>,
     /// The wall time of every `blob.get` and download.
-    pub blobs_seconds: f64,
+    pub blobs_secs: f64,
     /// One report per blob, by index: the time of `blob.get`, of the download, and every
     /// connection of the download.
     pub blob_gets: Vec<Value>,
@@ -78,7 +78,7 @@ pub async fn read_back(
         named.extend(entries.iter().filter_map(file_of));
         streams.insert(listed.stream, entries);
     }
-    let mut want: Vec<Hex32> = up.blobs.iter().map(|(sha256, _)| *sha256).collect();
+    let mut want: Vec<Hex32> = up.blobs.iter().map(|(blob_id, _)| *blob_id).collect();
     want.sort();
     named.sort();
     if named != want {
@@ -90,14 +90,14 @@ pub async fn read_back(
     }
     let started = Instant::now();
     let mut gets: Vec<(usize, Value)> = stream::iter(up.blobs.iter().enumerate())
-        .map(|(index, (sha256, size))| get_blob(client, work, index, *sha256, *size))
+        .map(|(index, (blob_id, size))| get_blob(client, work, index, *blob_id, *size))
         .buffer_unordered(concurrency)
         .try_collect()
         .await?;
     gets.sort_by_key(|(index, _)| *index);
     Ok(ReadBack {
         streams,
-        blobs_seconds: started.elapsed().as_secs_f64(),
+        blobs_secs: started.elapsed().as_secs_f64(),
         blob_gets: gets.into_iter().map(|(_, get)| get).collect(),
     })
 }
@@ -108,10 +108,10 @@ async fn get_blob(
     client: &RelayClient,
     work: &Path,
     index: usize,
-    sha256: Hex32,
+    blob_id: Hex32,
     size: u64,
 ) -> Result<(usize, Value), String> {
-    let hex = sha256.to_hex();
+    let hex = blob_id.to_hex();
     let dest = work.join(format!("readback-{index}"));
     let fetched = client.blob_get(&hex, size, &dest).await;
     let on_disk = std::fs::metadata(&dest).map(|meta| meta.len());
@@ -123,8 +123,8 @@ async fn get_blob(
     let tries: Vec<String> = fetched.attempts.iter().map(attempt_line).collect();
     eprintln!(
         "blob {index}: {size} bytes, blob.get {:.3}s, download {:.3}s in {} connections [{}]",
-        fetched.get_seconds,
-        fetched.download_seconds,
+        fetched.get_secs,
+        fetched.download_secs,
         fetched.attempts.len(),
         tries.join("; ")
     );
@@ -133,8 +133,8 @@ async fn get_blob(
         json!({
             "index": index,
             "bytes": size,
-            "get_seconds": fetched.get_seconds,
-            "download_seconds": fetched.download_seconds,
+            "get_secs": fetched.get_secs,
+            "download_secs": fetched.download_secs,
             "attempts": attempts_json(&fetched.attempts),
         }),
     ))
@@ -145,8 +145,8 @@ async fn get_blob(
 /// ranges answers 206 with exactly those bytes; one that does not answers 200 with the whole
 /// blob, and a continued download then starts over.
 pub async fn range_get(client: &RelayClient, up: &UploadReport) -> Result<Value, String> {
-    let (sha256, size) = up.blobs.first().ok_or("the upload wrote no blob")?;
-    let meta = client.blob_get_meta(&sha256.to_hex()).await?;
+    let (blob_id, size) = up.blobs.first().ok_or("the upload wrote no blob")?;
+    let meta = client.blob_get_meta(&blob_id.to_hex()).await?;
     relay_transfer::validate_presigned_url(&client.base, &meta.url)?;
     let headers = relay_transfer::presigned_headers(&meta.headers, false)?;
     let start = size.saturating_sub(RANGE_TAIL_BYTES);
@@ -195,9 +195,9 @@ fn check_chain(device_hex: &str, entries: &[SignedEntry]) -> Result<EntryId, Str
     let mut prev = EntryId::ZERO;
     for (index, entry) in entries.iter().enumerate() {
         let header = entry.header();
-        if header.device_id.to_hex() != device_hex
-            || header.writer_seq != index as u64 + 1
-            || header.prev_hash != prev
+        if header.stream.to_hex() != device_hex
+            || header.seq != index as u64 + 1
+            || header.prev != prev
         {
             return Err(format!(
                 "stream {device_hex} is not one chain at entry {}",

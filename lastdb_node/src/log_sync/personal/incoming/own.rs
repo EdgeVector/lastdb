@@ -27,7 +27,7 @@ pub(in crate::log_sync::personal) async fn reads_behind(
     each: Duration,
 ) -> Result<Option<bool>, String> {
     let members = member_streams::members(ctx).await?;
-    let owner = std::slice::from_ref(&ctx.publisher_hex);
+    let owner = std::slice::from_ref(&ctx.owner_hex);
     for writers in [owner, members.as_slice()] {
         let mut streams = Vec::new();
         for writer in writers {
@@ -56,8 +56,8 @@ async fn behind_on(
         .iter()
         .filter(|stream| {
             !(stream.is(&ctx.node_hex, &ctx.device_hex)
-                || stream.is(&ctx.publisher_hex, &ctx.birth_device_hex)
-                || stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex))
+                || stream.is(&ctx.owner_hex, &ctx.creation_device_hex)
+                || stream.is(&ctx.owner_hex, &ctx.snapshot_device_hex))
         })
         .collect();
     if read.is_empty() {
@@ -81,7 +81,7 @@ async fn behind_on(
         let next = client.read(
             &ctx.database_id,
             &stream.writer,
-            Some(&stream.device_id),
+            Some(&stream.stream),
             held + 1,
             None,
             1,

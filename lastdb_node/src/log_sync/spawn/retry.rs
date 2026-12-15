@@ -19,7 +19,7 @@ const SHARED_SUBMIT_IDLE_BASE: Duration = Duration::from_secs(30);
 const SHARED_SUBMIT_IDLE_MAX: Duration = Duration::from_secs(60);
 
 const TRANSIENT_MAX: Duration = Duration::from_secs(60);
-/// A database that waits for its birth or grant asks again after 2, 4, 8, 16 s and then every
+/// A database that waits for its creation or grant asks again after 2, 4, 8, 16 s and then every
 /// 30 s, so a share that is not granted yet (or no longer) costs the relay about two requests
 /// a minute instead of thirty.
 const WAITING_MAX: Duration = Duration::from_secs(30);

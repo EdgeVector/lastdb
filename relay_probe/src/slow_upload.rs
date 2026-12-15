@@ -44,7 +44,7 @@ pub async fn prove(http: &reqwest::Client, relay_bin: &Path, work: &Path) -> Res
     }
     Ok(json!({
         "floor_bytes_per_second": SLOW_FLOOR_BYTES_PER_SECOND,
-        "window_seconds": SLOW_WINDOW.as_secs(),
+        "window_secs": SLOW_WINDOW.as_secs(),
         "replaced": { "bytes": REPLACED_BLOB_BYTES, "attempts": put_attempts_json(&replaced) },
         "slow_link": { "bytes": SLOW_LINK_BLOB_BYTES, "attempts": put_attempts_json(&slow_link) },
         "slow_link_remembered": {
@@ -70,8 +70,8 @@ async fn replaced_case(
     ];
     let dir = work.join("slow-upload-relay-replaced");
     let (_relay, client) = open(http, relay_bin, dir, &options).await?;
-    let (blob, sha256) = random_blob(REPLACED_BLOB_BYTES).await?;
-    let attempts = client.blob_put_timed(&sha256, blob).await?.attempts;
+    let (blob, blob_id) = random_blob(REPLACED_BLOB_BYTES).await?;
+    let attempts = client.blob_put_timed(&blob_id, blob).await?.attempts;
     let [first, second] = attempts.as_slice() else {
         return Err(wrong("replaced", "expected two connections", &attempts));
     };
@@ -83,11 +83,11 @@ async fn replaced_case(
         ));
     }
     let dest = work.join("slow-upload-back");
-    let fetched = client.blob_get(&sha256, REPLACED_BLOB_BYTES, &dest).await;
+    let fetched = client.blob_get(&blob_id, REPLACED_BLOB_BYTES, &dest).await;
     let on_disk = std::fs::read(&dest).map(|bytes| hex_lower(&Sha256::digest(&bytes)));
     let _ = std::fs::remove_file(&dest);
     fetched?;
-    if on_disk.ok().as_deref() != Some(sha256.as_str()) {
+    if on_disk.ok().as_deref() != Some(blob_id.as_str()) {
         return Err(wrong(
             "replaced",
             "the blob that came back does not have the digest of the one sent",
@@ -108,8 +108,8 @@ async fn slow_link_case(
     let options = ["--upload-bytes-per-second", trickle.as_str()];
     let dir = work.join("slow-upload-relay-slow-link");
     let (_relay, client) = open(http, relay_bin, dir, &options).await?;
-    let (blob, sha256) = random_blob(SLOW_LINK_BLOB_BYTES).await?;
-    let slow_link = client.blob_put_timed(&sha256, blob).await?.attempts;
+    let (blob, blob_id) = random_blob(SLOW_LINK_BLOB_BYTES).await?;
+    let slow_link = client.blob_put_timed(&blob_id, blob).await?.attempts;
     let [first, second] = slow_link.as_slice() else {
         return Err(wrong("slow_link", "expected two connections", &slow_link));
     };
@@ -124,8 +124,8 @@ async fn slow_link_case(
             &slow_link,
         ));
     }
-    let (blob, sha256) = random_blob(SLOW_LINK_BLOB_BYTES).await?;
-    let remembered = client.blob_put_timed(&sha256, blob).await?.attempts;
+    let (blob, blob_id) = random_blob(SLOW_LINK_BLOB_BYTES).await?;
+    let remembered = client.blob_put_timed(&blob_id, blob).await?.attempts;
     let [only] = remembered.as_slice() else {
         return Err(wrong(
             "slow_link_remembered",

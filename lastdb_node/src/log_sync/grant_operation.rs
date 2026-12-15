@@ -1,4 +1,4 @@
-//! Durable retry identities for ordinary publisher grants, committed with their entry.
+//! Durable retry identities for ordinary owner grants, committed with their entry.
 
 use disk_format::dto_share::{GrantOperationGrantRow, GrantOperationRow, GrantRoleRow};
 use fold_db::fold_db_core::mutation_manager::LogRow;
@@ -60,7 +60,7 @@ impl Marker {
             user_hash: self.user_hash.clone(),
             database_id: self.database.clone(),
             entry_hash: entry.id().to_hex(),
-            writer_seq: head.writer_seq,
+            writer_seq: head.seq,
             role: role_to_row(body.role),
             until_ms: body.until_ms,
             period_ms: body.until_ms.saturating_sub(head.time),

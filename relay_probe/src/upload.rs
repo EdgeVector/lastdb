@@ -2,7 +2,7 @@
 //! ~300 MiB of blobs, a direct entry that names each blob as a file, then `heads`; then the grant
 //! checks, the write grant's end and the never-granted calls.
 //!
-//! The publisher writes through two device streams of one node key, as two owner devices do.
+//! The owner_role writes through two device streams of one node key, as two owner devices do.
 //! Blobs are generated and uploaded in parallel (`blob.put` before `log.append`), then the entries
 //! that name them are chained in order and appended.
 
@@ -15,9 +15,9 @@ use rand::RngCore;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::chain::{data_body, Chain, Publisher};
+use crate::chain::{data_body, Chain, Owner};
 use crate::grants::{self, Scene};
-use crate::identity::{new_device_id, now_ms, Actor};
+use crate::identity::{new_stream, now_ms, Actor};
 use crate::ledger::Ledger;
 use crate::relay::{BlobPutTiming, RelayClient};
 
@@ -40,15 +40,15 @@ pub struct UploadPlan {
 pub struct UploadReport {
     pub database_id: DatabaseId,
     pub owner: NodeKey,
-    /// The publisher's first device stream; it holds the grants.
+    /// The owner_role's first device stream; it holds the grants.
     pub root_device: StreamId,
-    pub seconds: f64,
+    pub secs: f64,
     /// Digest and length of each blob, in upload order.
     pub blobs: Vec<(Hex32, u64)>,
     /// HTTP status from a never-granted node's append and read (must be 403).
     pub nongrantee_http_status: u16,
     /// Wall time of the blob puts alone, all blobs, `concurrency` at once.
-    pub blobs_seconds: f64,
+    pub blobs_secs: f64,
     /// One object per blob: its size and the time of begin, the presigned PUT and commit, with
     /// every try of the PUT. It says which upload made a slow run slow.
     pub blob_puts: Vec<Value>,
@@ -56,7 +56,7 @@ pub struct UploadReport {
 
 struct PutBlob {
     index: u64,
-    sha256: Hex32,
+    blob_id: Hex32,
     size: u64,
     timing: BlobPutTiming,
 }
@@ -66,9 +66,9 @@ impl PutBlob {
         json!({
             "index": self.index,
             "bytes": self.size,
-            "begin_seconds": self.timing.begin_seconds,
-            "put_seconds": self.timing.put_seconds,
-            "commit_seconds": self.timing.commit_seconds,
+            "begin_secs": self.timing.begin_secs,
+            "put_secs": self.timing.put_secs,
+            "commit_secs": self.timing.commit_secs,
             "attempts": crate::transfer::put_attempts_json(&self.timing.attempts),
         })
     }
@@ -78,50 +78,45 @@ pub async fn bootstrap(http: &reqwest::Client, plan: &UploadPlan) -> Result<Uplo
     let started = Instant::now();
     let owner = Actor::generate();
     let [member_actor, submit_actor, read_actor] = [(); 3].map(|()| Actor::generate());
-    let birth = plan.ledger.mint(&owner);
-    let publisher = Publisher {
+    let creation = plan.ledger.mint(&owner);
+    let owner_role = Owner {
         actor: owner,
-        database_id: birth.database_id,
+        database_id: creation.database_id,
     };
-    let mut chain_a = Chain::new(new_device_id());
-    let mut chain_b = Chain::new(new_device_id());
+    let mut chain_a = Chain::new(new_stream());
+    let mut chain_b = Chain::new(new_stream());
     let client = |chain: &Chain| {
         RelayClient::new(
             &plan.relay_url,
             http,
-            &publisher.actor,
-            birth.database_id,
-            chain.device_id,
+            &owner_role.actor,
+            creation.database_id,
+            chain.stream,
         )
     };
     let (client_a, client_b) = (client(&chain_a), client(&chain_b));
 
     let member_until = now_ms() + MEMBER_GRANT_MS;
     let opening = [
-        publisher.birth(&birth)?,
-        publisher.grant_read(&mut chain_a, plan.reader)?,
-        publisher.grant_until(
-            &mut chain_a,
-            member_actor.node_key,
-            Role::Write,
-            member_until,
-        )?,
-        publisher.grant_submit(&mut chain_a, submit_actor.node_key)?,
-        publisher.grant_read(&mut chain_a, read_actor.node_key)?,
+        owner_role.creation(&creation)?,
+        owner_role.grant_read(&mut chain_a, plan.reader)?,
+        owner_role.grant_until(&mut chain_a, member_actor.signer, Role::Write, member_until)?,
+        owner_role.grant_submit(&mut chain_a, submit_actor.signer)?,
+        owner_role.grant_read(&mut chain_a, read_actor.signer)?,
     ];
     client_a.append(&opening).await?;
     let scene = Scene {
         http,
         relay_url: &plan.relay_url,
-        database_id: birth.database_id,
-        owner: publisher.actor.node_key,
-        root_device: chain_a.device_id,
+        database_id: creation.database_id,
+        owner: owner_role.actor.signer,
+        root_device: chain_a.stream,
     };
     let member =
         grants::propose_as_member(&scene, member_actor, &submit_actor, &read_actor).await?;
 
     let count = plan.total_bytes.div_ceil(BLOB_BYTES).max(1);
-    let (puts, blobs_seconds) = put_blobs(&client_a, plan, count).await?;
+    let (puts, blobs_secs) = put_blobs(&client_a, plan, count).await?;
 
     let mut entries_a = Vec::new();
     let mut entries_b = Vec::new();
@@ -130,34 +125,34 @@ pub async fn bootstrap(http: &reqwest::Client, plan: &UploadPlan) -> Result<Uplo
             StreamKind::Direct,
             &format!("file-{}", put.index),
             b"sealed bytes",
-            Some(put.sha256),
+            Some(put.blob_id),
         );
         if put.index.is_multiple_of(2) {
-            entries_b.push(publisher.data(&mut chain_b, body)?);
+            entries_b.push(owner_role.data(&mut chain_b, body)?);
         } else {
-            entries_a.push(publisher.data(&mut chain_a, body)?);
+            entries_a.push(owner_role.data(&mut chain_a, body)?);
         }
     }
     let tips: Vec<DeviceHead> = [chain_a.tip(), chain_b.tip()]
         .into_iter()
         .flatten()
         .collect();
-    entries_a.push(publisher.heads(&mut chain_a, tips)?);
+    entries_a.push(owner_role.heads(&mut chain_a, tips)?);
     client_b.append(&entries_b).await?;
     client_a.append(&entries_a).await?;
-    let seconds = started.elapsed().as_secs_f64();
-    grants::expect_grant_rules(&scene, &publisher, &mut chain_a).await?;
+    let secs = started.elapsed().as_secs_f64();
+    grants::expect_grant_rules(&scene, &owner_role, &mut chain_a).await?;
     grants::expect_ended(&scene, &member, member_until).await?;
     let nongrantee_http_status = grants::expect_nongrantee(&scene).await?;
 
     Ok(UploadReport {
-        database_id: birth.database_id,
-        owner: publisher.actor.node_key,
-        root_device: chain_a.device_id,
-        seconds,
-        blobs: puts.iter().map(|put| (put.sha256, put.size)).collect(),
+        database_id: creation.database_id,
+        owner: owner_role.actor.signer,
+        root_device: chain_a.stream,
+        secs,
+        blobs: puts.iter().map(|put| (put.blob_id, put.size)).collect(),
         nongrantee_http_status,
-        blobs_seconds,
+        blobs_secs,
         blob_puts: puts.iter().map(PutBlob::report).collect(),
     })
 }
@@ -197,19 +192,19 @@ async fn put_blob(
     })
     .await
     .map_err(|e| format!("blob worker: {e}"))?;
-    let sha256 = Hex32::from_bytes(digest);
-    let timing = client.blob_put_timed(&sha256.to_hex(), blob).await?;
-    ledger.blob(&client.database_hex, &sha256.to_hex(), size);
+    let blob_id = Hex32::from_bytes(digest);
+    let timing = client.blob_put_timed(&blob_id.to_hex(), blob).await?;
+    ledger.blob(&client.database_hex, &blob_id.to_hex(), size);
     eprintln!(
         "blob {index}: {size} bytes, begin {:.3}s, put {:.3}s in {} tries, commit {:.3}s",
-        timing.begin_seconds,
-        timing.put_seconds,
+        timing.begin_secs,
+        timing.put_secs,
         timing.attempts.len(),
-        timing.commit_seconds
+        timing.commit_secs
     );
     Ok(PutBlob {
         index,
-        sha256,
+        blob_id,
         size,
         timing,
     })

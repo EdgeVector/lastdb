@@ -168,7 +168,7 @@ impl Host {
             let opened = match entry {
                 // This node did not learn the birth of the database yet: its store opens in
                 // the turn that learns it.
-                Ok(entry) if !entry.holds_birth(home) => {
+                Ok(entry) if !entry.holds_creation(home) => {
                     databases.wait(entry, databases::NOT_ASKED);
                     continue;
                 }
@@ -295,7 +295,7 @@ impl Host {
                     snapshot_required: report.snapshot_required,
                     gap: report.gap,
                     retained_bytes: report.retained_bytes,
-                    uploaded_writer_seq: report.uploaded_writer_seq,
+                    uploaded_seq: report.uploaded_writer_seq,
                 }),
                 commit_log: runtime.commit_log_stats().map(|stats| StatusCommitLog {
                     flushes: stats.flushes,

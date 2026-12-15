@@ -122,7 +122,7 @@ async fn put_schema(
         let reconciled = prepare_plan_reconcile(
             ctx,
             client,
-            (stream, header.writer_seq),
+            (stream, header.seq),
             (&name, &stamp, &receipt),
             &plan,
         )

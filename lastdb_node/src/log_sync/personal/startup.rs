@@ -6,14 +6,14 @@ use std::sync::Arc;
 
 use mutation_log::SignedEntry;
 
-use super::database::held_birth;
+use super::database::held_creation;
 use super::{catch_up, cited, engine, SyncDatabase};
 use crate::host::databases::Database;
 use crate::host::Host;
 use crate::log_sync::relay::RelayClient;
 
 /// The startup step of one database of the table (`catch_up::start`), before the node serves
-/// it. Nothing runs while this node does not hold the birth of the database: its first turn
+/// it. Nothing runs while this node does not hold the creation of the database: its first turn
 /// learns it. Nothing runs for a store that does not capture its writes: it has no stream.
 async fn start(
     host: &Host,
@@ -26,20 +26,20 @@ async fn start(
     if !database.store.db_ops().native_runtime().captures_accepted() {
         return Ok(());
     }
-    let birth = match catch_up::replacing_birth(&host.home, &database.id)? {
-        Some(birth) => Some(birth),
-        None => held_birth(host, database).await?,
+    let creation = match catch_up::replacing_creation(&host.home, &database.id)? {
+        Some(creation) => Some(creation),
+        None => held_creation(host, database).await?,
     };
-    let Some(birth) = birth else {
+    let Some(creation) = creation else {
         return Ok(());
     };
-    let target = Arc::new(SyncDatabase::of(host, database, birth.clone())?);
+    let target = Arc::new(SyncDatabase::of(host, database, creation.clone())?);
     let place = catch_up::Place {
         store: database.folder.clone(),
     };
     Box::pin(catch_up::start(host, client, target, &place, ask)).await?;
-    if cited::birth(&database.store).await?.is_none() {
-        cited::keep_birth(&database.store, &birth).await?;
+    if cited::creation(&database.store).await?.is_none() {
+        cited::keep_creation(&database.store, &creation).await?;
     }
     Ok(())
 }
@@ -61,18 +61,23 @@ pub(in crate::log_sync) fn start_joined<'a>(
     host: &'a Host,
     client: &'a RelayClient,
     database_id: &'a str,
-    joined_birth: Option<Box<SignedEntry>>,
+    joined_creation: Option<Box<SignedEntry>>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), JoinError>> + Send + 'a>> {
-    Box::pin(start_joined_inner(host, client, database_id, joined_birth))
+    Box::pin(start_joined_inner(
+        host,
+        client,
+        database_id,
+        joined_creation,
+    ))
 }
 
 async fn start_joined_inner(
     host: &Host,
     client: &RelayClient,
     database_id: &str,
-    joined_birth: Option<Box<SignedEntry>>,
+    joined_creation: Option<Box<SignedEntry>>,
 ) -> Result<(), JoinError> {
-    let started = Box::pin(adopt_joined(host, client, database_id, joined_birth)).await;
+    let started = Box::pin(adopt_joined(host, client, database_id, joined_creation)).await;
     catch_up::settle(host, database_id);
     if let Err(error) = started {
         let message = match &error {
@@ -88,7 +93,7 @@ async fn adopt_joined(
     host: &Host,
     client: &RelayClient,
     database_id: &str,
-    joined_birth: Option<Box<SignedEntry>>,
+    joined_creation: Option<Box<SignedEntry>>,
 ) -> Result<(), JoinError> {
     let Some(database) = host.databases.get(database_id) else {
         return Err(JoinError::Fatal(
@@ -102,26 +107,26 @@ async fn adopt_joined(
             "the joined database store does not capture accepted writes".to_owned(),
         ));
     }
-    let birth = match joined_birth {
-        Some(birth) => Some(birth),
-        None => catch_up::replacing_birth(&host.home, database_id)
+    let creation = match joined_creation {
+        Some(creation) => Some(creation),
+        None => catch_up::replacing_creation(&host.home, database_id)
             .map_err(JoinError::Fatal)?
             .map(Box::new),
     };
-    let birth = match birth {
-        Some(birth) => birth,
-        None => held_birth(host, &database)
+    let creation = match creation {
+        Some(creation) => creation,
+        None => held_creation(host, &database)
             .await
             .map_err(JoinError::Fatal)?
             .map(Box::new)
             .ok_or_else(|| {
                 JoinError::Fatal(
-                    "the joined database has no verified birth to adopt its snapshot".to_owned(),
+                    "the joined database has no verified creation to adopt its snapshot".to_owned(),
                 )
             })?,
     };
     let target =
-        Arc::new(SyncDatabase::of(host, &database, (*birth).clone()).map_err(JoinError::Fatal)?);
+        Arc::new(SyncDatabase::of(host, &database, (*creation).clone()).map_err(JoinError::Fatal)?);
     let place = catch_up::Place {
         store: database.folder.clone(),
     };
@@ -139,12 +144,12 @@ async fn adopt_joined(
             "the joined database did not finish adopting its snapshot".to_owned(),
         ));
     }
-    if Box::pin(cited::birth(&database.store))
+    if Box::pin(cited::creation(&database.store))
         .await
         .map_err(JoinError::Fatal)?
         .is_none()
     {
-        Box::pin(cited::keep_birth(&database.store, &birth))
+        Box::pin(cited::keep_creation(&database.store, &creation))
             .await
             .map_err(JoinError::Fatal)?;
     }
@@ -174,15 +179,15 @@ async fn pull_joined_inner(
     };
     let lock = engine::turn_lock(&host.home, database_id);
     let _turn = lock.lock().await;
-    let birth = held_birth(host, &database)
+    let creation = held_creation(host, &database)
         .await
         .map_err(JoinError::Fatal)?
         .ok_or_else(|| {
             JoinError::Fatal(
-                "the joined database has no verified birth for its initial tail pull".to_owned(),
+                "the joined database has no verified creation for its initial tail pull".to_owned(),
             )
         })?;
-    let target = Arc::new(SyncDatabase::of(host, &database, birth).map_err(JoinError::Fatal)?);
+    let target = Arc::new(SyncDatabase::of(host, &database, creation).map_err(JoinError::Fatal)?);
     let ctx = super::Ctx { host, target };
     catch_up::pull_tail(&ctx, client)
         .await

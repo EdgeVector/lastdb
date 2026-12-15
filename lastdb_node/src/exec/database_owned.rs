@@ -36,7 +36,7 @@ pub(super) async fn create(
             },
             |id, salt| {
                 let owner = host.keypair.public_key_bytes();
-                crate::log_sync::birth::mint(&host.home, id, owner, salt)
+                crate::log_sync::creation::mint(&host.home, id, owner, salt)
             },
         )
         .await;
@@ -84,7 +84,7 @@ fn create_source(
 }
 
 fn valid_create_key(key: &str) -> bool {
-    (1..=crate::database_birth::MAX_CREATE_KEY).contains(&key.len())
+    (1..=crate::database_creation::MAX_CREATE_KEY).contains(&key.len())
         && key.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
@@ -182,7 +182,7 @@ fn row(entry: &Entry) -> DatabasesListItem {
 }
 
 async fn received_row(host: &Host, entry: &Entry, owner: &str) -> DatabasesListItem {
-    let ready = Box::pin(crate::log_sync::holds_birth(host, &entry.id)).await;
+    let ready = Box::pin(crate::log_sync::holds_creation(host, &entry.id)).await;
     DatabasesListItem {
         id: entry.id.clone(),
         publisher: Some(owner.to_owned()),

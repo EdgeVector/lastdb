@@ -100,7 +100,7 @@ def audit(args, relay):
                         "written_by": entry["written_by"], "frame_bytes": entry["frame_bytes"]}
                 after = following.get(entry["seq"] + 1)
                 # The id the writer gave this frame when it signed the next entry of its stream.
-                said["next_names"] = after["prev_hash"] if after else None
+                said["next_names"] = after["prev"] if after else None
                 not_understood.append(said)
     return {"streams": streams, "not_understood": not_understood, "snapshots": snapshots}
 
@@ -125,7 +125,7 @@ def sweep(device, database=None):
     named = ["--database", database] if database else []
     try:
         snapshot = cli(device, "cloud", "snapshot", *named, "--wait")
-        reclaim = cli(device, "cloud", "reclaim", *named, "--wait")
+        reclaim = cli(device, "cloud", "sweep", *named, "--wait")
     except Exception as error:  # noqa: BLE001 the proof's own result stands; the leftover is reported
         print(f"::warning::{device.name}: the sweep of the deployed relay after the proof failed: {error}", flush=True)
         return

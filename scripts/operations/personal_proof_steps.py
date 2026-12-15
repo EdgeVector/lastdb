@@ -84,7 +84,7 @@ def single_and_batched_writes(a, relay, state):
     sequences = relay.stream_entries(a.database, a.device_id())
     require(sequences == list(range(1, signed + 1)),
             f"the relay holds {len(sequences)} entries of A, expected one for each of {signed} writes")
-    require(a.checkpoint()["writer_seq"] == signed, f"A confirmed {a.checkpoint()!r}")
+    require(a.checkpoint()["seq"] == signed, f"A confirmed {a.checkpoint()!r}")
     require(a.spool_bytes()[1] == 0, "A's spool still holds entries after the relay confirmed them")
     print(f"1. A wrote singles and batches in two schemas: {signed} writes, {signed} signed entries on the "
           "relay, and an empty spool", flush=True)
@@ -188,7 +188,7 @@ def gamma_view(device, directory):
     data = Path(info["path"]).read_bytes()
     return {"groups": groups, "records": records,
             "file": {"name": info["name"], "media_type": info["media_type"], "size": len(data),
-                     "sha256": hashlib.sha256(data).hexdigest()}}
+                     "content_sha256": hashlib.sha256(data).hexdigest()}}
 
 
 def gamma_seen(device, directory):
@@ -220,7 +220,7 @@ def alternates_and_files(relay, a, b, c, d, phrase, out):
         "records": {"g1": gamma_body("g1", "grp-y", "g1-two"), "g2": gamma_body("g2", "grp-x", "g2-one"),
                     "g3": None, "f1": gamma_body("f1", "grp-f", "f1-two")},
         "file": {"name": f"{NAME_MARK}.bin", "media_type": "application/x-proof", "size": len(content),
-                 "sha256": hashlib.sha256(content).hexdigest()},
+                 "content_sha256": hashlib.sha256(content).hexdigest()},
     }
     wait("A to upload every entry", a.synced_up)
     folders = {}
@@ -256,7 +256,7 @@ def restart_a(relay, a, b, c, state):
     """7. A restarts without the relay and signs the next entry on the right sequence."""
     wait("A to upload", a.synced_up)
     relay.stop()
-    before = a.checkpoint()["writer_seq"]
+    before = a.checkpoint()["seq"]
     a.stop()
     a.start()
     require(a.snapshot() == state, "A lost records across its restart")
@@ -264,7 +264,7 @@ def restart_a(relay, a, b, c, state):
     expect(state, BETA, "after-restart", "x")
     relay.start()
     wait("A to upload the entry after its restart", a.synced_up)
-    after = a.checkpoint()["writer_seq"]
+    after = a.checkpoint()["seq"]
     require(after == before + 1, f"A continued its stream at {after} after {before}")
     require(relay.stream_entries(a.database, a.device_id())[-1] == after, "the relay lacks the entry A signed after its restart")
     wait("B and C to hold A's write after its restart", lambda: converged((a, b, c), state))

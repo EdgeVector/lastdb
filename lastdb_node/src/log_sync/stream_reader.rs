@@ -17,7 +17,7 @@ pub(super) struct StreamReader {
     buffered: VecDeque<SignedEntry>,
 }
 
-/// Merge bounded pages by signed Lamport order while retaining the caller's per-stream state.
+/// Merge bounded pages by signed Time order while retaining the caller's per-stream state.
 pub(super) async fn next_ordered<C>(
     database: &str,
     client: &RelayClient,
@@ -59,7 +59,7 @@ impl StreamReader {
 
     pub(super) fn front(&self) -> Option<(u64, NodeKey, StreamId, u64)> {
         let h = self.buffered.front()?.header();
-        Some((h.time, h.node_key, h.device_id, h.writer_seq))
+        Some((h.time, h.signer, h.stream, h.seq))
     }
 
     pub(super) fn pop(&mut self) -> Option<SignedEntry> {
@@ -105,20 +105,20 @@ impl StreamReader {
                 let Some(expected) = self.next else { break };
                 let h = entry.header();
                 if h.database_id.to_hex() != database
-                    || h.node_key.to_hex() != self.writer
-                    || h.device_id.to_hex() != self.device
+                    || h.signer.to_hex() != self.writer
+                    || h.stream.to_hex() != self.device
                 {
                     return Err("the relay returned an entry for another database or stream".into());
                 }
-                if h.writer_seq != expected {
-                    if self.through.is_none() && h.writer_seq > expected {
+                if h.seq != expected {
+                    if self.through.is_none() && h.seq > expected {
                         // A stream discovered from a citation can hold entries beyond a gap.
                         self.next = None;
                         break;
                     }
                     return Err(format!(
                         "the relay returned sequence {} where {expected} was due",
-                        h.writer_seq
+                        h.seq
                     ));
                 }
                 self.next = expected

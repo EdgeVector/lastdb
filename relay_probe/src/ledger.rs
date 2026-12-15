@@ -2,18 +2,18 @@
 //! any step fails.
 //!
 //! Only databases the run mints are recorded: each id comes from a fresh random creation salt, and
-//! its publisher is a node key the run generated. The cleanup acts on nothing else.
+//! its owner is a node key the run generated. The cleanup acts on nothing else.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use mutation_log::DatabaseId;
 
-use crate::identity::{Actor, DbBirth};
+use crate::identity::{Actor, DbCreation};
 
 /// One database this run minted.
 pub struct OwnedDatabase {
-    /// The publisher: the only node key that `blob/drop` accepts for the database.
-    pub publisher: Actor,
+    /// The owner: the only node key that `blob/drop` accepts for the database.
+    pub owner: Actor,
     pub database_id: DatabaseId,
     /// Digest (hex) and length of each blob this run committed with `blob.put`.
     pub blobs: Vec<(String, u64)>,
@@ -24,25 +24,25 @@ pub struct OwnedDatabase {
 pub struct Ledger(Arc<Mutex<Vec<OwnedDatabase>>>);
 
 impl Ledger {
-    /// Mint a database for `publisher` and record it before its first entry is appended.
-    pub fn mint(&self, publisher: &Actor) -> DbBirth {
-        let birth = DbBirth::generate(publisher.node_key);
+    /// Mint a database for `owner` and record it before its first entry is appended.
+    pub fn mint(&self, owner: &Actor) -> DbCreation {
+        let creation = DbCreation::generate(owner.signer);
         self.lock().push(OwnedDatabase {
-            publisher: publisher.clone(),
-            database_id: birth.database_id,
+            owner: owner.clone(),
+            database_id: creation.database_id,
             blobs: Vec::new(),
         });
-        birth
+        creation
     }
 
     /// Record a blob of the database `database_hex` once `blob.put` committed it.
-    pub fn blob(&self, database_hex: &str, sha256: &str, bytes: u64) {
+    pub fn blob(&self, database_hex: &str, blob_id: &str, bytes: u64) {
         if let Some(owned) = self
             .lock()
             .iter_mut()
             .find(|owned| owned.database_id.to_hex() == database_hex)
         {
-            owned.blobs.push((sha256.to_owned(), bytes));
+            owned.blobs.push((blob_id.to_owned(), bytes));
         }
     }
 

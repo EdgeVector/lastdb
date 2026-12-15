@@ -8,8 +8,8 @@ use mutation_log::{NodeKey, StreamId};
 /// The key and device that sign every entry this node authors.
 pub(crate) struct AuthorIdentity {
     pub(crate) signing_key: SigningKey,
-    pub(crate) node_key: NodeKey,
-    pub(crate) device_id: StreamId,
+    pub(crate) signer: NodeKey,
+    pub(crate) stream: StreamId,
 }
 
 impl AuthorIdentity {
@@ -17,8 +17,8 @@ impl AuthorIdentity {
     pub(crate) fn of_home(home: &Path, node_seed: &[u8; 32]) -> Result<Self, String> {
         let signing_key = SigningKey::from_bytes(node_seed);
         Ok(Self {
-            node_key: NodeKey::from_bytes(signing_key.verifying_key().to_bytes()),
-            device_id: crate::device_identity::device_id(home)?,
+            signer: NodeKey::from_bytes(signing_key.verifying_key().to_bytes()),
+            stream: crate::device_identity::device_id(home)?,
             signing_key,
         })
     }

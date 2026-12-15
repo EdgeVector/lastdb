@@ -1,8 +1,8 @@
 //! Per-stream verification, planning, and deletion helpers for `log/trim`, for a personal and a
 //! shared database alike.
 //!
-//! What may go, where a trim ends and that the birth stays are the rules of
-//! `relay_protocol` (`trim_permits`, `trim_stop`, `trim_keeps_birth`), which the LastDB Cloud relay
+//! What may go, where a trim ends and that the creation stays are the rules of
+//! `relay_protocol` (`trim_permits`, `trim_stop`, `trim_keeps_creation`), which the LastDB Cloud relay
 //! calls too. This file reads the stream directory for them and deletes what they allow.
 
 use std::io::ErrorKind;
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use mutation_log::SignedEntry;
 use relay_protocol::{
-    error_fields, trim_keeps_birth, trim_permits, trim_refused, trim_stop, Holder, TrimItem,
+    error_fields, trim_keeps_creation, trim_permits, trim_refused, trim_stop, Holder, TrimItem,
 };
 use tokio::fs;
 
@@ -65,8 +65,8 @@ fn permits(is_snapshot: bool, item: &StoredLogItem) -> bool {
     trim_permits(is_snapshot, trim_item(item))
 }
 
-fn keeps_birth(first: Option<&StoredLogItem>, stop: u64) -> ApiResult<bool> {
-    Ok(trim_keeps_birth(first.map(trim_item), stop)?)
+fn keeps_creation(first: Option<&StoredLogItem>, stop: u64) -> ApiResult<bool> {
+    Ok(trim_keeps_creation(first.map(trim_item), stop)?)
 }
 
 pub(crate) async fn plan(
@@ -132,15 +132,15 @@ pub(crate) async fn plan(
     };
     let dropped_through = floor.as_ref().map_or(current_floor, |(seq, _)| *seq);
     let covered = stored_seqs(&dir, 1, dropped_through).await?;
-    // The birth stays. A stream that holds only the birth is left as it is (no floor, so a
-    // read from 1 still finds it); a stream where the birth would go with later entries is
+    // The creation stays. A stream that holds only the creation is left as it is (no floor, so a
+    // read from 1 still finds it); a stream where the creation would go with later entries is
     // refused, because the floor would hide it.
     let first = if covered.first() == Some(&1) {
         Some(read_log_item(&dir.join("1.json")).await?)
     } else {
         None
     };
-    if keeps_birth(first.as_ref(), dropped_through)? {
+    if keeps_creation(first.as_ref(), dropped_through)? {
         return Ok(Plan {
             writer: scope.writer.to_owned(),
             device: device.to_owned(),

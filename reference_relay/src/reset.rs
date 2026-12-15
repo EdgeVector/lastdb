@@ -1,10 +1,10 @@
-//! `database/reset`: the publisher of a personal database erases everything this relay holds of
-//! it, with no tombstone, so the next `birth` of the same id is a first birth.
+//! `database/reset`: the owner of a personal database erases everything this relay holds of
+//! it, with no tombstone, so the next `creation` of the same id is a first creation.
 //!
 //! The permission and the fence are `relay_protocol::reset_permits`, which the LastDB Cloud relay
 //! calls too. This file reads what the relay holds for it and erases in the order of the
 //! contract: the blobs and their pending records, the entry files, the stream heads, and the
-//! birth (this relay's publisher record) last. It holds the trim, blob and grant locks for the
+//! creation (this relay's owner record) last. It holds the trim, blob and grant locks for the
 //! whole call, so no append, trim or drop lands between the fence and the erase, and one call
 //! erases everything (`done: true`).
 
@@ -36,7 +36,7 @@ pub(crate) async fn database_reset(
     let _trim_guard = state.trim_lock.lock().await;
     let _blob_guard = state.blob_lock.lock().await;
     let mut grants = state.grants.lock().await;
-    let publisher = grants.birth(&db).map(|birth| birth.owner.to_hex());
+    let owner = grants.creation(&db).map(|creation| creation.owner.to_hex());
     let grants_to_others = grants.grants(&db).is_some_and(|folded| {
         folded.any_role().is_some() || folded.members().any(|(key, _)| key.to_hex() != caller)
     });
@@ -49,7 +49,7 @@ pub(crate) async fn database_reset(
             seq: head.head_seq,
         })
         .collect();
-    if reset_permits(&req, &caller, publisher.as_deref(), &held, grants_to_others)?
+    if reset_permits(&req, &caller, owner.as_deref(), &held, grants_to_others)?
         == ResetPermit::Nothing
     {
         return Ok(Json(DatabaseResetAnswer {
@@ -58,8 +58,8 @@ pub(crate) async fn database_reset(
         }));
     }
     let (mut blobs_deleted, mut released_bytes) = (0u64, 0u64);
-    for (sha256, _) in state.store.blobs_of(&req.database_id).await? {
-        if let Some(bytes) = state.store.drop_blob(&req.database_id, &sha256).await? {
+    for (blob_id, _) in state.store.blobs_of(&req.database_id).await? {
+        if let Some(bytes) = state.store.drop_blob(&req.database_id, &blob_id).await? {
             blobs_deleted += 1;
             released_bytes += bytes;
         }

@@ -119,10 +119,10 @@ impl Entry {
     /// gives it, this device minted it, or the store was opened, which happens after the
     /// birth is learned. A database whose birth is not held waits, and its store is not
     /// opened ([`Table::wait`]).
-    pub(crate) fn holds_birth(&self, home: &Path) -> bool {
+    pub(crate) fn holds_creation(&self, home: &Path) -> bool {
         let made_here = self.derived_birth
             || (matches!(self.keys, KeySource::SeedAndId)
-                && matches!(crate::database_birth::load(home, &self.id), Ok(Some(_))));
+                && matches!(crate::database_creation::load(home, &self.id), Ok(Some(_))));
         // A folder that cannot be looked at is not taken for a missing store: the open says
         // why it cannot be read.
         made_here || !matches!(self.folder.join(LAYOUT_FILE).try_exists(), Ok(false))
@@ -361,9 +361,11 @@ async fn finish_opened_store(
     let replacing = crate::snapshot_move::has_replacing_mark(home, id);
     if capture && !replacing {
         if let Some(author) = crate::database_author::of(home, id) {
-            if author.birth().is_none() {
-                if let Ok(Some(birth)) = crate::database_birth::persisted(store).await {
-                    author.bind_birth_entry(&birth).map_err(OpenError::Before)?;
+            if author.creation().is_none() {
+                if let Ok(Some(birth)) = crate::database_creation::persisted(store).await {
+                    author
+                        .bind_creation_entry(&birth)
+                        .map_err(OpenError::Before)?;
                 }
             }
         }

@@ -11,13 +11,13 @@ use super::{Mine, Stub};
 impl Mine {
     pub(super) fn to_disk(&self) -> ShareMineRow {
         let Self {
-            writer_seq,
-            entry_hash,
+            seq,
+            entry_id,
             body_sha256,
         } = self;
         ShareMineRow {
-            writer_seq: *writer_seq,
-            entry_hash: entry_hash.to_hex(),
+            writer_seq: *seq,
+            entry_hash: entry_id.to_hex(),
             body_sha256: body_sha256.clone(),
         }
     }
@@ -29,8 +29,8 @@ impl Mine {
             body_sha256,
         } = row;
         Ok(Self {
-            writer_seq,
-            entry_hash: EntryId::from_hex(&entry_hash)
+            seq: writer_seq,
+            entry_id: EntryId::from_hex(&entry_hash)
                 .map_err(|_| "a proposal row is not valid".to_owned())?,
             body_sha256,
         })
@@ -40,28 +40,28 @@ impl Mine {
 impl Stub {
     pub(super) fn to_disk(&self) -> Result<ShareStubRow, String> {
         let Self {
-            lamport,
-            node_key,
-            device_id,
-            publisher,
+            time,
+            signer,
+            stream,
+            owner,
             grant,
             proposal,
-            writer_seq,
-            authored_at_ms,
+            seq,
+            grant_time,
         } = self;
         Ok(ShareStubRow {
-            lamport: *lamport,
-            node_key: node_key.to_hex(),
-            device_id: device_id.to_hex(),
-            publisher: *publisher,
+            lamport: *time,
+            node_key: signer.to_hex(),
+            device_id: stream.to_hex(),
+            publisher: *owner,
             grant: grant
                 .as_ref()
                 .map(serde_json::to_value)
                 .transpose()
                 .map_err(|_| "cannot encode a cited row".to_owned())?,
             proposal: *proposal,
-            writer_seq: *writer_seq,
-            authored_at_ms: *authored_at_ms,
+            writer_seq: *seq,
+            authored_at_ms: *grant_time,
         })
     }
 
@@ -78,26 +78,26 @@ impl Stub {
             authored_at_ms,
         } = row;
         Ok(Self {
-            lamport,
-            node_key: NodeKey::from_hex(&node_key).map_err(|_| bad())?,
-            device_id: StreamId::from_hex(&device_id).map_err(|_| bad())?,
-            publisher,
+            time: lamport,
+            signer: NodeKey::from_hex(&node_key).map_err(|_| bad())?,
+            stream: StreamId::from_hex(&device_id).map_err(|_| bad())?,
+            owner: publisher,
             grant: grant
                 .map(serde_json::from_value)
                 .transpose()
                 .map_err(|_| bad())?,
             proposal,
-            writer_seq,
-            authored_at_ms,
+            seq: writer_seq,
+            grant_time: authored_at_ms,
         })
     }
 }
 
 pub(super) fn heads_to_disk(heads: &[DeviceHead]) -> Vec<ShareHeadRow> {
     let row = |head: &DeviceHead| ShareHeadRow {
-        device_id: head.device_id.to_hex(),
-        writer_seq: head.writer_seq,
-        entry_hash: head.entry_hash.to_hex(),
+        device_id: head.stream.to_hex(),
+        writer_seq: head.seq,
+        entry_hash: head.entry_id.to_hex(),
     };
     heads.iter().map(row).collect()
 }
@@ -106,9 +106,9 @@ pub(super) fn heads_from_disk(rows: Vec<ShareHeadRow>) -> Result<Vec<DeviceHead>
     let bad = |_| "the heads row is not valid".to_owned();
     let head = |row: ShareHeadRow| -> Result<DeviceHead, String> {
         Ok(DeviceHead {
-            device_id: StreamId::from_hex(&row.device_id).map_err(bad)?,
-            writer_seq: row.writer_seq,
-            entry_hash: EntryId::from_hex(&row.entry_hash).map_err(bad)?,
+            stream: StreamId::from_hex(&row.device_id).map_err(bad)?,
+            seq: row.writer_seq,
+            entry_id: EntryId::from_hex(&row.entry_hash).map_err(bad)?,
         })
     };
     rows.into_iter().map(head).collect()

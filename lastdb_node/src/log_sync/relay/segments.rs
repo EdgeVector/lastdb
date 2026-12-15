@@ -71,8 +71,8 @@ impl RelayClient {
     pub(in crate::log_sync) async fn read_page(
         &self,
         database_id: &str,
-        writer_key: &str,
-        device_id: Option<&str>,
+        signer: &str,
+        stream: Option<&str>,
         from_seq: u64,
         cursor: Option<&str>,
         limit: u32,
@@ -86,8 +86,8 @@ impl RelayClient {
             },
             None => LogReadRequest {
                 database_id: database_id.to_owned(),
-                signer: Some(writer_key.to_owned()),
-                stream: device_id.map(str::to_owned),
+                signer: Some(signer.to_owned()),
+                stream: stream.map(str::to_owned),
                 from_seq: Some(from_seq),
                 cursor: None,
                 limit: Some(limit),
@@ -107,7 +107,7 @@ impl RelayClient {
                     error.message
                 }
             })?;
-        let skip_below = device_id.is_some().then_some(from_seq);
+        let skip_below = stream.is_some().then_some(from_seq);
         // The segments of the page are fetched a few at a time, and opened in their place.
         // The futures are made and boxed before the stream, so that no closure is part of its
         // type: a closure there fails the `Send` check of the spawned sync turn for every
@@ -142,14 +142,14 @@ impl RelayClient {
                         0
                     };
                     for entry in entries {
-                        if entry.header().writer_seq >= from {
+                        if entry.header().seq >= from {
                             page.entries.push(ReadEntry {
                                 entry,
                                 inline_bytes: 0,
                             });
                         }
                     }
-                    page.segments.push(segment.sha256);
+                    page.segments.push(segment.blob_id);
                 }
             }
         }
@@ -170,7 +170,7 @@ impl RelayClient {
     /// An entry of a label this build does not know is an entry like the others here: the
     /// reader of the stream keeps it and waits at it.
     async fn open_segment(&self, segment: &SegmentRef) -> Result<Vec<SignedEntry>, String> {
-        let bad = |what: &str| format!("log segment {}: {what}", segment.sha256);
+        let bad = |what: &str| format!("log segment {}: {what}", segment.blob_id);
         if segment.bytes == 0 || segment.bytes > MAX_SEGMENT_BYTES {
             return Err(bad("has an unusable length"));
         }
@@ -181,7 +181,7 @@ impl RelayClient {
             .fetch_bytes(
                 &segment.url,
                 &segment.headers,
-                &segment.sha256,
+                &segment.blob_id,
                 segment.bytes,
             )
             .await?;

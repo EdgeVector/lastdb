@@ -8,9 +8,9 @@ use mutation_log::{refused_frames, Role, SignedEntry, StreamKind};
 use relay_protocol::{LogRead, LogReadRequest, ReadItem};
 
 use super::{Member, Stage, LONG_GRANT_MS};
-use crate::chain::{data_body, of_unknown_label, refused_item, Chain, Publisher};
+use crate::chain::{data_body, of_unknown_label, refused_item, Chain, Owner};
 use crate::grants::http_status;
-use crate::identity::{new_device_id, now_ms, Actor};
+use crate::identity::{new_stream, now_ms, Actor};
 use crate::relay::RelayClient;
 
 impl Stage<'_> {
@@ -22,16 +22,16 @@ impl Stage<'_> {
         root: &RelayClient,
         member: &Member,
     ) -> Result<usize, String> {
-        let chain = Chain::new(new_device_id());
+        let chain = Chain::new(new_stream());
         let entry = member.direct(self.database_id, &chain, "second_device")?;
-        self.client(&member.actor, chain.device_id)
+        self.client(&member.actor, chain.stream)
             .append(std::slice::from_ref(&entry))
             .await
             .map_err(|e| format!("grant union: a direct entry on a second device: {e}"))?;
-        let read = root.read_writer(&member.actor.node_key.to_hex()).await?;
+        let read = root.read_writer(&member.actor.signer.to_hex()).await?;
         let devices: std::collections::BTreeSet<String> = read
             .iter()
-            .map(|entry| entry.header().device_id.to_hex())
+            .map(|entry| entry.header().stream.to_hex())
             .collect();
         if devices.len() != 2 || !read.contains(&entry) {
             return Err(format!(
@@ -47,7 +47,7 @@ impl Stage<'_> {
             let answer = root
                 .call::<LogRead>(&LogReadRequest {
                     database_id: root.database_hex.clone(),
-                    signer: Some(member.actor.node_key.to_hex()),
+                    signer: Some(member.actor.signer.to_hex()),
                     cursor: cursor.take(),
                     limit: Some(1),
                     ..LogReadRequest::default()
@@ -59,7 +59,7 @@ impl Stage<'_> {
                     answer.entries.len()
                 ));
             };
-            paged.insert(entry.header().device_id.to_hex());
+            paged.insert(entry.header().stream.to_hex());
             cursor = answer.cursor;
         }
         if paged != devices {
@@ -79,18 +79,18 @@ impl Stage<'_> {
         writer: &Member,
         submitter: &Member,
     ) -> Result<(), String> {
-        let chain = Chain::new(new_device_id());
-        let client = self.client(&writer.actor, chain.device_id);
+        let chain = Chain::new(new_stream());
+        let client = self.client(&writer.actor, chain.stream);
         let direct = writer.direct(self.database_id, &chain, "newer")?;
         let entry = of_unknown_label(&writer.actor.signing_key, &direct, UNKNOWN_LABEL)?;
         client
             .append(std::slice::from_ref(&entry))
             .await
             .map_err(|e| format!("grant union: a write member's frame of the label {UNKNOWN_LABEL} was not stored: {e}"))?;
-        kept(&client, &writer.actor.node_key.to_hex(), &entry).await?;
+        kept(&client, &writer.actor.signer.to_hex(), &entry).await?;
 
-        let chain = Chain::new(new_device_id());
-        let client = self.client(&submitter.actor, chain.device_id);
+        let chain = Chain::new(new_stream());
+        let client = self.client(&submitter.actor, chain.stream);
         let direct = submitter.direct(self.database_id, &chain, "newer")?;
         let entry = of_unknown_label(&submitter.actor.signing_key, &direct, UNKNOWN_LABEL)?;
         expect_status(
@@ -107,7 +107,7 @@ const UNKNOWN_LABEL: &str = "log.lease";
 /// The relay stores `entry`, the first entry of its stream, as the bytes that were signed: a
 /// read of the stream returns that frame, and the listing counts it as the head of the stream.
 async fn kept(client: &RelayClient, writer: &str, entry: &SignedEntry) -> Result<(), String> {
-    let device = entry.header().device_id.to_hex();
+    let device = entry.header().stream.to_hex();
     let read = client.read(writer, &device, 1).await?;
     let same = read.len() == 1
         && read
@@ -138,13 +138,13 @@ async fn kept(client: &RelayClient, writer: &str, entry: &SignedEntry) -> Result
 pub(super) async fn unknown_and_retired_from_owner(
     stage: &Stage<'_>,
     root: &RelayClient,
-    publisher: &Publisher,
+    owner: &Owner,
     chain: &Chain,
 ) -> Result<(), String> {
-    let key = &publisher.actor.signing_key;
-    let mut other = Chain::new(new_device_id());
-    let device = stage.client(&publisher.actor, other.device_id);
-    let data = publisher.data(
+    let key = &owner.actor.signing_key;
+    let mut other = Chain::new(new_stream());
+    let device = stage.client(&owner.actor, other.stream);
+    let data = owner.data(
         &mut other,
         data_body(StreamKind::Direct, "newer", b"lease", None),
     )?;
@@ -157,10 +157,10 @@ pub(super) async fn unknown_and_retired_from_owner(
                 "grant union: the owner's frame of the label {UNKNOWN_LABEL} was not stored: {e}"
             )
         })?;
-    kept(&device, &publisher.actor.node_key.to_hex(), &entry).await?;
-    let grant = publisher.grant_until(
+    kept(&device, &owner.actor.signer.to_hex(), &entry).await?;
+    let grant = owner.grant_until(
         &mut chain.clone(),
-        Actor::generate().node_key,
+        Actor::generate().signer,
         Role::Read,
         now_ms() + LONG_GRANT_MS,
     )?;

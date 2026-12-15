@@ -22,10 +22,10 @@ impl RelayClient {
     /// bytes of the same length under the returned checksum, a different checksum value), then send
     /// it right and commit. Returns how many wrong uploads were refused.
     pub async fn prove_upload_verified(&self, body: &[u8], ledger: &Ledger) -> Result<u32, String> {
-        let sha256 = hex_lower(&Sha256::digest(body));
+        let blob_id = hex_lower(&Sha256::digest(body));
         let size = body.len() as u64;
         let begin = self
-            .call::<BlobPut>(&self.blob_put_request(&sha256, size, BlobPutStage::Begin))
+            .call::<BlobPut>(&self.blob_put_request(&blob_id, size, BlobPutStage::Begin))
             .await?;
         let upload = begin.upload.ok_or("blob.put begin has no upload.url")?;
         let url = upload.url;
@@ -83,9 +83,9 @@ impl RelayClient {
         if !right.is_success() {
             return Err(format!("upload with the returned headers: HTTP {right}"));
         }
-        self.call::<BlobPut>(&self.blob_put_request(&sha256, size, BlobPutStage::Commit))
+        self.call::<BlobPut>(&self.blob_put_request(&blob_id, size, BlobPutStage::Commit))
             .await?;
-        ledger.blob(&self.database_hex, &sha256, size);
+        ledger.blob(&self.database_hex, &blob_id, size);
         Ok(refused)
     }
 
@@ -109,7 +109,7 @@ impl RelayClient {
     /// (`relay_transfer::put_presigned`), commit.
     pub async fn blob_put_file(
         &self,
-        sha256: &str,
+        blob_id: &str,
         source: &Path,
         ledger: &Ledger,
     ) -> Result<(), String> {
@@ -122,10 +122,10 @@ impl RelayClient {
             .map_err(|e| format!("blob file: {e}"))?
             .len();
         let begin = self
-            .call::<BlobPut>(&self.blob_put_request(sha256, size, BlobPutStage::Begin))
+            .call::<BlobPut>(&self.blob_put_request(blob_id, size, BlobPutStage::Begin))
             .await?;
-        if begin.upload.is_none() && begin.sha256 == sha256 {
-            ledger.blob(&self.database_hex, sha256, size);
+        if begin.upload.is_none() && begin.blob_id == blob_id {
+            ledger.blob(&self.database_hex, blob_id, size);
             return Ok(());
         }
         let upload = begin.upload.ok_or("blob.put begin has no upload.url")?;
@@ -136,9 +136,9 @@ impl RelayClient {
         };
         self.upload(&upload.url, &upload.headers, &source, size)
             .await?;
-        self.call::<BlobPut>(&self.blob_put_request(sha256, size, BlobPutStage::Commit))
+        self.call::<BlobPut>(&self.blob_put_request(blob_id, size, BlobPutStage::Commit))
             .await?;
-        ledger.blob(&self.database_hex, sha256, size);
+        ledger.blob(&self.database_hex, blob_id, size);
         Ok(())
     }
 }

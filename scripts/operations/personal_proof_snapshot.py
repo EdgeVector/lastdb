@@ -77,7 +77,7 @@ def tail_entries(relay, database, entry):
     through = {position["stream"]: position["seq"] for position in entry["through"]}
     tail = total = 0
     for path in stream_dirs(relay, database):
-        if stream_kind(path) in ("snapshot", "birth"):
+        if stream_kind(path) in ("snapshot", "creation"):
             continue
         seqs = stored_seqs(path)
         position = through.get(path.name, 0)
@@ -170,7 +170,7 @@ def snapshot_restore_equals_replay(relay, relay2, devices, phrase, state):
     mark = len(relay.lines())
     restored = f.restore(phrase)
     snapshot = restored["snapshot"]
-    require(snapshot and snapshot["snapshot_seq"] == 1, f"F restore: {restored!r}")
+    require(snapshot and snapshot["seq"] == 1, f"F restore: {restored!r}")
     reads = read_lines(relay, mark, "log/read")
     require(restored["replayed"] == tail, f"F replayed {restored['replayed']} entries, the tail is {tail}")
     # Beyond the tail: the snapshot entry, and the first entry of each other stream that the search for the birth reads.
@@ -239,17 +239,17 @@ def second_snapshot(relay, a, b, f, h, phrase, state, folders, expected):
     directory = next(path for path in stream_dirs(relay, a.database) if path.name == a.device_id())
     held_entries = stored_entries(directory)
     kept = {seq: held_entries[seq] for seq in sorted(held_entries)[-4:]}
-    before = {file["sha256"] for file in last_record(a)["manifest"]["files"]}
+    before = {file["blob_id"] for file in last_record(a)["manifest"]["files"]}
     mark = len(relay.lines())
     second = a.snapshot_now()
     uploaded = uploads_since(relay, mark)
     prove_taken(a, second, newest_snapshot_entry(relay, a.database), relay, "published")
-    require(second["snapshot_seq"] == 2 and 0 < second["uploaded_files"] < second["files"], f"second snapshot: {second!r}")
+    require(second["seq"] == 2 and 0 < second["uploaded_files"] < second["files"], f"second snapshot: {second!r}")
     require(uploaded == second["uploaded_files"] + 1, f"the relay took {uploaded} uploads, expected files + manifest")
     swept(a, 2)
     mark = len(relay.lines())
     restored = h.restore(phrase)
-    require(restored["snapshot"]["snapshot_seq"] == 2 and restored["replayed"] == 0, f"H restore: {restored!r}")
+    require(restored["snapshot"]["seq"] == 2 and restored["replayed"] == 0, f"H restore: {restored!r}")
     require(read_lines(relay, mark, "log/read") <= EXTRA_READS, "H read entries beyond the snapshot entry and the search for the birth")
     h.start()
     folders[h.name] = h.out / "file-dir"
@@ -257,7 +257,7 @@ def second_snapshot(relay, a, b, f, h, phrase, state, folders, expected):
     wait("H to equal A", lambda: views((h,), state, folders, expected))
     # The relay holds the files of the newest snapshot, by digest, and none of them holds a marker. The files
     # that only the first snapshot named are gone.
-    digests = {file["sha256"] for file in last_record(a)["manifest"]["files"]}
+    digests = {file["blob_id"] for file in last_record(a)["manifest"]["files"]}
     held = {hashlib.sha256(path.read_bytes()).hexdigest() for path in relay_files(relay)}
     require(digests <= held, "the relay lacks a file of the newest snapshot")
     gone = before - digests
@@ -287,7 +287,7 @@ def scale_snapshot(relay, a, j, phrase, delta):
     """Scale: size, capture, upload and restore time, and peak memory, with tens of thousands of records."""
     wait("A to upload", a.synced_up, seconds=1800)
     report = a.snapshot_now()
-    swept(a, report["snapshot_seq"], seconds=600)
+    swept(a, report["seq"], seconds=600)
     largest = max(file["bytes"] for file in last_record(a)["manifest"]["files"])
     started = time.monotonic()
     restored = j.restore(phrase)
@@ -300,7 +300,7 @@ def scale_snapshot(relay, a, j, phrase, delta):
     for name, peak in (("A", a.peak_memory_bytes()), ("restore", restored["peak_memory_bytes"]),
                        ("J", j.peak_memory_bytes())):
         require(peak <= MEMORY_BOUND_BYTES, f"{name}: peak memory {peak // MEBIBYTE} MiB passed its bound")
-    out = {"snapshot": report, "largest_file_bytes": largest, "restore_seconds": seconds,
+    out = {"snapshot": report, "largest_file_bytes": largest, "restore_secs": seconds,
            "restore_report": restored["snapshot"], "restore_peak_memory_bytes": restored["peak_memory_bytes"],
            "daemon_a_peak_memory_bytes": a.peak_memory_bytes(), "daemon_j_peak_memory_bytes": j.peak_memory_bytes()}
     print(f"   scale snapshot: {report['files']} files, {report['snapshot_bytes'] // MEBIBYTE} MiB, largest "

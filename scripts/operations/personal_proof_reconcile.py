@@ -29,7 +29,7 @@ floor returns a chain whose last hash is the head and whose count is what the no
 released, and `blob.get` of the files of the newest snapshot, and of every file a retained entry
 names, returns the named length and SHA-256. A page that answers 410 `trimmed` while that read is in
 progress follows the new floor; the chain is the entries still stored. That the relay holds no other
-blob is step 23 (`personal_proof_reclaim.py`), which asks `blob/list`.
+blob is step 23 (`personal_proof_sweep.py`), which asks `blob/list`.
 """
 import hashlib
 import json
@@ -173,7 +173,7 @@ def check_positions(devices, streams_through):
     for device in devices:
         if device.node.process is None:
             continue
-        confirmed = (device.checkpoint() or {"writer_seq": 0})["writer_seq"]
+        confirmed = (device.checkpoint() or {"seq": 0})["seq"]
         mine = streams_through.get(device.device_id(), 0)
         require(confirmed == mine, f"{device.name}: confirmed position {confirmed}, its account says it put {mine}")
         account = device.usage()
@@ -195,10 +195,10 @@ def check_blobs(relay, audit, pending):
         require(hash_file(directory / name) == name, f"the blob {name[:12]} does not hash to its name")
     require(len(audit["snapshots"]) == 1, f"the relay holds {len(audit['snapshots'])} snapshot entries, expected the newest alone")
     entry = audit["snapshots"][0]
-    named = {entry["manifest_sha256"]: entry["manifest_bytes"]}
-    require(entry["manifest_sha256"] in blobs, "the relay lacks the manifest of its snapshot")
-    for file in json.loads((directory / entry["manifest_sha256"]).read_text())["files"]:
-        named[file["sha256"]] = file["bytes"]
+    named = {entry["manifest_blob_id"]: entry["manifest_bytes"]}
+    require(entry["manifest_blob_id"] in blobs, "the relay lacks the manifest of its snapshot")
+    for file in json.loads((directory / entry["manifest_blob_id"]).read_text())["files"]:
+        named[file["blob_id"]] = file["bytes"]
     for digest, length in named.items():
         require(blobs.get(digest) == length, f"the relay holds {blobs.get(digest)} bytes of {digest[:12]}, the snapshot names {length}")
     sealed = set(audit["named_files"]) - set(named)
@@ -243,7 +243,7 @@ def reconcile_reference(relay, a, devices, label):
           f"every one named by the snapshot or an entry; the accounts of {len(devices)} devices say the same ({total['entries']} entries put, "
           f"{total['released_entries']} released, {total['blobs']} blobs put, {total['released_blobs']} released, "
           f"{blobs['cut_off_on_the_relay']} cut off and on the relay); {seconds}s", flush=True)
-    return {"label": label, "seconds": seconds, "streams": seen, "entries": count, "entry_bytes": size,
+    return {"label": label, "secs": seconds, "streams": seen, "entries": count, "entry_bytes": size,
             "blobs": blobs, "accounts": total, "cut_off_blobs_recorded": len(pending)}
 
 
@@ -267,7 +267,7 @@ def read_stream(relay, a, database, node, device_id, head):
     def collect(answer, seq):
         raw = answer["entries"]
         # A segment item is read as the entries its blob holds. An entry stored inline weighs its frame.
-        digests = {item["segment"]["sha256"] for item in raw if not isinstance(item, str)}
+        digests = {item["segment"]["blob_id"] for item in raw if not isinstance(item, str)}
         inline = sum(one["frame_bytes"] for one in views(item for item in raw if isinstance(item, str)))
         # The first segment can begin below `seq`.
         found = [entry for entry in expand_read(raw) if entry["seq"] >= seq]
@@ -280,7 +280,7 @@ def get_blob(relay, a, database, node, digest, length, what):
     """`blob.get`, then the download: it must be `length` bytes with SHA-256 `digest`."""
     from personal_proof_segments import store_download
     status, answer = relay_post(relay, a, database, node, "/relay/v5/blob/get",
-                                {"database_id": database, "sha256": digest})
+                                {"database_id": database, "blob_id": digest})
     require(status == 200, f"blob.get of {what} {digest[:12]}: {status} {answer!r}")
     try:
         data = store_download(answer["url"], answer.get("headers") or {},
@@ -311,7 +311,7 @@ def reconcile_deployed(relay, a, devices, binary):
     heads = {device_id: item["head_seq"] for device_id, item in listed.items()}
     require(heads == streams_through, f"log/streams heads {heads!r}, the nodes' positions {streams_through!r}")
     for device in devices:
-        require((device.checkpoint() or {"writer_seq": 0})["writer_seq"] == heads.get(device.device_id(), 0),
+        require((device.checkpoint() or {"seq": 0})["seq"] == heads.get(device.device_id(), 0),
                 f"{device.name}: its confirmed position is not the head the relay reports")
     # The read returns the floor it followed and the entries above it. This step holds that retained
     # suffix against the accounts (entries put, less entries the trims released). A seq at or below
@@ -331,10 +331,10 @@ def reconcile_deployed(relay, a, devices, binary):
         held_entries += len(entries)
         held_bytes += length
         streams[device_id] = {"floor": floor, "head": head, "entries": len(entries), "read_back_bytes": length,
-                              "head_hash": listed[device_id]["head_entry_id"]}
+                              "head_entry_id": listed[device_id]["head_entry_id"]}
         for entry in entries:
             if entry.get("file"):
-                files[entry["file"]["sha256"]] = "a file of a retained entry"
+                files[entry["file"]["blob_id"]] = "a file of a retained entry"
             if entry["kind"] == "snapshot":
                 snapshots.append(entry)
     expect_entries = total["entries"] - total["released_entries"]
@@ -342,16 +342,16 @@ def reconcile_deployed(relay, a, devices, binary):
             f"(put {total['entries']}, released {total['released_entries']})")
     # The files of the newest snapshot, and every file a retained entry names, downloaded and hashed.
     newest = max(snapshots, key=lambda entry: entry["seq"])
-    manifest_bytes = get_blob(relay, a, database, node, newest["manifest_sha256"], newest["manifest_bytes"], "the manifest")
+    manifest_bytes = get_blob(relay, a, database, node, newest["manifest_blob_id"], newest["manifest_bytes"], "the manifest")
     listed_files = json.loads(manifest_bytes)["files"]
     downloaded = len(manifest_bytes)
     for file in listed_files:
-        downloaded += len(get_blob(relay, a, database, node, file["sha256"], file["bytes"], "a file of the newest snapshot"))
+        downloaded += len(get_blob(relay, a, database, node, file["blob_id"], file["bytes"], "a file of the newest snapshot"))
     for digest in files:
-        if digest not in {file["sha256"] for file in listed_files}:
+        if digest not in {file["blob_id"] for file in listed_files}:
             # The sealed length is not in the entry: download it and hash it.
             status, answer = relay_post(relay, a, database, node, "/relay/v5/blob/get",
-                                        {"database_id": database, "sha256": digest})
+                                        {"database_id": database, "blob_id": digest})
             require(status == 200 and answer.get("bytes"), f"blob.get of a file of a retained entry: {status} {answer!r}")
             downloaded += len(get_blob(relay, a, database, node, digest, answer["bytes"], "a file of a retained entry"))
     seconds = round(time.monotonic() - started, 1)
@@ -361,8 +361,8 @@ def reconcile_deployed(relay, a, devices, binary):
           f"match their lengths and SHA-256; the nodes' accounts: {total['entries']} entries ({total['entry_bytes']} bytes) put, "
           f"{total['released_entries']} released ({total['released_bytes']} bytes), {total['blobs']} blobs ({total['blob_bytes']} bytes) "
           f"put, {total['released_blobs']} released ({total['released_blob_bytes']} bytes); {seconds}s", flush=True)
-    return {"database_id": database, "publisher_node_key": node, "account_id": account_id(a), "streams": streams,
+    return {"database_id": database, "owner": node, "account_id": account_id(a), "streams": streams,
             "accounts": total, "cut_off_blobs": len(pending), "entries_on_the_relay": held_entries,
             "entry_bytes_read_back": held_bytes, "entry_bytes_match": held_bytes == total["entry_bytes"] - total["released_bytes"],
-            "newest_snapshot_seq": newest["seq"], "downloaded_files": len(listed_files) + len(files) + 1,
-            "downloaded_bytes": downloaded, "seconds": seconds}
+            "newest_seq": newest["seq"], "downloaded_files": len(listed_files) + len(files) + 1,
+            "downloaded_bytes": downloaded, "secs": seconds}

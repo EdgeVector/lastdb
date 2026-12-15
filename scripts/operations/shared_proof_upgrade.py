@@ -69,7 +69,7 @@ def prove_upgrade_hold(owner, peer, healthy, relay, wait):
         require("Upgrade LastDB" not in status_of(owner)[1], "the upgrade refusal survived recovery")
         print("A protocol upgrade refusal held one database. The other uploaded, and the original write "
               "reached the peer after a compatible restart.", flush=True)
-        return {"refusals": gate.upgrade_refusals, "queued_through": through, "healthy_pair_seconds": pair_times}
+        return {"refusals": gate.upgrade_refusals, "queued_through": through, "healthy_pair_secs": pair_times}
     finally:
         try:
             owner.node.stop()

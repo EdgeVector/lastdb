@@ -1,4 +1,4 @@
-//! Reads of a shared database's signed-log rows: the birth, the grant book, the
+//! Reads of a shared database's signed-log rows: the creation, the grant book, the
 //! inbox, decisions, a member's own proposals, relays and device heads.
 
 use std::collections::HashMap;
@@ -17,9 +17,9 @@ fn grant_cache() -> &'static Mutex<HashMap<u64, (u64, GrantBook)>> {
     GRANT_BOOK_CACHE.get_or_init(Mutex::default)
 }
 
-/// The signed birth this store holds, once it learned it.
-pub(in crate::log_sync) async fn birth(store: &FoldDB) -> Result<Option<SignedEntry>, String> {
-    crate::database_birth::persisted(store).await
+/// The signed creation this store holds, once it learned it.
+pub(in crate::log_sync) async fn creation(store: &FoldDB) -> Result<Option<SignedEntry>, String> {
+    crate::database_creation::persisted(store).await
 }
 
 async fn grant_stubs(store: &FoldDB) -> Result<Vec<(EntryId, Stub)>, String> {
@@ -201,7 +201,7 @@ fn undecided_mine_cache() -> &'static Mutex<UndecidedCacheMap> {
     UNDECIDED_MINE_CACHE.get_or_init(Mutex::default)
 }
 
-/// True when this member holds at least one uploaded (`writer_seq <= acked`) proposal in
+/// True when this member holds at least one uploaded (`seq <= acked`) proposal in
 /// `share/mine/` without a `share/decided/<hash>` row yet, cached by `(frontier, acked)`.
 pub(in crate::log_sync) async fn has_undecided_mine(store: &FoldDB) -> Result<bool, String> {
     let runtime = store.db_ops().native_runtime();
@@ -254,8 +254,8 @@ async fn scan_undecided_mine(store: &FoldDB, acked: u64) -> Result<bool, String>
                         })?;
                     let mine = Mine::from_disk(wire)
                         .map_err(fold_db::schema::types::SchemaError::InvalidData)?;
-                    if mine.writer_seq <= acked {
-                        let dec_key = format!("{DECIDED}{}", mine.entry_hash.to_hex());
+                    if mine.seq <= acked {
+                        let dec_key = format!("{DECIDED}{}", mine.entry_id.to_hex());
                         if manager.signed_log_row(&dec_key).await?.is_none() {
                             return Ok(true);
                         }

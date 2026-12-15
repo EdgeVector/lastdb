@@ -34,8 +34,8 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
         if let Some(snapshot) = super::known_snapshot(&host.home, &database.id) {
             host.cloud_sync.record_snapshot(&database.id, snapshot);
         }
-        if let Some(reclaim) = super::last_reclaim(&host.home, &database.id) {
-            host.cloud_sync.record_reclaim(&database.id, reclaim);
+        if let Some(sweep) = super::last_sweep(&host.home, &database.id) {
+            host.cloud_sync.record_sweep(&database.id, sweep);
         }
     }
     tokio::spawn(
@@ -218,7 +218,7 @@ async fn run_turn_and_pause(
 }
 
 async fn open_waiting_databases(host: &Arc<Host>, retries: &mut Retries) {
-    // A database that waits for its birth opens when the relay gives it. Its turn runs below.
+    // A database that waits for its creation opens when the relay gives it. Its turn runs below.
     for waiting in host.databases.waiting() {
         if crate::soft_restart::requested() {
             return;

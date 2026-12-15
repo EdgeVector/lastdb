@@ -1,6 +1,6 @@
 //! Authority carried into the store transaction by a member's record write.
 
-use mutation_log::{AuthorCtx, BookGrant, EntryId, LAMPORT_LIMIT};
+use mutation_log::{AuthorCtx, BookGrant, EntryId, TIME_LIMIT};
 use serde::{Deserialize, Serialize};
 
 use super::{Acceptance, DatabaseAuthor, NOT_OWNER};
@@ -9,17 +9,17 @@ use super::{Acceptance, DatabaseAuthor, NOT_OWNER};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MemberWrite {
     hash: EntryId,
-    lamport: u64,
+    time: u64,
     until_ms: u64,
 }
 
 impl MemberWrite {
     pub(crate) fn from_grant(grant: &BookGrant) -> Option<Self> {
-        (grant.body.until_ms > grant.position.lamport.saturating_add(1)
-            && grant.position.lamport.saturating_add(1) < LAMPORT_LIMIT)
+        (grant.body.until_ms > grant.position.time.saturating_add(1)
+            && grant.position.time.saturating_add(1) < TIME_LIMIT)
             .then_some(Self {
-                hash: grant.entry_hash,
-                lamport: grant.position.lamport,
+                hash: grant.entry_id,
+                time: grant.position.time,
                 until_ms: grant.body.until_ms,
             })
     }
@@ -39,10 +39,10 @@ impl DatabaseAuthor {
     pub(super) fn note_order_floor(&self, note: Option<&[u8]>) -> Option<u64> {
         if self.writes_directly() {
             note.and_then(|bytes| Acceptance::decode(bytes).ok())
-                .map(|accepted| accepted.lamport)
+                .map(|accepted| accepted.time)
         } else {
             note.and_then(|bytes| serde_json::from_slice::<MemberWrite>(bytes).ok())
-                .map(|grant| grant.lamport)
+                .map(|grant| grant.time)
         }
     }
 
@@ -55,7 +55,7 @@ impl DatabaseAuthor {
         if self.writes_directly() {
             return note.map(Acceptance::decode).transpose().map(|acceptance| {
                 acceptance.map(|accepted| {
-                    author.cite(accepted.proposal, accepted.lamport);
+                    author.cite(accepted.proposal, accepted.time);
                     accepted.proposal
                 })
             });
@@ -63,7 +63,7 @@ impl DatabaseAuthor {
         let grant: MemberWrite = note
             .and_then(|bytes| serde_json::from_slice(bytes).ok())
             .ok_or(NOT_OWNER)?;
-        if order <= grant.lamport || order >= grant.until_ms {
+        if order <= grant.time || order >= grant.until_ms {
             return Err("the member's write grant is outside the write's order window".into());
         }
         let max_order =
@@ -74,7 +74,7 @@ impl DatabaseAuthor {
                     .into(),
             );
         }
-        author.cite(grant.hash, grant.lamport);
+        author.cite(grant.hash, grant.time);
         Ok(None)
     }
 }

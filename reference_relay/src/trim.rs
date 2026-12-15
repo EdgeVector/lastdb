@@ -4,7 +4,7 @@
 //! entry, checks its manifest blob, rejects regressed `through` positions, holds the grant index
 //! so no append lands during the call, and applies the per-stream trim plans. One owner
 //! snapshot covers every writer's streams: its `through` names the members' proposal streams
-//! beside the owner's. The birth stays; a dropped grant is kept apart for the grant index.
+//! beside the owner's. The creation stays; a dropped grant is kept apart for the grant index.
 //! The answer always carries what the call dropped: a failure after entries went answers 200
 //! with `done: false` and the counts so far.
 
@@ -35,8 +35,8 @@ pub(crate) async fn log_trim(
     let _trim_guard = state.trim_lock.lock().await;
     let grants = state.grants.lock().await;
     gate::admit(&grants, &db, &verified.signer, Operation::Trim)?;
-    let publisher = verified.signer;
-    let writer = publisher.to_hex();
+    let owner = verified.signer;
+    let writer = owner.to_hex();
     let scope = TrimScope {
         store: &state.store,
         database_id: &req.database_id,
@@ -69,17 +69,17 @@ pub(crate) async fn log_trim(
     };
     let snapshot = snapshot_entry(scope.store, &named, &writer).await?;
     verify_manifest_blob(scope.store, &req.database_id, &snapshot).await?;
-    check_through_monotonic(&scope, publisher, &req.stream, &snapshot)?;
+    check_through_monotonic(&scope, owner, &req.stream, &snapshot)?;
     let older = req.seq - 1;
     let mut plans = Vec::with_capacity(snapshot.through.len() + 1);
     for pos in &snapshot.through {
-        let id = pos.stream_id(publisher);
-        let writer = id.node_key.to_hex();
+        let id = pos.stream_id(owner);
+        let writer = id.signer.to_hex();
         let stream = TrimScope {
             writer: &writer,
             ..scope
         };
-        let device = id.device_id.to_hex();
+        let device = id.stream.to_hex();
         let hash = pos.entry_id.to_hex();
         plans.push(plan(&stream, &device, pos.seq, Some(&hash), false).await?);
     }
@@ -112,7 +112,7 @@ async fn verify_manifest_blob(
     database_id: &str,
     snapshot: &SnapshotBody,
 ) -> ApiResult<()> {
-    let hex = snapshot.manifest_sha256.to_hex();
+    let hex = snapshot.manifest_blob_id.to_hex();
     let (bytes, _) = store
         .blob_meta(database_id, &hex)
         .await
@@ -126,16 +126,16 @@ async fn verify_manifest_blob(
 
 fn check_through_monotonic(
     scope: &TrimScope<'_>,
-    publisher: NodeKey,
+    owner: NodeKey,
     snapshot_device: &str,
     snapshot: &SnapshotBody,
 ) -> ApiResult<()> {
     let mut through = std::collections::BTreeMap::new();
     for pos in &snapshot.through {
-        let id = pos.stream_id(publisher);
-        let (writer, device) = (id.node_key.to_hex(), id.device_id.to_hex());
+        let id = pos.stream_id(owner);
+        let (writer, device) = (id.signer.to_hex(), id.stream.to_hex());
         if pos.seq == 0
-            || (id.node_key == publisher && device == snapshot_device)
+            || (id.signer == owner && device == snapshot_device)
             || through.insert((writer, device), pos.seq).is_some()
         {
             return Err(ApiError::invalid(error_fields::THROUGH));
@@ -178,9 +178,9 @@ pub(crate) async fn snapshot_entry(
         return Err(ApiError::forbidden(error_fields::NAMESPACE));
     };
     let db = gate::parse_id(req.database_id, error_fields::KIND)?;
-    let publisher = gate::parse_id(writer, error_fields::KIND)?;
+    let owner = gate::parse_id(writer, error_fields::KIND)?;
     let device = gate::parse_id(req.stream, error_fields::KIND)?;
-    verify_named_snapshot(&db, &publisher, &device, req.seq, &entry)
+    verify_named_snapshot(&db, &owner, &device, req.seq, &entry)
         .cloned()
         .map_err(ApiError::invalid)
 }

@@ -23,7 +23,7 @@ pub(crate) fn verify_request(map: &HeaderMap, path: &str, body: &[u8]) -> ApiRes
         signer: get(headers::SIGNER),
         database_id: get(headers::DATABASE_ID),
         stream: get(headers::STREAM),
-        issued_at: get(headers::ISSUED_AT),
+        issued_at_secs: get(headers::ISSUED_AT_SECS),
         nonce: get(headers::NONCE),
         signature: get(headers::SIGNATURE),
     };

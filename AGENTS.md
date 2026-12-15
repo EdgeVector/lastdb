@@ -59,8 +59,8 @@ The cloud matches the local store. For a personal database the relay
 holds the newest snapshot, the entries after its positions, and the files they name.
 After each snapshot the node asks the relay to drop what it covers (`log/trim`) and then
 sweeps every stored file that nothing names (`blob/list`, `blob/drop`; `lastdb cloud
-reclaim` asks for a sweep now). While a new snapshot uploads, the relay holds the old and
-the new one, and at no other time. The proof (`scripts/operations/personal_proof_reclaim.py`,
+sweep` asks for a sweep now). While a new snapshot uploads, the relay holds the old and
+the new one, and at no other time. The proof (`scripts/operations/personal_proof_sweep.py`,
 step 23 of `personal_database_proof.py`, reference relay and DEV relay) fails when the
 relay holds a file that the newest snapshot and the entries after it do not name, and when
 the cloud is above the local store plus the stated allowance. Keep that invariant: a

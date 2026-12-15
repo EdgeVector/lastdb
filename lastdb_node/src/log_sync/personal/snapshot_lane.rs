@@ -4,7 +4,7 @@
 //! every acknowledgement for as long as the upload takes. A turn instead freezes the files at
 //! the one instant when the spool is acknowledged (see `snapshot::run`) and hands the rest, the
 //! hashing, the file uploads and the `snapshot` entry to this lane. Later sync turns trim the
-//! covered log and reclaim obsolete files. The lane is a task that the turn starts and that ends
+//! covered log and sweep obsolete files. The lane is a task that the turn starts and that ends
 //! when its snapshot is done. There is at most one, so
 //! there is one snapshot at a time. It has no timer and no queue.
 

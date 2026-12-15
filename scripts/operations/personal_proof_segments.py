@@ -43,7 +43,7 @@ def segment_lines(blob):
 
 def segment_blob(segment):
     """The bytes of a segment item's blob, fetched from its `url` with its `headers`."""
-    digest = segment["sha256"]
+    digest = segment["blob_id"]
     return store_download(segment["url"], segment.get("headers") or {},
                           f"segment blob {digest[:12]}", timeout=60)
 
@@ -82,7 +82,7 @@ def stored_entries(directory):
             entries[key] = value
             continue
         try:
-            raw = (blobs / segment["sha256"]).read_bytes()
+            raw = (blobs / segment["blob_id"]).read_bytes()
         except FileNotFoundError:
             if not (directory / f"{key}.json").exists():
                 continue
@@ -106,7 +106,7 @@ def expand_read(entries):
             continue
         segment = item["segment"]
         blob = segment_blob(segment)
-        require(hashlib.sha256(blob).hexdigest() == segment["sha256"] and len(blob) == segment["bytes"],
-                f"the segment blob {segment['sha256'][:12]} came back with other bytes")
+        require(hashlib.sha256(blob).hexdigest() == segment["blob_id"] and len(blob) == segment["bytes"],
+                f"the segment blob {segment['blob_id'][:12]} came back with other bytes")
         found += segment_lines(blob)
     return found

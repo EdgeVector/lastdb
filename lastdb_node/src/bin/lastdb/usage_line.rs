@@ -63,7 +63,7 @@ fn blocked_upload_lines(sync: &StatusCloudSync) -> Vec<String> {
         if let Some(blocked) = blocked {
             lines.push(format!(
                 "Cloud upload blocked ({label}, entry {}): {}",
-                blocked.writer_seq, blocked.reason
+                blocked.seq, blocked.reason
             ));
         }
         if let Some(error) = database
@@ -80,10 +80,10 @@ fn blocked_upload_lines(sync: &StatusCloudSync) -> Vec<String> {
                 "one member stream waits. Local reads and writes continue."
             };
             // The daemon says its own version in the same row; the CLI is the same build.
-            let this = database
-                .versions
-                .as_ref()
-                .map_or_else(|| mutation_log::THIS_BUILD.to_string(), |seen| seen.this.clone());
+            let this = database.versions.as_ref().map_or_else(
+                || mutation_log::THIS_BUILD.to_string(),
+                |seen| seen.this.clone(),
+            );
             let why = needs.needs.as_ref().map_or_else(
                 || {
                     format!(

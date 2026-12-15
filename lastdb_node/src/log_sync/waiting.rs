@@ -1,11 +1,11 @@
-//! A database whose birth this node did not learn yet waits, and its store is not open.
+//! A database whose creation this node did not learn yet waits, and its store is not open.
 //!
-//! The rule is the same for every database: its store opens once this node holds its birth.
+//! The rule is the same for every database: its store opens once this node holds its creation.
 //! A database this node made holds it from the start. One it joins (a database of this owner
 //! by id, or one a link gave) learns it from the relay. While the relay cannot be reached, or
-//! lets this node read no birth because the owner made no grant yet, the database is in the
+//! lets this node read no creation because the owner made no grant yet, the database is in the
 //! table of the node with that cause and a request to it is refused with it. Each turn of
-//! the sync loop asks again ([`open_waiting`]). When the relay gives the birth, the newest
+//! the sync loop asks again ([`open_waiting`]). When the relay gives the creation, the newest
 //! snapshot of the database is installed before the store opens for the first time
 //! (`personal::catch_up::join`), so the node never restarts in place for a join.
 
@@ -25,14 +25,14 @@ pub(crate) enum Waited {
     Waits,
     /// Its relay requires a newer protocol. The table holds the cause.
     NeedsUpgrade,
-    /// This node learned its birth, and its store did not open. The table holds the cause.
+    /// This node learned its creation, and its store did not open. The table holds the cause.
     Failed(String),
 }
 
 /// One at a time: a request that joins a database and the sync loop both come here.
 static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Ask the relay for the birth of the waiting database `database_id`, and open its store when
+/// Ask the relay for the creation of the waiting database `database_id`, and open its store when
 /// the relay gives it. A request that joins a database calls it once, and the sync loop calls
 /// it each turn. It does nothing for a database that does not wait.
 #[inline(never)]
@@ -70,8 +70,8 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
         }
         Err(error) => Err(error),
     };
-    let (client, snapshot, birth) = match asked {
-        Ok((client, Asked::Opens { snapshot, birth })) => (client, snapshot, birth),
+    let (client, snapshot, creation) = match asked {
+        Ok((client, Asked::Opens { snapshot, creation })) => (client, snapshot, creation),
         Ok((_, Asked::Waits(cause))) => {
             host.databases.still_waits(database_id, cause);
             return Waited::Waits;
@@ -82,13 +82,13 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
             return Waited::Waits;
         }
     };
-    // Hold the database back while its store opens, adopts any snapshot, binds its birth,
+    // Hold the database back while its store opens, adopts any snapshot, binds its creation,
     // and pulls the initial tail from the relay so no request sees an unadopted store or a
     // pre-grant snapshot cut.
     host.databases.hold(database_id);
     let retry_entry = entry.clone();
     let folder = entry.folder.clone();
-    let fresh_join = birth.is_some();
+    let fresh_join = creation.is_some();
     let installed = if snapshot {
         Box::pin(host.install_restored(entry)).await
     } else {
@@ -105,9 +105,9 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
     }
     let finished = if snapshot {
         // Adopt the snapshot and pull its tail before releasing to live traffic.
-        personal::start_joined(host, &client, database_id, birth).await
+        personal::start_joined(host, &client, database_id, creation).await
     } else {
-        finish_non_snapshot_join(host, &client, database_id, birth).await
+        finish_non_snapshot_join(host, &client, database_id, creation).await
     };
     if let Err(error) = finished {
         let cleanup = JoinCleanup {
@@ -181,26 +181,26 @@ async fn finish_non_snapshot_join(
     host: &Host,
     client: &RelayClient,
     database_id: &str,
-    birth: Option<Box<mutation_log::SignedEntry>>,
+    creation: Option<Box<mutation_log::SignedEntry>>,
 ) -> Result<(), personal::JoinError> {
-    if let Some(birth) = birth {
+    if let Some(creation) = creation {
         let Some(database) = host.databases.get(database_id) else {
             return Err(personal::JoinError::Fatal(
                 "its store is not open on this node".to_owned(),
             ));
         };
-        if Box::pin(personal::cited::birth(&database.store))
+        if Box::pin(personal::cited::creation(&database.store))
             .await
             .map_err(personal::JoinError::Fatal)?
             .is_none()
         {
-            Box::pin(personal::cited::keep_birth(&database.store, &birth))
+            Box::pin(personal::cited::keep_creation(&database.store, &creation))
                 .await
                 .map_err(personal::JoinError::Fatal)?;
         }
         if let Some(author) = crate::database_author::of(&host.home, database_id) {
             author
-                .bind_birth_entry(&birth)
+                .bind_creation_entry(&creation)
                 .map_err(personal::JoinError::Fatal)?;
         }
     }

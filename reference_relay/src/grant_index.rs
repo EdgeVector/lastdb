@@ -1,43 +1,43 @@
-//! Per-database publisher and folded grant state, derived from signed birth/grant entries.
+//! Per-database owner and folded grant state, derived from signed creation/grant entries.
 //! Grants only add: the fold is a union, and a grant ends only when its `until_ms` passes.
-//! What the birth and the grants admit is `mutation_log::admit`, asked in `gate.rs`.
+//! What the creation and the grants admit is `mutation_log::admit`, asked in `gate.rs`.
 
 use std::collections::HashMap;
 
 use mutation_log::{DatabaseId, GrantState, SignedEntry};
 
-pub(crate) use mutation_log::VerifiedCreation as Birth;
+pub(crate) use mutation_log::VerifiedCreation as Creation;
 
 struct DbGrants {
-    birth: Birth,
+    creation: Creation,
     state: GrantState,
 }
 
-/// Grant index for every database this relay has seen a verified birth for.
+/// Grant index for every database this relay has seen a verified creation for.
 #[derive(Default)]
 pub(crate) struct GrantIndex {
     dbs: HashMap<DatabaseId, DbGrants>,
 }
 
 impl GrantIndex {
-    pub(crate) fn birth(&self, db: &DatabaseId) -> Option<Birth> {
-        self.dbs.get(db).map(|d| d.birth)
+    pub(crate) fn creation(&self, db: &DatabaseId) -> Option<Creation> {
+        self.dbs.get(db).map(|d| d.creation)
     }
 
-    /// The folded grants of `db`. `None`: no verified birth yet, so no grants.
+    /// The folded grants of `db`. `None`: no verified creation yet, so no grants.
     pub(crate) fn grants(&self, db: &DatabaseId) -> Option<&GrantState> {
         self.dbs.get(db).map(|d| &d.state)
     }
 
-    /// Record a verified birth. The first verified birth for a database wins.
-    pub(crate) fn install_birth(&mut self, db: DatabaseId, birth: Birth) {
+    /// Record a verified creation. The first verified creation for a database wins.
+    pub(crate) fn install_creation(&mut self, db: DatabaseId, creation: Creation) {
         self.dbs.entry(db).or_insert_with(|| DbGrants {
-            birth,
+            creation,
             state: GrantState::empty(),
         });
     }
 
-    /// Fold one verified publisher grant entry. The union makes a replay idempotent.
+    /// Fold one verified owner grant entry. The union makes a replay idempotent.
     pub(crate) fn apply_grant(&mut self, db: &DatabaseId, entry: &SignedEntry) {
         let (Some(dbg), SignedEntry::Grant { body, .. }) = (self.dbs.get_mut(db), entry) else {
             return;
@@ -45,7 +45,7 @@ impl GrantIndex {
         dbg.state.apply_grant(body);
     }
 
-    /// Forget `db`: `database.reset` erased it, so its next birth is a first birth again.
+    /// Forget `db`: `database.reset` erased it, so its next creation is a first creation again.
     pub(crate) fn forget(&mut self, db: &DatabaseId) {
         self.dbs.remove(db);
     }

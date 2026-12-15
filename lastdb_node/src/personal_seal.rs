@@ -31,21 +31,21 @@ impl Sealer {
     /// Seal `plain` for the entry that this node will sign at this position.
     pub(crate) fn seal(
         &self,
-        node_key: NodeKey,
-        device_id: StreamId,
-        writer_seq: u64,
+        signer: NodeKey,
+        stream: StreamId,
+        seq: u64,
         plain: &[u8],
     ) -> Result<Vec<u8>, String> {
-        let aad = self.bound_data(&node_key, &device_id, writer_seq);
+        let aad = self.bound_data(&signer, &stream, seq);
         seal(&self.key, &aad, plain).map_err(|e| e.to_string())
     }
 
-    fn bound_data(&self, node_key: &NodeKey, device_id: &StreamId, writer_seq: u64) -> Vec<u8> {
+    fn bound_data(&self, signer: &NodeKey, stream: &StreamId, seq: u64) -> Vec<u8> {
         log_seal_bound(
             self.database.as_bytes(),
-            node_key.as_bytes(),
-            device_id.as_bytes(),
-            writer_seq,
+            signer.as_bytes(),
+            stream.as_bytes(),
+            seq,
         )
     }
 }
@@ -58,7 +58,7 @@ impl std::fmt::Debug for Sealer {
 
 impl SealOpener for Sealer {
     fn open(&self, header: &EntryHeader, sealed: &[u8]) -> Option<Vec<u8>> {
-        let aad = self.bound_data(&header.node_key, &header.device_id, header.writer_seq);
+        let aad = self.bound_data(&header.signer, &header.stream, header.seq);
         open(&self.key, &aad, sealed).ok()
     }
 }
