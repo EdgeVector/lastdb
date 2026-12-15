@@ -294,6 +294,7 @@ def run(args):
     if args.mode == "apps":
         return tidy_apps(args)
     if args.mode == "precheck":
+        version_info(args.source_socket)  # the app routes of the source are named by its app API version
         return precheck(args.source_socket)
     started = time.monotonic()
     src, dst = args.source_socket, args.target_socket
