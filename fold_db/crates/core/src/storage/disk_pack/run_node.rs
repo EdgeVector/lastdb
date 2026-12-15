@@ -1,5 +1,6 @@
 //! Node home creation, `O_NOFOLLOW` file helpers, format admission, and v2 run home opening.
 
+use super::store_marker::{read_stopped_node_profile, require_home_format};
 use super::{
     cas_delete, kv, map, native_routing, physical, NativeReadView, PackNamespacedStore,
     PackRuntime, StorageError, StorageResult,
@@ -13,8 +14,8 @@ use crate::storage::format::metadata::{
 use crate::storage::format::{
     CREATION_INTENT, CURRENT_KEY_FORMAT_KEY, CURRENT_KEY_FORMAT_VALUE, HOME_FORMAT_BYTES,
     HOME_FORMAT_FILE, LAYOUT_BYTES, LAYOUT_FILE, LOCAL_DIR, MAIN_NAMESPACE, METADATA_NAMESPACE,
-    RECORDS_COLLECTION, RECORD_PROFILE, RETIRED_NODE_MARKER, RETIRED_SHARED_DIR,
-    STAGED_HOME_FORMAT_FILE, STAGED_LAYOUT_FILE, STORE_BLOBS_LABEL, STORE_RECORDS_LABEL,
+    RECORDS_COLLECTION, RECORD_PROFILE, STAGED_HOME_FORMAT_FILE, STAGED_LAYOUT_FILE,
+    STORE_BLOBS_LABEL, STORE_RECORDS_LABEL,
 };
 use crate::storage::{content_key_proof, local_file_ref};
 use lastdb_model::field_key_codec::current_key_format;
@@ -22,7 +23,7 @@ use lastdb_model::kind_partition::exact_prefix_bounds;
 use laststore::disk_run::home::{HomeMutation, ReadBudget, RunHome, RunRead, LOCK};
 use laststore::space::SpacePolicy;
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -92,47 +93,8 @@ pub(in crate::storage) fn open_private_write(
     opts.open(path)
 }
 
-fn bad_admission(text: &str) -> StorageError {
+pub(super) fn bad_admission(text: &str) -> StorageError {
     StorageError::invalid(format!("node range admission: {text}"))
-}
-
-fn refuse_retired_home(root: &Path) -> StorageResult<()> {
-    if fs::symlink_metadata(root.join(RETIRED_SHARED_DIR)).is_ok_and(|meta| meta.is_dir()) {
-        return Err(StorageError::RetiredFormat(
-            "the dedicated shared home format is retired",
-        ));
-    }
-    if fs::symlink_metadata(root.join(RETIRED_NODE_MARKER)).is_ok() {
-        return Err(StorageError::RetiredFormat(
-            "this store is of an older home format; copy the home once into a new home with `lastdb home` of this build",
-        ));
-    }
-    Ok(())
-}
-
-/// Read a small marker file that must be a regular file.
-fn read_marker(path: &Path, what: &str) -> StorageResult<Vec<u8>> {
-    let marker = open_nofollow_read(path)?;
-    if !marker.metadata()?.is_file() {
-        return Err(bad_admission(&format!("the {what} is not a regular file")));
-    }
-    let mut bytes = Vec::new();
-    marker.take(129).read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
-/// The home format of a store this build opens: `home-format` holds this build's number.
-/// The file is local to the home; a snapshot never holds it.
-fn require_home_format(root: &Path) -> StorageResult<()> {
-    refuse_retired_home(root)?;
-    let bytes = read_marker(&root.join(HOME_FORMAT_FILE), "home format file")?;
-    (bytes.as_slice() == HOME_FORMAT_BYTES)
-        .then_some(())
-        .ok_or_else(|| {
-            bad_admission(
-                "the store is of another home format; a release with a new home format is never an upgrade: copy the home once into a new home with `lastdb home` of this build",
-            )
-        })
 }
 
 fn refuse_journal(main: &mut RunRead) -> StorageResult<()> {
@@ -150,22 +112,6 @@ fn refuse_journal(main: &mut RunRead) -> StorageResult<()> {
         }
     }
     Ok(())
-}
-
-/// The snapshot layout of the store files: the `layout` marker. Another layout number needs
-/// another LastDB and is not damage; bytes that are not the marker form are damage.
-fn read_stopped_node_profile(root: &Path) -> StorageResult<u16> {
-    refuse_retired_home(root)?;
-    let bytes = read_marker(&root.join(LAYOUT_FILE), "layout marker")?;
-    match disk_format::snapshot::read_layout(&bytes) {
-        disk_format::snapshot::Layout::Known => Ok(RECORD_PROFILE),
-        disk_format::snapshot::Layout::Other(number) => Err(bad_admission(&format!(
-            "the store files are of snapshot layout {number}; this store needs a newer LastDB"
-        ))),
-        disk_format::snapshot::Layout::Damaged => {
-            Err(bad_admission("the layout marker is damaged"))
-        }
-    }
 }
 
 pub(in crate::storage) fn admit_stopped_home(root: &Path, key: &[u8; 32]) -> StorageResult<u16> {
