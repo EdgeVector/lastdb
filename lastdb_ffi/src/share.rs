@@ -39,6 +39,15 @@ pub struct SignedGrant {
 
 #[uniffi::export]
 impl Node {
+    /// Explicit, identity-bound registration on the configured DEV relay.
+    ///
+    /// # Errors
+    ///
+    /// Missing DEV configuration, a different connection, or a registration failure.
+    pub fn connect_dev(&self) -> Result<(), FfiError> {
+        self.inner.connect_dev().map_err(FfiError::node)
+    }
+
     /// This node's node key and mailbox encryption key.
     ///
     /// # Errors

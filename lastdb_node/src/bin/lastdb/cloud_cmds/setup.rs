@@ -9,14 +9,12 @@ use lastdb_api::cli::cloud::{
     CloudBackupInitJson, CloudConnectExistingJson, CloudConnectJson, BACKUP_INIT_SCHEMA,
     CLOUD_CONNECT_SCHEMA,
 };
-use lastdb_cloud_api::scalar::{AccountId, Id};
-use lastdb_node::cloud::{
-    register_native_device, SavedConnection, SavedCredentials, CLOUD_CREDENTIALS_FILE,
-};
+use lastdb_cloud_api::scalar::AccountId;
+pub(super) use lastdb_node::cloud::{canonical_backup_endpoint, encode_connected_credentials};
+use lastdb_node::cloud::{register_native_device, SavedCredentials, CLOUD_CREDENTIALS_FILE};
 use lastdb_node::host::{user_hash_from_pubkey, IDENTITY_KEY_FILE};
 use lastdb_node::offline_home::Directory;
 use lastdb_node::profile::endpoints::{cloud_api_url_for, Environment};
-use rand::RngCore;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
@@ -116,54 +114,6 @@ fn initialize(
         },
         json,
     )
-}
-
-pub(super) fn canonical_backup_endpoint(env: Environment) -> Result<String, String> {
-    let url = cloud_api_url_for(env);
-    if url.is_empty() {
-        return Err(lastdb_node::profile::endpoints::dev_setting_not_configured(
-            env,
-            "LastDB Cloud API URL",
-        ));
-    }
-    lastdb_node::cloud_backup_client::canonical_backup_endpoint(url).map_err(|e| e.to_string())
-}
-
-pub(super) fn encode_connected_credentials(
-    env: Environment,
-    account_id: &AccountId,
-    api_key: String,
-    existing_home: Option<Id>,
-) -> Result<Zeroizing<Vec<u8>>, String> {
-    let endpoint = canonical_backup_endpoint(env)?;
-    let source_home = if let Some(id) = existing_home {
-        id
-    } else {
-        fresh_connection_home_id()?
-    };
-    let mut creds = SavedCredentials::new(cloud_api_url_for(env), api_key);
-    creds.connection = Some(SavedConnection {
-        account_id: account_id.clone(),
-        source_home,
-        environment: env.as_str().to_owned(),
-        endpoint,
-    });
-    creds
-        .to_json()
-        .map_err(|_| "cannot encode cloud credentials".into())
-}
-
-fn fresh_connection_home_id() -> Result<Id, String> {
-    for _ in 0..8 {
-        let mut seed = [0u8; 32];
-        rand::rngs::OsRng.fill_bytes(&mut seed);
-        let key = app_identity_crypto::SigningKey::from_bytes(&seed);
-        let hex = app_identity_crypto::hex_lower(&key.verifying_key().to_bytes());
-        if let Ok(id) = Id::try_from(hex) {
-            return Ok(id);
-        }
-    }
-    Err("cannot name this home".to_owned())
 }
 
 fn account_from_seed_bytes(seed: &[u8]) -> Result<(Ed25519KeyPair, AccountId), String> {
