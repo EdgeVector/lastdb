@@ -43,6 +43,7 @@ from personal_proof_nodes import (  # noqa: E402
     ALPHA, BETA, FIELDS, SCHEMAS, DeployedRelay, Device, Relay, converged, create, expect, wait)
 from pause_resume_relay import audit, keep_reading, sweep, watch  # noqa: E402
 from personal_proof_deployed_trim import node_hex  # noqa: E402
+from personal_proof_read import snapshot_visible  # noqa: E402
 from personal_proof_status import reclaim_now  # noqa: E402
 from record_runs import definition, require, system_seed  # noqa: E402
 from shared_proof_relay import enroll_publisher  # noqa: E402
@@ -68,21 +69,32 @@ def unask(device, name):
 
 
 def floors(args, relay):
+    """The floor each watched stream's read followed. A trim moves it forward."""
     return {one["device_id"]: one["floor"] for one in audit(args, relay)["streams"]}
 
 
 def snapshot_seqs(args, relay):
+    """Snapshot seqs the audit read. A seq at or below its stream's floor is absent."""
     return sorted(one["seq"] for one in audit(args, relay)["snapshots"])
 
 
 def publish(args, relay, a, state, key):
-    """A writes one record and publishes a snapshot. Returns its sequence number on the snapshot stream."""
+    """A writes one record and publishes a snapshot. Returns its sequence number on the snapshot stream.
+
+    The wait ends when that seq is among the snapshot entries the audit read. If the snapshot stream's
+    floor has already moved to that seq or past it, the entry was trimmed and the wait fails at once.
+    """
     a.write([create(ALPHA, key, "published")])
     expect(state, ALPHA, key, "published")
     wait("A to upload", a.synced_up)
     seq = a.snapshot_now()["snapshot_seq"]
-    held = wait(f"the relay to hold snapshot {seq}", lambda: seq in snapshot_seqs(args, relay) or None)
-    require(held, f"the relay holds no snapshot entry {seq}")
+
+    def held():
+        found = audit(args, relay)
+        return snapshot_visible(found["streams"], [one["seq"] for one in found["snapshots"]], seq)
+
+    seen = wait(f"the relay to hold snapshot {seq}", held)
+    require(seen, f"the relay holds no snapshot entry {seq}")
     return seq
 
 

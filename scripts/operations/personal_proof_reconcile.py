@@ -27,8 +27,9 @@ On a deployed relay (`reconcile_deployed`), whose storage cannot be listed, the 
 the routes: `log/streams` heads equal the positions of the nodes, `log/read` of each stream from its
 floor returns a chain whose last hash is the head and whose count is what the nodes put less what trims
 released, and `blob.get` of the files of the newest snapshot, and of every file a retained entry
-names, returns the named length and SHA-256. That the relay holds no other blob is step 23
-(`personal_proof_reclaim.py`), which asks `blob/list`.
+names, returns the named length and SHA-256. A page that answers 410 `trimmed` while that read is in
+progress follows the new floor; the chain is the entries still stored. That the relay holds no other
+blob is step 23 (`personal_proof_reclaim.py`), which asks `blob/list`.
 """
 import hashlib
 import json
@@ -39,6 +40,7 @@ import urllib.request
 
 from frame_tool import views
 from personal_proof_deployed_trim import node_hex
+from personal_proof_read import read_following_floor
 from personal_proof_segments import expand_read, stored_items
 from personal_proof_snapshot import stored_seqs, stream_dirs
 from personal_proof_trim import relay_post
@@ -248,38 +250,30 @@ def reconcile_reference(relay, a, devices, label):
 # Deployed relay ---------------------------------------------------------------------------
 
 def read_stream(relay, a, database, node, device_id, head):
-    """The entries a deployed relay still holds of one stream, its floor (found by reading: 410 at or below it),
-    the length of the entries it stores inline, and the digests of its segment blobs. A segment item is read
-    as the entries its blob holds."""
-    def readable(seq):
-        status, answer = relay_post(relay, a, database, node, "/relay/v5/log/read",
-                                    {"database_id": database, "writer_key": node, "device_id": device_id,
-                                     "from_seq": seq, "limit": 1})
-        require(status in (200, 410), f"log/read of {device_id[:8]} at {seq}: {status} {answer!r}")
-        return status == 200
-    low, high = 1, head + 1
-    while low < high:
-        middle = (low + high) // 2
-        if readable(middle):
-            high = middle
-        else:
-            low = middle + 1
-    floor = low - 1
-    entries, seq, inline, segments = [], floor + 1, 0, set()
-    while seq <= head:
-        status, answer = relay_post(relay, a, database, node, "/relay/v5/log/read",
-                                    {"database_id": database, "writer_key": node, "device_id": device_id,
-                                     "from_seq": seq, "limit": 90})
-        require(status == 200 and answer["entries"], f"log/read of {device_id[:8]} at {seq}: {status} {answer!r}")
-        segments.update(item["segment"]["sha256"] for item in answer["entries"] if not isinstance(item, str))
-        # An entry stored inline weighs the bytes of its frame.
-        inline += sum(one["frame_bytes"] for one in views(item for item in answer["entries"] if isinstance(item, str)))
+    """The entries a deployed relay still holds, the floor they sit above, their inline length, and segment digests.
+
+    The floor is found by reading: 410 at or below it, 200 at the first stored seq. A page that then
+    answers 410 with code `trimmed` (the relay names field `from_seq`) means a sweep moved the floor
+    forward between the search and the page. The floor is found again from the next seq and the read
+    continues there. The floor only moves forward, with no wait. Entries at or below the returned
+    floor were trimmed and are not in the result. Any other non-200, including 410 with another code,
+    fails the read with the same message as a page that was not 200.
+    """
+    def read(seq, limit):
+        return relay_post(relay, a, database, node, "/relay/v5/log/read",
+                          {"database_id": database, "writer_key": node, "device_id": device_id,
+                           "from_seq": seq, "limit": limit})
+
+    def collect(answer, seq):
+        raw = answer["entries"]
+        # A segment item is read as the entries its blob holds. An entry stored inline weighs its frame.
+        digests = {item["segment"]["sha256"] for item in raw if not isinstance(item, str)}
+        inline = sum(one["frame_bytes"] for one in views(item for item in raw if isinstance(item, str)))
         # The first segment can begin below `seq`.
-        found = [entry for entry in expand_read(answer["entries"]) if entry["writer_seq"] >= seq]
-        require(found, f"log/read of {device_id[:8]} at {seq} returned no entry at or after it")
-        entries += found
-        seq = found[-1]["writer_seq"] + 1
-    return floor, entries, inline, segments
+        found = [entry for entry in expand_read(raw) if entry["writer_seq"] >= seq]
+        return found, inline, digests
+
+    return read_following_floor(read, collect, device_id, head, require)
 
 
 def get_blob(relay, a, database, node, digest, length, what):
@@ -319,6 +313,11 @@ def reconcile_deployed(relay, a, devices, binary):
     for device in devices:
         require((device.checkpoint() or {"writer_seq": 0})["writer_seq"] == heads.get(device.device_id(), 0),
                 f"{device.name}: its confirmed position is not the head the relay reports")
+    # The read returns the floor it followed and the entries above it. This step holds that retained
+    # suffix against the accounts (entries put, less entries the trims released). A seq at or below
+    # the floor is gone. The length check uses the floor the read returned, so a moved floor stays
+    # consistent with the entries. The account comparison still fails when the relay has dropped
+    # entries the captured accounts have not released yet.
     streams, held_entries, held_bytes, files, snapshots = {}, 0, 0, {}, []
     for device_id, head in sorted(heads.items()):
         floor, entries, length, _segments = read_stream(relay, a, database, node, device_id, head)

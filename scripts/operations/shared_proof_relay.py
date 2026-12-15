@@ -30,7 +30,12 @@ def signer(member, database):
 
 
 def held_entries(relay, member, database):
-    """Every entry the relay still holds of the streams `member` writes, and the segment blobs that hold them."""
+    """Every entry the relay still holds of the streams `member` writes, and the segment blobs that hold them.
+
+    The read follows the floor, so a trimmed prefix is absent. `relay_bytes` checks the bytes the relay
+    still stores. `view_of` wants the one snapshot a sweep left, and `prove_cleaned` requires that
+    snapshot to be the one just published.
+    """
     device, node = signer(member, database), node_hex(member)
     status, answer = relay_post(relay, device, database, node, "/relay/v5/log/streams",
                                 {"database_id": database, "writer_key": node})
@@ -93,6 +98,9 @@ def prove_cleaned(relay, pub, writers, databases, cli):
         reclaim = cli(pub, "cloud", "reclaim", "--database", database, "--wait")
         view = view_of(relay, pub, writers if database == pub.db else (pub,), database)
         stored, sealed, _ = check_exact(f"{name} after the last sweep", view)
+        taken = snapshot.get("snapshot_seq")
+        require(taken == view["snapshot"]["writer_seq"],
+                f"{name}: snapshot {taken} was trimmed; the relay holds {view['snapshot']['writer_seq']}")
         cleaned[name] = {"snapshot_seq": view["snapshot"]["writer_seq"], "relay_files": len(view["blobs"]),
                          "relay_file_bytes": stored, "relay_entries": view["entries"], "files_named_by_entries": len(sealed),
                          "snapshot": snapshot, "reclaim": reclaim}

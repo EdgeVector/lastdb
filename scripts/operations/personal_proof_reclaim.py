@@ -179,6 +179,10 @@ def relay_view(relay, device):
     status, answer = relay_post(relay, device, database, node, "/relay/v5/log/streams",
                                 {"database_id": database, "writer_key": node})
     require(status == 200, f"log/streams: {status} {answer!r}")
+    # Each read returns the floor it followed and the entries above it. After a sweep the relay keeps
+    # the newest snapshot and what follows it, so trimmed history is the prefix this view leaves out.
+    # `measure` requires the snapshot seq the node published to be the one entry still held; a trimmed
+    # snapshot is either absent (no single snapshot) or a different seq.
     entries, inline, segments = [], 0, set()
     for item in answer["streams"]:
         _floor, held, length, named = read_stream(relay, device, database, node, item["device_id"], item["head_seq"])
