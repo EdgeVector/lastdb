@@ -55,6 +55,9 @@ enum KindFields {
     },
     NotUnderstood {
         label: String,
+        /// True for one of the log labels this build knows: the entry is not understood only
+        /// because its header says it needs a newer LastDB than this build.
+        known_label: bool,
     },
 }
 
@@ -154,6 +157,7 @@ fn body_of(entry: &SignedEntry) -> KindFields {
         },
         SignedEntry::NotUnderstood { label, .. } => KindFields::NotUnderstood {
             label: label.clone(),
+            known_label: mutation_log::LogLabel::parse(label).is_some(),
         },
     }
 }
