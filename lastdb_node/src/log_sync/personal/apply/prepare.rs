@@ -14,9 +14,9 @@ use super::super::{files, Ctx};
 /// device id and the sequence number. This is the order of the store's stamp row.
 pub(in crate::log_sync::personal) fn stamp_of(header: &EntryHeader) -> ReplayStamp {
     ReplayStamp {
-        ordering_ms: header.time_ms,
+        time_ms: header.time_ms,
         writer_key: header.signer.to_hex(),
-        writer_device: header.stream.to_hex(),
+        stream: header.stream.to_hex(),
         writer_seq: header.seq,
         extra: disk_format::dto_store::UnknownMembers::new(),
     }
@@ -70,11 +70,11 @@ pub(in crate::log_sync::personal) fn observed_stamp_order(
     stamp: &ReplayStamp,
 ) -> u64 {
     if !ctx.may(mutation_log::Operation::DepositSegment) {
-        stamp.ordering_ms.min(local_member_replay_ceiling())
+        stamp.time_ms.min(local_member_replay_ceiling())
     } else if stamp.writer_key == ctx.owner_hex {
-        stamp.ordering_ms
+        stamp.time_ms
     } else {
-        clamp_member_order(stamp.ordering_ms)
+        clamp_member_order(stamp.time_ms)
     }
 }
 

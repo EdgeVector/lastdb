@@ -357,6 +357,10 @@ jobs:
       # as a string literal holds a second copy of it (scripts/lints/protocol_labels.py).
       - name: Protocol labels are written in the contract crates only
         run: python3 scripts/lints/protocol_labels.py
+      # Every label (sign, id, key) is in contracts/labels.toml once, and has the form
+      # `area.name` or a stated legacy reason (scripts/lints/label_table.py).
+      - name: One table of labels, each unique
+        run: python3 scripts/lints/label_table.py
       # The byte vectors of the Unified key rule and the Unified encryption wrapper: every
       # derivation gives its output, every sealed value and seal to a key opens, and a fresh
       # seal opens again. The file was written by a second implementation; the rule is defined

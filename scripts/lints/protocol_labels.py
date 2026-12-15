@@ -30,7 +30,7 @@ LABELS = ("log.create", "log.grant", "log.data", "log.proposal", "log.heads", "l
           "key.read", "db.salt", "seal.to-key", "cloud.request")
 # The store bytes of a snapshot (`disk_format::crypto`, `disk_format::binary`, `disk_format::layout`,
 # `disk_format::versions`).
-STORE = ("store.records", "store.blobs", "store.block", "key.blob", "key.blob-nonce", "key.blind",
+STORE = ("store.records", "store.blobs", "store.content", "store.file-refs", "store.block", "key.blob", "key.blob-nonce", "key.blind",
          "LDBSTORE", "LDBCUR", "LDBF", "LDBRUN", "LDRCAS1", "LDRCLN1", "lastdb-store", "LDBSEG01")
 LABEL = re.compile(r"(?<![\w.-])(?:" + "|".join(re.escape(label) for label in LABELS + STORE) + r")(?![\w-])")
 LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')

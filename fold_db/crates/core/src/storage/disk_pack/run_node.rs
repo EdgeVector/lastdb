@@ -162,15 +162,7 @@ pub(in crate::storage) fn cas_key(node_key: &[u8; 32]) -> zeroize::Zeroizing<[u8
 }
 
 pub(in crate::storage) fn local_refs_key(node_key: &[u8; 32]) -> zeroize::Zeroizing<[u8; 32]> {
-    derive_key(node_key, disk_format::crypto::LOCAL_FILE_REFS_KEY_INFO)
-}
-
-fn derive_key(node_key: &[u8; 32], label: &[u8]) -> zeroize::Zeroizing<[u8; 32]> {
-    let mut key = zeroize::Zeroizing::new([0u8; 32]);
-    hkdf::Hkdf::<sha2::Sha256>::new(None, node_key)
-        .expand(label, key.as_mut())
-        .expect("HKDF");
-    key
+    unified_crypto::derive(node_key, disk_format::crypto::STORE_FILE_REFS_LABEL, &[])
 }
 
 fn creation_stopped(path: &Path) -> StorageResult<bool> {

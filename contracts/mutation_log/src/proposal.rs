@@ -143,9 +143,9 @@ pub enum IntentMutation {
 #[serde(deny_unknown_fields)]
 pub struct IntentStamp {
     /// The order of the write, in milliseconds.
-    pub ordering_ms: u64,
-    /// The device of the writer.
-    pub writer_device: String,
+    pub time_ms: u64,
+    /// The stream of the writer.
+    pub stream: String,
     /// The node key of the writer.
     pub signer: String,
     /// The writer's sequence number.

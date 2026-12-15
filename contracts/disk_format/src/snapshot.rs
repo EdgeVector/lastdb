@@ -105,7 +105,7 @@ pub const ROW_KINDS: &[RowKind] = &[
     row!(META, "signed-replay-drop:schema:<sha256>", [kv::REPLAY_DROP_PREFIX], RecordState),
     // Sync state (7)
     row!(META, "signed-replay-head:<stream>", [kv::REPLAY_HEAD_PREFIX], SyncState),
-    row!(META, "signed-log:share/cited/birth", [LOG, kv::SIGNED_LOG_SHARE_BIRTH], SyncState),
+    row!(META, "signed-log:share/cited/creation", [LOG, kv::SIGNED_LOG_SHARE_CREATION], SyncState),
     row!(META, "signed-log:share/cited/<hash>, signed-log:share/grant/<grantee>/<hash>", [], SyncState),
     row!(META, "signed-log:share/decided/<proposal hash>", [LOG, kv::SIGNED_LOG_SHARE_DECIDED_PREFIX], SyncState),
     row!(META, "signed-log:share/inbox/<lamport:020>/<hash>", [LOG, kv::SIGNED_LOG_SHARE_INBOX_PREFIX], SyncState),

@@ -50,7 +50,7 @@ pub(super) fn saved_from_mutation(
         writer,
         created_by,
         meta: replacement_metadata(mutation),
-        ordering_ms: Some(stamp.ordering_ms),
+        time_ms: Some(stamp.time_ms),
         inline_file,
         extra: disk_format::dto_store::UnknownMembers::new(),
     })
@@ -73,7 +73,7 @@ pub(super) fn saved_from_live(
             .meta
             .clone()
             .and_then(RecordMeta::drop_reserved_authors),
-        ordering_ms: Some(live.stamp.authored_at_ms),
+        time_ms: Some(live.stamp.authored_at_ms),
         inline_file,
         extra: disk_format::dto_store::UnknownMembers::new(),
     }
@@ -112,7 +112,7 @@ pub(super) fn mutation_from_saved(
     }
     mutation.writer = Some(saved.writer.clone());
     mutation.copied_authorship = Some((saved.created_by.clone(), Some(saved.writer.clone())));
-    mutation.imported_written_at = saved.ordering_ms.map(|ms| ms.saturating_mul(1_000_000));
+    mutation.imported_written_at = saved.time_ms.map(|ms| ms.saturating_mul(1_000_000));
     mutation.inline_write = saved.inline_file.clone().map(InlineWrite::Put);
     mutation
 }

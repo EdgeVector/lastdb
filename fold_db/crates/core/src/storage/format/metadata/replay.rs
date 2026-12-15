@@ -243,7 +243,7 @@ impl Metadata {
         seq: u64,
         order: u64,
     ) -> Res<ReplayStamp> {
-        let writer_device = if seq == 0 {
+        let stream = if seq == 0 {
             self.runtime
                 .capture_author()
                 .map_or("local", |author| author.device())
@@ -251,9 +251,9 @@ impl Metadata {
             self.capture_device()?
         };
         Ok(ReplayStamp {
-            ordering_ms: order,
+            time_ms: order,
             writer_key: writer_hex(writer)?,
-            writer_device: writer_device.to_owned(),
+            stream: stream.to_owned(),
             writer_seq: seq,
             extra: disk_format::dto_store::UnknownMembers::new(),
         })

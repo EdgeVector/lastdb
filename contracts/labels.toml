@@ -1,0 +1,238 @@
+# Every label of LastDB: the bytes a signature, an id hash or a key derivation covers.
+#
+# One table, checked by scripts/lints/label_table.py in CI:
+# - no two labels have one value;
+# - each label is the value of the named constant, and every label-shaped constant of the
+#   contract crates (a name that ends in _LABEL, _DOMAIN, _INFO, _SALT or _TAG, and every
+#   constant of mutation_log::labels and unified_crypto) is in this table;
+# - a label is `area.name`: lowercase, one dot, no version and no product word. A key is always
+#   derive(seed, "area.name", context) (unified_crypto::derive). A label that does not have
+#   that form yet says why in `legacy`.
+#
+# value: the text of the Rust literal, escapes as written.
+# use: sign (a signature covers it), id (an id or hash covers it), key (a key derivation).
+
+[[label]]
+value = 'log.create'
+use = "sign"
+at = "contracts/mutation_log/src/labels.rs"
+const = "LOG_CREATE"
+
+[[label]]
+value = 'log.grant'
+use = "sign"
+at = "contracts/mutation_log/src/labels.rs"
+const = "LOG_GRANT"
+
+[[label]]
+value = 'log.data'
+use = "sign"
+at = "contracts/mutation_log/src/labels.rs"
+const = "LOG_DATA"
+
+[[label]]
+value = 'log.proposal'
+use = "sign"
+at = "contracts/mutation_log/src/labels.rs"
+const = "LOG_PROPOSAL"
+
+[[label]]
+value = 'log.heads'
+use = "sign"
+at = "contracts/mutation_log/src/labels.rs"
+const = "LOG_HEADS"
+
+[[label]]
+value = 'log.snapshot'
+use = "sign"
+at = "contracts/mutation_log/src/labels.rs"
+const = "LOG_SNAPSHOT"
+
+[[label]]
+value = 'log.proof-future'
+use = "sign"
+at = "contracts/mutation_log/src/labels.rs"
+const = "LOG_PROOF_FUTURE"
+
+[[label]]
+value = 'id.database'
+use = "id"
+at = "contracts/mutation_log/src/labels.rs"
+const = "ID_DATABASE"
+
+[[label]]
+value = 'cloud.request'
+use = "sign"
+at = "contracts/relay_protocol/src/lib.rs"
+const = "REQUEST_LABEL"
+
+[[label]]
+value = 'key.read'
+use = "key"
+at = "contracts/unified_crypto/src/lib.rs"
+const = "KEY_READ"
+
+[[label]]
+value = 'db.salt'
+use = "key"
+at = "contracts/unified_crypto/src/lib.rs"
+const = "DB_SALT"
+
+[[label]]
+value = 'seal.to-key'
+use = "key"
+at = "contracts/unified_crypto/src/lib.rs"
+const = "SEAL_TO_KEY"
+
+[[label]]
+value = 'store.content'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "STORE_CONTENT_LABEL"
+
+[[label]]
+value = 'store.records'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "STORE_RECORDS_LABEL"
+
+[[label]]
+value = 'store.blobs'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "STORE_BLOBS_LABEL"
+
+[[label]]
+value = 'store.file-refs'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "STORE_FILE_REFS_LABEL"
+
+[[label]]
+value = 'store.block'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "STORE_BLOCK_LABEL"
+
+[[label]]
+value = 'key.blob'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "KEY_BLOB"
+
+[[label]]
+value = 'key.blob-nonce'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "KEY_BLOB_NONCE"
+
+[[label]]
+value = 'key.blind'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "KEY_BLIND"
+
+[[label]]
+value = 'lastdb:app-registry:publisher-key:v1'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "APP_PUBLISHER_KEY_INFO"
+legacy = "the registry publisher key of every node that published an app; a new label changes the publisher identity LastDB Cloud holds, so it waits for a decision"
+
+[[label]]
+value = 'lastdb:credentials-recovery:device-id:v1'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "CREDENTIALS_RECOVERY_DEVICE_ID_INFO"
+legacy = "the recovery device id LastDB Cloud holds for each account; it waits for a decision"
+
+[[label]]
+value = 'hk|v1\0'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "STORAGE_HASH_PREFIX"
+legacy = "not yet renamed"
+
+[[label]]
+value = 'lastdb:record-space:v1'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "RECORD_SPACE_DOMAIN"
+legacy = "not yet renamed"
+
+[[label]]
+value = 'lastdb:alternate-key:v1'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "ALTERNATE_KEY_DOMAIN"
+legacy = "not yet renamed"
+
+[[label]]
+value = 'lastdb-record-revision-v2\0'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "RECORD_REVISION_DOMAIN"
+legacy = "not yet renamed"
+
+[[label]]
+value = 'lastdb:schema-id:v2\0'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "SCHEMA_ID_DOMAIN"
+legacy = "schema ids are named by app manifests and the schema service; a new label changes every schema id, so it waits for a decision"
+
+[[label]]
+value = 'lastdb-personal-schema-replace-v1'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "REPLAY_SCHEMA_REPLACE_DOMAIN"
+legacy = "not yet renamed"
+
+[[label]]
+value = 'lastdb-personal-schema-drop-v1'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "REPLAY_SCHEMA_DROP_DOMAIN"
+legacy = "not yet renamed"
+
+[[label]]
+value = 'lastdb-key-comparison-v2'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "KEY_COMPARISON_TAG"
+legacy = "not yet renamed"
+
+[[label]]
+value = 'lastdb-invite-voucher-v1'
+use = "id"
+at = "contracts/encrypted_mailbox/src/secret.rs"
+const = "VOUCHER_HASH_DOMAIN"
+legacy = "an encrypted mailbox label that LastDB Cloud checks; it moves with the mailbox owner"
+
+[[label]]
+value = 'lastdb-mailbox-seal-v1'
+use = "key"
+at = "contracts/encrypted_mailbox/src/object.rs"
+const = "MAILBOX_SEAL_HKDF_SALT"
+legacy = "an encrypted mailbox label; it moves with the mailbox owner"
+
+[[label]]
+value = 'lastdb-mailbox-seal-aes256gcm-v1'
+use = "key"
+at = "contracts/encrypted_mailbox/src/object.rs"
+const = "MAILBOX_SEAL_HKDF_INFO"
+legacy = "an encrypted mailbox label; it moves with the mailbox owner"
+
+[[label]]
+value = 'lastdb-deliver-v3'
+use = "id"
+at = "contracts/encrypted_mailbox/src/lib.rs"
+const = "DELIVER_ADDRESS_DOMAIN"
+legacy = "an encrypted mailbox label that LastDB Cloud checks; it moves with the mailbox owner"
+
+[[label]]
+value = 'lastdb-deliver-body-v1'
+use = "sign"
+at = "contracts/encrypted_mailbox/src/deliver.rs"
+const = "DELIVER_DOMAIN"
+legacy = "an encrypted mailbox label; it moves with the mailbox owner"

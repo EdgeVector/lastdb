@@ -6,10 +6,10 @@
 manifest_consts! {
     // --- HKDF-SHA256 & HMAC-SHA256 key derivations ---
 
-    /// Master content-key HKDF salt (`fold_db/crates/core/src/crypto.rs`).
-    pub const CONTENT_KEY_SALT: &[u8] = b"fold:e2e:v1";
-    /// Master content-key HKDF info (`fold_db/crates/core/src/crypto.rs`).
-    pub const CONTENT_KEY_INFO: &[u8] = b"fold:content-key";
+    /// Key label of the content key of a node: the Unified key rule
+    /// `derive(clamped X25519 scalar of the node seed, "store.content", empty)`
+    /// (`fold_db/crates/core/src/crypto.rs`).
+    pub const STORE_CONTENT_LABEL: &str = "store.content";
 
     /// Key label of the key of the records store (`records/`): the Unified key rule
     /// `derive(read key, "store.records", empty)`.
@@ -17,10 +17,9 @@ manifest_consts! {
     /// Key label of the key of the file blob store (`blobs/`):
     /// `derive(read key, "store.blobs", empty)`.
     pub const STORE_BLOBS_LABEL: &str = "store.blobs";
-    /// `local-file-refs.enc` HKDF info from master content key (also its AEAD AAD).
-    pub const LOCAL_FILE_REFS_KEY_INFO: &[u8] = b"lastdb-local-file-refs-v1";
-    /// `local-file-refs.enc` AES-256-GCM AAD.
-    pub const LOCAL_FILE_REFS_AAD: &[u8] = b"lastdb-local-file-refs-v1";
+    /// Key label of the key of `local-file-refs.enc`: `derive(node key, "store.file-refs", empty)`.
+    /// The same label is its AES-256-GCM additional data.
+    pub const STORE_FILE_REFS_LABEL: &str = "store.file-refs";
 
     /// Key label of the key of one encrypted block:
     /// `derive(records key or blobs key, "store.block", chunk id(16))`.
