@@ -50,8 +50,9 @@ BIN="$HOME/lastdb-next-build"
 1. **Get the new build.** Download `lastdb-aarch64-apple-darwin.tar.gz` and
    `SHA256SUMS.txt` from the release on
    [EdgeVector/homebrew-lastdb releases](https://github.com/EdgeVector/homebrew-lastdb/releases),
-   check the sum, and unpack it into `$BIN`. Do not run `brew upgrade lastdb`
-   yet: until step 8 the `lastdb` on your PATH must stay the build of the old home.
+   check the sum, and unpack it into `$BIN`. Do not run `brew upgrade lastdb`:
+   until step 8 the `lastdb` on your PATH must stay the build of the old home,
+   and step 8 says how the PATH command moves to the new build.
 
    ```sh
    mkdir -p "$BIN" && cd "$BIN"
@@ -117,13 +118,39 @@ BIN="$HOME/lastdb-next-build"
    ```sh
    mv "$OLD" "$OLD-old-format" && mv "$NEW" "$OLD"
    "$BIN/lastdb" service install
-   brew upgrade lastdb
-   lastdb status
+   [ "$(lastdb --version)" = "$("$BIN/lastdb" --version)" ] && echo "PATH lastdb is the new build" || echo "PATH lastdb $(command -v lastdb) is NOT the new build"
+   "$BIN/lastdb" status
    ```
 
-   `lastdb service install` stages the build in the home, starts the service
-   and installs the update check. `brew upgrade` brings the `lastdb` on your
-   PATH to the same build. Later releases arrive through `lastdb upgrade` as before.
+   `lastdb service install` stages the build in the home (`<home>/current`),
+   starts the service and installs the update check. It also points
+   `~/.local/bin/lastdb` at `<home>/current/lastdb`. Later releases arrive through
+   `lastdb upgrade`, which is the only command that moves `current`, so that
+   link follows every later release on its own.
+
+   Which `lastdb` your shell runs depends on your PATH, so the check line compares
+   it with `"$BIN/lastdb"`:
+
+   - **The PATH `lastdb` is `~/.local/bin/lastdb`** (it links through the home's
+     `current`): `service install` already moved it to the new build. Nothing
+     else to do.
+   - **The PATH `lastdb` comes from Homebrew** (`command -v lastdb` names
+     `$(brew --prefix)/bin`): Homebrew owns that file, and `service install`
+     does not touch it. It must be the same version as `$BIN`. If the check
+     line says it is not, **do not run `brew upgrade lastdb`**: Homebrew stable
+     can still be the old-protocol build (0.23.104), which cannot read the new
+     home. Until a stable release of the new build is published, call
+     `"$BIN/lastdb"` (or `~/.local/bin/lastdb`) instead of `lastdb`, or put
+     `~/.local/bin` before Homebrew on your PATH, or `brew uninstall lastdb`.
+     Run `brew upgrade lastdb` only once Homebrew's version equals
+     `"$BIN/lastdb" --version`.
+   - **`~/.local/bin/lastdb` is a regular file**, not a link: `service install`
+     leaves it alone and says so. Replace it with
+     `ln -sf "$OLD/current/lastdb" "$HOME/.local/bin/lastdb"`.
+
+   On the real move day the stable release of the new build is cut **before**
+   the homes move, so Homebrew already has the new build. This document does
+   not authorize cutting that release; that is the owner's call.
 
 9. **Register your apps again** and restart them. `lastdb app status` lists the
    installed apps.

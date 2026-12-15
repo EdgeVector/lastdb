@@ -32,7 +32,10 @@ python3 strict_move.py apps --check && python3 strict_move.py apps
 
 `copy` and `verify` must both print `VERIFIED:` and exit 0. Then follow steps 7 to 10 of
 [docs/home-format-change.md](../../docs/home-format-change.md) (stop both nodes, swap the folders, install the service
-of the new build, install your apps again), and connect the new home to LastDB Cloud with the same account:
+of the new build, install your apps again). Do not run `brew upgrade lastdb` in step 8 unless Homebrew already offers
+the new build: Homebrew stable stays the old build (0.23.104) until the stable release of the new build is cut, and
+that build cannot read the new home. Step 8 has a one-line check that the `lastdb` on your PATH is the build in
+`$BIN`, and what to do when it is not. Then connect the new home to LastDB Cloud with the same account:
 `lastdb cloud connect --existing --env prod --api-key-stdin`. The new home then publishes its own first backup.
 
 ## What it does with each kind of database
