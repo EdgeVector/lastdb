@@ -79,6 +79,9 @@ def send_unix_request(socket_path, method, path, body=None, headers=None, *, tim
     payload = body
     if payload is not None and not isinstance(payload, (bytes, bytearray)):
         payload = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    if contract_check:
+        # A contract-checked call goes to the current path of the route it names.
+        path = _contract().current_path(path)
     checked = None
     if contract_check and not unchecked:
         checked = _contract().check_outgoing(method, path, payload, headers)
