@@ -27,11 +27,11 @@ def bump_source():
     )
     require(fmt_n == 1, f"{VERSIONS_FILE}: expected 1 HOME_FORMAT: u32 = <n>;")
     text, bytes_n = re.subn(
-        r'(RECORD_NODE_BYTES:\s*&\[u8\]\s*=\s*b"format=)(\d+)(\\nhome=disk-run)',
+        r'(HOME_FORMAT_BYTES:\s*&\[u8\]\s*=\s*b"format=)(\d+)(\\n")',
         lambda m: f"{m.group(1)}{int(m.group(2)) + 1}{m.group(3)}",
         text,
     )
-    require(bytes_n == 1, f"{VERSIONS_FILE}: expected 1 RECORD_NODE_BYTES format=<n>\\nhome=disk-run")
+    require(bytes_n == 1, f"{VERSIONS_FILE}: expected 1 HOME_FORMAT_BYTES format=<n>\\n")
     text, reg_n = re.subn(
         r"(REGISTRY_FORMAT:\s*u32\s*=\s*)(\d+);",
         lambda m: f"{m.group(1)}{int(m.group(2)) + 1};",

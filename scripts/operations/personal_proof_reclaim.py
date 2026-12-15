@@ -132,9 +132,9 @@ def settle(devices, expected, what):
 def local_files(device):
     """The native files of the store on disk: path -> length. A snapshot takes these kinds of files."""
     data = device.store_dir()
-    paths = [data / "laststore-pack-node-v1"]
-    for root in ("disk-run", "disk-cas"):
-        paths += [data / root / "CURRENT", data / root / "laststore-run-home-v2", *(data / root / "runs").glob("*.ldrun")]
+    paths = [data / "layout"]
+    for root in ("records", "blobs"):
+        paths += [data / root / "CURRENT", data / root / "store", *(data / root / "runs").glob("*.run")]
     found = {}
     for path in paths:
         try:

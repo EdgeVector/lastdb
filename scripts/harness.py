@@ -33,10 +33,11 @@ def source_constant(path, name):
 
 
 HOME_FORMAT = source_constant(FORMAT, "HOME_FORMAT")
-NODE_MARKER = source_constant(FORMAT, "RECORD_NODE_BYTES")
+HOME_FORMAT_BYTES = source_constant(FORMAT, "HOME_FORMAT_BYTES")
+HOME_FORMAT_FILE = source_constant(LAYOUT, "HOME_FORMAT_FILE")
 CREDENTIALS_FILE = source_constant(LAYOUT, "CLOUD_CREDENTIALS_FILE")
-if not NODE_MARKER.startswith(f"format={HOME_FORMAT}\n".encode()):
-    raise ValueError("the authoritative home version and node marker disagree")
+if HOME_FORMAT_BYTES != f"format={HOME_FORMAT}\n".encode():
+    raise ValueError("the authoritative home version and home format file disagree")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -268,7 +269,7 @@ def _main():
 
 
 __all__ = [
-    "CREDENTIALS_FILE", "FORMAT", "HOME_FORMAT", "LAYOUT", "NODE_MARKER", "NoRedirect",
+    "CREDENTIALS_FILE", "FORMAT", "HOME_FORMAT", "HOME_FORMAT_BYTES", "HOME_FORMAT_FILE", "LAYOUT", "NoRedirect",
     "UnixConnection", "append_step_summary",
     "clean_local_cargo_packages", "file_sha256",
     "marker_format", "poll_until", "read_shutdown_receipt",

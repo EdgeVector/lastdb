@@ -18,7 +18,7 @@
 
 use std::path::Path;
 
-use fold_db::storage::disk_pack::NODE_MARKER;
+use fold_db::storage::disk_pack::LAYOUT_FILE;
 use mutation_log::DatabaseId;
 
 use super::super::snapshot_entry::SnapshotStream;
@@ -65,7 +65,7 @@ pub(in crate::log_sync) async fn prepare(
     // no store: a join stopped after it installed the snapshot, and the startup step of
     // the database goes on from the mark.
     let marked = read_mark(&host.home, database_id)?.is_some();
-    if marked || store.join(NODE_MARKER).exists() {
+    if marked || store.join(LAYOUT_FILE).exists() {
         return Ok(Asked::Opens {
             snapshot: marked,
             birth: None,
@@ -134,7 +134,7 @@ pub(in crate::log_sync) async fn prepare(
 pub(in crate::log_sync) fn abandon(host: &Host, database_id: &str, store: &Path) {
     let _ = manifest::remove_tree(&crate::snapshot_move::staging_of(store));
     let removed = manifest::remove_tree(store);
-    let gone = removed.is_ok() && matches!(store.join(NODE_MARKER).try_exists(), Ok(false));
+    let gone = removed.is_ok() && matches!(store.join(LAYOUT_FILE).try_exists(), Ok(false));
     if gone {
         let _ = std::fs::remove_file(file_of(&host.home, database_id, MARK));
         host.cloud_sync.record_catch_up(database_id, None);

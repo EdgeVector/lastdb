@@ -77,7 +77,7 @@ pub(crate) fn refuse_populated(home: &Path) -> Result<(), String> {
         .join(&file.default_id)
         .join(disk_format::layout::DATABASE_DATA_DIR);
     if !data
-        .join(fold_db::storage::disk_pack::NODE_MARKER)
+        .join(fold_db::storage::disk_pack::LAYOUT_FILE)
         .is_file()
     {
         return Ok(());

@@ -15,8 +15,8 @@
     "COMMIT_LOG_SUFFIX": ".log",
     "CURRENT_FILE": "CURRENT",
     "CURRENT_MAGIC": {
-      "hex": "4c44524355523200",
-      "utf8": "LDRCUR2\u0000"
+      "hex": "4c44424355520000",
+      "utf8": "LDBCUR\u0000\u0000"
     },
     "DESCRIPTOR_CRC_AT": 60,
     "DESCRIPTOR_ID_AT": 16,
@@ -27,13 +27,13 @@
     "FRAME_HEADER_SIZE": 48,
     "FRAME_LEN_BYTES": 8,
     "FRAME_MAGIC": {
-      "hex": "4c534631",
-      "utf8": "LSF1"
+      "hex": "4c444246",
+      "utf8": "LDBF"
     },
     "FRAME_MAX_DECOMPRESSED_BYTES": 67108864,
     "FRAME_MIN_ENCODED_LEN": 64,
     "FRAME_TAG_SIZE": 16,
-    "FRAME_VERSION": 2,
+    "FRAME_VERSION": 1,
     "MAX_CURRENT_BYTES": 67108864,
     "MAX_FILTER_BYTES": 67108864,
     "MAX_INDEX_ENTRIES": 16777216,
@@ -52,20 +52,20 @@
     "RUN_BLOCK_BYTES": 16384,
     "RUN_FOOTER_BYTES": 64,
     "RUN_FOOTER_MAGIC": {
-      "hex": "4c4452554e010000",
-      "utf8": "LDRUN\u0001\u0000\u0000"
+      "hex": "4c444252554e0000",
+      "utf8": "LDBRUN\u0000\u0000"
     },
     "RUN_FOOTER_VERSION": 1,
     "RUN_HOME_BYTES": 64,
     "RUN_HOME_MAGIC": {
-      "hex": "4c4452484f4d4534",
-      "utf8": "LDRHOME4"
+      "hex": "4c444253544f5245",
+      "utf8": "LDBSTORE"
     },
-    "RUN_HOME_MARKER": "laststore-run-home-v2",
+    "RUN_HOME_MARKER": "store",
     "RUN_HOME_VERSION": 1,
     "RUN_INDEX_BYTES": 16384,
     "RUN_INDEX_COUNTER_BASE": 4611686018427387904,
-    "RUN_SUFFIX": ".ldrun",
+    "RUN_SUFFIX": ".run",
     "RUN_TOP_COUNTER": 9223372036854775808,
     "SPOOL_ENTRY_HEADER_LEN_BYTES": 4
   },
@@ -79,10 +79,6 @@
     "APP_PUBLISHER_KEY_INFO": {
       "hex": "6c61737464623a6170702d72656769737472793a7075626c69736865722d6b65793a7631",
       "utf8": "lastdb:app-registry:publisher-key:v1"
-    },
-    "CAS_KEY_LABEL": {
-      "hex": "6c61737464622f72756e2d686f6d652f76322f636173",
-      "utf8": "lastdb/run-home/v2/cas"
     },
     "CONTENT_KEY_INFO": {
       "hex": "666f6c643a636f6e74656e742d6b6579",
@@ -104,38 +100,13 @@
       "hex": "6c61737464623a63726564656e7469616c732d7265636f766572793a6465766963652d69643a7631",
       "utf8": "lastdb:credentials-recovery:device-id:v1"
     },
-    "FIELD_BLIND_KEY_DOMAIN": {
-      "hex": "6c61737464622d6669656c642d626c696e642d6b65792d7631",
-      "utf8": "lastdb-field-blind-key-v1"
-    },
-    "FILE_DEK_INFO_PREFIX": {
-      "hex": "66696c652d64656b00",
-      "utf8": "file-dek\u0000"
-    },
-    "FILE_DEK_SALT": {
-      "hex": "6c61737464622d66696c652d626c6f622d6163636f756e742d7632",
-      "utf8": "lastdb-file-blob-account-v2"
-    },
-    "FILE_NONCE_INFO": {
-      "hex": "6165732d3235362d67636d2d6e6f6e6365",
-      "utf8": "aes-256-gcm-nonce"
-    },
-    "FILE_NONCE_SALT": {
-      "hex": "6c61737464622d66696c652d626c6f622d6163636f756e742d76323a6e6f6e6365",
-      "utf8": "lastdb-file-blob-account-v2:nonce"
-    },
-    "FRAME_KEY_INFO": {
-      "hex": "6c61737473746f72652f6672616d652f6165732d3235362d67636d2f7631",
-      "utf8": "laststore/frame/aes-256-gcm/v1"
-    },
-    "HOME_KEY_LABEL": {
-      "hex": "6c61737464622f72756e2d686f6d652f7632",
-      "utf8": "lastdb/run-home/v2"
-    },
     "KEYED_SALT_CONTEXT_PREFIX": {
       "hex": "6b657965643a",
       "utf8": "keyed:"
     },
+    "KEY_BLIND": "key.blind",
+    "KEY_BLOB": "key.blob",
+    "KEY_BLOB_NONCE": "key.blob-nonce",
     "KEY_COMPARISON_PREFIX": "kc1:",
     "KEY_COMPARISON_TAG": "lastdb-key-comparison-v2",
     "LOCAL_FILE_REFS_AAD": {
@@ -175,7 +146,10 @@
     "STORAGE_HASH_PREFIX": {
       "hex": "686b7c763100",
       "utf8": "hk|v1\u0000"
-    }
+    },
+    "STORE_BLOBS_LABEL": "store.blobs",
+    "STORE_BLOCK_LABEL": "store.block",
+    "STORE_RECORDS_LABEL": "store.records"
   },
   "generated_by": "Generated from the disk_format crate by `cargo run -p disk_format --features schema --bin disk-format-manifest`. Do not edit: change the definitions under `contracts/disk_format`.",
   "kv": {
@@ -270,7 +244,7 @@
     "APP_REGISTRY_CACHE_DIR": "lastdb-app-registry",
     "APP_REGISTRY_REVOCATIONS_SUFFIX": ".revocations.json",
     "APP_REGISTRY_ROTATIONS_SUFFIX": ".rotations.json",
-    "CAS_DIR": "disk-cas",
+    "CAS_DIR": "blobs",
     "CLOUD_CREDENTIALS_FILE": "cloud-credentials.json",
     "CREATION_INTENT": "laststore-run-initializing",
     "DATABASES_DIR": "databases",
@@ -282,9 +256,11 @@
     "DEVELOPER_API_KEY_FILE": "developer-api-key",
     "DEVICE_ID_FILE": "device-id",
     "DIR_MODE": 448,
+    "HOME_FORMAT_FILE": "home-format",
     "HOME_LOCK_FILE": "lastdbd.lock",
     "IDENTITY_KEY_FILE": "identity.key",
     "LAST_BOOT_ERROR_FILE": "last_boot_error.txt",
+    "LAYOUT_FILE": "layout",
     "LOCAL_DIR": "local",
     "LOCAL_FILE_REFS_FILE": "local-file-refs.enc",
     "LOCK_FILE": "LOCK",
@@ -326,7 +302,6 @@
     "NATIVE_BACKUP_LOCK_FILE": ".native_backup_enrollment.lock",
     "NATIVE_BACKUP_PENDING_FILE": ".native_backup_credentials.pending",
     "NATIVE_BACKUP_REGISTRATION_FILE": ".native_backup_registration.json",
-    "NODE_MARKER": "laststore-pack-node-v1",
     "OPS_HISTORY_DIR": "ops-history",
     "OPS_HISTORY_FILE_PREFIX": "ops-",
     "OPS_HISTORY_FILE_SUFFIX": ".jsonl",
@@ -342,37 +317,41 @@
     "REGISTRY_FILE": "registry.json",
     "RESTORE_MOVING_FILE": "moving",
     "RETIRED_ACCEPTED_DIR": "accepted-v1",
+    "RETIRED_NODE_MARKER": "laststore-pack-node-v1",
     "RETIRED_RECEIVED_DATABASES_DIR": "received-databases",
     "RETIRED_SHARED_DIR": "disk-private",
-    "RUN_DIR": "disk-run",
+    "RUN_DIR": "records",
     "SHUTDOWN_FLUSH_READY_FILE": ".shutdown_flush_ready",
     "SNAPSHOT_EXCLUDED_PATHS": [
-      "disk-run/LOCK",
-      "disk-cas/LOCK",
-      "disk-run/commit-log/",
-      "disk-run/accepted-files/",
-      "disk-run/CAS_DELETE",
-      "disk-run/NODE_CLEANUP",
+      "home-format",
+      "records/LOCK",
+      "blobs/LOCK",
+      "records/commit-log/",
+      "records/accepted-files/",
+      "records/CAS_DELETE",
+      "records/NODE_CLEANUP",
       "local-file-refs.enc",
       "local/"
     ],
     "SNAPSHOT_PIECES": [
-      "laststore-pack-node-v1",
-      "disk-run",
-      "disk-cas"
+      "layout",
+      "home-format",
+      "records",
+      "blobs"
     ],
     "SNAPSHOT_REQUIRED_FILES": [
-      "laststore-pack-node-v1",
-      "disk-run/laststore-run-home-v2",
-      "disk-run/CURRENT",
-      "disk-cas/laststore-run-home-v2",
-      "disk-cas/CURRENT"
+      "layout",
+      "records/store",
+      "records/CURRENT",
+      "blobs/store",
+      "blobs/CURRENT"
     ],
     "SNAPSHOT_RUN_ROOTS": [
-      "disk-run",
-      "disk-cas"
+      "records",
+      "blobs"
     ],
-    "STAGED_NODE_MARKER": ".laststore-pack-node-v1.tmp",
+    "STAGED_HOME_FORMAT_FILE": ".home-format.tmp",
+    "STAGED_LAYOUT_FILE": ".layout.tmp",
     "TARBALL_MANIFEST_FILE": ".lastdb-tarball-manifest.json",
     "TELEMETRY_OPT_IN_FILE": "telemetry-opt-in",
     "UPGRADE_CONFIG_FILE": "config.toml",
@@ -759,7 +738,7 @@
     },
     "CasDeleteIntentFile": {
       "additionalProperties": false,
-      "description": "JSON payload inside authenticated checkpoint `<id>/data/disk-run/CAS_DELETE`.",
+      "description": "JSON payload inside authenticated checkpoint `<id>/data/records/CAS_DELETE`.",
       "properties": {
         "cas_after_add": {
           "format": "uint64",
@@ -1852,7 +1831,7 @@
     },
     "NodeCleanupBoundaryFile": {
       "additionalProperties": false,
-      "description": "Frontier and generation boundary inside `<id>/data/disk-run/NODE_CLEANUP`.",
+      "description": "Frontier and generation boundary inside `<id>/data/records/NODE_CLEANUP`.",
       "properties": {
         "cas_frontier": {
           "format": "uint64",
@@ -1885,7 +1864,7 @@
     },
     "NodeCleanupFile": {
       "additionalProperties": false,
-      "description": "Authenticated checkpoint JSON inside `<id>/data/disk-run/NODE_CLEANUP`.\nDecoupled from HTTP `NativeCleanupStatus` responses via explicit conversion.",
+      "description": "Authenticated checkpoint JSON inside `<id>/data/records/NODE_CLEANUP`.\nDecoupled from HTTP `NativeCleanupStatus` responses via explicit conversion.",
       "properties": {
         "backup_copies_excluded": {
           "type": "boolean"
@@ -1964,7 +1943,7 @@
     },
     "NodeCleanupHomeFile": {
       "additionalProperties": false,
-      "description": "Per-store counters inside `<id>/data/disk-run/NODE_CLEANUP`.",
+      "description": "Per-store counters inside `<id>/data/records/NODE_CLEANUP`.",
       "properties": {
         "held_retired_bytes": {
           "format": "uint64",
@@ -1996,7 +1975,7 @@
       "type": "object"
     },
     "NodeCleanupPhaseFile": {
-      "description": "On-disk phase tag inside `<id>/data/disk-run/NODE_CLEANUP`.",
+      "description": "On-disk phase tag inside `<id>/data/records/NODE_CLEANUP`.",
       "enum": [
         "idle",
         "pending",
@@ -4788,8 +4767,13 @@
       "root": "log-sync"
     },
     {
-      "at": "laststore-pack-node-v1",
-      "encoding": "bytes: versions.RECORD_NODE_BYTES",
+      "at": "layout",
+      "encoding": "bytes: versions.LAYOUT_BYTES (the snapshot layout; in every snapshot)",
+      "root": "data"
+    },
+    {
+      "at": "home-format",
+      "encoding": "bytes: versions.HOME_FORMAT_BYTES (local to the home; never in a snapshot)",
       "root": "data"
     },
     {
@@ -4798,24 +4782,24 @@
       "root": "data"
     },
     {
-      "at": "disk-run, disk-cas",
-      "encoding": "the laststore run home: the binary formats of `binary_formats`",
+      "at": "records, blobs",
+      "encoding": "the stores: the binary formats of `binary_formats`",
       "root": "data"
     },
     {
-      "at": "disk-run/CAS_DELETE",
+      "at": "records/CAS_DELETE",
       "encoding": "authenticated checkpoint around json",
       "root": "data",
       "type": "CasDeleteIntentFile"
     },
     {
-      "at": "disk-run/NODE_CLEANUP",
+      "at": "records/NODE_CLEANUP",
       "encoding": "authenticated checkpoint around json",
       "root": "data",
       "type": "NodeCleanupFile"
     },
     {
-      "at": "disk-run/accepted-files/*",
+      "at": "records/accepted-files/*",
       "encoding": "bytes of a sealed file",
       "root": "data"
     },
@@ -5165,12 +5149,22 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 24,
+    "HOME_FORMAT": 25,
+    "HOME_FORMAT_BYTES": {
+      "hex": "666f726d61743d32350a",
+      "utf8": "format=25\n"
+    },
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {
       "hex": "74797065642d72616e676573",
       "utf8": "typed-ranges"
     },
+    "LAYOUT_BYTES": {
+      "hex": "6c61737464622d73746f726520310a",
+      "utf8": "lastdb-store 1\n"
+    },
+    "LAYOUT_NAME": "lastdb-store",
+    "LAYOUT_VERSION": 1,
     "LOCAL_FILE_REFS_VERSION": 1,
     "MAX_ALTERNATE_ENTRIES": 4096,
     "MAX_INLINE_FILE_BYTES": 65536,
@@ -5183,18 +5177,10 @@
     "NATIVE_BACKUP_REGISTRATION_VERSION": 1,
     "NODE_CLEANUP_VERSION": 1,
     "PRIVATE_LISTS_VERSION": 1,
-    "RECORD_NODE_BYTES": {
-      "hex": "666f726d61743d32340a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a",
-      "utf8": "format=24\nhome=disk-run\ncas=disk-cas\n"
-    },
     "RECORD_PROFILE": 14,
     "RECORD_VALUE_VERSION": 3,
     "REGISTRY_FORMAT": 2,
     "REPLAY_RECORD_HEADROOM_BYTES": 1024,
-    "RETIRED_SHARED_NODE_BYTES": {
-      "hex": "666f726d61743d31350a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a73636f70653d7368617265640a",
-      "utf8": "format=15\nhome=disk-run\ncas=disk-cas\nscope=shared\n"
-    },
     "SHUTDOWN_FLUSH_READY_VERSION": 1,
     "SPOOL_STATE_VERSION": 2,
     "UPGRADE_HANDOFF_VERSION": 1

@@ -36,9 +36,9 @@ const CLEAR_PART: usize = 8_192;
 /// Bytes of entries in one commit of a reset that puts a device's own entries back.
 const CLEAR_PART_BYTES: usize = 32 << 20;
 
-const OLD_SPOOL: &str = "this home holds the spool of an older build (data/disk-run/accepted-v1); \
+const OLD_SPOOL: &str = "this home holds the spool of an older build (data/records/accepted-v1); \
 start that build until `lastdb status` shows every write acknowledged, stop it, move \
-data/disk-run/accepted-v1 to the Trash, then start this build";
+data/records/accepted-v1 to the Trash, then start this build";
 
 #[derive(Default)]
 struct Inner {

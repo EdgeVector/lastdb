@@ -22,7 +22,7 @@ use fold_db::fold_db_core::FoldDB;
 use fold_db::security::Ed25519KeyPair;
 use fold_db::storage::config::DatabaseConfig;
 use fold_db::storage::disk_backup::accepted::{self, CaptureAuthor};
-use fold_db::storage::disk_pack::NODE_MARKER;
+use fold_db::storage::disk_pack::LAYOUT_FILE;
 use mutation_log::NodeKey;
 use zeroize::Zeroizing;
 
@@ -125,7 +125,7 @@ impl Entry {
                 && matches!(crate::database_birth::load(home, &self.id), Ok(Some(_))));
         // A folder that cannot be looked at is not taken for a missing store: the open says
         // why it cannot be read.
-        made_here || !matches!(self.folder.join(NODE_MARKER).try_exists(), Ok(false))
+        made_here || !matches!(self.folder.join(LAYOUT_FILE).try_exists(), Ok(false))
     }
 
     /// The node key of the owner of the database, in hex. `node`: the key of this node.
@@ -277,7 +277,7 @@ pub(crate) async fn open(
     } = entry;
     crate::snapshot_move::move_in(&folder).map_err(OpenError::Before)?;
     // A store that cannot be looked at is not taken for a missing one, or for a new one.
-    let marker = folder.join(NODE_MARKER);
+    let marker = folder.join(LAYOUT_FILE);
     let existing = match marker.try_exists() {
         Ok(found) => found && marker.is_file(),
         Err(error) => {

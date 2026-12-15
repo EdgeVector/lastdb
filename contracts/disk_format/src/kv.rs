@@ -5,22 +5,22 @@ manifest_consts! {
 
     /// Logical namespace name for user records (routed to [`RECORDS_COLLECTION`]).
     pub const MAIN_NAMESPACE: &str = "main";
-    /// Physical collection in `disk-run` storing user records and indexes.
+    /// Physical collection in `records` storing user records and indexes.
     pub const RECORDS_COLLECTION: &str = "records";
-    /// Physical collection in `disk-run` storing replay state, clocks, change log, and proofs.
+    /// Physical collection in `records` storing replay state, clocks, change log, and proofs.
     pub const METADATA_NAMESPACE: &str = "metadata";
-    /// Physical collection in `disk-run` storing declarative schema definitions.
+    /// Physical collection in `records` storing declarative schema definitions.
     pub const SCHEMAS_NAMESPACE: &str = "schemas";
-    /// Physical collection in `disk-run` storing schema states and retention indexes.
+    /// Physical collection in `records` storing schema states and retention indexes.
     pub const SCHEMA_STATES_NAMESPACE: &str = "schema_states";
-    /// Physical collection in `disk-cas` storing encrypted record file blobs.
+    /// Physical collection in `blobs` storing encrypted record file blobs.
     pub const CAS_COLLECTION: &str = "cas_blobs";
     /// Reserved collection name rejected by `open_namespace`.
     pub const REGISTRY_COLLECTION: &str = "__native_home";
 
-    /// Physical collection in `disk-run` storing spooled accepted signed entries.
+    /// Physical collection in `records` storing spooled accepted signed entries.
     pub const ACCEPTED_ENTRIES_COLLECTION: &str = "accepted_entries";
-    /// Physical collection in `disk-run` storing the spool state row (`ACCEPTED_STATE_KEY`).
+    /// Physical collection in `records` storing the spool state row (`ACCEPTED_STATE_KEY`).
     pub const ACCEPTED_STATE_COLLECTION: &str = "accepted_state";
     /// Fixed key inside [`ACCEPTED_STATE_COLLECTION`].
     pub const ACCEPTED_STATE_KEY: &str = "state";
@@ -45,7 +45,7 @@ manifest_consts! {
     /// Retired prefix refused on open/validation in `records`.
     pub const RETIRED_ADE_PREFIX: &str = "ade:";
 
-    // --- `cas_blobs` (`disk-cas`) prefixes ---
+    // --- `cas_blobs` (`blobs`) prefixes ---
 
     /// Record file blob key prefix (`fb:<space_id>:<sha256(record_key)>:<stream>:<seq:020>`).
     pub const RECORD_FILE_PREFIX: &str = "fb:";
@@ -148,7 +148,7 @@ manifest_consts! {
     pub const TYPED_KEY_TEXT_ESCAPE: char = '\u{2}';
 }
 
-/// Map a logical namespace name to its physical `disk-run` collection name.
+/// Map a logical namespace name to its physical `records` collection name.
 #[must_use]
 pub fn collection_for_namespace(namespace: &str) -> &str {
     if namespace == MAIN_NAMESPACE {

@@ -936,7 +936,7 @@
             "type": "integer"
           },
           "path": {
-            "description": "Relative path under the database data directory, e.g. `disk-run/runs/<uuid>.ldrun`.",
+            "description": "Relative path under the database data directory, e.g. `records/runs/<uuid>.run`.",
             "type": "string"
           },
           "sha256": {

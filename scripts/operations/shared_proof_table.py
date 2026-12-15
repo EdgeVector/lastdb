@@ -111,7 +111,7 @@ def prove_unavailable(pub2, member, wait):
         "received": one_case(member, "a received database", member.db, received, wait),
         "owned, shared": one_case(pub2, "a shared database the node owns", pub2.db, owned, wait),
         "default": one_case(member, "the default database", default_id(member),
-                            member.node.home / "databases" / default_id(member) / "data" / "disk-run", wait),
+                            member.node.home / "databases" / default_id(member) / "data" / "records", wait),
     }
     print("11. a database whose store does not open (expected for each: the node starts, /api/status and "
           "lastdb status name it, a request to it is HTTP 503 with the cause, the others serve, the next "

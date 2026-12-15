@@ -38,7 +38,7 @@ fn store_may_be_created(home: &Path, id: &str) -> bool {
         .join(disk_format::layout::DATABASES_DIR)
         .join(id)
         .join(disk_format::layout::DATABASE_DATA_DIR)
-        .join(disk_format::layout::NODE_MARKER);
+        .join(disk_format::layout::LAYOUT_FILE);
     if !marker.is_file() {
         return true;
     }

@@ -228,7 +228,7 @@ pub(crate) fn reconcile_on_open(runtime: &PackRuntime, main_frontier: u64) -> St
 }
 
 /// Persist additions and removals bound to `before_main_frontier` before the main run commit.
-/// Entries only take effect once `disk-run`'s frontier advances past `before_main_frontier`.
+/// Entries only take effect once `records`'s frontier advances past `before_main_frontier`.
 pub(crate) fn stage_for_commit(
     runtime: &PackRuntime,
     before_main_frontier: u64,

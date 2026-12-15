@@ -15,7 +15,7 @@ use crate::{is_hex64, MANIFEST_VERSION, MAX_MANIFEST_FILES};
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotFileEntry {
-    /// Relative path under the database data directory, e.g. `disk-run/runs/<uuid>.ldrun`.
+    /// Relative path under the database data directory, e.g. `records/runs/<uuid>.run`.
     pub path: String,
     /// Length of the file in bytes (strictly positive; relays do not store empty blobs).
     pub bytes: u64,

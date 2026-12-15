@@ -19,7 +19,7 @@ type SnapshotTombstones = BTreeMap<String, ReplayStamp>;
 
 impl MutationManager {
     /// Read compatible replay entries and tombstones in `(floor, ceiling]` from this read-only
-    /// snapshot store, re-sealing any owned `disk-cas` attachment blobs for `target_manager`.
+    /// snapshot store, re-sealing any owned `blobs` attachment blobs for `target_manager`.
     pub async fn extract_snapshot_replay_entries(
         &self,
         schema_name: &str,

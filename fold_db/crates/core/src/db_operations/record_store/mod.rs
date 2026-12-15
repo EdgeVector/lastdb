@@ -108,7 +108,7 @@ impl RecordStore {
             .primary
             .range_profile()
             .map_err(invalid)?;
-        Ok(FieldKeyCodec::from_node_key(
+        Ok(crate::storage::format::field_key_codec(
             &self.node_key,
             &record_space_uuid(&schema.name),
             p,

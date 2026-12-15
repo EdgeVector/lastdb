@@ -89,8 +89,16 @@ pub(super) fn reserve_destination(destination: &Path) -> std::io::Result<()> {
         .create(destination)
 }
 
-/// Make the store layout inside the reserved directory.
+/// Make the store layout inside the reserved directory, with the home format file of this
+/// build: a snapshot holds no home format, and the restoring build reads the files.
 pub(super) fn create_layout(destination: &Path) -> std::io::Result<()> {
+    let mut home_format = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(disk_format::layout::PRIVATE_FILE_MODE)
+        .open(destination.join(disk_format::layout::HOME_FORMAT_FILE))?;
+    std::io::Write::write_all(&mut home_format, disk_format::versions::HOME_FORMAT_BYTES)?;
+    home_format.sync_all()?;
     for name in disk_format::layout::SNAPSHOT_RUN_ROOTS {
         let home = destination.join(name);
         DirBuilder::new()

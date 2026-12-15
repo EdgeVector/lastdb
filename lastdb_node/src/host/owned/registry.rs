@@ -40,7 +40,7 @@ struct FormatHeader {
 pub(crate) fn preflight_home(home: &Path) -> Result<(), String> {
     if home
         .join(disk_format::layout::DATABASE_DATA_DIR)
-        .join(fold_db::storage::disk_pack::NODE_MARKER)
+        .join(fold_db::storage::disk_pack::RETIRED_NODE_MARKER)
         .exists()
         || home
             .join(disk_format::layout::RETIRED_RECEIVED_DATABASES_DIR)

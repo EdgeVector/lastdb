@@ -27,7 +27,7 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
 from harness import (  # noqa: E402
-    NODE_MARKER, poll_until, read_shutdown_receipt,
+    HOME_FORMAT_BYTES, HOME_FORMAT_FILE, poll_until, read_shutdown_receipt,
     send_unix_request, stop_process, verify_shutdown_receipt,
 )
 import v1_records as v1  # noqa: E402
@@ -208,7 +208,7 @@ def operations(node):
     if not isinstance(json.loads(status.stdout), dict):
         raise RuntimeError("The packaged CLI returned an invalid status response")
     default_id = json.loads((node.home / "databases" / "registry.json").read_text())["default_id"]
-    if (node.home / "databases" / default_id / "data" / "laststore-pack-node-v1").read_bytes() != NODE_MARKER:
+    if (node.home / "databases" / default_id / "data" / HOME_FORMAT_FILE).read_bytes() != HOME_FORMAT_BYTES:
         raise RuntimeError("The packaged daemon did not initialize a home in the current format")
     node.call("/api/schemas/seed-system", v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema={
         "name": SCHEMA, "descriptive_name": SCHEMA, "schema_type": "HashRange",

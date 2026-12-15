@@ -14,7 +14,7 @@
 //! Roots: `home` is the LastDB home, `log-sync` is `<home>/log-sync/<database id>`, `data` is
 //! `<home>/databases/<database id>/data`, `apps` is the apps root, `state` is
 //! `$XDG_STATE_HOME/lastdb-app-registry`, and a `kv:<collection>` root is a key of that
-//! collection in the `disk-run` store of a database.
+//! collection in the `records` store of a database.
 
 use schemars::{Schema, SchemaGenerator};
 use serde_json::{json, Map, Value};
@@ -135,12 +135,13 @@ const LOG_SYNC: &[Stored] = &[
 
 #[rustfmt::skip]
 const DATA: &[Stored] = &[
-    plain!("data", "laststore-pack-node-v1", "bytes: versions.RECORD_NODE_BYTES"),
+    plain!("data", "layout", "bytes: versions.LAYOUT_BYTES (the snapshot layout; in every snapshot)"),
+    plain!("data", "home-format", "bytes: versions.HOME_FORMAT_BYTES (local to the home; never in a snapshot)"),
     plain!("data", "laststore-run-initializing", "marker"),
-    plain!("data", "disk-run, disk-cas", "the laststore run home: the binary formats of `binary_formats`"),
-    own!("data", "disk-run/CAS_DELETE", "authenticated checkpoint around json", ops::CasDeleteIntentFile),
-    own!("data", "disk-run/NODE_CLEANUP", "authenticated checkpoint around json", ops::NodeCleanupFile),
-    plain!("data", "disk-run/accepted-files/*", "bytes of a sealed file"),
+    plain!("data", "records, blobs", "the stores: the binary formats of `binary_formats`"),
+    own!("data", "records/CAS_DELETE", "authenticated checkpoint around json", ops::CasDeleteIntentFile),
+    own!("data", "records/NODE_CLEANUP", "authenticated checkpoint around json", ops::NodeCleanupFile),
+    plain!("data", "records/accepted-files/*", "bytes of a sealed file"),
     own!("data", "local-file-refs.enc", "sealed json", ops::LocalFileRefsCatalogFile),
 ];
 

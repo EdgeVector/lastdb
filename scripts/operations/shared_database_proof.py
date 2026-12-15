@@ -155,7 +155,7 @@ class Member:
 
     def spool_files_dir(self):
         """The spool's sealed files in this node's store of the database."""
-        return self.node.home / "databases" / str(self.db) / "data" / "disk-run" / "accepted-files"
+        return self.node.home / "databases" / str(self.db) / "data" / "records" / "accepted-files"
 
 
 def relay_entries(relay_data, database_id):

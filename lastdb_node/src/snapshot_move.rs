@@ -25,7 +25,7 @@ use fold_db::storage::disk_pack::store_is_released;
 /// The file in the staging folder that says the move into the store began.
 const MOVING: &str = disk_format::layout::RESTORE_MOVING_FILE;
 /// What the snapshot replaces. Everything else in the store's folder stays where it is.
-const PIECES: [&str; 3] = disk_format::layout::SNAPSHOT_PIECES;
+const PIECES: [&str; 4] = disk_format::layout::SNAPSHOT_PIECES;
 
 /// How long a start waits for the stores it closed to let go of their files.
 const RELEASE: Duration = Duration::from_secs(30);
@@ -117,7 +117,7 @@ fn done_of(store: &Path) -> PathBuf {
 }
 
 /// Before the store at `store` opens: when a move was marked as begun, move the marker,
-/// `disk-run` and `disk-cas` of the installed snapshot into the store's folder. A stop at any
+/// `records` and `blobs` of the installed snapshot into the store's folder. A stop at any
 /// point leaves the mark of the move, and the next call goes on: a piece that is moved is no
 /// longer in the staging folder. Nothing happens when no move began.
 pub(crate) fn move_in(store: &Path) -> Result<(), String> {

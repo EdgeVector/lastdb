@@ -377,7 +377,7 @@ class Node:
         return self.home / "data"
 
     def marker(self):
-        path = self.store_dir() / "laststore-pack-node-v1"
+        path = self.store_dir() / "home-format"
         return path.read_text() if path.exists() else None
 
     def home_format(self):

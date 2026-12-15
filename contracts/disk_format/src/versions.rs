@@ -2,14 +2,21 @@
 
 manifest_consts! {
     /// Current LastDB home disk format version.
-    pub const HOME_FORMAT: u32 = 24;
+    pub const HOME_FORMAT: u32 = 25;
 
-    /// Exact contents of `<id>/data/laststore-pack-node-v1` for [`HOME_FORMAT`].
-    pub const RECORD_NODE_BYTES: &[u8] = b"format=24\nhome=disk-run\ncas=disk-cas\n";
+    /// Exact contents of `<id>/data/home-format` for [`HOME_FORMAT`]. The file is local to
+    /// the home and never in a snapshot; `lastdb upgrade` compares it with
+    /// `lastdbd --accepted-home-format`.
+    pub const HOME_FORMAT_BYTES: &[u8] = b"format=25\n";
 
-    /// Retired shared-store marker refused on open.
-    pub const RETIRED_SHARED_NODE_BYTES: &[u8] =
-        b"format=15\nhome=disk-run\ncas=disk-cas\nscope=shared\n";
+    /// The name in the marker of the snapshot layout (`<id>/data/layout`).
+    pub const LAYOUT_NAME: &str = "lastdb-store";
+    /// The snapshot layout this build reads and writes. It never changes once frozen: a later
+    /// layout is a new number, with `needs` raised on the snapshot's signed change.
+    pub const LAYOUT_VERSION: u32 = 1;
+    /// Exact contents of `<id>/data/layout`: [`LAYOUT_NAME`], one space, [`LAYOUT_VERSION`] in
+    /// decimal, one line feed.
+    pub const LAYOUT_BYTES: &[u8] = b"lastdb-store 1\n";
 
     /// Record profile number recorded in format metadata.
     pub const RECORD_PROFILE: u16 = 14;
@@ -91,31 +98,37 @@ manifest_consts! {
     pub const MAX_ORDERING_MS: u64 = 4_102_444_800_000;
 }
 
-/// Compile-time guard tying `RECORD_NODE_BYTES` to `HOME_FORMAT`.
+/// Compile-time guard tying `HOME_FORMAT_BYTES` to `HOME_FORMAT` and `LAYOUT_BYTES` to
+/// `LAYOUT_NAME` and `LAYOUT_VERSION`.
 const _: () = {
-    const PREFIX: &[u8] = b"format=";
-    const SUFFIX: &[u8] = b"\nhome=disk-run\ncas=disk-cas\n";
-    let bytes = RECORD_NODE_BYTES;
-    assert!(bytes.len() > PREFIX.len() + SUFFIX.len());
+    assert!(decimal_line(HOME_FORMAT_BYTES, b"format=") == HOME_FORMAT);
+    assert!(decimal_line(LAYOUT_BYTES, b"lastdb-store ") == LAYOUT_VERSION);
+    let name = LAYOUT_NAME.as_bytes();
     let mut i = 0;
-    while i < PREFIX.len() {
-        assert!(bytes[i] == PREFIX[i]);
+    while i < name.len() {
+        assert!(LAYOUT_BYTES[i] == name[i]);
         i += 1;
     }
-    let digits_end = bytes.len() - SUFFIX.len();
-    assert!(bytes[PREFIX.len()] != b'0' || digits_end == PREFIX.len() + 1);
+    assert!(LAYOUT_BYTES[name.len()] == b' ');
+};
+
+/// The number in `bytes` = `prefix`, a decimal number with no leading zero, `\n`.
+const fn decimal_line(bytes: &[u8], prefix: &[u8]) -> u32 {
+    assert!(bytes.len() > prefix.len() + 1);
+    let mut i = 0;
+    while i < prefix.len() {
+        assert!(bytes[i] == prefix[i]);
+        i += 1;
+    }
+    let end = bytes.len() - 1;
+    assert!(bytes[end] == b'\n');
+    assert!(bytes[prefix.len()] != b'0' || end == prefix.len() + 1);
     let mut parsed: u32 = 0;
-    let mut j = PREFIX.len();
-    while j < digits_end {
-        let b = bytes[j];
-        assert!(b.is_ascii_digit());
-        parsed = parsed * 10 + (b - b'0') as u32;
+    let mut j = prefix.len();
+    while j < end {
+        assert!(bytes[j].is_ascii_digit());
+        parsed = parsed * 10 + (bytes[j] - b'0') as u32;
         j += 1;
     }
-    assert!(parsed == HOME_FORMAT);
-    let mut k = 0;
-    while k < SUFFIX.len() {
-        assert!(bytes[digits_end + k] == SUFFIX[k]);
-        k += 1;
-    }
-};
+    parsed
+}

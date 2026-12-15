@@ -120,7 +120,7 @@ class DiskBudgetWorkload(GrowthWorkload):
             workload = DiskBudgetWorkload(node, {**self.recipe, "growth": self.recipe}, output)
             workload.case_names = ("delete",)
             GrowthWorkload.run(workload)
-            save(output / "disk-format.json", {"marker": (node.store_dir() / "laststore-pack-node-v1").read_text()})
+            save(output / "disk-format.json", {"marker": (node.store_dir() / "home-format").read_text()})
             self.cases.update(workload.cases)
         finally:
             node.close()

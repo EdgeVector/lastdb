@@ -1,4 +1,4 @@
-# The format 24 home
+# The format 25 home
 
 > **Non-normative guide.** The canonical machine-checked disk format contract lives
 > in [`contracts/disk_format/`](../contracts/disk_format/) (versions, binary headers,
@@ -24,6 +24,12 @@ header of a frame and the row of the versions read on each stream (`signed-log:s
 Format 24 (2026-12-15) writes the same bytes as 23; the contract gained the snapshot tables
 (`contracts/disk_format/src/snapshot.rs`: the group of every kind of row and what a reader does with
 something unknown at each level) and the field offsets of the store descriptor.
+Format 25 (2026-12-15) gives the store files the snapshot names of step 7: the marker `layout` (`lastdb-store 1\n`)
+names the snapshot layout and no longer the home format, which moved to the local file `home-format`
+(`format=25\n`, never in a snapshot); folders `records/` and `blobs/`, descriptor `store`, data files
+`runs/<uuid>.run`; magics `LDBSTORE`, `LDBCUR\0\0`, `LDBF` (version 1), `LDBRUN\0\0`; and keys by the Unified key
+rule: `store.records`, `store.blobs`, `store.block`, `key.blob`, `key.blob-nonce`, `key.blind`. Every encrypted
+byte and every record key differs from format 24.
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 
@@ -48,7 +54,7 @@ How a write leaves the home and reaches the relay is in
 A restored home must know exactly which entries its files already hold, so the
 position of every stream is a row in the store, written in the same
 transaction as the record it belongs to. The spool's records also live in
-`disk-run` so each commit writes its entry atomically with the record; a
+`records` so each commit writes its entry atomically with the record; a
 restore deletes those inherited spool records before opening its own device
 stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
 
@@ -119,23 +125,25 @@ not decided (`designs/one-database-type.md`, section 9).
                              relay, and how this node holds the read key (derived from its seed,
                              or given with the link it came by). `default_id` names the default one.
                              A row holds exactly these members; any other member is refused.
-                             `FORMAT` (2), `HOME_FORMAT` (24)
+                             `FORMAT` (2), `HOME_FORMAT` (25)
     <id>/                    one folder for every database, the default one included. The default
                              database, one this node made and one it received differ only in their ids
       data/                  the store
-        laststore-pack-node-v1   [S] 37 bytes: format=24, home=disk-run, cas=disk-cas
-        disk-run/                    the record store, one laststore run home (opened logged)
-          laststore-run-home-v2  [S] 64-byte clear descriptor: magic, home id, CRC
+        layout                   [S] 15 bytes `lastdb-store 1\n`: the snapshot layout, never the home format
+        home-format                  10 bytes `format=25\n`: the home format; local, never in a snapshot.
+                                     A restore writes the restoring build's own
+        records/                     the records store (opened logged)
+          store                  [S] 64-byte clear descriptor: magic, store id, CRC
           CURRENT                [S] sealed list of the live runs, and the frontier
-          runs/<run id>.ldrun    [S] immutable run files
+          runs/<run id>.run      [S] immutable run files
           commit-log/<seq>.log       local commit-log frames; sealed into runs + CURRENT before a snapshot
           LOCK                       owner lock (not in a snapshot)
           CAS_DELETE, NODE_CLEANUP   authenticated maintenance checkpoints (not in a snapshot)
           accepted-files/            sealed files of spool entries not yet sent, one `<seq>.bin` each. Not in a snapshot.
-        disk-cas/                    the file blob store, opened unlogged
-          laststore-run-home-v2  [S] 64-byte clear descriptor: magic, home id, CRC
+        blobs/                       the file blob store, opened unlogged
+          store                  [S] 64-byte clear descriptor: magic, store id, CRC
           CURRENT                [S] sealed list of the live CAS runs, and the frontier
-          runs/<run id>.ldrun    [S] immutable CAS run files
+          runs/<run id>.run      [S] immutable CAS run files
           LOCK                       owner lock (not in a snapshot)
         local-file-refs.enc          AES-256-GCM encrypted (0600, frontier-bound) catalog of files that
                                      records of this database hold by path; never travels in a snapshot
@@ -143,7 +151,7 @@ not decided (`designs/one-database-type.md`, section 9).
         local/                       device-local derived state (not in a snapshot)
       data.restore/          a store that is behind installs the newest snapshot beside itself when the
                              node starts; `moving` in it says the move into the store began. The next
-                             open of the store moves the marker, disk-run/ and disk-cas/ in first
+                             open of the store moves layout, home-format, records/ and blobs/ in first
       .signed-initial-snapshot, .signed-initial-snapshot-staging
                              prearm snapshot copy (holding `source-frontier`) kept beside `data/` when
                              a populated store begins syncing until its initial snapshot is published
@@ -194,8 +202,8 @@ detached-HEAD stub at `source/.git/lastdb-tarball-head` so `prepare` scripts tha
 `commit-log/`, `accepted-files/`, `LOCK`, `CAS_DELETE`, `NODE_CLEANUP`,
 `local-file-refs.enc`, and `local/` are explicitly excluded from snapshots
 (`disk_format::layout::SNAPSHOT_EXCLUDED_PATHS`): a snapshot first seals `commit-log/`
-into `.ldrun` files and `CURRENT`, while the spool's `accepted_entries` and `accepted_state`
-collections live in `disk-run` runs and are cleared on restore before the new
+into `.run` files and `CURRENT`, while the spool's `accepted_entries` and `accepted_state`
+collections live in `records` runs and are cleared on restore before the new
 device signs. A snapshot names the marker, and the descriptor, `CURRENT` and run
 files of both run homes. It names nothing else.
 
@@ -239,7 +247,7 @@ database's.
 
 ## Data an old build left
 
-A format 24 home is made new and filled by the one-time copy, so it holds no
+A format 25 home is made new and filled by the one-time copy, so it holds no
 file or row of an older build. Nothing in it is read in an older form: a schema
 with an `alternates` member in `record_keys` (even an empty one), a record, replay or spool row with an
 `alternates` member, a registry row with `spec`, a bare `reclaim-named.json`
@@ -289,7 +297,7 @@ declared key.
 One record value (`v = 3`, `disk_format::dto_store::StoredRecordRow`) holds
 `v`, `key`, `fields`, `stamp`, optional `meta` (`source_file_name` plus
 `metadata` including `created_by`/`updated_by`), optional `file` and
-`file_version` (stream position addressing the external blob in `disk-cas`), and
+`file_version` (stream position addressing the external blob in `blobs`), and
 optional `inline_file`. Those two file slots are independent: a record may hold
 a full file and a small inline file (a thumbnail) together.
 
@@ -339,7 +347,7 @@ lastdb admin alternate-keys rebuild [--database <id or name>] [--schema <name>] 
   nothing.
 - No schema drop runs on that database during a check or a rebuild.
 
-### File blobs (`disk-cas`)
+### File blobs (`blobs`)
 
 | Key | Value |
 |---|---|
@@ -442,15 +450,15 @@ acknowledge.
 - Each block is compressed with zstd when that makes it smaller, then sealed
   with AES-256-GCM. The block key comes from the home key and the run id. So a
   run file goes to the relay as it is, with no second sealing.
-- `disk-run` opens with a commit log (`RunHome::open_logged`): each commit
+- `records` opens with a commit log (`RunHome::open_logged`): each commit
   appends one encrypted frame to `commit-log/<seq>.log` with one ordered flush
   and adds the commit to the in-memory layer. At open, frames above `CURRENT`'s
   frontier replay into memory and retired `.log` files already covered by
   `CURRENT` are unlinked. Background sealing, explicit cleanup, snapshots, and a
-  clean stop (`close_log`) write the logged commits into a sorted `.ldrun` and
+  clean stop (`close_log`) write the logged commits into a sorted `.run` and
   publish `CURRENT` by rename.
-- `disk-cas` opens unlogged (`RunHome::open`): each commit writes a sorted
-  `.ldrun`, makes it durable, and publishes `CURRENT` by rename directly. A read
+- `blobs` opens unlogged (`RunHome::open`): each commit writes a sorted
+  `.run`, makes it durable, and publishes `CURRENT` by rename directly. A read
   holds one published root (`CURRENT` plus any memory layer) for its whole call.
 - Eight runs of one level merge into one. Run files grow over time, and a
   snapshot uploads only the files that the relay does not hold (it asks the
@@ -467,7 +475,7 @@ acknowledge.
   name (`spool_head`, `spool_confirmed_through`).
 - Every commit of a captured home puts one entry in the spool before the
   caller is told. One write is one entry. A schema put or drop is an entry.
-- The spool is records in `disk-run`, written in the same commit as the write
+- The spool is records in `records`, written in the same commit as the write
   they describe, so a write and its entry become durable together:
   - `accepted_entries/<seq>`: the signed entry of the device stream, as the
     bytes the relay stores, after a short header (`sequence`, optional sealed
@@ -511,7 +519,7 @@ acknowledge.
   `put -> drop -> put` or `drop` transitions each receive their own spool entry
   and stream sequence. The author clock gives each entry a millisecond above
   the one before it, so two schema entries never share an id.
-- A build from before this layout kept the spool in `disk-run/accepted-v1/`.
+- A build from before this layout kept the spool in `records/accepted-v1/`.
   This build does not open a store that still has that folder. The one manual step:
   run the older build until `lastdb status` shows every write acknowledged,
   stop it, check that `accepted-v1/state.json` has head equal to acked and that
@@ -520,8 +528,8 @@ acknowledge.
 
 ## What an acknowledgement means
 
-- In `disk-run`, a commit appends one frame to `commit-log/<seq>.log` and
-  syncs that file in order; sealing and `disk-cas` commits write `.ldrun` and
+- In `records`, a commit appends one frame to `commit-log/<seq>.log` and
+  syncs that file in order; sealing and `blobs` commits write `.run` and
   `CURRENT`, syncing each file and folder in order. On macOS each sync is an
   ordered write (`F_BARRIERFSYNC`): the bytes are on the drive and stay in order
   with later writes, and the drive's cache is not emptied. On Linux each sync is
@@ -545,7 +553,7 @@ acknowledge.
 ## What a snapshot is
 
 - The files marked `[S]` above, pinned at one instant (after sealing
-  `disk-run/commit-log/` into `.ldrun` + `CURRENT`), each uploaded as one blob
+  `records/commit-log/` into `.run` + `CURRENT`), each uploaded as one blob
   named by its SHA-256, and a manifest that lists them.
 - A signed `snapshot` entry that names the manifest and, for each device
   stream, the last entry the files hold. Those positions are the head rows as
@@ -574,7 +582,7 @@ one is.
 | `device_id` | The id of one stream. One per installation, plus two that are no device: the birth stream and the snapshot stream of a personal database, both derived from the seed. |
 | `lamport` | The order value: the commit time in milliseconds, raised to one more than the highest value the device has seen. Not a Lamport counter. |
 | `signed-replay-*` | The rows for sync positions and the last-writer rule. Sync replays no stream entries on restart. |
-| `disk-cas`, `cas_blobs` | The file blob store. Keyed by record and write. |
+| `blobs`, `cas_blobs` | The file blob store. Keyed by record and write. |
 | `portable-local-author` | The local author stream. The other `portable-*` keys are retired and the store refuses them. |
 | `owner.sock` | The owner socket of the daemon. |
 | "cloud sync", `lastdb cloud`, "relay", LastDB Cloud | One connection. The copy of the streams and snapshots on the relay is the backup, and reading it is the sync. |
@@ -586,9 +594,9 @@ Only the first one is the disk format; the complete canonical table lives in
 
 | Number | Where | What it versions |
 |---|---|---|
-| 24 | `HOME_FORMAT`, the marker file, `lastdb status` | The home as a whole (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
-| v2 | `laststore-run-home-v2`, `.ldrun` | The run file engine (laststore) |
-| v1 | `laststore-pack-node-v1` | The name of the marker file |
+| 25 | `HOME_FORMAT`, the `home-format` file, `lastdb status` | The home as a whole (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
+| v2 | `store`, `.run` | The run file engine (laststore) |
+| v1 | `layout` | The name of the marker file |
 | 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |
 | 14 | `RECORD_PROFILE` | An internal profile number of the run home |
 | 5 | `IDENTITY_HASH_ALGO_VERSION` | The schema id recipe (`schema_types::schema_id`): SHA-256 of `lastdb:schema-id:v2\0` and the JCS form of the identity document (name, primary key kind and range type, each field's name and type, `file_required`). One id is the catalog identity and the portable definition id. Display text, field descriptions and field marks are outside it |

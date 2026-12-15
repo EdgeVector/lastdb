@@ -1,5 +1,6 @@
 //! Node home creation, `O_NOFOLLOW` file helpers, format admission, and v2 run home opening.
 
+use super::store_marker::{read_stopped_node_profile, require_home_format};
 use super::{
     cas_delete, kv, map, native_routing, physical, NativeReadView, PackNamespacedStore,
     PackRuntime, StorageError, StorageResult,
@@ -11,10 +12,10 @@ use crate::storage::format::metadata::{
     initial_local_author, validate_local_author, LOCAL_AUTHOR_KEY,
 };
 use crate::storage::format::{
-    CAS_KEY_LABEL, CREATION_INTENT, CURRENT_KEY_FORMAT_KEY, CURRENT_KEY_FORMAT_VALUE,
-    HOME_KEY_LABEL, LOCAL_DIR, MAIN_NAMESPACE, METADATA_NAMESPACE, NODE_MARKER, RECORDS_COLLECTION,
-    RECORD_NODE_BYTES, RECORD_PROFILE, RETIRED_SHARED_DIR, RETIRED_SHARED_NODE_BYTES,
-    STAGED_NODE_MARKER,
+    CREATION_INTENT, CURRENT_KEY_FORMAT_KEY, CURRENT_KEY_FORMAT_VALUE, HOME_FORMAT_BYTES,
+    HOME_FORMAT_FILE, LAYOUT_BYTES, LAYOUT_FILE, LOCAL_DIR, MAIN_NAMESPACE, METADATA_NAMESPACE,
+    RECORDS_COLLECTION, RECORD_PROFILE, STAGED_HOME_FORMAT_FILE, STAGED_LAYOUT_FILE,
+    STORE_BLOBS_LABEL, STORE_RECORDS_LABEL,
 };
 use crate::storage::{content_key_proof, local_file_ref};
 use lastdb_model::field_key_codec::current_key_format;
@@ -22,7 +23,7 @@ use lastdb_model::kind_partition::exact_prefix_bounds;
 use laststore::disk_run::home::{HomeMutation, ReadBudget, RunHome, RunRead, LOCK};
 use laststore::space::SpacePolicy;
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -92,19 +93,8 @@ pub(in crate::storage) fn open_private_write(
     opts.open(path)
 }
 
-fn bad_admission(text: &str) -> StorageError {
+pub(super) fn bad_admission(text: &str) -> StorageError {
     StorageError::invalid(format!("node range admission: {text}"))
-}
-
-fn refuse_shared_home(root: &Path, marker: &[u8]) -> StorageResult<()> {
-    let has_shared_dir =
-        fs::symlink_metadata(root.join(RETIRED_SHARED_DIR)).is_ok_and(|meta| meta.is_dir());
-    if marker == RETIRED_SHARED_NODE_BYTES || has_shared_dir {
-        return Err(StorageError::RetiredFormat(
-            "the dedicated shared home format is retired",
-        ));
-    }
-    Ok(())
 }
 
 fn refuse_journal(main: &mut RunRead) -> StorageResult<()> {
@@ -122,19 +112,6 @@ fn refuse_journal(main: &mut RunRead) -> StorageResult<()> {
         }
     }
     Ok(())
-}
-
-fn read_stopped_node_profile(root: &Path) -> StorageResult<u16> {
-    let marker = open_nofollow_read(&root.join(NODE_MARKER))?;
-    if !marker.metadata()?.is_file() {
-        return Err(bad_admission("the node marker is not a regular file"));
-    }
-    let mut bytes = Vec::new();
-    marker.take(129).read_to_end(&mut bytes)?;
-    refuse_shared_home(root, &bytes)?;
-    (bytes.as_slice() == RECORD_NODE_BYTES)
-        .then_some(RECORD_PROFILE)
-        .ok_or_else(|| bad_admission("the node range format is unsupported"))
 }
 
 pub(in crate::storage) fn admit_stopped_home(root: &Path, key: &[u8; 32]) -> StorageResult<u16> {
@@ -174,12 +151,14 @@ pub(in crate::storage) fn admit_stopped_home(root: &Path, key: &[u8; 32]) -> Sto
     refuse_journal(&mut main).map(|()| version)
 }
 
+/// The key of the records store: `derive(read key, "store.records", empty)`.
 pub(in crate::storage) fn home_key(node_key: &[u8; 32]) -> zeroize::Zeroizing<[u8; 32]> {
-    derive_key(node_key, HOME_KEY_LABEL)
+    unified_crypto::derive(node_key, STORE_RECORDS_LABEL, &[])
 }
 
+/// The key of the file blob store: `derive(read key, "store.blobs", empty)`.
 pub(in crate::storage) fn cas_key(node_key: &[u8; 32]) -> zeroize::Zeroizing<[u8; 32]> {
-    derive_key(node_key, CAS_KEY_LABEL)
+    unified_crypto::derive(node_key, STORE_BLOBS_LABEL, &[])
 }
 
 pub(in crate::storage) fn local_refs_key(node_key: &[u8; 32]) -> zeroize::Zeroizing<[u8; 32]> {
@@ -195,7 +174,7 @@ fn derive_key(node_key: &[u8; 32], label: &[u8]) -> zeroize::Zeroizing<[u8; 32]>
 }
 
 fn creation_stopped(path: &Path) -> StorageResult<bool> {
-    Ok(path.join(CREATION_INTENT).try_exists()? && !path.join(NODE_MARKER).try_exists()?)
+    Ok(path.join(CREATION_INTENT).try_exists()? && !path.join(LAYOUT_FILE).try_exists()?)
 }
 
 fn require_key(node_key: Option<&[u8; 32]>) -> StorageResult<&[u8; 32]> {
@@ -242,7 +221,10 @@ fn clean_stopped_creation(path: &Path) -> StorageResult<()> {
             .into_iter()
             .any(|h| name == h || is_tmp(h))
             || name == LOCAL_DIR;
-        if (kind.is_dir() && run_home) || (kind.is_file() && name == STAGED_NODE_MARKER) {
+        let staged = name == STAGED_LAYOUT_FILE
+            || name == STAGED_HOME_FORMAT_FILE
+            || name == HOME_FORMAT_FILE;
+        if (kind.is_dir() && run_home) || (kind.is_file() && staged) {
             partial.push((entry.path(), kind.is_dir()));
         } else {
             let lossy = fname.to_string_lossy();
@@ -286,7 +268,7 @@ impl PackNamespacedStore {
                 "another owner is creating this home or lock failed: {e}"
             ))
         })?;
-        if !path.join(NODE_MARKER).try_exists()? {
+        if !path.join(LAYOUT_FILE).try_exists()? {
             if creation_stopped(path)? {
                 clean_stopped_creation(path)?;
             } else if fs::read_dir(path)?.next().is_some() {
@@ -300,14 +282,20 @@ impl PackNamespacedStore {
             drop(RunHome::create(&path.join(CAS_DIR), &cas_key(node_key)).map_err(map)?);
             initialize_home(&main, node_key)?;
             drop(main);
-            let staged = path.join(STAGED_NODE_MARKER);
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&staged)?;
-            file.write_all(RECORD_NODE_BYTES)?;
-            file.sync_all()?;
-            fs::rename(&staged, path.join(NODE_MARKER))?;
+            // The home format first: a store whose layout marker exists is complete.
+            for (staged, bytes, name) in [
+                (STAGED_HOME_FORMAT_FILE, HOME_FORMAT_BYTES, HOME_FORMAT_FILE),
+                (STAGED_LAYOUT_FILE, LAYOUT_BYTES, LAYOUT_FILE),
+            ] {
+                let staged = path.join(staged);
+                let mut file = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&staged)?;
+                file.write_all(bytes)?;
+                file.sync_all()?;
+                fs::rename(&staged, path.join(name))?;
+            }
             folder.sync_all()?;
         }
         let store = Self::open_run(path, Some(node_key), capture_accepted);
@@ -321,6 +309,7 @@ impl PackNamespacedStore {
         capture_accepted: bool,
     ) -> StorageResult<Self> {
         let node_key = require_key(node_key)?;
+        require_home_format(path)?;
         admit_stopped_home(path, node_key)?;
         let mut space_policy = SpacePolicy::default();
         if let Some(raw) = std::env::var_os("LASTDB_DISK_CAP_BYTES") {
@@ -390,7 +379,7 @@ impl PackRuntime {
         self.instance_id
     }
 
-    /// The folder of this store: the one that holds `disk-run` and `disk-cas`.
+    /// The folder of this store: the one that holds `records` and `blobs`.
     pub fn folder(&self) -> Option<std::path::PathBuf> {
         self.physical
             .path()

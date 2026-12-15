@@ -11,26 +11,26 @@ manifest_consts! {
     /// Master content-key HKDF info (`fold_db/crates/core/src/crypto.rs`).
     pub const CONTENT_KEY_INFO: &[u8] = b"fold:content-key";
 
-    /// `disk-run` encryption key HKDF info from master content key.
-    pub const HOME_KEY_LABEL: &[u8] = b"lastdb/run-home/v2";
-    /// `disk-cas` encryption key HKDF info from master content key.
-    pub const CAS_KEY_LABEL: &[u8] = b"lastdb/run-home/v2/cas";
+    /// Key label of the key of the records store (`records/`): the Unified key rule
+    /// `derive(read key, "store.records", empty)`.
+    pub const STORE_RECORDS_LABEL: &str = "store.records";
+    /// Key label of the key of the file blob store (`blobs/`):
+    /// `derive(read key, "store.blobs", empty)`.
+    pub const STORE_BLOBS_LABEL: &str = "store.blobs";
     /// `local-file-refs.enc` HKDF info from master content key (also its AEAD AAD).
     pub const LOCAL_FILE_REFS_KEY_INFO: &[u8] = b"lastdb-local-file-refs-v1";
     /// `local-file-refs.enc` AES-256-GCM AAD.
     pub const LOCAL_FILE_REFS_AAD: &[u8] = b"lastdb-local-file-refs-v1";
 
-    /// `laststore` encrypted frame chunk-key HKDF info (salt = `chunk_uuid`).
-    pub const FRAME_KEY_INFO: &[u8] = b"laststore/frame/aes-256-gcm/v1";
+    /// Key label of the key of one encrypted block:
+    /// `derive(records key or blobs key, "store.block", chunk id(16))`.
+    pub const STORE_BLOCK_LABEL: &str = "store.block";
 
-    /// Record file blob DEK HKDF salt.
-    pub const FILE_DEK_SALT: &[u8] = b"lastdb-file-blob-account-v2";
-    /// Record file blob DEK HKDF info prefix (`FILE_DEK_INFO_PREFIX || plaintext_sha256`).
-    pub const FILE_DEK_INFO_PREFIX: &[u8] = b"file-dek\0";
-    /// Record file blob deterministic nonce HKDF salt.
-    pub const FILE_NONCE_SALT: &[u8] = b"lastdb-file-blob-account-v2:nonce";
-    /// Record file blob deterministic nonce HKDF info.
-    pub const FILE_NONCE_INFO: &[u8] = b"aes-256-gcm-nonce";
+    /// Key label of the key of a file blob: `derive(read key, "key.blob", SHA-256(plain file))`.
+    pub const KEY_BLOB: &str = "key.blob";
+    /// Key label of the nonce of a file blob: the first 12 bytes of
+    /// `derive(blob key, "key.blob-nonce", empty)`.
+    pub const KEY_BLOB_NONCE: &str = "key.blob-nonce";
 
     /// Context of the creation salt of the personal database: `db.salt` of the Unified key
     /// rule over the node seed and this context (`lastdb_node/src/personal_identity.rs`).
@@ -44,8 +44,9 @@ manifest_consts! {
     /// Deterministic credentials-recovery device ID HKDF info (`lastdb_node/src/cloud/enrollment.rs`).
     pub const CREDENTIALS_RECOVERY_DEVICE_ID_INFO: &[u8] = b"lastdb:credentials-recovery:device-id:v1";
 
-    /// Field blind-key HMAC-SHA256 extract key (`fold_db/crates/model/src/field_key_codec.rs`).
-    pub const FIELD_BLIND_KEY_DOMAIN: &[u8] = b"lastdb-field-blind-key-v1";
+    /// Key label of the blind key of a record key space:
+    /// `derive(read key, "key.blind", field key id)` (`fold_db/crates/model/src/field_key_codec.rs`).
+    pub const KEY_BLIND: &str = "key.blind";
     /// Blinded storage-hash HMAC-SHA256 message prefix (`b"hk|v1\0" || field_key_id || b"\0" || api_hash`).
     pub const STORAGE_HASH_PREFIX: &[u8] = b"hk|v1\0";
 
