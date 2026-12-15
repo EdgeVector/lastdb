@@ -1,7 +1,7 @@
 //! Rows of a shared database under `metadata/signed-log:` that the node writes from its own
 //! types: the owner's device heads and the kept reply of a grant request.
 //!
-//! The signed entries a node keeps verbatim (`share/cited/birth`, `share/inbox/*`) are values
+//! The signed entries a node keeps verbatim (`share/cited/creation`, `share/inbox/*`) are values
 //! of the mutation log contract, not of this one; [`crate::stored`] names them.
 
 #[cfg(feature = "schema")]

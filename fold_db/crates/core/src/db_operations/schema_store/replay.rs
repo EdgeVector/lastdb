@@ -304,9 +304,9 @@ impl SchemaStore {
                     .await?;
             }
             let zero = ReplayStamp {
-                ordering_ms: 0,
+                time_ms: 0,
                 writer_key: String::new(),
-                writer_device: String::new(),
+                stream: String::new(),
                 writer_seq: 0,
                 extra: disk_format::dto_store::UnknownMembers::new(),
             };

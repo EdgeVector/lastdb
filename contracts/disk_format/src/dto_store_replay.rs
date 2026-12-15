@@ -20,9 +20,9 @@ use crate::dto_store::{InlineFileRow, KeyValueRow, RecordMetadataRow, UnknownMem
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct ReplayStampRow {
-    pub ordering_ms: u64,
+    pub time_ms: u64,
     pub writer_key: String,
-    pub writer_device: String,
+    pub stream: String,
     pub writer_seq: u64,
     /// Members this build does not know, kept through every rewrite of the row.
     #[serde(flatten)]
@@ -32,16 +32,11 @@ pub struct ReplayStampRow {
 impl ReplayStampRow {
     /// A stamp with no unknown members.
     #[must_use]
-    pub fn new(
-        ordering_ms: u64,
-        writer_key: String,
-        writer_device: String,
-        writer_seq: u64,
-    ) -> Self {
+    pub fn new(time_ms: u64, writer_key: String, stream: String, writer_seq: u64) -> Self {
         Self {
-            ordering_ms,
+            time_ms,
             writer_key,
-            writer_device,
+            stream,
             writer_seq,
             extra: UnknownMembers::new(),
         }
@@ -49,9 +44,9 @@ impl ReplayStampRow {
 
     fn known(&self) -> (u64, &str, &str, u64) {
         (
-            self.ordering_ms,
+            self.time_ms,
             &self.writer_key,
-            &self.writer_device,
+            &self.stream,
             self.writer_seq,
         )
     }
@@ -79,7 +74,7 @@ impl Ord for ReplayStampRow {
 
 /// First write of a record's current live epoch (`metadata/signed-replay-created:record:<hash>`)
 /// or live-epoch declaration stamp of a schema (`metadata/signed-replay-created:schema:<hash>` and
-/// `metadata/signed-replay-created:schema-decl:<hash>:<ordering_ms_hex>:<writer_seq_hex>:<stream_sha256>`,
+/// `metadata/signed-replay-created:schema-decl:<hash>:<time_ms_hex>:<writer_seq_hex>:<stream_sha256>`,
 /// with `created_by` omitted).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -109,7 +104,7 @@ pub struct SavedReplayFieldsRow {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub ordering_ms: Option<u64>,
+    pub time_ms: Option<u64>,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "InlineFileRow"))]

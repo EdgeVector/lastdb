@@ -47,7 +47,7 @@ A grant, a proposal decision and a `heads` entry are signed through the store as
 
 Every shared database has a birth. A create without a key picks a random database key and salt and writes `log-sync/<id>/creation.json` (`database_birth::mint`). A create with an `Idempotency-Key` is a retry key: the database key seed is HKDF-SHA256 of the node seed with `info` `lastdb:shared-database:v1:keyed-seed:` and the key, the birth salt uses `...:keyed-salt:` and the key, and the birth is authored at time 0 (`database_birth::keyed`). A retry therefore returns the same database, and every device of the owner that uses the same key signs byte-identical births, so nothing equivocates.
 
-A second publisher device under the same node key joins an existing database with `database_id` on create and has no `creation.json`. Its store opens with capture, but it refuses writes and schema declarations with 503 `birth_pending` and `Retry-After` until the birth pulled from the relay is in its store (`share/cited/birth`); then it signs on its own device stream. No other owned shared database is ever without a birth, so no write is stored unsigned. A database made by an older build with an app-chosen id has no birth and is moved by a one-time copy into a new database.
+A second publisher device under the same node key joins an existing database with `database_id` on create and has no `creation.json`. Its store opens with capture, but it refuses writes and schema declarations with 503 `birth_pending` and `Retry-After` until the birth pulled from the relay is in its store (`share/cited/creation`); then it signs on its own device stream. No other owned shared database is ever without a birth, so no write is stored unsigned. A database made by an older build with an app-chosen id has no birth and is moved by a one-time copy into a new database.
 
 ## Proposal path
 
@@ -79,7 +79,7 @@ A shared database keeps no files of entries. Its store keeps, under `share/`, as
 
 | Row | Holds |
 |---|---|
-| `share/cited/birth` | The signed birth, which names the owner. |
+| `share/cited/creation` | The signed birth, which names the owner. |
 | `share/cited/<hash>` | The header stub of a grant or a proposal that later entries cite. |
 | `share/grant/<grantee>/<hash>` | Each owner grant. The rows rebuild the grant book. |
 | `share/inbox/<lamport>/<hash>` | An owner device only: a proposal no owner device decided yet. |

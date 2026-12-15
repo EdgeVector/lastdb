@@ -130,7 +130,7 @@ impl MutationManager {
         stamp: &ReplayStamp,
     ) -> Result<(), SchemaError> {
         let metadata = self.db_ops.metadata();
-        mutation.imported_written_at = Some(stamp.ordering_ms.saturating_mul(1_000_000));
+        mutation.imported_written_at = Some(stamp.time_ms.saturating_mul(1_000_000));
         let target = ReplayTarget::Record(address);
         let slots = slots_of(&mutation);
         let deletes = matches!(

@@ -66,7 +66,7 @@ manifest_consts! {
     /// compatible schema declaration history (`signed-replay-created:schema-decl:<sha256(schema)>:...`).
     pub const REPLAY_CREATED_PREFIX: &str = "signed-replay-created:";
     /// Compatible live-epoch schema declaration history prefix
-    /// (`signed-replay-created:schema-decl:<sha256(schema)>:<ordering_ms_hex>:<writer_seq_hex>:<stream_sha256>`).
+    /// (`signed-replay-created:schema-decl:<sha256(schema)>:<time_ms_hex>:<writer_seq_hex>:<stream_sha256>`).
     pub const REPLAY_CREATED_SCHEMA_DECL_PREFIX: &str = "signed-replay-created:schema-decl:";
     pub const REPLAY_DROP_WINNER_PREFIX: &str = "signed-replay-drop-winner:";
     /// Schema-level replay fence prefix (`signed-replay-drop-winner:schema-fence:<sha256(schema)>`).
@@ -78,7 +78,7 @@ manifest_consts! {
     pub const SIGNED_LOG_PREFIX: &str = "signed-log:";
     pub const SIGNED_LOG_MAX_KEY_BYTES: usize = 512;
     /// `signed-log:` sub-key storing the database's verified signed birth entry.
-    pub const SIGNED_LOG_SHARE_BIRTH: &str = "share/cited/birth";
+    pub const SIGNED_LOG_SHARE_CREATION: &str = "share/cited/creation";
     /// `signed-log:` sub-key storing the owner's latest device heads.
     pub const SIGNED_LOG_SHARE_HEADS: &str = "share/heads";
     /// `signed-log:` sub-prefix storing cited grant/proposal header stubs.

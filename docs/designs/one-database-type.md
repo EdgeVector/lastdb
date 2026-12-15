@@ -295,7 +295,7 @@ schema on this machine), and LastDB Cloud's account, quota and billing rules (co
 ## 6. What changes on disk
 
 Steps 1 to 7 of the plan change no file layout. Two rows are added to the personal store, the
-two a shared store this node owns already keeps: the signed-log row `share/cited/birth` (the
+two a shared store this node owns already keeps: the signed-log row `share/cited/creation` (the
 signed birth entry) and the head row of the birth stream. The first sync turn writes them, in one
 transaction, if they are missing (#2029). That is a row write, not a format change.
 

@@ -223,7 +223,7 @@
     "SIGNED_LOG_GRANT_OPERATION_PREFIX": "operation/grant/",
     "SIGNED_LOG_MAX_KEY_BYTES": 512,
     "SIGNED_LOG_PREFIX": "signed-log:",
-    "SIGNED_LOG_SHARE_BIRTH": "share/cited/birth",
+    "SIGNED_LOG_SHARE_CREATION": "share/cited/creation",
     "SIGNED_LOG_SHARE_CITED_PREFIX": "share/cited/",
     "SIGNED_LOG_SHARE_DECIDED_PREFIX": "share/decided/",
     "SIGNED_LOG_SHARE_GRANT_PREFIX": "share/grant/",
@@ -3993,10 +3993,10 @@
         "prefix": "signed-replay-head:"
       },
       {
-        "at": "signed-log:share/cited/birth",
+        "at": "signed-log:share/cited/creation",
         "collection": "metadata",
         "group": "sync_state",
-        "prefix": "signed-log:share/cited/birth"
+        "prefix": "signed-log:share/cited/creation"
       },
       {
         "at": "signed-log:share/cited/<hash>, signed-log:share/grant/<grantee>/<hash>",
@@ -4744,7 +4744,7 @@
       "root": "kv:metadata"
     },
     {
-      "at": "signed-log:share/cited/birth",
+      "at": "signed-log:share/cited/creation",
       "encoding": "bytes: the frame of a signed entry",
       "foreign": "mutation_log::SignedEntry",
       "root": "kv:metadata"
@@ -4836,8 +4836,8 @@
   "versions": {
     "ACCEPTED_BODY_VERSION": 1,
     "ACCEPTED_HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d33370a",
-      "utf8": "format=37\n"
+      "hex": "666f726d61743d33380a",
+      "utf8": "format=38\n"
     },
     "APP_GRANTS_VERSION": 2,
     "AT_REST_ENC_BINARY_PREFIX": "ENB:",
@@ -4847,13 +4847,13 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 37,
+    "HOME_FORMAT": 38,
     "HOME_FORMAT_BYTES": {
-      "hex": "7772697465723d33370a6d696e5f7265616465723d33370a",
-      "utf8": "writer=37\nmin_reader=37\n"
+      "hex": "7772697465723d33380a6d696e5f7265616465723d33380a",
+      "utf8": "writer=38\nmin_reader=38\n"
     },
     "HOME_MARKER_MAX_BYTES": 4096,
-    "HOME_MIN_READER": 37,
+    "HOME_MIN_READER": 38,
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {
       "hex": "74797065642d72616e676573",

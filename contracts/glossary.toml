@@ -18,7 +18,9 @@
 paths = [
   "contracts/relay_protocol/",
   "contracts/mutation_log/",
-  "contracts/disk_format/src/dto_sync.rs",
+  "contracts/disk_format/",
+  "contracts/unified_crypto/",
+  "contracts/encrypted_mailbox/",
   "contracts/lastdb_api/src/owner_status.rs",
   "lastdb_node/src/log_sync/",
   "reference_relay/",
@@ -386,3 +388,173 @@ reason = "The sort order of an alternate-key read (`largest_first`): a data word
 path = "scripts/operations/shared_proof_admin.py"
 name = "seconds"
 reason = "`ttl_seconds` of the schema retention policy in the app and owner API: a data word, out of the sync scope."
+
+[[exception]]
+path = "contracts/disk_format/src/crypto.rs"
+name = "device_id"
+reason = "A key label that LastDB Cloud holds (registry publisher key, recovery device id); it waits for a decision (pre-freeze #7, contracts/labels.toml legacy)."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_home.rs"
+name = "device_id"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_home.rs"
+name = "sha256"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_ops.rs"
+name = "frontier"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_ops.rs"
+name = "sha256"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_share.rs"
+name = "device_id"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_share.rs"
+name = "writer_seq"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_share.rs"
+name = "entry_hash"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store.rs"
+name = "sequence"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store.rs"
+name = "authored_at_ms"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store.rs"
+name = "sha256"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_replay.rs"
+name = "writer_key"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_replay.rs"
+name = "writer_seq"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_replay.rs"
+name = "entry_hash"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_replay.rs"
+name = "lamport"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_replay.rs"
+name = "node_key"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_replay.rs"
+name = "device_id"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_replay.rs"
+name = "publisher"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_replay.rs"
+name = "authored_at_ms"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_replay.rs"
+name = "order"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_spool.rs"
+name = "device_id"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_spool.rs"
+name = "writer_key"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_spool.rs"
+name = "writer_seq"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_spool.rs"
+name = "frontier"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_spool.rs"
+name = "sequence"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_spool.rs"
+name = "order"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_spool.rs"
+name = "frozen"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/dto_store_spool.rs"
+name = "seconds"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/layout.rs"
+name = "device_id"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/disk_format/src/layout.rs"
+name = "frontier"
+reason = "A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump."
+
+[[exception]]
+path = "contracts/encrypted_mailbox/src/accept.rs"
+name = "publisher"
+reason = "The encrypted mailbox and its LastDB Cloud route name the app publisher and the node key; they move with the mailbox owner (pre-freeze #7, not yet renamed)."
+
+[[exception]]
+path = "contracts/encrypted_mailbox/src/deliver.rs"
+name = "publisher"
+reason = "The encrypted mailbox and its LastDB Cloud route name the app publisher and the node key; they move with the mailbox owner (pre-freeze #7, not yet renamed)."
+
+[[exception]]
+path = "contracts/encrypted_mailbox/src/signed.rs"
+name = "node_key"
+reason = "The encrypted mailbox and its LastDB Cloud route name the app publisher and the node key; they move with the mailbox owner (pre-freeze #7, not yet renamed)."
+
+[[exception]]
+path = "contracts/disk_format/src/crypto.rs"
+name = "publisher"
+reason = "A key label that LastDB Cloud holds (registry publisher key, recovery device id); it waits for a decision (pre-freeze #7, contracts/labels.toml legacy)."

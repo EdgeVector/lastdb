@@ -63,9 +63,9 @@ impl LocalCreation {
 
 impl MutationManager {
     /// Raise the durable author clock past a verified cloud ordering time.
-    pub async fn observe_replay_time(&self, ordering_ms: u64) -> Result<(), SchemaError> {
+    pub async fn observe_replay_time(&self, time_ms: u64) -> Result<(), SchemaError> {
         self.db_ops.metadata().require_replay_scope()?;
-        let Some(next_ms) = ordering_ms
+        let Some(next_ms) = time_ms
             .checked_add(1)
             .filter(|&next| next < MAX_ORDERING_MS)
         else {

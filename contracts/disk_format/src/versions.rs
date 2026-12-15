@@ -6,7 +6,7 @@ manifest_consts! {
     /// build opens a home when `HOME_FORMAT >= min_reader` of that home. A stored addition
     /// that an older build reads correctly (it ignores what it does not know) raises only
     /// this number.
-    pub const HOME_FORMAT: u32 = 37;
+    pub const HOME_FORMAT: u32 = 38;
 
     /// The minimum reader format of a home this build writes: the oldest home format that
     /// reads what this build stores without misreading it, and keeps it correct when it
@@ -22,18 +22,22 @@ manifest_consts! {
     //   `lastdb-read-v1.` and refuses the registry.
     // min_reader 37: every stored frame starts with the format byte 0x01 and its header holds a
     //   two-byte feature level and no release version; a build of format 36 reads none of them.
-    pub const HOME_MIN_READER: u32 = 37;
+    // min_reader 38: stored replay stamps name `time_ms` and `stream`, the creation entry moved
+    //   to `share/cited/creation`, the content key comes from `store.content`, and the store
+    //   descriptor, data file footer and block header are big-endian; a build of format 37
+    //   misreads all four.
+    pub const HOME_MIN_READER: u32 = 38;
 
     /// The marker this build writes into a new home: `writer=<HOME_FORMAT>` and
     /// `min_reader=<HOME_MIN_READER>`, one line each, in that order. A reader reads those two
     /// lines and ignores later `name=value` lines ([`read_home_marker`]). The file is local
     /// to the home and never in a snapshot.
-    pub const HOME_FORMAT_BYTES: &[u8] = b"writer=37\nmin_reader=37\n";
+    pub const HOME_FORMAT_BYTES: &[u8] = b"writer=38\nmin_reader=38\n";
 
     /// What `lastdbd --accepted-home-format` prints: `format=<HOME_FORMAT>` and a line feed.
     /// `lastdb upgrade` of any build reads it and refuses a build whose format is below the
     /// `min_reader` of a home marker.
-    pub const ACCEPTED_HOME_FORMAT_BYTES: &[u8] = b"format=37\n";
+    pub const ACCEPTED_HOME_FORMAT_BYTES: &[u8] = b"format=38\n";
 
     /// The most bytes a home marker may have.
     pub const HOME_MARKER_MAX_BYTES: usize = 4096;
@@ -122,7 +126,7 @@ manifest_consts! {
     pub const MAX_ALTERNATE_ENTRIES: usize = 4096;
     /// Number of newest change-log entries kept per database in `metadata`.
     pub const CHANGES_KEEP: u64 = 250_000;
-    /// Exclusive upper bound on signed-log `ordering_ms` (`2100-01-01T00:00:00Z`),
+    /// Exclusive upper bound on signed-log `time_ms` (`2100-01-01T00:00:00Z`),
     /// matching `mutation_log::LAMPORT_LIMIT`.
     pub const MAX_ORDERING_MS: u64 = 4_102_444_800_000;
 }
