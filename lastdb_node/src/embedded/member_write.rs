@@ -32,7 +32,7 @@ pub(super) enum Path {
 pub(super) async fn path(host: &Host, database: &str, store: &FoldDB) -> Result<Path, String> {
     let id = id_of(host, database)?;
     // A database that waits for a newer LastDB refuses every local write on this device.
-    if let Some(unknown) = crate::log_sync::write_refusal(host, &id).await {
+    if let Some(unknown) = crate::log_sync::write_refusal(host, &id).await? {
         return Err(crate::database_author::paused_refusal(&unknown));
     }
     match crate::log_sync::write_path(host, &id, store).await? {

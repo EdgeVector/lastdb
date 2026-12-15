@@ -246,6 +246,7 @@ fn disk(data_dir: &Path) -> Result<Value, String> {
                             "seq": seq,
                             "label": label,
                             "hash": entry.id().to_hex(),
+                            "frame_bytes": entry.frame().len(),
                             // True for a label this build knows: the entry is not understood
                             // only because it needs a newer LastDB than this build.
                             "known_label": mutation_log::LogLabel::parse(label).is_some(),

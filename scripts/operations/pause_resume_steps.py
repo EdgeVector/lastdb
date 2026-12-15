@@ -154,6 +154,9 @@ def unknown_on_relay(args, relay, database, device, signed):
             and not held[0]["known_label"],
             f"the relay holds {held!r}, the proof build signed {signed!r}")
     require(not stream["problems"], f"the stream with the unknown entry has problems: {stream['problems']!r}")
+    size = held[0]["frame_bytes"]
+    require(size > 64 * 1024, f"the unknown frame is only {size} bytes")
+    print(f"The relay holds a {size}-byte signed frame, larger than the 64 KiB record limit.", flush=True)
     return stream
 
 

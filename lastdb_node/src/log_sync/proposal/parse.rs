@@ -10,7 +10,6 @@ use serde_json::Value;
 
 use super::ContributionError;
 
-const BODY_MAX: usize = 64 * 1024;
 const NAMESPACE_MAX: usize = 128;
 
 pub(super) struct Proposed {
@@ -110,9 +109,6 @@ pub(super) fn envelope(
         mutation_type: proposed.change.mutation_type(),
         record: proposed.change.record().cloned(),
     };
-    let value = serde_json::to_vec(&intent).map_err(|_| ContributionError::Invalid)?;
-    if value.len() > BODY_MAX {
-        return Err(ContributionError::Invalid);
-    }
-    Ok(value)
+    // check_proposed_size applies the record limit before the envelope adds its own bytes.
+    serde_json::to_vec(&intent).map_err(|_| ContributionError::Invalid)
 }

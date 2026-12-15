@@ -121,8 +121,8 @@ pub(super) async fn turn_of(
     #[cfg(feature = "proof-future-label")]
     crate::log_sync::proof_future::author_if_asked(host, &ctx.database_id).await;
     let sent = send(&ctx, client, &streams).await;
-    let swept = sweep_step(&ctx, client, &streams, &held, sent.is_ok()).await;
     let clean = sent.is_ok() && read.is_ok();
+    let swept = sweep_step(&ctx, client, &streams, &held, clean).await;
     let snapped = snapshot_step(&ctx, client, host, &held, clean).await;
     let applied = read?;
     let moderated = moderated?;
@@ -142,19 +142,19 @@ pub(super) async fn turn_of(
 
 /// The sweep of a turn. A sweep that is due or asked for runs after the send step: the relay
 /// then drops every stored file that the newest snapshot and the entries after it do not name.
-/// No sweep runs while a stream waits at an entry this build does not understand: the sweep
-/// trims and drops by what the entries name, and this build cannot read what that one names.
+/// A sweep needs a clean read and send. A failed read may have stopped at a frame we could
+/// not keep. We cannot safely trim while a stream waits at an entry we do not understand.
 async fn sweep_step(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     streams: &[RelayStream],
     held: &[hold::Held],
-    sent: bool,
+    clean: bool,
 ) -> Result<(), String> {
     if let Some(first) = held.first() {
         hold::refuse_sweep(ctx, &first.what());
         Ok(())
-    } else if ctx.may(Operation::Trim) && sent {
+    } else if ctx.may(Operation::Trim) && clean {
         reclaim::run(ctx, client, streams).await
     } else {
         Ok(())
@@ -173,7 +173,7 @@ async fn snapshot_step(
     held: &[hold::Held],
     clean: bool,
 ) -> Result<(), String> {
-    if let Some(paused) = held.iter().find(|one| one.database) {
+    if let Some(paused) = hold::pauses_writes(held) {
         hold::refuse_snapshot(ctx, &paused.what());
         Ok(())
     } else if ctx.may(Operation::DepositSegment) && clean && !crate::prepare_stop::holding() {
@@ -183,9 +183,7 @@ async fn snapshot_step(
     }
 }
 
-/// The streams of the database that wait at an entry this build does not understand: those
-/// the kept frames give, and those the read of this turn found and could not keep. The
-/// status shows them: nothing marks a stream, so this is recomputed each turn.
+/// Combine the waits derived from disk with those seen during this turn.
 async fn held_now(
     ctx: &Ctx<'_>,
     read: Option<&incoming::Applied>,
@@ -196,12 +194,7 @@ async fn held_now(
             held.push(one.clone());
         }
     }
-    hold::note(ctx, &held);
-    ctx.host.cloud_sync.record_needs_upgrade(
-        &ctx.database_id,
-        hold::status(&held),
-        outgoing::owned(ctx),
-    );
+    hold::note(ctx, &held, read.is_some());
     // The LastDB versions the read of this turn saw, kept by stream, and the readout of them.
     let versions = versions::record(ctx, read.map(|applied| &applied.seen)).await;
     ctx.host

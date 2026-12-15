@@ -70,7 +70,7 @@ impl Applied {
     /// True when a stream of the owner waits at an entry this build does not understand:
     /// nothing later of any stream of the database is applied.
     pub(super) fn database_held(&self) -> bool {
-        self.held.iter().any(|one| one.database)
+        hold::pauses_writes(&self.held).is_some()
     }
 }
 
@@ -289,7 +289,6 @@ async fn wait_at(
     unknown: String,
     applied: &mut Applied,
 ) -> Result<(), String> {
-    hold::keep(ctx, &cursor.name, entry).await?;
     let database = cursor.reader.writer == ctx.publisher_hex;
     tracing::info!(
         target: "lastdbd::log_sync",
@@ -308,7 +307,11 @@ async fn wait_at(
         database,
         needs: entry.needs_newer(),
     });
-    Ok(())
+    // Stop signing as soon as we see an owner frame, even if saving it fails.
+    if database {
+        hold::note(ctx, &applied.held, false);
+    }
+    hold::keep(ctx, &cursor.name, entry).await
 }
 
 /// Mark a stream that carried an entry that is damage: one of a known label that is not valid.
