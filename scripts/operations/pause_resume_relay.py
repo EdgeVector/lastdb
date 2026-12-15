@@ -12,7 +12,9 @@ A frame read back this way is the frame as the relay serves it. Its id is the SH
 (`frame-tool`), so an id equal to the one the signer gave the frame it signed shows the relay stored and
 served it byte for byte.
 """
+from contextlib import contextmanager
 import json
+import threading
 
 from personal_proof_reconcile import read_stream, run_audit
 from personal_proof_trim import relay_post
@@ -21,6 +23,38 @@ from record_runs import require
 # The fields of a not-understood entry that the parts compare or report. The frame text stays out.
 NOT_UNDERSTOOD_FIELDS = ("database_id", "node_key", "device_id", "seq", "label", "hash", "known_label", "needs",
                          "written_by", "frame_bytes")
+
+
+# Seconds between the reads of `keep_reading`: well inside the read window of a database.
+READ_EVERY_SECONDS = 5
+
+
+@contextmanager
+def keep_reading(relay, reads):
+    """While the block runs, call each of `reads` (a local read of a node) every few seconds, as an app in use
+    reads its database. A node polls a relay that is not on loopback every 30 seconds while its database is
+    read, and every 10 minutes once it is not (`log_sync/spawn/retry.rs`); a read wakes it. The proof's waits
+    are shorter than that quiet poll, so against such a relay its nodes keep reading. A read that fails (a node
+    stopped or restarting) is skipped. Against a relay this script started, nothing is read."""
+    if not relay.deployed:
+        yield
+        return
+    stop = threading.Event()
+
+    def run():
+        while not stop.wait(READ_EVERY_SECONDS):
+            for read in reads:
+                try:
+                    read()
+                except Exception:  # noqa: BLE001 a node may be stopped or restarting; the next round reads again
+                    pass
+    thread = threading.Thread(target=run, name="keep-reading", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=120)
 
 
 def watch(relay, database, readers):

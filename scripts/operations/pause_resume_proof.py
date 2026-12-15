@@ -68,6 +68,7 @@ from the contract crate and writes it beside the entry it signed. What the relay
 product's own frame reader (`entry_audit`), and what a node waits at is read from its status.
 """
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -80,7 +81,7 @@ sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from personal_proof_nodes import (  # noqa: E402
     ALPHA, BETA, FIELDS, SCHEMAS, DeployedRelay, Device, Relay, converged, create, expect, wait)
 from pause_resume_needs import prove_needs  # noqa: E402
-from pause_resume_relay import read_back, sweep, watch  # noqa: E402
+from pause_resume_relay import keep_reading, read_back, sweep, watch  # noqa: E402
 from pause_resume_steps import (  # noqa: E402
     SETTLE_SECONDS, ask_for_future_entry, audit, cli_text, needs_upgrade, own_version, refused_write, start_on,
     stream_last, unknown_on_relay, upgrade_message)
@@ -238,6 +239,7 @@ def prove_member(args, relay, out):
 
     owner, v, w = member("publisher-org", args.daemon), member("writer-v", args.daemon), member("writer-w", args.proof_daemon)
     nodes = (owner, v, w)
+    reading = ExitStack()
     try:
         for node in nodes:
             node.start()
@@ -253,6 +255,7 @@ def prove_member(args, relay, out):
         applied(plain(w, "w-before", "before", w.db))
         converge((owner, v), "w-before", "before", w.key, w.key)
         watch(relay, owner.db, [(signer(w, owner.db), w.key)])
+        reading.enter_context(keep_reading(relay, [lambda node=node: node.row("seed") for node in nodes]))
         print("1. an owner and a writer V (normal build) and a writer W (proof build) share a database", flush=True)
 
         signed = ask_for_future_entry(w.node.home, w.db)
@@ -309,6 +312,7 @@ def prove_member(args, relay, out):
             print("\n".join([line for line in log if "WARN" in line or "ERROR" in line][-25:]), file=sys.stderr)
         raise
     finally:
+        reading.close()
         for node in nodes:
             try:
                 node.node.close()
@@ -341,7 +345,8 @@ def main():
             b = Device("device-b", SimpleNamespace(daemon=args.daemon, cli=args.cli, revision=args.revision),
                        args.output, relay)
             devices = [a, b]
-            report = (prove_owner if args.part == "owner" else prove_needs)(args, relay, a, b)
+            with keep_reading(relay, [a.snapshot, b.snapshot]):
+                report = (prove_owner if args.part == "owner" else prove_needs)(args, relay, a, b)
         else:
             report = prove_member(args, relay, args.output)
         (args.output / "summary.json").write_text(json.dumps(report, indent=2))
