@@ -307,6 +307,53 @@ pub(super) async fn start(
     hand_over(host, &id, place)
 }
 
+/// The start of the refusal of a snapshot that would move a database back.
+const ROLLBACK: &str = "the snapshot would move this database back";
+
+/// The rollback check of a restore: a snapshot never moves a database back. It is refused when
+/// its snapshot sequence is below the one this device already installed or published (the
+/// `snapshot-known.json` record of the same relay), or when it holds any stream other than the
+/// birth stream and this device's own behind the head row this store applied. The own stream is
+/// kept apart (`keep`) and its check follows. A device with no store and no record (a fresh
+/// device) has nothing to compare: the check passes.
+async fn refuse_rollback(
+    ctx: &Ctx<'_>,
+    base: &super::snapshot_restore::SnapshotBase,
+) -> Result<(), String> {
+    let origin = super::snapshot_known::origin(&base.relay);
+    let floor = super::snapshot_known::known(&ctx.host.home, &ctx.database_id)
+        .filter(|status| status.relay.as_deref() == Some(origin.as_str()))
+        .and_then(|status| status.snapshot_seq)
+        .unwrap_or(0);
+    if base.snapshot_seq < floor {
+        return Err(format!(
+            "{ROLLBACK}: the relay's newest snapshot is {}, and this device already holds \
+             snapshot {floor}",
+            base.snapshot_seq
+        ));
+    }
+    let heads = ctx
+        .runtime
+        .stream_head_rows()
+        .await
+        .map_err(|error| format!("the stream heads could not be read: {error}"))?;
+    let birth = format!("{}:{}", ctx.publisher_hex, ctx.birth_device_hex);
+    for (stream, head) in &heads {
+        if head.seq == 0 || *stream == birth || *stream == ctx.own_stream {
+            continue;
+        }
+        let held = base.through_of(stream).unwrap_or(0);
+        if held < head.seq {
+            return Err(format!(
+                "{ROLLBACK}: the snapshot holds stream {stream} through {held}, and this store \
+                 applied it through {}",
+                head.seq
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Steps 1 and 2: install the newest snapshot beside the store, and keep the own stream. Then
 /// the mark says `replacing`.
 async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(), String> {
@@ -323,6 +370,7 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
             "{BEHIND_THE_TRIM}: the relay holds no snapshot of this database"
         ));
     };
+    refuse_rollback(ctx, &base).await?;
     let relay = streams
         .iter()
         .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex));
