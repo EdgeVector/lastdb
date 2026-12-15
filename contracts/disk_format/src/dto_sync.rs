@@ -1,7 +1,7 @@
 //! Canonical on-disk DTOs for `<home>/log-sync/<database_id>/*` state files.
 //!
-//! These types decouple disk persistence from HTTP status responses (`GET /api/status`,
-//! `GET /api/backup/snapshot`) and replace ad-hoc `serde_json::json!` error/result files.
+//! These types decouple disk persistence from HTTP status responses (`GET /api/v1/status`,
+//! `GET /api/v1/backup/snapshot`) and replace ad-hoc `serde_json::json!` error/result files.
 
 use std::collections::BTreeMap;
 

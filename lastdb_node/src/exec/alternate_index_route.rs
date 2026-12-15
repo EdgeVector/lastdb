@@ -1,4 +1,4 @@
-//! `POST /api/db/alternate-index`: check or rebuild the alternate-key index of a store.
+//! `POST /api/v1/db/alternate-index`: check or rebuild the alternate-key index of a store.
 
 use fold_db::access::AccessContext;
 use lastdb_api::{
@@ -11,7 +11,7 @@ use super::reply::{map_host_err, HostError};
 use super::store_contract;
 use crate::host::Host;
 
-/// `POST /api/db/alternate-index {"action": "check" | "rebuild", "schema": "<name>"}`
+/// `POST /api/v1/db/alternate-index {"action": "check" | "rebuild", "schema": "<name>"}`
 /// compares the alternate-key index rows of a schema with its records, or makes
 /// them match. Without `schema` it does every schema that declares alternate keys.
 /// The rows are derived from the records, so a rebuild changes no record, signs

@@ -35,6 +35,21 @@ python3 strict_move.py apps --check && python3 strict_move.py apps
 of the new build, install your apps again), and connect the new home to LastDB Cloud with the same account:
 `lastdb cloud connect --existing --env prod --api-key-stdin`. The new home then publishes its own first backup.
 
+## After move day: retire the route aliases
+
+Since decision-2026-12-15-route-path-version-equals-contract-version a route path carries its
+contract version (`/app/v<APP_API_VERSION>/`, `/api/v<API_VERSION>/`). The node still answers the
+old unversioned forms (`/app/...`, `/api/...`, `/health`) as aliases, listed with their reasons in
+`contracts/lastdb_api/src/route/aliases.rs`. This move uses them: these scripts and the old build
+send unversioned paths. Once the primary and the alpha install have both moved, and People, Brain
+and the other installed apps run on an SDK that sends versioned paths:
+
+1. Delete every entry of `ROUTE_ALIASES` with its fallback in `lastdb_node/src/bin/lastdb/uds_client.rs`
+   (the second try of an `any_build` call) and `resolve_alias` in the router and the ops label.
+2. Change the unversioned paths of `scripts/` (operations, benchmarks, release) to the versioned
+   prefixes, and delete this folder.
+3. `python3 scripts/ci/route_versions.py` must still pass.
+
 ## What it does with each kind of database
 
 | Kind | What happens |

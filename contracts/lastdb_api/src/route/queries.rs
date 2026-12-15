@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Query parameters of `GET /api/schemas`.
+/// Query parameters of `GET /api/v1/schemas`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -24,7 +24,7 @@ pub struct ListSchemasQuery {
     pub include_definitions: Option<bool>,
 }
 
-/// Query parameters of `GET /api/backup/snapshot`. Name nonce or sweep.
+/// Query parameters of `GET /api/v1/backup/snapshot`. Name nonce or sweep.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -46,7 +46,7 @@ pub struct BackupSnapshotQuery {
     pub sweep: Option<String>,
 }
 
-/// Query parameters of `GET /api/db/delete-ledger`.
+/// Query parameters of `GET /api/v1/db/delete-ledger`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

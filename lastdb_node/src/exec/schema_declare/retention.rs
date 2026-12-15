@@ -153,7 +153,7 @@ async fn still_running(
         return Ok(None);
     };
     let warn = format!(
-        "this manifest no longer declares a retention for {}, but a manifest TTL of {m_ttl}s is still running. Removing the key does not clear the policy. Clear it via POST /api/db/schema-retention with {{\"action\":\"clear\",\"schema\":\"{anchor}\"}}",
+        "this manifest no longer declares a retention for {}, but a manifest TTL of {m_ttl}s is still running. Removing the key does not clear the policy. Clear it via POST /api/v1/db/schema-retention with {{\"action\":\"clear\",\"schema\":\"{anchor}\"}}",
         d.local_schema_id
     );
     Ok(Some(AppDeclareRetention::StillRunning(

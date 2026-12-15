@@ -6,7 +6,7 @@ use base64::Engine as _;
 use crate::decode_hex32;
 
 /// The protocol version a 426 `upgrade_required` answer names as the minimum.
-pub const MINIMUM_PROTOCOL_VERSION: u32 = 5;
+pub const MINIMUM_PROTOCOL_VERSION: u32 = crate::relay_protocol_version!();
 
 /// Maximum clock skew accepted on `X-LastDB-Issued-At`, in seconds.
 pub const SKEW_SECS: u64 = 60;

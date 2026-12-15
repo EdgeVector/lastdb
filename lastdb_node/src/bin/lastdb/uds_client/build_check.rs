@@ -1,13 +1,13 @@
 //! The `lastdb` CLI and its daemon are one build: they agree on `API_VERSION`.
 //!
-//! Before the first owner route on a socket, the client reads `GET /api/version` once and
+//! Before the first owner route on a socket, the client reads the owner version route once and
 //! compares `api_version` with its own. A difference is the typed `version_mismatch` that
 //! names both builds, so the caller does not see a reply that fails to decode or a daemon
 //! that looks unreachable. A version reply that this build cannot read is the same refusal;
 //! it cannot name the other build.
 //!
 //! The owner build check skips health, version and app routes. Apps check
-//! `APP_API_VERSION` separately through `/app/version`.
+//! `APP_API_VERSION` separately through the app version route.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -30,11 +30,23 @@ impl Client {
         self
     }
 
-    /// Use the old app-route namespace for a migration source that advertises app API < 5.
+    /// Talk to a migration source that advertises app API < 5: send the alias form of every
+    /// route path, with the old app-route namespace for the app routes.
     #[must_use]
     pub(crate) fn legacy_app_routes(mut self, current: &str, legacy: &str) -> Self {
         self.legacy_app_routes = Some((current.to_owned(), legacy.to_owned()));
         self
+    }
+
+    /// The pre-v5 app namespace of the explicit home migration client, for an alias path.
+    pub(super) fn legacy_path<R: Route>(&self, path: String) -> String {
+        if let (Some((current, legacy)), Surface::App) = (&self.legacy_app_routes, R::INFO.surface)
+        {
+            if let Some(rest) = path.strip_prefix(current.as_str()) {
+                return format!("{legacy}{rest}");
+            }
+        }
+        path
     }
 }
 
@@ -70,6 +82,17 @@ pub(super) fn check<R: Route>(client: &Client) -> Result<(), Error> {
         // The daemon answered with a version reply this build cannot read.
         Err(error) if error.message.contains(super::NOT_THE_CONTRACT) => {
             String::from("another build (its version reply is not this build's contract)")
+        }
+        // A daemon released before route paths carried their version serves no route under
+        // this build's owner prefix.
+        Err(error)
+            if error.code == ErrorCode::NotFound
+                && error.message == lastdb_node::lastdb_uds::UNKNOWN_ROUTE =>
+        {
+            format!(
+                "another build (it serves no {} route)",
+                lastdb_api::OWNER_PREFIX
+            )
         }
         Err(_) => return Ok(()),
     };

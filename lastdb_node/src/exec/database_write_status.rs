@@ -6,7 +6,7 @@ use super::app_api::mutation_id;
 use super::reply::HostError;
 use crate::host::Host;
 
-/// `POST /api/databases/{id}/write/status`: what became of a write that waits for a node
+/// `POST /api/v1/databases/{id}/write/status`: what became of a write that waits for a node
 /// that may decide it, on any database of this node. `pending`: not decided, or the
 /// decision has not arrived. `published` and `not_accepted` are final. `unknown`: this node
 /// signed no pending write under that id (a write it applied itself does not wait, and has

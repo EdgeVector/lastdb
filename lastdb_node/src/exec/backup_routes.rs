@@ -10,7 +10,7 @@ use super::admin_routes::require_owner;
 use super::reply::HostError;
 use crate::host::Host;
 
-/// `POST /api/backup/snapshot {"database": "personal"}` asks for a snapshot of the
+/// `POST /api/v1/backup/snapshot {"database": "personal"}` asks for a snapshot of the
 /// personal database now, or of a shared database this node owns when `database` is
 /// its id, and returns the nonce of the request. `GET` with that nonce (and the same
 /// `database`, the personal database by default) reports whether it is done. With `"sweep": true` the request is for a
@@ -52,7 +52,7 @@ pub(super) fn snapshot_status(
         .map_err(|e| HostError::new(lastdb_api::ErrorCode::Busy, e).into())
 }
 
-/// `POST /api/backup/snapshot`.
+/// `POST /api/v1/backup/snapshot`.
 pub(super) async fn snapshot_request(
     body: BackupSnapshotRequest,
     ctx: &AccessContext,

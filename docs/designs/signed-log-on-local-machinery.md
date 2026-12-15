@@ -230,7 +230,7 @@ A new entry kind in `mutation_log`, signed by the owner. The kind string is `sna
 
 After a clean turn, when a snapshot is requested or due, the node captures, hashes each file, asks the relay what it holds (`blob.list`), uploads each file the relay lacks (by digest and length) with the file-streaming `blob_put`, uploads the manifest, appends the entry, and asks the relay again that every file is there (section 16). A crash before the entry leaves unused blobs, which the next sweep drops. A second device that signs on the snapshot stream at the same time gets a refused append and tries again on the next turn.
 
-When: on request (`lastdb cloud snapshot [--wait]`, route `POST /api/backup/snapshot`), and automatically when 25,000 entries (`AUTO_SNAPSHOT_ENTRIES`) have been signed on this device's stream since its last snapshot. The old build took a snapshot on request and for the first one; the retention signal of the cloud no longer exists.
+When: on request (`lastdb cloud snapshot [--wait]`, route `POST /api/v1/backup/snapshot`), and automatically when 25,000 entries (`AUTO_SNAPSHOT_ENTRIES`) have been signed on this device's stream since its last snapshot. The old build took a snapshot on request and for the first one; the retention signal of the cloud no longer exists.
 
 ### Restore
 
@@ -328,7 +328,7 @@ After the `Cloud sync:` line, `lastdb status` prints where the newest snapshot o
 
 The time is local, from the signed time of the `snapshot` entry. The relay is its origin. "Through entry N" is the last entry of this device's own stream that the snapshot covers. It is 0 for a snapshot that holds no entry of this device: the first snapshot of a home that held data before it began to sync, and a snapshot that a restore installed for a new device. The line is always printed, because a node can sync through a relay address in its environment and then has no saved cloud connection, so no `Cloud sync:` line.
 
-`/api/status` carries the same facts as a new object, `cloud_sync.snapshot`. Existing fields of `cloud_sync` are unchanged.
+`/api/v1/status` carries the same facts as a new object, `cloud_sync.snapshot`. Existing fields of `cloud_sync` are unchanged.
 
 | Field | Meaning |
 |---|---|
@@ -401,7 +401,7 @@ Basis (2026-11-22): reuse the previous accepted machinery. The build before sign
 
 ### A device behind the trim
 
-**Changed on 2026-11-29 (`catch-up-at-startup.md`).** A device behind the trim no longer restores into a new home. A running node that reads behind leaves a mark and restarts in place; the start installs the newest snapshot beside the store, keeps this device's own stream (its numbering and its unsent entries), moves the snapshot in before the store opens, reads its own entries after the snapshot's position back from the relay, and then serves. The error text is now `this device is behind history that the relay dropped after a snapshot; it takes the newest snapshot and keeps its own writes when the node starts`, and the state is in `cloud_sync.databases.<id>.catch_up` of `/api/status`. The rest of this subsection describes the build of 2026-11-24 and is kept for its reasoning about the relay.
+**Changed on 2026-11-29 (`catch-up-at-startup.md`).** A device behind the trim no longer restores into a new home. A running node that reads behind leaves a mark and restarts in place; the start installs the newest snapshot beside the store, keeps this device's own stream (its numbering and its unsent entries), moves the snapshot in before the store opens, reads its own entries after the snapshot's position back from the relay, and then serves. The error text is now `this device is behind history that the relay dropped after a snapshot; it takes the newest snapshot and keeps its own writes when the node starts`, and the state is in `cloud_sync.databases.<id>.catch_up` of `/api/v1/status`. The rest of this subsection describes the build of 2026-11-24 and is kept for its reasoning about the relay.
 
 A device whose head on some stream is below the floor of that stream cannot read the entries after its head, because the entries in between are gone. The relay answers a `log/read` of one device stream that starts at or below the floor with 410 `trimmed`. The node reports `this device is behind history that the relay dropped after a snapshot; restore the database into a new home with lastdb cloud restore` as the error of its read of the other devices' streams. That error is in the status (`cloud_sync.databases.<id>.download.last_error`, and the top-level `last_error`), not only in a log that carries no text, and it clears after a clean read. The device applies nothing. This is the simpler choice: the other, installing the snapshot into a running home, needs the staged install with the store closed that section 10 chose not to bring back for a new home. The restore it asks for is the ordinary restore: the newest snapshot, then each stream after its positions, which the trimmed relay still holds.
 
@@ -501,7 +501,7 @@ It runs inside a sync turn, after the send step, when a sweep is due and the hea
 2. Read and verify the newest `snapshot` entry and its manifest in memory (`blob_get_bytes`), and confirm that the relay lists the manifest and every file it names at its expected length. Run bounded `log.trim` calls (`TRIM_CALLS_PER_PASS = 16`) for that snapshot before dropping any blob, yielding across turns until `done` is true.
 3. Read every entry after the snapshot's positions up to the listed heads (`PAGE = 16` items per `log.read`, up to `SEGMENT_FETCHES = 8` concurrent segment downloads, resuming across passes of a turn and yielding if a snapshot is requested; entries beyond a concurrently advancing head are ignored and fenced by step 5), and collect every digest they name (`mutation_log::named_blobs` plus the digests of the segment blobs). A read that cannot return every entry up to the listed head (a gap, an entry out of place, a 410) fails the sweep and drops nothing.
 4. Needed = manifest files + manifest + those digests. Dead = listed minus needed.
-5. `blob.drop` in calls of 25, capped at `DROP_CALLS_PER_PASS = 16` (`400` blobs) per pass and yielding early to a waiting snapshot request or newly queued local spool writes, with the heads of step 1 as its condition. When nothing is dead the sweep is done: the mark is removed and the totals are recorded (`sweep-last.json`, `cloud_sync.sweep` of `/api/status`, the `Cloud storage:` line of `lastdb status`).
+5. `blob.drop` in calls of 25, capped at `DROP_CALLS_PER_PASS = 16` (`400` blobs) per pass and yielding early to a waiting snapshot request or newly queued local spool writes, with the heads of step 1 as its condition. When nothing is dead the sweep is done: the mark is removed and the totals are recorded (`sweep-last.json`, `cloud_sync.sweep` of `/api/v1/status`, the `Cloud storage:` line of `lastdb status`).
 
 A snapshot this node named and has not verified (`snapshot-unverified`) never gets a sweep mark until lane step 4 finishes.
 

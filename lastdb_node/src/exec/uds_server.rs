@@ -259,7 +259,7 @@ impl UdsServer {
         let resp = if let Some(refusal) = health_body_refusal(&matched, &req) {
             error_reply(refusal)
         } else if matched.is::<HealthRoute>() {
-            // The node answers while a database is not open: `/api/status` names it.
+            // The node answers while a database is not open: `/api/v1/status` names it.
             // The health of the node is the health of the database a request reaches when
             // it names none. `databases.all` of the status has `requires_recovery` of each.
             uds_router::health_response(
@@ -358,7 +358,7 @@ struct Deferred {
     started: Instant,
 }
 
-/// `/health` takes no body, as every `Body::None` route.
+/// `/api/v1/health` takes no body, as every `Body::None` route.
 fn health_body_refusal(matched: &uds_router::Matched, req: &UdsRequest) -> Option<Error> {
     if !matched.is::<HealthRoute>() {
         return None;

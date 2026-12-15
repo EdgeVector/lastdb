@@ -53,9 +53,29 @@ def _query(operation_id, text):
     _required(operation_id, "query", seen)
 
 
+def current_path(path):
+    """The current path of a route a script names without its version.
+
+    Route paths carry their contract version (`/app/v<APP_API_VERSION>/`, `/api/v<API_VERSION>/`).
+    Scripts name a route as `/app/<op>`, `/api/<route>` or `/health`; this gives the path the
+    contract lists. A path that already carries a version, or names no route family, is unchanged.
+    The node answers the unversioned forms only as aliases until move day
+    (contracts/lastdb_api/src/route/aliases.rs).
+    """
+    target, mark, rest = path.partition("?")
+    if target == "/health":
+        target = f"/api/v{API_VERSION}/health"
+    for family, version in (("/app/", APP_API_VERSION), ("/api/", API_VERSION)):
+        tail = target[len(family):]
+        if target.startswith(family) and not re.match(r"v[0-9]+(/|$)", tail):
+            target = f"{family}v{version}/{tail}"
+            break
+    return target + mark + rest
+
+
 def operation_for(method, path, *, check_target=True):
     """Match the route even for a deliberate refusal, validating normal request targets."""
-    target, _, query = path.partition("?")
+    target, _, query = current_path(path).partition("?")
     for operation_id, entry in ROUTES.items():
         if entry["method"] != method.upper():
             continue

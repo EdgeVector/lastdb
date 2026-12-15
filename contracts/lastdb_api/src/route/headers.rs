@@ -40,7 +40,7 @@ pub struct RouteHeader {
     pub source: HeaderSource,
 }
 
-/// `X-LastDB-Client`, read by every route for `GET /api/ops`.
+/// `X-LastDB-Client`, read by every route for `GET /api/v1/ops`.
 pub const CLIENT_HEADER: RouteHeader = RouteHeader {
     name: X_LASTDB_CLIENT,
     required: false,

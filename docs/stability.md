@@ -63,12 +63,12 @@ nightly to stable is not promised to work.
 
 An app talks to a node over a local socket. The contract is the `lastdb_api`
 crate. Two numbers describe it. Both are in `contracts/lastdb_api/src/version.rs`,
-and a node reports the first to an app on `GET /app/version` and both to its own CLI on
-`GET /api/version`.
+and a node reports the first to an app on `GET /app/v5/version` and both to its own CLI on
+`GET /api/v1/version`.
 
 | Number | Today | What it describes |
 |---|---|---|
-| `app_api_version` | 5 | The app contract: `/app/read`, `/app/write`, and how extensions are served under `/app/x/<name>`. An app declares it in `lastdb-app.json`. |
+| `app_api_version` | 5 | The app contract: `/app/v5/read`, `/app/v5/write`, and how extensions are served under `/app/v5/x/<name>`. An app declares it in `lastdb-app.json`. |
 | `api_version` | 72 | The owner socket and the CLI of one build. |
 
 How they work now:
@@ -88,7 +88,7 @@ How they work now:
   changes when something that exists changes or goes away. The socket
   `api_version` moves more often. It does not move your app's listing in the
   registry, and your app does not have to move with it.
-- A node lists its extensions in `extensions` on `GET /app/version`.
+- A node lists its extensions in `extensions` on `GET /app/v5/version`.
 - The behaviors in [What an app may rely on](app-api.md#what-an-app-may-rely-on)
   are checked on every build. Within one app API version that list only grows.
   Rely on a listed behavior, not on something a node happens to do.

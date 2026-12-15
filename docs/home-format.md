@@ -331,8 +331,8 @@ The `ak:` rows are derived from the records: each live record has one row for ea
 two, or makes the rows match the records again.
 
 ```
-POST /api/db/alternate-index                    the default database
-POST /api/databases/{id}/db/alternate-index     the database the path names
+POST /api/v1/db/alternate-index                    the default database
+POST /api/v1/databases/{id}/db/alternate-index     the database the path names
 { "action": "check" | "rebuild", "schema": "notes/Note" }
 
 200
@@ -421,7 +421,7 @@ older build left unsigned does not open: its database is unavailable and names
 the remedy, which is to run the older build until it has sent them. A store
 that does not open never stops the node. The rule is the same for every
 database, the default one included: the node starts and serves the others, a
-request to that database gets HTTP 503 with the cause, `/api/status`
+request to that database gets HTTP 503 with the cause, `/api/v1/status`
 (`databases.unavailable`) and `lastdb status` name it, and the next start opens
 it again. The store of a database this node joins opens only once the node
 learned the creation entry of the database from the relay: until then the database
@@ -585,7 +585,7 @@ acknowledge.
 - A file that a record holds by path is sealed into a private copy of the file
   store for the snapshot, as one value. A value holds at most 32 MiB
   (`MAX_RUN_VALUE_BYTES`), so a record file is at most `MAX_RECORD_FILE_BYTES`
-  (32 MiB less 29 bytes of sealing). `/app/write` refuses a larger file with a 400
+  (32 MiB less 29 bytes of sealing). `/app/v5/write` refuses a larger file with a 400
   that states both sizes: a file the snapshot cannot carry is never accepted.
 - A restore installs the files with no store open, checks that the head rows
   equal the positions in the entry, and reads each stream after its position.

@@ -1,4 +1,4 @@
-//! `POST /app/read`: a list of keyed reads, each with its own result or error.
+//! `POST /app/v5/read`: a list of keyed reads, each with its own result or error.
 
 use fold_db::access::AccessContext;
 use fold_db::fold_db_core::query::RecordMetadata;

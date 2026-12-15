@@ -1,4 +1,4 @@
-//! Explicit conversions between HTTP status types (`GET /api/status`) and
+//! Explicit conversions between HTTP status types (`GET /api/v1/status`) and
 //! versioned on-disk DTOs (`contracts/disk_format::dto_sync`).
 
 use disk_format::dto_sync::{
@@ -143,7 +143,7 @@ impl AsyncReport for SweepLastFile {
     }
 }
 
-/// The report a `GET /api/backup/snapshot` reply carries for a stored result file.
+/// The report a `GET /api/v1/backup/snapshot` reply carries for a stored result file.
 pub(crate) fn report_from_disk(file: AsyncOpResultFile) -> lastdb_api::BackupReport {
     match file {
         AsyncOpResultFile::Snapshot { request, report } => {

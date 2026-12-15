@@ -7,8 +7,8 @@
 //!
 //! The client is generated from the contract at build time: `build.rs` reads the app and owner
 //! OpenAPI documents of `contracts/lastdb_api` and writes `$OUT_DIR/generated.rs`, with one
-//! method for each route of the app socket and the owner socket and one for each action of `/app/x/databases` and
-//! `/app/x/mailbox` (`databases_create_action`, `mailbox_sign_action`, ...). The TypeScript SDK
+//! method for each route of the app socket and the owner socket and one for each action of `/app/v5/x/databases` and
+//! `/app/v5/x/mailbox` (`databases_create_action`, `mailbox_sign_action`, ...). The TypeScript SDK
 //! has the same methods. Every request and reply is a type of [`lastdb_api`], re-exported here.
 //! The only hand-written code is the transport (`http.rs` and `framing.rs`), which moves the bytes.
 //!

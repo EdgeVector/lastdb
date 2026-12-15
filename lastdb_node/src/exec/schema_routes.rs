@@ -69,7 +69,7 @@ fn list_row(schema: &Schema, state: SchemaState, full: bool) -> SchemaListRow {
     row
 }
 
-/// `GET /api/schemas`: the schemas that are not blocked, in the database the request runs in.
+/// `GET /api/v1/schemas`: the schemas that are not blocked, in the database the request runs in.
 pub(in crate::exec) fn list_schemas(
     query: &ListSchemasQuery,
     ctx: &AccessContext,
@@ -124,7 +124,7 @@ pub(in crate::exec) fn list_schemas(
     })
 }
 
-/// `GET /api/schema/{name}`: one stored definition with its state and the state of its keys.
+/// `GET /api/v1/schema/{name}`: one stored definition with its state and the state of its keys.
 pub(in crate::exec) fn get_schema(
     name: &str,
     ctx: &AccessContext,
@@ -186,7 +186,7 @@ pub(in crate::exec) fn get_schema(
     })
 }
 
-/// `POST /api/schemas/drop`.
+/// `POST /api/v1/schemas/drop`.
 pub(in crate::exec) async fn drop_schema(
     request: DropSchemaRequest,
     ctx: &AccessContext,

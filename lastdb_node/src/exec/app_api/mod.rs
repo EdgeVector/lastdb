@@ -1,4 +1,4 @@
-//! App API: `POST /app/read` and `POST /app/write`, list bodies, and one error shape.
+//! App API: `POST /app/v5/read` and `POST /app/v5/write`, list bodies, and one error shape.
 
 use fold_db::schema::types::field::HashRangeFilter;
 use lastdb_api::KeyInput;
@@ -43,7 +43,7 @@ pub(in crate::exec) fn app_features() -> lastdb_api::AppFeaturesReply {
     lastdb_api::AppFeaturesReply { operations }
 }
 
-/// `GET /app/version`: the app API version, this node's key and build, and the closed lists
+/// `GET /app/v5/version`: the app API version, this node's key and build, and the closed lists
 /// of capabilities and extensions.
 pub(in crate::exec) fn app_version(host: &Host) -> lastdb_api::AppVersionReply {
     lastdb_api::AppVersionReply {

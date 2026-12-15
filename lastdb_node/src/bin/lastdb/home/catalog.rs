@@ -53,7 +53,7 @@ impl Endpoint {
             .any_build()
             .timeout(lastdb_node::lastdb_uds::admin_handler_timeout())
             .get::<VersionRoute>()
-            .map_err(|error| format!("/api/version: {}", describe(&error)))?;
+            .map_err(|error| format!("{}: {}", <VersionRoute as lastdb_api::Route>::PATH, describe(&error)))?;
         Ok(Self {
             namespace: serde_json::from_str(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -80,7 +80,7 @@ pub(super) fn client(socket: &Endpoint) -> Client {
 pub(super) fn database_rows(socket: &Endpoint) -> Result<Vec<DatabasesListItem>, String> {
     Ok(client(socket)
         .get::<DatabasesListRoute>()
-        .map_err(|error| format!("/api/databases: {}", describe(&error)))?
+        .map_err(|error| format!("{}: {}", <DatabasesListRoute as lastdb_api::Route>::PATH, describe(&error)))?
         .databases)
 }
 

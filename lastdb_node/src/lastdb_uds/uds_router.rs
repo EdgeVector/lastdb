@@ -171,16 +171,31 @@ fn match_path(info: &'static RouteInfo, segments: &[&str]) -> Option<Matched> {
     Some(matched)
 }
 
-/// Route one request through the contract's route list.
+/// Route one request through the contract's route list. A path in an old alias form
+/// (`lastdb_api::route::ROUTE_ALIASES`) is routed as its current path.
 pub fn route(req: &UdsRequest) -> Routed {
     let path = req.target.split(['?', '#']).next().unwrap_or(&req.target);
+    match route_path(path, &req.method) {
+        Routed::NotFound => lastdb_api::route::resolve_alias(path)
+            .map_or(Routed::NotFound, |current| {
+                route_path(&current, &req.method)
+            }),
+        routed => routed,
+    }
+}
+
+/// The message of the 404 for a path that is no route. Clients that talk to daemons of other
+/// builds (the home copy and the upgrade steps) read it to try the alias form of a path.
+pub const UNKNOWN_ROUTE: &str = "no route has this path";
+
+fn route_path(path: &str, method: &str) -> Routed {
     let segments: Vec<&str> = path.split('/').collect();
     let mut allow: Vec<&'static str> = Vec::new();
     for info in ROUTES {
         let Some(matched) = match_path(info, &segments) else {
             continue;
         };
-        if info.method.as_str() == req.method {
+        if info.method.as_str() == method {
             return Routed::Route(matched);
         }
         if !allow.contains(&info.method.as_str()) {
@@ -251,8 +266,5 @@ pub fn method_not_allowed_response(allow: &str) -> UdsResponse {
 }
 
 pub fn not_found_response() -> UdsResponse {
-    envelope_response(
-        404,
-        Error::new(ErrorCode::NotFound, "no route has this path"),
-    )
+    envelope_response(404, Error::new(ErrorCode::NotFound, UNKNOWN_ROUTE))
 }

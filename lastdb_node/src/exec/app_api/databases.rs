@@ -183,7 +183,7 @@ fn declare_body(
     host: &Host,
 ) -> Result<(String, AppDeclareSchemaRequest, Option<String>), HostError> {
     // The databases extension is the permission. The read and write lists
-    // govern /app/read and /app/write. A missing or empty name is the owner
+    // govern /app/v5/read and /app/v5/write. A missing or empty name is the owner
     // handler's refusal, and that handler requires the namespace to match app_id.
     // Cross-namespace `field_keys` rules (preserving installed marks, additive
     // sparse keys, refusing conflicting edits with 403) are enforced canonically

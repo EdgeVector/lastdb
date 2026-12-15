@@ -1,4 +1,4 @@
-//! `GET /api/status`: the build, the sockets, cloud sync, the spool and the commit log of the
+//! `GET /api/v1/status`: the build, the sockets, cloud sync, the spool and the commit log of the
 //! default database, and the databases of the node, as the contract's `StatusReply`.
 
 use fold_db::access::AccessContext;

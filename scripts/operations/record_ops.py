@@ -48,10 +48,11 @@ def check(node):
     schemas = [row for row in payload.get("schemas") or [] if row.get("caller") == APP]
     require(len(calls) == 4, f"ops proof call rows: {calls!r}")
     require(len(schemas) == 4, f"ops proof schema rows: {schemas!r}")
-    read = one(calls, call="/app/read")
-    write = one(calls, call="/app/write")
+    # /api/ops labels a known route by its current (versioned) path and an unknown path as sent.
+    read = one(calls, call=v1.contract.current_path("/app/read"))
+    write = one(calls, call=v1.contract.current_path("/app/write"))
     query = one(calls, call="/api/query")
-    databases = one(calls, call="/app/x/databases")
+    databases = one(calls, call=v1.contract.current_path("/app/x/databases"))
     require(read["count"] == 1 and read["items"] == 3 and read["client"] is None
             and read["refused"] == {}, f"read counts: {read!r}")
     require(write["count"] == 2 and write["items"] == 3 and write["client"] is None
@@ -114,7 +115,7 @@ def app_client(node):
     require(status == 403, f"expected 403 without X-LastDB-App: {status}")
     ops = node.call("/api/ops")[0]
     calls, schemas = ops.get("calls") or [], ops.get("schemas") or []
-    require(any(r.get("caller") == "opsproof" and r.get("client") == "papercut" and r.get("call") == "/app/read" for r in calls), f"missing app client call row: {calls!r}")
+    require(any(r.get("caller") == "opsproof" and r.get("client") == "papercut" and r.get("call") == v1.contract.current_path("/app/read") for r in calls), f"missing app client call row: {calls!r}")
     require(any(r.get("caller") == "opsproof" and r.get("client") == "papercut" and r.get("schema") == BY_ID for r in schemas), f"missing app client schema row: {schemas!r}")
-    require(any(r.get("caller") == "papercut-only" and r.get("client") == "papercut-only" and r.get("call") == "/app/read" for r in calls), f"missing client fallback call row: {calls!r}")
+    require(any(r.get("caller") == "papercut-only" and r.get("client") == "papercut-only" and r.get("call") == v1.contract.current_path("/app/read") for r in calls), f"missing client fallback call row: {calls!r}")
     print("App ops attribution: X-LastDB-Client is recorded for app-socket callers", flush=True)

@@ -9,7 +9,7 @@
 //! the same running job.
 //!
 //! The job keeps its identity over the restart: the process id, and the start time that
-//! `/api/system/boot-identity` and the shutdown receipt name ([`process_start_ts`]). Whoever
+//! `/api/v1/system/boot-identity` and the shutdown receipt name ([`process_start_ts`]). Whoever
 //! watches the job by that pair (`lastdb upgrade`, a harness that started it) sees one job.
 //!
 //! - [`remember_program`] runs first in `main`: it resolves the program file once, so a later

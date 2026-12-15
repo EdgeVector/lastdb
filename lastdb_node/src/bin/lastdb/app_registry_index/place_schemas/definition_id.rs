@@ -1,5 +1,5 @@
 //! Portable definition id: the value a listing signs and
-//! `GET /api/schemas?include_definition_ids=true` reports.
+//! `GET /api/v1/schemas?include_definition_ids=true` reports.
 //!
 //! It is the schema id (`schema_types::schema_id`), the same value as the
 //! catalog `identity_hash`. `PortableSchemaId::from_catalog` recomputes it from

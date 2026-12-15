@@ -21,7 +21,7 @@ pub struct DbSchemaStorage {
     pub record_bytes: u64,
 }
 
-/// `schema_storage` of `GET /api/db/schemas`.
+/// `schema_storage` of `GET /api/v1/db/schemas`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -36,7 +36,7 @@ pub struct DbSchemaStorageReport {
     pub schema_count: u64,
 }
 
-/// `native_flush` of `POST /api/db/flush`.
+/// `native_flush` of `POST /api/v1/db/flush`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -149,7 +149,7 @@ pub struct DbCoreWarmBytes {
     pub over_limit_admissions: u64,
 }
 
-/// `native_disk` of `/api/db/native-status`.
+/// `native_disk` of `/api/v1/db/native-status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -193,7 +193,7 @@ pub struct DbRunHomeDiagnostics {
     pub inventory: Option<DbLogicalInventory>,
 }
 
-/// `storage_diagnostics` of `/api/db/native-status`.
+/// `storage_diagnostics` of `/api/v1/db/native-status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

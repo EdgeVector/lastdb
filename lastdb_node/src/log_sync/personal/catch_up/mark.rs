@@ -202,7 +202,7 @@ fn phase_name(phase: StatusCatchUpPhase) -> &'static str {
     }
 }
 
-/// Show the mark of a database in `/api/status` (`cloud_sync.databases.<id>.catch_up`). A
+/// Show the mark of a database in `/api/v1/status` (`cloud_sync.databases.<id>.catch_up`). A
 /// write of the mark shows it; a start and a turn show the mark they find, which an earlier
 /// run of the node can have left.
 pub(super) fn show(host: &Host, database_id: &str, mark: &Mark) {
@@ -221,7 +221,7 @@ pub(super) fn show(host: &Host, database_id: &str, mark: &Mark) {
 }
 
 /// Adoption of an installed snapshot failed while `Mark::Replacing` remains on disk.
-/// Record the cause in `/api/status` without overwriting the preserved mark.
+/// Record the cause in `/api/v1/status` without overwriting the preserved mark.
 pub(super) fn replacing_failed(host: &Host, database_id: &str, error: &str) {
     let status = CatchUpStatus {
         phase: StatusCatchUpPhase::Replacing,
@@ -233,7 +233,7 @@ pub(super) fn replacing_failed(host: &Host, database_id: &str, error: &str) {
 }
 
 /// The store holds the snapshot, and the read of this device's own entries through `through`
-/// ended with `error`. The node serves the store without them, and `/api/status` says so, and
+/// ended with `error`. The node serves the store without them, and `/api/v1/status` says so, and
 /// whether the relay was reached.
 pub(super) fn waits(host: &Host, database_id: &str, through: u64, error: &str) {
     let status = CatchUpStatus {

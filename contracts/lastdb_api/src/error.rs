@@ -172,7 +172,7 @@ impl schemars::JsonSchema for ErrorCode {
     }
 }
 
-/// Why a `/app/write` compare-and-set condition did not hold.
+/// Why a `/app/v5/write` compare-and-set condition did not hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorReason {
@@ -259,7 +259,7 @@ impl Error {
     }
 }
 
-/// The error body of every route at every error status, and the per-item `/app/read` error entry.
+/// The error body of every route at every error status, and the per-item `/app/v5/read` error entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

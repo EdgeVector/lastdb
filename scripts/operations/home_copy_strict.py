@@ -18,6 +18,7 @@ ONE_TIME = Path(__file__).resolve().parents[1] / "one-time"
 sys.path.insert(0, str(ONE_TIME))
 import strict_move  # noqa: E402
 import strict_move_apps  # noqa: E402
+import strict_move_reads  # noqa: E402
 
 STRICT_API = strict_move.STRICT_API
 # Synthetic values in the shapes the strict CLI checks (account [A-Za-z0-9_-]{1,64}, prefix 32 lowercase hex).
@@ -25,7 +26,11 @@ ACCOUNT, PREFIX, OTHER_PREFIX = "proofaccount01", "0123456789abcdef0123456789abc
 
 
 def pre_strict(node):
-    return isinstance(node.api_version, int) and node.api_version < STRICT_API
+    """A build of the old protocol. The owner API was reset to 1 on 2026-12-15, so a low number
+    alone does not mean pre-strict: a unified build serves its versioned owner routes."""
+    if not isinstance(node.api_version, int):
+        return False
+    return not strict_move_reads.unified(node.socket, {"api_version": node.api_version})
 
 
 def old_declare_form(node, schema):
