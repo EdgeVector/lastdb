@@ -105,20 +105,21 @@ disposable node is removed afterward.
 
 ### Add the SDK to an existing app
 
-Keep the dependency pin and lockfile in the app checkout. These are the
-install paths for SDK version 5.0.0. The SDK speaks exactly one LastDB
-`api_version`; pin the SDK release that matches the LastDB you target.
+Keep the dependency pin and lockfile in the app checkout. SDK 5.4.0 speaks
+App API 5. A newer SDK can recognize additional errors within the same app
+API version. For example, a write refused with `needs_upgrade` means the
+database needs a newer LastDB before the app can write to it again.
 
 **TypeScript** uses the published npm package.
 
 ```sh
-bun add --exact @lastdb/app-sdk@5.0.0
+bun add --exact @lastdb/app-sdk@5.4.0
 ```
 
 **Rust** uses this entry under `[dependencies]` in `Cargo.toml`.
 
 ```toml
-lastdb_app_client = "=5.0.0"
+lastdb_app_client = "=5.4.0"
 ```
 
 Commit `Cargo.lock` for a Rust app. Run `lastdb dev check` from the app
