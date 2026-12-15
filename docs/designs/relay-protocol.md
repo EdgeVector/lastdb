@@ -916,7 +916,11 @@ schemas stay fixed, including their optional fields and error codes.
   (`relay_protocol::trim_permits`): only the owner trims, only with a snapshot entry the relay
   accepts, and only up to the position of the stream that the snapshot names. So such an entry
   goes only with a trim whose position is at or after it. On the snapshot stream only snapshot
-  entries go, as before.
+  entries go: an entry the relay reads, or a frame labelled `log.snapshot` whose `needs` is above
+  the relay (the label is in the clear header). A trim of the snapshot stream drops only the
+  entries before the snapshot entry it names, which the relay accepts, so a snapshot the relay
+  cannot read goes only when a later one it reads supersedes it. A frame of any other label on
+  the snapshot stream stays.
 - The frame layouts have committed vectors, `contracts/mutation_log/vectors/`: a frame of every
   label, its entry id and the database id. The `contracts` job regenerates them
   (`protocol-vectors`) and fails when the committed files differ.
