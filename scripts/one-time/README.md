@@ -17,7 +17,7 @@ the old home running as it does today:
 
 ```sh
 OLD="$HOME/.lastdb"; NEW="$HOME/.lastdb-next"; FILES="$HOME/.local/share/lastdb-copied-files"; BIN="$HOME/lastdb-next-build"
-for f in one-time/strict_move.py one-time/strict_move_reads.py one-time/strict_move_check.py one-time/strict_move_apps.py one-time/strict_move_repoint.py app_namespace.py app_namespace.json; do curl -fsSLO "https://raw.githubusercontent.com/EdgeVector/lastdb/main/scripts/$f"; done
+for f in one-time/strict_move.py one-time/strict_move_reads.py one-time/strict_move_check.py one-time/strict_move_apps.py app_namespace.py app_namespace.json; do curl -fsSLO "https://raw.githubusercontent.com/EdgeVector/lastdb/main/scripts/$f"; done
 SRC="$(lastdb status --json | jq -r .socket)"
 mkdir -m 700 "$NEW" "$FILES" && cp -p "$OLD/identity.key" "$NEW/"
 "$BIN/lastdbd" --data-dir "$NEW" > "$NEW.log" 2>&1 &
@@ -27,13 +27,13 @@ python3 strict_move.py plan     --source-socket "$SRC" --target-socket "$DST"
 # stop your apps and agents now, so nothing writes to the old home during the copy
 python3 strict_move.py copy     --source-socket "$SRC" --target-socket "$DST" --files-dir "$FILES" --id-map "$NEW.id-map.json"
 python3 strict_move.py verify   --source-socket "$SRC" --target-socket "$DST"
-APPS=(--id-map "$NEW.id-map.json" --target-socket "$DST")
-python3 strict_move.py apps --check "${APPS[@]}" && python3 strict_move.py apps "${APPS[@]}"
+python3 strict_move.py apps --check && python3 strict_move.py apps
 ```
 
 `copy` and `verify` must both print `VERIFIED:` and exit 0. Then follow steps 7 to 10 of
 [docs/home-format-change.md](../../docs/home-format-change.md) (stop both nodes, swap the folders, install the service
-of the new build, install your apps again). Do not run `brew upgrade lastdb` in step 8 unless Homebrew already offers
+of the new build, install your apps again). Before you install your apps again in step 9, set People and Org up
+from a clean slate ([Apps start from a clean slate](#apps-start-from-a-clean-slate)). Do not run `brew upgrade lastdb` in step 8 unless Homebrew already offers
 the new build: Homebrew stable stays the old build (0.23.104) until the stable release of the new build is cut, and
 that build cannot read the new home. Step 8 has a one-line check that the `lastdb` on your PATH is the build in
 `$BIN`, and what to do when it is not. Then connect the new home to LastDB Cloud with the same account:
@@ -84,37 +84,35 @@ database (`ID MAP: <name> <old id> -> <new id>`) and writes the file named by `-
 }
 ```
 
-Apps that store a database id must be pointed at the new id from this file (see "Pointing apps at the new ids"
-below). A second `copy` writes only what is
-missing and gets the same new ids: the new node derives each owned database's creation salt from its old id.
+The id map is a record of the move: it lists each new id and the members to share with again. Only the home move
+proof reads it back (it checks that a second `copy` keeps every new id). Nothing reads it to change an app. A second `copy` writes only what is missing and
+gets the same new ids: the new node derives each owned database's creation salt from its old id.
 
-## Pointing apps at the new ids
+## Apps start from a clean slate
 
-`apps --id-map MAP --target-socket NEW.sock` (run while both nodes run, apps still stopped) names no app. It looks
-only where LastDB puts a database id for an app, or where an old id literally sits:
+This is a clean slate. Nothing carries an old database id over to the new home, and no step points an app at a new
+id. App-level setup that names a database (for example Org's database link in People, sharing, invitations) is set up
+again on the new home, from the app, as on a new install.
 
-| Where | What the step does |
-|---|---|
-| `<apps root>/<app>/data/databases/<id>/`, the per-database data folder the node gives an app bound to a database (`lastdb --db <id> app run`, the app_bind extension) | Renamed to `databases/<new id>`. A `<new id>` folder holding only an empty `tmp` is replaced; one holding more is a problem and that app is left as it is. |
-| Any other file under `<apps root>/<app>/data` whose name or bytes hold an old id | Listed (`APP ACTION:`) with the path and the database; not changed. The file is the app's. |
-| A record of a copied database whose field holds an old id (every record is read by key once on the new node) | Listed by app, schema, field and count; not changed. The app rewrites its own records with its own commands, from the id map. |
-| A folder or file naming a database that was not copied (joined) | Listed; it gets a new id only when its owner invites this home again. |
+The copy still copies every app's records, so an app record that names an old id would stay. People's database links
+(`people/DatabaseApp`, `people/DatabaseSetup`) name the old id and refuse a different one, so drop the data of the
+apps you set up again before you install them again (step 9 of
+[docs/home-format-change.md](../../docs/home-format-change.md)), with the new home running as the primary:
 
-It prints `REPOINT: ... nothing left to point` when no folder, file or record holds an old id; run it again with
-`--check` after each app's own step. Known places on 2026-12-15 (app sources at `main`):
+```sh
+SOCK="$(lastdb status --json | jq -r .socket)"
+for app in people org; do
+  curl -fsS --unix-socket "$SOCK" -H 'Content-Type: application/json' -H 'X-LastDB-Client: home-move' \
+    -d "{\"owner_app\":\"$app\"}" http://localhost/api/v1/schemas/drop; echo
+done
+```
 
-| App | Where it keeps a database id | Kind |
-|---|---|---|
-| people | records `people/DatabaseApp.database_id` (read by Org), `people/DatabaseSetup.database_id`, `people/Circle.links` (map keys), `people/DatabaseUpdate` range, `people/CirclePolicy` and `people/SharingUpdate` hash keys, `people/SharingRequest.request`, `people/PendingSharingRequest.database_id` | records |
-| people | invitation journal `$LASTDB_APP_DATA/invitations-v1/<hash>/<op>.json`, `invite.databaseId` | file |
-| vectorplace | `$LASTDB_APP_DATA/invitation-handles/<scope>/<request>.json` (`databaseId`), `canvas-labels/<scope>/<database id>.json` (the id is the file name); browser local storage keys | files |
-| org | none of its own: it reads People's `DatabaseApp` binding on each run | - |
-| kanban, remote | a `lastdb://` locator (a name, not an id) | records |
-| brain, lastsecrets, lastseek, lastcorp, papercuts, shipyard, situations, lastdb-browser | none | - |
-
-People's `DatabaseApp` and `DatabaseSetup` refuse a different id today, so People needs its own one-time step before
-those records can be pointed; the step above lists them. The node keeps no database id per app in the home:
-`app-grants.json` holds schemas, extensions and the data folder; `origin-app.json` holds an app id.
+`POST /api/v1/schemas/drop` with `owner_app` drops every schema that app owns in the personal database, with all of
+its records; the reply lists them under `dropped`. There is no `lastdb` CLI verb for it. This deletes all People data
+on the new home (contacts, circles, database links, sharing requests); the old home keeps it. Org owns no schema of
+its own (its database link is People's `DatabaseApp` record), so its drop lists nothing. Then run step 9: `lastdb
+app install` declares the apps' schemas again, empty. Set People up again (contacts, database setups), attach Org to
+its database again with `people db attach-app`, and share each owned database with its members again.
 
 ## Checks and refusals
 
@@ -137,9 +135,7 @@ those records can be pointed; the step above lists them. The node keeps no datab
 
 Every change to this folder runs, in log-sync-proofs (job `upgrade`, macOS):
 `scripts/operations/home_move_proof.py` with the stable 0.23.104 and with the pinned nightly as the old build, on a
-reference relay; and `scripts/operations/home_copy_proof.py` (20,000 records of the owner's size). The home move
-proof also runs the `apps --id-map` step on a synthetic apps folder and app record (step 4b) and checks that each
-place names the new id afterwards. LastDB Cloud
+reference relay; and `scripts/operations/home_copy_proof.py` (20,000 records of the owner's size). LastDB Cloud
 (lastdb-infra, `dev-frame-relay-proof.yml` job `home-move`) runs `home_move_proof.py --relay-url` against DEV daily
 and before each PROD deploy, where the old home also backs up to DEV first and a fresh home of the old build restores
 that old backup after the move.
