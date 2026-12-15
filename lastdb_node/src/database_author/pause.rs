@@ -77,3 +77,20 @@ impl DatabaseAuthor {
         }
     }
 }
+
+/// Proof builds only: true once the proof asked this process to sign its record writes as a
+/// newer LastDB would (`log_sync::proof_future`).
+#[cfg(feature = "proof-future-label")]
+static PROOF_NEEDS_RAISED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Proof builds only: sign every later record write of this process as one that needs this build.
+#[cfg(feature = "proof-future-label")]
+pub(crate) fn proof_raise_needs() {
+    PROOF_NEEDS_RAISED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(feature = "proof-future-label")]
+pub(super) fn proof_needs_raised() -> bool {
+    PROOF_NEEDS_RAISED.load(std::sync::atomic::Ordering::Relaxed)
+}

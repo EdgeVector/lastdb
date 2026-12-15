@@ -19,7 +19,6 @@
 //! must wait at. It stays so until the process ends.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::chain_author::{self, Authored};
 use super::chain_error::ChainError;
@@ -29,14 +28,6 @@ const ASK: &str = "proof-future-entry";
 const DONE: &str = "proof-future-entry.done";
 const RAISE: &str = "proof-raise-needs";
 const RAISED: &str = "proof-raise-needs.done";
-
-/// True once the proof asked this process to sign its record writes as a newer LastDB would.
-static NEEDS_RAISED: AtomicBool = AtomicBool::new(false);
-
-/// Whether a record write of this process is signed as one that needs this build's version.
-pub(crate) fn needs_raised() -> bool {
-    NEEDS_RAISED.load(Ordering::Relaxed)
-}
 
 fn folder(host: &Host, database_id: &str) -> PathBuf {
     host.home
@@ -48,7 +39,7 @@ fn folder(host: &Host, database_id: &str) -> PathBuf {
 pub(super) async fn author_if_asked(host: &Host, database_id: &str) {
     let folder = folder(host, database_id);
     if folder.join(RAISE).is_file() && !folder.join(RAISED).is_file() {
-        NEEDS_RAISED.store(true, Ordering::Relaxed);
+        crate::database_author::proof_raise_needs();
         // A version: no character of it needs a JSON escape.
         let said = format!("{{\"needs\":\"{}\"}}", mutation_log::THIS_BUILD);
         let _ = std::fs::write(folder.join(RAISED), said);

@@ -254,6 +254,7 @@
     "SIGNED_LOG_SHARE_INBOX_PREFIX": "share/inbox/",
     "SIGNED_LOG_SHARE_MINE_PREFIX": "share/mine/",
     "SIGNED_LOG_SHARE_RELAYS": "share/relays",
+    "SIGNED_LOG_SHARE_VERSIONS_PREFIX": "share/versions/",
     "TYPED_KEY_TEXT_END": "\u0001",
     "TYPED_KEY_TEXT_ESCAPE": "\u0002"
   },
@@ -4809,6 +4810,12 @@
       "root": "kv:metadata"
     },
     {
+      "at": "signed-log:share/versions/<signer>:<stream>",
+      "encoding": "12 bytes: needs(6) then written_by(6), each major(2) minor(2) patch(2) big-endian",
+      "foreign": "mutation_log::SeenVersions",
+      "root": "kv:metadata"
+    },
+    {
       "at": "signed-log:operation/grant/<sha256(scope)>",
       "encoding": "json",
       "root": "kv:metadata",
@@ -4861,7 +4868,7 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 22,
+    "HOME_FORMAT": 23,
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {
       "hex": "74797065642d72616e676573",
@@ -4880,8 +4887,8 @@
     "NODE_CLEANUP_VERSION": 1,
     "PRIVATE_LISTS_VERSION": 1,
     "RECORD_NODE_BYTES": {
-      "hex": "666f726d61743d32320a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a",
-      "utf8": "format=22\nhome=disk-run\ncas=disk-cas\n"
+      "hex": "666f726d61743d32330a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a",
+      "utf8": "format=23\nhome=disk-run\ncas=disk-cas\n"
     },
     "RECORD_PROFILE": 14,
     "RECORD_VALUE_VERSION": 3,

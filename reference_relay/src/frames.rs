@@ -30,7 +30,7 @@ enum Asked {
     /// The texts of the frames to read.
     View(Vec<String>),
     /// One direct data entry to sign.
-    SignData(SignData),
+    SignData(Box<SignData>),
 }
 
 /// A direct data entry to sign, and its place on a stream.
@@ -289,7 +289,7 @@ pub fn frame_tool() -> Result<String, String> {
             let views: Vec<Option<View<'_>>> = texts.iter().map(|text| view(text)).collect();
             serde_json::to_string(&views)
         }
-        Asked::SignData(request) => serde_json::to_string(&sign_data(request)?),
+        Asked::SignData(request) => serde_json::to_string(&sign_data(*request)?),
     }
     .map_err(|error| error.to_string())
 }

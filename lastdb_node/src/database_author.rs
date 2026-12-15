@@ -40,6 +40,8 @@ const NOT_OWNER: &str = "this node may not publish records in this database";
 mod member;
 mod pause;
 pub(crate) use member::{MemberWrite, MAX_MEMBER_CLIENT_FUTURE_SKEW_MS};
+#[cfg(feature = "proof-future-label")]
+pub(crate) use pause::proof_raise_needs;
 pub(crate) use pause::refusal as paused_refusal;
 type Birth = (EntryHash, u64);
 
@@ -336,7 +338,7 @@ pub(crate) fn sign_direct(
     };
     // A proof build signs the write as a newer LastDB would when the proof asked for it.
     #[cfg(feature = "proof-future-label")]
-    if crate::log_sync::proof_needs_raised() {
+    if pause::proof_needs_raised() {
         return mutation_log::author_data_as_newer(ctx, &identity.signing_key, body)
             .map_err(|error| error.to_string());
     }

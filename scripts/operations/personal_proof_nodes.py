@@ -85,10 +85,9 @@ class Relay:
     def __init__(self, binary, root, max_blob_bytes=None, extra=()):
         self.binary, self.data, self.port = binary, root / "relay-data", free_port()
         use_tool(binary)  # the proofs read and sign frames with the relay's own program
-        self.max_blob_bytes = max_blob_bytes
+        self.max_blob_bytes, self.extra = max_blob_bytes, list(extra)
         # `ROUTE=FIELD` for each route whose first request after the next start gets a 429.
         self.refuse_first = []
-        self.extra = list(extra)
         self.stderr = root / "relay.stderr"
         self.url = f"http://127.0.0.1:{self.port}"
         self.process = None

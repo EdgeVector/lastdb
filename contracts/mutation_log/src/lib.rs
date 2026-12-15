@@ -59,6 +59,7 @@ mod auth;
 mod author;
 mod creation;
 mod entry;
+mod entry_understood;
 mod frame;
 mod frame_body;
 mod grant_book;
