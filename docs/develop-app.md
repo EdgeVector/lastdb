@@ -48,21 +48,11 @@ exercises the actual app API and the manifest's grants on that build.
 
 ### Add a title field
 
-In `lastdb-app.json`, add `note_title` to the `Note` schema's `fields` list
-after `note_id` and `note_text`, and give it a type and a description.
+In `lastdb-app.json`, add a `note_title` entry to the `Note` schema's `fields`
+map, next to `note_id` and `note_text`, with a type and a description.
 
 ```json
-"fields": ["note_id", "note_text", "note_title"],
-"field_types": {
-  "note_id": "String",
-  "note_text": "String",
-  "note_title": "String"
-},
-"field_descriptions": {
-  "note_id": "Stable opaque identifier of this note.",
-  "note_text": "Body of the note.",
-  "note_title": "Title of the note."
-}
+"note_title": {"type": "String", "description": "Title of the note."}
 ```
 
 In `app.ts`, replace the `db.write` call with a write that includes `note_id`,

@@ -50,6 +50,41 @@ class PreviousBuildNode(Node):
         return result, elapsed, None
 
 
+def takes_list_form(socket):
+    """Whether the build behind `socket` predates the `fields` map declaration: an app API version
+    below the pre-freeze batch, as that build reports it."""
+    status, raw, _, _, _ = send_unix_request(socket, "GET", "/api/version", None,
+                                             {"X-LastDB-Client": "previous-build"}, timeout=60,
+                                             contract_check=False)
+    if status != 200:
+        raise RuntimeError(f"/api/version: HTTP {status}: {raw[:300]!r}")
+    version = json.loads(raw).get("app_api_version")
+    if type(version) is not int:
+        raise RuntimeError(f"/api/version names no app_api_version: {raw[:300]!r}")
+    return version < app_namespace.BATCH_APP_API
+
+
+# Each member of a declared field and the per-field map of the old list form that carries it.
+OLD_FIELD_MAPS = {"type": "field_types", "key": "field_keys", "description": "field_descriptions",
+                  "classifications": "field_classifications", "interest_category": "field_interest_categories",
+                  "version": "field_versions"}
+
+
+def old_list_form(schema):
+    """A declaration in the list form of a build from before the `fields` map: `schema_type`, a
+    `fields` list, and one map per field member (`field_types`, `field_keys`, ...). This contract
+    no longer has that form, so only an unchecked exchange with a previous build sends it."""
+    fields = schema["fields"]
+    old = {k: v for k, v in schema.items() if k != "fields"}
+    old["schema_type"] = "HashRange" if schema["record_keys"]["primary"]["kind"] == "hash_range" else "Hash"
+    old["fields"] = list(fields)
+    for member, old_name in OLD_FIELD_MAPS.items():
+        values = {name: field[member] for name, field in fields.items() if member in field}
+        if values:
+            old[old_name] = values
+    return old
+
+
 def previous_build(device):
     """Mark the node of `device` as a previous build: its exchanges are read unchecked."""
     device.node.__class__ = PreviousBuildNode

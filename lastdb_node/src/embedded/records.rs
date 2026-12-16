@@ -13,8 +13,8 @@ use fold_db::record_value::stamp_revision;
 use fold_db::schema::types::field::HashRangeFilter;
 use fold_db::schema::types::{CasExpectation, KeyValue, Mutation, MutationType, Schema};
 use lastdb_api::{
-    AppDeclareSchemaRequest, DatabasesSchema, DeclaredSchemaType, FieldValues,
-    SchemaFieldValueType, SchemaRecordKeyDefinition, SchemaRecordKeyKind, SchemaRecordKeys,
+    AppDeclareSchemaRequest, DatabasesSchema, DeclaredField, FieldValues, SchemaFieldValueType,
+    SchemaRecordKeyDefinition, SchemaRecordKeyKind, SchemaRecordKeys,
 };
 use serde_json::Value;
 
@@ -205,11 +205,18 @@ fn declare_request(name: &str, namespace: &str) -> AppDeclareSchemaRequest {
 }
 
 fn item_schema(name: &str) -> DatabasesSchema {
+    let field = |description: &str| DeclaredField {
+        field_type: SchemaFieldValueType::String,
+        key: None,
+        description: Some(description.into()),
+        classifications: Vec::new(),
+        interest_category: None,
+        version: Some(1),
+    };
     DatabasesSchema {
         name: name.to_owned(),
         descriptive_name: None,
         purpose_statement: None,
-        schema_type: Some(DeclaredSchemaType::Hash),
         record_keys: SchemaRecordKeys {
             primary: SchemaRecordKeyDefinition {
                 kind: SchemaRecordKeyKind::Hash,
@@ -217,21 +224,10 @@ fn item_schema(name: &str) -> DatabasesSchema {
             },
         },
         file_required: false,
-        fields: vec!["id".into(), "body".into()],
-        field_classifications: BTreeMap::new(),
-        field_descriptions: BTreeMap::from([
-            ("id".into(), "record id".into()),
-            ("body".into(), "record body".into()),
+        fields: BTreeMap::from([
+            ("id".into(), field("record id")),
+            ("body".into(), field("record body")),
         ]),
-        field_interest_categories: BTreeMap::new(),
-        field_types: BTreeMap::from([
-            ("id".into(), SchemaFieldValueType::String),
-            ("body".into(), SchemaFieldValueType::String),
-        ]),
-        field_keys: BTreeMap::new(),
-        field_hashes: BTreeMap::new(),
-        field_versions: BTreeMap::from([("id".into(), 1), ("body".into(), 1)]),
-        field_declarations: BTreeMap::new(),
     }
 }
 

@@ -31,18 +31,11 @@ def field(name, description, kind="String", key=None):
 
 
 def schema(name, record_keys, *fields):
-    """A declared schema in the stored list form."""
-    keys = {field_name: mark for field_name, _, _, mark in fields if mark}
-    declared = {
-        "name": name,
-        "schema_type": "HashRange" if record_keys["primary"]["kind"] == "hash_range" else "Hash",
-        "record_keys": record_keys,
-        "fields": [field_name for field_name, *_ in fields],
-        "field_types": {field_name: kind for field_name, kind, _, _ in fields},
-        "field_descriptions": {field_name: description for field_name, _, description, _ in fields},
-    }
-    if keys:
-        declared["field_keys"] = keys
+    """A declared schema: `fields` maps each name to its type, description and optional key mark."""
+    declared_fields = {}
+    for field_name, kind, description, mark in fields:
+        declared_fields[field_name] = {"type": kind, "description": description, **({"key": mark} if mark else {})}
+    declared = {"name": name, "record_keys": record_keys, "fields": declared_fields}
     return contract.validate("DatabasesSchema", declared)
 
 

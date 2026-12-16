@@ -34,9 +34,8 @@ def participant(action, argument=None):
         return socket_request(sock, "/app/x/databases", {
             "action": "declare_schema", "database": db, "app_id": "devdemo",
             "schema": {"name": "Note", "descriptive_name": "Note", "purpose_statement": "Developer note.",
-                       "schema_type": "Hash", "record_keys": {"primary": {"kind": "hash"}},
-                       "fields": ["text"], "field_types": {"text": "String"},
-                       "field_descriptions": {"text": "Note text."}}})
+                       "record_keys": {"primary": {"kind": "hash"}},
+                       "fields": {"text": {"type": "String", "description": "Note text."}}}})
     item = {"kind": "key", "database": db, "schema": SCHEMA, "key": {"hash": "offline-edit"}}
     if action == "read":
         result = socket_request(sock, "/app/read", {"reads": [item]})["results"][0]

@@ -23,34 +23,31 @@
     {
       "name": "Item",
       "purpose_statement": "One entry of a shared list. The list is the hash of the key.",
-      "schema_type": "HashRange",
       "record_keys": {
         "primary": {
           "kind": "hash_range",
           "range_type": "String"
         }
       },
-      "fields": [
-        "list_id",
-        "item_id",
-        "item_text",
-        "item_state"
-      ],
-      "field_types": {
-        "list_id": "String",
-        "item_id": "String",
-        "item_text": "String",
-        "item_state": "String"
-      },
-      "field_descriptions": {
-        "list_id": "List that holds the item. This is the hash of the key.",
-        "item_id": "Time-ordered identifier of the item. This is the range of the key.",
-        "item_text": "What to buy.",
-        "item_state": "Either open or done. Finds every item in one state."
-      },
-      "field_keys": {
+      "fields": {
+        "list_id": {
+          "type": "String",
+          "description": "List that holds the item. This is the hash of the key."
+        },
+        "item_id": {
+          "type": "String",
+          "description": "Time-ordered identifier of the item. This is the range of the key."
+        },
+        "item_text": {
+          "type": "String",
+          "description": "What to buy."
+        },
         "item_state": {
-          "alternate_key": true
+          "type": "String",
+          "key": {
+            "alternate_key": true
+          },
+          "description": "Either open or done. Finds every item in one state."
         }
       }
     }

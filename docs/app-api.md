@@ -592,7 +592,7 @@ requires the extension.
 - `include_full` and `include_definition_ids` are booleans. `true` is sent as that query flag.
 - Without the `databases` extension, `schemas` returns only entries whose canonical schema names match the app's `access.read` grant, using the same matcher as `/app/v6/read`. This includes `include_full: true` field metadata such as `field_classifications`. The schema `count`, `newer_identity_algo_schemas`, and `newer_identity_algo_count` are computed from those visible entries. An empty read grant returns an empty list. Database selection and a bound app socket's database restriction stay the same as record reads. This permission does not authorize schema declarations, database creation, sharing, or another databases action. Owner callers and apps with the `databases` extension keep their existing unfiltered metadata response.
 - `declare_schema` is allowed by the `databases` extension. An app that declared the extension may place a schema. The read list and the write list are not consulted for `declare_schema`. Those lists govern `/app/v6/read` and `/app/v6/write`.
-- On the app socket `declare_schema` takes an optional `app_id`. A present string is passed to the owner handler as that `app_id`. Omit the field and `app_id` is the calling app's id. The owner handler requires that name to be `{app_id}/{local}`, or a local name with no slash, which it prefixes with the app id. An app places a schema in another namespace by setting `app_id` to that namespace, with two cross-namespace limits: `retention` is only allowed on the calling app's own namespace (otherwise 403 `permission_denied`), and `field_keys` merge additively onto the installed schema — existing `field_keys` are always preserved when omitted, new sparse `field_keys` may be added on unmarked fields (up to the 16-key limit), and attempting to modify or clear an already-installed `field_key` is refused with 403 `permission_denied`. Those same cross-namespace limits apply on the owner socket (`owner.sock`) whenever the caller passes the optional `X-LastDB-App` header with a value different from `app_id` (used e.g. by `lastdb app install` on `POST /api/v2/apps/declare-schema`, `POST /api/v2/databases/{database}/apps/declare-schema`, and `POST /app/v6/x/databases` `declare_schema`); omit `X-LastDB-App` on `owner.sock` for unattributed owner authority. Without `app_id`, the owner handler refuses a foreign namespace: `invalid_request` and the message is `schema.name namespace must match request.app_id`. A missing or empty name is the owner handler's refusal. On the owner socket `app_id` is required. A missing or empty value is `app_id is required`.
+- On the app socket `declare_schema` takes an optional `app_id`. A present string is passed to the owner handler as that `app_id`. Omit the field and `app_id` is the calling app's id. The owner handler requires that name to be `{app_id}/{local}`, or a local name with no slash, which it prefixes with the app id. An app places a schema in another namespace by setting `app_id` to that namespace, with two cross-namespace limits: `retention` is only allowed on the calling app's own namespace (otherwise 403 `permission_denied`), and key marks (each declared field's `key`) merge additively onto the installed schema — existing marks are always preserved when omitted, new sparse marks may be added on unmarked fields (up to the 16-key limit), and attempting to modify or clear an already-installed mark is refused with 403 `permission_denied`. Those same cross-namespace limits apply on the owner socket (`owner.sock`) whenever the caller passes the optional `X-LastDB-App` header with a value different from `app_id` (used e.g. by `lastdb app install` on `POST /api/v2/apps/declare-schema`, `POST /api/v2/databases/{database}/apps/declare-schema`, and `POST /app/v6/x/databases` `declare_schema`); omit `X-LastDB-App` on `owner.sock` for unattributed owner authority. Without `app_id`, the owner handler refuses a foreign namespace: `invalid_request` and the message is `schema.name namespace must match request.app_id`. A missing or empty name is the owner handler's refusal. On the owner socket `app_id` is required. A missing or empty value is `app_id is required`.
 - `intent` is `catalog_sync`. Omit it for that value. `retention` sits beside `schema`, not inside it. It has `ttl_days` or `ttl_ms` (a whole number of seconds, in milliseconds), and optional `confirm_expire_existing`.
 - `grant`, `grants`, `heads`, `relays`, and `bootstrap_relay` are answered on this node from the signed log. `grantee` is a 64-character lowercase hex node key, or `any` (public read, which only `read` can give). `role` is `read`, `submit`, or `write`. Every grant has a grant end, `until_ms`, in milliseconds since the epoch (exclusive): in the future and at most one grant period (`period_ms`, default 24 hours) ahead, and one period after signing when omitted. `period_ms` is a default of this call and not a field of the signed grant, which carries its end only. The reply to `grant` and `remove_member`, and each member of `grants`, name a grant's fields as the request and the signed entry do: `until_ms`, `period_ms` (the time from signing to the end), `renew_until_ms`. `renew_until_ms` (renew-until, in the future) asks owner devices to renew the grant: in each sync turn, an owner device renews a grant whose newest grant ends within half a period while renew-until is ahead, copying its role and renew-until. A role change is a new grant, so a weaker role applies from the next period. `remove_member` writes a grant that copies the grantee's newest grant with renew-until now: renewal stops, and access ends at the current grant end. The relay checks only `until_ms`. `grant` authors a publisher-signed `grant` entry with this node's key and device, accepts it locally, appends it to the signed log, and wakes sync. `entry_hash` and `writer_seq` name that entry, and `until_ms`, `period_ms` and `renew_until_ms` describe it. Grants only add: a grantee holds the strongest role among its grants still in force, and a grant ends only when its `until_ms` passes. There is no revoke, and a weaker grant does not narrow a stronger one. `grant` and `remove_member` are served where this node's key may make grants (`may.grant` of the row); where it may not, they are 403 with the message `this node's key may not sign that entry in this database`. An unknown database is 404. Before this database has published its first snapshot, `grant`, `remove_member`, and `publication_status` answer 503 `busy` with a `Retry-After` header and the message `this database must publish its first snapshot before signing authority entries`. The node signs no authority entry. Send the same call again after the wait.
 - `grants` lists each member (`signer`, its node key) with its strongest role in force now, and `until_ms`, the latest end among its grants of that role or stronger; `any_until_ms` is the latest end of public read. A key whose grants have all ended, and a key that was never granted, are absent. `any` is `read` while public read is in force. `heads` and `relays` read the owner-signed tips (each head: `stream`, `seq`, `entry_id`) and the latest signed relays entry. `bootstrap_relay` returns the first signed relay URL and is 404 when no relays entry is held. It does not store the URL. This node syncs with `LASTDB_RELAY_URL` when that is set, and otherwise with the LastDB Cloud API in its saved cloud credentials, which serves `/relay/v3`.
@@ -1175,7 +1175,7 @@ capability sockets outside the home (`POST /api/v2/apps/bind`).
   On the owner socket (`owner.sock`), `X-LastDB-App` is optional and is honored
   for caller attribution on `declare_schema`, `POST /api/v2/apps/declare-schema`,
   and `POST /api/v2/databases/{id}/apps/declare-schema` (applying cross-namespace
-  `retention` and `field_keys` limits whenever `X-LastDB-App != app_id`).
+  `retention` and key mark limits whenever `X-LastDB-App != app_id`).
   While the app is still installed, `lastdb app install <app>`, `lastdb app
   upgrade <app>`, or a rollback registers the grant again. The registry poll
   does not. `lastdb app remove <app>` drops the grant on purpose. An app id is
@@ -1217,18 +1217,19 @@ A schema marks a field, and a read names the field. There are no key names,
 and an app sends no key value: LastDB computes each record's entry from the
 record, on every write, on every device, in the transaction of the write.
 
-The mark is the field's entry in the map `field_keys`, beside its type in
-`field_types`.
+The mark is the `key` member of the field's entry in the declaration's
+`fields` map, beside its `type`. A stored definition that the node returns
+reports the marks in its map `field_keys`.
 
 ```
-"fields": ["state", "symptom", "updated_at", "severity", "slug"],
-"field_types": { "state": "String", "symptom": "String", "updated_at": "DateTime",
-                 "severity": "Integer", "slug": "String" },
-"field_keys": {
-  "state":      { "alternate_key": { "order_by": [ "severity",
-                    { "field": "updated_at", "order": "largest_first" }, "slug" ] } },
-  "symptom":    { "alternate_key": true },
-  "updated_at": { "sorted": "largest_first" } }
+"fields": {
+  "state":      { "type": "String",
+                  "key": { "alternate_key": { "order_by": [ "severity",
+                    { "field": "updated_at", "order": "largest_first" }, "slug" ] } } },
+  "symptom":    { "type": "String", "key": { "alternate_key": true } },
+  "updated_at": { "type": "DateTime", "key": { "sorted": "largest_first" } },
+  "severity":   { "type": "Integer" },
+  "slug":       { "type": "String" } }
 ```
 
 - `"alternate_key": true` finds records by the field's value.
@@ -1252,7 +1253,7 @@ The mark is the field's entry in the map `field_keys`, beside its type in
 - The mark is not part of the schema's identity. `identity_hash` covers the
   name, the field names, `record_keys` and the file requirement.
   `definition_id` covers those and each field's type, description and version.
-  Neither covers `field_keys`, so marking a field does not make a new schema
+  Neither covers the marks, so marking a field does not make a new schema
   definition. `GET /api/v2/schemas?include_definition_ids=true` reports each
   schema's `field_keys` beside its `definition_id`; an install posts a schema
   again when its marks differ from the manifest's.
@@ -1321,12 +1322,21 @@ body to the database path. The reply is the same object.
 ```
 POST /api/v2/databases/{id}/apps/declare-schema
 
-{ "app_id": "social", "schema": { "name": "social/Comment", "schema_type": "Hash",
+{ "app_id": "social", "schema": { "name": "social/Comment",
   "record_keys": { "primary": { "kind": "hash" } },
-  "fields": ["id", "text"], "field_types": { "id": "String", "text": "String" },
-  "field_descriptions": { "id": "comment id", "text": "comment text" },
-  "field_versions": { "id": 1, "text": 1 } } }
+  "fields": {
+    "id":   { "type": "String", "description": "comment id", "version": 1 },
+    "text": { "type": "String", "description": "comment text", "version": 1 } } } }
 ```
+
+`schema` is the declaration. `fields` maps each field name to an object with
+a required `type` and optional `key` (the field's alternate-key or sort mark),
+`description`, `classifications` (a list), `interest_category`, and `version`
+(1 when omitted). Beside `fields`, a declaration has `name`, `record_keys`
+(required), and optional `descriptive_name`, `purpose_statement`, and
+`file_required`. The layout follows `record_keys.primary.kind`. The node
+computes the field hashes and the schema id. Any other member, such as the old
+`schema_type`, a `fields` list, or a `field_types` map, is refused.
 
 `intent` defaults to `catalog_sync`. `retention`, when present, sits beside
 `schema`, not inside it. A name that already contains a namespace is declared
@@ -1352,33 +1362,33 @@ Schema declarations follow a two-level model — **Declaration (by hash,
 `definition_id`) → Schema superset (by name)**:
 
 - A **Declaration** is one app's exact, immutable view of the fields and sparse
-  `field_keys` it knows how to read or write.
+  key marks it knows how to read or write.
 - A **Schema** (identified by name, e.g. `brain/Note`) is the database's live
   catalog — the monotonic superset of every compatible Declaration placed under
   that name:
   - **Immutable core (HTTP 409 on mismatch):** `owner_app_id`,
-    `descriptive_name`, `schema_type`, `file_required`, primary key shape
+    `descriptive_name`, `file_required`, primary key shape
     (`record_keys.primary`), types of overlapping fields (except `Any` narrowing
-    to a concrete type), and conflicting non-empty `field_descriptions`
+    to a concrete type), and conflicting non-empty field descriptions
     (omitting an optional description on an already-installed field preserves
     the installed description).
   - **Additive field union:** overlapping or disjoint field declarations under
     the same name merge into the union of fields and field metadata, keeping
     existing metadata for already-installed fields.
   - **No-op `reuse`:** when the installed Schema superset already contains every
-    field (with matching type) and every `field_key` in the incoming Declaration
+    field (with matching type) and every key mark in the incoming Declaration
     and no removal or edit is requested by the same-namespace app or owner, the
     node returns `resolution: "reuse"` without rewriting the store.
-  - **Sparse `field_keys` and namespace control:** alternate keys and sorted
+  - **Sparse key marks and namespace control:** alternate keys and sorted
     marks are sparse (records missing an indexed field simply have no index
     entry). Cross-namespace callers — on `apps.sock`, or on `owner.sock` when
     the optional `X-LastDB-App` header names an app different from `app_id` —
-    always preserve existing `field_keys`, may add new sparse `field_keys` on
+    always preserve existing marks, may add new sparse marks on
     unmarked fields (up to the 16-key limit), and are refused with HTTP 403
-    when attempting to modify or clear an already-installed `field_key` or
+    when attempting to modify or clear an already-installed mark or
     configure `retention`. Same-namespace callers and unattributed owner-socket
     calls (without a cross-namespace `X-LastDB-App` header) retain full control
-    over `field_keys` (and `retention`) on fields present in their Declaration
+    over key marks (and `retention`) on fields present in their Declaration
     while preserving extra fields and marks from other declarations that are
     absent from it.
 

@@ -21,34 +21,31 @@
     {
       "name": "Note",
       "purpose_statement": "A note that belongs to a notebook and may carry one attached file.",
-      "schema_type": "HashRange",
       "record_keys": {
         "primary": {
           "kind": "hash_range",
           "range_type": "String"
         }
       },
-      "fields": [
-        "notebook_id",
-        "note_id",
-        "note_title",
-        "note_tag"
-      ],
-      "field_types": {
-        "notebook_id": "String",
-        "note_id": "String",
-        "note_title": "String",
-        "note_tag": "String"
-      },
-      "field_descriptions": {
-        "notebook_id": "Notebook that holds the note. This is the hash of the key.",
-        "note_id": "Time-ordered identifier of the note. This is the range of the key.",
-        "note_title": "Short title of the note.",
-        "note_tag": "Label that finds every note that carries it, in any notebook."
-      },
-      "field_keys": {
+      "fields": {
+        "notebook_id": {
+          "type": "String",
+          "description": "Notebook that holds the note. This is the hash of the key."
+        },
+        "note_id": {
+          "type": "String",
+          "description": "Time-ordered identifier of the note. This is the range of the key."
+        },
+        "note_title": {
+          "type": "String",
+          "description": "Short title of the note."
+        },
         "note_tag": {
-          "alternate_key": true
+          "type": "String",
+          "key": {
+            "alternate_key": true
+          },
+          "description": "Label that finds every note that carries it, in any notebook."
         }
       }
     }

@@ -65,7 +65,7 @@ def schema(marks=None, types=None, alternates=None):
         field_types.setdefault(name, "String")
     descriptions = {name: "Marked field proof " + name for name in (types or TYPES)}
     keys = {"primary": {"kind": "hash"}}
-    body = v1.contract.declared_schema("Item", "Hash", keys, field_types, descriptions, marks)
+    body = v1.contract.declared_schema("Item", keys, field_types, descriptions, marks)
     if alternates:
         body["record_keys"]["alternates"] = dict(alternates)
     return body
