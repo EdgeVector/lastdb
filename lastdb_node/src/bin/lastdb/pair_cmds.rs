@@ -204,15 +204,17 @@ fn print_json<T: Serialize>(value: T, json: bool) -> Result<(), String> {
         serde_json::to_string(&value)
     } else {
         serde_json::to_string_pretty(&value)
-    };
-    println!("{}", text.map_err(|error| error.to_string())?);
+    }
+    .map_err(|error| error.to_string())?;
+    // Mark only after encode succeeds so a serialize Err still gets the envelope.
+    crate::uds_client::JSON_PRINTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    println!("{text}");
     Ok(())
 }
 
 fn print_value<T: Serialize>(value: &T) -> Result<(), String> {
-    println!(
-        "{}",
-        serde_json::to_string(value).map_err(|error| error.to_string())?
-    );
+    let text = serde_json::to_string(value).map_err(|error| error.to_string())?;
+    crate::uds_client::JSON_PRINTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    println!("{text}");
     Ok(())
 }

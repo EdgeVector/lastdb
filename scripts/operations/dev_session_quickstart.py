@@ -236,17 +236,98 @@ def proof(directory, catalog):
             run(source, "lastdb", "dev", "down", "--delete")
 
 
-def configure_catalog(environments, key_file, default_index):
-    """Pin a local default catalog and its ephemeral key in the CI-only build."""
+def configure_catalog(environments, key_file, default_index, node_index):
+    """Pin a local default catalog and a signed local node/v2 tree in the CI-only build.
+
+    After #2595 the product `node_index` is `/node/v2`, which is empty until a node-list
+    publish runs. The upgrade-rejected proof needs a stable list, so CI pins a file://
+    tree signed with an ephemeral key (same pattern as the local app catalog).
+    """
     default_index = default_index.resolve()
     default_index.mkdir(mode=0o700)
     catalog = Ed25519PrivateKey.generate()
     with os.fdopen(os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
         stream.write(catalog.private_bytes_raw())
+    node_key = write_local_node_index(node_index.resolve())
     config = json.loads(environments.read_text())
     config["environments"]["prod"]["registry_list_keys"] = [encode(catalog.public_key().public_bytes_raw())]
     config["environments"]["prod"]["registry_index"] = str(default_index)
+    config["environments"]["prod"]["node_index"] = f"file://{node_index.resolve()}"
+    config["environments"]["prod"]["node_release_keys"] = [encode(node_key)]
     environments.write_text(json.dumps(config, indent=2) + "\n")
+
+
+def write_local_node_index(directory):
+    """Write a grammar-2 stable list for this runner's target and return the public key bytes."""
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    signer = Ed25519PrivateKey.generate()
+    public = signer.public_key().public_bytes_raw()
+    system, machine = os.uname().sysname.lower(), os.uname().machine
+    if system == "darwin":
+        target = "aarch64-apple-darwin"
+    elif system == "linux" and machine in ("aarch64", "arm64"):
+        target = "aarch64-unknown-linux-gnu"
+    elif system == "linux":
+        target = "x86_64-unknown-linux-gnu"
+    else:
+        target = None
+    require(target, f"no node list target for {system}/{machine}")
+    releases = seed_node_releases(target)
+    now = datetime.now(timezone.utc)
+    doc = {
+        "kind": SIGNED_KINDS["NodeList"],
+        "channel": "stable",
+        "target": target,
+        "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "expires_at": (now + timedelta(days=14)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "environment": "prod",
+        "seq": 1,
+        "releases": releases,
+    }
+    payload = json_bytes(doc)
+    envelope = {
+        "alg": "ed25519",
+        "key_id": hashlib.sha256(public).hexdigest(),
+        "payload_sha256": hashlib.sha256(payload).hexdigest(),
+        "sig": sign_labeled(signer, doc["kind"], payload),
+    }
+    list_name, sig_name = (
+        SIGNED_OBJECTS["nodeList"][1].format(channel="stable", target=target),
+        SIGNED_OBJECTS["nodeListSig"][1].format(channel="stable", target=target),
+    )
+    list_path = directory / list_name
+    list_path.parent.mkdir(parents=True, exist_ok=True)
+    list_path.write_bytes(payload)
+    (directory / sig_name).write_bytes(json_bytes(envelope))
+    return public
+
+
+def seed_node_releases(target):
+    """Two active stable releases for the upgrade-rejected proof (local tree only)."""
+    oid = "4a5c90e9506c9896a47c2ed4756a4a5ec158ecd9"
+    digest = "2a627f4a569b64f123de45681277455a9fdf989e0618ab5787ef5457d7de744b"
+    binary = "e66085c809537494d9c8bf2ee60578d1b3a9062024ea12de2e42a3e38863faa5"
+    daemon = "8a66166801cac91f2aba44ed9944046da087cd7a936cfd927db917528e70e97a"
+    # Archive hosts are the allowlisted GitHub release prefixes in upgrade/list.rs.
+    base = "https://github.com/EdgeVector/homebrew-lastdb/releases/download"
+    rows = []
+    for version, published in (("0.23.104", "2026-12-11T20:15:50Z"), ("0.23.103", "2026-12-11T17:08:45Z")):
+        rows.append({
+            "version": version,
+            "source_git_oid": oid,
+            "published_at": published,
+            "archive_url": f"{base}/v{version}/lastdb-{target}.tar.gz",
+            "archive_sha256": digest,
+            "archive_bytes": 25610169,
+            "binaries": [
+                {"name": "lastdb", "sha256": binary, "size": 29061472},
+                {"name": "lastdbd", "sha256": daemon, "size": 29780208},
+            ],
+            "signing": "developer-id" if "apple-darwin" in target else "none",
+            "rollout": {"percent": 100, "started_at": published},
+            "status": "active",
+        })
+    return rows
 
 
 def main():
@@ -255,15 +336,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog-key", type=Path, required=True)
     parser.add_argument("--default-index", type=Path)
+    parser.add_argument("--node-index", type=Path, help="local node/v2 tree for the CI-only upgrade list")
     parser.add_argument("--registry-rehearsal", action="store_true", help="run the isolated publisher and recipient journey")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--configure", type=Path, metavar="ENVIRONMENTS")
     mode.add_argument("--cli", type=Path)
     args = parser.parse_args()
     if args.configure:
-        if args.default_index is None:
-            parser.error("--configure requires --default-index")
-        configure_catalog(args.configure, args.catalog_key, args.default_index)
+        if args.default_index is None or args.node_index is None:
+            parser.error("--configure requires --default-index and --node-index")
+        configure_catalog(args.configure, args.catalog_key, args.default_index, args.node_index)
         return
     cli = args.cli.resolve(strict=True)
     catalog = Ed25519PrivateKey.from_private_bytes(args.catalog_key.read_bytes())
