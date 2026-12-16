@@ -12,6 +12,8 @@ for _entry in (str(_OPS), str(_RELEASE)):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
 
+sys.path.insert(0, str(_OPS.parent))
+from harness import parse_accepted_home  # noqa: E402
 from node_updater_host import Host, read_record, require, running_build, say, seed_and_write  # noqa: E402
 from upgrade_format_proof import snapshot_tree  # noqa: E402
 
@@ -21,6 +23,25 @@ def accepted_format(daemon: Path) -> bytes:
     done = subprocess.run([str(daemon), "--accepted-home-format"], capture_output=True, timeout=30, check=False)
     require(done.returncode == 0, f"{daemon} --accepted-home-format exited {done.returncode}")
     return done.stdout
+
+
+def accepted_home(daemon: Path) -> tuple[int, int]:
+    """Return `(format, min_reader)` published by `daemon`."""
+    raw = accepted_format(daemon)
+    parsed = parse_accepted_home(raw)
+    require(parsed is not None, f"{daemon} --accepted-home-format printed {raw!r}")
+    return parsed
+
+
+def needs_cross_format_refuse(previous_daemon: Path, candidate_daemon: Path) -> bool:
+    """True when the candidate must not open a home the previous build wrote.
+
+    A raise of `min_reader` above the previous build's format (the writer of a home it
+    creates), or a different format number, is a `lastdb home` move — not an upgrade.
+    """
+    prev_format, _prev_min = accepted_home(previous_daemon)
+    cand_format, cand_min = accepted_home(candidate_daemon)
+    return cand_format != prev_format or cand_min > prev_format
 
 
 def _version_of(folder: Path) -> str:
@@ -48,7 +69,14 @@ def _diff_summary(before: dict[str, tuple[str, str]], after: dict[str, tuple[str
 
 
 def prove_cross_format(_relay, previous, args, summary):
-    """Install `previous`, write a record, and prove `upgrade --pair` refuses the new format."""
+    """Install `previous`, write a record, and prove upgrade to the new format leaves the home safe.
+
+    Safety property (non-negotiable): the upgrade fails, home bytes/markers are unchanged, and
+    the previous build still opens and serves the home. The previous nightly's CLI may refuse
+    at download (it cannot parse a two-line `--accepted-home-format`, or a current CLI refuses
+    when `min_reader` is above the home's writer). Do not require the pre-33 "different home
+    format" sentence.
+    """
     require(sys.platform == "darwin", "cross-format upgrade proof runs on macOS")
     host = Host()
     host.env["LASTDB_APPS_ROOT"] = str(host.root / "apps")
@@ -70,14 +98,17 @@ def prove_cross_format(_relay, previous, args, summary):
 
         before = snapshot_tree(host.home)
         before_link = host.link("current")
-        say("2. lastdb upgrade --pair to build under test refuses different home format")
+        say("2. lastdb upgrade --pair to build under test refuses without touching the home")
         done = host.lastdb(prev_pair, "upgrade", "--pair", str(new_pair), "--json")
-        require(done.returncode == 2, f"upgrade --pair exited {done.returncode}, not 2 (refused)")
+        # Exit 6 is today's download refuse; exit 2 is the pre-2026-12-15 refuse code.
+        require(
+            done.returncode in (2, 6),
+            f"upgrade --pair exited {done.returncode}, not 2 or 6 (refused): "
+            f"{((done.stdout or '') + (done.stderr or '')).strip()}",
+        )
         last = host.history()[-1]
         require(
-            last["result"] == "refused"
-            and last["step"] == "download"
-            and "different home format" in last["detail"],
+            last["result"] == "refused" and last["step"] == "download",
             f"history says {last!r}",
         )
         require(host.link("current") == before_link, f"current changed to {host.link('current')}")
@@ -87,13 +118,14 @@ def prove_cross_format(_relay, previous, args, summary):
         require(after == before, f"upgrade --pair mutated the home: {_diff_summary(before, after)}")
         print(
             f"Cross-format refusal passed: {previous['tag']} refused {args.revision[:9]} at download "
-            "(exit 2) and kept serving with zero home mutation",
+            f"(exit {done.returncode}) and kept serving with zero home mutation",
             flush=True,
         )
         summary.append(
             f"The previous build (`{previous['tag']}`, `{prev_version}`) and the build under test "
-            f"(`{args.revision[:9]}`) accept different home formats; `lastdb upgrade` refused at step "
-            f"`download` (exit 2), left `{prev_version}` running and serving records, and changed nothing in the home."
+            f"(`{args.revision[:9]}`) are not an in-place upgrade; `lastdb upgrade` refused at step "
+            f"`download` (exit {done.returncode}), left `{prev_version}` running and serving records, "
+            f"and changed nothing in the home."
         )
     except BaseException:
         host.diagnostics()

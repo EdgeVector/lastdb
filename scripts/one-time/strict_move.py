@@ -51,7 +51,8 @@ import time
 from strict_move_reads import (  # noqa: E402
     STRICT_API, call, catalog, database_rows, keys_of, selector, unified, version_info)
 from strict_move_apps import tidy_apps  # noqa: E402
-from strict_move_check import compare, new_counts, print_counts, write_id_map  # noqa: E402
+from strict_move_check import compare, new_counts, print_counts, schema_shape, write_id_map  # noqa: E402
+from strict_move_schema import strict_definition  # noqa: E402
 
 READ_BATCH = 64
 WRITE_BATCH = 100
@@ -65,10 +66,48 @@ def records_read(schema, keys, db=None, file_dir=None):
     return {"reads": [{"schema": schema, "key": key_input(k), **extra, **selector(db)} for k in keys]}
 
 
-def create_item(schema, key, record, db=None, file=None, inline_file=None):
-    """One create mutation of a `/app/write` request."""
-    return {"schema": schema, "op": "create", "key": key_input(key), "record": record, **selector(db),
+def create_item(schema, key, record, file=None, inline_file=None):
+    """One create mutation of a `/app/write` request. Database is named on the request, not here."""
+    return {"schema": schema, "op": "create", "key": key_input(key), "record": record,
             **({"file": file} if file else {}), **({"inline_file": inline_file} if inline_file else {})}
+
+
+# sock -> "request" (post-#2590) or "mutation" (older). Chosen once from the first refusal.
+_WRITE_DB_FORM = {}
+
+
+def write_body(sock, mutations, db=None):
+    """A `/app/write` body. Post-#2590 builds name `database` once on the request; older builds
+    name it on each mutation. The form is learned from the first write that needs a database."""
+    if not db:
+        return {"mutations": mutations}
+    form = _WRITE_DB_FORM.get(str(sock), "request")
+    if form == "mutation":
+        return {"mutations": [{**item, "database": db} for item in mutations]}
+    return {"database": db, "mutations": mutations}
+
+
+def flush_writes(sock, mutations, db=None):
+    """POST `/app/write`. Learn request- vs mutation-level `database` from a top-level refusal."""
+    if not mutations:
+        return
+    if not db:
+        call(sock, "/app/write", {"mutations": mutations})
+        return
+    key = str(sock)
+    form = _WRITE_DB_FORM.get(key, "request")
+    if form == "request":
+        try:
+            call(sock, "/app/write", {"database": db, "mutations": mutations})
+            _WRITE_DB_FORM[key] = "request"
+            return
+        except RuntimeError as error:
+            text = str(error)
+            # Top-level `database` unknown: older build expects it on each mutation.
+            if "unknown field `database`" not in text or "mutation" in text:
+                raise
+            _WRITE_DB_FORM[key] = "mutation"
+    call(sock, "/app/write", write_body(sock, mutations, db))
 
 
 REQUESTS = {  # operation id -> builder of its request body
@@ -76,35 +115,6 @@ REQUESTS = {  # operation id -> builder of its request body
     "databases": lambda database_id: {"action": "grants", "database": database_id},
     "databasesCreate": lambda name: {"name": name},
 }
-
-
-# The members of the strict declare form (`DatabasesSchema` in contracts/lastdb_api/src/schema_def.rs).
-STRICT_DEFINITION = {"name", "descriptive_name", "purpose_statement", "schema_type", "record_keys", "file_required",
-                     "fields", "field_classifications", "field_descriptions", "field_interest_categories", "field_types",
-                     "field_keys", "field_hashes", "field_versions", "field_declarations"}
-# What an old listing definition also carries and a declaration does not: the node computes the identity
-# and takes the owner app from the request.
-COMPUTED = {"identity_hash", "identity_hash_algo_version", "owner_app_id"}
-
-
-def strict_definition(name, old):
-    """The strict declare form of one old listing definition. The old form carried `record_keys.alternates`, always
-    empty on a pre-strict home (named alternate keys are declared as field marks in `field_keys`); anything else
-    with no strict form is refused, never dropped."""
-    unknown = sorted(set(old) - STRICT_DEFINITION - COMPUTED)
-    if unknown:
-        raise RuntimeError(f"{name}: the definition has members with no strict form: {unknown}")
-    keys = dict(old.get("record_keys") or {})
-    alternates = keys.pop("alternates", None)
-    if alternates:
-        raise RuntimeError(f"{name}: record_keys.alternates is not empty ({sorted(alternates)}); it has no strict form")
-    if set(keys) != {"primary"}:
-        raise RuntimeError(f"{name}: record_keys has members with no strict form: {sorted(set(keys) - {'primary'})}")
-    new = {k: v for k, v in old.items() if k not in COMPUTED and v not in (None, {}, [])}
-    new["record_keys"] = keys
-    if new.get("file_required") is False:
-        del new["file_required"]
-    return new
 
 
 def key_input(key):
@@ -158,15 +168,15 @@ def write_all(sock, schema, rows, db=None):
         for index, (key, (record, info, inline)) in enumerate(rows.items()):
             file = {k: v for k, v in info.items() if v} if info else None
             link = stage_inline(stage_dir, index, inline, schema, key) if inline and "data" in inline else None
-            item = create_item(schema, key, record, db, file, link)
+            item = create_item(schema, key, record, file, link)
             cost = len(json.dumps(item))
             if batch and (len(batch) >= WRITE_BATCH or size + cost > WRITE_BYTES):
-                call(sock, "/app/write", {"mutations": batch})
+                flush_writes(sock, batch, db)
                 batch, size = [], 0
             batch.append(item)
             size += cost
         if batch:
-            call(sock, "/app/write", {"mutations": batch})
+            flush_writes(sock, batch, db)
 
 
 def split_databases(sock):
@@ -234,7 +244,7 @@ def copy_database(args, src, dst, sdb, ddb, label, files, report):
     if args.mode != "plan":
         placed = catalog(dst, ddb)
         for name, row in wanted.items():
-            if placed.get(name, {}).get("field_keys") != row.get("field_keys"):
+            if schema_shape(placed.get(name, {})).get("field_keys") != schema_shape(row).get("field_keys"):
                 raise RuntimeError(f"{name}: the target holds other marked fields")
     problems, moved = [], 0
     for name in sorted(wanted):

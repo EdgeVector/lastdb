@@ -345,13 +345,19 @@ fn run() -> Result<(), String> {
     serve_node(rt, &home, cli.socket_path)
 }
 
-/// `lastdbd --accepted-home-format`: print this build's home format, `format=<n>` and a
-/// line feed. It opens a home whose marker says `min_reader` is at most `n`. `main` answers it as the first argument before logging, the home, any
-/// lock and the environment are touched, so it works while another node serves
-/// the home. `run` answers it in any other position, so the flag never boots a node.
+/// `lastdbd --accepted-home-format`: print this build's home format and its minimum reader
+/// format (`format=<n>` then `min_reader=<n>`, each with a line feed). A home opens when its
+/// `min_reader` is at most `format`, and a home whose `writer` is below this `min_reader`
+/// still holds an older shape: `lastdb upgrade` refuses that build. `main` answers the flag
+/// as the first argument before logging, the home, any lock and the environment are touched,
+/// so it works while another node serves the home. `run` answers it in any other position,
+/// so the flag never boots a node.
 fn print_accepted_home_format() -> std::io::Result<()> {
+    use fold_db::storage::disk_pack::{ACCEPTED_HOME_FORMAT_BYTES, HOME_MIN_READER};
+    use std::io::Write;
     let mut out = std::io::stdout().lock();
-    out.write_all(fold_db::storage::disk_pack::ACCEPTED_HOME_FORMAT_BYTES)?;
+    out.write_all(ACCEPTED_HOME_FORMAT_BYTES)?;
+    writeln!(out, "min_reader={HOME_MIN_READER}")?;
     out.flush()
 }
 

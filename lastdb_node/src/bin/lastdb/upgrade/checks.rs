@@ -323,22 +323,12 @@ fn collect_markers(home: &Path) -> Result<Vec<Vec<u8>>, StageError> {
     Ok(markers)
 }
 
-/// The home format a build says it opens: `lastdbd --accepted-home-format` prints
-/// `format=<n>` and a line feed.
-fn accepted_format(stdout: &[u8]) -> Option<u32> {
-    let digits = stdout.strip_prefix(b"format=")?.strip_suffix(b"\n")?;
-    let text = std::str::from_utf8(digits).ok()?;
-    if text.is_empty() || text.starts_with('0') || !text.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    text.parse().ok()
-}
-
 /// The build opens every store of the home: its home format (`lastdbd
-/// --accepted-home-format`) is at least the `min_reader` of every home marker. A home with no
-/// marker anywhere has never started, so there is nothing to compare. A marker that cannot
-/// be read or is not the marker form is refused: the check is never skipped on a home that
-/// has one.
+/// --accepted-home-format`) is at least the `min_reader` of every home marker, and its
+/// published `min_reader` is at most each store's `writer` (the home still holds that
+/// shape; a raised minimum reader is a `lastdb home` move). A home with no marker anywhere
+/// has never started, so there is nothing to compare. A marker that cannot be read or is
+/// not the marker form is refused: the check is never skipped on a home that has one.
 pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageError> {
     let markers = collect_markers(home)?;
     let received = home
@@ -359,12 +349,12 @@ pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageErro
         Duration::from_secs(15),
     )
     .map_err(StageError::Refused)?;
-    let format = if out.ok {
-        accepted_format(&out.stdout)
+    let accepted = if out.ok {
+        super::accepted_home::parse_accepted_home(&out.stdout)
     } else {
         None
     };
-    let Some(format) = format else {
+    let Some(accepted) = accepted else {
         return Err(refused(
             "this build cannot say which home format it opens (`--accepted-home-format` printed no `format=<n>`); it is refused",
         ));
@@ -375,10 +365,16 @@ pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageErro
                 "a home marker of this home is not `writer=<n>` and `min_reader=<n>`: the home is of an older home format or damaged, and this home is unchanged. Copy it once into a new home with `lastdb home` of the new build: https://github.com/EdgeVector/lastdb/blob/main/docs/home-format-change.md",
             ));
         };
-        if !marker.opened_by(format) {
+        if !marker.opened_by(accepted.format) {
             return Err(refused(format!(
-                "this home needs home format {} or newer and this build is home format {format}; it would misread the home, so it is refused and this home is unchanged",
-                marker.min_reader
+                "this home needs home format {} or newer and this build is home format {}; it would misread the home, so it is refused and this home is unchanged",
+                marker.min_reader, accepted.format
+            )));
+        }
+        if marker.writer < accepted.min_reader {
+            return Err(refused(format!(
+                "this build stores home format {} or newer and this home is home format {}; a release that raises the minimum reader is never an upgrade. Copy this home once into a new home with `lastdb home` of the new build: https://github.com/EdgeVector/lastdb/blob/main/docs/home-format-change.md",
+                accepted.min_reader, marker.writer
             )));
         }
     }

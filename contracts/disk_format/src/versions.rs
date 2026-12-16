@@ -38,9 +38,11 @@ manifest_consts! {
     /// to the home and never in a snapshot.
     pub const HOME_FORMAT_BYTES: &[u8] = b"writer=40\nmin_reader=40\n";
 
-    /// What `lastdbd --accepted-home-format` prints: `format=<HOME_FORMAT>` and a line feed.
-    /// `lastdb upgrade` of any build reads it and refuses a build whose format is below the
-    /// `min_reader` of a home marker.
+    /// The `format=<HOME_FORMAT>` line of `lastdbd --accepted-home-format`. The daemon also
+    /// prints `min_reader=<HOME_MIN_READER>` on the next line. `lastdb upgrade` refuses a
+    /// build whose format is below a home marker's `min_reader`, and refuses a build whose
+    /// published `min_reader` is above a home's `writer` (that home still holds the older
+    /// shape; move with `lastdb home`).
     pub const ACCEPTED_HOME_FORMAT_BYTES: &[u8] = b"format=40\n";
 
     /// The most bytes a home marker may have.

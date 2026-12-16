@@ -17,12 +17,20 @@ own, never lowering either. A release that only adds to what a home stores
 raises `writer` alone: `lastdb upgrade` installs it as usual, and a rollback to
 the older build still opens the home. Only a change that an older build would
 misread raises `min_reader`. That is the SQLite read and write version rule.
-`lastdbd --accepted-home-format` prints a build's home format (`format=40`),
-and `lastdb upgrade` refuses a build whose format is below the `min_reader` of
-any store of the home:
+`lastdbd --accepted-home-format` prints a build's home format and its minimum
+reader (`format=40` then `min_reader=40`). `lastdb upgrade` refuses a build whose
+format is below the `min_reader` of any store of the home:
 
 ```
 this home needs home format 41 or newer and this build is home format 40; it would misread the home, so it is refused and this home is unchanged
+```
+
+It also refuses a build whose published `min_reader` is above a store's `writer`
+(that home still holds the older shape; a raise of the minimum reader is never an
+in-place upgrade):
+
+```
+this build stores home format 40 or newer and this home is home format 39; a release that raises the minimum reader is never an upgrade. Copy this home once into a new home with `lastdb home` of the new build: https://github.com/EdgeVector/lastdb/blob/main/docs/home-format-change.md
 ```
 
 A home whose marker is the single `format=<n>` line of home format 32 or

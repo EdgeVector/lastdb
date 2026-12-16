@@ -5,8 +5,8 @@
 use super::run_node::{bad_admission, open_nofollow_read};
 use super::{StorageError, StorageResult};
 use crate::storage::format::{
-    HOME_FORMAT, HOME_FORMAT_FILE, LAYOUT_FILE, RECORD_PROFILE, RETIRED_NODE_MARKER,
-    RETIRED_SHARED_DIR, STAGED_HOME_FORMAT_FILE,
+    HOME_FORMAT, HOME_FORMAT_FILE, HOME_MIN_READER, LAYOUT_FILE, RECORD_PROFILE,
+    RETIRED_NODE_MARKER, RETIRED_SHARED_DIR, STAGED_HOME_FORMAT_FILE,
 };
 use disk_format::versions::{read_home_marker, HOME_MARKER_MAX_BYTES};
 use std::fs::{self, File, OpenOptions};
@@ -60,6 +60,17 @@ pub(super) fn require_home_format(root: &Path) -> StorageResult<()> {
         return Err(bad_admission(&format!(
             "the home needs home format {} or newer and this LastDB is home format {HOME_FORMAT}; install a newer LastDB",
             marker.min_reader
+        )));
+    }
+    // No build reads two home formats. A home whose writer is below this build's minimum
+    // reader still holds the older shape; refuse before raising the marker so a failed
+    // open never leaves a home the previous build cannot open.
+    if marker.writer < HOME_MIN_READER {
+        return Err(bad_admission(&format!(
+            "this home is home format {} and this LastDB stores home format {HOME_MIN_READER} or newer; \
+             copy it once into a new home with `lastdb home` of this build: \
+             https://github.com/EdgeVector/lastdb/blob/main/docs/home-format-change.md",
+            marker.writer
         )));
     }
     let raised = marker.after_open();
