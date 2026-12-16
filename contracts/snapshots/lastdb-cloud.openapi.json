@@ -5480,7 +5480,7 @@
         "operationId": "cliRegister",
         "parameters": [
           {
-            "description": "1 to 64 characters of A-Z a-z 0-9 _ -, chosen at random for one operation and sent unchanged with each retry of it. For 86400 seconds a repeat with the same key and body gets the first reply and changes nothing; the same key with another body is 409 conflict, field idempotency_key.",
+            "description": "1 to 64 characters of A-Z a-z 0-9 _ -, chosen at random for one operation and sent unchanged with each retry of it. For 86400 seconds a completed operation returns its original success on retry with the same key and body. Retry 503 with the same key and bytes. A different body or an unresolved prior outcome returns 409 conflict, field idempotency_key. Reconcile the account before starting another operation. Never automatically retry a conflict with a new key.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -5547,7 +5547,7 @@
                 }
               }
             },
-            "description": "The nonce was already used (field nonce), or the Idempotency-Key with another body (field idempotency_key)"
+            "description": "The nonce was already used (field nonce), or a reused key with different bytes or an unresolved outcome (field idempotency_key)"
           },
           "500": {
             "content": {
@@ -5898,7 +5898,7 @@
         "operationId": "developerKeysCreate",
         "parameters": [
           {
-            "description": "1 to 64 characters of A-Z a-z 0-9 _ -, chosen at random for one operation and sent unchanged with each retry of it. For 86400 seconds a repeat with the same key and body gets the first reply and changes nothing; the same key with another body is 409 conflict, field idempotency_key.",
+            "description": "1 to 64 characters of A-Z a-z 0-9 _ -, chosen at random for one operation and sent unchanged with each retry of it. For 86400 seconds a completed operation returns its original success on retry with the same key and body. Retry 503 with the same key and bytes. A different body or an unresolved prior outcome returns 409 conflict, field idempotency_key. Reconcile the account before starting another operation. Never automatically retry a conflict with a new key.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -5967,7 +5967,7 @@
                 }
               }
             },
-            "description": "The Idempotency-Key was used with another body (field idempotency_key)"
+            "description": "The Idempotency-Key has different request bytes or an unresolved outcome (field idempotency_key)"
           },
           "500": {
             "content": {
@@ -6165,7 +6165,7 @@
         "operationId": "developerEarningsCredit",
         "parameters": [
           {
-            "description": "1 to 64 characters of A-Z a-z 0-9 _ -, chosen at random for one operation and sent unchanged with each retry of it. For 86400 seconds a repeat with the same key and body gets the first reply and changes nothing; the same key with another body is 409 conflict, field idempotency_key.",
+            "description": "1 to 64 characters of A-Z a-z 0-9 _ -, chosen at random for one operation and sent unchanged with each retry of it. For 86400 seconds a completed operation returns its original success on retry with the same key and body. Retry 503 with the same key and bytes. A different body or an unresolved prior outcome returns 409 conflict, field idempotency_key. Reconcile the account before starting another operation. Never automatically retry a conflict with a new key.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -6234,7 +6234,7 @@
                 }
               }
             },
-            "description": "Requested credit exceeds available cleared earnings, or the Idempotency-Key was used with another body (field idempotency_key)"
+            "description": "Requested credit exceeds available cleared earnings, or the Idempotency-Key has different request bytes or an unresolved outcome (field idempotency_key)"
           },
           "500": {
             "content": {

@@ -58,11 +58,10 @@ class ApiError(RuntimeError):
 
 
 def _mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
-    """The first mismatch, or None. An object takes members its schema does not name unless the
-    schema closes it (every request type). An open enum (`x-lastdb-open`) also takes a value a
-    newer node may send: any string, or an object with one member."""
+    """Tagged objects include their fallback branch in the schema. Only other
+    open enums accept unfamiliar strings or externally tagged objects here."""
     problem = _shape_mismatch(schema, value, where)
-    if problem and isinstance(schema, dict) and schema.get("x-lastdb-open") is True:
+    if problem and isinstance(schema, dict) and schema.get("x-lastdb-open") is True and schema.get("type") != "object":
         if isinstance(value, str) or (isinstance(value, dict) and len(value) == 1):
             return None
     return problem
@@ -79,6 +78,12 @@ def _shape_mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
         return _mismatch(SCHEMAS[schema["$ref"].rsplit("/", 1)[1]], value, where)
     if value is None and schema.get("nullable"):
         return None
+    if "not" in schema and _mismatch(schema["not"], value, where) is None:
+        return f"{where}: matches an excluded schema"
+    for branch in schema.get("allOf", []):
+        problem = _mismatch(branch, value, where)
+        if problem:
+            return problem
     branches = schema.get("oneOf") or schema.get("anyOf")
     if branches:
         problems = [_mismatch(branch, value, where) for branch in branches]

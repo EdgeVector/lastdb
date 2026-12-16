@@ -1,7 +1,7 @@
 //! A blocking client for the LastDB API over the node's Unix socket. The Rust twin of
 //! `@lastdb/app-sdk`.
 //!
-//! Pin `lastdb_app_client = "=5.5.0"` under `[dependencies]` in `Cargo.toml`. The SDKs have their
+//! Pin `lastdb_app_client = "=7.8.0"` under `[dependencies]` in `Cargo.toml`. The SDKs have their
 //! own semver, apart from the app API version: a rise of the app or owner API version is a new
 //! major, and any other contract change a new minor.
 //! If a write returns [`ErrorCode::NeedsUpgrade`], prompt the user to upgrade LastDB

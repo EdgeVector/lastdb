@@ -10,10 +10,11 @@ use crate::scalar::ShareEnvironment;
 ///
 /// 1 to 64 characters of `A-Z a-z 0-9 _ -`, chosen at random by the client for one
 /// operation and sent again unchanged with each retry of it. For
-/// [`IDEMPOTENCY_KEEP_SECS`] LastDB Cloud answers a repeat with the same key and the same
-/// body with the first reply, status and body, and changes nothing. A repeat with the same key
-/// and another body is 409 `conflict`, field `idempotency_key`. Without the header every
-/// request is applied.
+/// [`IDEMPOTENCY_KEEP_SECS`] a completed operation returns its original success on a
+/// repeat with the same key and bytes. Retry 503 with the same key and bytes. Different
+/// bytes or an unresolved prior outcome return 409 `conflict`, field `idempotency_key`.
+/// Reconcile the account before starting another operation. Never automatically retry
+/// a conflict with a new key. Without the header each request is independent.
 pub const IDEMPOTENCY_KEY_HEADER: &str = "Idempotency-Key";
 /// How long LastDB Cloud keeps the first reply of an `Idempotency-Key`, in seconds.
 pub const IDEMPOTENCY_KEEP_SECS: u64 = 24 * 60 * 60;

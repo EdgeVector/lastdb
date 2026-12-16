@@ -29,6 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sdk_model  # noqa: E402
 from sdk_model import camel, pascal  # noqa: E402
+from sdk_replies import tagged_payloads  # noqa: E402
 
 OUT_TYPES = "lastdb_app_sdk/src/contract.generated.ts"
 OUT_SCHEMAS = "lastdb_app_sdk/src/contract.schemas.generated.ts"
@@ -44,7 +45,7 @@ SHAPE = {
 NARROW = {
     "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
     "minItems", "maxItems", "uniqueItems", "minLength", "maxLength", "pattern",
-    "minProperties", "maxProperties", "propertyNames",
+    "minProperties", "maxProperties", "propertyNames", "not",
 }
 # Keywords that carry prose only.
 PROSE = {"description", "title", "default", "examples", "deprecated", "readOnly", "writeOnly", "format"}
@@ -110,7 +111,7 @@ def walk(schema, path):
         if not isinstance(schema["items"], (dict, bool)):
             fail(path, "items must be one schema")
         walk(schema["items"], path + "/items")
-    for key in ("additionalProperties", "unevaluatedProperties", "propertyNames"):
+    for key in ("additionalProperties", "unevaluatedProperties", "propertyNames", "not"):
         if isinstance(schema.get(key), dict):
             walk(schema[key], f"{path}/{key}")
     for key in ("oneOf", "anyOf", "allOf", "prefixItems"):
@@ -164,14 +165,13 @@ def group(text):
     return f"({text})" if ("|" in text or "&" in text) else text
 
 
-# The type of an open enum (`x-lastdb-open`): the known values, and any other string a newer
-# node may send. `string & NonNullable<unknown>` keeps the known values in editor completion.
+# Keep editor completion for known values of open string enums.
 OPEN_STRING = "(string & NonNullable<unknown>)"
 
 
 def render_type(schema, path):
     base = render_closed_type(schema, path)
-    if isinstance(schema, dict) and schema.get("x-lastdb-open") is True:
+    if isinstance(schema, dict) and schema.get("x-lastdb-open") is True and schema.get("type") != "object":
         return f"{base} | {OPEN_STRING}"
     return base
 
@@ -357,6 +357,12 @@ def emit_schema(name, schema, nevers):
         fail(name, "schema name is not a TypeScript identifier")
     doc = comment(schema)
     head = f"/** {doc} */\n" if doc else ""
+    if payloads := tagged_payloads(name, schema, fail):
+        variants = " | ".join(f"({payload} & {{ kind: {literal(tag, name)} }})" for tag, payload in payloads.items())
+        return (
+            f"export type Known{name} = {variants};\n"
+            f"{head}export type {name} = Known{name} | {{ kind: string }};"
+        )
     if string_enum(schema):
         inner = ", ".join(literal(value, name) for value in schema["enum"])
         return (
@@ -372,7 +378,6 @@ def emit_schema(name, schema, nevers):
         body = "\n".join(lines)
         return f"{head}export interface {name} {{\n{body}\n}}"
     return f"{head}export type {name} = {render_type(schema, name)};"
-
 
 
 # The strict runtime check of a value against one contract schema.
@@ -432,15 +437,10 @@ function declaredProperties(schema: ContractSchema): Set<string> {
   return names;
 }
 
-/**
- * The first mismatch between `value` and `schema`, or `null` when the value conforms. An open
- * enum (`x-lastdb-open`) also takes a value a newer node may send: any string, or an object
- * with one member. An object takes members its schema does not name unless the schema closes it
- * (`additionalProperties: false`, every request type).
- */
+/** Tagged objects have a fallback in the schema itself. Never relax their payload checks. */
 function check(schema: Schema, value: unknown, path: string): string | null {
   const problem = checkShape(schema, value, path);
-  if (problem === null || typeof schema === 'boolean' || schema['x-lastdb-open'] !== true) return problem;
+  if (problem === null || typeof schema === 'boolean' || schema['type'] === 'object' || schema['x-lastdb-open'] !== true) return problem;
   if (typeof value === 'string') return null;
   if (isPlainObject(value) && Object.keys(value).length === 1) return null;
   return problem;
@@ -451,6 +451,9 @@ function checkShape(schema: Schema, value: unknown, path: string): string | null
   if (schema === false) return `${path}: no value is allowed here`;
   const ref = schema['$ref'];
   if (typeof ref === 'string') return check(resolve(ref), value, path);
+  if ('not' in schema && check(schema['not'] as Schema, value, path) === null) {
+    return `${path}: matches an excluded schema`;
+  }
 
   const nullable = schema['nullable'] === true;
   if (nullable && value === null) return null;
@@ -738,6 +741,12 @@ const ERROR_HTTP_STATUS: Readonly<Record<string, number>> = @@ERROR_HTTP_STATUS@
 /** True for a code this SDK knows. A newer node may send another; it is read as it is. */
 export function knownCode(code: string): boolean {
   return Object.prototype.hasOwnProperty.call(ERROR_HTTP_STATUS, code);
+}
+
+/** Narrow a refusal detail before switching on its kind. */
+export function isKnownErrorDetail(value: unknown): value is C.KnownErrorDetail {
+  return isPlainObject(value) && typeof value.kind === 'string' &&
+    @@DETAIL_KINDS@@.includes(value.kind) && contractMismatch('ErrorDetail', value) === null;
 }
 
 /** The node refused the call with one `ErrorEnvelope`. Each code has its own subclass, such as {@link BusyError}. */
@@ -1432,7 +1441,7 @@ def render_client(model):
     statics = {
         "SOCKET_RULE", "Env", "resolveSocketPath", "resolveAppId", "LastDbError", "TransportError",
         "ContractMismatchError", "NodeVersionError", "RetryPolicy", "RETRY_POLICY", "NO_RETRY",
-        "RETRYABLE_CODES", "knownCode", "AppApiError", "apiError", "SplitCallError", "contractMismatch",
+        "RETRYABLE_CODES", "knownCode", "isKnownErrorDetail", "AppApiError", "apiError", "SplitCallError", "contractMismatch",
         "ClientOptions", "CallerHeaders", "CallOptions", "LastDbClient", "connect", "AppClient", "OwnerClient", "connectApp", "connectOwner",
     }
     if exported & statics:
@@ -1445,6 +1454,7 @@ def render_client(model):
         CLIENT_HEAD.replace("@@SOCKET@@", socket_obj)
         .replace("@@RETRY@@", retry_obj)
         .replace("@@ERROR_HTTP_STATUS@@", ts_literal(errors["statuses"]))
+        .replace("@@DETAIL_KINDS@@", json.dumps(list(tagged_payloads("ErrorDetail", schemas["ErrorDetail"], fail))))
         .replace("@@RETRYABLE@@", "[" + ", ".join(ts_literal(c) for c in errors["retryable"]) + "]")
     )
     rest = (

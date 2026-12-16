@@ -6,16 +6,12 @@ for the existing runtime contracts live under `contracts/snapshots/` and are che
 the `contracts` job (`scripts/ci/check_contracts.py` in
 `.github/workflows/ci-required.yml`).
 
-**Clean-slate protocol (Tom, 2026-12-14).** CI no longer holds a contract to its earlier
-shape. The version rules 1 and 2 below, the additive-only rule of the frozen commands,
-the closed-record audit of the documents, the pinned documents of relay
-protocols 1 to 3, the signing vectors and the comparison with the deployed LastDB Cloud are
-removed from CI. CI checks that each committed snapshot equals what the crates
-generate, and a changed disk format manifest or schema id comes with a higher `HOME_FORMAT`
-(the home marker's writer format; `HOME_MIN_READER` rises only for a change an older build would
-misread, and `lastdb upgrade` refuses a build below a home's minimum reader format). The
-text below about rules 1 and 2, frozen forms and relay compatibility describes the contracts
-before the clean slate. SDK publication has its own check below.
+**Compatibility baseline.** The first commit on the main branch that adds
+`contracts/freeze.toml` establishes the baseline. Review the proposed contracts
+and release evidence together before accepting that commit. The required
+contracts job compares each subsequent change against both that commit and
+the immediate base. Regenerating the snapshots cannot authorize a breaking
+change. See [the freeze procedure](../docs/runbooks/contract-freeze.md).
 
 **SDK publication.** When either socket OpenAPI document or `contracts/lastdb_api/src/`
 changes, `sync_contracts.py` prepares a new version for the TypeScript SDK, Rust client
@@ -38,10 +34,7 @@ are the contract.
 
 ## The five contracts
 
-CI regenerates each snapshot from the crates and requires byte equality. Each contract has one
-version number. Until 2026-12-14 `scripts/ci/check_contracts.py` held it to one of two rules
-against the base commit; now only `HOME_FORMAT` has a rule (it rises when a Home snapshot changes; `HOME_MIN_READER`
-rises only with a declared reason).
+CI regenerates each snapshot from the crates and requires byte equality.
 
 | Contract | The two sides | Number | Snapshot | Rule |
 |---|---|---|---|---|
@@ -51,27 +44,19 @@ rises only with a declared reason).
 | Cloud API | a node or CLI, LastDB Cloud | `CLOUD_API_VERSION` | `lastdb-cloud.openapi.json` | 2 |
 | Home | a node and its own disk | `HOME_FORMAT` | `disk-format.manifest.json`, `schema-ids.json` | 1 |
 
-- **Rule 1** (the two sides are one build, or the bytes are stored): the snapshot changed if and
-  only if the number changed. Both sockets exclude description text from the version
-  decision. Regeneration compares every byte, including prose.
-- **Rule 2** (the two sides are released apart): what exists never changes. A new path, schema or
-  action is an addition and needs no new number. A change to anything that exists, or a removal,
-  needs a higher number, and a higher number without such a change is refused. `description` text
-  is not a shape.
-
-An action addition must extend both action maps together. Its new request type must
-select the new action as a required field, and its reply must belong to the corresponding reply union. An existing
-action keeps its request and reply types. Other unions, including read results, stay closed.
-
-A number only rises. The five numbers are edited by hand, and the gate fails in both directions, so
-a number cannot drift from its snapshot. A run of the gate without a base commit fails.
+- **Rule 1.** Preserve stored values, schema identities and signed bytes. A compatible
+  storage addition can raise the writer format while retaining the frozen minimum reader.
+- **Rule 2.** Preserve published route versions, requests, replies, actions, error
+  mappings, CLI bindings and existing behavior. New operations and optional fields
+  may extend the contract. Requests remain strict. A reader ignores unfamiliar
+  reply metadata and uses the declared fallback for an open enum. Changes that
+  affect interpretation need explicit feature negotiation before sending.
 
 Who checks which number:
 
 - **App clients** check `APP_API_VERSION` only. A node binds only an app whose manifest
   declares it, the registry files a listing under it, and `checkVersion()` / `check_version()`
-  compare nothing else. The major version of `@lastdb/app-sdk`, `lastdb_app_client` and
-  `lastdb_api` is `APP_API_VERSION`.
+  compare nothing else. The SDK packages share an independent semantic version.
 - **`API_VERSION`** belongs to one LastDB build: the `lastdb` CLI and the daemon. Rust and TypeScript
   owner clients also check it before each administrative call. Health and version
   remain available for discovery. App operations only depend on the app version.
@@ -79,8 +64,7 @@ Who checks which number:
   the flags for each frozen command.
 - **A node and LastDB Cloud** are released apart. LastDB Cloud serves everything a released node
   speaks, which rule 2 makes possible: within one `PROTOCOL` and one `CLOUD_API_VERSION` the
-  shapes a released node uses do not change. A changed relay shape is a new protocol under a new
-  path prefix.
+  shapes a released node uses do not change. A new feature must preserve the published shapes.
 - **A node and its home**: the home marker states a writer format and a minimum reader format. A
   build opens a home when its `HOME_FORMAT` is at least the home's minimum reader format, and
   `lastdb upgrade` refuses any other build. A stored addition raises only `HOME_FORMAT` and needs
@@ -127,20 +111,17 @@ The node also answers the unversioned forms that released apps, SDKs and builds 
 retire step, in `lastdb_api/src/route/aliases.rs`, and retire after move day
 (`scripts/one-time/README.md`). A CLI call of `any_build` (the home copy, the upgrade steps) that
 gets 404 `no route has this path` from a daemon of an older build sends the alias form once more.
-The registry files listings and SDK majors by `APP_API_VERSION`.
+The registry files listings by `APP_API_VERSION`.
 
-Group incompatible changes to the same contract into one release. Preserve
-released snapshots. Check the registry and dependent apps before upgrading
-an installation. A new route or schema can be added within the current
-version when it leaves existing operations and types unchanged. Publish newer
-SDK packages for those additions so clients can use them. The SDK major stays
-equal to `APP_API_VERSION`.
+Keep the app version stable when adding features. Publish updated SDKs so apps
+can opt in. The SDK version used in the starter and the documented examples
+must already be available from both package registries.
 
 ## Crates and snapshots
 
 The canonical job checks every OpenAPI document for a matching version,
 unique operation IDs, success responses, local references that resolve
-and closed records whose required members are declared. Typed dictionaries
+and the declared request and reply shapes. Typed dictionaries
 remain available for data keyed by names supplied at runtime. The disk
 manifest receives the same record and reference checks. An app behavior
 keeps its ID and introduction version within a release line.

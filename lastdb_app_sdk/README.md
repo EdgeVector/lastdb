@@ -17,7 +17,7 @@ OpenAPI documents (`contracts/snapshots/lastdb-app-api.openapi.json` and
 
 - `src/contract.generated.ts`: every request and reply type, the versions and the limits;
 - `src/contract.schemas.generated.ts`: the schemas as data, which the client checks every
-  request and every reply against (every object is closed);
+  request and reply against. Requests are strict. Replies can carry extra fields.
 - `src/client.generated.ts`: `LastDbClient` with one method for each route and one for each
   action of `/app/v6/x/databases` and `/app/v6/x/mailbox`, the headers each route declares, one error
   class for each refusal code, the retry policy, the read and write list limits, and the socket
@@ -32,8 +32,8 @@ same methods.
 
 An app checks one version. `LASTDB_APP_API_VERSION` must equal the node's `app_api_version`
 exactly; `checkVersion()` asks `GET /app/v6/version`, checks it and throws `NodeVersionError` otherwise. There is no supported
-range. The node's `api_version` belongs to one LastDB build and the app route does not carry it: within one app API
-version, what exists in the app API never changes, so the SDK's major version is the app API version.
+range. The node's `api_version` identifies its owner API. The SDK has its
+own semantic version. SDK 7.8.0 speaks App API 6 and Owner API 2.
 
 ## Install
 
@@ -41,10 +41,10 @@ For a new app, start with [Build and publish a LastDB app](https://github.com/Ed
 For an existing app, install the exact version from npm and commit the lockfile.
 
 ```bash
-bun add --exact @lastdb/app-sdk@5.5.0
+bun add --exact @lastdb/app-sdk@7.8.0
 ```
 
-SDK 5.5.0 reports `needs_upgrade` as `NeedsUpgradeError`. Prompt the user to
+The SDK reports `needs_upgrade` as `NeedsUpgradeError`. Prompt the user to
 upgrade LastDB before retrying the write.
 
 See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)

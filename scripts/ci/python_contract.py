@@ -32,7 +32,7 @@ METHODS = ("get", "post", "put", "patch", "delete")
 ALLOWED = {
     "$ref", "type", "enum", "const", "nullable", "minimum", "maximum", "minLength",
     "maxLength", "pattern", "minItems", "maxItems", "uniqueItems", "items", "required",
-    "properties", "additionalProperties", "minProperties", "maxProperties", "oneOf", "anyOf",
+    "properties", "additionalProperties", "minProperties", "maxProperties", "oneOf", "anyOf", "allOf", "not",
 }
 PROSE = {"description", "title", "default", "examples", "format"}
 SCHEMA_PREFIX = "#/components/schemas/"
@@ -61,9 +61,9 @@ def strip(schema, where):
             out[key] = value
         elif key == "properties":
             out[key] = {name: strip(sub, f"{where}.{name}") for name, sub in value.items()}
-        elif key in ("items", "additionalProperties"):
+        elif key in ("items", "additionalProperties", "not"):
             out[key] = strip(value, f"{where}/{key}")
-        elif key in ("oneOf", "anyOf"):
+        elif key in ("oneOf", "anyOf", "allOf"):
             out[key] = [strip(sub, f"{where}/{key}/{i}") for i, sub in enumerate(value)]
         else:
             out[key] = value

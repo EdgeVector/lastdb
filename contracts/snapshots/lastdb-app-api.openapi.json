@@ -1906,18 +1906,99 @@
         "description": "The extra data of a refusal, tagged by `kind`. A client reads a `kind` it does not know as\n[`ErrorDetail::Unknown`] and acts on the error's `code` alone.",
         "oneOf": [
           {
-            "$ref": "#/components/schemas/CasConflictDetail"
+            "additionalProperties": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CasConflictDetail"
+              }
+            ],
+            "properties": {
+              "kind": {
+                "const": "cas_conflict",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           },
           {
-            "$ref": "#/components/schemas/FieldValueTooLargeDetail"
+            "additionalProperties": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FieldValueTooLargeDetail"
+              }
+            ],
+            "properties": {
+              "kind": {
+                "const": "field_value_too_large",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           },
           {
-            "$ref": "#/components/schemas/StorageFullDetail"
+            "additionalProperties": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StorageFullDetail"
+              }
+            ],
+            "properties": {
+              "kind": {
+                "const": "storage_full",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           },
           {
-            "$ref": "#/components/schemas/UnknownFieldsDetail"
+            "additionalProperties": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UnknownFieldsDetail"
+              }
+            ],
+            "properties": {
+              "kind": {
+                "const": "unknown_fields",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "kind": {
+                "not": {
+                  "enum": [
+                    "cas_conflict",
+                    "field_value_too_large",
+                    "storage_full",
+                    "unknown_fields"
+                  ]
+                },
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           }
         ],
+        "type": "object",
         "x-lastdb-open": true
       },
       "ErrorEnvelope": {

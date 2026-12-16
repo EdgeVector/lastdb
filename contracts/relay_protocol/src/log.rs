@@ -184,37 +184,32 @@ pub enum ReadItem {
 
 impl<'de> Deserialize<'de> for ReadItem {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        /// The members of any item: a reader takes the ones of its kind and ignores the rest.
+        // Select the kind before interpreting any payload field. An unfamiliar item
+        // may use the names `entry` and `segment` for entirely different shapes.
         #[derive(Deserialize)]
-        struct Raw {
-            kind: String,
-            #[serde(default)]
-            entry: Option<String>,
-            #[serde(default)]
-            segment: Option<SegmentRef>,
+        #[serde(tag = "kind", rename_all = "snake_case")]
+        enum Raw {
+            Entry {
+                entry: String,
+            },
+            Segment {
+                segment: SegmentRef,
+            },
+            #[serde(other)]
+            Unknown,
         }
-        let raw = Raw::deserialize(deserializer)?;
-        match raw.kind.as_str() {
-            "entry" => {
-                let text = raw
-                    .entry
-                    .ok_or_else(|| serde::de::Error::missing_field("entry"))?;
-                match SignedEntry::from_text(&text) {
-                    Ok(entry) => Ok(Self::Entry {
-                        entry: Box::new(entry),
-                    }),
-                    Err(mutation_log::EntryReadError::Invalid(
-                        mutation_log::FrameError::UnknownFormat(_),
-                    )) => Ok(Self::Unknown),
-                    Err(error) => Err(serde::de::Error::custom(error)),
-                }
-            }
-            "segment" => Ok(Self::Segment {
-                segment: raw
-                    .segment
-                    .ok_or_else(|| serde::de::Error::missing_field("segment"))?,
-            }),
-            _ => Ok(Self::Unknown),
+        match Raw::deserialize(deserializer)? {
+            Raw::Entry { entry } => match SignedEntry::from_text(&entry) {
+                Ok(entry) => Ok(Self::Entry {
+                    entry: Box::new(entry),
+                }),
+                Err(mutation_log::EntryReadError::Invalid(
+                    mutation_log::FrameError::UnknownFormat(_),
+                )) => Ok(Self::Unknown),
+                Err(error) => Err(serde::de::Error::custom(error)),
+            },
+            Raw::Segment { segment } => Ok(Self::Segment { segment }),
+            Raw::Unknown => Ok(Self::Unknown),
         }
     }
 }
