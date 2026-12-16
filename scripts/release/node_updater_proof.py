@@ -144,7 +144,7 @@ def step_install(host, base, base_dir, bootstrap, channel, results):
     note = f"proof-{os.urandom(6).hex()}"
     seed_and_write(host.sock, note)
     require(read_record(host.sock)["note"] == note, "the known record does not read back")
-    require(running_build(host.sock) == base["version"], "the installed build is not running")
+    require(running_build(host.sock, legacy=not bootstrap) == base["version"], "the installed build is not running")
     results.append(f"1 install {base['version']}: ok")
     return note
 
