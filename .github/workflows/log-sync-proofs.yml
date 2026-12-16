@@ -444,6 +444,14 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-bin "$PWD/target/debug/reference_relay" \
             --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
+      - name: An API 5 home is copied and verified on a fresh home of the build under test
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/home-copy-api5"
+          mkdir -p "$OUT"
+          python3 scripts/operations/home_copy_api5_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
       # Move day of the unified protocol (step 8): a home of each old-protocol build the owner's homes run
       # (stable 0.23.104, the alpha install; the pinned nightly, the primary) moves to a fresh home of the
       # build under test with scripts/one-time/strict_move.py; every database gets a new id, the copy

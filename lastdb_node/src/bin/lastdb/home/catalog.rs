@@ -179,8 +179,7 @@ fn read_keys_page(
     item: ReadItem,
     schema: &str,
 ) -> Result<lastdb_api::read::ReadKeysPage, String> {
-    let reply = client(socket)
-        .call::<ReadRoute>(&lastdb_api::read::ReadRequest { reads: vec![item] })
+    let reply = read(socket, &lastdb_api::read::ReadRequest { reads: vec![item] })
         .map_err(|error| format!("{schema}: {}", describe(&error)))?;
     match reply.results.into_iter().next() {
         Some(ReadResult::Keys(page)) => Ok(page),
@@ -188,6 +187,19 @@ fn read_keys_page(
             Err(format!("{schema}: {}", describe(&envelope.error)))
         }
         _ => Err(format!("{schema}: the key listing reply has no keys page")),
+    }
+}
+
+/// Read through the source daemon's contract. API 5 has untagged read items and replies.
+pub(super) fn read(
+    socket: &Endpoint,
+    request: &lastdb_api::ReadRequest,
+) -> Result<lastdb_api::ReadReply, lastdb_api::Error> {
+    let client = client(socket);
+    if socket.version.app_api_version == 5 {
+        super::previous_read::read(&client, request)
+    } else {
+        client.call::<ReadRoute>(request)
     }
 }
 

@@ -10,6 +10,7 @@ mod catalog;
 mod flow;
 mod ops;
 mod previous_catalog;
+mod previous_read;
 mod records;
 mod report;
 
