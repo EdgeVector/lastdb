@@ -238,9 +238,14 @@ impl CloudApiError {
     }
 
     /// Whether a client sends the same request again after a reply of `status` with this body.
+    /// An unrecognized code is decided by the status alone; `retryable` counts only for a
+    /// recognized code.
     #[must_use]
     pub fn should_retry(&self, status: u16) -> bool {
-        self.retryable || (self.code == CloudErrorCode::Unknown && retry_by_status(status))
+        if self.code == CloudErrorCode::Unknown {
+            return retry_by_status(status);
+        }
+        self.retryable
     }
 
     /// The text for a person. `None` when it is empty, longer than [`MAX_ERROR_TEXT_BYTES`] or
