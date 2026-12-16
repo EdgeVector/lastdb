@@ -48,7 +48,7 @@ import sys
 import tempfile
 import time
 
-from strict_move_reads import wire_keys, wire_type  # noqa: E402
+from strict_move_reads import strict_definition  # noqa: E402
 from strict_move_reads import (  # noqa: E402
     STRICT_API, call, catalog, database_rows, keys_of, selector, unified, version_info)
 from strict_move_apps import tidy_apps  # noqa: E402
@@ -77,57 +77,6 @@ REQUESTS = {  # operation id -> builder of its request body
     "databases": lambda database_id: {"action": "grants", "database": database_id},
     "databasesCreate": lambda name: {"name": name},
 }
-
-
-# The members of an old listing definition that the declaration carries over (`DatabasesSchema` in
-# contracts/lastdb_api/src/schema_def.rs takes them as one `fields` map).
-STRICT_DEFINITION = {"name", "descriptive_name", "purpose_statement", "schema_type", "record_keys", "file_required",
-                     "fields", "field_classifications", "field_descriptions", "field_interest_categories", "field_types",
-                     "field_keys", "field_hashes", "field_versions", "field_declarations"}
-# What an old listing definition also carries and a declaration does not: the node computes the identity
-# and takes the owner app from the request.
-COMPUTED = {"identity_hash", "identity_hash_algo_version", "owner_app_id"}
-# Members the target derives: the layout from record_keys, the field hashes from each field's name,
-# description, type and version. `field_declarations` has no producer and is always empty.
-DERIVED = {"schema_type", "field_hashes", "field_declarations"}
-
-
-
-def strict_definition(name, old):
-    """The strict declare form of one old listing definition. The old form carried `record_keys.alternates`, always
-    empty on a pre-strict home (named alternate keys are declared as field marks in `field_keys`); anything else
-    with no strict form is refused, never dropped."""
-    unknown = sorted(set(old) - STRICT_DEFINITION - COMPUTED - DERIVED)
-    if unknown:
-        raise RuntimeError(f"{name}: the definition has members with no strict form: {unknown}")
-    keys = dict(old.get("record_keys") or {})
-    alternates = keys.pop("alternates", None)
-    if alternates:
-        raise RuntimeError(f"{name}: record_keys.alternates is not empty ({sorted(alternates)}); it has no strict form")
-    if set(keys) != {"primary"}:
-        raise RuntimeError(f"{name}: record_keys has members with no strict form: {sorted(set(keys) - {'primary'})}")
-    if old.get("field_declarations"):
-        raise RuntimeError(f"{name}: field_declarations is not empty; it has no declared form")
-    names = list(old.get("fields") or []) + [f for f in old.get("field_types") or {} if f not in (old.get("fields") or [])]
-    fields = {}
-    for field in names:
-        if field not in (old.get("field_types") or {}):
-            raise RuntimeError(f"{name}: field {field} has no type")
-        entry = {"type": wire_type(old["field_types"][field])}
-        for member, source in (("key", "field_keys"), ("description", "field_descriptions"),
-                               ("classifications", "field_classifications"),
-                               ("interest_category", "field_interest_categories"), ("version", "field_versions")):
-            value = (old.get(source) or {}).get(field)
-            if value not in (None, [], {}):
-                entry[member] = value
-        fields[field] = entry
-    new = {k: old[k] for k in ("name", "descriptive_name", "purpose_statement") if old.get(k) is not None}
-    new["record_keys"] = wire_keys(keys)
-    if old.get("file_required"):
-        new["file_required"] = True
-    if fields:
-        new["fields"] = fields
-    return new
 
 
 def key_input(key):
