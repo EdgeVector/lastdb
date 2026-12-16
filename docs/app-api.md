@@ -290,6 +290,10 @@ write that names `created_by` or `updated_by` inside `record` is refused.
 
 ## Write
 
+For a partial edit, see [SDK changes and examples](sdk-changes.md).
+The `update` helper sends a standard `replace` with the original revision.
+The three operations below remain the same.
+
 `POST /app/v6/write` takes a `WriteRequest`: an optional `database` (omitted: the database the
 call runs in) and `mutations`, a list of 1 to 1024 `WriteItem`s, all in that one database. An SDK
 refuses a longer list before it sends anything. A write item is tagged by `op`:
