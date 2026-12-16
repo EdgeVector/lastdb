@@ -142,6 +142,12 @@ impl Session<'_> {
             _ => return Some(error(id, -32601, "Method not found")),
         };
         if version.is_some() {
+            // Discovery and tool lists have mandatory cache fields. A client
+            // must discover the permissions of this particular server process.
+            if matches!(method, "server/discover" | "tools/list") {
+                result["ttlMs"] = 0.into();
+                result["cacheScope"] = "private".into();
+            }
             result["resultType"] = "complete".into();
             result["_meta"] = object([("io.modelcontextprotocol/serverInfo", server_info())]);
         }
