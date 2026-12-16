@@ -68,6 +68,12 @@ at = "contracts/relay_protocol/src/lib.rs"
 const = "REQUEST_LABEL"
 
 [[label]]
+value = 'cloud.register'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/auth.rs"
+const = "REGISTER_LABEL"
+
+[[label]]
 value = 'key.read'
 use = "key"
 at = "contracts/unified_crypto/src/lib.rs"
