@@ -29,9 +29,19 @@ def schema_shape(row):
     definition = row.get("definition") or {}
     keys = dict(definition.get("record_keys") or {})
     keys.pop("alternates", None)
-    return {"fields": sorted(definition.get("fields") or []), "schema_type": definition.get("schema_type"),
-            "record_keys": keys, "field_keys": row.get("field_keys") or None,
-            "field_types": definition.get("field_types") or None}
+    fields = definition.get("fields") or []
+    # Listing may still use a fields list, or a fields map after #2591.
+    names = sorted(fields if isinstance(fields, dict) else fields)
+    if isinstance(fields, dict):
+        field_types = {n: fields[n].get("type") for n in fields if "type" in fields[n]} or None
+        field_keys = {n: fields[n]["key"] for n in fields if "key" in fields[n]} or None
+        schema_type = "HashRange" if (keys.get("primary") or {}).get("kind") == "hash_range" else "Hash"
+    else:
+        field_types = definition.get("field_types") or None
+        field_keys = row.get("field_keys") or None
+        schema_type = definition.get("schema_type")
+    return {"fields": names, "schema_type": schema_type, "record_keys": keys,
+            "field_keys": field_keys, "field_types": field_types}
 
 
 def read_rows(sock, schema, keys, db, file_dir=None):
