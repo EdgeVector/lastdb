@@ -56,7 +56,7 @@ def put_object(bucket, region, key, data):
 def list_bucket():
     """The registry bucket behind node_index, from the release environment's NODE_LIST_BUCKET.
 
-    node_index is a public host (index.lastdb.com), so it no longer names the bucket."""
+    node_index is a LastDB public host, not the bucket host, so it no longer names the bucket."""
     bucket = os.environ.get("NODE_LIST_BUCKET", "")
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket):
         raise ListError("NODE_LIST_BUCKET names no S3 bucket")
