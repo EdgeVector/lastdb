@@ -71,21 +71,22 @@ def make_files(folder):
 
 
 def seed(node, schema):
-    """Seed the schema on either build. While the baseline is a main build from before the `fields`
-    map (the same app API version, so the version cannot tell them apart), it refuses the map as a
-    map where it expects a list; only that refusal gets the old list form, unchecked. Not measured.
-    Once main holds the map, no baseline refuses it and the old form goes."""
+    """Seed the schema on either build. While the baseline is a main build from before the snake_case
+    type names (the same app API version, so the version cannot tell them apart), it refuses
+    `string`; only that refusal gets the PascalCase names, unchecked. Not measured. Once main holds
+    the snake_case names, no baseline refuses them and this resend goes."""
     try:
         system_seed(node, schema)
     except RuntimeError as error:
-        if getattr(error, "status", None) != 400 or "invalid type: map, expected a sequence" not in str(error):
+        if getattr(error, "status", None) != 400 or "`string`" not in str(error):
             raise
-        from previous_build import old_list_form
-        request = {"isolated_copy": True, "schema": old_list_form(schema)}
+        from previous_build import old_type
+        fields = {name: {**field, "type": old_type(field["type"])} for name, field in schema["fields"].items()}
+        request = {"isolated_copy": True, "schema": {**schema, "fields": fields}}
         status, raw, _, _, _ = send_unix_request(node.socket, "POST", "/api/schemas/seed-system", request,
                                                  {"Content-Type": "application/json"}, timeout=60,
                                                  contract_check=False)
-        require(status == 200, f"the baseline refused the old list form: HTTP {status}: {raw[:300]!r}")
+        require(status == 200, f"the baseline refused the PascalCase type names: HTTP {status}: {raw[:300]!r}")
 
 
 def workload(node, files, settle):
