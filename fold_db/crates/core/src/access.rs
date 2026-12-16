@@ -156,18 +156,15 @@ pub mod manifest_retention {
     use crate::schema::types::catalog_types::SchemaRetentionPolicy;
     use serde::{Deserialize, Serialize};
 
-    const SECONDS_PER_DAY: u64 = 86_400;
-    const MAX_MANIFEST_TTL_SECONDS: u64 = 3650 * SECONDS_PER_DAY;
-    const MIN_MANIFEST_TTL_SECONDS: u64 = 3600;
-    const MIN_MANIFEST_TTL_ENV: &str = "LASTDB_MIN_MANIFEST_TTL_SECONDS";
+    const MS_PER_DAY: u64 = 86_400_000;
+    const MAX_MANIFEST_TTL_MS: u64 = 3650 * MS_PER_DAY;
+    const MIN_MANIFEST_TTL_MS: u64 = 3_600_000;
+    const MIN_MANIFEST_TTL_ENV: &str = "LASTDB_MIN_MANIFEST_TTL_MS";
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct ManifestRetention {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub ttl_days: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub ttl_seconds: Option<u64>,
+        pub ttl_ms: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub confirm_expire_existing: Option<bool>,
     }
@@ -177,29 +174,22 @@ pub mod manifest_retention {
             self.confirm_expire_existing == Some(true)
         }
 
+        /// The TTL in milliseconds, checked against the floor and the 3650-day limit.
         pub fn ttl(&self) -> Result<u64, String> {
-            let seconds = match (self.ttl_days, self.ttl_seconds) {
-                (Some(d), None) => d.checked_mul(SECONDS_PER_DAY),
-                (None, Some(s)) => Some(s),
-                (None, None) => return Err("retention needs ttl_days or ttl_seconds".into()),
-                (Some(_), Some(_)) => {
-                    return Err("retention takes ttl_days or ttl_seconds, not both".into());
-                }
-            };
             let floor = var_parsed::<u64>(MIN_MANIFEST_TTL_ENV)
-                .filter(|&s| s > 0)
-                .unwrap_or(MIN_MANIFEST_TTL_SECONDS);
-            match seconds {
-                Some(0) => Err("retention ttl must be greater than zero".into()),
-                Some(s) if s < floor => Err(format!(
-                    "retention ttl of {s} seconds is below the floor of {floor} seconds. \
+                .filter(|&ms| ms > 0)
+                .unwrap_or(MIN_MANIFEST_TTL_MS);
+            match self.ttl_ms {
+                0 => Err("retention ttl_ms must be greater than zero".into()),
+                ms if ms < floor => Err(format!(
+                    "retention ttl_ms of {ms} is below the floor of {floor} ms. \
                      A TTL deletes records for good, and a value this small is usually a unit \
                      slip (ttl_ms counts milliseconds). Check the unit of ttl_ms, or set \
                      {MIN_MANIFEST_TTL_ENV} to lower the floor"
                 )),
-                Some(s) if s <= MAX_MANIFEST_TTL_SECONDS => Ok(s),
+                ms if ms <= MAX_MANIFEST_TTL_MS => Ok(ms),
                 _ => Err(format!(
-                    "retention ttl is too large: the limit is {MAX_MANIFEST_TTL_SECONDS} seconds (3650 days)"
+                    "retention ttl_ms is too large: the limit is {MAX_MANIFEST_TTL_MS} ms (3650 days)"
                 )),
             }
         }

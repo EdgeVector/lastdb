@@ -64,7 +64,7 @@ impl schemars::JsonSchema for GrantPeriodMs {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesRetention {
-    /// How long a record is kept, in milliseconds. A whole number of seconds.
+    /// How long a record is kept, in milliseconds: at least one hour, at most 3650 days.
     pub ttl_ms: u64,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
