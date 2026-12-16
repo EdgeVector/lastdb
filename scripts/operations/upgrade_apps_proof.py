@@ -304,22 +304,24 @@ def step_published_home(candidate, results):
         host = new_host()
         try:
             version = version_of(host, candidate)
-            if proposed != published:
-                old = re.match(rb"format=(\d+)\n", published)
-                new = re.fullmatch(rb"format=(\d+)\n", proposed)
-                require(old and new and int(new[1]) > int(old[1]),
-                        "a changed home format must be a higher number")
+            old = re.match(rb"format=([1-9][0-9]*)\n", published)
+            new = re.match(rb"format=([1-9][0-9]*)\n(?:min_reader=[1-9][0-9]*\n)?", proposed)
+            require(old is not None and new is not None,
+                    f"accepted-home-format unreadable: published={published!r} proposed={proposed!r}")
+            old_n, new_n = int(old[1]), int(new[1])
+            if new_n != old_n:
+                require(new_n > old_n, "a changed home format must be a higher number")
                 # A stable of home format 32 or older compares the marker byte for byte and
-                # refuses; from format 33 a newer build opens the home (its minimum reader
-                # format is at most the newer format), so the upgrade below runs.
-                if int(old[1]) < 33:
+                # refuses; from format 33 a newer build opens the home when its minimum reader
+                # is at most the home's writer, so the upgrade below runs.
+                if old_n < 33:
                     prove_refusal(host, base, writer, {"version": version}, candidate, results)
                     return
             host.prepare()
             note = step_install(host, base, writer, False, "stable", results)
             done = host.lastdb(writer, "upgrade", "--pair", str(candidate), "--json")
             require(done.returncode == 0,
-                    f"{version} claims the same home format as {HOME_WRITER} but upgrade failed")
+                    f"{version} claims a home format that opens the {HOME_WRITER} home but upgrade failed")
             host.locate_socket(candidate)
             require(running_build(host.sock) == version, "the candidate did not take over the published home")
             require(read_record(host.sock)["note"] == note,

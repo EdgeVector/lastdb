@@ -52,7 +52,7 @@ from strict_move_reads import strict_definition  # noqa: E402
 from strict_move_reads import (  # noqa: E402
     STRICT_API, call, catalog, database_rows, keys_of, selector, unified, version_info)
 from strict_move_apps import tidy_apps  # noqa: E402
-from strict_move_check import compare, new_counts, print_counts, write_id_map  # noqa: E402
+from strict_move_check import compare, new_counts, print_counts, schema_shape, write_id_map  # noqa: E402
 
 READ_BATCH = 64
 WRITE_BATCH = 100
@@ -206,7 +206,7 @@ def copy_database(args, src, dst, sdb, ddb, label, files, report):
     if args.mode != "plan":
         placed = catalog(dst, ddb)
         for name, row in wanted.items():
-            if placed.get(name, {}).get("field_keys") != row.get("field_keys"):
+            if schema_shape(placed.get(name, {}))["field_keys"] != schema_shape(row)["field_keys"]:
                 raise RuntimeError(f"{name}: the target holds other marked fields")
     problems, moved = [], 0
     for name in sorted(wanted):

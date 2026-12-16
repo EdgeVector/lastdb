@@ -46,7 +46,7 @@ pub fn document() -> Value {
             "title": "LastDB Cloud API (non-relay)",
             "version": crate::CLOUD_API_VERSION.to_string(),
             "description": format!(
-                "{GENERATED_MARK} by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed app list (`/lists/v3`), rank (`/rank/v2`) and node release list (`/node/v2`) documents, whose trees are versioned by their own grammar, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{{address}}` and `GET /d/{{address}}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration. A request object is closed: an unknown field is refused. A reply object and a signed document are open: a reader ignores a member it does not know."
+                "{GENERATED_MARK} by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed app list (`/lists/v3`), rank (`/rank/v2`) and node release list (`/node/v2`) documents, whose trees are versioned by their own grammar, and the encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{{address}}` and `GET /d/{{address}}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration. A request object is closed: an unknown field is refused (400 invalid_request). A reply object, a refusal and a signed document are open: a reader ignores a member it does not know, and reads an enum value it does not know as unknown. A refusal is CloudApiError: one snake_case code, retryable, an optional retry_after_ms (also the Retry-After header) and an optional request_id; a client with an unknown code retries 429 and 503 only. The Stripe webhook and the app registry's developer key check are internal routes, not part of this contract."
             )
         },
         "servers": [
@@ -72,7 +72,7 @@ pub fn document() -> Value {
                 "bearerAuth": {
                     "type": "http",
                     "scheme": "bearer",
-                    "description": format!("Account API key (from {}) or developer API key (ldc_<48 hex>; older keys em_<48 hex>)", crate::auth::CLI_REGISTER_PATH)
+                    "description": format!("Device API key (from {}) or developer API key. A key is opaque: at most {} visible ASCII characters.", crate::auth::CLI_REGISTER_PATH, crate::auth::MAX_API_KEY_BYTES)
                 }
             },
             "schemas": schemas

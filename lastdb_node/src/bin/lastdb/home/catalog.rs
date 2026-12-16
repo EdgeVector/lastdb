@@ -13,12 +13,12 @@ use lastdb_api::route::{
     ListSchemasRoute, ReadRoute, VersionRoute, WriteRoute,
 };
 use lastdb_api::write::{OpCreate, WriteCreate, WriteItem, WriteReply, WriteRequest};
+use lastdb_api::Route;
 use lastdb_api::{
     AppDeclareSchemaRequest, CreateDatabaseRequest, DatabaseName, DatabaseSelector,
     DatabasesGrantsRequest, DatabasesListItem, DatabasesReply, DatabasesRequest, DatabasesSchema,
-    DeclaredField,
-    ErrorCode, Key, KeyInput, ListSchemasQuery, SchemaDefinition, SchemaFieldKey, SchemaListRow,
-    SchemaName, SchemaRecordKeyKind, VersionReply,
+    DeclaredField, ErrorCode, Key, KeyInput, ListSchemasQuery, SchemaDefinition, SchemaFieldKey,
+    SchemaListRow, SchemaName, SchemaRecordKeyKind, VersionReply,
 };
 
 use crate::uds_client::{describe, Client};
@@ -29,6 +29,8 @@ struct AppNamespace {
     first_current: u32,
     current: String,
     legacy: String,
+    list_builds: Vec<String>,
+    pascal_map_builds: Vec<String>,
 }
 
 /// One primary key as `(hash, range)`.
@@ -46,12 +48,23 @@ pub(super) struct Endpoint {
 }
 
 impl Endpoint {
+    // Owner versions restarted at 1. Two pre-freeze nightlies also shared
+    // app API 6 with the current build before the catalog and route change.
+    fn previous_catalog(&self) -> bool {
+        self.version.app_api_version < 6
+            || self.namespace.list_builds.contains(&self.version.build)
+            || self
+                .namespace
+                .pascal_map_builds
+                .contains(&self.version.build)
+    }
+
     pub(super) fn connect(path: &Path) -> Result<Self, String> {
         let version = Client::at(path)
             .any_build()
             .timeout(lastdb_node::lastdb_uds::admin_handler_timeout())
             .get::<VersionRoute>()
-            .map_err(|error| format!("{}: {}", <VersionRoute as lastdb_api::Route>::PATH, describe(&error)))?;
+            .map_err(|error| format!("{}: {}", VersionRoute::PATH, describe(&error)))?;
         Ok(Self {
             namespace: serde_json::from_str(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -75,27 +88,10 @@ pub(super) fn client(socket: &Endpoint) -> Client {
     }
 }
 
-/// The app API version of the pre-freeze batch, the first whose schema routes name a database in
-/// the `database` member. A released build that reports a lower app API version names it in the
-/// path (`previous_database_path`). The app API version decides because it only grows; the owner
-/// API version was renumbered.
-const DATABASE_MEMBER_APP_API: u32 = 6;
-
-/// The client of a schema route on `database` of `socket`, and the `database` member of its
-/// request. A build that predates the member names the database in the path instead.
-fn database_client(socket: &Endpoint, database: Option<&str>) -> (Client, Option<String>) {
-    match database {
-        Some(db) if socket.version.app_api_version < DATABASE_MEMBER_APP_API => {
-            (client(socket).previous_database_path(db), None)
-        }
-        db => (client(socket), db.map(str::to_owned)),
-    }
-}
-
 pub(super) fn database_rows(socket: &Endpoint) -> Result<Vec<DatabasesListItem>, String> {
     Ok(client(socket)
         .get::<DatabasesListRoute>()
-        .map_err(|error| format!("{}: {}", <DatabasesListRoute as lastdb_api::Route>::PATH, describe(&error)))?
+        .map_err(|error| format!("{}: {}", DatabasesListRoute::PATH, describe(&error)))?
         .databases)
 }
 
@@ -123,16 +119,22 @@ pub(super) fn catalog(
     socket: &Endpoint,
     database: Option<&str>,
 ) -> Result<BTreeMap<String, SchemaListRow>, String> {
-    let (client, database) = database_client(socket, database);
+    let (client, database) = match database {
+        Some(db) if socket.previous_catalog() => (client(socket).previous_database_path(db), None),
+        db => (client(socket), db.map(str::to_owned)),
+    };
     let query = ListSchemasQuery {
         database,
         include_full: Some(true),
         include_definition_ids: Some(true),
         include_definitions: Some(true),
     };
-    let reply = client
-        .call::<ListSchemasRoute>(&query)
-        .map_err(|error| format!("schemas: {}", describe(&error)))?;
+    let reply = if socket.previous_catalog() {
+        client.call::<super::previous_catalog::PreviousCatalog>(&query)
+    } else {
+        client.call::<ListSchemasRoute>(&query)
+    }
+    .map_err(|error| format!("schemas: {}", describe(&error)))?;
     let mut out = BTreeMap::new();
     for row in reply.schemas {
         if matches!(row.definition, Some(Some(_))) {
@@ -155,7 +157,7 @@ pub(super) fn keys_of(
     let mut cursor = None;
     loop {
         let item = ReadItem::KeyList(ReadKeyList {
- kind: lastdb_api::ReadKindKeyList,
+            kind: lastdb_api::ReadKindKeyList,
             database: database.map(|db| DatabaseName(db.to_owned())),
             schema: SchemaName(schema.to_owned()),
             limit: Some(READ_PAGE_CAP),
@@ -248,7 +250,10 @@ pub(super) fn declare_schema(
     let app_id = schema_name
         .split_once('/')
         .map_or_else(|| schema_name.to_owned(), |(app, _)| app.to_owned());
-    let (client, database) = database_client(socket, database);
+    let (client, database) = match database {
+        Some(db) if socket.previous_catalog() => (client(socket).previous_database_path(db), None),
+        db => (client(socket), db.map(str::to_owned)),
+    };
     let request = AppDeclareSchemaRequest {
         database: database.map(DatabaseName),
         app_id,
@@ -316,7 +321,7 @@ pub(super) fn read_by_keys(
         .iter()
         .map(|key| {
             ReadItem::ByKey(ReadByKey {
- kind: lastdb_api::ReadKindKey,
+                kind: lastdb_api::ReadKindKey,
                 database: database.map(|db| DatabaseName(db.to_owned())),
                 schema: SchemaName(schema.to_owned()),
                 key: key_input(key),

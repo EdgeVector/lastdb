@@ -157,19 +157,34 @@ pub async fn register_native_device(
     if parsed.get_version() != Some(uuid::Version::Random) {
         return Err("native registration requires a random UUIDv4 device ID".into());
     }
-    let (pub_hex, ts) = (
-        fold_db::hex::hex_lower(keypair.public_key_bytes()),
-        chrono::Utc::now().timestamp(),
+    let public_key = fold_db::hex::hex_lower(keypair.public_key_bytes());
+    let timestamp = chrono::Utc::now().timestamp();
+    let mut nonce = [0_u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut nonce);
+    let nonce = fold_db::hex::hex_lower(nonce);
+    let cloud_environment = match environment {
+        Environment::Dev => lastdb_cloud_api::scalar::ShareEnvironment::Dev,
+        Environment::Prod => lastdb_cloud_api::scalar::ShareEnvironment::Prod,
+    };
+    let message = lastdb_cloud_api::auth::register_message(
+        &public_key,
+        device_id,
+        cloud_environment,
+        timestamp,
+        &nonce,
     );
-    let sig = fold_db::security::KeyUtils::signature_to_base64(
-        &keypair.sign(format!("{pub_hex}:{ts}").as_bytes()),
+    let signature = fold_db::security::KeyUtils::signature_to_base64(
+        &keypair.sign(&lastdb_cloud_api::auth::register_signed_bytes(&message)),
     );
     let body = lastdb_cloud_api::auth::CliRegisterRequest {
-        public_key: pub_hex,
-        timestamp: ts,
-        signature: sig,
+        public_key,
         device_id: device_id.to_owned(),
+        environment: cloud_environment,
+        timestamp,
+        nonce,
+        signature,
     };
+    let idempotency_key = super::new_idempotency_key();
     let base = cloud_api_url_for(environment);
     if base.is_empty() {
         return Err(endpoints::dev_setting_not_configured(
@@ -188,6 +203,10 @@ pub async fn register_native_device(
         .map_err(|_| "cannot construct native registration client")?
         .post(url.clone())
         .timeout(Duration::from_secs(30))
+        .header(
+            lastdb_cloud_api::auth::IDEMPOTENCY_KEY_HEADER,
+            idempotency_key,
+        )
         .json(&body)
         .send()
         .await
@@ -210,19 +229,20 @@ pub async fn register_native_device(
     .map_err(|refusal| {
         super::describe_cloud_refusal(&format!("native registration ({environment})"), &refusal)
     })?;
-    if !parsed.ok {
-        return Err("Register request was rejected".into());
-    }
-    let nonempty = |raw: Option<String>, name: &str| {
-        raw.filter(|v| !v.trim().is_empty())
+    let nonempty = |raw: String, name: &str| {
+        Some(raw)
+            .filter(|v| !v.trim().is_empty())
             .ok_or_else(|| format!("Register response missing nonempty {name}"))
     };
-    let (api_key, user_hash) = (
+    let (api_key, account_id) = (
         nonempty(parsed.api_key, "api_key")?,
-        nonempty(parsed.user_hash, "user_hash")?,
+        nonempty(parsed.account_id, "account_id")?,
     );
-    (user_hash == expected)
-        .then_some((api_key, user_hash))
+    if !lastdb_cloud_api::auth::is_api_key(&api_key) {
+        return Err("Register returned an invalid API key".into());
+    }
+    (account_id == expected)
+        .then_some((api_key, account_id))
         .ok_or_else(|| "Register returned credentials for another signed account".into())
 }
 

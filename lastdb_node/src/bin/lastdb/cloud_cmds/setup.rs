@@ -314,14 +314,11 @@ fn prod_payment_guidance(
             lastdb_cloud_api::route::PaymentsStatusRoute,
         >(code, &body)
         .ok()?;
-        if !parsed.ok {
-            return None;
-        }
-        Some((parsed.status.trim().to_owned(), parsed.configured))
+        Some((parsed.status, parsed.configured))
     });
     let (sub_status, payment_required) = status.map_or((None, true), |(sub, configured)| {
-        let active = !configured || sub == lastdb_cloud_api::auth::PAYMENT_ACTIVE_STATUS;
-        (Some(sub), !active)
+        let active = !configured || sub == lastdb_cloud_api::auth::SubscriptionStatus::Active;
+        (Some(sub.as_str().to_owned()), !active)
     });
     if !json && payment_required {
         println!(

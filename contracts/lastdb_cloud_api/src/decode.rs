@@ -1,11 +1,11 @@
 //! Decode LastDB Cloud JSON replies by the typed route and HTTP status.
 //!
 //! Only a response declared by the route may be decoded. A declared JSON success is the
-//! route's reply type. A declared JSON refusal is [`CloudApiError`], whose closed `code` the
-//! caller matches. Never probe a success body as the error type or read meaning from an
-//! undeclared response.
+//! route's reply type, read tolerantly: a member it does not know is ignored. A declared JSON
+//! refusal is [`CloudApiError`], whose open `code` the caller matches. Never probe a success
+//! body as the error type or read meaning from an undeclared response.
 
-use crate::error::{CloudApiError, CloudErrorCode};
+use crate::error::{retry_by_status, CloudApiError, CloudErrorCode};
 use crate::route::{ResponseBody, Route};
 
 /// Why a cloud JSON reply does not match the route's declared response.
@@ -43,6 +43,24 @@ impl CloudReplyError {
             Self::Shape | Self::Undeclared { .. } => None,
         }
     }
+
+    /// Whether a client sends the same request again: by `retryable` for a declared refusal,
+    /// by the HTTP status for an unknown code or an undeclared answer
+    /// ([`crate::error::retry_by_status`]).
+    #[must_use]
+    pub fn should_retry(&self) -> bool {
+        match self {
+            Self::Refused { status, error } => error.should_retry(*status),
+            Self::Undeclared { status } => retry_by_status(*status),
+            Self::Shape => false,
+        }
+    }
+
+    /// The wait the service named before a retry, in milliseconds.
+    #[must_use]
+    pub fn retry_after_ms(&self) -> Option<u64> {
+        self.refusal().and_then(|error| error.retry_after_ms)
+    }
 }
 
 /// Decode a declared JSON refusal body, or return its status without reading another shape.
@@ -77,6 +95,29 @@ where
         ResponseBody::Json(schema) if (200..300).contains(&status) && schema == R::INFO.reply => {
             serde_json::from_slice(bytes).map_err(|_| CloudReplyError::Shape)
         }
+        ResponseBody::Error if !(200..300).contains(&status) => Err(decode_refusal(status, bytes)),
+        ResponseBody::Json(_)
+        | ResponseBody::Error
+        | ResponseBody::Binary
+        | ResponseBody::Empty => Err(CloudReplyError::Undeclared { status }),
+    }
+}
+
+/// Check one response declared by route marker `R` whose success has no body (`204`).
+///
+/// # Errors
+///
+/// As [`decode_json_reply`] for a refusal or an undeclared status.
+pub fn decode_empty_reply<R: Route>(status: u16, bytes: &[u8]) -> Result<(), CloudReplyError> {
+    let Some(response) = R::INFO
+        .responses
+        .iter()
+        .find(|response| response.status.parse::<u16>().ok() == Some(status))
+    else {
+        return Err(CloudReplyError::Undeclared { status });
+    };
+    match response.body {
+        ResponseBody::Empty if (200..300).contains(&status) => Ok(()),
         ResponseBody::Error if !(200..300).contains(&status) => Err(decode_refusal(status, bytes)),
         ResponseBody::Json(_)
         | ResponseBody::Error

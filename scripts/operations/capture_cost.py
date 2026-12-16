@@ -34,9 +34,10 @@ from types import SimpleNamespace
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from benchmarks.node import Node  # noqa: E402
-from harness import append_step_summary, send_unix_request  # noqa: E402
+from benchmarks.seed import seed  # noqa: E402
+from harness import append_step_summary  # noqa: E402
 from personal_proof_nodes import ALPHA, FIELDS, MEBIBYTE, Device, Relay, wait  # noqa: E402
-from record_runs import definition, require, system_seed  # noqa: E402
+from record_runs import definition, require  # noqa: E402
 import v1_records as v1  # noqa: E402
 
 WARM, SINGLES, BATCHES, BATCH = 100, 1000, 30, 128
@@ -68,25 +69,6 @@ def make_files(folder):
             path.write_bytes(os.urandom(size * MEBIBYTE))
             found[size].append(path)
     return found
-
-
-def seed(node, schema):
-    """Seed the schema on either build. While the baseline is a main build from before the snake_case
-    type names (the same app API version, so the version cannot tell them apart), it refuses
-    `string`; only that refusal gets the PascalCase names, unchecked. Not measured. Once main holds
-    the snake_case names, no baseline refuses them and this resend goes."""
-    try:
-        system_seed(node, schema)
-    except RuntimeError as error:
-        if getattr(error, "status", None) != 400 or "`string`" not in str(error):
-            raise
-        from previous_build import old_type
-        fields = {name: {**field, "type": old_type(field["type"])} for name, field in schema["fields"].items()}
-        request = {"isolated_copy": True, "schema": {**schema, "fields": fields}}
-        status, raw, _, _, _ = send_unix_request(node.socket, "POST", "/api/schemas/seed-system", request,
-                                                 {"Content-Type": "application/json"}, timeout=60,
-                                                 contract_check=False)
-        require(status == 200, f"the baseline refused the PascalCase type names: HTTP {status}: {raw[:300]!r}")
 
 
 def workload(node, files, settle):

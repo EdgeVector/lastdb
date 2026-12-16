@@ -19,8 +19,8 @@ pub struct SignInput<'a> {
     /// Caller's Ed25519 public key, 64 lowercase hex.
     pub signer: &'a str,
     /// The host the request is sent to, as [`request_host`] reads it from the relay's base URL
-    /// (`api.lastdb.com`, `127.0.0.1:8080`). The signature covers it, so a request signed for
-    /// one relay (DEV) does not verify at another (PROD).
+    /// (the `cloud_api` host of the node's environment, or `127.0.0.1:8080`). The signature
+    /// covers it, so a request signed for one relay (DEV) does not verify at another (PROD).
     pub host: &'a str,
     /// Target database id, 64 lowercase hex.
     pub database_id: &'a str,

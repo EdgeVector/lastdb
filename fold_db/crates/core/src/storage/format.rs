@@ -19,6 +19,7 @@ use lastdb_model::record_space::RECORD_PREFIX;
 use lastdb_model::record_value::MAX_RECORD_BYTES;
 
 pub const HOME_FORMAT: u32 = disk_format::versions::HOME_FORMAT;
+pub const HOME_MIN_READER: u32 = disk_format::versions::HOME_MIN_READER;
 pub const HOME_FORMAT_BYTES: &[u8] = disk_format::versions::HOME_FORMAT_BYTES;
 pub const ACCEPTED_HOME_FORMAT_BYTES: &[u8] = disk_format::versions::ACCEPTED_HOME_FORMAT_BYTES;
 pub const LAYOUT_BYTES: &[u8] = disk_format::versions::LAYOUT_BYTES;

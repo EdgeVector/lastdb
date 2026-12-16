@@ -235,10 +235,18 @@
       },
       "CliRegisterRequest": {
         "additionalProperties": false,
-        "description": "Request body for `POST /v5/auth/cli/register`.",
+        "description": "Request body for `POST /v5/auth/cli/register`.\n\nSigned by the node key under [`REGISTER_LABEL`] over [`register_message`] of\n`public_key`, `device_id`, `environment`, `timestamp` and `nonce`. A request signed for one\nenvironment (DEV) does not register at another (PROD), and LastDB Cloud accepts each nonce\nonce.",
         "properties": {
           "device_id": {
-            "description": "Random UUIDv4 identifying this device.",
+            "description": "Random UUIDv4 identifying this device, lowercase.",
+            "type": "string"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/ShareEnvironment",
+            "description": "The LastDB Cloud environment this registration is for. It must be the environment of\nthe service that receives it (400 `invalid_request`, field `environment`)."
+          },
+          "nonce": {
+            "description": "32 lowercase hex characters: 16 random bytes, new for each registration.",
             "type": "string"
           },
           "public_key": {
@@ -246,50 +254,45 @@
             "type": "string"
           },
           "signature": {
-            "description": "Standard base64 64-byte Ed25519 signature over `\"{public_key}:{timestamp}\"`.",
+            "description": "Standard base64 64-byte Ed25519 signature over [`register_signed_bytes`] of\n[`register_message`].",
             "type": "string"
           },
           "timestamp": {
-            "description": "UTC Unix timestamp in seconds.",
+            "description": "UTC Unix timestamp in seconds, within [`REGISTER_SKEW_SECS`] of the service clock.",
             "type": "integer"
           }
         },
         "required": [
           "public_key",
+          "device_id",
+          "environment",
           "timestamp",
-          "signature",
-          "device_id"
+          "nonce",
+          "signature"
         ],
         "type": "object"
       },
       "CliRegisterResponse": {
-        "additionalProperties": false,
         "description": "2xx response body for `POST /v5/auth/cli/register`.",
         "properties": {
+          "account_id": {
+            "description": "32 lowercase hex account id: SHA-256 of the node key, first 16 bytes.",
+            "type": "string"
+          },
           "api_key": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "The API key of this device. Opaque ([`super::is_api_key`]).",
+            "type": "string"
           }
         },
         "required": [
-          "ok"
+          "api_key",
+          "account_id"
         ],
-        "type": "object"
+        "type": "object",
+        "x-lastdb-open": true
       },
       "CloudApiError": {
-        "additionalProperties": false,
-        "description": "The refusal body for a route-declared JSON error response.\n\n`code` decides what a client does. `field` names the request field or the check that\nrefused, from a fixed set per route (for example [`crate::mailbox::QUOTA_BYTES_FIELD`]).\n`error` and `message` are text for a person; a client shows them and never matches them.",
+        "description": "The refusal body for a route-declared JSON error response.\n\n`code` decides what a client does. `field` names the request field or the check that\nrefused, from a fixed set per route (for example [`crate::mailbox::QUOTA_BYTES_FIELD`]).\n`message` is text for a person; a client shows it and never matches it. A reader ignores\na member it does not know.",
         "properties": {
           "check": {
             "description": "App registry: which publish check refused (`signature`, `account`, ...).",
@@ -300,14 +303,7 @@
           },
           "code": {
             "$ref": "#/components/schemas/CloudErrorCode",
-            "description": "The refusal, from the closed list."
-          },
-          "error": {
-            "description": "Text for a person.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "The refusal."
           },
           "field": {
             "description": "The request field or the check that refused.",
@@ -317,41 +313,48 @@
             ]
           },
           "message": {
-            "description": "Text for a person. The mailbox routes repeat `error` here.",
+            "description": "Text for a person. Always sent; a reader takes an absent one as empty.",
+            "type": "string"
+          },
+          "request_id": {
+            "description": "The id the service gave this request in its log.",
             "type": [
               "string",
               "null"
             ]
           },
-          "ok": {
-            "description": "Always `false` when present.",
+          "retry_after_ms": {
+            "description": "The wait before a retry, in milliseconds. Present when `retryable` is true and the\nservice names a wait; the `Retry-After` header carries the same wait in seconds.",
+            "minimum": 0,
             "type": [
-              "boolean",
+              "integer",
               "null"
             ]
+          },
+          "retryable": {
+            "description": "True when the same request can succeed after `retry_after_ms`. Always sent; a reader\ntakes an absent one as false and then decides by the HTTP status.",
+            "type": "boolean"
           }
         },
         "required": [
           "code"
         ],
-        "type": "object"
+        "type": "object",
+        "x-lastdb-open": true
       },
       "CloudErrorCode": {
-        "description": "Every refusal code of the LastDB Cloud API. The list is closed: a code that is not\nhere does not decode.\n\nThe wire spellings are the ones the services answer. The account API spells its\ncodes in capitals, the mailbox and the app registry in lower case; one code is one\nspelling.",
+        "description": "Machine-readable refusal code. The list grows: a client reads a code it does not know as unknown and decides a retry by the HTTP status (429 and 503 are retried).",
         "enum": [
-          "AUTH_FAILED",
-          "PAID_ACCOUNT_REQUIRED",
-          "NOT_FOUND",
-          "CONFLICT",
-          "VALIDATION_ERROR",
-          "INTERNAL_ERROR",
-          "SERVICE_UNAVAILABLE",
+          "auth_failed",
+          "paid_account_required",
+          "forbidden",
+          "not_found",
+          "conflict",
+          "already_exists",
           "invalid_request",
           "rate_limited",
-          "already_exists",
-          "forbidden",
+          "internal",
           "unavailable",
-          "not_found",
           "app_api_version_mismatch",
           "app_not_found",
           "invalid_app_manifest",
@@ -359,7 +362,12 @@
           "version_not_found",
           "stale_publisher_key"
         ],
-        "type": "string"
+        "type": "string",
+        "x-lastdb-open": true,
+        "x-lastdb-retryable": [
+          "rate_limited",
+          "unavailable"
+        ]
       },
       "Dependencies": {
         "description": "Dependency declaration: app ids mapped to npm-compatible version ranges.",
@@ -375,7 +383,7 @@
       },
       "DeveloperBillCreditRequest": {
         "additionalProperties": false,
-        "description": "Request body for `POST /v5/developer/earnings/credit`.\n\n`{}` applies all available cleared cents; setting `amount_cents` applies an exact amount.",
+        "description": "Request body for `POST /v5/developer/earnings/credit`.\n\n`{}` applies all available cleared cents; setting `amount_cents` applies an exact amount.\nSend an [`IDEMPOTENCY_KEY_HEADER`] so a retry does not apply a second credit.",
         "properties": {
           "amount_cents": {
             "description": "Optional exact amount in USD cents (>= 100) to apply toward this account's LastDB Cloud bill.",
@@ -389,7 +397,6 @@
         "type": "object"
       },
       "DeveloperBillCreditResponse": {
-        "additionalProperties": false,
         "description": "2xx response body for `POST /v5/developer/earnings/credit`.",
         "properties": {
           "amount_cents": {
@@ -399,24 +406,20 @@
           "credit_id": {
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "remaining_cleared_cents": {
             "minimum": 0,
             "type": "integer"
           }
         },
         "required": [
-          "ok",
           "credit_id",
           "amount_cents",
           "remaining_cleared_cents"
         ],
-        "type": "object"
+        "type": "object",
+        "x-lastdb-open": true
       },
       "DeveloperEarningsResponse": {
-        "additionalProperties": false,
         "description": "2xx response body for `GET /v5/developer/earnings`.",
         "properties": {
           "clawed_back_cents": {
@@ -434,9 +437,6 @@
           "credited_cents": {
             "minimum": 0,
             "type": "integer"
-          },
-          "ok": {
-            "type": "boolean"
           },
           "origin_invoices_credited": {
             "minimum": 0,
@@ -456,7 +456,6 @@
           }
         },
         "required": [
-          "ok",
           "origin_referrals",
           "origin_invoices_credited",
           "total_earned_cents",
@@ -466,7 +465,8 @@
           "clawed_back_cents",
           "clearing_hold_days"
         ],
-        "type": "object"
+        "type": "object",
+        "x-lastdb-open": true
       },
       "DeveloperKeyCreateRequest": {
         "additionalProperties": false,
@@ -490,7 +490,6 @@
         "type": "object"
       },
       "DeveloperKeyCreateResponse": {
-        "additionalProperties": false,
         "description": "2xx response body for `POST /v5/developer/api-keys`.",
         "properties": {
           "app_id": {
@@ -512,100 +511,80 @@
             ]
           },
           "key": {
-            "description": "Full newly minted developer API key (`ldc_<48 hex>`; older keys `em_<48 hex>`).",
+            "description": "The new developer API key. Opaque ([`is_api_key`]); shown once.",
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "prefix": {
-            "description": "Non-secret key prefix (`ldc_<10 hex>...`; older keys `em_<10 hex>...`).",
+            "description": "The key's prefix ([`key_has_prefix`]), its name in the list and in a revoke.",
             "type": "string"
           }
         },
         "required": [
-          "ok",
           "key",
           "prefix",
           "created_at"
         ],
-        "type": "object"
+        "type": "object",
+        "x-lastdb-open": true
       },
       "DeveloperKeyListResponse": {
-        "additionalProperties": false,
         "description": "2xx response body for `GET /v5/developer/api-keys`.",
         "properties": {
-          "keys": {
+          "items": {
+            "description": "The account's developer keys, active and recently revoked.",
             "items": {
               "$ref": "#/components/schemas/DeveloperKeyRow"
             },
             "type": "array"
           },
-          "ok": {
-            "type": "boolean"
+          "next_cursor": {
+            "description": "The cursor of the next page. Always absent today: one page holds every key.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
-          "ok",
-          "keys"
+          "items"
         ],
-        "type": "object"
-      },
-      "DeveloperKeyRevokeRequest": {
-        "additionalProperties": false,
-        "description": "Request body for `DELETE /v5/developer/api-keys`.",
-        "properties": {
-          "prefix": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "prefix"
-        ],
-        "type": "object"
-      },
-      "DeveloperKeyRevokeResponse": {
-        "additionalProperties": false,
-        "description": "2xx response body for `DELETE /v5/developer/api-keys`.",
-        "properties": {
-          "ok": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok"
-        ],
-        "type": "object"
+        "type": "object",
+        "x-lastdb-open": true
       },
       "DeveloperKeyRow": {
-        "additionalProperties": false,
         "description": "One key metadata row inside [`DeveloperKeyListResponse`].",
         "properties": {
           "app_id": {
+            "description": "App id scope.",
             "type": [
               "string",
               "null"
             ]
           },
           "created_at": {
+            "description": "UTC Unix timestamp in seconds when the key was created.",
             "type": "integer"
           },
           "delegate_key": {
+            "description": "Bound delegate Ed25519 verifying key.",
             "type": [
               "string",
               "null"
             ]
           },
           "is_active": {
+            "description": "False once the key is revoked. A revoked key stays listed for 7 days.",
             "type": "boolean"
           },
           "last_used_at": {
+            "description": "UTC Unix timestamp in seconds of the key's last use, when it was used.",
             "type": [
               "integer",
               "null"
             ]
           },
           "prefix": {
+            "description": "The key's prefix.",
             "type": "string"
           }
         },
@@ -614,62 +593,8 @@
           "created_at",
           "is_active"
         ],
-        "type": "object"
-      },
-      "DeveloperKeyValidateRequest": {
-        "additionalProperties": false,
-        "description": "Request body for `POST /v5/developer/validate-key`.",
-        "properties": {
-          "api_key": {
-            "description": "Developer API key (`ldc_<48 hex>`; older keys `em_<48 hex>`).",
-            "type": "string"
-          }
-        },
-        "required": [
-          "api_key"
-        ],
-        "type": "object"
-      },
-      "DeveloperKeyValidateResponse": {
-        "additionalProperties": false,
-        "description": "2xx response body for `POST /v5/developer/validate-key`.\n\n`ok` is always true on HTTP 200. `valid` is whether the key may publish.\nWhen `valid` is true, `user_hash` is set and optional `delegate_key` /\n`app_id` bindings are echoed. When `valid` is false, `error` names the\nrefusal and the binding fields are absent.",
-        "properties": {
-          "app_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "delegate_key": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "valid": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok",
-          "valid"
-        ],
-        "type": "object"
+        "type": "object",
+        "x-lastdb-open": true
       },
       "EmptyRequest": {
         "additionalProperties": false,
@@ -841,7 +766,6 @@
         "type": "object"
       },
       "MailboxUploadResponse": {
-        "additionalProperties": false,
         "description": "Presigned PUT for exactly one object key.",
         "properties": {
           "expires_in_seconds": {
@@ -863,7 +787,8 @@
           "expires_in_seconds",
           "key"
         ],
-        "type": "object"
+        "type": "object",
+        "x-lastdb-open": true
       },
       "MailboxVoucherRequest": {
         "additionalProperties": false,
@@ -891,7 +816,6 @@
         "type": "object"
       },
       "MailboxVoucherResponse": {
-        "additionalProperties": false,
         "description": "Confirmation that LastDB Cloud stored the voucher hash and its bound address.",
         "properties": {
           "address": {
@@ -913,7 +837,8 @@
           "address",
           "ends_at_ms"
         ],
-        "type": "object"
+        "type": "object",
+        "x-lastdb-open": true
       },
       "NodeList": {
         "description": "Signed node release list served at `GET /node/v2/{channel}/{target}.json`.\n\nA reader refuses a list whose kind, channel, target or environment differs from what it\nasked for, or whose `expires_at` has passed. It ignores members it does not know.",
@@ -957,19 +882,6 @@
           "environment",
           "seq",
           "releases"
-        ],
-        "type": "object"
-      },
-      "OkResponse": {
-        "additionalProperties": false,
-        "description": "Shared success body `{ \"ok\": true }` for routes that ack without other fields.",
-        "properties": {
-          "ok": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok"
         ],
         "type": "object"
       },
@@ -1132,63 +1044,57 @@
         "type": "object"
       },
       "PaymentHostedUrlResponse": {
-        "additionalProperties": false,
         "description": "2xx response body for `POST /v5/auth/payments/checkout` and `POST /v5/auth/payments/portal`.",
         "properties": {
-          "ok": {
-            "type": "boolean"
-          },
           "url": {
+            "description": "The Stripe hosted page.",
             "type": "string"
           }
         },
         "required": [
-          "ok",
           "url"
         ],
-        "type": "object"
+        "type": "object",
+        "x-lastdb-open": true
       },
       "PaymentStatusResponse": {
-        "additionalProperties": false,
         "description": "2xx response body for `GET /v5/auth/payments/status`.",
         "properties": {
+          "account_id": {
+            "description": "32 lowercase hex account id.",
+            "type": "string"
+          },
           "can_checkout": {
+            "description": "Whether a Checkout may start now.",
             "type": "boolean"
           },
           "can_manage": {
+            "description": "Whether the billing portal may open now.",
             "type": "boolean"
           },
           "configured": {
-            "type": "boolean"
-          },
-          "ok": {
+            "description": "Whether payments are configured in this environment.",
             "type": "boolean"
           },
           "review_required": {
+            "description": "Whether a person must review this account before it can pay.",
             "type": "boolean"
           },
           "status": {
-            "type": "string"
-          },
-          "user_hash": {
-            "type": "string"
+            "$ref": "#/components/schemas/SubscriptionStatus",
+            "description": "The subscription state."
           }
         },
         "required": [
-          "ok",
-          "user_hash",
+          "account_id",
           "configured",
           "status",
           "can_checkout",
           "can_manage",
           "review_required"
         ],
-        "type": "object"
-      },
-      "PaymentWebhookRequest": {
-        "additionalProperties": true,
-        "description": "Opaque Stripe thin-notification JSON for `POST /v5/auth/payments/webhook`.\n\nHandlers verify `Stripe-Signature` over the exact request bytes, then decode.\nLastDB does not model Stripe's notification fields; unknown keys are kept.",
-        "type": "object"
+        "type": "object",
+        "x-lastdb-open": true
       },
       "PublishAppRequest": {
         "additionalProperties": false,
@@ -1604,6 +1510,21 @@
         ],
         "type": "object"
       },
+      "ShareEnvironment": {
+        "description": "The LastDB Cloud environment a credential addresses. DEV and PROD use the same routes.",
+        "oneOf": [
+          {
+            "const": "dev",
+            "description": "Development service.",
+            "type": "string"
+          },
+          {
+            "const": "prod",
+            "description": "Production service.",
+            "type": "string"
+          }
+        ]
+      },
       "SignedAppRevocation": {
         "additionalProperties": false,
         "description": "Revocations stay closed: a reader rebuilds the statement bytes to verify it, and a list that\ncarries a revocation this build cannot read is refused as a whole rather than read without\nit. A new revocation form goes in a new list tree.\n\nRoot-signed revocation statement carried in `POST /v5/apps/{app_id}/revoke`\nand in top-level `revocations` of signed app lists.",
@@ -1641,6 +1562,25 @@
           "signature"
         ],
         "type": "object"
+      },
+      "SubscriptionStatus": {
+        "description": "Subscription state. none: never started. pending: a Checkout is open. active: paid and current. trialing: in a trial. past_due: a payment failed and is retried. unpaid: retries stopped. canceled: ended. incomplete: the first payment is not complete. incomplete_expired: it was never completed. checkout_expired: the Checkout ended unpaid. unavailable: payments are off in this environment. unknown: a state the service cannot name. The list grows: a client reads a value it does not know as unknown and treats it as not paid.",
+        "enum": [
+          "none",
+          "pending",
+          "active",
+          "trialing",
+          "past_due",
+          "unpaid",
+          "canceled",
+          "incomplete",
+          "incomplete_expired",
+          "checkout_expired",
+          "unavailable",
+          "unknown"
+        ],
+        "type": "string",
+        "x-lastdb-open": true
       },
       "TarballAudience": {
         "description": "Omission selects the publisher default. A present audience must name a visibility.",
@@ -4109,14 +4049,14 @@
     },
     "securitySchemes": {
       "bearerAuth": {
-        "description": "Account API key (from /v5/auth/cli/register) or developer API key (ldc_<48 hex>; older keys em_<48 hex>)",
+        "description": "Device API key (from /v5/auth/cli/register) or developer API key. A key is opaque: at most 128 visible ASCII characters.",
         "scheme": "bearer",
         "type": "http"
       }
     }
   },
   "info": {
-    "description": "Generated from the lastdb_cloud_api crate by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed app list (`/lists/v3`), rank (`/rank/v2`) and node release list (`/node/v2`) documents, whose trees are versioned by their own grammar, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{address}` and `GET /d/{address}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration. A request object is closed: an unknown field is refused. A reply object and a signed document are open: a reader ignores a member it does not know.",
+    "description": "Generated from the lastdb_cloud_api crate by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed app list (`/lists/v3`), rank (`/rank/v2`) and node release list (`/node/v2`) documents, whose trees are versioned by their own grammar, and the encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{address}` and `GET /d/{address}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration. A request object is closed: an unknown field is refused (400 invalid_request). A reply object, a refusal and a signed document are open: a reader ignores a member it does not know, and reads an enum value it does not know as unknown. A refusal is CloudApiError: one snake_case code, retryable, an optional retry_after_ms (also the Retry-After header) and an optional request_id; a client with an unknown code retries 429 and 503 only. The Stripe webhook and the app registry's developer key check are internal routes, not part of this contract.",
     "title": "LastDB Cloud API (non-relay)",
     "version": "5"
   },
@@ -4165,8 +4105,7 @@
             }
           }
         ],
-        "summary": "Public GET of one deliver object",
-        "x-lastdb-cloud-status": "contract-only"
+        "summary": "Public GET of one deliver object"
       }
     },
     "/lists/v3/private/{prefix}/{channel}/api/{api_version}/releases.signed.json": {
@@ -4309,13 +4248,12 @@
             }
           }
         ],
-        "summary": "Public GET of one mailbox object",
-        "x-lastdb-cloud-status": "contract-only"
+        "summary": "Public GET of one mailbox object"
       }
     },
     "/mailbox/v5/invite-upload": {
       "post": {
-        "description": "Contract only. No account. The caller presents the raw voucher and request address. LastDB Cloud hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and reserves write-once `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most 65536 bytes, bound to `size` and `sha256`, valid for 300 seconds. A later upload with the same voucher is rejected, and an existing object at `m/<address>` is refused with code `already_exists`.",
+        "description": "No account. The caller presents the raw voucher and request address. LastDB Cloud hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and reserves write-once `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most 65536 bytes, bound to `size` and `sha256`, valid for 300 seconds. A later upload with the same voucher is rejected, and an existing object at `m/<address>` is refused with code `already_exists`.",
         "operationId": "mailboxInviteUpload",
         "requestBody": {
           "content": {
@@ -4386,16 +4324,45 @@
                 }
               }
             },
-            "description": "rate_limited: per-IP rate limit or registering account quota.bytes"
+            "description": "rate_limited: per-IP rate limit or registering account quota.bytes",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "unavailable: a store write lost a race or a dependency is not available; retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
-        "summary": "Presign one invite request upload",
-        "x-lastdb-cloud-status": "contract-only"
+        "summary": "Presign one invite request upload"
       }
     },
     "/mailbox/v5/upload": {
       "post": {
-        "description": "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned HTTPS PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes, use key `m/<address>`, and are write-once: any upload to an `m/<address>` that already exists is refused atomically with code `already_exists`, and presigned `m/` PUTs enforce `If-None-Match: *`. A deliver object is at most 10485760 bytes, uses key `d/<address>`, and while live is bound to its creating account: same-account uploads overwrite the object and restart its retention window, while a cross-account overwrite is refused with code `forbidden` and field `address`. Over quota is refused with code `rate_limited` and field `quota.bytes`. A `size` over the cap is refused with code `invalid_request` and field `size.max`. Public reads use GET /m/{address} and GET /d/{address} against the environment's `mailbox_origin` (`lastdb_node/environments.json` and runtime DEV config).",
+        "description": "An authenticated account that is currently paid receives one presigned HTTPS PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes, use key `m/<address>`, are kept 172800 seconds, and are write-once: any upload to an `m/<address>` that already exists is refused atomically with code `already_exists`, and presigned `m/` PUTs enforce `If-None-Match: *`. A deliver object is at most 10485760 bytes, uses key `d/<address>`, is kept 691200 seconds after its latest upload, and while live is bound to its creating account: same-account uploads overwrite the object and restart its retention, while a cross-account overwrite is refused with code `forbidden` and field `address`. Over quota is refused with code `rate_limited` and field `quota.bytes`. A `size` over the cap is refused with code `invalid_request` and field `size.max`. A store write that loses a race is 503 `unavailable`, retryable. Public reads use GET /m/{address} and GET /d/{address} against the environment's `mailbox_origin` (`lastdb_node/environments.json` and runtime DEV config).",
         "operationId": "mailboxUpload",
         "requestBody": {
           "content": {
@@ -4446,7 +4413,7 @@
                 }
               }
             },
-            "description": "currently paid account required (PAID_ACCOUNT_REQUIRED), or live d/<address> belongs to another account"
+            "description": "paid_account_required, or forbidden: live d/<address> belongs to another account (field address)"
           },
           "409": {
             "content": {
@@ -4476,7 +4443,37 @@
                 }
               }
             },
-            "description": "rate_limited with field quota.bytes, or the account rate limit"
+            "description": "rate_limited: the hourly upload count, or the storage quota (field quota.bytes)",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "unavailable: a store write lost a race or a dependency is not available; retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -4484,13 +4481,12 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Presign one mailbox or deliver upload",
-        "x-lastdb-cloud-status": "contract-only"
+        "summary": "Presign one mailbox or deliver upload"
       }
     },
     "/mailbox/v5/voucher": {
       "post": {
-        "description": "Contract only. An authenticated account that is currently paid registers the hash of a 32-byte voucher bound exclusively to one invite request address (`m/<address>`). LastDB Cloud stores the hash and bound address, not the raw voucher. The end is at most 86400000 milliseconds after the request. Single use: the matching invite upload burns the hash for that bound `m/<address>` only.",
+        "description": "An authenticated account that is currently paid registers the hash of a 32-byte voucher bound exclusively to one invite request address (`m/<address>`). LastDB Cloud stores the hash and bound address, not the raw voucher. The end is at most 86400000 milliseconds after the request. Single use: the matching invite upload burns the hash for that bound `m/<address>` only.",
         "operationId": "mailboxVoucher",
         "requestBody": {
           "content": {
@@ -4541,7 +4537,17 @@
                 }
               }
             },
-            "description": "currently paid account required (PAID_ACCOUNT_REQUIRED)"
+            "description": "paid_account_required"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "already_exists: the voucher hash is already registered"
           },
           "429": {
             "content": {
@@ -4551,7 +4557,37 @@
                 }
               }
             },
-            "description": "rate_limited with field quota.bytes, or the account rate limit"
+            "description": "rate_limited: the hourly count, or the storage quota (field quota.bytes)",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "unavailable: a store write lost a race or a dependency is not available; retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -4559,8 +4595,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Register one invite upload voucher",
-        "x-lastdb-cloud-status": "contract-only"
+        "summary": "Register one invite upload voucher"
       }
     },
     "/node/v2/{channel}/{target}.json": {
@@ -4768,7 +4803,17 @@
                 }
               }
             },
-            "description": "Registry service unavailable"
+            "description": "Registry service unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -4892,7 +4937,17 @@
                 }
               }
             },
-            "description": "Registry service unavailable"
+            "description": "Registry service unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5006,7 +5061,17 @@
                 }
               }
             },
-            "description": "Registry service unavailable"
+            "description": "Registry service unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5130,7 +5195,17 @@
                 }
               }
             },
-            "description": "Registry service unavailable"
+            "description": "Registry service unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5244,7 +5319,17 @@
                 }
               }
             },
-            "description": "Registry service unavailable"
+            "description": "Registry service unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5368,7 +5453,17 @@
                 }
               }
             },
-            "description": "Registry service unavailable"
+            "description": "Registry service unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5381,7 +5476,20 @@
     },
     "/v5/auth/cli/register": {
       "post": {
+        "description": "The node signs, with its Ed25519 key, `cloud.register` ‖ 0x00 ‖ the JSON (RFC 8785) of `device_id`, `environment`, `nonce`, `public_key` and `timestamp`, in that order (`lastdb_cloud_api::auth::register_message`). `environment` must be the environment of this service. `timestamp` must be within 300 seconds of the service clock; outside it the refusal is 400 `invalid_request` with field `timestamp` and the service clock in the `Date` header. Each `nonce` (16 random bytes, 32 lowercase hex) is accepted once: LastDB Cloud remembers it for 660 seconds, and a nonce seen again is 409 `conflict` with field `nonce`. A registration replaces the earlier API key of the same device.",
         "operationId": "cliRegister",
+        "parameters": [
+          {
+            "description": "1 to 64 characters of A-Z a-z 0-9 _ -, chosen at random for one operation and sent unchanged with each retry of it. For 86400 seconds a repeat with the same key and body gets the first reply and changes nothing; the same key with another body is 409 conflict, field idempotency_key.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -5401,7 +5509,7 @@
                 }
               }
             },
-            "description": "Registered account API key and user_hash"
+            "description": "The device API key and the account id"
           },
           "400": {
             "content": {
@@ -5411,7 +5519,15 @@
                 }
               }
             },
-            "description": "Invalid Ed25519 signature, timestamp, or device_id"
+            "description": "Invalid member; field timestamp (outside the clock window, Date header), environment (another environment), public_key, device_id, nonce or idempotency_key",
+            "headers": {
+              "Date": {
+                "description": "The service clock (RFC 9110 HTTP-date), so a client with field timestamp can see its clock offset.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -5421,9 +5537,9 @@
                 }
               }
             },
-            "description": "Registration authentication failed"
+            "description": "The signature does not verify (field signature)"
           },
-          "422": {
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -5431,7 +5547,7 @@
                 }
               }
             },
-            "description": "Invalid request or account state"
+            "description": "The nonce was already used (field nonce), or the Idempotency-Key with another body (field idempotency_key)"
           },
           "500": {
             "content": {
@@ -5451,10 +5567,20 @@
                 }
               }
             },
-            "description": "Account service temporarily unavailable"
+            "description": "Account service busy or a dependency is not available; retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
-        "summary": "Self-register a node identity and issue an account API key"
+        "summary": "Self-register a node identity and issue a device API key"
       }
     },
     "/v5/auth/payments/checkout": {
@@ -5481,6 +5607,16 @@
             },
             "description": "Hosted checkout URL"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid or ineligible origin_app"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -5501,16 +5637,6 @@
             },
             "description": "Checkout conflicts with account state"
           },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid or ineligible origin_app"
-          },
           "500": {
             "content": {
               "application/json": {
@@ -5529,7 +5655,17 @@
                 }
               }
             },
-            "description": "Account service temporarily unavailable"
+            "description": "Account service busy or a dependency is not available; retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5564,6 +5700,16 @@
             },
             "description": "Hosted billing portal URL"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -5574,7 +5720,7 @@
             },
             "description": "Rejected cloud API key"
           },
-          "422": {
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -5582,7 +5728,7 @@
                 }
               }
             },
-            "description": "Invalid request or account state"
+            "description": "The account has no subscription to manage"
           },
           "500": {
             "content": {
@@ -5602,7 +5748,17 @@
                 }
               }
             },
-            "description": "Account service temporarily unavailable"
+            "description": "Account service busy or a dependency is not available; retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5655,7 +5811,17 @@
                 }
               }
             },
-            "description": "Account service temporarily unavailable"
+            "description": "Account service busy or a dependency is not available; retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5666,166 +5832,7 @@
         "summary": "Inspect cloud subscription and billing state for the authenticated account"
       }
     },
-    "/v5/auth/payments/webhook": {
-      "post": {
-        "operationId": "paymentsWebhook",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PaymentWebhookRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OkResponse"
-                }
-              }
-            },
-            "description": "Webhook accepted"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid or unsigned Stripe notification"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected Stripe-Signature"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid request or account state"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service failed"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service temporarily unavailable"
-          }
-        },
-        "summary": "Accept a Stripe thin-notification webhook; verify Stripe-Signature over the raw body"
-      }
-    },
     "/v5/developer/api-keys": {
-      "delete": {
-        "operationId": "developerKeysRevoke",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DeveloperKeyRevokeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeveloperKeyRevokeResponse"
-                }
-              }
-            },
-            "description": "Revoked confirmation"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Rejected cloud API key"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Developer key not found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid request or account state"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service failed"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service temporarily unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Revoke a developer API key by prefix"
-      },
       "get": {
         "operationId": "developerKeysList",
         "responses": {
@@ -5867,7 +5874,17 @@
                 }
               }
             },
-            "description": "Account service temporarily unavailable"
+            "description": "Account service busy or a dependency is not available; retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5879,6 +5896,18 @@
       },
       "post": {
         "operationId": "developerKeysCreate",
+        "parameters": [
+          {
+            "description": "1 to 64 characters of A-Z a-z 0-9 _ -, chosen at random for one operation and sent unchanged with each retry of it. For 86400 seconds a repeat with the same key and body gets the first reply and changes nothing; the same key with another body is 409 conflict, field idempotency_key.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -5900,6 +5929,16 @@
             },
             "description": "Newly created developer API key"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid delegate_key, app_id or idempotency_key"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -5918,9 +5957,9 @@
                 }
               }
             },
-            "description": "Paid subscription required (code: PAID_ACCOUNT_REQUIRED)"
+            "description": "Paid subscription required (code paid_account_required)"
           },
-          "422": {
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -5928,7 +5967,7 @@
                 }
               }
             },
-            "description": "Invalid request or account state"
+            "description": "The Idempotency-Key was used with another body (field idempotency_key)"
           },
           "500": {
             "content": {
@@ -5948,7 +5987,17 @@
                 }
               }
             },
-            "description": "Account service temporarily unavailable"
+            "description": "Account service busy or a dependency is not available; retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5957,6 +6006,95 @@
           }
         ],
         "summary": "Issue a new developer API key for app registry publication"
+      }
+    },
+    "/v5/developer/api-keys/{prefix}": {
+      "delete": {
+        "description": "No body. The prefix is the one the key list and the create reply name. A device key cannot be revoked here.",
+        "operationId": "developerKeysRevoke",
+        "parameters": [
+          {
+            "description": "A developer API key prefix as listed: the key's leading characters and `...`",
+            "in": "path",
+            "name": "prefix",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._~-]{4,64}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked; a key already revoked is revoked again"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid key prefix, or the prefix of a device key"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "No developer key with this prefix"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service busy or a dependency is not available; retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Revoke a developer API key by its prefix"
       }
     },
     "/v5/developer/earnings": {
@@ -6001,7 +6139,17 @@
                 }
               }
             },
-            "description": "Account service temporarily unavailable"
+            "description": "Account service busy or a dependency is not available; retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -6015,6 +6163,18 @@
     "/v5/developer/earnings/credit": {
       "post": {
         "operationId": "developerEarningsCredit",
+        "parameters": [
+          {
+            "description": "1 to 64 characters of A-Z a-z 0-9 _ -, chosen at random for one operation and sent unchanged with each retry of it. For 86400 seconds a repeat with the same key and body gets the first reply and changes nothing; the same key with another body is 409 conflict, field idempotency_key.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -6035,6 +6195,16 @@
               }
             },
             "description": "Applied billing credit receipt"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid credit amount or idempotency_key"
           },
           "401": {
             "content": {
@@ -6064,17 +6234,7 @@
                 }
               }
             },
-            "description": "Requested credit exceeds available cleared earnings"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid credit amount"
+            "description": "Requested credit exceeds available cleared earnings, or the Idempotency-Key was used with another body (field idempotency_key)"
           },
           "500": {
             "content": {
@@ -6094,7 +6254,17 @@
                 }
               }
             },
-            "description": "Account service temporarily unavailable"
+            "description": "Account service busy or a dependency is not available; retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -6103,74 +6273,6 @@
           }
         ],
         "summary": "Apply cleared developer earnings as a billing credit on this account's LastDB Cloud subscription"
-      }
-    },
-    "/v5/developer/validate-key": {
-      "post": {
-        "operationId": "developerKeysValidate",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DeveloperKeyValidateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeveloperKeyValidateResponse"
-                }
-              }
-            },
-            "description": "Validation result for a developer API key"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid request body"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Invalid request or account state"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Lookup failed"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CloudApiError"
-                }
-              }
-            },
-            "description": "Account service temporarily unavailable"
-          }
-        },
-        "summary": "Validate a developer API key for app-registry publication and return its user_hash and optional bindings"
       }
     },
     "/v5/health": {
@@ -6195,7 +6297,17 @@
                 }
               }
             },
-            "description": "Registry service unavailable"
+            "description": "Registry service unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "Check app registry API health, active environment, and deployed commit"

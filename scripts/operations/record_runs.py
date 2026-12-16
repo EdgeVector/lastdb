@@ -101,13 +101,12 @@ RACED = definition("RecordRace", "Hash", FIELDS, field_keys=BY_BUCKET)
 
 
 def system_seed(node, schema, database_id=None):
-    """Seed a declared schema in `database_id` (None: the default database). A previous build (an
-    unchecked `PreviousBuildNode`) that reports an owner API version from before the `fields` map gets
-    the same declaration in its old list form, and names the database in the old path form."""
-    from previous_build import database_route, old_list_form, takes_list_form
+    """Use only the selected previous build's declaration form, with no retry on refusal."""
+    from previous_build import database_route, old_list_form, pascal_map, schema_form
     request = v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema=schema)
-    if not getattr(node, "contract_bound", True) and takes_list_form(node.socket):
-        request = {**request, "schema": old_list_form(schema)}
+    convert = {"list": old_list_form, "pascal_map": pascal_map}.get(schema_form(node))
+    if convert:
+        request = {**request, "schema": convert(schema)}
     node.call(*database_route(node, "POST", "/api/schemas/seed-system", database_id, request))
 
 

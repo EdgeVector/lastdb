@@ -56,6 +56,22 @@ impl Switch<'_> {
                 return fail(format!("Rollback could not restore the links: {e}"));
             }
         }
+        // A raised marker makes the old build unopenable. Refuse before start_old so
+        // rollback never leaves the home without a serving process. `old_program` is the
+        // lastdb binary; check_home_format wants that binary's folder (sibling lastdbd).
+        let Some(old_dir) = progress.old_program.parent() else {
+            return fail(format!(
+                "Rollback cannot start the old build: {} has no program folder",
+                progress.old_program.display()
+            ));
+        };
+        if let Err(e) = super::checks::check_home_format(old_dir, &self.paths.home) {
+            return fail(format!(
+                "Rollback cannot start the old build: the home marker is beyond what {} opens ({})",
+                self.from,
+                e.message()
+            ));
+        }
         if let Err(e) = self.start_old() {
             return fail(format!("Rollback could not start the old build: {e}"));
         }

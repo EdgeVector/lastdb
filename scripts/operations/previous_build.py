@@ -28,7 +28,7 @@ class PreviousBuildNode(Node):
         method = method or ("GET" if body is None else "POST")
         if isinstance(body, (bytes, bytearray)):
             body = json.loads(body)
-        body = app_namespace.previous_form(path, body, self.app_api_version)
+        body = app_namespace.previous_form(path, body, self.app_api_version, self.version_marker)
         path = self.wire_path(path)
         headers = {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"}
         if request_id is not None:
@@ -51,22 +51,11 @@ class PreviousBuildNode(Node):
         return result, elapsed, None
 
 
-def before_batch(socket):
-    """Whether the build behind `socket` predates the pre-freeze batch: the app API version it
-    reports is below 6. The app API version only grows; the owner API version was renumbered."""
-    status, raw, _, _, _ = send_unix_request(socket, "GET", "/api/version", None,
-                                             {"X-LastDB-Client": "previous-build"}, timeout=60,
-                                             contract_check=False)
-    if status != 200:
-        raise RuntimeError(f"/api/version: HTTP {status}: {raw[:300]!r}")
-    version = json.loads(raw).get("app_api_version")
-    if type(version) is not int:
-        raise RuntimeError(f"/api/version names no app_api_version: {raw[:300]!r}")
-    return version < app_namespace.BATCH_APP_API
-
-
-# A build before the batch takes the declaration list form and names a database in the path.
-takes_list_form = before_batch
+def schema_form(node):
+    """A previous release is identified by the exact build selected by the proof."""
+    if getattr(node, "contract_bound", True):
+        return "current"
+    return app_namespace.schema_form(node.app_api_version, node.version_marker)
 
 
 def database_route(node, method, path, database, body=None):
@@ -75,7 +64,7 @@ def database_route(node, method, path, database, body=None):
     unchecked `PreviousBuildNode`) of an older owner API names it in the path."""
     if database is None:
         return path, body
-    if not getattr(node, "contract_bound", True) and before_batch(node.socket):
+    if schema_form(node) != "current":
         return path.replace("/api/", f"/api/databases/{database}/", 1), body
     if method == "GET":
         return f"{path}{'&' if '?' in path else '?'}database={quote(database, safe='')}", body
@@ -106,6 +95,15 @@ def old_type(field_type):
     else:
         inner = old_type(inner)
     return {OLD_TYPE_NAMES[name]: inner}
+
+
+def pascal_map(schema):
+    """The interim signed build reads a field map, with PascalCase types throughout."""
+    primary = dict(schema["record_keys"]["primary"])
+    if "range_type" in primary:
+        primary["range_type"] = old_type(primary["range_type"])
+    fields = {name: {**field, "type": old_type(field["type"])} for name, field in schema["fields"].items()}
+    return {**schema, "record_keys": {**schema["record_keys"], "primary": primary}, "fields": fields}
 
 
 def old_list_form(schema):

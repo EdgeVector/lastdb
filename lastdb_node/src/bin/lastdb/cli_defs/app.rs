@@ -179,7 +179,7 @@ pub(crate) enum PublishKeyCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Revoke a CI publish key by its `ldc_...` prefix (older keys: `em_...`).
+    /// Revoke a CI publish key by its prefix, as `lastdb app publish-key list` prints it.
     Revoke {
         prefix: String,
         #[arg(long)]

@@ -1,8 +1,28 @@
-//! Wire DTOs and path constants for LastDB Cloud account auth, billing, and developer API keys.
+//! Wire DTOs and path constants for LastDB Cloud account registration, billing, and developer
+//! API keys.
+//!
+//! A request object is closed: an unknown member is refused (400 `invalid_request`). A reply
+//! object is open: a reader ignores a member it does not know, and an enum value it does not
+//! know reads as `unknown`.
+//!
+//! An API key is opaque to a client: it is a token of at most [`MAX_API_KEY_BYTES`] visible
+//! ASCII characters ([`is_api_key`]). A client never reads a tag or a length out of it. A key
+//! prefix is the leading characters of the key followed by `...` ([`key_has_prefix`]).
+//!
+//! The Stripe webhook and the developer key check of the app registry are internal routes of
+//! LastDB Cloud, not part of this client contract.
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+mod register;
+
+pub use register::{
+    is_idempotency_key, is_register_nonce, register_message, register_signed_bytes,
+    CliRegisterRequest, CliRegisterResponse, IDEMPOTENCY_KEEP_SECS, IDEMPOTENCY_KEY_FIELD,
+    IDEMPOTENCY_KEY_HEADER, REGISTER_LABEL, REGISTER_NONCE_KEEP_SECS, REGISTER_SKEW_SECS,
+};
 
 /// Device self-registration endpoint (`POST`).
 pub const CLI_REGISTER_PATH: &str = cloud_path!("/auth/cli/register");
@@ -12,12 +32,10 @@ pub const PAYMENTS_STATUS_PATH: &str = cloud_path!("/auth/payments/status");
 pub const PAYMENTS_CHECKOUT_PATH: &str = cloud_path!("/auth/payments/checkout");
 /// Stripe hosted billing portal endpoint (`POST`).
 pub const PAYMENTS_PORTAL_PATH: &str = cloud_path!("/auth/payments/portal");
-/// Stripe thin-notification webhook endpoint (`POST`).
-pub const PAYMENTS_WEBHOOK_PATH: &str = cloud_path!("/auth/payments/webhook");
-/// Developer API keys CRUD endpoint (`POST`, `GET`, `DELETE`).
+/// Developer API keys: issue (`POST`) and list (`GET`).
 pub const DEVELOPER_API_KEYS_PATH: &str = cloud_path!("/developer/api-keys");
-/// Developer API key validation endpoint used by the app registry (`POST`).
-pub const DEVELOPER_VALIDATE_KEY_PATH: &str = cloud_path!("/developer/validate-key");
+/// One developer API key, by its prefix: revoke (`DELETE`, no body).
+pub const DEVELOPER_API_KEY_PATH_TEMPLATE: &str = cloud_path!("/developer/api-keys/{prefix}");
 /// Anonymous usage event ingest endpoint (`POST`).
 pub const USAGE_PATH: &str = cloud_path!("/usage");
 /// Developer Origin App earnings summary endpoint (`GET`).
@@ -25,36 +43,56 @@ pub const DEVELOPER_EARNINGS_PATH: &str = cloud_path!("/developer/earnings");
 /// Developer LastDB Cloud billing credit application endpoint (`POST`).
 pub const DEVELOPER_EARNINGS_CREDIT_PATH: &str = cloud_path!("/developer/earnings/credit");
 
-/// Subscription status value denoting an active paid plan.
-pub const PAYMENT_ACTIVE_STATUS: &str = "active";
 /// Default client limit for account and billing replies, including refusals.
 pub const MAX_AUTH_JSON_BYTES: usize = 65_536;
 /// A successful developer key inventory includes revoked metadata as well as active rows.
-/// Bound this unpaged reply separately from individual account acknowledgements.
+/// Bound this reply separately from individual account acknowledgements.
 pub const MAX_DEVELOPER_KEY_LIST_JSON_BYTES: usize = 6 * 1024 * 1024;
+
+/// Longest API key a client accepts or stores.
+pub const MAX_API_KEY_BYTES: usize = 128;
+/// Longest key prefix, `...` included.
+pub const MAX_KEY_PREFIX_BYTES: usize = 64;
+
+/// True when `key` is an API key: 1 to [`MAX_API_KEY_BYTES`] visible ASCII characters.
+#[must_use]
+pub fn is_api_key(key: &str) -> bool {
+    (1..=MAX_API_KEY_BYTES).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_graphic())
+}
+
+/// True when `prefix` is a key prefix: 1 to [`MAX_KEY_PREFIX_BYTES`] characters of
+/// `A-Z a-z 0-9 _ - . ~` that end in `...`. It is also a path segment as written.
+#[must_use]
+pub fn is_key_prefix(prefix: &str) -> bool {
+    prefix.len() <= MAX_KEY_PREFIX_BYTES
+        && prefix.len() > 3
+        && prefix.ends_with("...")
+        && prefix
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'~'))
+}
+
+/// True when `key` starts with the leading characters `prefix` names.
+#[must_use]
+pub fn key_has_prefix(key: &str, prefix: &str) -> bool {
+    is_key_prefix(prefix)
+        && prefix
+            .strip_suffix("...")
+            .is_some_and(|lead| !lead.is_empty() && key.starts_with(lead))
+}
+
+/// The path of one developer API key ([`DEVELOPER_API_KEY_PATH_TEMPLATE`]). `None` when
+/// `prefix` is not a key prefix.
+#[must_use]
+pub fn developer_api_key_path(prefix: &str) -> Option<String> {
+    is_key_prefix(prefix).then(|| DEVELOPER_API_KEY_PATH_TEMPLATE.replace("{prefix}", prefix))
+}
 
 /// Empty JSON object body (`{}`) sent to POST endpoints with no parameters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EmptyRequest {}
-
-/// Shared success body `{ "ok": true }` for routes that ack without other fields.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct OkResponse {
-    pub ok: bool,
-}
-
-/// Opaque Stripe thin-notification JSON for `POST /v5/auth/payments/webhook`.
-///
-/// Handlers verify `Stripe-Signature` over the exact request bytes, then decode.
-/// LastDB does not model Stripe's notification fields; unknown keys are kept.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(transparent)]
-pub struct PaymentWebhookRequest(pub serde_json::Map<String, serde_json::Value>);
 
 /// Request body for `POST /v5/auth/payments/checkout`.
 ///
@@ -93,85 +131,137 @@ pub struct UsageLink {
     pub arch: String,
 }
 
-/// Request body for `POST /v5/auth/cli/register`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct CliRegisterRequest {
-    /// 64 lowercase hex Ed25519 verifying key of the node identity.
-    pub public_key: String,
-    /// UTC Unix timestamp in seconds.
-    pub timestamp: i64,
-    /// Standard base64 64-byte Ed25519 signature over `"{public_key}:{timestamp}"`.
-    pub signature: String,
-    /// Random UUIDv4 identifying this device.
-    pub device_id: String,
+/// The state of an account's LastDB Cloud subscription.
+///
+/// The list grows: a value this build does not know reads as [`SubscriptionStatus::Unknown`],
+/// which a client shows and treats as not paid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubscriptionStatus {
+    /// No subscription was ever started.
+    None,
+    /// A Checkout was started and is not complete.
+    Pending,
+    /// Paid and current.
+    Active,
+    /// In a trial period.
+    Trialing,
+    /// A payment failed; Stripe is retrying it.
+    PastDue,
+    /// Payments failed and Stripe stopped retrying.
+    Unpaid,
+    /// Ended.
+    Canceled,
+    /// The first payment is not complete.
+    Incomplete,
+    /// The first payment was never completed.
+    IncompleteExpired,
+    /// The Checkout ended without a payment.
+    CheckoutExpired,
+    /// Payments are not available in this environment.
+    Unavailable,
+    /// A value this build does not know. A service sends `unknown` for a state it cannot name.
+    #[serde(other)]
+    Unknown,
 }
 
-/// 2xx response body for `POST /v5/auth/cli/register`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct CliRegisterResponse {
-    pub ok: bool,
-    #[serde(default)]
-    pub api_key: Option<String>,
-    #[serde(default)]
-    pub user_hash: Option<String>,
+impl SubscriptionStatus {
+    /// Every value, in declaration order.
+    pub const ALL: &'static [Self] = &[
+        Self::None,
+        Self::Pending,
+        Self::Active,
+        Self::Trialing,
+        Self::PastDue,
+        Self::Unpaid,
+        Self::Canceled,
+        Self::Incomplete,
+        Self::IncompleteExpired,
+        Self::CheckoutExpired,
+        Self::Unavailable,
+        Self::Unknown,
+    ];
+
+    /// The wire spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Pending => "pending",
+            Self::Active => "active",
+            Self::Trialing => "trialing",
+            Self::PastDue => "past_due",
+            Self::Unpaid => "unpaid",
+            Self::Canceled => "canceled",
+            Self::Incomplete => "incomplete",
+            Self::IncompleteExpired => "incomplete_expired",
+            Self::CheckoutExpired => "checkout_expired",
+            Self::Unavailable => "unavailable",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// The value of a wire spelling; [`SubscriptionStatus::Unknown`] for one this build does not
+    /// know.
+    #[must_use]
+    pub fn from_wire(value: &str) -> Self {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|status| status.as_str() == value)
+            .unwrap_or(Self::Unknown)
+    }
+}
+
+impl std::fmt::Display for SubscriptionStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "schema")]
+impl JsonSchema for SubscriptionStatus {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SubscriptionStatus".into()
+    }
+
+    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let names: Vec<&str> = Self::ALL.iter().map(|status| status.as_str()).collect();
+        schemars::json_schema!({
+            "type": "string",
+            "enum": names,
+            "x-lastdb-open": true,
+            "description": "Subscription state. none: never started. pending: a Checkout is open. active: paid and current. trialing: in a trial. past_due: a payment failed and is retried. unpaid: retries stopped. canceled: ended. incomplete: the first payment is not complete. incomplete_expired: it was never completed. checkout_expired: the Checkout ended unpaid. unavailable: payments are off in this environment. unknown: a state the service cannot name. The list grows: a client reads a value it does not know as unknown and treats it as not paid."
+        })
+    }
 }
 
 /// 2xx response body for `GET /v5/auth/payments/status`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub struct PaymentStatusResponse {
-    pub ok: bool,
-    pub user_hash: String,
+    /// 32 lowercase hex account id.
+    pub account_id: String,
+    /// Whether payments are configured in this environment.
     pub configured: bool,
-    pub status: String,
+    /// The subscription state.
+    pub status: SubscriptionStatus,
+    /// Whether a Checkout may start now.
     pub can_checkout: bool,
+    /// Whether the billing portal may open now.
     pub can_manage: bool,
+    /// Whether a person must review this account before it can pay.
     pub review_required: bool,
 }
 
 /// 2xx response body for `POST /v5/auth/payments/checkout` and `POST /v5/auth/payments/portal`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub struct PaymentHostedUrlResponse {
-    pub ok: bool,
+    /// The Stripe hosted page.
     pub url: String,
-}
-
-/// Request body for `POST /v5/developer/validate-key`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct DeveloperKeyValidateRequest {
-    /// Developer API key (`ldc_<48 hex>`; older keys `em_<48 hex>`).
-    pub api_key: String,
-}
-
-/// 2xx response body for `POST /v5/developer/validate-key`.
-///
-/// `ok` is always true on HTTP 200. `valid` is whether the key may publish.
-/// When `valid` is true, `user_hash` is set and optional `delegate_key` /
-/// `app_id` bindings are echoed. When `valid` is false, `error` names the
-/// refusal and the binding fields are absent.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct DeveloperKeyValidateResponse {
-    pub ok: bool,
-    pub valid: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub user_hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delegate_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub app_id: Option<String>,
 }
 
 /// Request body for `POST /v5/developer/api-keys`.
@@ -193,12 +283,11 @@ pub struct DeveloperKeyCreateRequest {
 /// 2xx response body for `POST /v5/developer/api-keys`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub struct DeveloperKeyCreateResponse {
-    pub ok: bool,
-    /// Full newly minted developer API key (`ldc_<48 hex>`; older keys `em_<48 hex>`).
+    /// The new developer API key. Opaque ([`is_api_key`]); shown once.
     pub key: String,
-    /// Non-secret key prefix (`ldc_<10 hex>...`; older keys `em_<10 hex>...`).
+    /// The key's prefix ([`key_has_prefix`]), its name in the list and in a revoke.
     pub prefix: String,
     /// UTC Unix timestamp in seconds when the key was created.
     pub created_at: i64,
@@ -213,15 +302,21 @@ pub struct DeveloperKeyCreateResponse {
 /// One key metadata row inside [`DeveloperKeyListResponse`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub struct DeveloperKeyRow {
+    /// The key's prefix.
     pub prefix: String,
+    /// UTC Unix timestamp in seconds when the key was created.
     pub created_at: i64,
-    #[serde(default)]
+    /// UTC Unix timestamp in seconds of the key's last use, when it was used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<i64>,
+    /// False once the key is revoked. A revoked key stays listed for 7 days.
     pub is_active: bool,
+    /// Bound delegate Ed25519 verifying key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegate_key: Option<String>,
+    /// App id scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
 }
@@ -229,34 +324,20 @@ pub struct DeveloperKeyRow {
 /// 2xx response body for `GET /v5/developer/api-keys`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub struct DeveloperKeyListResponse {
-    pub ok: bool,
-    pub keys: Vec<DeveloperKeyRow>,
-}
-
-/// Request body for `DELETE /v5/developer/api-keys`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct DeveloperKeyRevokeRequest {
-    pub prefix: String,
-}
-
-/// 2xx response body for `DELETE /v5/developer/api-keys`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct DeveloperKeyRevokeResponse {
-    pub ok: bool,
+    /// The account's developer keys, active and recently revoked.
+    pub items: Vec<DeveloperKeyRow>,
+    /// The cursor of the next page. Always absent today: one page holds every key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }
 
 /// 2xx response body for `GET /v5/developer/earnings`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub struct DeveloperEarningsResponse {
-    pub ok: bool,
     pub origin_referrals: u64,
     pub origin_invoices_credited: u64,
     pub total_earned_cents: u64,
@@ -270,6 +351,7 @@ pub struct DeveloperEarningsResponse {
 /// Request body for `POST /v5/developer/earnings/credit`.
 ///
 /// `{}` applies all available cleared cents; setting `amount_cents` applies an exact amount.
+/// Send an [`IDEMPOTENCY_KEY_HEADER`] so a retry does not apply a second credit.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -282,9 +364,8 @@ pub struct DeveloperBillCreditRequest {
 /// 2xx response body for `POST /v5/developer/earnings/credit`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub struct DeveloperBillCreditResponse {
-    pub ok: bool,
     pub credit_id: String,
     pub amount_cents: u64,
     pub remaining_cleared_cents: u64,

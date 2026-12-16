@@ -148,6 +148,7 @@ pub struct CloudScope {
 
 /// The LastDB Cloud environment a credential addresses. DEV and PROD use the same routes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ShareEnvironment {
     /// Development service.

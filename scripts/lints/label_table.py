@@ -27,6 +27,7 @@ SHAPED = re.compile(r"_(?:LABEL|DOMAIN|INFO|SALT|TAG)$")
 ALL_CONSTS = ("contracts/mutation_log/src/labels.rs", "contracts/unified_crypto/src/lib.rs")
 SCANNED = ALL_CONSTS + (
     "contracts/relay_protocol/src/lib.rs",
+    "contracts/lastdb_cloud_api/src/auth/register.rs",
     "contracts/disk_format/src/crypto.rs",
     "contracts/encrypted_mailbox/src/",
 )

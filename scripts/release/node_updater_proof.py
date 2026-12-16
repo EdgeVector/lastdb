@@ -18,21 +18,17 @@ or the first entry of a target), step 1 installs the build under test itself and
 proves that `lastdb upgrade` reads and verifies the list and finds nothing newer. The summary
 says "bootstrap". Step 3 always runs.
 
-One rule covers a build under test that the previous listed release refuses as a home format change.
-From home format 33 the home marker states a writer format and a minimum reader format, and a newer
-build opens a home whose minimum reader format is at most its own format: a home format change is an
-upgrade. A previous release of home format 32 or older compared the marker byte for byte, so it
-refuses a build under test whose `lastdbd --accepted-home-format` differs. Then the proof first
-requires the refusal (exit 2, the old build keeps serving, no file of the home changed:
-scripts/operations/upgrade_cross_format.py), and proves the build under test on a fresh home of its
-own (steps 1 to 3 in bootstrap form).
+One rule covers a build under test that must not open the previous listed release's home in place.
+A raise of `HOME_MIN_READER` above the previous home's writer, or a previous release of home format
+32 or older, is a `lastdb home` move — not an upgrade. Then the proof first requires the refusal
+(home bytes/markers unchanged, the old build still serving: scripts/operations/upgrade_cross_format.py),
+and proves the build under test on a fresh home of its own (steps 1 to 3 in bootstrap form).
 Every socket path comes from `lastdb status --json` of the build that serves it.
 """
 import argparse
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -45,7 +41,7 @@ import urllib.request
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "operations"))
 from node_list_read import node_index, pinned_keys, profile, read_verified  # noqa: E402
-from upgrade_cross_format import accepted_format, prove_cross_format  # noqa: E402
+from upgrade_cross_format import needs_cross_format_refuse, prove_cross_format  # noqa: E402
 from node_updater_host import (Fail, Host, broken_pair, read_record, require, running_build,  # noqa: E402
                                say, seed_and_write)
 
@@ -126,20 +122,6 @@ def can_install_service(folder):
     done = subprocess.run([str(folder / "lastdb"), "service", "install", "--help"],
                           capture_output=True, text=True, timeout=60, check=False)
     return done.returncode == 0
-
-
-# The first home format whose marker states a minimum reader format.
-FIRST_READER_MARKER_FORMAT = 33
-
-
-def refuses_as_move(base_dir, under_dir):
-    """True when the base build's `lastdb upgrade` refuses the build under test as a home move."""
-    base, under = accepted_format(base_dir / "lastdbd"), accepted_format(under_dir / "lastdbd")
-    if base == under:
-        return False
-    found = re.match(rb"format=([1-9][0-9]*)\n", base)
-    require(found is not None, f"the base build's --accepted-home-format printed {base!r}")
-    return int(found[1]) < FIRST_READER_MARKER_FORMAT
 
 
 def can_claim_format(folder):
@@ -250,7 +232,7 @@ def cmd_run(args):
         under_dir = fetch_pair(under, host.root / "under")
         require(can_install_service(under_dir), "the build under test has no `lastdb service install`")
         base, base_dir, bootstrap = choose_base(host, older, under, under_dir)
-        if not bootstrap and refuses_as_move(base_dir, under_dir):
+        if not bootstrap and needs_cross_format_refuse(base_dir / "lastdbd", under_dir / "lastdbd"):
             prove_refusal(host, base, base_dir, under, under_dir, results)
             # The build under test is proven on a fresh home of its own.
             base, base_dir, bootstrap = under, under_dir, True
