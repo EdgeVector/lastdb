@@ -119,7 +119,7 @@ pub(super) struct PreviousEnvelope {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PreviousError {
-    code: ErrorCode,
+    pub(super) code: ErrorCode,
     message: String,
     index: Option<usize>,
     reason: Option<ErrorReason>,
