@@ -313,9 +313,8 @@ pub fn retry_wait(status: u16, body: &[u8]) -> Option<std::time::Duration> {
     }
     let wait_ms = match serde_json::from_slice::<CloudApiError>(body) {
         Ok(error) if error.should_retry(status) => error.retry_after_ms,
-        Ok(_) => return None,
         Err(_) if retry_by_status(status) => None,
-        Err(_) => return None,
+        Ok(_) | Err(_) => return None,
     };
     Some(std::time::Duration::from_millis(
         wait_ms

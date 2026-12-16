@@ -206,7 +206,7 @@ fn payment_status(
     }
     if json {
         print_pretty_json(&CloudPaymentStatusJson {
-            account_id: account_id.clone(),
+            account_id,
             environment: session.env.as_str().to_owned(),
             configured,
             status: sub_status,
