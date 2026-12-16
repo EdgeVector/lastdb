@@ -140,29 +140,45 @@ def _app_api_version(sock):
     return version
 
 
-def _seed_schema(sock):
-    """Seed the proof schema. A released build that reports an app API version from before the
-    pre-freeze batch (the pinned writer, an older nightly) takes the old list form, which this
-    contract no longer has, so that request goes out unchecked."""
-    fields = ["id", "note"]
-    if _app_api_version(sock) >= app_namespace.BATCH_APP_API:
-        schema = {
-            "name": SCHEMA, "descriptive_name": SCHEMA, "record_keys": {"primary": {"kind": "hash"}},
-            "fields": {f: {"type": "String", "description": "Updater proof " + f, "version": 1} for f in fields},
-        }
-        call(sock, "/api/schemas/seed-system", {"isolated_copy": True, "schema": schema})
-        return
+def _seed_old_list(sock, fields):
+    """Seed with the pre-map list form (unchecked). Uses owner path candidates so a versioned
+    previous nightly still receives the request."""
     old_form = {
         "name": SCHEMA, "descriptive_name": SCHEMA, "schema_type": "Hash",
         "record_keys": {"primary": {"kind": "hash"}},
         "fields": fields, "field_types": {f: "String" for f in fields},
         "field_descriptions": {f: "Updater proof " + f for f in fields}, "field_versions": {f: 1 for f in fields},
     }
-    headers = {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"}
-    status, raw, _, _, _ = send_unix_request(
-        sock, "POST", "/api/schemas/seed-system", {"isolated_copy": True, "schema": old_form}, headers,
-        timeout=60, contract_check=False)
-    require(status == 200, f"/api/schemas/seed-system refused the old list form: HTTP {status}: {raw[:300]!r}")
+    wire_path, status, raw = _exchange(
+        sock, "POST", _owner_path_candidates("/api/schemas/seed-system"),
+        {"isolated_copy": True, "schema": old_form},
+    )
+    require(
+        status == 200,
+        f"{wire_path} refused the old list form: HTTP {status}: {raw[:300]!r}",
+    )
+
+
+def _seed_schema(sock):
+    """Seed the proof schema. Current builds take the `fields` map. A previous nightly that still
+    reports app API 6 (or higher) but predates the map refuses it as a map where a list is
+    expected; only that refusal gets the old list form, unchecked. Builds below the batch app
+    API take the list form directly."""
+    fields = ["id", "note"]
+    if _app_api_version(sock) < app_namespace.BATCH_APP_API:
+        _seed_old_list(sock, fields)
+        return
+    schema = {
+        "name": SCHEMA, "descriptive_name": SCHEMA, "record_keys": {"primary": {"kind": "hash"}},
+        "fields": {f: {"type": "String", "description": "Updater proof " + f, "version": 1} for f in fields},
+    }
+    try:
+        call(sock, "/api/schemas/seed-system", {"isolated_copy": True, "schema": schema})
+    except Fail as error:
+        # Same app API as the map builds, so the version cannot tell them apart (#2591).
+        if "invalid type: map, expected a sequence" not in str(error):
+            raise
+        _seed_old_list(sock, fields)
 
 
 def seed_and_write(sock, value):
