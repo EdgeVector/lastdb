@@ -310,8 +310,8 @@ pub(in crate::log_sync) async fn keep_creation(
     let next = ReplayStreamHead {
         seq: header.seq,
         hash: hash.to_hex(),
-        order: header.time_ms,
-        frozen: false,
+        time_ms: header.time_ms,
+        paused: false,
     };
     let rows = [creation_row(creation)];
     manager

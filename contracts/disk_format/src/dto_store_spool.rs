@@ -111,9 +111,9 @@ pub struct SpoolUploadCheckpointRow {
     pub scope: CloudScopeRow,
     pub environment: String,
     pub database_id: String,
-    pub device_id: String,
-    pub writer_key: String,
-    pub writer_seq: u64,
+    pub stream: String,
+    pub signer: String,
+    pub seq: u64,
     pub spool_through: u64,
 }
 
@@ -122,7 +122,7 @@ pub struct SpoolUploadCheckpointRow {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct SpoolStateRow {
     pub version: u16,
-    pub opened_frontier: u64,
+    pub opened_head: u64,
     pub acked: u64,
     pub snapshot_required: bool,
     #[serde(default, deserialize_with = "crate::some")]
@@ -131,11 +131,11 @@ pub struct SpoolStateRow {
     pub upload: Option<SpoolUploadCheckpointRow>,
 }
 
-/// JSON header prefixed to each `accepted_entries/<sequence:020>` value.
+/// JSON header prefixed to each `accepted_entries/<seq:020>` value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct SpoolEntryMetaRow {
-    pub sequence: u64,
+    pub seq: u64,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
@@ -291,8 +291,8 @@ pub struct LocalAuthorRow {
 pub struct ReplayStreamHeadRow {
     pub seq: u64,
     pub hash: String,
-    pub order: u64,
-    pub frozen: bool,
+    pub time_ms: u64,
+    pub paused: bool,
 }
 
 /// Origin of a [`SchemaRetentionPolicyRow`].
@@ -319,34 +319,34 @@ impl RetentionSourceRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct SchemaRetentionPolicyRow {
-    pub ttl_seconds: u64,
+    pub ttl_ms: u64,
     pub source: RetentionSourceRow,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub overridden_manifest_ttl_seconds: Option<u64>,
+    pub overridden_manifest_ttl_ms: Option<u64>,
     pub hash_partitions: Vec<String>,
 }
 
 impl SchemaRetentionPolicyRow {
     /// Construct an operator-supplied retention policy.
     #[must_use]
-    pub fn operator(ttl_seconds: u64, hash_partitions: Vec<String>) -> Self {
+    pub fn operator(ttl_ms: u64, hash_partitions: Vec<String>) -> Self {
         Self {
-            ttl_seconds,
+            ttl_ms,
             source: RetentionSourceRow::Operator,
-            overridden_manifest_ttl_seconds: None,
+            overridden_manifest_ttl_ms: None,
             hash_partitions,
         }
     }
 
     /// Construct a manifest-declared retention policy.
     #[must_use]
-    pub fn manifest(ttl_seconds: u64) -> Self {
+    pub fn manifest(ttl_ms: u64) -> Self {
         Self {
-            ttl_seconds,
+            ttl_ms,
             source: RetentionSourceRow::Manifest,
-            overridden_manifest_ttl_seconds: None,
+            overridden_manifest_ttl_ms: None,
             hash_partitions: Vec::new(),
         }
     }
@@ -355,15 +355,15 @@ impl SchemaRetentionPolicyRow {
     #[must_use]
     pub fn operator_over(
         previous: Option<&Self>,
-        ttl_seconds: u64,
+        ttl_ms: u64,
         mut hash_partitions: Vec<String>,
     ) -> Self {
         hash_partitions.sort();
         hash_partitions.dedup();
         Self {
-            ttl_seconds,
+            ttl_ms,
             source: RetentionSourceRow::Operator,
-            overridden_manifest_ttl_seconds: previous.and_then(Self::manifest_ttl_seconds),
+            overridden_manifest_ttl_ms: previous.and_then(Self::manifest_ttl_ms),
             hash_partitions,
         }
     }
@@ -373,16 +373,16 @@ impl SchemaRetentionPolicyRow {
     pub fn after_operator_clear(previous: Option<&Self>) -> Option<Self> {
         previous
             .filter(|p| p.source == RetentionSourceRow::Operator)
-            .and_then(|p| p.overridden_manifest_ttl_seconds)
+            .and_then(|p| p.overridden_manifest_ttl_ms)
             .map(Self::manifest)
     }
 
-    /// Effective manifest TTL in seconds, if any.
+    /// Effective manifest TTL in milliseconds, if any.
     #[must_use]
-    pub fn manifest_ttl_seconds(&self) -> Option<u64> {
+    pub fn manifest_ttl_ms(&self) -> Option<u64> {
         match self.source {
-            RetentionSourceRow::Manifest => Some(self.ttl_seconds),
-            RetentionSourceRow::Operator => self.overridden_manifest_ttl_seconds,
+            RetentionSourceRow::Manifest => Some(self.ttl_ms),
+            RetentionSourceRow::Operator => self.overridden_manifest_ttl_ms,
         }
     }
 }

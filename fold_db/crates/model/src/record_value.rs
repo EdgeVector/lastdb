@@ -73,9 +73,9 @@ pub enum InlineWrite {
 pub fn stamp_revision(stamp: &Stamp) -> String {
     let mut hash = Sha256::new();
     hash.update(disk_format::crypto::RECORD_REVISION_DOMAIN);
-    hash.update(stamp.authored_at_ms.to_be_bytes());
+    hash.update(stamp.time_ms.to_be_bytes());
     hash.update(stamp.position.source_stream.as_str().as_bytes());
-    hash.update(stamp.position.sequence.to_be_bytes());
+    hash.update(stamp.position.seq.to_be_bytes());
     format!("{:x}", hash.finalize())
 }
 
@@ -168,7 +168,7 @@ impl StoredRecord {
     #[must_use]
     pub fn written_at(&self) -> Option<u64> {
         self.is_live()
-            .then(|| self.stamp.authored_at_ms.saturating_mul(1_000_000))
+            .then(|| self.stamp.time_ms.saturating_mul(1_000_000))
     }
 
     pub fn erased(stamp: RecordStamp) -> Self {
@@ -307,7 +307,7 @@ impl StoredRecord {
             || self.file_version.as_ref().is_some_and(|ver| {
                 ver.validate().is_err()
                     || (ver.source_stream == self.stamp.position.source_stream
-                        && ver.sequence > self.stamp.position.sequence)
+                        && ver.seq > self.stamp.position.seq)
             })
         {
             return Err(RecordValueError::Format(

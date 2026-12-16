@@ -36,7 +36,7 @@ manifest_consts! {
     /// Recovery phrase file written by `lastdb backup setup` / enrollment (`0o600`).
     pub const RECOVERY_PHRASE_FILE: &str = "recovery-phrase.txt";
     /// Cloud enrollment device-ID intent file (`0o600`).
-    pub const NATIVE_BACKUP_DEVICE_ID_FILE: &str = ".native_backup_device_id";
+    pub const NATIVE_BACKUP_DEVICE_FILE: &str = ".native_backup_device_id";
     /// Exclusive cloud enrollment lock file (`0o600`).
     pub const NATIVE_BACKUP_LOCK_FILE: &str = ".native_backup_enrollment.lock";
     /// Pending cloud credentials staging file during enrollment (`0o600`).
@@ -60,7 +60,7 @@ manifest_consts! {
     /// Background log-sync state directory (`<home>/log-sync`).
     pub const LOG_SYNC_DIR: &str = "log-sync";
     /// Device ID file inside `log-sync/`.
-    pub const DEVICE_ID_FILE: &str = "device-id";
+    pub const LOG_SYNC_DEVICE_FILE: &str = "device-id";
     /// Wake trigger file inside `log-sync/`.
     pub const LOG_SYNC_WAKE_FILE: &str = "wake";
     /// Pairing one-time session file inside `log-sync/`.
@@ -201,7 +201,7 @@ manifest_consts! {
     /// Initial-snapshot prearm markers beside `<home>/databases/<id>/data`.
     pub const PREARM_READY_FILE: &str = ".signed-initial-snapshot";
     pub const PREARM_STAGING_FILE: &str = ".signed-initial-snapshot-staging";
-    pub const PREARM_SOURCE_FRONTIER_FILE: &str = "source-frontier";
+    pub const PREARM_SOURCE_HEAD_FILE: &str = "source-frontier";
 
     /// Retired paths refused on open/preflight.
     pub const RETIRED_SHARED_DIR: &str = "disk-private";

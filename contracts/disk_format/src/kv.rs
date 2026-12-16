@@ -66,7 +66,7 @@ manifest_consts! {
     /// compatible schema declaration history (`signed-replay-created:schema-decl:<sha256(schema)>:...`).
     pub const REPLAY_CREATED_PREFIX: &str = "signed-replay-created:";
     /// Compatible live-epoch schema declaration history prefix
-    /// (`signed-replay-created:schema-decl:<sha256(schema)>:<time_ms_hex>:<writer_seq_hex>:<stream_sha256>`).
+    /// (`signed-replay-created:schema-decl:<sha256(schema)>:<time_ms_hex>:<seq_hex>:<stream_sha256>`).
     pub const REPLAY_CREATED_SCHEMA_DECL_PREFIX: &str = "signed-replay-created:schema-decl:";
     pub const REPLAY_DROP_WINNER_PREFIX: &str = "signed-replay-drop-winner:";
     /// Schema-level replay fence prefix (`signed-replay-drop-winner:schema-fence:<sha256(schema)>`).

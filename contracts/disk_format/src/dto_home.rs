@@ -147,7 +147,7 @@ pub struct NativeBackupRegistrationFile {
     pub version: u32,
     pub account_id: String,
     pub environment: String,
-    pub device_id: String,
+    pub cloud_device: String,
     pub registration_attempted: bool,
 }
 
@@ -178,7 +178,7 @@ pub struct TarballManifestEntryFile {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub sha256: Option<String>,
+    pub blob_id: Option<String>,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]

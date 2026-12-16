@@ -124,7 +124,7 @@ async fn paused_member_heads(
         .zip(heads)
         .filter_map(|(name, head)| {
             let held = head?;
-            held.frozen.then_some((name, (held.seq, held.hash)))
+            held.paused.then_some((name, (held.seq, held.hash)))
         })
         .collect())
 }

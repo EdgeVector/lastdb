@@ -291,9 +291,9 @@ pub(super) async fn reconcile_fenced_fields(ctx: &Ctx<'_>, name: &str) -> Result
 pub(super) fn zero_fence_stamp() -> ReplayStamp {
     ReplayStamp {
         time_ms: 0,
-        writer_key: String::new(),
+        signer: String::new(),
         stream: String::new(),
-        writer_seq: 0,
+        seq: 0,
         extra: disk_format::dto_store::UnknownMembers::new(),
     }
 }

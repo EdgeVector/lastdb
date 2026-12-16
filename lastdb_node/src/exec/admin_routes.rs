@@ -192,7 +192,7 @@ fn check_clear_expiry(
     let Some(res) = SchemaRetentionPolicy::after_operator_clear(prev) else {
         return Ok(false);
     };
-    if res.ttl_seconds >= op.ttl_seconds {
+    if res.ttl_ms >= op.ttl_ms {
         return Ok(false);
     }
     if !confirm {
@@ -200,7 +200,7 @@ fn check_clear_expiry(
             lastdb_api::ErrorCode::Conflict,
             format!(
                 "clearing the operator policy of {}s puts the manifest TTL of {}s in force. existing_records_may_expire: every record older than {}s is deleted for good, a Range schema's at the next sweep.",
-                op.ttl_seconds, res.ttl_seconds, res.ttl_seconds
+                op.ttl_ms / 1000, res.ttl_ms / 1000, res.ttl_ms / 1000
             ),
         ));
     }
@@ -257,10 +257,16 @@ pub(super) async fn db_retention(
                     "ttl_seconds is required for set",
                 )
             })?;
+            let ttl_ms = ttl_seconds.checked_mul(1000).ok_or_else(|| {
+                HostError::new(
+                    lastdb_api::ErrorCode::InvalidRequest,
+                    "ttl_seconds is too large",
+                )
+            })?;
             store
                 .set_schema_retention_policy(
                     &b.schema,
-                    SchemaRetentionPolicy::operator(ttl_seconds, b.hash_partitions),
+                    SchemaRetentionPolicy::operator(ttl_ms, b.hash_partitions),
                 )
                 .await
                 .map_err(ret_err)?;

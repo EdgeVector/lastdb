@@ -71,7 +71,7 @@ async fn behind_on(
         .await
         .map_err(|error| format!("the stream heads could not be read: {error}"))?;
     for (stream, head) in read.iter().zip(heads) {
-        if head.as_ref().is_some_and(|held| held.frozen) {
+        if head.as_ref().is_some_and(|held| held.paused) {
             continue;
         }
         let held = head.map_or(0, |held| held.seq);
@@ -115,7 +115,7 @@ pub(in crate::log_sync::personal) async fn apply_spooled(
     let mut applied = Applied::default();
     loop {
         let after = cursor.head.as_ref().map_or(0, |head| head.seq);
-        if after >= through || cursor.head.as_ref().is_some_and(|head| head.frozen) {
+        if after >= through || cursor.head.as_ref().is_some_and(|head| head.paused) {
             return Ok(());
         }
         let runtime = std::sync::Arc::clone(&ctx.runtime);
@@ -141,7 +141,7 @@ pub(in crate::log_sync::personal) async fn apply_spooled(
                         .into(),
                 );
             }
-            if cursor.head.as_ref().is_some_and(|head| head.frozen) || !applied.held.is_empty() {
+            if cursor.head.as_ref().is_some_and(|head| head.paused) || !applied.held.is_empty() {
                 return Ok(());
             }
         }

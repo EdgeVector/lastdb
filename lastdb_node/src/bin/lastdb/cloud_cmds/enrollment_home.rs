@@ -16,7 +16,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
-const DEVICE_FILE: &str = disk_format::layout::NATIVE_BACKUP_DEVICE_ID_FILE;
+const DEVICE_FILE: &str = disk_format::layout::NATIVE_BACKUP_DEVICE_FILE;
 const LOCK_FILE: &str = disk_format::layout::NATIVE_BACKUP_LOCK_FILE;
 pub(super) const PENDING_FILE: &str = disk_format::layout::NATIVE_BACKUP_PENDING_FILE;
 const FILE_ERR: &str = "native enrollment file must be a private regular owner file";

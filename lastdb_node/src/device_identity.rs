@@ -29,7 +29,7 @@ pub(crate) fn device_id(home: &Path) -> Result<StreamId, String> {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = home
         .join(disk_format::layout::LOG_SYNC_DIR)
-        .join(disk_format::layout::DEVICE_ID_FILE);
+        .join(disk_format::layout::LOG_SYNC_DEVICE_FILE);
     if let Some(bytes) = disk::read_limited(&path, LIMIT).map_err(|_| "cannot read device id")? {
         let text = std::str::from_utf8(&bytes)
             .map_err(|_| "device id is not text")?
@@ -52,7 +52,7 @@ pub(crate) fn replace_with_fresh(home: &Path) -> Result<StreamId, String> {
     let fresh = random_device_id();
     let path = home
         .join(disk_format::layout::LOG_SYNC_DIR)
-        .join(disk_format::layout::DEVICE_ID_FILE);
+        .join(disk_format::layout::LOG_SYNC_DEVICE_FILE);
     disk::write_private(&path, format!("{fresh}\n").as_bytes())
         .map_err(|_| "cannot write device id")?;
     Ok(fresh)

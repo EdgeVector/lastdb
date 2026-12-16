@@ -123,7 +123,7 @@ async fn run(
     let mut cursors = Vec::new();
     for ((stream, name), head) in others.iter().zip(names).zip(heads) {
         if let Some(held) = &head {
-            if held.frozen {
+            if held.paused {
                 continue;
             }
             if held.seq == stream.head_seq && held.hash != stream.head_entry_id {
@@ -324,12 +324,12 @@ async fn pause(ctx: &Ctx<'_>, cursor: &mut Cursor, reason: &str) -> Result<(), S
         "a device stream carried an invalid entry and is paused"
     );
     let paused = ReplayStreamHead {
-        frozen: true,
+        paused: true,
         ..cursor.head.clone().unwrap_or(ReplayStreamHead {
             seq: 0,
             hash: mutation_log::Hex32::ZERO.to_hex(),
-            order: 0,
-            frozen: false,
+            time_ms: 0,
+            paused: false,
         })
     };
     ctx.store

@@ -148,7 +148,8 @@ async fn still_running(
     };
     let Some(m_ttl) = policy
         .as_ref()
-        .and_then(SchemaRetentionPolicy::manifest_ttl_seconds)
+        .and_then(SchemaRetentionPolicy::manifest_ttl_ms)
+        .map(|ms| ms / 1000)
     else {
         return Ok(None);
     };
@@ -198,11 +199,12 @@ pub(super) async fn finish_retention(
     let prev_ttl = plan
         .current
         .as_ref()
-        .and_then(SchemaRetentionPolicy::manifest_ttl_seconds);
+        .and_then(SchemaRetentionPolicy::manifest_ttl_ms)
+        .map(|ms| ms / 1000);
     let change = match (plan.status, plan.current.as_ref()) {
         (ManifestRetentionStatus::Unchanged, _) => RetentionChange::Unchanged,
         (_, Some(c)) if c.source == RetentionSource::Manifest => {
-            if ttl < c.ttl_seconds {
+            if ttl.saturating_mul(1000) < c.ttl_ms {
                 RetentionChange::Shortened
             } else {
                 RetentionChange::Lengthened
@@ -231,7 +233,7 @@ pub(super) async fn finish_retention(
         ManifestRetentionStatus::Unchanged => Vec::new(),
         ManifestRetentionStatus::OperatorOverride => vec![format!(
             "an operator policy of {}s is in force and wins; the manifest TTL of {ttl}s is kept beside it. Clearing the operator policy puts the manifest TTL in force: when it is shorter, that needs `--confirm-expire-existing`",
-            out.effective.ttl_seconds
+            out.effective.ttl_ms / 1000
         )],
     };
     let status = match out.status {

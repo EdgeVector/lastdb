@@ -15,9 +15,9 @@ use super::super::{files, Ctx};
 pub(in crate::log_sync::personal) fn stamp_of(header: &EntryHeader) -> ReplayStamp {
     ReplayStamp {
         time_ms: header.time_ms,
-        writer_key: header.signer.to_hex(),
+        signer: header.signer.to_hex(),
         stream: header.stream.to_hex(),
-        writer_seq: header.seq,
+        seq: header.seq,
         extra: disk_format::dto_store::UnknownMembers::new(),
     }
 }
@@ -71,7 +71,7 @@ pub(in crate::log_sync::personal) fn observed_stamp_order(
 ) -> u64 {
     if !ctx.may(mutation_log::Operation::DepositSegment) {
         stamp.time_ms.min(local_member_replay_ceiling())
-    } else if stamp.writer_key == ctx.owner_hex {
+    } else if stamp.signer == ctx.owner_hex {
         stamp.time_ms
     } else {
         clamp_member_order(stamp.time_ms)
@@ -163,7 +163,7 @@ pub(in crate::log_sync::personal) fn head_of(
     ReplayStreamHead {
         seq: header.seq,
         hash: hash.to_hex(),
-        order: header.time_ms,
-        frozen: false,
+        time_ms: header.time_ms,
+        paused: false,
     }
 }

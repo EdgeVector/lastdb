@@ -71,12 +71,12 @@ impl std::fmt::Display for ObjectAddress {
     }
 }
 
-/// Fixed deliver address for one publisher and one secret.
+/// Fixed deliver address for one signer and one secret.
 ///
 /// The secret is 32 bytes.
 #[must_use]
-pub fn deliver_address(publisher: &NodeKey, secret: &[u8; 32]) -> ObjectAddress {
-    derive(DELIVER_ADDRESS_DOMAIN, publisher.as_bytes(), secret)
+pub fn deliver_address(signer: &NodeKey, secret: &[u8; 32]) -> ObjectAddress {
+    derive(DELIVER_ADDRESS_DOMAIN, signer.as_bytes(), secret)
 }
 
 fn derive(domain: &[u8], public_key: &[u8; 32], secret: &[u8; 32]) -> ObjectAddress {

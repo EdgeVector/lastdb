@@ -108,7 +108,7 @@ async fn records_at_head_inner(
     manager
         .write_replay_batch_at_head(stream, first_seq, next, async {
             for record in records {
-                let by_member = record.stamp.writer_key != ctx.owner_hex;
+                let by_member = record.stamp.signer != ctx.owner_hex;
                 apply_record(ctx, &record.stamp, record.mutation, &[], (by_member, false)).await?;
             }
             Ok(())

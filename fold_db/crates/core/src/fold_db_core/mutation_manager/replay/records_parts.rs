@@ -56,7 +56,7 @@ impl MutationManager {
             .updated_by
             .as_deref()
             .or(mutation.writer.as_deref())
-            .unwrap_or(&stamp.writer_key);
+            .unwrap_or(&stamp.signer);
         if schema.file_required && !has_file(&patched, Some(live)) {
             let inline =
                 resolve_saved_inline(self, address, patched.inline_write.as_ref(), Some(live))

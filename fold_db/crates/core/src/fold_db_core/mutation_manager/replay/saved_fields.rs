@@ -41,7 +41,7 @@ pub(super) fn saved_from_mutation(
     let writer = mutation
         .writer
         .clone()
-        .unwrap_or_else(|| stamp.writer_key.clone());
+        .unwrap_or_else(|| stamp.signer.clone());
     let created_by = live
         .and_then(|r| r.created_by.clone())
         .or_else(|| Some(writer.clone()));
@@ -73,7 +73,7 @@ pub(super) fn saved_from_live(
             .meta
             .clone()
             .and_then(RecordMeta::drop_reserved_authors),
-        time_ms: Some(live.stamp.authored_at_ms),
+        time_ms: Some(live.stamp.time_ms),
         inline_file,
         extra: disk_format::dto_store::UnknownMembers::new(),
     }

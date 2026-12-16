@@ -35,8 +35,8 @@ impl Expect {
                 stamp: stamp.as_ref().map(|stamp| IntentStamp {
                     time_ms: stamp.time_ms,
                     stream: stamp.stream.clone(),
-                    signer: stamp.writer_key.clone(),
-                    seq: stamp.writer_seq,
+                    signer: stamp.signer.clone(),
+                    seq: stamp.seq,
                 }),
                 kind: StampTag::Stamp,
             },
@@ -49,9 +49,9 @@ impl Expect {
             IntentExpected::Absent { .. } => Self::Absent,
             IntentExpected::Stamp { stamp, .. } => Self::Stamp(stamp.map(|stamp| ReplayStamp {
                 time_ms: stamp.time_ms,
-                writer_key: stamp.signer,
+                signer: stamp.signer,
                 stream: stamp.stream,
-                writer_seq: stamp.seq,
+                seq: stamp.seq,
                 extra: disk_format::dto_store::UnknownMembers::new(),
             })),
         }

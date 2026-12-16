@@ -378,7 +378,7 @@ fn verify_manifest_entry(
             }
             let bytes =
                 fs::read(&path).map_err(|_| "installed tracked source changed".to_owned())?;
-            if entry.sha256.as_deref() != Some(fold_db::hex::sha256_hex(&bytes).as_str()) {
+            if entry.blob_id.as_deref() != Some(fold_db::hex::sha256_hex(&bytes).as_str()) {
                 return Err("installed tracked source changed".into());
             }
         }

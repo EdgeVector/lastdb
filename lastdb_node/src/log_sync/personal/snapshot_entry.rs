@@ -65,7 +65,11 @@ pub(super) fn through_of(
         };
         let hash = EntryId::from_hex(&head.hash).map_err(|_| "a stream head row has a bad hash")?;
         through.push(SnapshotThrough::new(
-            owner, stream, head.seq, hash, head.order,
+            owner,
+            stream,
+            head.seq,
+            hash,
+            head.time_ms,
         ));
     }
     through.sort_by_key(|position| position.stream_id(owner));

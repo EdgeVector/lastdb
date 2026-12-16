@@ -328,7 +328,7 @@ impl Log {
                 .state
                 .as_ref()
                 .and_then(|state| state.upload.as_ref())
-                .map(|cp| cp.writer_seq),
+                .map(|cp| cp.seq),
         })
     }
 

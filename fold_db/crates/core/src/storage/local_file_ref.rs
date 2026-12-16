@@ -126,7 +126,7 @@ pub(super) fn snapshot_rows(
         let bytes = Zeroizing::new(read_verified_local_file(&entry)?);
         let (sha256, row) = crate::storage::format::metadata::seal_row(content_key, &bytes)
             .map_err(|error| invalid(format!("snapshot file encryption: {error}")))?;
-        if sha256 != entry.sha256 {
+        if sha256 != entry.blob_id {
             return Err(invalid("snapshot file differs from its reference marker"));
         }
         accept(path, row)?;
@@ -321,7 +321,7 @@ pub(crate) fn referenced_path(
         .filter(|entry| entry.is_live_at(frontier))
         .cloned();
     let Some(entry) = entry else { return Ok(None) };
-    if entry.sha256 != marker.sha256 || entry.size_bytes != marker.size_bytes {
+    if entry.blob_id != marker.sha256 || entry.size_bytes != marker.size_bytes {
         return Err(invalid(
             "local file reference does not match its record marker",
         ));
@@ -356,7 +356,7 @@ fn read_verified_local_file(entry: &Entry) -> StorageResult<Vec<u8>> {
         .map_err(|_| StorageError::write_limit("alloc refused"))?;
     file.take(entry.size_bytes.saturating_add(1))
         .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 == held.len() && sha256_hex(&bytes) == entry.sha256 {
+    if bytes.len() as u64 == held.len() && sha256_hex(&bytes) == entry.blob_id {
         Ok(bytes)
     } else {
         bytes.zeroize();

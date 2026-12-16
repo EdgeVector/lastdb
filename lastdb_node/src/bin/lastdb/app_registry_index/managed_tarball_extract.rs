@@ -156,7 +156,7 @@ fn unpack_tar_member(
         state.entries.push(TarballManifestEntry {
             path: rel_path,
             kind: EntryKind::Dir,
-            sha256: None,
+            blob_id: None,
             target: None,
             executable: false,
         });
@@ -174,7 +174,7 @@ fn unpack_tar_member(
         state.entries.push(TarballManifestEntry {
             path: rel_path,
             kind: EntryKind::Symlink,
-            sha256: None,
+            blob_id: None,
             target: Some(link_target),
             executable: false,
         });
@@ -201,7 +201,7 @@ fn unpack_tar_member(
     state.entries.push(TarballManifestEntry {
         path: rel_path,
         kind: EntryKind::File,
-        sha256: Some(fold_db::hex::sha256_hex(payload)),
+        blob_id: Some(fold_db::hex::sha256_hex(payload)),
         target: None,
         executable,
     });

@@ -155,12 +155,12 @@ pub enum NodeCleanupPhaseFile {
     Complete,
 }
 
-/// Frontier and generation boundary inside `<id>/data/records/NODE_CLEANUP`.
+/// Head and generation boundary inside `<id>/data/records/NODE_CLEANUP`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct NodeCleanupBoundaryFile {
-    pub main_frontier: u64,
-    pub cas_frontier: u64,
+    pub main_head: u64,
+    pub cas_head: u64,
     pub main_generation: u64,
     pub cas_generation: u64,
 }
@@ -222,23 +222,23 @@ pub struct NodeCleanupFile {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct LocalFileRefEntryFile {
     pub path: String,
-    pub sha256: String,
+    pub blob_id: String,
     pub size_bytes: u64,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub added_after_frontier: Option<u64>,
+    pub added_after_head: Option<u64>,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub removed_after_frontier: Option<u64>,
+    pub removed_after_head: Option<u64>,
 }
 
 impl LocalFileRefEntryFile {
     #[must_use]
-    pub fn is_live_at(&self, frontier: u64) -> bool {
-        self.added_after_frontier.is_none_or(|f| frontier > f)
-            && self.removed_after_frontier.is_none_or(|f| frontier <= f)
+    pub fn is_live_at(&self, head: u64) -> bool {
+        self.added_after_head.is_none_or(|f| head > f)
+            && self.removed_after_head.is_none_or(|f| head <= f)
     }
 }
 
