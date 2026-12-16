@@ -70,7 +70,7 @@ const = "REQUEST_LABEL"
 [[label]]
 value = 'cloud.register'
 use = "sign"
-at = "contracts/lastdb_cloud_api/src/auth.rs"
+at = "contracts/lastdb_cloud_api/src/auth/register.rs"
 const = "REGISTER_LABEL"
 
 [[label]]
