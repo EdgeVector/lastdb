@@ -32,7 +32,6 @@ pub(crate) struct Client {
     socket: PathBuf,
     timeout: Duration,
     headers: Vec<(&'static str, String)>,
-    params: Vec<(&'static str, String)>,
     /// Skip the one-build check (`build_check`).
     any_build: bool,
     /// Use the app-route namespace of pre-v5 daemons for the explicit home migration client.
@@ -54,7 +53,6 @@ impl Client {
             socket: socket.into(),
             timeout: lastdb_node::lastdb_uds::admin_handler_timeout(),
             headers: Vec::new(),
-            params: Vec::new(),
             any_build: false,
             legacy_app_routes: None,
             previous_database: None,
@@ -77,13 +75,6 @@ impl Client {
     #[must_use]
     pub(crate) fn header(mut self, name: &'static str, value: impl Into<String>) -> Self {
         self.headers.push((name, value.into()));
-        self
-    }
-
-    /// The value of the path parameter `{name}` of the route, for example `database`.
-    #[must_use]
-    pub(crate) fn param(mut self, name: &'static str, value: impl Into<String>) -> Self {
-        self.params.push((name, value.into()));
         self
     }
 
@@ -210,19 +201,15 @@ impl Client {
         })
     }
 
-    /// The route path with each `{name}` replaced by its percent-encoded parameter.
+    /// The route path. The CLI calls no route with a path parameter.
     fn path(&self, template: &str) -> Result<String, Error> {
-        let mut path = template.to_owned();
-        for (name, value) in &self.params {
-            path = path.replace(&format!("{{{name}}}"), &percent_encode(value));
-        }
-        if path.contains('{') {
+        if template.contains('{') {
             return Err(Error::new(
                 ErrorCode::InvalidRequest,
-                format!("route {template} needs a path parameter the call did not give"),
+                format!("route {template} has a path parameter the CLI does not fill"),
             ));
         }
-        Ok(path)
+        Ok(template.to_owned())
     }
 
     fn request_bytes(

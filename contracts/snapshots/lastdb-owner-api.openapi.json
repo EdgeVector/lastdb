@@ -7797,7 +7797,7 @@
             "type": "boolean"
           },
           "needs": {
-            "description": "The LastDB version the entry says it needs (`0.24.0`), when that is newer than this\nLastDB: \"needs LastDB `needs` or newer; this is `versions.this`\". Absent when the entry\nnames no newer version.",
+            "description": "The protocol feature level the entry needs, in decimal (`3`), when it is above the level\nthis LastDB reads (`versions.this`). Levels are u16 values from the one `FEATURES` table of\nthe mutation log protocol, not LastDB release versions. Absent when the entry needs no\nhigher level.",
             "type": "string"
           },
           "seq": {
@@ -8182,24 +8182,19 @@
       },
       "StatusStreamVersions": {
         "additionalProperties": true,
-        "description": "The LastDB versions one stream showed this node, under\n`cloud_sync.databases.<id>.versions.streams`. Every signed entry carries the LastDB version\nthat signed it and the oldest LastDB that understands it.",
+        "description": "The protocol feature level one stream showed this node, under\n`cloud_sync.databases.<id>.versions.streams`. Every signed entry carries the level it needs:\na u16 from the one `FEATURES` table of the mutation log protocol, not a LastDB release version.",
         "properties": {
           "needs": {
-            "description": "The highest LastDB version that an entry this node read of the stream needs.",
+            "description": "The highest protocol feature level, in decimal, that an entry this node read of the\nstream needs.",
             "type": "string"
           },
           "stream": {
             "description": "The stream: `<signer key>:<stream id>`.",
             "type": "string"
-          },
-          "written_by": {
-            "description": "The LastDB version that signed the newest entry this node read of the stream.",
-            "type": "string"
           }
         },
         "required": [
           "stream",
-          "written_by",
           "needs"
         ],
         "type": "object"
@@ -8562,7 +8557,7 @@
       },
       "StatusVersions": {
         "additionalProperties": true,
-        "description": "The LastDB versions in one database as this node sees them, under\n`cloud_sync.databases.<id>.versions`: its own, and what each stream it read showed. It is a\nreadout only; no version here is a basis for access.",
+        "description": "The protocol feature levels in one database as this node sees them, under\n`cloud_sync.databases.<id>.versions`: its own, and what each stream it read showed. Levels are\nu16 values from the one `FEATURES` table of the mutation log protocol, written in decimal; they\nare not LastDB release versions. It is a readout only; no level here is a basis for access.",
         "properties": {
           "streams": {
             "description": "One row for each stream of the database that this node read from a relay, by stream.",
@@ -8572,7 +8567,7 @@
             "type": "array"
           },
           "this": {
-            "description": "The LastDB version of this node: what it signs as `written_by`, and what it compares\nthe `needs` of an entry with.",
+            "description": "The highest protocol feature level this node reads, in decimal: what it compares the\n`needs` of an entry with.",
             "type": "string"
           }
         },

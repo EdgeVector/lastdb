@@ -389,6 +389,16 @@ async fn db_maintenance_route(
             )
         });
     }
+    db_storage_route(matched, req, ctx, host).await
+}
+
+/// The storage, delete ledger, retention and alternate key routes of the owner API.
+async fn db_storage_route(
+    matched: &Matched,
+    req: &UdsRequest,
+    ctx: &AccessContext,
+    host: &Host,
+) -> UdsResponse {
     if matched.is::<DbStorageGetRoute>() {
         return call!(DbStorageGetRoute, query_params, req, async |request| {
             scoped(
