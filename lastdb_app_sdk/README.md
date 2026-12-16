@@ -33,7 +33,7 @@ same methods.
 An app checks one version. `LASTDB_APP_API_VERSION` must equal the node's `app_api_version`
 exactly; `checkVersion()` asks `GET /app/v6/version`, checks it and throws `NodeVersionError` otherwise. There is no supported
 range. The node's `api_version` identifies its owner API. The SDK has its
-own semantic version. SDK 7.8.0 speaks App API 6 and Owner API 2.
+own semantic version. SDK 7.9.0 speaks App API 6 and Owner API 2.
 
 ## Install
 
@@ -41,7 +41,7 @@ For a new app, start with [Build and publish a LastDB app](https://github.com/Ed
 For an existing app, install the exact version from npm and commit the lockfile.
 
 ```bash
-bun add --exact @lastdb/app-sdk@7.8.0
+bun add --exact @lastdb/app-sdk@7.9.0
 ```
 
 The SDK reports `needs_upgrade` as `NeedsUpgradeError`. Prompt the user to
