@@ -124,7 +124,7 @@ fn queue(
         println!("{}", kind.queued);
         return Ok(());
     }
-    wait_for(&socket, &reply.nonce, &reply.database_id, kind)
+    wait_for(&socket, &reply.nonce, &reply.database, kind)
 }
 
 /// Wait until the daemon answered the request `nonce` of the database `database_id`, then print

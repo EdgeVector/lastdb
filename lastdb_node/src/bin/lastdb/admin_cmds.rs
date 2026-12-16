@@ -63,7 +63,7 @@ pub(super) fn create_database(
     let target = DatabaseTarget::open(data_dir)?;
     let body = CreateDatabaseRequest {
         name: name.to_owned(),
-        database_id: None,
+        database: None,
     };
     let database = target
         .client()
@@ -231,10 +231,10 @@ pub(super) fn run_admin(data_dir: Option<PathBuf>, action: AdminCommand) -> Resu
         }
         AdminCommand::Backup(b) => admin_backup_command(data_dir, b),
         AdminCommand::AlternateKeys(AdminAlternateKeysCommand::Check(args)) => {
-            alternate_index(data_dir, lastdb_api::DbAlternateIndexAction::Check, &args)
+            alternate_index(data_dir, lastdb_api::DbAlternateKeysAction::Check, &args)
         }
         AdminCommand::AlternateKeys(AdminAlternateKeysCommand::Rebuild(args)) => {
-            alternate_index(data_dir, lastdb_api::DbAlternateIndexAction::Rebuild, &args)
+            alternate_index(data_dir, lastdb_api::DbAlternateKeysAction::Rebuild, &args)
         }
     }
 }
@@ -324,7 +324,7 @@ fn print_cleanup_status(s: &DbCleanupStatus, json: bool) {
     if let Some(b) = &s.completed_through {
         println!(
             "  completed through: main {}, file blobs {}",
-            b.main_frontier, b.cas_frontier
+            b.main_head, b.cas_head
         );
     }
     if let Some(err) = &s.last_error {

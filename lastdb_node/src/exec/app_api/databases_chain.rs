@@ -63,8 +63,8 @@ pub(super) async fn run(
             let reply = crate::log_sync::publication::status(
                 host,
                 &selector,
-                &request.entry_hash,
-                request.writer_seq,
+                &request.entry_id,
+                request.seq,
             )
             .await
             .map_err(|error| refuse(&error))?;

@@ -189,7 +189,7 @@ def deletes(node):
 
 
 def native_status(node):
-    reply = node.call("/api/db/native-status")[0]
+    reply = node.call("/api/db/storage")[0]
     require("retry_cache" not in reply, "native status still exposes a retry cache")
     return reply["native_disk"]
 
@@ -215,8 +215,8 @@ def warm_records(node):
 
 def retention(node):
     reply = node.call("/api/db/schema-retention",
-                      {"action": "set", "schema": "RecordTtl", "ttl_seconds": TTL_SECONDS})[0]
-    require(reply["retention_policy"]["ttl_seconds"] == TTL_SECONDS, "the retention policy differs")
+                      {"action": "set", "schema": "RecordTtl", "ttl_ms": TTL_SECONDS * 1000})[0]
+    require(reply["retention_policy"]["ttl_ms"] == TTL_SECONDS * 1000, "the retention policy differs")
     for key in ["old", "kept"]:
         mutate(node, "RecordTtl", {"hash": key}, {"id": key, "bucket": "bt", "value": key}, "create")
     time.sleep(TTL_SECONDS * 3 / 4)

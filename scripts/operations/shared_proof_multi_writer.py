@@ -32,7 +32,7 @@ def now_ms():
 
 def member_grant(owner, key):
     rows = owner.act(action="grants", database=owner.db).get("members") or []
-    return next((row for row in rows if row.get("node_key") == key), None)
+    return next((row for row in rows if row.get("signer") == key), None)
 
 
 def applied(result):

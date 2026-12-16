@@ -14,7 +14,7 @@ proof follows the People "direct" recipe:
 5. At `submit`, B's own device refuses its replace of A's record, and A's a stale
    change; A's own is `published`. A short `write` grant then lets B apply one
    direct replace; that grant ends before later proposal steps (`shared_proof_rule.py`).
-6. A second publisher device joins by `database_id`. A keyed create is born and retries to one id.
+6. A second publisher device joins by `database`. A keyed create is born and retries to one id.
    Both publisher devices then create one key at the same time, before either sees the
    other's write. Every node ends with one record and the same creator, whatever the order
    in which the two entries reached it. The two devices share the publisher key, so the
@@ -302,7 +302,7 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     require(pub2.key == pub.key, "second publisher device must share the publisher node key")
     enroll_publisher(pub2)
     pub2.db = pub.db
-    pub2.act(action="create", name="circles", database_id=pub.db)
+    pub2.act(action="create", name="circles", database=pub.db)
     require(not (pub2.node.home / "log-sync" / pub.db / "creation.json").exists(),
             "second publisher device must not mint a local creation.json")
     converge((pub2,), "seed", "seed", pub.key, pub.key)

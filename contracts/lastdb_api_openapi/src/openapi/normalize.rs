@@ -14,6 +14,7 @@ pub(super) fn schemas(raw: Map<String, Value>) -> Map<String, Value> {
     let mut out = normalize_schemas(raw, &NormalizeOptions::lastdb_api());
     for schema in out.values_mut() {
         state_open(schema);
+        state_int64(schema);
     }
     if let Some(Value::Object(error)) = out.get_mut("Error") {
         error.insert("x-lastdb-status-codes".to_owned(), error_status_codes());
@@ -56,6 +57,37 @@ fn state_open(value: &mut Value) {
 pub(super) fn schema(value: &mut Value) {
     shared_normalize(value, &NormalizeOptions::lastdb_api());
     state_open(value);
+    state_int64(value);
+}
+
+/// The largest integer every client reads exactly: 2^53 - 1, the largest safe integer of a
+/// JavaScript number.
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+
+/// Write `format: int64` on every integer, and `maximum` 2^53 - 1 where no smaller maximum is
+/// stated: a node never sends a larger integer, so a JavaScript client reads every one exactly.
+fn state_int64(value: &mut Value) {
+    match value {
+        Value::Object(obj) => {
+            let integer = match obj.get("type") {
+                Some(Value::String(kind)) => kind == "integer",
+                Some(Value::Array(kinds)) => kinds.iter().any(|kind| kind == "integer"),
+                _ => false,
+            };
+            if integer {
+                obj.insert("format".to_owned(), Value::String("int64".to_owned()));
+                let max = obj.get("maximum").and_then(Value::as_u64);
+                if max.is_none_or(|max| max > MAX_SAFE_INTEGER) {
+                    obj.insert("maximum".to_owned(), Value::from(MAX_SAFE_INTEGER));
+                }
+            }
+            for child in obj.values_mut() {
+                state_int64(child);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(state_int64),
+        _ => {}
+    }
 }
 
 pub(super) fn error_codes() -> impl Iterator<Item = ErrorCode> {
@@ -104,7 +136,7 @@ fn status_note(status: u16) -> &'static str {
         409 => "no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves. needs_upgrade: a write to a database that holds a change this LastDB does not understand; the device refuses writes to it until LastDB is upgraded.",
         413 => "too_large: a request body or request headers over the limit. field_value_too_large: a record over the record cap.",
         500 => "message is replaced with \"internal error\".",
-        503 => "upgrading: a write refused while a prepare-stop hold is set. birth_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. busy: also a full worker queue, on both sockets. Each carries Retry-After.",
+        503 => "upgrading: a write refused while a prepare-stop hold is set. creation_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. busy: also a full worker queue, on both sockets. Each carries Retry-After.",
         _ => "",
     }
 }

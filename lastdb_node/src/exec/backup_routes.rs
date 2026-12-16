@@ -78,7 +78,7 @@ async fn backup_snapshot_post(
             .await
             .map_err(|e| HostError::new(lastdb_api::ErrorCode::Conflict, e))?;
         return Ok(BackupSnapshotPostReply {
-            database_id,
+            database: database_id,
             nonce: String::new(),
         });
     }
@@ -99,7 +99,10 @@ async fn backup_snapshot_post(
         HostError::new(code, e)
     })?;
     crate::log_sync::wake_retry_now();
-    Ok(BackupSnapshotPostReply { database_id, nonce })
+    Ok(BackupSnapshotPostReply {
+        database: database_id,
+        nonce,
+    })
 }
 
 pub(super) fn cloud_wake(ctx: &AccessContext, host: &Host) -> Result<CloudWakeReply, Error> {

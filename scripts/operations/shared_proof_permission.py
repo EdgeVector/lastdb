@@ -74,7 +74,7 @@ def one_case(node, database, label, grantee, schema):
     if may["grant"]:
         node.act(**grant)
         members = node.act(action="grants", database=database)["members"]
-        require(any(member["node_key"] == grantee for member in members),
+        require(any(member["signer"] == grantee for member in members),
                 f"{label}: the grant is not in the grants of the database: {members!r}")
         granted = 200
     else:
@@ -162,10 +162,10 @@ def prove_grant_operation(pub, reader, wait):
         "until_ms": int(time.time() * 1000) + GRANT_MS, "period_ms": GRANT_MS + 60000}
     first = pub.act(headers=headers, **grant)
     status = {"action": "publication_status", "database": pub.db,
-        "entry_hash": first["entry_hash"], "writer_seq": first["writer_seq"]}
+        "entry_id": first["entry_id"], "seq": first["seq"]}
     require(pub.act(**status)["status"] == "pending", "an offline grant claimed publication")
-    pub.act(expect=404, **{**status, "writer_seq": first["writer_seq"] + 1})
-    pub.act(expect=404, **{**status, "entry_hash": "01" * 32})
+    pub.act(expect=404, **{**status, "seq": first["seq"] + 1})
+    pub.act(expect=404, **{**status, "entry_id": "01" * 32})
     require(pub.act(headers=headers, **grant) == first, "grant retry changed its acknowledgement")
     pub.act(expect=409, headers=headers, **{**grant, "grantee": pub.key})
     pub.node.stop()

@@ -137,7 +137,7 @@ class DiskBudgetWorkload(GrowthWorkload):
         idle = []
         current, samples, settled = self.settle_disk(idle, self.node.disk_breakdown)
         inventory = getattr(self, "delete_start_records", 0) > 0
-        diagnostics = self.node.call("/api/db/native-status", {"inventory": True} if inventory else None)[0].get(
+        diagnostics = self.node.call("/api/db/storage", {"inventory": True} if inventory else None)[0].get(
             "storage_diagnostics")
         if "delete_target_bytes" in self.recipe and (
                 not isinstance(diagnostics, dict)

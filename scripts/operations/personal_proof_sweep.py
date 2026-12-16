@@ -147,7 +147,7 @@ def local_files(device):
 def by_path_bytes(device):
     """The length of the files that records of this home hold by path."""
     try:
-        native = device.node.call("/api/db/native-status")[0].get("native_disk", {})
+        native = device.node.call("/api/db/storage")[0].get("native_disk", {})
     except Exception:  # noqa: BLE001 the catalog is sealed: only a running daemon can say
         return 0
     return int(native.get("local_file_ref_bytes", 0))

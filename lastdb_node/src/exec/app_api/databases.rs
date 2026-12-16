@@ -153,7 +153,7 @@ fn create_body(request: DatabasesCreateRequest) -> Result<CreateDatabaseRequest,
     required(&request.name, "name")?;
     Ok(CreateDatabaseRequest {
         name: request.name,
-        database_id: request.database_id,
+        database: request.database,
     })
 }
 

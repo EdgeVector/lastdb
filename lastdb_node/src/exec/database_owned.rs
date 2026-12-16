@@ -59,21 +59,21 @@ pub(super) async fn create(
 
 /// Where a create takes its database id from. A create may name a retry key in
 /// `Idempotency-Key`: the node derives the database and its birth from it, so a retry returns
-/// the same database. It may instead name the `database_id` of a database another device of this
+/// the same database. It may instead name the id (`database`) of a database another device of this
 /// owner created, to join it; that device has no birth material and takes the birth from the relay.
 fn create_source(
     idempotency_key: Option<&str>,
     body: &CreateDatabaseRequest,
 ) -> Result<owned::Source, &'static str> {
-    match (idempotency_key, body.database_id.as_deref()) {
+    match (idempotency_key, body.database.as_deref()) {
         (None, None) => Ok(owned::Source::Fresh),
-        (Some(_), Some(_)) => Err("a join by database_id takes no Idempotency-Key"),
+        (Some(_), Some(_)) => Err("a join by database takes no Idempotency-Key"),
         (Some(key), None) if valid_create_key(key) => Ok(owned::Source::Keyed(key.to_owned())),
         (Some(_), None) => Err("the Idempotency-Key of a create is 1 to 128 visible ASCII bytes"),
         (None, Some(id)) if mutation_log::DatabaseId::from_hex(id).is_ok() => {
             Ok(owned::Source::Join(id.to_owned()))
         }
-        (None, Some(_)) => Err("database_id is a 64-hex database id"),
+        (None, Some(_)) => Err("database is a 64-hex database id"),
     }
 }
 
@@ -176,7 +176,7 @@ async fn received_row(host: &Host, entry: &Entry, owner: &str) -> DatabasesListI
     let ready = Box::pin(crate::log_sync::holds_creation(host, &entry.id)).await;
     DatabasesListItem {
         id: entry.id.clone(),
-        publisher: Some(owner.to_owned()),
+        owner: Some(owner.to_owned()),
         name: entry.name.clone(),
         state: if ready {
             DatabaseRowState::Ready

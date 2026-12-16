@@ -94,11 +94,11 @@ pub(super) fn split_databases(
     let default = rows.iter().find(|row| row.default == Some(true));
     let owned = rows
         .iter()
-        .filter(|row| row.default != Some(true) && row.publisher.is_none())
+        .filter(|row| row.default != Some(true) && row.owner.is_none())
         .collect();
     let joined = rows
         .iter()
-        .filter(|row| row.default != Some(true) && row.publisher.is_some())
+        .filter(|row| row.default != Some(true) && row.owner.is_some())
         .collect();
     (default, owned, joined)
 }
@@ -202,7 +202,7 @@ pub(super) fn members_of(socket: &Endpoint, database_id: &str) -> Result<Vec<Str
     let DatabasesReply::Grants(grants) = reply else {
         return Err("the grants reply is not a grants body".into());
     };
-    let mut found: Vec<String> = grants.members.into_iter().map(|m| m.node_key).collect();
+    let mut found: Vec<String> = grants.members.into_iter().map(|m| m.signer).collect();
     if grants.any.is_some() {
         found.push("any".into());
     }
@@ -216,7 +216,7 @@ pub(super) fn create_database(
 ) -> Result<String, String> {
     let request = CreateDatabaseRequest {
         name: name.to_owned(),
-        database_id: None,
+        database: None,
     };
     let reply = client(socket)
         .header(IDEMPOTENCY_KEY, idempotency.to_owned())

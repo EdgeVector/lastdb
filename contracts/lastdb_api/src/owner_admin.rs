@@ -3,9 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::owner_db::{
-    BackupReport, DbAlternateIndexSchema, DbAlternateIndexWork, DbCleanupStatus,
-    DbDeleteLedgerEntry, DbNativeDisk, DbNativeFlush, DbRetentionPolicy, DbSchemaStorageReport,
-    DbStorageDiagnostics,
+    BackupReport, DbAlternateKeysSchema, DbAlternateKeysWork, DbCleanupStatus, DbDeleteLedgerEntry,
+    DbNativeDisk, DbNativeFlush, DbRetentionPolicy, DbSchemaStorageReport, DbStorageDiagnostics,
 };
 use crate::owner_status::{
     StatusCloudSync, StatusCommitLog, StatusDatabaseRow, StatusSpool, StatusUdsPool,
@@ -127,21 +126,21 @@ pub struct DbCleanupReply {
     pub cleanup: DbCleanupStatus,
 }
 
-/// Optional `POST /api/v2/db/native-status` request body when `LASTDB_SNAPSHOT_TIMING` is enabled.
+/// Optional `POST /api/v2/db/storage` request body when `LASTDB_SNAPSHOT_TIMING` is enabled.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct DbNativeStatusRequest {
+pub struct DbStorageRequest {
     #[serde(default)]
     pub inventory: bool,
 }
 
-/// `GET | POST /api/v2/db/native-status` reply body.
+/// `GET | POST /api/v2/db/storage` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct DbNativeStatusReply {
+pub struct DbStorageReply {
     pub native_disk: DbNativeDisk,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -189,7 +188,7 @@ pub struct DbSchemaRetentionRequest {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub ttl_seconds: Option<u64>,
+    pub ttl_ms: Option<u64>,
     #[serde(default)]
     pub hash_partitions: Vec<String>,
     #[serde(default)]
@@ -237,13 +236,13 @@ pub enum DbSchemaRetentionReply {
     Policy(DbSchemaRetentionPolicyReply),
 }
 
-/// The `action` of `POST /api/v2/db/alternate-index`.
+/// The `action` of `POST /api/v2/db/alternate-keys`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 #[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
-pub enum DbAlternateIndexAction {
+pub enum DbAlternateKeysAction {
     Check,
     Rebuild,
     /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
@@ -252,34 +251,34 @@ pub enum DbAlternateIndexAction {
     Unknown,
 }
 
-/// `POST /api/v2/db/alternate-index` request body.
+/// `POST /api/v2/db/alternate-keys` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct DbAlternateIndexRequest {
-    pub action: DbAlternateIndexAction,
+pub struct DbAlternateKeysRequest {
+    pub action: DbAlternateKeysAction,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub schema: Option<String>,
 }
 
-/// `alternate_index` object inside [`DbAlternateIndexReply`].
+/// `alternate_index` object inside [`DbAlternateKeysReply`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AlternateIndexBody {
-    pub action: DbAlternateIndexAction,
-    pub schemas: Vec<DbAlternateIndexSchema>,
-    pub work: Vec<DbAlternateIndexWork>,
+    pub action: DbAlternateKeysAction,
+    pub schemas: Vec<DbAlternateKeysSchema>,
+    pub work: Vec<DbAlternateKeysWork>,
 }
 
-/// `POST /api/v2/db/alternate-index` reply body.
+/// `POST /api/v2/db/alternate-keys` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct DbAlternateIndexReply {
+pub struct DbAlternateKeysReply {
     pub alternate_index: AlternateIndexBody,
 }
 
@@ -311,7 +310,7 @@ pub struct BackupSnapshotRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct BackupSnapshotPostReply {
-    pub database_id: String,
+    pub database: String,
     pub nonce: String,
 }
 
@@ -324,7 +323,7 @@ pub struct BackupSnapshotGetReply {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub database_id: Option<String>,
+    pub database: Option<String>,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "BackupReport"))]

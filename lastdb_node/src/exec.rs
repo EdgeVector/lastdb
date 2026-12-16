@@ -176,22 +176,19 @@ pub(in crate::exec) async fn node_route(
             Ok::<_, Error>(host.ops.snapshot(up))
         });
     }
-    if matched.is::<SystemAutoIdentityRoute>() {
-        return call!(SystemAutoIdentityRoute, no_body, req, |_request| {
+    if matched.is::<SystemIdentityRoute>() {
+        return call!(SystemIdentityRoute, no_body, req, |_request| {
             let pk = host.public_key();
-            Ok::<_, Error>(lastdb_api::AutoIdentityReply {
+            Ok::<_, Error>(lastdb_api::IdentityReply {
                 user_id: pk.clone(),
                 user_hash: host.user_hash.clone(),
                 public_key: pk,
             })
         });
     }
-    if matched.is::<SystemBootIdentityRoute>() {
-        return call!(SystemBootIdentityRoute, no_body, req, |_request| Ok::<
-            _,
-            Error,
-        >(
-            lastdb_api::BootIdentityReply {
+    if matched.is::<SystemBootRoute>() {
+        return call!(SystemBootRoute, no_body, req, |_request| Ok::<_, Error>(
+            lastdb_api::BootReply {
                 pid: std::process::id(),
                 process_start_ts: host.process_start_ts,
                 build: crate::version::build_version().to_owned(),
@@ -352,23 +349,14 @@ async fn db_maintenance_route(
             async |request| admin_routes::db_cleanup_request(request, ctx, host)
         );
     }
-    if matched.is::<DbNativeStatusGetRoute>() || matched.is::<DatabaseDbNativeStatusGetRoute>() {
-        return call!(
-            DatabaseDbNativeStatusGetRoute,
-            no_body,
-            req,
-            async |_request| {
-                admin_routes::db_native_status(
-                    lastdb_api::DbNativeStatusRequest::default(),
-                    ctx,
-                    host,
-                )
-            }
-        );
+    if matched.is::<DbStorageGetRoute>() || matched.is::<DatabaseDbStorageGetRoute>() {
+        return call!(DatabaseDbStorageGetRoute, no_body, req, async |_request| {
+            admin_routes::db_native_status(lastdb_api::DbStorageRequest::default(), ctx, host)
+        });
     }
-    if matched.is::<DbNativeStatusPostRoute>() || matched.is::<DatabaseDbNativeStatusPostRoute>() {
+    if matched.is::<DbStoragePostRoute>() || matched.is::<DatabaseDbStoragePostRoute>() {
         return call!(
-            DatabaseDbNativeStatusPostRoute,
+            DatabaseDbStoragePostRoute,
             optional_json,
             req,
             async |request| admin_routes::db_native_status(request, ctx, host)
@@ -387,8 +375,8 @@ async fn db_maintenance_route(
             admin_routes::db_retention(request, ctx, host)
         });
     }
-    if matched.is::<DbAlternateIndexRoute>() || matched.is::<DatabaseDbAlternateIndexRoute>() {
-        return call!(DatabaseDbAlternateIndexRoute, json, req, async |request| {
+    if matched.is::<DbAlternateKeysRoute>() || matched.is::<DatabaseDbAlternateKeysRoute>() {
+        return call!(DatabaseDbAlternateKeysRoute, json, req, async |request| {
             alternate_index_route::db_alternate_index(request, ctx, host)
         });
     }

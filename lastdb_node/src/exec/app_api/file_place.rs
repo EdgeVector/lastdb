@@ -70,7 +70,7 @@ async fn attach_inline(
     let Some(file) = host.records()?.record_inline_file(schema, key).await? else {
         return Err(HostError::internal("inline file is missing for record"));
     };
-    if file.marker.sha256 != inline.sha256 || file.marker.size_bytes != inline.size {
+    if file.marker.sha256 != inline.blob_id || file.marker.size_bytes != inline.size {
         return Err(HostError::internal(
             "inline file differs from its record marker",
         ));

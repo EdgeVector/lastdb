@@ -167,7 +167,7 @@ def measure_home(args, label, pair):
             node.start()
             writes.verify()
             home["cases"].append(writes.measure("native-16", 16))
-        if node.call("/api/db/native-status")[0]["native_disk"].get("writer_failed") is not False:
+        if node.call("/api/db/storage")[0]["native_disk"].get("writer_failed") is not False:
             raise ValueError("The native writer is unhealthy")
     finally:
         node.close()

@@ -20,7 +20,7 @@ def _expected(name, media_type, payload):
         "name": name,
         "media_type": media_type,
         "size": len(payload),
-        "sha256": hashlib.sha256(payload).hexdigest(),
+        "blob_id": hashlib.sha256(payload).hexdigest(),
         "data": base64.b64encode(payload).decode("ascii"),
     }
 

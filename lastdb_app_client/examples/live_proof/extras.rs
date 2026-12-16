@@ -316,7 +316,7 @@ pub fn inline_files(client: &Client) -> Result<(), String> {
             f.name.as_deref() == Some("note.txt")
                 && f.media_type.as_deref() == Some("text/plain")
                 && f.size == 12
-                && f.sha256 == "967fe3ca9dc3a679ec230dcc45677f090044e6bc1524855e741fc47bdf7d2323"
+                && f.blob_id == "967fe3ca9dc3a679ec230dcc45677f090044e6bc1524855e741fc47bdf7d2323"
                 && f.data == "aGVsbG8gaW5saW5l"
         }),
         "an inline_file is fetched along with the record as base64 data",

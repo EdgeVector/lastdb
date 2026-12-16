@@ -75,7 +75,7 @@ impl crate::WriteRequest {
                     && result.revisions.len() == result.written
             }
             crate::WriteReply::Pending(pending) => {
-                pending.submission_sequence > 0
+                pending.submission_seq > 0
                     && matches!(self.mutations.as_slice(), [item] if !item.has_file_change())
             }
         }

@@ -260,7 +260,7 @@ def prove(args, relay, out, work, run):
     for name, entry in entries.items():
         require(entry["old_id"] == old_ids[name] and entry["new_id"] == new_ids[name] and entry["old_id"] != entry["new_id"],
                 f"{name}: id map {entry!r}, old {old_ids[name]}, new {new_ids[name]}")
-    require([m["node_key"] for m in entries[SHARED]["members"]] == [member] and entries[SHARED]["members"][0]["role"] == "read",
+    require([m["signer"] for m in entries[SHARED]["members"]] == [member] and entries[SHARED]["members"][0]["role"] == "read",
             f"the id map does not name the member and its role: {entries[SHARED]!r}")
     report["id_map"] = {name: {"old": e["old_id"], "new": e["new_id"]} for name, e in entries.items()}
     print(f"2. copied; every database has a new id: "

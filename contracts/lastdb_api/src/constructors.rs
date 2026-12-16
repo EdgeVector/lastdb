@@ -129,7 +129,7 @@ impl crate::sdk_routes::CreateDatabaseRequest {
     pub fn new(name: String) -> Self {
         Self {
             name,
-            database_id: None,
+            database: None,
         }
     }
 }
@@ -172,7 +172,7 @@ impl crate::databases_req::DatabasesCreateRequest {
         Self {
             action: crate::databases_req::ActionCreate,
             name,
-            database_id: None,
+            database: None,
         }
     }
 }
@@ -243,12 +243,12 @@ impl crate::databases_req::DatabasesListRequest {
 impl crate::databases_req::DatabasesPublicationStatusRequest {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
-    pub fn new(entry_hash: String, writer_seq: u64) -> Self {
+    pub fn new(entry_id: String, seq: u64) -> Self {
         Self {
             action: crate::databases_req::ActionPublicationStatus,
             database: None,
-            entry_hash,
-            writer_seq,
+            entry_id,
+            seq,
         }
     }
 }
@@ -282,7 +282,7 @@ impl crate::databases_req::DatabasesRetention {
     pub fn new() -> Self {
         Self {
             ttl_days: None,
-            ttl_seconds: None,
+            ttl_ms: None,
             confirm_expire_existing: None,
         }
     }
@@ -348,10 +348,10 @@ impl crate::databases_req::DatabasesWriteStatusRequest {
     }
 }
 
-impl crate::owner_admin::DbAlternateIndexRequest {
+impl crate::owner_admin::DbAlternateKeysRequest {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
-    pub fn new(action: DbAlternateIndexAction) -> Self {
+    pub fn new(action: DbAlternateKeysAction) -> Self {
         Self {
             action,
             schema: None,
@@ -367,7 +367,7 @@ impl crate::owner_admin::DbCleanupRequest {
     }
 }
 
-impl crate::owner_admin::DbNativeStatusRequest {
+impl crate::owner_admin::DbStorageRequest {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new() -> Self {
@@ -382,7 +382,7 @@ impl crate::owner_admin::DbSchemaRetentionRequest {
         Self {
             action,
             schema,
-            ttl_seconds: None,
+            ttl_ms: None,
             hash_partitions: Vec::new(),
             confirm_expire_existing: false,
             cursor: None,

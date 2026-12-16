@@ -41,5 +41,5 @@ def exercise(app):
                                        {"Content-Type": "application/json",
                                         "X-LastDB-Client": "app-contract-managed"}, timeout=30)
     reply = json.loads(raw)
-    if status != 200 or not isinstance(reply.get("node_key"), str):
+    if status != 200 or not isinstance(reply.get("signer"), str):
         raise RuntimeError("the managed sample did not receive its declared mailbox permission")

@@ -89,5 +89,5 @@ async fn schema_change_refusal(target: &Target, host: &Host) -> Option<HostError
     }
     crate::database_author::of(&host.home, &target.id)
         .is_some_and(|author| author.creation().is_none())
-        .then(HostError::birth_pending)
+        .then(HostError::creation_pending)
 }

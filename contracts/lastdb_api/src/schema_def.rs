@@ -188,6 +188,7 @@ stored_definition! {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 #[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
+#[serde(rename_all = "snake_case")]
 pub enum SchemaState {
     #[default]
     Available,
@@ -309,12 +310,12 @@ pub enum RetentionStatus {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppDeclareRetentionApplied {
-    pub ttl_seconds: u64,
+    pub ttl_ms: u64,
     pub source: RetentionSourceManifest,
     pub anchor: String,
     pub change: RetentionChange,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub previous_ttl_seconds: Option<u64>,
+    pub previous_ttl_ms: Option<u64>,
     pub age_rule: String,
     pub warnings: Vec<String>,
     pub existing_records_may_expire: bool,
@@ -332,7 +333,7 @@ pub struct AppDeclareRetentionApplied {
 pub struct AppDeclareRetentionStillRunning {
     pub declared: ConstFalse,
     pub status: RetentionStillRunning,
-    pub ttl_seconds: u64,
+    pub ttl_ms: u64,
     pub anchor: String,
     pub warnings: Vec<String>,
 }

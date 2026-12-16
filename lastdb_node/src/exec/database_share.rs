@@ -66,7 +66,7 @@ fn link(host: &Host, database: &Database) -> Result<DatabasesShareLinkReply, Hos
     }
     match crate::share_link::issue(host, database) {
         Ok(token) => Ok(DatabasesShareLinkReply {
-            database_id: id.to_owned(),
+            database: id.to_owned(),
             link: token,
         }),
         Err(error) => Err(link_error(host, &error)),

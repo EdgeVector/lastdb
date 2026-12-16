@@ -54,8 +54,8 @@ pub(in crate::exec) fn route_budget(matched: &Matched) -> Duration {
         || matched.is::<DatabaseDbSchemasRoute>()
         || matched.is::<DbDeleteLedgerRoute>()
         || matched.is::<DatabaseDbDeleteLedgerRoute>()
-        || matched.is::<DbAlternateIndexRoute>()
-        || matched.is::<DatabaseDbAlternateIndexRoute>()
+        || matched.is::<DbAlternateKeysRoute>()
+        || matched.is::<DatabaseDbAlternateKeysRoute>()
         || matched.is::<AppsDeclareSchemaRoute>()
         || matched.is::<DatabaseAppsDeclareSchemaRoute>()
         || matched.is::<DropSchemaRoute>()
@@ -69,7 +69,7 @@ pub(in crate::exec) fn route_budget(matched: &Matched) -> Duration {
         Duration::from_secs(2)
     } else if matched.is::<AdminShedRoute>() || matched.is::<DatabaseAdminShedRoute>() {
         Duration::from_secs(60)
-    } else if matched.is::<SystemBootIdentityRoute>() {
+    } else if matched.is::<SystemBootRoute>() {
         Duration::from_secs(1)
     } else if matched.is::<SystemPrepareStopRoute>() {
         // The handler applies its own deadline (`deadline_ms`, at most `MAX_DEADLINE_MS`);

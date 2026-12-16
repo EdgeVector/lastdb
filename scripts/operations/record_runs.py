@@ -199,8 +199,8 @@ def ttl_resume(node):
                           {"id": key, "bucket": "aged", "value": key}, "create") for key in run])
     write(node, [mutation("RecordAged", {"hash": "aged", "range": key}, {}, "delete") for key in run])
     reply = node.call("/api/db/schema-retention",
-                      {"action": "set", "schema": "RecordAged", "ttl_seconds": TTL_SECONDS})[0]
-    require(reply["retention_policy"]["ttl_seconds"] == TTL_SECONDS, "the retention policy differs")
+                      {"action": "set", "schema": "RecordAged", "ttl_ms": TTL_SECONDS * 1000})[0]
+    require(reply["retention_policy"]["ttl_ms"] == TTL_SECONDS * 1000, "the retention policy differs")
     # A write after the policy registers the hash. The second group comes after the first is
     # erased, so a later pass that starts after the floor of the hash must find it too.
     erased = []

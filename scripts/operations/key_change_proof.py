@@ -128,7 +128,7 @@ def key_state(node, name):
 
 def found(node):
     """What the store holds for the schema, for the message of a failed requirement."""
-    reply = v1.reply_body(node.call("/api/db/alternate-index", {"action": "check", "schema": SCHEMA}))
+    reply = v1.reply_body(node.call("/api/db/alternate-keys", {"action": "check", "schema": SCHEMA}))
     return "the index check reports " + repr(reply["alternate_index"])
 
 
@@ -144,7 +144,7 @@ def settle(node, cli, rows, keys, label):
         states = {entry["name"]: entry.get("key_states") or {} for entry in listed}[SCHEMA]
         filling = [name for name, state in states.items() if state["state"] != "ready"]
         if not filling:
-            reply = v1.reply_body(node.call("/api/db/alternate-index", {"action": "check", "schema": SCHEMA},
+            reply = v1.reply_body(node.call("/api/db/alternate-keys", {"action": "check", "schema": SCHEMA},
                                             timeout=300))["alternate_index"]
             if not reply["work"]:
                 break

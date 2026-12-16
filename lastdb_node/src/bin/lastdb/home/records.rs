@@ -184,7 +184,7 @@ fn stage_inline(
         .decode(inline.data.as_bytes())
         .map_err(|error| format!("{schema} {key:?}: inline file data: {error}"))?;
     let digest = format!("{:x}", Sha256::digest(&raw));
-    if raw.len() as u64 != inline.size || digest != inline.sha256 {
+    if raw.len() as u64 != inline.size || digest != inline.blob_id {
         return Err(format!(
             "{schema} {key:?}: inline file data differs from its marker"
         ));
@@ -206,7 +206,7 @@ pub(super) fn inline_matches(a: Option<&InlineFileInfo>, b: Option<&InlineFileIn
             a.name == b.name
                 && a.media_type == b.media_type
                 && a.size == b.size
-                && a.sha256 == b.sha256
+                && a.blob_id == b.blob_id
                 && a.data == b.data
         }
         _ => false,

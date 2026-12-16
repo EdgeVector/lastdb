@@ -48,7 +48,7 @@ pub(in crate::exec) fn app_features() -> lastdb_api::AppFeaturesReply {
 pub(in crate::exec) fn app_version(host: &Host) -> lastdb_api::AppVersionReply {
     lastdb_api::AppVersionReply {
         app_api_version: lastdb_api::APP_API_VERSION,
-        node_key: mailbox_crypto::node_key(host),
+        signer: mailbox_crypto::node_key(host),
         build: crate::version::build_version().to_owned(),
         extensions: lastdb_api::Extension::ALL.to_vec(),
     }

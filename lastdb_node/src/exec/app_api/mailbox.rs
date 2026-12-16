@@ -274,7 +274,7 @@ async fn upload(
     .map_err(refuse)?;
     Ok(MailboxUploadReply {
         key: stored.key,
-        sha256: stored.sha256,
+        blob_id: stored.sha256,
         size: stored.size,
     })
 }

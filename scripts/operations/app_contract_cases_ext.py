@@ -93,7 +93,7 @@ def bound_capability_socket(app, tag, kept=False):
     parent_sock = Path(parent_bind["socket"])
     ver_status, ver = _sock_json(parent_sock, "GET", "/app/version")
     require(ver_status == 200 and ver.get("app_api_version") == contract.APP_API_VERSION
-            and set(ver) == {"app_api_version", "node_key", "build", "extensions"},
+            and set(ver) == {"app_api_version", "signer", "build", "extensions"},
             f"bound socket did not serve GET /app/version with its own reply: {ver_status} {ver!r}")
     shared_ver_status, shared_ver = _sock_json(app.sock, "GET", "/app/version", app_id=APP)
     require(shared_ver_status == 200 and shared_ver == ver,
@@ -268,7 +268,7 @@ def record_files_and_inline(app, tag, kept=False):
         "name": "thumb.bin",
         "media_type": "application/octet-stream",
         "size": len(inl_bytes),
-        "sha256": hashlib.sha256(inl_bytes).hexdigest(),
+        "blob_id": hashlib.sha256(inl_bytes).hexdigest(),
         "data": base64.b64encode(inl_bytes).decode("ascii"),
     }
     plain_file = {"name": "doc.bin", "media_type": "application/octet-stream", "size": len(ext_bytes), "local": ext_real}

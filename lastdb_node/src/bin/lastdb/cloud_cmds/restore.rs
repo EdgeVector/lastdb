@@ -76,7 +76,7 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
     let databases = restored
         .iter()
         .map(|report| CloudRestoredDatabase {
-            database_id: report.database_id.clone(),
+            database: report.database_id.clone(),
             devices: report.devices as u64,
             through: report.through,
             replayed: report.replayed,
@@ -251,7 +251,7 @@ pub(super) fn recover_credentials_home(
             schema: CREDENTIALS_RECOVERY_SCHEMA.to_owned(),
             environment: env.as_str().to_owned(),
             account_id: account.as_str().to_owned(),
-            device_id: device,
+            stream: device,
             credentials_only: true,
             cloud_sync_off: true,
             data_directory_created: false,
