@@ -195,7 +195,10 @@ def read_record(sock):
 
 
 def running_build(sock):
-    return call(sock, "/api/system/boot")["build"].split()[0]
+    # Both builds report the running daemon build through VersionReply. BootReply
+    # changed its start-time field within app API 6, so it cannot identify an older
+    # daemon using the new boot contract.
+    return call(sock, "/api/version")["build"].split()[0]
 
 
 class Host:
