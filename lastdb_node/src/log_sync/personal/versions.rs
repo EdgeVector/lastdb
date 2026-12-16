@@ -111,9 +111,6 @@ pub(super) async fn record(ctx: &Ctx<'_>, seen: Option<&Seen>) -> StatusVersions
             .into_iter()
             .map(|(stream, one)| StatusStreamVersions {
                 stream,
-                // A frame no longer carries the release that signed it. The owner reply keeps the
-                // member until the owner API drops it.
-                written_by: String::new(),
                 needs: one.to_string(),
             })
             .collect(),
