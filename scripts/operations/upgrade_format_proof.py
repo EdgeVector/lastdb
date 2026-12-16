@@ -105,7 +105,7 @@ def prove_format_guard(host, base: Path, lower: Path, next_format: Path, note: s
     saved = {path: path.read_bytes() for path in markers}
     accepted = subprocess.run([str(lower / "lastdbd"), "--accepted-home-format"], capture_output=True,
                               timeout=30, check=True).stdout
-    found = re.fullmatch(rb"format=([1-9][0-9]*)\n", accepted)
+    found = re.fullmatch(rb"format=([1-9][0-9]*)\n(?:min_reader=[1-9][0-9]*\n)?", accepted)
     require(found is not None, f"--accepted-home-format printed {accepted!r}")
     raised = int(found[1]) + 1
     # What a build of the next format writes after a change an older build would misread.
@@ -160,9 +160,12 @@ def prove_format_guard(host, base: Path, lower: Path, next_format: Path, note: s
     )
     require(proc.returncode != 0, "next-format lastdbd unexpectedly succeeded on an old-format home")
     combined = proc.stdout + proc.stderr
+    # A raised HOME_MIN_READER refuses before the marker is raised (and before the registry
+    # format check). A registry-only bump still reports the registry. Either leaves the home
+    # bytes unchanged.
     require(
-        "unsupported database registry format" in combined,
-        f"next-format lastdbd did not report unsupported registry format: {combined[-500:]}",
+        "lastdb home" in combined or "unsupported database registry format" in combined,
+        f"next-format lastdbd did not refuse the old home: {combined[-500:]}",
     )
     stopped_after = snapshot_tree(stopped_home)
     require(

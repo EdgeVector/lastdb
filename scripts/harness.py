@@ -55,10 +55,48 @@ def read_home_marker(data):
     return writer, min_reader
 
 
+def parse_accepted_home(stdout: bytes):
+    """`(format, min_reader)` from `lastdbd --accepted-home-format` stdout, or None.
+
+    Current builds print `format=<n>` then `min_reader=<n>`. Older builds print only the
+    format line; then `min_reader` equals `format`.
+    """
+    try:
+        text = stdout.decode("ascii").rstrip("\n")
+    except UnicodeDecodeError:
+        return None
+    lines = text.split("\n")
+    if not lines or len(lines) > 2:
+        return None
+
+    def keyed(line: str, key: str):
+        if not line.startswith(f"{key}="):
+            return None
+        digits = line[len(key) + 1 :]
+        if not digits or digits.startswith("0") or not digits.isdigit():
+            return None
+        return int(digits)
+
+    fmt = keyed(lines[0], "format")
+    if fmt is None:
+        return None
+    if len(lines) == 1:
+        return fmt, fmt
+    min_reader = keyed(lines[1], "min_reader")
+    if min_reader is None or min_reader == 0 or min_reader > fmt:
+        return None
+    return fmt, min_reader
+
+
 if read_home_marker(HOME_FORMAT_BYTES) != (HOME_FORMAT, HOME_MIN_READER):
     raise ValueError("the authoritative home format and the home marker disagree")
 if ACCEPTED_HOME_FORMAT_BYTES != f"format={HOME_FORMAT}\n".encode():
     raise ValueError("the authoritative home format and --accepted-home-format disagree")
+if parse_accepted_home(ACCEPTED_HOME_FORMAT_BYTES + f"min_reader={HOME_MIN_READER}\n".encode()) != (
+    HOME_FORMAT,
+    HOME_MIN_READER,
+):
+    raise ValueError("the authoritative home format and published min_reader disagree")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -292,7 +330,7 @@ def _main():
 
 __all__ = [
     "ACCEPTED_HOME_FORMAT_BYTES", "CREDENTIALS_FILE", "FORMAT", "HOME_FORMAT", "HOME_FORMAT_BYTES", "HOME_FORMAT_FILE",
-    "HOME_MIN_READER", "read_home_marker", "LAYOUT", "NoRedirect",
+    "HOME_MIN_READER", "parse_accepted_home", "read_home_marker", "LAYOUT", "NoRedirect",
     "UnixConnection", "append_step_summary",
     "clean_local_cargo_packages", "file_sha256",
     "marker_format", "poll_until", "read_shutdown_receipt",

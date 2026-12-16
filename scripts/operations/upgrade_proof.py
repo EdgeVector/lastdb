@@ -350,7 +350,7 @@ def main():
     if previous["skipped"]:
         header += f"Newer nightlies skipped: {', '.join(previous['skipped'])}.\n"
     append_step_summary(header + "\n")
-    if upgrade_cross_format.accepted_format(previous["daemon"]) != upgrade_cross_format.accepted_format(Path(args.daemon)):
+    if upgrade_cross_format.needs_cross_format_refuse(Path(previous["daemon"]), Path(args.daemon)):
         summary, failure = [], None
         try:
             upgrade_cross_format.prove_cross_format(None, previous, args, summary)

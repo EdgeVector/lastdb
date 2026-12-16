@@ -56,6 +56,16 @@ impl Switch<'_> {
                 return fail(format!("Rollback could not restore the links: {e}"));
             }
         }
+        // A raised marker makes the old build unopenable. Refuse before start_old so
+        // rollback never leaves the home without a serving process.
+        if let Err(e) = super::checks::check_home_format(&progress.old_program, &self.paths.home)
+        {
+            return fail(format!(
+                "Rollback cannot start the old build: the home marker is beyond what {} opens ({})",
+                self.from,
+                e.message()
+            ));
+        }
         if let Err(e) = self.start_old() {
             return fail(format!("Rollback could not start the old build: {e}"));
         }

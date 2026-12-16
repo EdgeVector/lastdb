@@ -373,7 +373,7 @@ fn daemon_flag() -> CommandOut {
         exit_codes: vec![
             ExitOut {
                 code: 0,
-                meaning: "this build's home format is on stdout: `format=<n>` and a line feed; it opens a home whose `min_reader` is at most n",
+                meaning: "this build's home format is on stdout: `format=<n>` then `min_reader=<n>`, each with a line feed; it opens a home whose `min_reader` is at most format, and refuses a home whose `writer` is below min_reader",
             },
             ExitOut {
                 code: 1,
