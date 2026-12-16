@@ -227,7 +227,7 @@ pub fn grants_and_publication() -> Result<(), String> {
         .databases_grant_action(&grant_req, &key)
         .map_err(|e| text(&e))?;
     check(
-        again == granted && granted.ok && granted.writer_seq >= 1,
+        again == granted && granted.writer_seq >= 1,
         "the grant action returns the identical acknowledgement for a repeated Idempotency-Key",
     )?;
     let mut different = grant_req;
@@ -255,8 +255,7 @@ pub fn grants_and_publication() -> Result<(), String> {
         )
         .map_err(|e| text(&e))?;
     check(
-        status.ok
-            && status.entry_hash == granted.entry_hash
+        status.entry_hash == granted.entry_hash
             && status.status == Some(GrantPublicationState::Pending),
         "the publication_status action reports pending status for an offline-authored grant",
     )

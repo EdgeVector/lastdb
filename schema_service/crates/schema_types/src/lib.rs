@@ -225,9 +225,7 @@ fn datetime_shape(b: &[u8]) -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum DeclarativeSchemaType {
-    Single,
     Hash,
-    Range,
     HashRange,
 }
 

@@ -262,7 +262,6 @@ fn create_key(home: &Path, app: Option<&str>, json: bool) -> Result<(), String> 
             created_at: issued.created_at,
             delegate_key: delegation.delegate_key,
             environment: issued.env.as_str().to_owned(),
-            ok: true,
             prefix: issued.prefix,
             publish_key: token.to_string(),
             publisher_key,
@@ -310,7 +309,6 @@ fn list_keys(home: &Path, json: bool) -> Result<(), String> {
         print_pretty_json(&PublishKeyListJson {
             environment: env.as_str().to_owned(),
             keys,
-            ok: true,
         });
         return Ok(());
     }
@@ -343,7 +341,6 @@ fn revoke_key(home: &Path, raw_prefix: &str, json: bool) -> Result<(), String> {
     if json {
         print_pretty_json(&PublishKeyRevokedJson {
             environment: env.as_str().to_owned(),
-            ok: true,
             prefix,
             removed_saved_key,
             revoked: true,

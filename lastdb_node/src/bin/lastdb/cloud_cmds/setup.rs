@@ -101,7 +101,6 @@ fn initialize(
     print_backup(
         &CloudBackupInitJson {
             schema: BACKUP_INIT_SCHEMA.to_owned(),
-            ok: true,
             environment: env.as_str().to_owned(),
             account_id: account,
             home: destination.to_string_lossy().into_owned(),
@@ -156,7 +155,6 @@ fn connect(
         let payment = prod_payment_guidance(env, &account_id, api_key, json);
         let out = CloudConnectJson {
             schema: CLOUD_CONNECT_SCHEMA.to_owned(),
-            ok: true,
             environment: env.as_str().to_owned(),
             account_id: account_id.as_str().to_owned(),
             home: home.to_string_lossy().into_owned(),
@@ -263,7 +261,6 @@ fn connect_existing(
     lastdb_node::log_sync::request_wake(home);
     let payment = prod_payment_guidance(env, &account_id, Some(api_key), json);
     let out = CloudConnectExistingJson {
-        ok: true,
         environment: env.as_str().to_owned(),
         account_id: account_id.as_str().to_owned(),
         credentials_saved: true,

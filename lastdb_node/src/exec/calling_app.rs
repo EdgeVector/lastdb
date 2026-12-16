@@ -86,11 +86,7 @@ pub(in crate::exec) fn register(
             data_dir,
         ))
         .map_err(|error| register_error(&error))?;
-    Ok(AppRegisterReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
-        app,
-    })
+    Ok(AppRegisterReply { app })
 }
 
 fn register_error(error: &RegisterError) -> HostError {
@@ -125,8 +121,6 @@ pub(in crate::exec) fn unregister(
         .unregister(&body.app)
         .map_err(|error| register_error(&error))?;
     Ok(AppUnregisterReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         app: body.app,
         removed,
     })

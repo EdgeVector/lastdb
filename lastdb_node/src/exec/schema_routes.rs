@@ -1,6 +1,5 @@
 //! Schema catalog listing, lookup, and drop routes. Name resolution is in `schema_names`.
 
-use fold_db::access::AccessContext;
 use fold_db::schema::types::Schema;
 use fold_db::schema::SchemaState;
 use lastdb_api::{
@@ -72,7 +71,6 @@ fn list_row(schema: &Schema, state: SchemaState, full: bool) -> SchemaListRow {
 /// `GET /api/v2/schemas`: the schemas that are not blocked, in the database the request runs in.
 pub(in crate::exec) fn list_schemas(
     query: &ListSchemasQuery,
-    ctx: &AccessContext,
     host: &Host,
 ) -> Result<SchemasListReply, Error> {
     let full = query.include_full.unwrap_or(false);
@@ -112,8 +110,6 @@ pub(in crate::exec) fn list_schemas(
     let newer = mgr.schemas_with_newer_identity_algo().unwrap_or_default();
     Ok(SchemasListReply {
         next_cursor: None,
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         count: rows.len(),
         schemas: rows,
         ready: true,
@@ -126,11 +122,7 @@ pub(in crate::exec) fn list_schemas(
 }
 
 /// `GET /api/v2/schema/{name}`: one stored definition with its state and the state of its keys.
-pub(in crate::exec) fn get_schema(
-    name: &str,
-    ctx: &AccessContext,
-    host: &Host,
-) -> Result<SchemaDetailReply, Error> {
+pub(in crate::exec) fn get_schema(name: &str, host: &Host) -> Result<SchemaDetailReply, Error> {
     if name.is_empty() {
         return Err(HostError::new(
             lastdb_api::ErrorCode::InvalidRequest,
@@ -160,8 +152,6 @@ pub(in crate::exec) fn get_schema(
     let key_states = super::key_states::of(&store, &schema);
     let d = schema.to_definition();
     Ok(SchemaDetailReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         schema: lastdb_api::SchemaWithState {
             name: d.name,
             descriptive_name: d.descriptive_name,
@@ -190,10 +180,9 @@ pub(in crate::exec) fn get_schema(
 /// `POST /api/v2/schemas/drop`.
 pub(in crate::exec) async fn drop_schema(
     request: DropSchemaRequest,
-    ctx: &AccessContext,
     host: &Host,
 ) -> Result<DropSchemaReply, Error> {
-    Ok(drop_schema_inner(request, ctx, host).await?)
+    Ok(drop_schema_inner(request, host).await?)
 }
 
 fn map_drop_error(error: fold_db::schema::SchemaError) -> HostError {
@@ -207,7 +196,6 @@ fn map_drop_error(error: fold_db::schema::SchemaError) -> HostError {
 
 async fn drop_schema_inner(
     b: DropSchemaRequest,
-    ctx: &AccessContext,
     host: &Host,
 ) -> Result<DropSchemaReply, HostError> {
     let (schema, app, must_exist) = match &b {
@@ -247,8 +235,6 @@ async fn drop_schema_inner(
             ));
         }
         return Ok(DropSchemaReply {
-            ok: true,
-            user_hash: ctx.user_id.clone(),
             existed: !dropped.is_empty(),
             dropped,
             owner_app: Some(app.to_owned()),
@@ -277,8 +263,6 @@ async fn drop_schema_inner(
     }
     let dropped: Vec<String> = existed.then(|| canonical.clone()).into_iter().collect();
     Ok(DropSchemaReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         dropped,
         existed,
         owner_app: None,

@@ -71,8 +71,6 @@ pub(super) async fn db_alternate_index(
         .await
         .map_err(|e| map_host_err("alternate-key index failed", e.into()))?;
     Ok(DbAlternateIndexReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         alternate_index: AlternateIndexBody {
             action: request.action,
             schemas: reports,

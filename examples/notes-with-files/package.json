@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@lastdb/app-sdk": "7.3.0"
+    "@lastdb/app-sdk": "7.4.0"
   }
 }

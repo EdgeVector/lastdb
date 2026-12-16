@@ -19,8 +19,6 @@ use crate::types::Nullable;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudWakeReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub restarting: bool,
 }
 
@@ -70,8 +68,6 @@ pub struct NodeStatusBody {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub status: NodeStatusBody,
 }
 
@@ -91,8 +87,6 @@ pub struct ShedOutcome {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AdminShedReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub shed: ShedOutcome,
 }
 
@@ -101,8 +95,6 @@ pub struct AdminShedReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbSchemasReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub schema_storage: DbSchemaStorageReport,
 }
 
@@ -111,8 +103,6 @@ pub struct DbSchemasReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbFlushReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub durable: bool,
     pub native_flush: DbNativeFlush,
 }
@@ -134,8 +124,6 @@ pub struct DbCleanupRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbCleanupReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub cleanup: DbCleanupStatus,
 }
 
@@ -154,8 +142,6 @@ pub struct DbNativeStatusRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbNativeStatusReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub native_disk: DbNativeDisk,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -177,8 +163,6 @@ pub struct DeleteLedgerBody {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbDeleteLedgerReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub delete_ledger: DeleteLedgerBody,
 }
 
@@ -225,8 +209,6 @@ pub struct DbSchemaRetentionRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbSchemaRetentionPartitionsReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub schema: String,
     pub observed_hash_partitions: Vec<String>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
@@ -238,8 +220,6 @@ pub struct DbSchemaRetentionPartitionsReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbSchemaRetentionPolicyReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub schema: String,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<DbRetentionPolicy>"))]
     pub retention_policy: Option<DbRetentionPolicy>,
@@ -300,8 +280,6 @@ pub struct AlternateIndexBody {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbAlternateIndexReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub alternate_index: AlternateIndexBody,
 }
 
@@ -333,8 +311,6 @@ pub struct BackupSnapshotRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct BackupSnapshotPostReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub database_id: String,
     pub nonce: String,
 }
@@ -344,8 +320,6 @@ pub struct BackupSnapshotPostReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct BackupSnapshotGetReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub ready: bool,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]

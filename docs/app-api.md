@@ -21,7 +21,7 @@ Requests are strict and replies are open
   and a reply carry (a schema declaration, a role) is open.
 - An enum marked `x-lastdb-open` may gain values. A client reads a value it does
   not know as `unknown` (Rust `Unknown`), and a node refuses `unknown` in a
-  request. Error codes, capabilities and extensions are open enums.
+  request. Error codes and extensions are open enums.
 - The Rust contract types are `#[non_exhaustive]`: build one with its `new`
   constructor and set the optional fields, and give every `match` a `_` arm.
   The SDKs have their own semver; see [Release the app SDKs](runbooks/app-sdk-release.md).
@@ -81,7 +81,7 @@ App routes, served on the owner socket and on every app socket:
 
 | Method | Path | Request | Reply | Purpose |
 |---|---|---|---|---|
-| GET | `/app/v6/version` | none | `AppVersionReply` | The app API version, the node key, the build, the capabilities and the extensions. |
+| GET | `/app/v6/version` | none | `AppVersionReply` | The app API version, the node key, the build and the extensions. |
 | POST | `/app/v6/read` | `ReadRequest` | `ReadReply` | Read records or keys. Each item returns its own result or its own error. |
 | POST | `/app/v6/write` | `WriteRequest` | `WriteReply` (200: `WriteResult`, 202: `WritePending`) | Apply conditional mutations (200, applied), or propose one (202, pending). |
 | POST | `/app/v6/x/app_bind` | `AppBindExtensionRequest` | `AppBindExtensionReply` | Bind a capability socket for an already-registered app. Requires the app_bind extension. |
@@ -96,8 +96,8 @@ Owner routes, served on the owner socket only (`owner.sock` in the node home):
 
 | Method | Path | Request | Reply | Purpose |
 |---|---|---|---|---|
-| GET | `/api/v2/health` | none | `HealthOkReply` | Liveness and protocol capabilities probe. |
-| GET | `/api/v2/version` | none | `VersionReply` | Protocol version, build, capabilities, and extensions. An app socket does not serve it. |
+| GET | `/api/v2/health` | none | `HealthOkReply` | Liveness and protocol version probe. |
+| GET | `/api/v2/version` | none | `VersionReply` | Protocol version, build, and extensions. An app socket does not serve it. |
 | POST | `/api/v2/apps/bind` | `AppBindRequest` | `AppBindReply` | Bind an installed app socket to a target database. |
 | POST | `/api/v2/apps/register` | `AppRegisterRequest` | `AppRegisterReply` | Register an installed app grant. |
 | POST | `/api/v2/apps/unregister` | `AppUnregisterRequest` | `AppUnregisterReply` | Remove an installed app grant. |
@@ -553,8 +553,6 @@ requires the extension.
 <!-- contract: DatabasesDatabaseReply -->
 ```json
 {
-  "ok": true,
-  "user_hash": "5e7a",
   "database": {
     "id": "4f1c",
     "name": "notes",
@@ -962,8 +960,9 @@ adds it to the list and proves it from then on.
 `API_VERSION` (2) and `APP_API_VERSION` (6) live in
 `contracts/lastdb_api/src/version.rs`. An app asks `GET /app/v6/version`, on its own
 socket. The `AppVersionReply` carries the app API version, the node key, the
-build, and the lists of capabilities and extensions (open: a client ignores a
-name it does not know). It does not carry
+build, and the list of extensions (open: a client ignores a
+name it does not know). A client asks `GET /app/v6/features` for the operations
+the node implements; there is no capability list. It does not carry
 `api_version`.
 
 <!-- contract: AppVersionReply -->
@@ -972,7 +971,6 @@ name it does not know). It does not carry
   "app_api_version": 6,
   "node_key": "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29",
   "build": "lastdb 0.0.0",
-  "capabilities": ["atomic_owned_mutations_v1", "owned_app_schemas_v1"],
   "extensions": ["app_bind", "changes", "databases", "mailbox"]
 }
 ```
@@ -983,10 +981,8 @@ The owner socket alone serves `GET /api/v2/version`. Its `VersionReply` adds
 <!-- contract: VersionReply -->
 ```json
 {
-  "ok": true,
   "api_version": 72,
   "build": "lastdb 0.0.0",
-  "capabilities": ["atomic_owned_mutations_v1", "owned_app_schemas_v1"],
   "extensions": ["app_bind", "changes", "databases", "mailbox"],
   "instance_id": "1c9e",
   "app_api_version": 6
@@ -1148,7 +1144,7 @@ capability sockets outside the home (`POST /api/v2/apps/bind`).
   socket and `{ "app": "<id>" }`. The route is `unregister` because it undoes
   `register` and nothing else. The node does not delete the app's files, its
   schemas, or its records. No stored grant answers success and does not rewrite
-  the file. The reply is the owner envelope (`ok`, `user_hash`) plus `app`, the
+  the file. The reply carries `app`, the
   id the request sent, and `removed` (`true` when a grant was dropped, `false`
   when the node held none). A caller that is not the owner gets 403 `the owner
   unregisters an app`. An invalid app id gets 400 `invalid app id`. A body the
@@ -1335,7 +1331,7 @@ declared under `app_id`.
 
 ```
 200
-{ "ok": true, "user_hash": "<owner>", "app_id": "social", "namespace": "social",
+{ "app_id": "social", "namespace": "social",
   "schema": "social/Comment", "schema_name": "social/Comment",
   "descriptive_name": "Comment", "canonical": "social/Comment",
   "identity_hash": "<hash>", "definition_id": "<portable id>",
@@ -1547,7 +1543,7 @@ POST /api/v2/databases/{id}/write/status
 { "mutation_id": "<uuid>" }
 
 200
-{ "ok": true, "mutation_id": "<uuid>", "status": "pending" }
+{ "mutation_id": "<uuid>", "status": "pending" }
 ```
 
 - This is the one status call of a write that waits, for any database of the

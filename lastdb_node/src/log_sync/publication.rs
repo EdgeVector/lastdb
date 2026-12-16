@@ -11,7 +11,6 @@ pub(crate) async fn status(
     selector: &str,
     entry_id: &str,
     seq: u64,
-    user_hash: String,
 ) -> Result<DatabasesGrantReply, ChainError> {
     let hash = EntryId::from_hex(entry_id)
         .map_err(|_| ChainError::Invalid("entry_hash must be a 64-hex entry hash"))?;
@@ -56,8 +55,6 @@ pub(crate) async fn status(
     }
     let authored_at = grant.time.ok_or(ChainError::Unconfirmed)?;
     Ok(DatabasesGrantReply {
-        ok: true,
-        user_hash,
         database_id: id,
         entry_hash: hash.to_hex(),
         writer_seq: seq,

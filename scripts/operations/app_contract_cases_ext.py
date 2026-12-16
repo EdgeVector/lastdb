@@ -93,7 +93,7 @@ def bound_capability_socket(app, tag, kept=False):
     parent_sock = Path(parent_bind["socket"])
     ver_status, ver = _sock_json(parent_sock, "GET", "/app/version")
     require(ver_status == 200 and ver.get("app_api_version") == contract.APP_API_VERSION
-            and set(ver) == {"app_api_version", "node_key", "build", "capabilities", "extensions"},
+            and set(ver) == {"app_api_version", "node_key", "build", "extensions"},
             f"bound socket did not serve GET /app/version with its own reply: {ver_status} {ver!r}")
     shared_ver_status, shared_ver = _sock_json(app.sock, "GET", "/app/version", app_id=APP)
     require(shared_ver_status == 200 and shared_ver == ver,
@@ -387,7 +387,7 @@ def asymmetric_access_and_restricted_schemas(app, tag, kept=False):
     status, meta = asym.post("/app/x/databases", contract.action_request(
         "databases", "schemas", include_full=True, include_definition_ids=True))
     names = [s.get("name") for s in (meta.get("schemas") or [])]
-    require(status == 200 and names == [ITEM] and meta.get("count") == 1 and meta.get("user_hash") == ""
+    require(status == 200 and names == [ITEM] and meta.get("count") == 1 and "user_hash" not in meta
             and isinstance(meta["schemas"][0].get("definition_id"), str),
             f"restricted databases schemas reply leaked or omitted metadata: {status} {meta!r}")
     asym.refused("/app/x/databases", contract.action_request("databases", "list"), 403, "permission_denied")

@@ -33,8 +33,6 @@ const fn role_to_row(role: mutation_log::Role) -> GrantRoleRow {
 /// The reply a retry of the request gets: the one the first call got.
 fn reply_from_row(grant: GrantOperationGrantRow) -> DatabasesGrantReply {
     DatabasesGrantReply {
-        ok: true,
-        user_hash: grant.user_hash,
         database_id: grant.database_id,
         entry_hash: grant.entry_hash,
         writer_seq: grant.writer_seq,
@@ -150,7 +148,7 @@ pub(crate) async fn grant(
         key,
         request_hash,
         database: id,
-        user_hash: user_hash.clone(),
+        user_hash,
     };
-    chain_grant::grant_locked(host, selector, request, user_hash, Some(marker), &signing).await
+    chain_grant::grant_locked(host, selector, request, Some(marker), &signing).await
 }

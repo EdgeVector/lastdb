@@ -68,12 +68,7 @@ impl Node {
             };
             let reply = self
                 .runtime()
-                .block_on(Box::pin(chain_grant::grant(
-                    host,
-                    &id,
-                    request,
-                    host.user_hash.clone(),
-                )))
+                .block_on(Box::pin(chain_grant::grant(host, &id, request)))
                 .map_err(|error| error.reply().message.into_owned())?;
             crate::log_sync::note_write(&host.home, &id);
             Ok(SignedGrant {

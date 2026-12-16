@@ -79,6 +79,9 @@ row and the stamp of a proposal intent name `time_ms` and `stream` (were `orderi
 the Unified key rule (`store.content`, `store.file-refs`). The store descriptor, the data file
 footer and the encrypted block header are big-endian. It raises the minimum reader format to
 38. A home of format 37 moves with the one-time move.
+Format 39 (2026-12-15) drops two stored values that no build writes any more: the `Single` and `Range`
+schema types of a schema row, and `contribution` of an accepted body row. A build of format 38 reads
+what is left, so `min_reader` stays 38.
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 
@@ -179,7 +182,7 @@ not decided (`designs/one-database-type.md`, section 9).
                              database, one this node made and one it received differ only in their ids
       data/                  the store
         layout                   [S] 15 bytes `lastdb-store 1\n`: the snapshot layout, never the home format
-        home-format                  the home marker `writer=38\nmin_reader=38\n`: the newest home format
+        home-format                  the home marker `writer=39\nmin_reader=38\n`: the newest home format
                                      that wrote the home and the oldest that may open it; later
                                      `name=value` lines are ignored. Local, never in a snapshot.
                                      A restore writes the restoring build's own
@@ -643,7 +646,7 @@ Only the first one is the disk format; the complete canonical table lives in
 
 | Number | Where | What it versions |
 |---|---|---|
-| 38 (`min_reader` 38) | `HOME_FORMAT` and `HOME_MIN_READER`, the `home-format` file (`writer=`, `min_reader=`), `lastdb status` | The home as a whole. A build of format F opens a home whose `min_reader` is at most F; a stored addition raises only `HOME_FORMAT`, and only a change an older build would misread raises `HOME_MIN_READER` (38: retired words renamed in stored rows, the content key derived by the Unified key rule, and big-endian store bytes; 37: frames start with a format byte and carry a feature level; 33: the marker became two numbers; before 33 it was one `format=<n>` line, compared byte for byte; 36: a received database keeps a share link v2) (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
+| 39 (`min_reader` 38) | `HOME_FORMAT` and `HOME_MIN_READER`, the `home-format` file (`writer=`, `min_reader=`), `lastdb status` | The home as a whole. A build of format F opens a home whose `min_reader` is at most F; a stored addition raises only `HOME_FORMAT`, and only a change an older build would misread raises `HOME_MIN_READER` (38: retired words renamed in stored rows, the content key derived by the Unified key rule, and big-endian store bytes; 37: frames start with a format byte and carry a feature level; 33: the marker became two numbers; before 33 it was one `format=<n>` line, compared byte for byte; 36: a received database keeps a share link v2) (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
 | v2 | `store`, `.run` | The run file engine (laststore) |
 | v1 | `layout` | The name of the marker file |
 | 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |

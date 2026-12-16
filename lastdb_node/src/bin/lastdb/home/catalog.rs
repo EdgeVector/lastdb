@@ -253,7 +253,7 @@ fn to_declared(definition: &SchemaDefinition) -> Result<DatabasesSchema, String>
     let schema_type = match definition.schema_type {
         SchemaType::Hash => DeclaredSchemaType::Hash,
         SchemaType::HashRange => DeclaredSchemaType::HashRange,
-        SchemaType::Single | SchemaType::Range | SchemaType::Unknown => {
+        SchemaType::Unknown => {
             return Err(format!(
                 "schema_type {:?} cannot be declared; a declaration is Hash or HashRange",
                 definition.schema_type

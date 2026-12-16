@@ -86,9 +86,7 @@ impl TryFrom<SchemaType> for DeclarativeSchemaType {
 
     fn try_from(value: SchemaType) -> Result<Self, String> {
         Ok(match value {
-            SchemaType::Single => Self::Single,
             SchemaType::Hash => Self::Hash,
-            SchemaType::Range => Self::Range,
             SchemaType::HashRange => Self::HashRange,
             _ => return Err(unknown("a schema type")),
         })
@@ -98,9 +96,7 @@ impl TryFrom<SchemaType> for DeclarativeSchemaType {
 impl From<&DeclarativeSchemaType> for SchemaType {
     fn from(value: &DeclarativeSchemaType) -> Self {
         match value {
-            DeclarativeSchemaType::Single => Self::Single,
             DeclarativeSchemaType::Hash => Self::Hash,
-            DeclarativeSchemaType::Range => Self::Range,
             DeclarativeSchemaType::HashRange => Self::HashRange,
         }
     }
@@ -163,7 +159,6 @@ impl From<&RecordKeys> for SchemaRecordKeys {
         Self {
             primary: SchemaRecordKeyDefinition {
                 kind: value.primary.kind.into(),
-                allow_absent: None,
                 range_type: value.primary.range_type.as_ref().map(Into::into),
             },
         }
@@ -232,17 +227,11 @@ impl DeclarativeSchemaDefinition {
     ///
     /// # Errors
     ///
-    /// A message when the layout is not one a declaration accepts (Hash or
-    /// HashRange), or when the definition has no record keys.
+    /// A message when the definition has no record keys.
     pub fn to_declared(&self) -> Result<DatabasesSchema, String> {
         let schema_type = match self.schema_type {
             DeclarativeSchemaType::Hash => DeclaredSchemaType::Hash,
             DeclarativeSchemaType::HashRange => DeclaredSchemaType::HashRange,
-            ref other => {
-                return Err(format!(
-                    "schema_type {other:?} cannot be declared; a declaration is Hash or HashRange"
-                ))
-            }
         };
         let record_keys = self
             .record_keys

@@ -18,7 +18,6 @@ pub const CREDENTIALS_RECOVERY_SCHEMA: &str = "lastdb.credentials-recovery.v1";
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudPaymentStatusJson {
-    pub ok: bool,
     pub account_id: String,
     pub environment: String,
     pub configured: bool,
@@ -35,7 +34,6 @@ pub struct CloudPaymentStatusJson {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudPaymentUrlJson {
-    pub ok: bool,
     /// The account of the saved credentials; null when they name none.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub account_id: Option<String>,
@@ -56,7 +54,6 @@ pub struct CloudPaymentUrlJson {
 pub struct CloudBackupInitJson {
     /// Always [`BACKUP_INIT_SCHEMA`].
     pub schema: String,
-    pub ok: bool,
     pub environment: String,
     pub account_id: String,
     pub home: String,
@@ -75,7 +72,6 @@ pub struct CloudBackupInitJson {
 pub struct CloudConnectJson {
     /// Always [`CLOUD_CONNECT_SCHEMA`].
     pub schema: String,
-    pub ok: bool,
     pub environment: String,
     pub account_id: String,
     pub home: String,
@@ -116,7 +112,6 @@ pub struct CloudConnectJson {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudConnectExistingJson {
-    pub ok: bool,
     pub environment: String,
     pub account_id: String,
     pub credentials_saved: bool,
@@ -149,7 +144,6 @@ pub struct CloudConnectExistingJson {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudRestoreJson {
-    pub ok: bool,
     pub databases: Vec<CloudRestoredDatabase>,
     /// The peak resident memory of the restore, where the system reports it; null elsewhere.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
@@ -194,7 +188,6 @@ pub struct CloudRestoredSnapshot {
 pub struct CloudCredentialsRecoveryJson {
     /// Always [`CREDENTIALS_RECOVERY_SCHEMA`].
     pub schema: String,
-    pub ok: bool,
     pub environment: String,
     pub account_id: String,
     pub device_id: String,

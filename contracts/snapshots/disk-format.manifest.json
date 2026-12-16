@@ -357,7 +357,6 @@
         "action": {
           "type": "string"
         },
-        "contribution": true,
         "crit": {
           "description": "The members a reader must understand to apply the body. Empty in every body this build\nwrites.",
           "items": {
@@ -2639,9 +2638,7 @@
     "SchemaTypeRow": {
       "description": "The key layout of a schema.",
       "enum": [
-        "Single",
         "Hash",
-        "Range",
         "HashRange"
       ],
       "type": "string"
@@ -4822,8 +4819,8 @@
   "versions": {
     "ACCEPTED_BODY_VERSION": 1,
     "ACCEPTED_HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d33380a",
-      "utf8": "format=38\n"
+      "hex": "666f726d61743d33390a",
+      "utf8": "format=39\n"
     },
     "APP_GRANTS_VERSION": 2,
     "AT_REST_ENC_BINARY_PREFIX": "ENB:",
@@ -4833,10 +4830,10 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 38,
+    "HOME_FORMAT": 39,
     "HOME_FORMAT_BYTES": {
-      "hex": "7772697465723d33380a6d696e5f7265616465723d33380a",
-      "utf8": "writer=38\nmin_reader=38\n"
+      "hex": "7772697465723d33390a6d696e5f7265616465723d33380a",
+      "utf8": "writer=39\nmin_reader=38\n"
     },
     "HOME_MARKER_MAX_BYTES": 4096,
     "HOME_MIN_READER": 38,

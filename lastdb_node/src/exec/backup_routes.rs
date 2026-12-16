@@ -32,13 +32,8 @@ pub(super) fn snapshot_status(
             )
             .into());
         }
-        return crate::log_sync::sweep_status(
-            host,
-            database.as_deref(),
-            &nonce,
-            ctx.user_id.clone(),
-        )
-        .map_err(|e| HostError::new(lastdb_api::ErrorCode::Busy, e).into());
+        return crate::log_sync::sweep_status(host, database.as_deref(), &nonce)
+            .map_err(|e| HostError::new(lastdb_api::ErrorCode::Busy, e).into());
     }
     let nonce = query.nonce.unwrap_or_default();
     if nonce.is_empty() {
@@ -48,7 +43,7 @@ pub(super) fn snapshot_status(
         )
         .into());
     }
-    crate::log_sync::snapshot_status(host, database.as_deref(), &nonce, ctx.user_id.clone())
+    crate::log_sync::snapshot_status(host, database.as_deref(), &nonce)
         .map_err(|e| HostError::new(lastdb_api::ErrorCode::Busy, e).into())
 }
 
@@ -59,12 +54,11 @@ pub(super) async fn snapshot_request(
     host: &Host,
 ) -> Result<BackupSnapshotPostReply, Error> {
     require_owner(ctx, "backup snapshot is owner-only")?;
-    Ok(backup_snapshot_post(body, ctx, host).await?)
+    Ok(backup_snapshot_post(body, host).await?)
 }
 
 async fn backup_snapshot_post(
     body: BackupSnapshotRequest,
-    ctx: &AccessContext,
     host: &Host,
 ) -> Result<BackupSnapshotPostReply, HostError> {
     if body.sweep && body.erase_old_backup {
@@ -84,8 +78,6 @@ async fn backup_snapshot_post(
             .await
             .map_err(|e| HostError::new(lastdb_api::ErrorCode::Conflict, e))?;
         return Ok(BackupSnapshotPostReply {
-            ok: true,
-            user_hash: ctx.user_id.clone(),
             database_id,
             nonce: String::new(),
         });
@@ -107,12 +99,7 @@ async fn backup_snapshot_post(
         HostError::new(code, e)
     })?;
     crate::log_sync::wake_retry_now();
-    Ok(BackupSnapshotPostReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
-        database_id,
-        nonce,
-    })
+    Ok(BackupSnapshotPostReply { database_id, nonce })
 }
 
 pub(super) fn cloud_wake(ctx: &AccessContext, host: &Host) -> Result<CloudWakeReply, Error> {
@@ -121,9 +108,5 @@ pub(super) fn cloud_wake(ctx: &AccessContext, host: &Host) -> Result<CloudWakeRe
         .cloud_sync
         .wake_or_restart_if_uncaptured(host, host.has_open_uncaptured_owned());
     crate::log_sync::wake_retry_now();
-    Ok(CloudWakeReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
-        restarting,
-    })
+    Ok(CloudWakeReply { restarting })
 }

@@ -94,7 +94,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<AcceptedBody, String> {
 
 /// The change of a body: a schema change or a record write.
 pub(crate) fn classify(body: &AcceptedBody) -> Result<Change, String> {
-    if body.schema.is_empty() || body.contribution.is_some() {
+    if body.schema.is_empty() {
         return Err(BAD.into());
     }
     match body.kind.as_ref() {

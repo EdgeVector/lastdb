@@ -178,11 +178,9 @@ pub mod ttl_sweep {
             return Ok(None);
         };
         let source = match &schema.schema_type {
-            DeclarativeSchemaType::Hash | DeclarativeSchemaType::Single => Source::Ages(None),
-            DeclarativeSchemaType::Range | DeclarativeSchemaType::HashRange => {
-                let hashes = if schema.schema_type == DeclarativeSchemaType::Range {
-                    vec![String::new()]
-                } else {
+            DeclarativeSchemaType::Hash => Source::Ages(None),
+            DeclarativeSchemaType::HashRange => {
+                let hashes = {
                     let mut h = policy.hash_partitions;
                     h.extend(
                         host.records()?

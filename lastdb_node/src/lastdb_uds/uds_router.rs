@@ -237,7 +237,6 @@ pub fn health_response(requires_recovery: bool) -> UdsResponse {
     json_200(&lastdb_api::HealthOkReply {
         status: lastdb_api::owner::HealthStatusOk,
         api_version: API_VERSION,
-        capabilities: lastdb_api::Capability::ALL.to_vec(),
         extensions: lastdb_api::Extension::ALL.to_vec(),
         instance_id: instance_id().to_owned(),
     })
@@ -245,10 +244,8 @@ pub fn health_response(requires_recovery: bool) -> UdsResponse {
 
 pub fn version_response() -> UdsResponse {
     json_200(&lastdb_api::VersionReply {
-        ok: true,
         api_version: API_VERSION,
         build: crate::version::build_version().to_owned(),
-        capabilities: lastdb_api::Capability::ALL.to_vec(),
         extensions: lastdb_api::Extension::ALL.to_vec(),
         instance_id: instance_id().to_owned(),
         app_api_version: crate::version::APP_API_VERSION,

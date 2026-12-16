@@ -243,8 +243,6 @@ pub struct AcceptedBodyRow<'a> {
     pub definition_id: Option<Cow<'a, str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub definition: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub contribution: Option<Value>,
 }
 
 /// Stream progress embedded in [`LocalAuthorRow`].

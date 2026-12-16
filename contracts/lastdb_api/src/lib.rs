@@ -173,8 +173,8 @@ pub use types::{
 };
 pub use unions::ActionRequest;
 pub use version::{
-    AppFeaturesReply, AppVersionReply, Capability, Extension, API_VERSION, APP_API_VERSION,
-    APP_PREFIX, CAPABILITIES, EXTENSIONS, OWNER_PREFIX,
+    AppFeaturesReply, AppVersionReply, Extension, API_VERSION, APP_API_VERSION, APP_PREFIX,
+    EXTENSIONS, OWNER_PREFIX,
 };
 pub use write::{
     FileLink, FilePatch, WriteCreate, WriteDelete, WriteItem, WritePending, WriteReplace,

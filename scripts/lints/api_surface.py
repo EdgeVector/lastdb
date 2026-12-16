@@ -67,10 +67,6 @@ def closed_names(enum):
     return names
 
 
-def capabilities():
-    return sorted(closed_names("Capability"))
-
-
 def extensions_json():
     """The names of `Extension`, in the order the node reports them."""
     return closed_names("Extension")
@@ -195,7 +191,7 @@ def errors_of(surface):
         doc = json.loads((ROOT / rel).read_text())
         if doc["info"]["version"] != str(constant(version)):
             errors.append(f"{rel}: expected {version}")
-        for kind, names in (("Capability", capabilities()), ("Extension", extensions_json())):
+        for kind, names in (("Extension", extensions_json()),):
             if enum_names(doc["components"]["schemas"][kind]) != names:
                 errors.append(f"{rel}: {kind} names differ from {VERSION}")
     if extensions_json() != extensions:

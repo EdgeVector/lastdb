@@ -39,7 +39,7 @@ pub(super) fn validate_manifest_retention(
         return Ok(None);
     };
     let ttl_seconds = ret.ttl()?;
-    if matches!(schema.schema_type, SchemaType::Hash | SchemaType::Single) {
+    if schema.schema_type == SchemaType::Hash {
         return Ok(Some(ManifestRetentionLayout {
             ttl_seconds,
             age_rule: "records expire by the time since the last write; a rewrite resets the age",

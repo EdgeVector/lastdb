@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use fold_db::access::AccessContext;
 use lastdb_api::{
-    ConstTrue, ErrorCode, MailboxEnvironment, MailboxFetchReply, MailboxFetchRequest, MailboxKind,
+    ErrorCode, MailboxEnvironment, MailboxFetchReply, MailboxFetchRequest, MailboxKind,
     MailboxRegisterVoucherReply, MailboxRegisterVoucherRequest, MailboxRequest, MailboxUploadReply,
     MailboxUploadRequest,
 };
@@ -177,7 +177,6 @@ async fn fetch(request: &MailboxFetchRequest, host: &Host) -> Result<MailboxFetc
     .await
     .map_err(refuse)?;
     Ok(MailboxFetchReply {
-        ok: ConstTrue,
         object: object.map(|bytes| STANDARD.encode(bytes)),
     })
 }
@@ -251,7 +250,7 @@ async fn register(
         .register_voucher(&voucher, crate::log_sync::chain_grant::now_ms())
         .await
         .map_err(refuse)?;
-    Ok(MailboxRegisterVoucherReply { ok: ConstTrue })
+    Ok(MailboxRegisterVoucherReply {})
 }
 
 async fn upload(
@@ -274,7 +273,6 @@ async fn upload(
     }
     .map_err(refuse)?;
     Ok(MailboxUploadReply {
-        ok: ConstTrue,
         key: stored.key,
         sha256: stored.sha256,
         size: stored.size,

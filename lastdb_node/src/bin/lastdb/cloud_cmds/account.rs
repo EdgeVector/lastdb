@@ -206,7 +206,6 @@ fn payment_status(
     }
     if json {
         print_pretty_json(&CloudPaymentStatusJson {
-            ok: true,
             account_id: user_hash,
             environment: session.env.as_str().to_owned(),
             configured,
@@ -245,7 +244,6 @@ fn payment_hosted_url<
     validate_stripe_url(&url, spec.expected_host)?;
     if json {
         print_pretty_json(&CloudPaymentUrlJson {
-            ok: true,
             account_id: session.expected_account_id.clone(),
             environment: session.env.as_str().to_owned(),
             url,

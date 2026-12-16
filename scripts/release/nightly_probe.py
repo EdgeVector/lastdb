@@ -249,13 +249,13 @@ def main():
         version = operations(node)
     finally:
         node.close()
-    if type(version.get("api_version")) is not int or not isinstance(version.get("capabilities"), list):
+    if type(version.get("api_version")) is not int or not isinstance(version.get("extensions"), list):
         raise ValueError("The packaged daemon lacks its compatibility contract")
     checks = ("keyed_read", "range_read", "update", "reopen", "cli_status", "crash_recovery")
     write_json(args.output / "probe.json", {
         "schema": "lastdb.nightly.probe.v1", "complete": True, "target": manifest["target"],
         "source_git_oid": args.source, "version": args.version, "bundle_sha256": digest(args.bundle),
-        "api_version": version["api_version"], "capabilities": version["capabilities"],
+        "api_version": version["api_version"], "extensions": version["extensions"],
         "records": 8, "daemon_stopped": True, "home_removed": True,
         "checks": {name: True for name in checks},
     })

@@ -182,17 +182,17 @@ database_routes! {
     AppVersionRoute: App Get app_path!("/version"), "appVersion",
         None(NoRequest) => AppVersionReply,
         headers [APP_HEADER],
-        "The app API version, the node key, the build, the capabilities and the extensions.";
+        "The app API version, the node key, the build and the extensions.";
 
     // Owner routes: node.
     HealthRoute: Owner Get owner_path!("/health"), "health",
         None(NoRequest) => HealthOkReply,
         headers [],
-        "Liveness and protocol capabilities probe.";
+        "Liveness and protocol version probe.";
     VersionRoute: Owner Get owner_path!("/version"), "version",
         None(NoRequest) => VersionReply,
         headers [],
-        "Protocol version, build, capabilities, and extensions.";
+        "Protocol version, build, and extensions.";
     AppsBindRoute: Owner Post owner_path!("/apps/bind"), "appsBind",
         Json(AppBindRequest) => AppBindReply,
         headers [CONSUMER_PID_HEADER, LAUNCHER_DIR_HEADER, REGISTER_ONLY_HEADER],
