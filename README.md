@@ -15,7 +15,7 @@ Apps declare schemas and read and write records by key through the app API.
 - **Build an app:** [the app developer guide](docs/develop-app.md) takes a new app from `lastdb dev init` to a published release.
 - **App API:** [docs/app-api.md](docs/app-api.md), with the OpenAPI contract in `contracts/snapshots/lastdb-app-api.openapi.json`.
 - **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md) covers prerequisites, building, the CI checks and pull requests.
-- **SDKs:** TypeScript [`@lastdb/app-sdk`](lastdb_app_sdk/README.md) and Rust [`lastdb_app_client`](lastdb_app_client/README.md).
+- **SDKs:** TypeScript [`@lastdb/app-sdk`](lastdb_app_sdk/README.md) and Rust [`lastdb_app_client`](lastdb_app_client/README.md). See [SDK changes and upgrade notes](docs/sdk-changes.md).
 
 ## What you can do with LastDB
 
