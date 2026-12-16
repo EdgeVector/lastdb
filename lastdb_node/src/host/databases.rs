@@ -153,7 +153,7 @@ pub(crate) struct Database {
 impl Database {
     /// Only an explicit change-feed refresh can call this. Passive reads never
     /// postpone the next refresh or change the relay's quiet deadline.
-    pub(crate) fn request_refresh(&self) {
+    pub(crate) fn begin_refresh(&self) -> bool {
         let mut last = self
             .last_refresh
             .lock()
@@ -161,8 +161,9 @@ impl Database {
         let now = Instant::now();
         if last.is_none_or(|at| now.saturating_duration_since(at) >= REFRESH_WINDOW) {
             *last = Some(now);
-            crate::log_sync::wake_loop(&self.id);
+            return true;
         }
+        false
     }
 
     pub(crate) fn is_shared(&self) -> bool {

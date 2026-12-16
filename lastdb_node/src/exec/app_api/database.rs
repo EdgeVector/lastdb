@@ -41,7 +41,9 @@ pub(super) async fn run_refresh<T>(
     future: impl Future<Output = Result<T, HostError>>,
 ) -> Result<T, HostError> {
     let database = open(selector, host)?;
-    database.request_refresh();
+    if database.begin_refresh() {
+        crate::log_sync::wake_loop(&database.id);
+    }
     host.with_database(database.id.clone(), Arc::clone(&database.store), future)
         .await
 }
