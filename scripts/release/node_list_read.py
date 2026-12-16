@@ -76,21 +76,38 @@ def profile(env):
     return json.loads(PROFILE.read_text())["environments"][env]
 
 
+def _current_node_tree():
+    return _contract.SIGNED_OBJECTS["nodeList"][0]
+
+
 def node_index(env):
+    """The current signed-list tree (`/node/v2`).
+
+    A runtime DEV config that still names the legacy node tree (`LEGACY_NODE_TREE`) is treated
+    as that legacy index: promote it to `/node/v2` so the first write seeds the current tree
+    the same way PROD did after the grammar change, while `legacy_node_index` keeps dual-writing
+    the legacy tree until move day. Retire the promotion with that tree.
+    """
     data = profile(env)
+    current = _current_node_tree()
     if data.get("node_index"):
-        return data["node_index"].rstrip("/")
+        index = data["node_index"].rstrip("/")
+        if index.endswith(LEGACY_NODE_TREE):
+            return index[: -len(LEGACY_NODE_TREE)] + current
+        if not index.endswith(current):
+            raise ListError(f"node_index does not end in {current} or {LEGACY_NODE_TREE}")
+        return index
     base = data["registry_index"].rstrip("/")
     source = _contract.SIGNED_OBJECTS["registrySignedReleaseList"][0]
     if not base.endswith(source):
         raise ListError(f"registry_index does not end in {source}, so node_index cannot be derived")
-    return base[: -len(source)] + _contract.SIGNED_OBJECTS["nodeList"][0]
+    return base[: -len(source)] + current
 
 
 def legacy_node_index(env):
     """The legacy tree (`v1/node`) beside the current one in the same bucket. Retire after move day."""
     index = node_index(env)
-    current = _contract.SIGNED_OBJECTS["nodeList"][0]
+    current = _current_node_tree()
     if not index.endswith(current):
         raise ListError(f"node_index does not end in {current}")
     return index[: -len(current)] + LEGACY_NODE_TREE
