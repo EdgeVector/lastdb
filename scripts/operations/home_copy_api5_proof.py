@@ -6,7 +6,7 @@ import tempfile
 
 import home_copy_proof as proof
 from benchmarks.node import Node
-from previous_build import PreviousBuildNode
+from previous_build import old_list_form, PreviousBuildNode
 from record_runs import require
 import v1_records as v1
 import upgrade_proof
@@ -14,6 +14,20 @@ import upgrade_proof
 TAG = "nightly-20261215-a31034580"
 SOURCE = "a31034580bcbdcbfff66170c2c928f4c81124091"
 VERSION = "0.24.0-nightly.20261215.ga31034580"
+
+class Api5Node(PreviousBuildNode):
+    """Seed the pinned API 5 daemon with its list-form schema declaration."""
+
+    def call(self, path, body=None, **options):
+        if path.endswith("/apps/declare-schema") and body is not None:
+            schema = body["schema"]
+            if isinstance(schema["fields"], dict):
+                schema = old_list_form(schema)
+            # The pinned contract names only the primary key in record_keys.
+            schema = {**schema, "record_keys": {"primary": schema["record_keys"]["primary"]}}
+            body = {**body, "schema": schema}
+        return super().call(path, body, **options)
+
 
 
 def main():
@@ -30,14 +44,15 @@ def main():
                 "the API 5 release differs from the pin")
         for name in ("source", "target"):
             (args.output / name).mkdir()
-        source = PreviousBuildNode(previous["daemon"], SOURCE, args.output / "source", version_marker=VERSION)
+        source = Api5Node(previous["daemon"], SOURCE, args.output / "source", version_marker=VERSION)
         target = Node(Path(args.daemon), args.revision, args.output / "target")
         files, media = work / "files", work / "media"
         files.mkdir(mode=0o700)
         media.mkdir(mode=0o700)
         try:
             source.start()
-            require(source.app_api_version == 5, f"source advertises app API {source.app_api_version}, expected 5")
+            require(source.app_api_version == 5 and source.api_version == 72,
+                    f"source advertises app API {source.app_api_version}, owner API {source.api_version}")
             count = proof.seed(source, media, small=1, per_small=3, big=2, nfiles=1)
             count += proof.seed_extra(source, media)
             inline = media / "inline.bin"
