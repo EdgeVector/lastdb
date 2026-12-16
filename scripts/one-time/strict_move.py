@@ -66,10 +66,48 @@ def records_read(schema, keys, db=None, file_dir=None):
     return {"reads": [{"schema": schema, "key": key_input(k), **extra, **selector(db)} for k in keys]}
 
 
-def create_item(schema, key, record, db=None, file=None, inline_file=None):
-    """One create mutation of a `/app/write` request."""
-    return {"schema": schema, "op": "create", "key": key_input(key), "record": record, **selector(db),
+def create_item(schema, key, record, file=None, inline_file=None):
+    """One create mutation of a `/app/write` request. Database is named on the request, not here."""
+    return {"schema": schema, "op": "create", "key": key_input(key), "record": record,
             **({"file": file} if file else {}), **({"inline_file": inline_file} if inline_file else {})}
+
+
+# sock -> "request" (post-#2590) or "mutation" (older). Chosen once from the first refusal.
+_WRITE_DB_FORM = {}
+
+
+def write_body(sock, mutations, db=None):
+    """A `/app/write` body. Post-#2590 builds name `database` once on the request; older builds
+    name it on each mutation. The form is learned from the first write that needs a database."""
+    if not db:
+        return {"mutations": mutations}
+    form = _WRITE_DB_FORM.get(str(sock), "request")
+    if form == "mutation":
+        return {"mutations": [{**item, "database": db} for item in mutations]}
+    return {"database": db, "mutations": mutations}
+
+
+def flush_writes(sock, mutations, db=None):
+    """POST `/app/write`. Learn request- vs mutation-level `database` from a top-level refusal."""
+    if not mutations:
+        return
+    if not db:
+        call(sock, "/app/write", {"mutations": mutations})
+        return
+    key = str(sock)
+    form = _WRITE_DB_FORM.get(key, "request")
+    if form == "request":
+        try:
+            call(sock, "/app/write", {"database": db, "mutations": mutations})
+            _WRITE_DB_FORM[key] = "request"
+            return
+        except RuntimeError as error:
+            text = str(error)
+            # Top-level `database` unknown: older build expects it on each mutation.
+            if "unknown field `database`" not in text or "mutation" in text:
+                raise
+            _WRITE_DB_FORM[key] = "mutation"
+    call(sock, "/app/write", write_body(sock, mutations, db))
 
 
 REQUESTS = {  # operation id -> builder of its request body
@@ -130,15 +168,15 @@ def write_all(sock, schema, rows, db=None):
         for index, (key, (record, info, inline)) in enumerate(rows.items()):
             file = {k: v for k, v in info.items() if v} if info else None
             link = stage_inline(stage_dir, index, inline, schema, key) if inline and "data" in inline else None
-            item = create_item(schema, key, record, db, file, link)
+            item = create_item(schema, key, record, file, link)
             cost = len(json.dumps(item))
             if batch and (len(batch) >= WRITE_BATCH or size + cost > WRITE_BYTES):
-                call(sock, "/app/write", {"mutations": batch})
+                flush_writes(sock, batch, db)
                 batch, size = [], 0
             batch.append(item)
             size += cost
         if batch:
-            call(sock, "/app/write", {"mutations": batch})
+            flush_writes(sock, batch, db)
 
 
 def split_databases(sock):
