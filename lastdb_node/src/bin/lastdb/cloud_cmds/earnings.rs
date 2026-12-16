@@ -1,7 +1,7 @@
 //! Developer Origin App earnings and LastDB Cloud billing credit commands
 //! (`lastdb app earnings` and `lastdb app earnings credit`).
 
-use super::account::{clean_str, decode_ok, exchange, load_cloud_session};
+use super::account::{clean_str, decode_ok, exchange, exchange_idempotent, load_cloud_session};
 use super::print_pretty_json;
 use lastdb_api::cli::developer::{BillCreditJson, EarningsJson};
 use lastdb_cloud_api::route::{DeveloperEarningsCreditRoute, DeveloperEarningsRoute};
@@ -85,7 +85,7 @@ pub(crate) fn developer_bill_credit(
     let payload = lastdb_cloud_api::auth::DeveloperBillCreditRequest { amount_cents };
     let (status, body) = crate::block_on(
         "developer bill credit",
-        exchange(
+        exchange_idempotent(
             &session,
             Method::POST,
             lastdb_cloud_api::auth::DEVELOPER_EARNINGS_CREDIT_PATH,

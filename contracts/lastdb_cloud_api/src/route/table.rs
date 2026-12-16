@@ -4,18 +4,15 @@
 
 use super::{
     Auth, Body, Method, NoRequest, ResponseBody, Route, RouteInfo, RouteResponse, ADDRESS,
-    API_VERSION, APP_ID, CHANNEL, NODE_CHANNEL, PREFIX, TARGET,
+    API_VERSION, APP_ID, CHANNEL, KEY_PREFIX, NODE_CHANNEL, PREFIX, TARGET,
 };
 use crate::auth::{
     CliRegisterRequest, CliRegisterResponse, DeveloperBillCreditRequest,
     DeveloperBillCreditResponse, DeveloperEarningsResponse, DeveloperKeyCreateRequest,
-    DeveloperKeyCreateResponse, DeveloperKeyListResponse, DeveloperKeyRevokeRequest,
-    DeveloperKeyRevokeResponse, DeveloperKeyValidateRequest, DeveloperKeyValidateResponse,
-    EmptyRequest, OkResponse, PaymentCheckoutRequest, PaymentHostedUrlResponse,
-    PaymentStatusResponse, PaymentWebhookRequest, CLI_REGISTER_PATH, DEVELOPER_API_KEYS_PATH,
-    DEVELOPER_EARNINGS_CREDIT_PATH, DEVELOPER_EARNINGS_PATH, DEVELOPER_VALIDATE_KEY_PATH,
-    PAYMENTS_CHECKOUT_PATH, PAYMENTS_PORTAL_PATH, PAYMENTS_STATUS_PATH, PAYMENTS_WEBHOOK_PATH,
-    USAGE_PATH,
+    DeveloperKeyCreateResponse, DeveloperKeyListResponse, EmptyRequest, PaymentCheckoutRequest,
+    PaymentHostedUrlResponse, PaymentStatusResponse, CLI_REGISTER_PATH, DEVELOPER_API_KEYS_PATH,
+    DEVELOPER_API_KEY_PATH_TEMPLATE, DEVELOPER_EARNINGS_CREDIT_PATH, DEVELOPER_EARNINGS_PATH,
+    PAYMENTS_CHECKOUT_PATH, PAYMENTS_PORTAL_PATH, PAYMENTS_STATUS_PATH, USAGE_PATH,
 };
 use crate::mailbox::{
     MailboxInviteUploadRequest, MailboxUploadRequest, MailboxUploadResponse, MailboxVoucherRequest,
@@ -42,49 +39,39 @@ const EMPTY: ResponseBody = ResponseBody::Empty;
 cloud_routes! {
     CliRegisterRoute: Post CLI_REGISTER_PATH, "cliRegister",
         Json(CliRegisterRequest) => CliRegisterResponse, auth None, path_params [],
-        responses ["200": "Registered account API key and user_hash" => ResponseBody::Json("CliRegisterResponse"), "400": "Invalid Ed25519 signature, timestamp, or device_id" => ERR, "401": "Registration authentication failed" => ERR, "422": "Invalid request or account state" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
-        contract_only false, mailbox_origin false,
-        "Self-register a node identity and issue an account API key";
+        responses ["200": "The device API key and the account id" => ResponseBody::Json("CliRegisterResponse"), "400": "Invalid member; field timestamp (outside the clock window, Date header), environment (another environment), public_key, device_id, nonce or idempotency_key" => ERR, "401": "The signature does not verify (field signature)" => ERR, "409": "The nonce was already used (field nonce), or the Idempotency-Key with another body (field idempotency_key)" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
+        contract_only false, mailbox_origin false, idempotent true,
+        "Self-register a node identity and issue a device API key";
     PaymentsStatusRoute: Get PAYMENTS_STATUS_PATH, "paymentsStatus",
         None(NoRequest) => PaymentStatusResponse, auth Bearer, path_params [],
-        responses ["200": "Account payment status" => ResponseBody::Json("PaymentStatusResponse"), "401": "Rejected cloud API key" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
+        responses ["200": "Account payment status" => ResponseBody::Json("PaymentStatusResponse"), "401": "Rejected cloud API key" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
         contract_only false, mailbox_origin false,
         "Inspect cloud subscription and billing state for the authenticated account";
     PaymentsCheckoutRoute: Post PAYMENTS_CHECKOUT_PATH, "paymentsCheckout",
         Json(PaymentCheckoutRequest) => PaymentHostedUrlResponse, auth Bearer, path_params [],
-        responses ["200": "Hosted checkout URL" => ResponseBody::Json("PaymentHostedUrlResponse"), "401": "Rejected cloud API key" => ERR, "422": "Invalid or ineligible origin_app" => ERR, "409": "Checkout conflicts with account state" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
+        responses ["200": "Hosted checkout URL" => ResponseBody::Json("PaymentHostedUrlResponse"), "400": "Invalid or ineligible origin_app" => ERR, "401": "Rejected cloud API key" => ERR, "409": "Checkout conflicts with account state" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
         contract_only false, mailbox_origin false,
         "Create a hosted Stripe Checkout session URL";
     PaymentsPortalRoute: Post PAYMENTS_PORTAL_PATH, "paymentsPortal",
         Json(EmptyRequest) => PaymentHostedUrlResponse, auth Bearer, path_params [],
-        responses ["200": "Hosted billing portal URL" => ResponseBody::Json("PaymentHostedUrlResponse"), "401": "Rejected cloud API key" => ERR, "422": "Invalid request or account state" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
+        responses ["200": "Hosted billing portal URL" => ResponseBody::Json("PaymentHostedUrlResponse"), "400": "Invalid request" => ERR, "401": "Rejected cloud API key" => ERR, "409": "The account has no subscription to manage" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
         contract_only false, mailbox_origin false,
         "Create a hosted Stripe Billing Portal session URL";
-    PaymentsWebhookRoute: Post PAYMENTS_WEBHOOK_PATH, "paymentsWebhook",
-        Json(PaymentWebhookRequest) => OkResponse, auth None, path_params [],
-        responses ["200": "Webhook accepted" => ResponseBody::Json("OkResponse"), "400": "Invalid or unsigned Stripe notification" => ERR, "401": "Rejected Stripe-Signature" => ERR, "422": "Invalid request or account state" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
-        contract_only false, mailbox_origin false,
-        "Accept a Stripe thin-notification webhook; verify Stripe-Signature over the raw body";
     DeveloperKeysCreateRoute: Post DEVELOPER_API_KEYS_PATH, "developerKeysCreate",
         Json(DeveloperKeyCreateRequest) => DeveloperKeyCreateResponse, auth Bearer, path_params [],
-        responses ["200": "Newly created developer API key" => ResponseBody::Json("DeveloperKeyCreateResponse"), "401": "Rejected cloud API key" => ERR, "403": "Paid subscription required (code: PAID_ACCOUNT_REQUIRED)" => ERR, "422": "Invalid request or account state" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
-        contract_only false, mailbox_origin false,
+        responses ["200": "Newly created developer API key" => ResponseBody::Json("DeveloperKeyCreateResponse"), "400": "Invalid delegate_key, app_id or idempotency_key" => ERR, "401": "Rejected cloud API key" => ERR, "403": "Paid subscription required (code paid_account_required)" => ERR, "409": "The Idempotency-Key was used with another body (field idempotency_key)" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
+        contract_only false, mailbox_origin false, idempotent true,
         "Issue a new developer API key for app registry publication";
     DeveloperKeysListRoute: Get DEVELOPER_API_KEYS_PATH, "developerKeysList",
         None(NoRequest) => DeveloperKeyListResponse, auth Bearer, path_params [],
-        responses ["200": "Developer API key metadata rows" => ResponseBody::Json("DeveloperKeyListResponse"), "401": "Rejected cloud API key" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
+        responses ["200": "Developer API key metadata rows" => ResponseBody::Json("DeveloperKeyListResponse"), "401": "Rejected cloud API key" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
         contract_only false, mailbox_origin false,
         "List developer API key prefixes for the authenticated account";
-    DeveloperKeysRevokeRoute: Delete DEVELOPER_API_KEYS_PATH, "developerKeysRevoke",
-        Json(DeveloperKeyRevokeRequest) => DeveloperKeyRevokeResponse, auth Bearer, path_params [],
-        responses ["200": "Revoked confirmation" => ResponseBody::Json("DeveloperKeyRevokeResponse"), "401": "Rejected cloud API key" => ERR, "404": "Developer key not found" => ERR, "422": "Invalid request or account state" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
+    DeveloperKeysRevokeRoute: Delete DEVELOPER_API_KEY_PATH_TEMPLATE, "developerKeysRevoke",
+        None(NoRequest) => NoRequest, auth Bearer, path_params [KEY_PREFIX],
+        responses ["204": "Revoked; a key already revoked is revoked again" => EMPTY, "400": "Invalid key prefix, or the prefix of a device key" => ERR, "401": "Rejected cloud API key" => ERR, "404": "No developer key with this prefix" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
         contract_only false, mailbox_origin false,
-        "Revoke a developer API key by prefix";
-    DeveloperKeysValidateRoute: Post DEVELOPER_VALIDATE_KEY_PATH, "developerKeysValidate",
-        Json(DeveloperKeyValidateRequest) => DeveloperKeyValidateResponse, auth None, path_params [],
-        responses ["200": "Validation result for a developer API key" => ResponseBody::Json("DeveloperKeyValidateResponse"), "400": "Invalid request body" => ERR, "500": "Lookup failed" => ERR, "422": "Invalid request or account state" => ERR, "503": "Account service temporarily unavailable" => ERR],
-        contract_only false, mailbox_origin false,
-        "Validate a developer API key for app-registry publication and return its user_hash and optional bindings";
+        "Revoke a developer API key by its prefix";
     UsageEventRoute: Post USAGE_PATH, "usageEvent",
         Json(UsageEvent) => NoRequest, auth None, path_params [],
         responses ["204": "Accepted" => EMPTY, "400": "Invalid or refused usage event body" => EMPTY, "429": "Install hourly rate limit" => EMPTY],
@@ -92,38 +79,38 @@ cloud_routes! {
         "Ingest one anonymous usage event";
     DeveloperEarningsRoute: Get DEVELOPER_EARNINGS_PATH, "developerEarnings",
         None(NoRequest) => DeveloperEarningsResponse, auth Bearer, path_params [],
-        responses ["200": "Aggregate developer earnings summary" => ResponseBody::Json("DeveloperEarningsResponse"), "401": "Rejected cloud API key" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
+        responses ["200": "Aggregate developer earnings summary" => ResponseBody::Json("DeveloperEarningsResponse"), "401": "Rejected cloud API key" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
         contract_only false, mailbox_origin false,
         "Inspect aggregate Origin App earnings and clearing balances";
     DeveloperEarningsCreditRoute: Post DEVELOPER_EARNINGS_CREDIT_PATH, "developerEarningsCredit",
         Json(DeveloperBillCreditRequest) => DeveloperBillCreditResponse, auth Bearer, path_params [],
-        responses ["200": "Applied billing credit receipt" => ResponseBody::Json("DeveloperBillCreditResponse"), "401": "Rejected cloud API key" => ERR, "403": "Active paid subscription required" => ERR, "409": "Requested credit exceeds available cleared earnings" => ERR, "422": "Invalid credit amount" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
-        contract_only false, mailbox_origin false,
+        responses ["200": "Applied billing credit receipt" => ResponseBody::Json("DeveloperBillCreditResponse"), "400": "Invalid credit amount or idempotency_key" => ERR, "401": "Rejected cloud API key" => ERR, "403": "Active paid subscription required" => ERR, "409": "Requested credit exceeds available cleared earnings, or the Idempotency-Key was used with another body (field idempotency_key)" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
+        contract_only false, mailbox_origin false, idempotent true,
         "Apply cleared developer earnings as a billing credit on this account's LastDB Cloud subscription";
     MailboxUploadRoute: Post MAILBOX_UPLOAD_PATH, "mailboxUpload",
         Json(MailboxUploadRequest) => MailboxUploadResponse, auth Bearer, path_params [],
-        responses ["200": "Presigned PUT for that one key" => ResponseBody::Json("MailboxUploadResponse"), "400": "invalid address, sha256, size, or kind" => ERR, "401": "unauthorized credentials" => ERR, "403": "currently paid account required (PAID_ACCOUNT_REQUIRED), or live d/<address> belongs to another account" => ERR, "409": "already_exists: m/<address> is write-once and already exists" => ERR, "413": "size exceeds the kind cap (mailbox 64 KiB, deliver 10 MiB)" => ERR, "429": "rate_limited with field quota.bytes, or the account rate limit" => ERR],
-        contract_only true, mailbox_origin false,
+        responses ["200": "Presigned PUT for that one key" => ResponseBody::Json("MailboxUploadResponse"), "400": "invalid address, sha256, size, or kind" => ERR, "401": "unauthorized credentials" => ERR, "403": "paid_account_required, or forbidden: live d/<address> belongs to another account (field address)" => ERR, "409": "already_exists: m/<address> is write-once and already exists" => ERR, "413": "size exceeds the kind cap (mailbox 64 KiB, deliver 10 MiB)" => ERR, "429": "rate_limited: the hourly upload count, or the storage quota (field quota.bytes)" => ERR, "503": "unavailable: a store write lost a race or a dependency is not available; retry after Retry-After" => ERR],
+        contract_only false, mailbox_origin false,
         "Presign one mailbox or deliver upload";
     MailboxVoucherRoute: Post MAILBOX_VOUCHER_PATH, "mailboxVoucher",
         Json(MailboxVoucherRequest) => MailboxVoucherResponse, auth Bearer, path_params [],
-        responses ["200": "Stored voucher hash, bound address, and end time" => ResponseBody::Json("MailboxVoucherResponse"), "400": "invalid voucher_hash, address, or ends_at_ms" => ERR, "401": "unauthorized credentials" => ERR, "403": "currently paid account required (PAID_ACCOUNT_REQUIRED)" => ERR, "429": "rate_limited with field quota.bytes, or the account rate limit" => ERR],
-        contract_only true, mailbox_origin false,
+        responses ["200": "Stored voucher hash, bound address, and end time" => ResponseBody::Json("MailboxVoucherResponse"), "400": "invalid voucher_hash, address, or ends_at_ms" => ERR, "401": "unauthorized credentials" => ERR, "403": "paid_account_required" => ERR, "409": "already_exists: the voucher hash is already registered" => ERR, "429": "rate_limited: the hourly count, or the storage quota (field quota.bytes)" => ERR, "503": "unavailable: a store write lost a race or a dependency is not available; retry after Retry-After" => ERR],
+        contract_only false, mailbox_origin false,
         "Register one invite upload voucher";
     MailboxInviteUploadRoute: Post MAILBOX_INVITE_UPLOAD_PATH, "mailboxInviteUpload",
         Json(MailboxInviteUploadRequest) => MailboxUploadResponse, auth None, path_params [],
-        responses ["200": "Presigned PUT for that one mailbox key" => ResponseBody::Json("MailboxUploadResponse"), "400": "invalid voucher, address, sha256, or size" => ERR, "403": "unknown, expired, already used, or wrong-address voucher" => ERR, "409": "already_exists: m/<address> is write-once and already exists" => ERR, "413": "size exceeds 64 KiB" => ERR, "429": "rate_limited: per-IP rate limit or registering account quota.bytes" => ERR],
-        contract_only true, mailbox_origin false,
+        responses ["200": "Presigned PUT for that one mailbox key" => ResponseBody::Json("MailboxUploadResponse"), "400": "invalid voucher, address, sha256, or size" => ERR, "403": "unknown, expired, already used, or wrong-address voucher" => ERR, "409": "already_exists: m/<address> is write-once and already exists" => ERR, "413": "size exceeds 64 KiB" => ERR, "429": "rate_limited: per-IP rate limit or registering account quota.bytes" => ERR, "503": "unavailable: a store write lost a race or a dependency is not available; retry after Retry-After" => ERR],
+        contract_only false, mailbox_origin false,
         "Presign one invite request upload";
     MailboxPublicReadRoute: Get "/m/{address}", "mailboxPublicRead",
         None(NoRequest) => NoRequest, auth None, path_params [ADDRESS],
         responses ["200": "Sealed object bytes" => BIN, "404": "No object at this address" => EMPTY],
-        contract_only true, mailbox_origin true,
+        contract_only false, mailbox_origin true,
         "Public GET of one mailbox object";
     DeliverPublicReadRoute: Get "/d/{address}", "deliverPublicRead",
         None(NoRequest) => NoRequest, auth None, path_params [ADDRESS],
         responses ["200": "Sealed object bytes" => BIN, "404": "No object at this address" => EMPTY],
-        contract_only true, mailbox_origin true,
+        contract_only false, mailbox_origin true,
         "Public GET of one deliver object";
     RegistryPublishRoute: Post REGISTRY_APP_RELEASES_PATH_TEMPLATE, "registryPublishRelease",
         Json(PublishAppRequest) => PublishAppResponse, auth Bearer, path_params [APP_ID],

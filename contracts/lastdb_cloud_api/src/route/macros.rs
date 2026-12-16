@@ -44,6 +44,7 @@ macro_rules! cloud_routes {
         responses [$($status:literal : $desc:literal => $resp:expr),+ $(,)?],
         contract_only $contract_only:literal,
         mailbox_origin $mailbox_origin:literal,
+        $(idempotent $idempotent:literal,)?
         $summary:literal;
     )+) => {
         $(
@@ -75,6 +76,7 @@ macro_rules! cloud_routes {
                     ),+],
                     contract_only: $contract_only,
                     mailbox_origin: $mailbox_origin,
+                    idempotent: false $(|| $idempotent)?,
                 };
                 type Request = $req;
                 type Reply = $reply;
