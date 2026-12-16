@@ -1,4 +1,4 @@
-//! Encrypted mailbox upload. Contract only.
+//! Encrypted mailbox upload.
 //!
 //! `POST /mailbox/v5/upload` returns one presigned HTTPS PUT for an
 //! authenticated account that is currently paid. The URL lasts 5 minutes and
@@ -9,6 +9,13 @@
 //! (`d/<address>`) are bound to their creating account; same-account uploads
 //! overwrite the object, while a cross-account overwrite is refused with
 //! [`crate::error::CloudErrorCode::Forbidden`] and field [`CROSS_ACCOUNT_FIELD`]. Every voucher is bound to its registered `m/<address>`.
+//!
+//! Retention: an object stays readable for [`MAILBOX_RETENTION_SECS`] (`m/`) or
+//! [`DELIVER_RETENTION_SECS`] (`d/`) after its upload is signed; a same-account `d/` overwrite
+//! starts the period again. Then LastDB Cloud deletes it and returns its bytes to the quota.
+//!
+//! A store write that loses a race with another request is 503 `unavailable`, retryable after
+//! `retry_after_ms`. A request object is closed; a reply object is open.
 //!
 //! Public reads are not this API. They use `GET /m/{address}` and
 //! `GET /d/{address}` on the environment's `mailbox_origin`
@@ -25,6 +32,11 @@ pub const MAILBOX_UPLOAD_PATH: &str = mailbox_path!("/upload");
 pub const MAILBOX_VOUCHER_PATH: &str = mailbox_path!("/voucher");
 /// One invite-request upload. The voucher replaces account authentication.
 pub const MAILBOX_INVITE_UPLOAD_PATH: &str = mailbox_path!("/invite-upload");
+/// How long a mailbox object (`m/<address>`) is kept after its upload is signed, in seconds.
+pub const MAILBOX_RETENTION_SECS: u64 = 2 * 24 * 60 * 60;
+/// How long a deliver object (`d/<address>`) is kept after its latest upload is signed, in
+/// seconds.
+pub const DELIVER_RETENTION_SECS: u64 = 8 * 24 * 60 * 60;
 /// Presigned PUT lifetime, in seconds.
 pub const PRESIGN_TTL_SECONDS: u64 = 300;
 /// Mailbox object cap shared with the encrypted mailbox contract.
@@ -77,7 +89,7 @@ pub struct MailboxUploadRequest {
 /// Presigned PUT for exactly one object key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub struct MailboxUploadResponse {
     /// Presigned HTTPS PUT URL. Valid for [`PRESIGN_TTL_SECONDS`] and bound to `size` and `sha256`
     /// (plus `If-None-Match: *` for write-once `m/<address>`).
@@ -135,7 +147,7 @@ pub struct MailboxVoucherRequest {
 /// Confirmation that LastDB Cloud stored the voucher hash and its bound address.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub struct MailboxVoucherResponse {
     /// The hash that was stored.
     pub voucher_hash: String,

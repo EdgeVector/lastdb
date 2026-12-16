@@ -4,13 +4,16 @@
 //! Environment-specific origins (including `mailbox_origin`) and pinned keys
 //! live in `lastdb_node/environments.json` and runtime DEV configuration.
 //! Covers:
-//! - [`error`]: the one refusal type, [`error::CloudApiError`], with the closed [`error::CloudErrorCode`].
-//! - [`auth`]: CLI device registration, payments status/checkout/portal/webhook, developer API keys, and key validation.
-//! - [`mailbox`]: Contract-only encrypted mailbox upload; paid accounts upload objects, and one invite voucher pays for a single 64 KiB request.
+//! - [`error`]: the one refusal type, [`error::CloudApiError`], with the open [`error::CloudErrorCode`].
+//! - [`auth`]: signed device registration, payments status/checkout/portal, developer API keys, and earnings.
+//! - [`mailbox`]: Encrypted mailbox upload; paid accounts upload objects, and one invite voucher pays for a single 64 KiB request.
 //! - [`registry`]: App registry publish/inspect/withdraw/health and signed list (`/lists/v3`) and rank (`/rank/v2`) documents.
 //! - [`node_release`]: Signed node release list (`/node/v2/{channel}/{target}.json`).
 //! - [`route`]: Every HTTP route as a marker type in [`route::ROUTES`]; OpenAPI paths come from that table.
-//!   Includes `POST /v5/usage` (body [`usage_events::UsageEvent`]) and `POST /v5/developer/validate-key`.
+//!   Includes `POST /v5/usage` (body [`usage_events::UsageEvent`]).
+//!
+//! Requests are read strictly; replies, refusals and signed documents tolerantly (a member a
+//! reader does not know is ignored, an enum value it does not know is `unknown`).
 //!
 //! The `lastdb-cloud-openapi` binary (feature `schema`) emits
 //! `contracts/snapshots/lastdb-cloud.openapi.json`.

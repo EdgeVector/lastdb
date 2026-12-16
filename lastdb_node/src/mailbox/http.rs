@@ -170,6 +170,8 @@ where
         }
         (CloudErrorCode::InvalidRequest, Some(SIZE_EXCEEDED_FIELD)) => MailboxError::SizeExceeded,
         (CloudErrorCode::RateLimited, _) => MailboxError::RateLimited,
+        // A code this build does not know is read by its status alone.
+        (CloudErrorCode::Unknown, _) if status == 429 => MailboxError::RateLimited,
         _ => MailboxError::Status(status),
     }
 }
