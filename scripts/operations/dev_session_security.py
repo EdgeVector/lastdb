@@ -209,7 +209,7 @@ def verify_nested_probe_home(source, directory, prefix, index, exec_node):
         source, *prefix, "exec", "owner", "--", "/usr/bin/env", f"LASTDB_APPS_ROOT={nested_apps}",
         "lastdb", "app", "install", APP, "--env", "prod", "--channel", "next",
         "--index", str(index), "--accept-install", "--json",
-    ))
+    ))["items"]
     require(res[0]["app_id"] == APP and (nested_apps / APP / "current").is_symlink(),
             f"nested LASTDB_APPS_ROOT install failed: {res}")
     leftover = set(Path("/tmp").glob("lastdb-probe-*")) - before

@@ -240,7 +240,7 @@ class Node:
         version = self.call("/api/version")[0]
         self.api_version = version["api_version"]
         self.app_api_version = version["app_api_version"]
-        self.untagged_reads = app_namespace.refuses_read_kind(self.socket, self.app_api_version, send_unix_request)
+        self.untagged_reads = None  # asked at the first read: an earlier probe would hold the read-wake window
         return version
 
     def wire_path(self, path):
@@ -251,7 +251,9 @@ class Node:
                   method=None, check=True):
         method = method or ("GET" if body is None else "POST")
         sent = json.loads(body) if isinstance(body, (bytes, bytearray)) else body
-        untagged = getattr(self, "untagged_reads", False) and app_namespace.alias_form(path) == "/app/read"
+        if (read := app_namespace.alias_form(path) == "/app/read") and getattr(self, "untagged_reads", False) is None:
+            self.untagged_reads = app_namespace.refuses_read_kind(self.socket, self.app_api_version, send_unix_request)
+        untagged = read and getattr(self, "untagged_reads", False)
         if untagged:  # a same-version baseline from before `kind`: its own form, unchecked
             sent = body = app_namespace.previous_form(path, sent, app_namespace.BATCH_APP_API - 1)
         wire_path = self.wire_path(path)
