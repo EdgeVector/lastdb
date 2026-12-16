@@ -477,21 +477,21 @@ name = "sha256"
 reason = "API 5 inline file replies carry this immutable historical digest name. The home copier translates it to the current blob ID."
 
 [[exception]]
-path = "lastdb_node/src/bin/lastdb/home/previous_read.rs"
+path = "lastdb_node/src/bin/lastdb/home/previous_databases.rs"
 name = "publisher"
 reason = "API 5 database list rows use this field for the remote owner. The home copier uses it to exclude joined databases."
 
 [[exception]]
-path = "lastdb_node/src/bin/lastdb/home/previous_read.rs"
+path = "lastdb_node/src/bin/lastdb/home/previous_databases.rs"
 name = "node_key"
 reason = "API 5 grants name the member with this field. The home copier reads it to preserve the membership guard."
 
 [[exception]]
-path = "lastdb_node/src/bin/lastdb/home/previous_read.rs"
+path = "lastdb_node/src/bin/lastdb/home/previous_databases.rs"
 name = "entry_hash"
 reason = "API 5 grants replies include this historical signed entry field."
 
 [[exception]]
-path = "lastdb_node/src/bin/lastdb/home/previous_read.rs"
+path = "lastdb_node/src/bin/lastdb/home/previous_databases.rs"
 name = "writer_seq"
 reason = "API 5 grants replies include this historical signed entry position."

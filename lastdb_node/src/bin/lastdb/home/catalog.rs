@@ -10,7 +10,7 @@ use lastdb_api::limits::{READS_PER_REQUEST, READ_PAGE_CAP};
 use lastdb_api::read::{ReadByKey, ReadItem, ReadKeyList, ReadResult};
 use lastdb_api::route::{
     AppsDeclareSchemaRoute, DatabasesCreateRoute, DatabasesListRoute, DatabasesRoute,
-    ListSchemasRoute, ReadRoute, VersionRoute, WriteRoute,
+    ListSchemasRoute, VersionRoute, WriteRoute,
 };
 use lastdb_api::write::{OpCreate, WriteCreate, WriteItem, WriteReply, WriteRequest};
 use lastdb_api::Route;
@@ -90,7 +90,7 @@ pub(super) fn client(socket: &Endpoint) -> Client {
 
 pub(super) fn database_rows(socket: &Endpoint) -> Result<Vec<DatabasesListItem>, String> {
     if socket.version.app_api_version == 5 {
-        return super::previous_read::databases(&client(socket))
+        return super::previous_databases::databases(&client(socket))
             .map_err(|error| format!("{}: {}", DatabasesListRoute::PATH, describe(&error)));
     }
     Ok(client(socket)
@@ -183,27 +183,15 @@ fn read_keys_page(
     item: ReadItem,
     schema: &str,
 ) -> Result<lastdb_api::read::ReadKeysPage, String> {
-    let reply = read(socket, &lastdb_api::read::ReadRequest { reads: vec![item] })
-        .map_err(|error| format!("{schema}: {}", describe(&error)))?;
+    let reply =
+        super::previous_read::read(socket, &lastdb_api::read::ReadRequest { reads: vec![item] })
+            .map_err(|error| format!("{schema}: {}", describe(&error)))?;
     match reply.results.into_iter().next() {
         Some(ReadResult::Keys(page)) => Ok(page),
         Some(ReadResult::Error(envelope)) => {
             Err(format!("{schema}: {}", describe(&envelope.error)))
         }
         _ => Err(format!("{schema}: the key listing reply has no keys page")),
-    }
-}
-
-/// Read through the source daemon's contract. API 5 has untagged read items and replies.
-pub(super) fn read(
-    socket: &Endpoint,
-    request: &lastdb_api::ReadRequest,
-) -> Result<lastdb_api::ReadReply, lastdb_api::Error> {
-    let client = client(socket);
-    if socket.version.app_api_version == 5 {
-        super::previous_read::read(&client, request)
-    } else {
-        client.call::<ReadRoute>(request)
     }
 }
 
@@ -227,7 +215,7 @@ pub(super) fn members_of(socket: &Endpoint, database_id: &str) -> Result<Vec<Str
         database: Some(DatabaseSelector(database_id.to_owned())),
     });
     if socket.version.app_api_version == 5 {
-        return super::previous_read::grants(&client(socket), &request, database_id)
+        return super::previous_databases::grants(&client(socket), &request, database_id)
             .map_err(|error| describe(&error));
     }
     let reply = match client(socket).call::<DatabasesRoute>(&request) {
