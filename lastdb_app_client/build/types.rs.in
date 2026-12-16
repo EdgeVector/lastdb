@@ -224,7 +224,7 @@ impl Retry {
     pub const DEFAULT: Self = Self {
         attempts: @@RETRY_ATTEMPTS@@,
         first_delay: Duration::from_millis(@@RETRY_DELAY_MS@@),
-        max_wait: Duration::from_secs(@@RETRY_MAX_WAIT@@),
+        max_wait: Duration::from_millis(@@RETRY_MAX_WAIT_MS@@),
     };
 
     /// Send once; never again.

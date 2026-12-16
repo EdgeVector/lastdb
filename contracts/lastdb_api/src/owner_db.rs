@@ -26,8 +26,8 @@ pub struct DbSchemaStorage {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbSchemaStorageReport {
-    /// RFC 3339 UTC timestamp.
-    pub measured_at: String,
+    /// When the report was measured, in milliseconds since the Unix epoch.
+    pub measured_at_ms: u64,
     pub heavy: bool,
     pub per_schema: Vec<DbSchemaStorage>,
     pub total_logical_bytes: u64,
@@ -103,11 +103,11 @@ pub struct DbCleanupStatus {
     pub main_home: String,
     pub cas_home: String,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub requested_at: Option<u64>,
+    pub requested_at_ms: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<DbCleanupBoundary>"))]
     pub target: Option<DbCleanupBoundary>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub completed_at: Option<u64>,
+    pub completed_at_ms: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<DbCleanupBoundary>"))]
     pub completed_through: Option<DbCleanupBoundary>,
     pub merge_steps_since_resume: u64,
@@ -220,7 +220,8 @@ pub struct DbStorageDiagnostics {
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbDeleteLedgerEntry {
     pub verb: String,
-    pub at: String,
+    /// When the delete ran, in milliseconds since the Unix epoch.
+    pub at_ms: u64,
     pub caller: String,
     pub schema: String,
     pub key_fingerprint: String,

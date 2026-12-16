@@ -22,7 +22,7 @@ import v1_records as v1  # noqa: E402
 APP = "tssdkproof"
 SCHEMA = f"{APP}/Item"
 DENIED_SCHEMA = f"{APP}/Secret"
-TYPES = {"id": "String", "state": "String", "n": "Integer"}
+TYPES = {"id": "string", "state": "string", "n": "integer"}
 
 
 def declare_schema(node, name, marked=False):
@@ -137,7 +137,7 @@ try {
   assert.equal(versionCalls, 3);
   versionCalls = 0;
   await assert.rejects(
-    () => spyClient.appVersion({ retry: { attempts: 2, firstDelayMs: 1, maxWaitSecs: 1 } }),
+    () => spyClient.appVersion({ retry: { attempts: 2, firstDelayMs: 1, maxWaitMs: 1000 } }),
     (err) => err instanceof BusyError && err.retryable,
   );
   assert.equal(versionCalls, 2);

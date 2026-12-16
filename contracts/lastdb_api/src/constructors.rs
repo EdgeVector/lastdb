@@ -43,6 +43,7 @@ impl crate::owner::AppDeclareSchemaRequest {
     #[must_use]
     pub fn new(app_id: String, schema: DatabasesSchema) -> Self {
         Self {
+            database: None,
             app_id,
             schema,
             intent: None,
@@ -131,14 +132,6 @@ impl crate::sdk_routes::CreateDatabaseRequest {
             name,
             database: None,
         }
-    }
-}
-
-impl crate::owner_admin::DatabaseWriteStatusRequest {
-    /// The value with the required fields; every optional field is absent.
-    #[must_use]
-    pub fn new(mutation_id: String) -> Self {
-        Self { mutation_id }
     }
 }
 
@@ -279,10 +272,9 @@ impl crate::databases_req::DatabasesRemoveMemberRequest {
 impl crate::databases_req::DatabasesRetention {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(ttl_ms: u64) -> Self {
         Self {
-            ttl_days: None,
-            ttl_ms: None,
+            ttl_ms,
             confirm_expire_existing: None,
         }
     }
@@ -354,11 +346,28 @@ impl crate::databases_req::DatabasesWriteStatusRequest {
     }
 }
 
+impl crate::owner_admin::DatabaseScopeRequest {
+    /// The value with the required fields; every optional field is absent.
+    #[must_use]
+    pub fn new() -> Self {
+        Self { database: None }
+    }
+}
+
+impl crate::route::DatabaseScopeQuery {
+    /// The value with the required fields; every optional field is absent.
+    #[must_use]
+    pub fn new() -> Self {
+        Self { database: None }
+    }
+}
+
 impl crate::owner_admin::DbAlternateKeysRequest {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new(action: DbAlternateKeysAction) -> Self {
         Self {
+            database: None,
             action,
             schema: None,
         }
@@ -369,7 +378,10 @@ impl crate::owner_admin::DbCleanupRequest {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new() -> Self {
-        Self { request_id: None }
+        Self {
+            database: None,
+            request_id: None,
+        }
     }
 }
 
@@ -377,7 +389,10 @@ impl crate::owner_admin::DbStorageRequest {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new() -> Self {
-        Self { inventory: false }
+        Self {
+            database: None,
+            inventory: false,
+        }
     }
 }
 
@@ -386,6 +401,7 @@ impl crate::owner_admin::DbSchemaRetentionRequest {
     #[must_use]
     pub fn new(action: DbSchemaRetentionAction, schema: String) -> Self {
         Self {
+            database: None,
             action,
             schema,
             ttl_ms: None,
@@ -401,7 +417,10 @@ impl crate::route::DeleteLedgerQuery {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new() -> Self {
-        Self { limit: None }
+        Self {
+            database: None,
+            limit: None,
+        }
     }
 }
 
@@ -410,6 +429,7 @@ impl crate::owner::DropSchemaByName {
     #[must_use]
     pub fn new(schema: String) -> Self {
         Self {
+            database: None,
             schema,
             must_exist: false,
         }
@@ -421,6 +441,7 @@ impl crate::owner::DropSchemasOfApp {
     #[must_use]
     pub fn new(owner_app: String) -> Self {
         Self {
+            database: None,
             owner_app,
             must_exist: false,
         }
@@ -452,6 +473,7 @@ impl crate::route::ListSchemasQuery {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            database: None,
             include_full: None,
             include_definition_ids: None,
             include_definitions: None,
@@ -758,6 +780,7 @@ impl crate::owner::SeedSystemSchemaRequest {
     #[must_use]
     pub fn new(schema: DatabasesSchema) -> Self {
         Self {
+            database: None,
             schema,
             isolated_copy: false,
         }

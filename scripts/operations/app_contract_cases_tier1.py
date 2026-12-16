@@ -84,9 +84,9 @@ else:
 def sorted_schema():
     return schema(SORTED, HASH,
                   field("metric_id", "Stable identifier of the metric."),
-                  field("score", "Score ordered ascending.", {"OneOf": ["Integer", "Null"]},
+                  field("score", "Score ordered ascending.", {"one_of": ["integer", "null"]},
                         key={"sorted": "ascending"}),
-                  field("updated_at", "Timestamp ordered largest first.", {"OneOf": ["DateTime", "Null"]},
+                  field("updated_at", "Timestamp ordered largest first.", {"one_of": ["date_time", "null"]},
                         key={"sorted": "largest_first"}))
 
 
@@ -95,7 +95,7 @@ def evolve_schema(category_key=False, priority_sorted=None, extra_key=False):
                   field("doc_id", "Stable identifier of the document."),
                   field("category", "Category field for dynamic alternate key.",
                         key={"alternate_key": True} if category_key else None),
-                  field("priority", "Priority field for dynamic sorted key.", "Integer",
+                  field("priority", "Priority field for dynamic sorted key.", "integer",
                         key={"sorted": priority_sorted} if priority_sorted else None),
                   field("extra_tag", "Extra tag for cross-namespace sparse key addition.",
                         key={"alternate_key": True} if extra_key else None))
@@ -304,7 +304,7 @@ def managed_app_launcher(app, tag, kept=False):
                                field("body", "Note text."))],
             "install": {
                 "links": [{"source": "bin/" + LAUNCHER_APP, "command": LAUNCHER_APP}],
-                "probe": [{"argv": ["./bin/" + LAUNCHER_APP, "probe"], "timeout_s": 15}],
+                "probe": [{"argv": ["./bin/" + LAUNCHER_APP, "probe"], "timeout_ms": 15_000}],
             },
         }
         contract.validate("AppManifest", manifest)

@@ -372,9 +372,10 @@ The `ak:` rows are derived from the records: each live record has one row for ea
 two, or makes the rows match the records again.
 
 ```
-POST /api/v2/db/alternate-keys                    the default database
-POST /api/v2/databases/{id}/db/alternate-keys     the database the path names
-{ "action": "check" | "rebuild", "schema": "notes/Note" }
+POST /api/v2/db/alternate-keys
+{ "database": "work", "action": "check" | "rebuild", "schema": "notes/Note" }
+
+database names the database; omitted, the default database.
 
 200
 { "alternate_index": { "action": "check", "schemas": [

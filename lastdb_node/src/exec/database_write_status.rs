@@ -1,22 +1,22 @@
 //! The status of a write that waits, on any database of this node.
 
-use lastdb_api::{DatabaseWriteStatusRequest, DatabasesStatusReply, Error, PendingWriteState};
+use lastdb_api::{DatabasesStatusReply, Error, PendingWriteState};
 
 use super::app_api::mutation_id;
 use super::reply::HostError;
 use crate::host::Host;
 
-/// `POST /api/v2/databases/{id}/write/status`: what became of a write that waits for a node
+/// The `databases` action `write_status`: what became of a write that waits for a node
 /// that may decide it, on any database of this node. `pending`: not decided, or the
 /// decision has not arrived. `published` and `not_accepted` are final. `unknown`: this node
 /// signed no pending write under that id (a write it applied itself does not wait, and has
 /// no status).
 pub(super) async fn write_status(
-    body: DatabaseWriteStatusRequest,
+    mutation: String,
     selector: &str,
     host: &Host,
 ) -> Result<DatabasesStatusReply, Error> {
-    let Some(id) = mutation_id(&body.mutation_id) else {
+    let Some(id) = mutation_id(&mutation) else {
         return Err(HostError::new(
             lastdb_api::ErrorCode::InvalidRequest,
             "invalid write status request",
@@ -33,7 +33,7 @@ pub(super) async fn write_status(
         .await
         .map_err(|_| HostError::new(lastdb_api::ErrorCode::Busy, "write status is unavailable"))?;
     Ok(DatabasesStatusReply {
-        mutation_id: body.mutation_id,
+        mutation_id: mutation,
         status: match status {
             "published" => PendingWriteState::Published,
             "not_accepted" => PendingWriteState::NotAccepted,

@@ -10,7 +10,7 @@ use lastdb_api::route::{
     DbStorageGetRoute, DbSchemasRoute, StatusRoute, SystemIdentityRoute,
     SystemBootRoute,
 };
-use lastdb_api::{Key, KeyInput, SchemaName};
+use lastdb_api::{DatabaseScopeQuery, Key, KeyInput, SchemaName};
 use sha2::{Digest as _, Sha256};
 
 use crate::probe_health;
@@ -53,17 +53,18 @@ pub(super) fn health_ok(socket: &Path) -> bool {
     probe_health(socket).is_ok()
 }
 
-/// The pid and start time the daemon reports, and its build.
+/// The pid and start time (Unix seconds, as the flush receipt and the handoff keep it) the
+/// daemon reports, and its build.
 pub(super) fn boot_identity(socket: &Path) -> Result<(u32, u64, String), String> {
     let reply = client(socket)
         .get::<SystemBootRoute>()
         .map_err(|error| format!("boot identity: {}", describe(&error)))?;
-    Ok((reply.pid, reply.process_start_ts, reply.build))
+    Ok((reply.pid, reply.process_start_ms / 1000, reply.build))
 }
 
 pub(super) fn writer_failed(socket: &Path) -> Result<bool, String> {
     client(socket)
-        .get::<DbStorageGetRoute>()
+        .call::<DbStorageGetRoute>(&DatabaseScopeQuery::default())
         .map(|reply| reply.native_disk.writer_failed)
         .map_err(|error| format!("native status: {}", describe(&error)))
 }
@@ -181,7 +182,7 @@ pub(super) fn record_hash(
 /// an error, so the sample check is never dropped silently.
 fn pick_sample(socket: &Path) -> Result<Option<Sample>, String> {
     let report = client(socket)
-        .get::<DbSchemasRoute>()
+        .call::<DbSchemasRoute>(&DatabaseScopeQuery::default())
         .map_err(|error| format!("schema list: {}", describe(&error)))?;
     let mut largest: Option<(u64, &str)> = None;
     for s in &report.schema_storage.per_schema {

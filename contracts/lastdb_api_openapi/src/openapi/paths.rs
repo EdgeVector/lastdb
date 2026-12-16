@@ -77,7 +77,7 @@ fn header_description(operation_id: &str, header: &str) -> &'static str {
         ("databases", IDEMPOTENCY_KEY) => "Optional retry key: create derives a deterministic database id and birth; grant durably binds exact parameters and returns the original acknowledgement on retry.",
         (_, IDEMPOTENCY_KEY) => "Optional retry key (not with database_id).",
         (_, X_LASTDB_CONSUMER_PID) => "Optional process ID above 1 of the process consuming the bound socket so the daemon retains the binding while that process or process group remains alive.",
-        ("appsDeclareSchema" | "databaseAppsDeclareSchema", X_LASTDB_APP) => "Optional calling app attribution. When present and different from app_id, cross-namespace retention and field_keys limits apply.",
+        ("appsDeclareSchema", X_LASTDB_APP) => "Optional calling app attribution. When present and different from app_id, cross-namespace retention and field_keys limits apply.",
         (_, X_LASTDB_APP) => "The app id. Required on the app socket; a bound capability socket and the owner socket do not need it.",
         (_, X_LASTDB_CLIENT) => "Optional client label reported by GET /api/v2/ops.",
         (_, X_LASTDB_LAUNCHER_DIR) => "Optional launcher directory name to register for the app. Requires the app_bind extension.",

@@ -79,14 +79,14 @@ def definition(name, layout, fields, description_prefix="Record home example ", 
     """A declared schema of String fields. `layout` is "Hash" or "HashRange" (a String range key);
     `field_keys` marks fields as alternate keys or as sorted. A `description_prefix` of None
     declares the fields without descriptions."""
-    primary = {"kind": "hash_range", "range_type": "String"} if layout == "HashRange" else {"kind": "hash"}
+    primary = {"kind": "hash_range", "range_type": "string"} if layout == "HashRange" else {"kind": "hash"}
     unknown = set(field_keys or {}) - set(fields)
     if unknown:
         raise ValueError(f"{name}: key marks name undeclared fields {sorted(unknown)}")
     declared = {}
     for f in fields:
         described = {} if description_prefix is None else {"description": description_prefix + f}
-        declared[f] = {"type": "String", **described, "version": 1}
+        declared[f] = {"type": "string", **described, "version": 1}
         if field_keys and f in field_keys:
             declared[f]["key"] = field_keys[f]
     return {"name": name, "descriptive_name": name, "record_keys": {"primary": primary}, "fields": declared}
@@ -101,15 +101,13 @@ RACED = definition("RecordRace", "Hash", FIELDS, field_keys=BY_BUCKET)
 
 
 def system_seed(node, schema, database_id=None):
-    """Seed a declared schema. A previous build (an unchecked `PreviousBuildNode`) that reports an
-    owner API version from before the `fields` map gets the same declaration in its old list form."""
-    path = "/api/schemas/seed-system" if database_id is None else f"/api/databases/{database_id}/schemas/seed-system"
+    """Use only the selected previous build's declaration form, with no retry on refusal."""
+    from previous_build import database_route, old_list_form, pascal_map, schema_form
     request = v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema=schema)
-    if not getattr(node, "contract_bound", True):
-        from previous_build import old_list_form, takes_list_form
-        if takes_list_form(node.socket):
-            request = {**request, "schema": old_list_form(schema)}
-    node.call(path, request)
+    convert = {"list": old_list_form, "pascal_map": pascal_map}.get(schema_form(node))
+    if convert:
+        request = {**request, "schema": convert(schema)}
+    node.call(*database_route(node, "POST", "/api/schemas/seed-system", database_id, request))
 
 
 def install(node):

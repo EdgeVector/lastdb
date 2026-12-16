@@ -113,38 +113,30 @@ Owner routes, served on the owner socket only (`owner.sock` in the node home):
 | GET | `/api/v2/databases` | none | `DatabasesListReply` | List registered databases on this node. |
 | POST | `/api/v2/databases` | `CreateDatabaseRequest` | `DatabasesDatabaseReply` | Create or join an owned database. |
 | POST | `/api/v2/databases/accept` | `AcceptDatabaseLinkRequest` | `DatabasesDatabaseReply` | Accept a share link and register the database. |
-| POST | `/api/v2/databases/{database}/write/status` | `DatabaseWriteStatusRequest` | `DatabasesStatusReply` | Poll the decision status of a pending write proposal. |
-| POST | `/api/v2/databases/{database}/share/link` | none | `DatabasesShareLinkReply` | Mint a share link for a database. |
 | GET | `/api/v2/schemas` | query `ListSchemasQuery` | `SchemasListReply` | List loaded schemas. |
-| GET | `/api/v2/schema/{name}` | none | `SchemaDetailReply` | Read one schema and its alternate-key fill states. |
+| GET | `/api/v2/schema/{name}` | query `DatabaseScopeQuery` | `SchemaDetailReply` | Read one schema and its alternate-key fill states. |
 | POST | `/api/v2/apps/declare-schema` | `AppDeclareSchemaRequest` | `AppDeclareSchemaReply` | Declare an app-owned schema. |
 | POST | `/api/v2/schemas/seed-system` | `SeedSystemSchemaRequest` | `SeedSystemSchemaReply` | Seed a system schema. |
 | POST | `/api/v2/schemas/drop` | `DropSchemaRequest` | `DropSchemaReply` | Drop a schema or all schemas owned by an app. |
-| POST | `/api/v2/admin/shed` | none | `AdminShedReply` | Run immediate retention shedding. |
-| GET | `/api/v2/db/schemas` | none | `DbSchemasReply` | Report physical schema storage statistics. |
-| POST | `/api/v2/db/flush` | none | `DbFlushReply` | Flush pending native storage writes to disk. |
-| GET | `/api/v2/db/cleanup` | none | `DbCleanupReply` | Read native disk cleanup status. |
+| POST | `/api/v2/admin/shed` | `DatabaseScopeRequest` (optional) | `AdminShedReply` | Run immediate retention shedding. |
+| GET | `/api/v2/db/schemas` | query `DatabaseScopeQuery` | `DbSchemasReply` | Report physical schema storage statistics. |
+| POST | `/api/v2/db/flush` | `DatabaseScopeRequest` (optional) | `DbFlushReply` | Flush pending native storage writes to disk. |
+| GET | `/api/v2/db/cleanup` | query `DatabaseScopeQuery` | `DbCleanupReply` | Read native disk cleanup status. |
 | POST | `/api/v2/db/cleanup` | `DbCleanupRequest` (optional) | `DbCleanupReply` | Trigger native disk cleanup. |
-| GET | `/api/v2/db/storage` | none | `DbStorageReply` | Read native disk pack status. |
+| GET | `/api/v2/db/storage` | query `DatabaseScopeQuery` | `DbStorageReply` | Read native disk pack status. |
 | POST | `/api/v2/db/storage` | `DbStorageRequest` (optional) | `DbStorageReply` | Read native disk pack status with optional timing diagnostics. |
 | GET | `/api/v2/db/delete-ledger` | query `DeleteLedgerQuery` | `DbDeleteLedgerReply` | List recent record delete tombstones. |
 | POST | `/api/v2/db/schema-retention` | `DbSchemaRetentionRequest` | `DbSchemaRetentionReply` | Inspect or update schema TTL retention policy. |
 | POST | `/api/v2/db/alternate-keys` | `DbAlternateKeysRequest` | `DbAlternateKeysReply` | Check or rebuild alternate-key rows. |
-| GET | `/api/v2/databases/{database}/schemas` | query `ListSchemasQuery` | `SchemasListReply` | List loaded schemas. |
-| GET | `/api/v2/databases/{database}/schema/{name}` | none | `SchemaDetailReply` | Read one schema and its alternate-key fill states. |
-| POST | `/api/v2/databases/{database}/apps/declare-schema` | `AppDeclareSchemaRequest` | `AppDeclareSchemaReply` | Declare an app-owned schema. |
-| POST | `/api/v2/databases/{database}/schemas/seed-system` | `SeedSystemSchemaRequest` | `SeedSystemSchemaReply` | Seed a system schema. |
-| POST | `/api/v2/databases/{database}/schemas/drop` | `DropSchemaRequest` | `DropSchemaReply` | Drop a schema or all schemas owned by an app. |
-| POST | `/api/v2/databases/{database}/admin/shed` | none | `AdminShedReply` | Run immediate retention shedding. |
-| GET | `/api/v2/databases/{database}/db/schemas` | none | `DbSchemasReply` | Report physical schema storage statistics. |
-| POST | `/api/v2/databases/{database}/db/flush` | none | `DbFlushReply` | Flush pending native storage writes to disk. |
-| GET | `/api/v2/databases/{database}/db/cleanup` | none | `DbCleanupReply` | Read native disk cleanup status. |
-| POST | `/api/v2/databases/{database}/db/cleanup` | `DbCleanupRequest` (optional) | `DbCleanupReply` | Trigger native disk cleanup. |
-| GET | `/api/v2/databases/{database}/db/storage` | none | `DbStorageReply` | Read native disk pack status. |
-| POST | `/api/v2/databases/{database}/db/storage` | `DbStorageRequest` (optional) | `DbStorageReply` | Read native disk pack status with optional timing diagnostics. |
-| GET | `/api/v2/databases/{database}/db/delete-ledger` | query `DeleteLedgerQuery` | `DbDeleteLedgerReply` | List recent record delete tombstones. |
-| POST | `/api/v2/databases/{database}/db/schema-retention` | `DbSchemaRetentionRequest` | `DbSchemaRetentionReply` | Inspect or update schema TTL retention policy. |
-| POST | `/api/v2/databases/{database}/db/alternate-keys` | `DbAlternateKeysRequest` | `DbAlternateKeysReply` | Check or rebuild alternate-key rows. |
+
+The schema and store routes (`/api/v2/schemas`, `/api/v2/schema/{name}`,
+`/api/v2/apps/declare-schema`, `/api/v2/schemas/seed-system`, `/api/v2/schemas/drop`,
+`/api/v2/admin/shed` and `/api/v2/db/*`) address a database as the app API does: a POST takes an
+optional `database` member in its body, and a GET an optional `database` query parameter
+(`GET /api/v2/schemas?database=work`). The value is a database id or name. Omit it for the
+default database. A value that is not a database identifier is `invalid_request`; an unknown
+one is `not_found`. A declaration, seed or drop on a named database is refused where this
+node's key may not change the schemas of that database, as the `declare_schema` action is.
 
 ## Sockets
 
@@ -570,21 +562,21 @@ requires the extension.
 | `list` | `DatabasesListRequest` | `DatabasesListReply` | `GET /api/v2/databases` |
 | `create` | `DatabasesCreateRequest` | `DatabasesDatabaseReply` | `POST /api/v2/databases` |
 | `accept` | `DatabasesAcceptLinkRequest` | `DatabasesDatabaseReply` | `POST /api/v2/databases/accept` |
-| `schemas` | `DatabasesSchemasRequest` | `SchemasListReply` | `GET /api/v2/databases/{database}/schemas` |
-| `declare_schema` | `DatabasesDeclareRequest` | `AppDeclareSchemaReply` | `POST /api/v2/databases/{database}/apps/declare-schema` |
+| `schemas` | `DatabasesSchemasRequest` | `SchemasListReply` | `GET /api/v2/schemas?database=` |
+| `declare_schema` | `DatabasesDeclareRequest` | `AppDeclareSchemaReply` | `POST /api/v2/apps/declare-schema` |
 | `grant` | `DatabasesGrantRequest` | `DatabasesGrantReply` | none: a signed `grant` entry |
 | `remove_member` | `DatabasesRemoveMemberRequest` | `DatabasesGrantReply` | none: a signed `grant` entry with renew-until now |
 | `grants` | `DatabasesGrantsRequest` | `DatabasesGrantsReply` | none: the folded signed grants |
 | `heads` | `DatabasesHeadsRequest` | `DatabasesHeadsReply` | none: the held publisher stream tips |
 | `relays` | `DatabasesRelaysRequest` | `DatabasesRelaysReply` | none: the latest signed relays entry |
 | `bootstrap_relay` | `DatabasesBootstrapRelayRequest` | `DatabasesBootstrapRelayReply` | none: the first signed relay URL |
-| `share_link` | `DatabasesShareLinkRequest` | `DatabasesShareLinkReply` | `POST /api/v2/databases/{database}/share/link` |
-| `write_status` | `DatabasesWriteStatusRequest` | `DatabasesStatusReply` | `POST /api/v2/databases/{database}/write/status` |
+| `share_link` | `DatabasesShareLinkRequest` | `DatabasesShareLinkReply` | none: local open material |
+| `write_status` | `DatabasesWriteStatusRequest` | `DatabasesStatusReply` | none: the rows of the store |
 | `publication_status` | `DatabasesPublicationStatusRequest` | `DatabasesGrantReply` | none: durable relay ack of an authored grant |
 
 - `database` is the id or the name. Omit it and the call uses the default database. A bad value is `invalid_request` and the message is `invalid database identifier`. `list`, `create`, and `accept` reject the field as `unknown field database`.
 - `accept` takes open material: required `link` and optional `name`. It registers a received `signed_log` database. A malformed token is `invalid link`. Sealed LastDB Cloud invitations are not accepted.
-- `share_link` mints local open material. It sends an empty body to `POST /api/v2/databases/{database}/share/link`. The reply field `link` is one opaque token, a share link v2 (`contracts/portable_formats`, with sample vectors): `lastdb-read-v2.` plus base64url of RFC 8785 JSON. It is not a URL, so the content key does not land in a query string, a browser history, or a proxy log. The token carries the relay that serves the database (`relay`), the database id, the owner's node key (`owner`), the owner's stream (`stream`), the key epoch (`key_epoch`) and the content key, from this node's relay connection and the home identity. A reader ignores members it does not know; a link of a newer version is refused with an error that says to update the app. It does not call LastDB Cloud (`blob/bytes` or share members). It carries no member identity and it is not sealed to a recipient. People may wrap the token as a hand-off consent code. Membership is only the signed grant chain (`grant` / `grants`). A credentials failure uses the two connection answers in Errors.
+- `share_link` mints local open material. The reply field `link` is one opaque token, a share link v2 (`contracts/portable_formats`, with sample vectors): `lastdb-read-v2.` plus base64url of RFC 8785 JSON. It is not a URL, so the content key does not land in a query string, a browser history, or a proxy log. The token carries the relay that serves the database (`relay`), the database id, the owner's node key (`owner`), the owner's stream (`stream`), the key epoch (`key_epoch`) and the content key, from this node's relay connection and the home identity. A reader ignores members it does not know; a link of a newer version is refused with an error that says to update the app. It does not call LastDB Cloud (`blob/bytes` or share members). It carries no member identity and it is not sealed to a recipient. People may wrap the token as a hand-off consent code. Membership is only the signed grant chain (`grant` / `grants`). A credentials failure uses the two connection answers in Errors.
 - A successful `share_link` confirms local ownership and verified connection metadata. It does not confirm cloud payment, grant publication, or delivery; each cloud operation checks its own authorization. Historical sync errors remain visible in status and do not authorize or refuse this local content-key export. A hand-off must separately confirm its grant publication and paid transport operations.
 - A database has no kind and a node keeps no sharing spec. A create that names `kind`, `spec` or `sharingMode` is `invalid_request`, and a row carries none of them.
 - A present `Idempotency-Key` header on `create` is forwarded. On any create it is a retry key: 1 to 128 visible ASCII bytes (a 64-hex value is still accepted, as a key). The node derives the database key from its node seed and the key, so the database id is not the key; read it from the reply. It also derives the birth salt and authors the birth at a fixed time, so a retry returns the same database and every device of the owner signs the same birth. A key out of shape is `invalid_request`. An absent header makes a database with a random key.
@@ -592,8 +584,8 @@ requires the extension.
 - `include_full` and `include_definition_ids` are booleans. `true` is sent as that query flag.
 - Without the `databases` extension, `schemas` returns only entries whose canonical schema names match the app's `access.read` grant, using the same matcher as `/app/v6/read`. This includes `include_full: true` field metadata such as `field_classifications`. The schema `count`, `newer_identity_algo_schemas`, and `newer_identity_algo_count` are computed from those visible entries. An empty read grant returns an empty list. Database selection and a bound app socket's database restriction stay the same as record reads. This permission does not authorize schema declarations, database creation, sharing, or another databases action. Owner callers and apps with the `databases` extension keep their existing unfiltered metadata response.
 - `declare_schema` is allowed by the `databases` extension. An app that declared the extension may place a schema. The read list and the write list are not consulted for `declare_schema`. Those lists govern `/app/v6/read` and `/app/v6/write`.
-- On the app socket `declare_schema` takes an optional `app_id`. A present string is passed to the owner handler as that `app_id`. Omit the field and `app_id` is the calling app's id. The owner handler requires that name to be `{app_id}/{local}`, or a local name with no slash, which it prefixes with the app id. An app places a schema in another namespace by setting `app_id` to that namespace, with two cross-namespace limits: `retention` is only allowed on the calling app's own namespace (otherwise 403 `permission_denied`), and key marks (each declared field's `key`) merge additively onto the installed schema — existing marks are always preserved when omitted, new sparse marks may be added on unmarked fields (up to the 16-key limit), and attempting to modify or clear an already-installed mark is refused with 403 `permission_denied`. Those same cross-namespace limits apply on the owner socket (`owner.sock`) whenever the caller passes the optional `X-LastDB-App` header with a value different from `app_id` (used e.g. by `lastdb app install` on `POST /api/v2/apps/declare-schema`, `POST /api/v2/databases/{database}/apps/declare-schema`, and `POST /app/v6/x/databases` `declare_schema`); omit `X-LastDB-App` on `owner.sock` for unattributed owner authority. Without `app_id`, the owner handler refuses a foreign namespace: `invalid_request` and the message is `schema.name namespace must match request.app_id`. A missing or empty name is the owner handler's refusal. On the owner socket `app_id` is required. A missing or empty value is `app_id is required`.
-- `intent` is `catalog_sync`. Omit it for that value. `retention` sits beside `schema`, not inside it. It has `ttl_days` or `ttl_ms` (a whole number of seconds, in milliseconds), and optional `confirm_expire_existing`.
+- On the app socket `declare_schema` takes an optional `app_id`. A present string is passed to the owner handler as that `app_id`. Omit the field and `app_id` is the calling app's id. The owner handler requires that name to be `{app_id}/{local}`, or a local name with no slash, which it prefixes with the app id. An app places a schema in another namespace by setting `app_id` to that namespace, with two cross-namespace limits: `retention` is only allowed on the calling app's own namespace (otherwise 403 `permission_denied`), and key marks (each declared field's `key`) merge additively onto the installed schema — existing marks are always preserved when omitted, new sparse marks may be added on unmarked fields (up to the 16-key limit), and attempting to modify or clear an already-installed mark is refused with 403 `permission_denied`. Those same cross-namespace limits apply on the owner socket (`owner.sock`) whenever the caller passes the optional `X-LastDB-App` header with a value different from `app_id` (used e.g. by `lastdb app install` on `POST /api/v2/apps/declare-schema` and `POST /app/v6/x/databases` `declare_schema`); omit `X-LastDB-App` on `owner.sock` for unattributed owner authority. Without `app_id`, the owner handler refuses a foreign namespace: `invalid_request` and the message is `schema.name namespace must match request.app_id`. A missing or empty name is the owner handler's refusal. On the owner socket `app_id` is required. A missing or empty value is `app_id is required`.
+- `intent` is `catalog_sync`. Omit it for that value. `retention` sits beside `schema`, not inside it. It has `ttl_ms` (required; milliseconds, at least one hour and at most 3650 days) and optional `confirm_expire_existing`.
 - `grant`, `grants`, `heads`, `relays`, and `bootstrap_relay` are answered on this node from the signed log. `grantee` is a 64-character lowercase hex node key, or `any` (public read, which only `read` can give). `role` is `read`, `submit`, or `write`. Every grant has a grant end, `until_ms`, in milliseconds since the epoch (exclusive): in the future and at most one grant period (`period_ms`, default 24 hours) ahead, and one period after signing when omitted. `period_ms` is a default of this call and not a field of the signed grant, which carries its end only. The reply to `grant` and `remove_member`, and each member of `grants`, name a grant's fields as the request and the signed entry do: `until_ms`, `period_ms` (the time from signing to the end), `renew_until_ms`. `renew_until_ms` (renew-until, in the future) asks owner devices to renew the grant: in each sync turn, an owner device renews a grant whose newest grant ends within half a period while renew-until is ahead, copying its role and renew-until. A role change is a new grant, so a weaker role applies from the next period. `remove_member` writes a grant that copies the grantee's newest grant with renew-until now: renewal stops, and access ends at the current grant end. The relay checks only `until_ms`. `grant` authors a publisher-signed `grant` entry with this node's key and device, accepts it locally, appends it to the signed log, and wakes sync. `entry_hash` and `writer_seq` name that entry, and `until_ms`, `period_ms` and `renew_until_ms` describe it. Grants only add: a grantee holds the strongest role among its grants still in force, and a grant ends only when its `until_ms` passes. There is no revoke, and a weaker grant does not narrow a stronger one. `grant` and `remove_member` are served where this node's key may make grants (`may.grant` of the row); where it may not, they are 403 with the message `this node's key may not sign that entry in this database`. An unknown database is 404. Before this database has published its first snapshot, `grant`, `remove_member`, and `publication_status` answer 503 `busy` with a `Retry-After` header and the message `this database must publish its first snapshot before signing authority entries`. The node signs no authority entry. Send the same call again after the wait.
 - `grants` lists each member (`signer`, its node key) with its strongest role in force now, and `until_ms`, the latest end among its grants of that role or stronger; `any_until_ms` is the latest end of public read. A key whose grants have all ended, and a key that was never granted, are absent. `any` is `read` while public read is in force. `heads` and `relays` read the owner-signed tips (each head: `stream`, `seq`, `entry_id`) and the latest signed relays entry. `bootstrap_relay` returns the first signed relay URL and is 404 when no relays entry is held. It does not store the URL. This node syncs with `LASTDB_RELAY_URL` when that is set, and otherwise with the LastDB Cloud API in its saved cloud credentials, which serves `/relay/v3`.
 - A write that becomes a proposal (see [Write](#write): HTTP 202, `pending`) is signed as a `proposal` entry on this node's own stream and put in the spool of the store, which sync sends. `submission_seq` is that entry's `seq` on this node's stream. No record is written. Only a member with a `submit` grant signs proposals; a member with a `write` grant writes directly on its own stream and does not propose. The revision a replace or delete names is the revision this node shows for the record. The node signs it as the stamp of the write that won that record in its store, and the node that decides checks it against the stamp its own store keeps, so it matches across nodes even though each node keeps its own record revision. For a proposer with a `submit` grant, a node that decides accepts a create, and a replace or delete only when the proposer created the record (the record's `created_by` is the proposer) and the expected state holds. A proposal that is declined (for example when the expected state no longer holds) is cited in a `heads` entry and ends `not_accepted`. Before it signs a proposal, this node runs that same rule on it, from what its own store holds (its role now, the record's `created_by`, the record's state). A change that would not be accepted is refused at once: nothing is signed, nothing is sent, and `write_status` answers `unknown` for the id. With a `submit` grant, a replace or delete of a record another node created is 403 `not_record_creator`. A change whose expected state the record does not have (a create of a record that exists, a replace or delete at a revision the record is not at, or of a record that is gone) is 409 `expected_state_mismatch`; read the record again and make a new change. Do not retry either as it is. The check is a prediction: a change that passes is sent, and it can still end `not_accepted` when the record changes before it is decided. An `Idempotency-Key` already used for another mutation is 409 `conflict`. An entry the node cannot confirm is 503 `busy` with the message `shared mutation was not confirmed` and `Retry-After`. `write_status` answers `{ok, mutation_id, status}` from the rows of the store, for any database: `pending` while undecided, `published` once a node that decides incorporated it, `not_accepted` once it was declined (both are final), and `unknown` for an id under which this node signed no write that waits (a write the node applied itself does not wait).
@@ -605,10 +597,10 @@ requires the extension.
 - `grant`, `remove_member`, `share_link`, a schema declaration, and `POST /api/v2/backup/snapshot` are owner-only operations (served where this node owns the database, i.e. signed its birth, and refused with 403 for any member grant including `write`). The messages name the key: `this node's key may not sign that entry in this database` (grant, remove_member), `this node's key may not share this database` (share_link), `this node's key may not change the schemas of this database` (a schema declaration, seed or drop), `this node's key may not publish a snapshot or sweep the relay storage of this database`. `grants`, `heads`, `relays` and `bootstrap_relay` read the signed chain of any database of the node.
 - Every database — the default database included — follows one sharing rule with no exemptions: what the signed grants let this node's key do there (`may.grant`). A default database, a database this node made, and a database that a restore brought back are all the same case: the node holds the key that signed its birth, so it may make grants and mint a `share_link`. A node keeps no sharing spec and a restore needs none. A link is made only where this node owns the database (its key signed the birth, `may.grant`); otherwise the refusal is 403 `this node's key may not share this database`. Accepting a link that names a database this node already owns (default or otherwise) is refused uniformly with 400 `database selector already in use`. App access declarations cover schemas and extensions. A database-bound launch sets the scope for that connection.
 - `role` is `read`, `submit` or `write`. The key that signed the birth reports `write`. A public `any` grant gives `read`. A key whose grants have all ended has no role, and the row omits `role` unless public `any: read` is in force. The list reads it from the grants the store holds. It does not call the cloud. The row field `state` is `ready` when this node holds the signed birth of the database, and `restoring` otherwise.
-- A received database in `list`, and the `database` object from `accept`, includes `publish`. An owned database omits it. `pending` is how many of this node's signed entries the relay has not yet acknowledged: the signed log entries past the upload cursor. It is null until a path in this process reads the log and records the count, including after a restart. It is 0 when the registration is not a signed log. A number is the count last recorded. The list does not open a store to read it. `last_attempt` is null until this process tries to upload that log, and null again after a restart. It is `{at, outcome, status}`. `at` is RFC 3339 UTC with second precision. `outcome` is `confirmed`, `refused`, or `unconfirmed`. `status` is `{"kind": "http", "status": <HTTP status>}` when the relay answered, `{"kind": "failure", "reason": <reason>}` when the turn stopped before that answer (for example `no_credentials`), or null when the attempt failed before a status. `confirmed` means the relay accepted the append batch. `refused` is HTTP 401 or HTTP 403. Any other unconfirmed append stays past the upload cursor and is retried.
+- A received database in `list`, and the `database` object from `accept`, includes `publish`. An owned database omits it. `pending` is how many of this node's signed entries the relay has not yet acknowledged: the signed log entries past the upload cursor. It is null until a path in this process reads the log and records the count, including after a restart. It is 0 when the registration is not a signed log. A number is the count last recorded. The list does not open a store to read it. `last_attempt` is null until this process tries to upload that log, and null again after a restart. It is `{at_ms, outcome, status}`. `at_ms` is the attempt time in milliseconds since the Unix epoch. `outcome` is `confirmed`, `refused`, or `unconfirmed`. `status` is `{"kind": "http", "status": <HTTP status>}` when the relay answered, `{"kind": "failure", "reason": <reason>}` when the turn stopped before that answer (for example `no_credentials`), or null when the attempt failed before a status. `confirmed` means the relay accepted the append batch. `refused` is HTTP 401 or HTTP 403. Any other unconfirmed append stays past the upload cursor and is retried.
 - Record reads and writes in a named database stay on `/app/v6/read` and `/app/v6/write` under the app's schema grants. This extension adds none.
 - The call does not serve backup, cloud, status, registration, or members.
-- The app socket does not serve `POST /api/v2/databases/{database}/apps/declare-schema`. An app places a schema with `declare_schema`.
+- The app socket does not serve `POST /api/v2/apps/declare-schema`. An app places a schema with `declare_schema`.
 
 ## Errors
 
@@ -1173,9 +1165,9 @@ capability sockets outside the home (`POST /api/v2/apps/bind`).
   `X-LastDB-App`. An app id the node has no grant for is refused with
   `permission_denied` and the message `the app socket needs a registered app`.
   On the owner socket (`owner.sock`), `X-LastDB-App` is optional and is honored
-  for caller attribution on `declare_schema`, `POST /api/v2/apps/declare-schema`,
-  and `POST /api/v2/databases/{id}/apps/declare-schema` (applying cross-namespace
-  `retention` and key mark limits whenever `X-LastDB-App != app_id`).
+  for caller attribution on `declare_schema` and `POST /api/v2/apps/declare-schema`
+  (applying cross-namespace `retention` and key mark limits whenever
+  `X-LastDB-App != app_id`).
   While the app is still installed, `lastdb app install <app>`, `lastdb app
   upgrade <app>`, or a rollback registers the grant again. The registry poll
   does not. `lastdb app remove <app>` drops the grant on purpose. An app id is
@@ -1206,10 +1198,9 @@ capability sockets outside the home (`POST /api/v2/apps/bind`).
   paths. Record reads and writes use `/app/v6/read` and `/app/v6/write`, for every
   database. No other call writes a record or signs a proposal (see Sharing).
 - The installer places one schema on the personal database with
-  `POST /api/v2/apps/declare-schema`. The same body placed in one database this
-  node owns is `POST /api/v2/databases/{id}/apps/declare-schema`. The app socket
-  does not serve that path. An app places a schema with `declare_schema` on
-  `POST /app/v6/x/databases`.
+  `POST /api/v2/apps/declare-schema`. The same body with a `database` member
+  places it in one database this node owns. The app socket does not serve that
+  path. An app places a schema with `declare_schema` on `POST /app/v6/x/databases`.
 
 ## A field marked as an alternate key
 
@@ -1223,13 +1214,13 @@ reports the marks in its map `field_keys`.
 
 ```
 "fields": {
-  "state":      { "type": "String",
+  "state":      { "type": "string",
                   "key": { "alternate_key": { "order_by": [ "severity",
                     { "field": "updated_at", "order": "largest_first" }, "slug" ] } } },
-  "symptom":    { "type": "String", "key": { "alternate_key": true } },
-  "updated_at": { "type": "DateTime", "key": { "sorted": "largest_first" } },
-  "severity":   { "type": "Integer" },
-  "slug":       { "type": "String" } }
+  "symptom":    { "type": "string", "key": { "alternate_key": true } },
+  "updated_at": { "type": "date_time", "key": { "sorted": "largest_first" } },
+  "severity":   { "type": "integer" },
+  "slug":       { "type": "string" } }
 ```
 
 - `"alternate_key": true` finds records by the field's value.
@@ -1238,11 +1229,12 @@ reports the marks in its map `field_keys`.
   field name, or `{ "field": f, "order": "largest_first" }`. At most 8 parts.
 - `"sorted": "ascending"` or `"largest_first"` lists every record in the
   field's order. A field is an alternate key or sorted, not both.
-- Each part is ordered by its field's type: an Integer as a number, a DateTime
-  by the instant, a Date by the day, a Boolean false before true, a String as
-  text. Largest first is for Integer, Date, DateTime and Boolean. Records that
+- Each part is ordered by its field's type: an `integer` as a number, a
+  `date_time` by the instant, a `date` by the day, a `boolean` false before
+  true, a `string` as text. Largest first is for `integer`, `date`, `date_time`
+  and `boolean`. Records that
   tie on every part come in the order of their primary key.
-- A mark names declared fields with a declared type. A Float or a Number field
+- A mark names declared fields with a declared type. A `float` or a `number` field
   cannot be a key or an order part; the declaration is refused with that
   reason. A schema has at most 16 keys, marked fields and sorted fields
   together. `record_keys` holds only `primary`: a declaration that sends
@@ -1316,23 +1308,26 @@ A read through a marked field:
 ## Place a schema in an owned database
 
 `POST /api/v2/apps/declare-schema` writes the schema into the personal database.
-To place that same schema in a named database this node owns, send the same
-body to the database path. The reply is the same object.
+To place that same schema in a named database this node owns, add the
+`database` member to the same body. The reply is the same object.
 
 ```
-POST /api/v2/databases/{id}/apps/declare-schema
+POST /api/v2/apps/declare-schema
 
-{ "app_id": "social", "schema": { "name": "social/Comment",
+{ "database": "work", "app_id": "social", "schema": { "name": "social/Comment",
   "record_keys": { "primary": { "kind": "hash" } },
   "fields": {
-    "id":   { "type": "String", "description": "comment id", "version": 1 },
-    "text": { "type": "String", "description": "comment text", "version": 1 } } } }
+    "id":   { "type": "string", "description": "comment id", "version": 1 },
+    "text": { "type": "string", "description": "comment text", "version": 1 } } } }
 ```
 
 `schema` is the declaration. `fields` maps each field name to an object with
 a required `type` and optional `key` (the field's alternate-key or sort mark),
 `description`, `classifications` (a list), `interest_category`, and `version`
-(1 when omitted). Beside `fields`, a declaration has `name`, `record_keys`
+(1 when omitted). A `type` is one of `string`, `integer`, `float`, `number`,
+`boolean`, `null`, `any`, `date` and `date_time`, or a one-key object:
+`{"array": T}`, `{"map": T}` (any keys, values of type T),
+`{"object": {"name": T, ...}}` or `{"one_of": [T, ...]}`. Beside `fields`, a declaration has `name`, `record_keys`
 (required), and optional `descriptive_name`, `purpose_statement`, and
 `file_required`. The layout follows `record_keys.primary.kind`. The node
 computes the field hashes and the schema id. Any other member, such as the old
@@ -1368,7 +1363,7 @@ Schema declarations follow a two-level model — **Declaration (by hash,
   that name:
   - **Immutable core (HTTP 409 on mismatch):** `owner_app_id`,
     `descriptive_name`, `file_required`, primary key shape
-    (`record_keys.primary`), types of overlapping fields (except `Any` narrowing
+    (`record_keys.primary`), types of overlapping fields (except `any` narrowing
     to a concrete type), and conflicting non-empty field descriptions
     (omitting an optional description on an already-installed field preserves
     the installed description).
@@ -1392,7 +1387,7 @@ Schema declarations follow a two-level model — **Declaration (by hash,
     while preserving extra fields and marks from other declarations that are
     absent from it.
 
-- `{id}` is the id or the name of a database of this node. The schema is
+- `database` is the id or the name of a database of this node. The schema is
   stored in that database, and its log records the schema with kind `schema`,
   signed on this node's own stream.
 - The call is owner-only: it is served on databases this node owns (the birth
@@ -1401,10 +1396,11 @@ Schema declarations follow a two-level model — **Declaration (by hash,
   schemas. Where this node is not the owner, the answer is 403 with the message
   `this node's key may not change the schemas of this database`. An id this node
   does not know answers 404 and the body is `database is not registered on this node`.
+  Without `database` the call places the schema in the personal database.
 - A registered app that sends this path to the app socket gets `not_found`
   and the message `the app socket serves only the app API`.
-- `POST /api/v2/schemas/declare` and `POST /api/v2/databases/{id}/schemas/declare`
-  are not routes.
+- `POST /api/v2/schemas/declare` and every `/api/v2/databases/{id}/...` path of a
+  schema or store route are not routes.
 
 ### Request counts
 
@@ -1535,7 +1531,7 @@ covers (a line covers the minute before it), the call table with a mean
 column (total over count), the schema table, the write phase table, and the
 commit log. `slowest` is the slowest single request in the window's lines.
 `--by-count` sorts as for `lastdb ops`. `--json` prints the sum: a `window`
-object (`since_secs`, `from_ts`, `to_ts`, `lines`, `daemons`, `builds`,
+object (`since_ms`, `from_ms`, `to_ms`, `lines`, `daemons`, `builds`,
 `skipped_lines`, `skipped_files`), `calls` with `mean_ns`, `schemas`,
 `write_phases`, and `commit_log` with `mean_flush_micros`,
 `max_memory_commits`, and `max_memory_bytes`. `GET /api/v2/ops` does not take a
@@ -1553,15 +1549,15 @@ A key that may do neither is refused. No call exists for one kind of database:
 `submit`, `change` and `submission_status` do not exist, and a node keeps no sharing spec.
 
 ```
-POST /api/v2/databases/{id}/write/status
-{ "mutation_id": "<uuid>" }
+POST /app/v6/x/databases
+{ "action": "write_status", "database": "<id>", "mutation_id": "<uuid>" }
 
 200
 { "mutation_id": "<uuid>", "status": "pending" }
 ```
 
 - This is the one status call of a write that waits, for any database of the
-  node. On the app socket it is the `databases` action `write_status`. Its
+  node, on the app socket and the owner socket alike. Its
   answer is `pending`, `published`, `not_accepted`, or `unknown`: `unknown`
   means this node signed no write that waits under that id (a write the node
   applied itself does not wait).

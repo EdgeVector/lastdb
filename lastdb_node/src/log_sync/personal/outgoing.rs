@@ -93,7 +93,7 @@ pub(super) fn record_streams_error(ctx: &Ctx<'_>, error: &str) {
             message.clone(),
             BlockedUploadStatus {
                 seq: status.acked + 1,
-                time: None,
+                time_ms: None,
                 reason: message,
             },
             owned(ctx),
@@ -147,13 +147,13 @@ fn oldest_blocked(
     if let Some((seq, time)) = first {
         return Some(BlockedUploadStatus {
             seq,
-            time,
+            time_ms: time,
             reason: reason.to_owned(),
         });
     }
     (head > acked).then(|| BlockedUploadStatus {
         seq: acked + 1,
-        time: None,
+        time_ms: None,
         reason: reason.to_owned(),
     })
 }

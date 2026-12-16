@@ -51,15 +51,10 @@ fn deadline_exceeded(ctx: &AccessContext, budget: Duration) -> Error {
 #[must_use]
 pub(in crate::exec) fn route_budget(matched: &Matched) -> Duration {
     let admin = matched.is::<DbSchemasRoute>()
-        || matched.is::<DatabaseDbSchemasRoute>()
         || matched.is::<DbDeleteLedgerRoute>()
-        || matched.is::<DatabaseDbDeleteLedgerRoute>()
         || matched.is::<DbAlternateKeysRoute>()
-        || matched.is::<DatabaseDbAlternateKeysRoute>()
         || matched.is::<AppsDeclareSchemaRoute>()
-        || matched.is::<DatabaseAppsDeclareSchemaRoute>()
         || matched.is::<DropSchemaRoute>()
-        || matched.is::<DatabaseDropSchemaRoute>()
         || matched.is::<BackupSnapshotStatusRoute>()
         || matched.is::<BackupSnapshotRequestRoute>()
         || matched.is::<CloudWakeRoute>();
@@ -67,7 +62,7 @@ pub(in crate::exec) fn route_budget(matched: &Matched) -> Duration {
         admin_handler_timeout()
     } else if matched.is::<StatusRoute>() || matched.is::<OpsRoute>() {
         Duration::from_secs(2)
-    } else if matched.is::<AdminShedRoute>() || matched.is::<DatabaseAdminShedRoute>() {
+    } else if matched.is::<AdminShedRoute>() {
         Duration::from_secs(60)
     } else if matched.is::<SystemBootRoute>() {
         Duration::from_secs(1)

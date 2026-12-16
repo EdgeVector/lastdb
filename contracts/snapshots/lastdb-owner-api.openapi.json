@@ -435,10 +435,14 @@
       },
       "AppDeclareSchemaRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/v2/apps/declare-schema` (and `/api/v2/databases/{database}/apps/declare-schema`) request body.",
+        "description": "`POST /api/v2/apps/declare-schema` request body.",
         "properties": {
           "app_id": {
             "type": "string"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName",
+            "description": "The database to act on. Omitted: the default database."
           },
           "intent": {
             "const": "catalog_sync"
@@ -1742,7 +1746,8 @@
             "minimum": 0,
             "type": "integer"
           },
-          "process_start_ts": {
+          "process_start_ms": {
+            "description": "When this job started, in milliseconds since the Unix epoch. A process that restarted\nitself in place keeps the time of its first start.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -1754,7 +1759,7 @@
         },
         "required": [
           "pid",
-          "process_start_ts",
+          "process_start_ms",
           "build",
           "restart_cause"
         ],
@@ -1861,7 +1866,8 @@
             },
             "type": "array"
           },
-          "uptime_secs": {
+          "uptime_ms": {
+            "description": "How long the daemon has run, in milliseconds.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -1872,7 +1878,7 @@
           }
         },
         "required": [
-          "uptime_secs",
+          "uptime_ms",
           "calls",
           "schemas"
         ],
@@ -1938,8 +1944,8 @@
             "minimum": 0,
             "type": "integer"
           },
-          "from_ts": {
-            "description": "Unix seconds of the oldest line; null when the window holds no line.",
+          "from_ms": {
+            "description": "The time of the oldest line, in milliseconds since the Unix epoch; null when the window\nholds no line.",
             "oneOf": [
               {
                 "type": "null"
@@ -1958,7 +1964,8 @@
             "minimum": 0,
             "type": "integer"
           },
-          "since_secs": {
+          "since_ms": {
+            "description": "The length of the window, in milliseconds.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -1976,8 +1983,8 @@
             "minimum": 0,
             "type": "integer"
           },
-          "to_ts": {
-            "description": "Unix seconds of the window end; null when the window holds no line.",
+          "to_ms": {
+            "description": "The time of the window end, in milliseconds since the Unix epoch; null when the window\nholds no line.",
             "oneOf": [
               {
                 "type": "null"
@@ -1992,9 +1999,9 @@
           }
         },
         "required": [
-          "since_secs",
-          "from_ts",
-          "to_ts",
+          "since_ms",
+          "from_ms",
+          "to_ms",
           "lines",
           "daemons",
           "builds",
@@ -2628,6 +2635,13 @@
         ],
         "type": "object"
       },
+      "DatabaseName": {
+        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is \"database is not registered on this node\". Every database can be read where this node's key may read. /app/v6/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /app/v6/x/changes serves every database of the node.",
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_-]+$",
+        "type": "string"
+      },
       "DatabaseRowState": {
         "description": "Lifecycle state of a database row.",
         "oneOf": [
@@ -2644,17 +2658,15 @@
         ],
         "x-lastdb-open": true
       },
-      "DatabaseWriteStatusRequest": {
+      "DatabaseScopeRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/v2/databases/{database}/write/status` request body.",
+        "description": "Body of an owner `POST` route that takes only the database: `POST /api/v2/admin/shed` and\n`POST /api/v2/db/flush`. An empty body is the default database.",
         "properties": {
-          "mutation_id": {
-            "type": "string"
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName",
+            "description": "The database to act on. Omitted: the default database."
           }
         },
-        "required": [
-          "mutation_id"
-        ],
         "type": "object"
       },
       "DatabasesDatabaseReply": {
@@ -2818,10 +2830,13 @@
       },
       "DatabasesPublishAttempt": {
         "additionalProperties": true,
-        "description": "The last relay upload attempt for one received database. It is kept in memory and is absent again after a restart. at is RFC 3339 UTC with second precision. outcome is confirmed when the relay accepted the append batch, refused on HTTP 401 or 403, or unconfirmed otherwise. status is the HTTP status when the relay answered, no_credentials when the node had no usable cloud credentials, or null when the attempt failed before a status.",
+        "description": "The last relay upload attempt for one received database. It is kept in memory and is absent again after a restart. at_ms is the attempt time in milliseconds since the Unix epoch. outcome is confirmed when the relay accepted the append batch, refused on HTTP 401 or 403, or unconfirmed otherwise. status is the HTTP status when the relay answered, no_credentials when the node had no usable cloud credentials, or null when the attempt failed before a status.",
         "properties": {
-          "at": {
-            "type": "string"
+          "at_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           },
           "outcome": {
             "enum": [
@@ -2880,7 +2895,7 @@
           }
         },
         "required": [
-          "at",
+          "at_ms",
           "outcome",
           "status"
         ],
@@ -2888,24 +2903,22 @@
       },
       "DatabasesRetention": {
         "additionalProperties": false,
-        "description": "ttl_days or ttl_ms (whole seconds, in milliseconds), not both. It sits beside schema, not inside it.",
+        "description": "Retention of one schema. It sits beside schema, not inside it.",
         "properties": {
           "confirm_expire_existing": {
             "type": "boolean"
           },
-          "ttl_days": {
-            "format": "int64",
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
           "ttl_ms": {
+            "description": "How long a record is kept, in milliseconds: at least one hour, at most 3650 days.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
         },
+        "required": [
+          "ttl_ms"
+        ],
         "type": "object"
       },
       "DatabasesSchema": {
@@ -2944,40 +2957,6 @@
         ],
         "type": "object"
       },
-      "DatabasesShareLinkReply": {
-        "additionalProperties": true,
-        "description": "The owner open-material envelope. link is one opaque token, not a URL. An app may carry it inside its own message.",
-        "properties": {
-          "database": {
-            "type": "string"
-          },
-          "link": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "database",
-          "link"
-        ],
-        "type": "object"
-      },
-      "DatabasesStatusReply": {
-        "additionalProperties": true,
-        "description": "write_status.",
-        "properties": {
-          "mutation_id": {
-            "type": "string"
-          },
-          "status": {
-            "$ref": "#/components/schemas/PendingWriteState"
-          }
-        },
-        "required": [
-          "mutation_id",
-          "status"
-        ],
-        "type": "object"
-      },
       "DbAlternateKeysAction": {
         "description": "The `action` of `POST /api/v2/db/alternate-keys`.",
         "oneOf": [
@@ -3010,6 +2989,10 @@
         "properties": {
           "action": {
             "$ref": "#/components/schemas/DbAlternateKeysAction"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName",
+            "description": "The database to act on. Omitted: the default database."
           },
           "schema": {
             "type": "string"
@@ -3320,6 +3303,10 @@
         "additionalProperties": false,
         "description": "`POST /api/v2/db/cleanup` request body.",
         "properties": {
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName",
+            "description": "The database to act on. Omitted: the default database."
+          },
           "request_id": {
             "type": "string"
           }
@@ -3342,7 +3329,7 @@
           "complete": {
             "type": "boolean"
           },
-          "completed_at": {
+          "completed_at_ms": {
             "oneOf": [
               {
                 "type": "null"
@@ -3395,7 +3382,7 @@
               "null"
             ]
           },
-          "requested_at": {
+          "requested_at_ms": {
             "oneOf": [
               {
                 "type": "null"
@@ -3436,9 +3423,9 @@
           "scope",
           "main_home",
           "cas_home",
-          "requested_at",
+          "requested_at_ms",
           "target",
-          "completed_at",
+          "completed_at_ms",
           "completed_through",
           "merge_steps_since_resume",
           "main",
@@ -3504,8 +3491,12 @@
         "additionalProperties": true,
         "description": "One delete audit ledger row.",
         "properties": {
-          "at": {
-            "type": "string"
+          "at_ms": {
+            "description": "When the delete ran, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           },
           "caller": {
             "type": "string"
@@ -3534,7 +3525,7 @@
         },
         "required": [
           "verb",
-          "at",
+          "at_ms",
           "caller",
           "schema",
           "key_fingerprint",
@@ -3915,6 +3906,10 @@
           "cursor": {
             "type": "string"
           },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName",
+            "description": "The database to act on. Omitted: the default database."
+          },
           "hash_partitions": {
             "items": {
               "type": "string"
@@ -3987,9 +3982,12 @@
           "heavy": {
             "type": "boolean"
           },
-          "measured_at": {
-            "description": "RFC 3339 UTC timestamp.",
-            "type": "string"
+          "measured_at_ms": {
+            "description": "When the report was measured, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           },
           "per_schema": {
             "items": {
@@ -4023,7 +4021,7 @@
           }
         },
         "required": [
-          "measured_at",
+          "measured_at_ms",
           "heavy",
           "per_schema",
           "total_logical_bytes",
@@ -4083,6 +4081,10 @@
         "additionalProperties": false,
         "description": "Optional `POST /api/v2/db/storage` request body when `LASTDB_SNAPSHOT_TIMING` is enabled.",
         "properties": {
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName",
+            "description": "The database to act on. Omitted: the default database."
+          },
           "inventory": {
             "type": "boolean"
           }
@@ -4213,9 +4215,11 @@
             "description": "The one app the key may publish; absent when it may publish any app of the account.",
             "type": "string"
           },
-          "created_at": {
+          "created_at_ms": {
+            "description": "When the key was created, in milliseconds since the Unix epoch.",
             "format": "int64",
             "maximum": 9007199254740991,
+            "minimum": 0,
             "type": "integer"
           },
           "delegate_key": {
@@ -4225,8 +4229,8 @@
           "is_active": {
             "type": "boolean"
           },
-          "last_used_at": {
-            "description": "Null when the key was never used.",
+          "last_used_at_ms": {
+            "description": "When the key was last used, in milliseconds since the Unix epoch. Null when the key was\nnever used.",
             "oneOf": [
               {
                 "type": "null"
@@ -4234,6 +4238,7 @@
               {
                 "format": "int64",
                 "maximum": 9007199254740991,
+                "minimum": 0,
                 "type": "integer"
               }
             ]
@@ -4244,8 +4249,8 @@
         },
         "required": [
           "prefix",
-          "created_at",
-          "last_used_at",
+          "created_at_ms",
+          "last_used_at_ms",
           "is_active"
         ],
         "type": "object"
@@ -4254,9 +4259,11 @@
         "additionalProperties": true,
         "description": "`lastdb cloud developer-key create --save --json`: the key is saved, not printed.",
         "properties": {
-          "created_at": {
+          "created_at_ms": {
+            "description": "When the key was created, in milliseconds since the Unix epoch.",
             "format": "int64",
             "maximum": 9007199254740991,
+            "minimum": 0,
             "type": "integer"
           },
           "environment": {
@@ -4276,7 +4283,7 @@
           "saved",
           "key_file",
           "prefix",
-          "created_at",
+          "created_at_ms",
           "environment"
         ],
         "type": "object"
@@ -4285,9 +4292,11 @@
         "additionalProperties": true,
         "description": "`lastdb cloud developer-key create --json` without `--save`: the key itself is printed.",
         "properties": {
-          "created_at": {
+          "created_at_ms": {
+            "description": "When the key was created, in milliseconds since the Unix epoch.",
             "format": "int64",
             "maximum": 9007199254740991,
+            "minimum": 0,
             "type": "integer"
           },
           "environment": {
@@ -4307,7 +4316,7 @@
           "saved",
           "key",
           "prefix",
-          "created_at",
+          "created_at_ms",
           "environment"
         ],
         "type": "object"
@@ -4391,6 +4400,10 @@
         "additionalProperties": false,
         "description": "Drop one schema by name.",
         "properties": {
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName",
+            "description": "The database to act on. Omitted: the default database."
+          },
           "must_exist": {
             "description": "Refuse with 404 when no schema is installed under that name.",
             "type": "boolean"
@@ -4446,6 +4459,10 @@
         "additionalProperties": false,
         "description": "Drop every schema one app owns.",
         "properties": {
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName",
+            "description": "The database to act on. Omitted: the default database."
+          },
           "must_exist": {
             "description": "Refuse with 404 when the app owns no installed schema.",
             "type": "boolean"
@@ -4483,7 +4500,8 @@
             "minimum": 0,
             "type": "integer"
           },
-          "clearing_hold_days": {
+          "clearing_hold_ms": {
+            "description": "How long an earning is pending before it clears, in milliseconds.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -4533,7 +4551,7 @@
           "cleared_cents",
           "credited_cents",
           "clawed_back_cents",
-          "clearing_hold_days"
+          "clearing_hold_ms"
         ],
         "type": "object"
       },
@@ -4632,7 +4650,7 @@
         "x-lastdb-retry": {
           "attempts": 4,
           "first_delay_ms": 50,
-          "max_wait_secs": 10,
+          "max_wait_ms": 10000,
           "timeout_ms": 30000
         },
         "x-lastdb-retryable": [
@@ -5390,8 +5408,8 @@
             },
             "type": "array"
           },
-          "timeout_s": {
-            "description": "Seconds before the step is stopped. Default 30.",
+          "timeout_ms": {
+            "description": "Milliseconds before the step is stopped, from 1000 to 600000. Default 30000.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -5552,7 +5570,8 @@
           "databases": {
             "$ref": "#/components/schemas/StatusDatabasesSummary"
           },
-          "process_start_ts": {
+          "process_start_ms": {
+            "description": "When the daemon started, in milliseconds since the Unix epoch.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -5578,7 +5597,8 @@
               }
             ]
           },
-          "uptime_secs": {
+          "uptime_ms": {
+            "description": "How long the daemon has run, in milliseconds.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -5587,8 +5607,8 @@
         },
         "required": [
           "build",
-          "process_start_ts",
-          "uptime_secs",
+          "process_start_ms",
+          "uptime_ms",
           "uds",
           "app_socket",
           "cloud_sync",
@@ -5892,25 +5912,6 @@
         ],
         "type": "object"
       },
-      "PendingWriteState": {
-        "description": "What became of a write that waits for a node that may decide it.",
-        "oneOf": [
-          {
-            "enum": [
-              "pending",
-              "published",
-              "not_accepted"
-            ],
-            "type": "string"
-          },
-          {
-            "const": "unknown",
-            "description": "This node signed no pending write under that id.",
-            "type": "string"
-          }
-        ],
-        "x-lastdb-open": true
-      },
       "PrepareStopCancelReply": {
         "additionalProperties": true,
         "description": "`POST /api/v2/system/prepare-stop/cancel` reply body (raw JSON, no `ok` envelope).",
@@ -6186,9 +6187,11 @@
               "null"
             ]
           },
-          "created_at": {
+          "created_at_ms": {
+            "description": "When the key was created, in milliseconds since the Unix epoch.",
             "format": "int64",
             "maximum": 9007199254740991,
+            "minimum": 0,
             "type": "integer"
           },
           "delegate_key": {
@@ -6209,7 +6212,7 @@
         },
         "required": [
           "app_id",
-          "created_at",
+          "created_at_ms",
           "delegate_key",
           "environment",
           "prefix",
@@ -6493,14 +6496,10 @@
           },
           "record_keys": {
             "$ref": "#/components/schemas/SchemaRecordKeys"
-          },
-          "schema_type": {
-            "$ref": "#/components/schemas/SchemaType"
           }
         },
         "required": [
           "name",
-          "schema_type",
           "fields"
         ],
         "type": "object"
@@ -6557,19 +6556,19 @@
         "x-lastdb-open": true
       },
       "SchemaFieldValueType": {
-        "description": "A field type. A bare name, or a one-key object for Array, Map, Object and OneOf. A reader\ntakes a name, or a one-key object, that it does not know as [`Self::Unknown`].",
+        "description": "A field type. A bare snake_case name, or a one-key object for array, map, object and\none_of. A reader takes a name, or a one-key object, that it does not know as\n[`Self::Unknown`].",
         "oneOf": [
           {
             "enum": [
-              "String",
-              "Integer",
-              "Float",
-              "Number",
-              "Boolean",
-              "Null",
-              "Any",
-              "Date",
-              "DateTime"
+              "string",
+              "integer",
+              "float",
+              "number",
+              "boolean",
+              "null",
+              "any",
+              "date",
+              "date_time"
             ],
             "type": "string"
           },
@@ -6577,12 +6576,12 @@
             "additionalProperties": false,
             "description": "Array of the element type.",
             "properties": {
-              "Array": {
+              "array": {
                 "$ref": "#/components/schemas/SchemaFieldValueType"
               }
             },
             "required": [
-              "Array"
+              "array"
             ],
             "type": "object"
           },
@@ -6590,12 +6589,12 @@
             "additionalProperties": false,
             "description": "Object with any keys and values of this type.",
             "properties": {
-              "Map": {
+              "map": {
                 "$ref": "#/components/schemas/SchemaFieldValueType"
               }
             },
             "required": [
-              "Map"
+              "map"
             ],
             "type": "object"
           },
@@ -6603,7 +6602,7 @@
             "additionalProperties": false,
             "description": "Object with these named fields; a missing field is checked as null.",
             "properties": {
-              "Object": {
+              "object": {
                 "additionalProperties": {
                   "$ref": "#/components/schemas/SchemaFieldValueType"
                 },
@@ -6611,7 +6610,7 @@
               }
             },
             "required": [
-              "Object"
+              "object"
             ],
             "type": "object"
           },
@@ -6619,7 +6618,7 @@
             "additionalProperties": false,
             "description": "A value that matches any one variant.",
             "properties": {
-              "OneOf": {
+              "one_of": {
                 "items": {
                   "$ref": "#/components/schemas/SchemaFieldValueType"
                 },
@@ -6627,7 +6626,7 @@
               }
             },
             "required": [
-              "OneOf"
+              "one_of"
             ],
             "type": "object"
           }
@@ -6656,7 +6655,7 @@
       },
       "SchemaListRow": {
         "additionalProperties": true,
-        "description": "One schema of GET /api/v2/schemas and of the databases schemas action. Without\ninclude_full only name, descriptive_name, purpose_statement, schema_type, record_keys,\nfields, identity_hash, owner_app_id and state come from the definition; include_full\nadds the other definition fields.",
+        "description": "One schema of GET /api/v2/schemas and of the databases schemas action. Without\ninclude_full only name, descriptive_name, purpose_statement, record_keys,\nfields, identity_hash, owner_app_id and state come from the definition; include_full\nadds the other definition fields.",
         "properties": {
           "definition": {
             "description": "With include_definitions. The wire form the definition id hashes; null when the schema is not loaded.",
@@ -6782,16 +6781,12 @@
           "record_keys": {
             "$ref": "#/components/schemas/SchemaRecordKeys"
           },
-          "schema_type": {
-            "$ref": "#/components/schemas/SchemaType"
-          },
           "state": {
             "$ref": "#/components/schemas/SchemaState"
           }
         },
         "required": [
           "name",
-          "schema_type",
           "fields",
           "state"
         ],
@@ -6938,19 +6933,6 @@
         ],
         "x-lastdb-open": true
       },
-      "SchemaType": {
-        "description": "Stored schema layout.",
-        "oneOf": [
-          {
-            "enum": [
-              "Hash",
-              "HashRange"
-            ],
-            "type": "string"
-          }
-        ],
-        "x-lastdb-open": true
-      },
       "SchemaWithState": {
         "additionalProperties": true,
         "description": "GET /api/v2/schema/{name}: the stored definition with its state.",
@@ -7049,16 +7031,12 @@
           "record_keys": {
             "$ref": "#/components/schemas/SchemaRecordKeys"
           },
-          "schema_type": {
-            "$ref": "#/components/schemas/SchemaType"
-          },
           "state": {
             "$ref": "#/components/schemas/SchemaState"
           }
         },
         "required": [
           "name",
-          "schema_type",
           "fields",
           "state"
         ],
@@ -7149,6 +7127,10 @@
         "additionalProperties": false,
         "description": "`POST /api/v2/schemas/seed-system` request body.",
         "properties": {
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName",
+            "description": "The database to act on. Omitted: the default database."
+          },
           "isolated_copy": {
             "type": "boolean"
           },
@@ -7361,7 +7343,8 @@
             "minimum": 0,
             "type": "integer"
           },
-          "time": {
+          "time_ms": {
+            "description": "The entry's time in milliseconds; null when the node has not read the entry.",
             "oneOf": [
               {
                 "type": "null"
@@ -7377,7 +7360,7 @@
         },
         "required": [
           "seq",
-          "time",
+          "time_ms",
           "reason"
         ],
         "type": "object"
@@ -7814,7 +7797,7 @@
             "type": "boolean"
           },
           "needs": {
-            "description": "The LastDB version the entry says it needs (`0.24.0`), when that is newer than this\nLastDB: \"needs LastDB `needs` or newer; this is `versions.this`\". Absent when the entry\nnames no newer version.",
+            "description": "The protocol feature level the entry needs, in decimal (`3`), when it is above the level\nthis LastDB reads (`versions.this`). Levels are u16 values from the one `FEATURES` table of\nthe mutation log protocol, not LastDB release versions. Absent when the entry needs no\nhigher level.",
             "type": "string"
           },
           "seq": {
@@ -8199,24 +8182,19 @@
       },
       "StatusStreamVersions": {
         "additionalProperties": true,
-        "description": "The LastDB versions one stream showed this node, under\n`cloud_sync.databases.<id>.versions.streams`. Every signed entry carries the LastDB version\nthat signed it and the oldest LastDB that understands it.",
+        "description": "The protocol feature level one stream showed this node, under\n`cloud_sync.databases.<id>.versions.streams`. Every signed entry carries the level it needs:\na u16 from the one `FEATURES` table of the mutation log protocol, not a LastDB release version.",
         "properties": {
           "needs": {
-            "description": "The highest LastDB version that an entry this node read of the stream needs.",
+            "description": "The highest protocol feature level, in decimal, that an entry this node read of the\nstream needs.",
             "type": "string"
           },
           "stream": {
             "description": "The stream: `<signer key>:<stream id>`.",
             "type": "string"
-          },
-          "written_by": {
-            "description": "The LastDB version that signed the newest entry this node read of the stream.",
-            "type": "string"
           }
         },
         "required": [
           "stream",
-          "written_by",
           "needs"
         ],
         "type": "object"
@@ -8579,7 +8557,7 @@
       },
       "StatusVersions": {
         "additionalProperties": true,
-        "description": "The LastDB versions in one database as this node sees them, under\n`cloud_sync.databases.<id>.versions`: its own, and what each stream it read showed. It is a\nreadout only; no version here is a basis for access.",
+        "description": "The protocol feature levels in one database as this node sees them, under\n`cloud_sync.databases.<id>.versions`: its own, and what each stream it read showed. Levels are\nu16 values from the one `FEATURES` table of the mutation log protocol, written in decimal; they\nare not LastDB release versions. It is a readout only; no level here is a basis for access.",
         "properties": {
           "streams": {
             "description": "One row for each stream of the database that this node read from a relay, by stream.",
@@ -8589,7 +8567,7 @@
             "type": "array"
           },
           "this": {
-            "description": "The LastDB version of this node: what it signs as `written_by`, and what it compares\nthe `needs` of an entry with.",
+            "description": "The highest protocol feature level this node reads, in decimal: what it compares the\n`needs` of an entry with.",
             "type": "string"
           }
         },
@@ -8687,8 +8665,19 @@
           "detail": {
             "type": "string"
           },
-          "finished_at": {
-            "type": "string"
+          "finished_at_ms": {
+            "description": "When the attempt finished, in milliseconds since the Unix epoch; null when the history\nline names no finish time.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "format": "int64",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
           },
           "from": {
             "type": "string"
@@ -8696,8 +8685,12 @@
           "result": {
             "type": "string"
           },
-          "started_at": {
-            "type": "string"
+          "started_at_ms": {
+            "description": "When the attempt started, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           },
           "step": {
             "type": "string"
@@ -8710,8 +8703,8 @@
           }
         },
         "required": [
-          "started_at",
-          "finished_at",
+          "started_at_ms",
+          "finished_at_ms",
           "from",
           "to",
           "trigger",
@@ -8990,8 +8983,8 @@
         "additionalProperties": true,
         "description": "The stop window of the service job in [`UpgradeStatusJson`].",
         "properties": {
-          "granted_secs": {
-            "description": "Seconds the service manager waits before it kills the node; null is no limit.",
+          "granted_ms": {
+            "description": "Milliseconds the service manager waits before it kills the node; null is no limit.",
             "oneOf": [
               {
                 "type": "null"
@@ -9004,21 +8997,21 @@
               }
             ]
           },
-          "needed_secs": {
-            "description": "Seconds a clean stop of the node needs.",
+          "needed_ms": {
+            "description": "Milliseconds a clean stop of the node needs.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "source": {
-            "description": "The setting `granted_secs` was read from.",
+            "description": "The setting `granted_ms` was read from.",
             "type": "string"
           }
         },
         "required": [
-          "granted_secs",
-          "needed_secs",
+          "granted_ms",
+          "needed_ms",
           "source"
         ],
         "type": "object"
@@ -9090,7 +9083,7 @@
     }
   },
   "info": {
-    "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi -- --owner`. Do not edit: change the types under `contracts/lastdb_api`. Owner-only control and maintenance API served on `owner.sock`. info.version is the node api_version; any change to this document changes it. The owner socket also serves every `/app/v6/*` route of `contracts/snapshots/lastdb-app-api.openapi.json` without requiring `X-LastDB-App` or enforcing the app body cap (an `X-LastDB-App` header is honored on `declare_schema`, `/api/v2/apps/declare-schema`, and `/api/v2/databases/{database}/apps/declare-schema` to apply cross-namespace `retention` and `field_keys` limits when it differs from `app_id`). A request object is closed; a reply object and a CLI output are open (additionalProperties true), and a reader ignores a member it does not know. Every refusal is an ErrorEnvelope.",
+    "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi -- --owner`. Do not edit: change the types under `contracts/lastdb_api`. Owner-only control and maintenance API served on `owner.sock`. info.version is the node api_version; any change to this document changes it. The owner socket also serves every `/app/v6/*` route of `contracts/snapshots/lastdb-app-api.openapi.json` without requiring `X-LastDB-App` or enforcing the app body cap (an `X-LastDB-App` header is honored on `declare_schema` and `/api/v2/apps/declare-schema` to apply cross-namespace `retention` and `field_keys` limits when it differs from `app_id`). A request object is closed; a reply object and a CLI output are open (additionalProperties true), and a reader ignores a member it does not know. Every refusal is an ErrorEnvelope.",
     "title": "LastDB owner socket API",
     "version": "2"
   },
@@ -9111,6 +9104,16 @@
             "x-lastdb-header-source": "client_name"
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabaseScopeRequest"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -9127,7 +9130,8 @@
           }
         },
         "summary": "Run immediate retention shedding.",
-        "x-lastdb-reply": "AdminShedReply"
+        "x-lastdb-reply": "AdminShedReply",
+        "x-lastdb-request": "DatabaseScopeRequest"
       }
     },
     "/api/v2/apps/bind": {
@@ -9629,935 +9633,6 @@
         "x-lastdb-request": "AcceptDatabaseLinkRequest"
       }
     },
-    "/api/v2/databases/{database}/admin/shed": {
-      "post": {
-        "operationId": "databaseAdminShed",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminShedReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Run immediate retention shedding.",
-        "x-lastdb-reply": "AdminShedReply"
-      }
-    },
-    "/api/v2/databases/{database}/apps/declare-schema": {
-      "post": {
-        "operationId": "databaseAppsDeclareSchema",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Optional calling app attribution. When present and different from app_id, cross-namespace retention and field_keys limits apply.",
-            "in": "header",
-            "name": "X-LastDB-App",
-            "required": false,
-            "schema": {
-              "pattern": "^[a-z0-9-]{1,40}$",
-              "type": "string"
-            },
-            "x-lastdb-header-source": "app_id"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AppDeclareSchemaRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AppDeclareSchemaReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Declare an app-owned schema.",
-        "x-lastdb-reply": "AppDeclareSchemaReply",
-        "x-lastdb-request": "AppDeclareSchemaRequest"
-      }
-    },
-    "/api/v2/databases/{database}/db/alternate-keys": {
-      "post": {
-        "operationId": "databaseDbAlternateKeys",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DbAlternateKeysRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DbAlternateKeysReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Check or rebuild alternate-key rows.",
-        "x-lastdb-reply": "DbAlternateKeysReply",
-        "x-lastdb-request": "DbAlternateKeysRequest"
-      }
-    },
-    "/api/v2/databases/{database}/db/cleanup": {
-      "get": {
-        "operationId": "databaseDbCleanupStatus",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DbCleanupReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Read native disk cleanup status.",
-        "x-lastdb-reply": "DbCleanupReply"
-      },
-      "post": {
-        "operationId": "databaseDbCleanupRequest",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DbCleanupRequest"
-              }
-            }
-          },
-          "required": false
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DbCleanupReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Trigger native disk cleanup.",
-        "x-lastdb-reply": "DbCleanupReply",
-        "x-lastdb-request": "DbCleanupRequest"
-      }
-    },
-    "/api/v2/databases/{database}/db/delete-ledger": {
-      "get": {
-        "operationId": "databaseDbDeleteLedger",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Most entries to return. Default and cap 10000.",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "format": "int64",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DbDeleteLedgerReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "List recent record delete tombstones.",
-        "x-lastdb-reply": "DbDeleteLedgerReply",
-        "x-lastdb-request": "DeleteLedgerQuery"
-      }
-    },
-    "/api/v2/databases/{database}/db/flush": {
-      "post": {
-        "operationId": "databaseDbFlush",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DbFlushReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Flush pending native storage writes to disk.",
-        "x-lastdb-reply": "DbFlushReply"
-      }
-    },
-    "/api/v2/databases/{database}/db/schema-retention": {
-      "post": {
-        "operationId": "databaseDbSchemaRetention",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DbSchemaRetentionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DbSchemaRetentionReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Inspect or update schema TTL retention policy.",
-        "x-lastdb-reply": "DbSchemaRetentionReply",
-        "x-lastdb-request": "DbSchemaRetentionRequest"
-      }
-    },
-    "/api/v2/databases/{database}/db/schemas": {
-      "get": {
-        "operationId": "databaseDbSchemas",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DbSchemasReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Report physical schema storage statistics.",
-        "x-lastdb-reply": "DbSchemasReply"
-      }
-    },
-    "/api/v2/databases/{database}/db/storage": {
-      "get": {
-        "operationId": "databaseDbStorageGet",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DbStorageReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Read native disk pack status.",
-        "x-lastdb-reply": "DbStorageReply"
-      },
-      "post": {
-        "operationId": "databaseDbStoragePost",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DbStorageRequest"
-              }
-            }
-          },
-          "required": false
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DbStorageReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Read native disk pack status with optional timing diagnostics.",
-        "x-lastdb-reply": "DbStorageReply",
-        "x-lastdb-request": "DbStorageRequest"
-      }
-    },
-    "/api/v2/databases/{database}/schema/{name}": {
-      "get": {
-        "operationId": "databaseGetSchema",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          },
-          {
-            "description": "URL-encoded schema name (single path segment, no slash).",
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "pattern": "^[^/]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SchemaDetailReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Read one schema and its alternate-key fill states.",
-        "x-lastdb-reply": "SchemaDetailReply"
-      }
-    },
-    "/api/v2/databases/{database}/schemas": {
-      "get": {
-        "operationId": "databaseListSchemas",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Include definition_id and field_keys.",
-            "in": "query",
-            "name": "include_definition_ids",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "description": "Include the stored definition the definition id hashes.",
-            "in": "query",
-            "name": "include_definitions",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "description": "Include every definition field of each schema.",
-            "in": "query",
-            "name": "include_full",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SchemasListReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "List loaded schemas.",
-        "x-lastdb-reply": "SchemasListReply",
-        "x-lastdb-request": "ListSchemasQuery"
-      }
-    },
-    "/api/v2/databases/{database}/schemas/drop": {
-      "post": {
-        "operationId": "databaseDropSchema",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DropSchemaRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DropSchemaReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Drop a schema or all schemas owned by an app.",
-        "x-lastdb-reply": "DropSchemaReply",
-        "x-lastdb-request": "DropSchemaRequest"
-      }
-    },
-    "/api/v2/databases/{database}/schemas/seed-system": {
-      "post": {
-        "operationId": "databaseSeedSystemSchema",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SeedSystemSchemaRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SeedSystemSchemaReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Seed a system schema.",
-        "x-lastdb-reply": "SeedSystemSchemaReply",
-        "x-lastdb-request": "SeedSystemSchemaRequest"
-      }
-    },
-    "/api/v2/databases/{database}/share/link": {
-      "post": {
-        "operationId": "databaseShareLink",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DatabasesShareLinkReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Mint a share link for a database.",
-        "x-lastdb-reply": "DatabasesShareLinkReply"
-      }
-    },
-    "/api/v2/databases/{database}/write/status": {
-      "post": {
-        "operationId": "databaseWriteStatus",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DatabaseWriteStatusRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DatabasesStatusReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Poll the decision status of a pending write proposal.",
-        "x-lastdb-reply": "DatabasesStatusReply",
-        "x-lastdb-request": "DatabaseWriteStatusRequest"
-      }
-    },
     "/api/v2/db/alternate-keys": {
       "post": {
         "operationId": "dbAlternateKeys",
@@ -10616,6 +9691,15 @@
               "type": "string"
             },
             "x-lastdb-header-source": "client_name"
+          },
+          {
+            "description": "The database to act on. Omitted: the default database.",
+            "in": "query",
+            "name": "database",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10634,7 +9718,8 @@
           }
         },
         "summary": "Read native disk cleanup status.",
-        "x-lastdb-reply": "DbCleanupReply"
+        "x-lastdb-reply": "DbCleanupReply",
+        "x-lastdb-request": "DatabaseScopeQuery"
       },
       "post": {
         "operationId": "dbCleanupRequest",
@@ -10695,6 +9780,15 @@
             "x-lastdb-header-source": "client_name"
           },
           {
+            "description": "The database to act on. Omitted: the default database.",
+            "in": "query",
+            "name": "database",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Most entries to return. Default and cap 10000.",
             "in": "query",
             "name": "limit",
@@ -10742,6 +9836,16 @@
             "x-lastdb-header-source": "client_name"
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabaseScopeRequest"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -10758,7 +9862,8 @@
           }
         },
         "summary": "Flush pending native storage writes to disk.",
-        "x-lastdb-reply": "DbFlushReply"
+        "x-lastdb-reply": "DbFlushReply",
+        "x-lastdb-request": "DatabaseScopeRequest"
       }
     },
     "/api/v2/db/schema-retention": {
@@ -10819,6 +9924,15 @@
               "type": "string"
             },
             "x-lastdb-header-source": "client_name"
+          },
+          {
+            "description": "The database to act on. Omitted: the default database.",
+            "in": "query",
+            "name": "database",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10837,7 +9951,8 @@
           }
         },
         "summary": "Report physical schema storage statistics.",
-        "x-lastdb-reply": "DbSchemasReply"
+        "x-lastdb-reply": "DbSchemasReply",
+        "x-lastdb-request": "DatabaseScopeQuery"
       }
     },
     "/api/v2/db/storage": {
@@ -10853,6 +9968,15 @@
               "type": "string"
             },
             "x-lastdb-header-source": "client_name"
+          },
+          {
+            "description": "The database to act on. Omitted: the default database.",
+            "in": "query",
+            "name": "database",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10871,7 +9995,8 @@
           }
         },
         "summary": "Read native disk pack status.",
-        "x-lastdb-reply": "DbStorageReply"
+        "x-lastdb-reply": "DbStorageReply",
+        "x-lastdb-request": "DatabaseScopeQuery"
       },
       "post": {
         "operationId": "dbStoragePost",
@@ -11009,6 +10134,15 @@
               "pattern": "^[^/]+$",
               "type": "string"
             }
+          },
+          {
+            "description": "The database to act on. Omitted: the default database.",
+            "in": "query",
+            "name": "database",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -11027,7 +10161,8 @@
           }
         },
         "summary": "Read one schema and its alternate-key fill states.",
-        "x-lastdb-reply": "SchemaDetailReply"
+        "x-lastdb-reply": "SchemaDetailReply",
+        "x-lastdb-request": "DatabaseScopeQuery"
       }
     },
     "/api/v2/schemas": {
@@ -11043,6 +10178,15 @@
               "type": "string"
             },
             "x-lastdb-header-source": "client_name"
+          },
+          {
+            "description": "The database to act on. Omitted: the default database.",
+            "in": "query",
+            "name": "database",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           },
           {
             "description": "Include definition_id and field_keys.",

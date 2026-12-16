@@ -85,10 +85,6 @@ def one_case(node, database, label, grantee, schema):
         require(status == 403 and MAY_NOT_SHARE in shown, f"{label}: a link answered HTTP {status} {shown[:300]}")
     else:
         require(status == 200 and reply.get("link"), f"{label}: a link answered HTTP {status} {shown[:300]}")
-        if row["default"]:
-            owner_status, owner_reply = call(node, "POST", "/api/share/link", database)
-            require(owner_status == 200 and owner_reply.get("link"),
-                    f"{label}: a link on the owner socket answered HTTP {owner_status} {owner_reply!r}")
     linked = status
     status, reply = call(node, "POST", "/api/backup/snapshot", None, {"database": database})
     if may["snapshot"]:

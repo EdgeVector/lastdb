@@ -259,7 +259,7 @@ fn create_key(home: &Path, app: Option<&str>, json: bool) -> Result<(), String> 
     if json {
         let mut created = PublishKeyCreatedJson {
             app_id: app.map(str::to_owned),
-            created_at: issued.created_at,
+            created_at_ms: issued.created_at_ms,
             delegate_key: delegation.delegate_key,
             environment: issued.env.as_str().to_owned(),
             prefix: issued.prefix,
@@ -282,7 +282,7 @@ fn create_key(home: &Path, app: Option<&str>, json: bool) -> Result<(), String> 
             format!("Publisher key: {publisher_key}"),
             format!("Delegate key:  {}", delegation.delegate_key),
             format!("App scope:     {scope}"),
-            format!("Created at:    {}", issued.created_at),
+            format!("Created at:    {} ms", issued.created_at_ms),
             format!(
                 "Store Publish key in CI as {PUBLISH_KEY_ENV}; revoke anytime with: lastdb app publish-key revoke {}",
                 issued.prefix
@@ -319,13 +319,13 @@ fn list_keys(home: &Path, json: bool) -> Result<(), String> {
     for item in &keys {
         let state = if item.is_active { "active" } else { "revoked" };
         let used = item
-            .last_used_at
-            .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
+            .last_used_at_ms
+            .map_or_else(|| "never".to_owned(), |ms| ms.to_string());
         let scope = item.app_id.as_deref().unwrap_or("*");
         let delegate = item.delegate_key.as_deref().unwrap_or("-");
         println!(
-            "{}\t{state}\tapp={scope}\tdelegate={delegate}\tcreated_at={}\tlast_used_at={used}",
-            item.prefix, item.created_at
+            "{}\t{state}\tapp={scope}\tdelegate={delegate}\tcreated_at_ms={}\tlast_used_at_ms={used}",
+            item.prefix, item.created_at_ms
         );
     }
     Ok(())

@@ -248,7 +248,9 @@ Every method is generated. A method takes the route's path parameters first, the
   `databasesCreateAction`, `databasesGrantAction`, ...) and `mailbox<Action>Action`
   (`mailboxSignAction`, `mailboxSealAction`, ...). Each returns the reply type of its action.
 - The owner socket routes, named by their operation id: `version`, `status`, `listSchemas`,
-  `getSchema(name)`, `databasesCreate`, `databaseListSchemas(database)`, ...
+  `getSchema(name)`, `databasesCreate`, ... A schema or store route names a database in its
+  request: `listSchemas({ database })`, `appsDeclareSchema({ database, app_id, schema })`. Omit
+  `database` for the default database.
 - `checkVersion()` and `withAppId(appId)`.
 
 An app started by the LastDB launcher runs on the app socket. The launcher sets

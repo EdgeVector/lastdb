@@ -63,8 +63,8 @@ marks are the map `field_keys`, one entry for each marked field:
 
 ```
 "fields": ["state", "symptom", "goal_slug", "updated_at", "severity", "slug"],
-"field_types": { "state": "String", "symptom": "String", "goal_slug": { "OneOf": ["String", "Null"] },
-                 "updated_at": "DateTime", "severity": "Integer", "slug": "String" },
+"field_types": { "state": "string", "symptom": "string", "goal_slug": { "one_of": ["string", "null"] },
+                 "updated_at": "date_time", "severity": "integer", "slug": "string" },
 "field_keys": {
   "state":      { "alternate_key": { "order_by": [ "severity",
                                                    { "field": "updated_at", "order": "largest_first" },

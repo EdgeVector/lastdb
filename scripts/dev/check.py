@@ -273,9 +273,9 @@ def check_steps(steps, directory, env, sandbox_profile=None):
         argv = ["/usr/bin/sandbox-exec", "-p", sandbox_profile, *raw_argv] if sandbox_profile else raw_argv
         with check_process(argv, step_env, directory=directory, stdout=sys.stderr) as child:
             try:
-                code = child.wait(timeout=step["timeout_s"])
+                code = child.wait(timeout=step["timeout_ms"] / 1000)
             except subprocess.TimeoutExpired:
-                raise RuntimeError(f"step {index} ({raw_argv[0]}) timed out after {step['timeout_s']} seconds") from None
+                raise RuntimeError(f"step {index} ({raw_argv[0]}) timed out after {step['timeout_ms']} ms") from None
             if code not in step["accept_exit"]:
                 raise RuntimeError(f"step {index} ({raw_argv[0]}) exited {code}; expected {step['accept_exit']}")
 

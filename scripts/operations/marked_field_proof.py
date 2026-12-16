@@ -43,8 +43,8 @@ import v1_records as v1  # noqa: E402
 
 APP = "markedproof"
 SCHEMA = f"{APP}/Item"
-TYPES = {"id": "String", "state": "String", "severity": {"OneOf": ["Integer", "Null"]},
-         "updated": "DateTime", "title": "String", "weight": "Float", "note": "String"}
+TYPES = {"id": "string", "state": "string", "severity": {"one_of": ["integer", "null"]},
+         "updated": "date_time", "title": "string", "weight": "float", "note": "string"}
 MARKS = {"state": {"alternate_key": {"order_by": ["severity", {"field": "updated", "order": "largest_first"},
                                                   "title"]}},
          "title": {"alternate_key": True},
@@ -62,7 +62,7 @@ def schema(marks=None, types=None, alternates=None):
     marks = MARKS if marks is None else marks
     field_types = dict(types or TYPES)
     for name in marks:
-        field_types.setdefault(name, "String")
+        field_types.setdefault(name, "string")
     descriptions = {name: "Marked field proof " + name for name in (types or TYPES)}
     keys = {"primary": {"kind": "hash"}}
     body = v1.contract.declared_schema("Item", keys, field_types, descriptions, marks)

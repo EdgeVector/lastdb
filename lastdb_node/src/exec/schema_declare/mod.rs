@@ -70,23 +70,10 @@ fn calling_app_id(header: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn manifest_retention(retention: &DatabasesRetention) -> Result<ManifestRetention, HostError> {
-    Ok(ManifestRetention {
-        ttl_days: retention.ttl_days,
-        ttl_seconds: retention.ttl_ms.map(whole_seconds).transpose()?,
+fn manifest_retention(retention: &DatabasesRetention) -> ManifestRetention {
+    ManifestRetention {
+        ttl_ms: retention.ttl_ms,
         confirm_expire_existing: retention.confirm_expire_existing,
-    })
-}
-
-/// A retention TTL of the API, in milliseconds, as the whole seconds the store keeps.
-pub(in crate::exec) fn whole_seconds(ttl_ms: u64) -> Result<u64, HostError> {
-    if ttl_ms.is_multiple_of(1000) {
-        Ok(ttl_ms / 1000)
-    } else {
-        Err(HostError::new(
-            lastdb_api::ErrorCode::InvalidRequest,
-            format!("ttl_ms {ttl_ms} is not a whole number of seconds"),
-        ))
     }
 }
 
@@ -97,11 +84,7 @@ pub(in crate::exec) async fn declare(
     caller: Option<&str>,
     host: &Host,
 ) -> Result<AppDeclareSchemaReply, Error> {
-    let retention = request
-        .retention
-        .as_ref()
-        .map(manifest_retention)
-        .transpose()?;
+    let retention = request.retention.as_ref().map(manifest_retention);
     if let Some(ret) = retention {
         ret.ttl()
             .map_err(|e| HostError::new(lastdb_api::ErrorCode::InvalidRequest, e))?;
@@ -224,7 +207,7 @@ async fn load_owned(
     let runtime = outcome.schema().name.as_str();
     let checked = match layout {
         Some(lay) => Some(
-            check_retention(host, d, runtime, lay.ttl_seconds, lay.range_keyed)
+            check_retention(host, d, runtime, lay.ttl_ms, lay.range_keyed)
                 .await
                 .map_err(|e| HostError::new(lastdb_api::ErrorCode::Conflict, e))?,
         ),

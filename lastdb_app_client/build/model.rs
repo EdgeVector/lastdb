@@ -19,7 +19,7 @@ const SOCKET_KEYS: [&str; 6] = [
     "app_socket",
     "app_env",
 ];
-const RETRY_KEYS: [&str; 4] = ["attempts", "first_delay_ms", "max_wait_secs", "timeout_ms"];
+const RETRY_KEYS: [&str; 4] = ["attempts", "first_delay_ms", "max_wait_ms", "timeout_ms"];
 const METHODS: [&str; 2] = ["get", "post"];
 
 pub type Fallible<T> = Result<T, String>;

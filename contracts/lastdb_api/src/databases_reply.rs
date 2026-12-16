@@ -28,12 +28,12 @@ impl schemars::JsonSchema for PositiveInt {
     }
 }
 
-/// The last relay upload attempt for one received database. It is kept in memory and is absent again after a restart. at is RFC 3339 UTC with second precision. outcome is confirmed when the relay accepted the append batch, refused on HTTP 401 or 403, or unconfirmed otherwise. status is the HTTP status when the relay answered, no_credentials when the node had no usable cloud credentials, or null when the attempt failed before a status.
+/// The last relay upload attempt for one received database. It is kept in memory and is absent again after a restart. at_ms is the attempt time in milliseconds since the Unix epoch. outcome is confirmed when the relay accepted the append batch, refused on HTTP 401 or 403, or unconfirmed otherwise. status is the HTTP status when the relay answered, no_credentials when the node had no usable cloud credentials, or null when the attempt failed before a status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesPublishAttempt {
-    pub at: String,
+    pub at_ms: u64,
     pub outcome: PublishOutcome,
     #[cfg_attr(feature = "schema", schemars(with = "NullablePublishStatus"))]
     pub status: Option<PublishStatus>,

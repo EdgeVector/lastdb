@@ -38,6 +38,31 @@ impl Client {
         self
     }
 
+    /// Talk to a daemon whose owner API predates the `database` member of the schema and
+    /// store routes (owner API 1): it names a database in the path,
+    /// `<owner prefix>/databases/{database}/<route>`. Only the home copy, which reads a
+    /// released build, sends that form; the request then carries no `database` member.
+    #[must_use]
+    pub(crate) fn previous_database_path(mut self, database: &str) -> Self {
+        self.previous_database = Some(database.to_owned());
+        self
+    }
+
+    /// The path of owner route `R` with the database segment of [`Self::previous_database_path`].
+    pub(super) fn previous_database_route<R: Route>(&self, path: String) -> String {
+        let (Some(database), Surface::Owner) = (&self.previous_database, R::INFO.surface) else {
+            return path;
+        };
+        match path.strip_prefix(lastdb_api::OWNER_PREFIX) {
+            Some(rest) => format!(
+                "{}/databases/{}{rest}",
+                lastdb_api::OWNER_PREFIX,
+                super::percent_encode(database)
+            ),
+            None => path,
+        }
+    }
+
     /// The pre-v5 app namespace of the explicit home migration client, for an alias path.
     pub(super) fn legacy_path<R: Route>(&self, path: String) -> String {
         if let (Some((current, legacy)), Surface::App) = (&self.legacy_app_routes, R::INFO.surface)

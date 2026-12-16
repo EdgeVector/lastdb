@@ -18,30 +18,22 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from strict_move_reads import call, catalog, keys_of, selector  # noqa: E402
+from strict_move_reads import call, catalog, keys_of, selector, wire_keys, wire_type  # noqa: E402
 
 READ_BATCH = 64
 ID_MAP_KIND = "lastdb-home-move-id-map"
 
 
 def schema_shape(row):
-    """What a copied schema must keep: its fields, its primary key, its marked fields, its field types."""
+    """What a copied schema must keep: its fields, its primary key, its marked fields, its field types. The
+    source lists types in its old names and the target in snake_case; both are compared in the target's names.
+    The layout is part of record_keys.primary.kind."""
     definition = row.get("definition") or {}
-    keys = dict(definition.get("record_keys") or {})
+    keys = wire_keys(definition.get("record_keys"))
     keys.pop("alternates", None)
-    fields = definition.get("fields") or []
-    # Listing may still use a fields list, or a fields map after #2591.
-    names = sorted(fields if isinstance(fields, dict) else fields)
-    if isinstance(fields, dict):
-        field_types = {n: fields[n].get("type") for n in fields if "type" in fields[n]} or None
-        field_keys = {n: fields[n]["key"] for n in fields if "key" in fields[n]} or None
-        schema_type = "HashRange" if (keys.get("primary") or {}).get("kind") == "hash_range" else "Hash"
-    else:
-        field_types = definition.get("field_types") or None
-        field_keys = row.get("field_keys") or None
-        schema_type = definition.get("schema_type")
-    return {"fields": names, "schema_type": schema_type, "record_keys": keys,
-            "field_keys": field_keys, "field_types": field_types}
+    types = {name: wire_type(kind) for name, kind in (definition.get("field_types") or {}).items()}
+    return {"fields": sorted(definition.get("fields") or []), "record_keys": keys,
+            "field_keys": row.get("field_keys") or None, "field_types": types or None}
 
 
 def read_rows(sock, schema, keys, db, file_dir=None):

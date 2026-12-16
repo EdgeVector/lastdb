@@ -224,7 +224,7 @@ impl Ops {
         self.writes.add(times);
     }
 
-    pub(crate) fn snapshot(&self, uptime_secs: u64) -> lastdb_api::CliOpsJson {
+    pub(crate) fn snapshot(&self, uptime_ms: u64) -> lastdb_api::CliOpsJson {
         let tables = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let mut calls: Vec<lastdb_api::OpsCallRow> =
             tables.calls.iter().map(view::call_row).collect();
@@ -234,7 +234,7 @@ impl Ops {
         view::sort_calls(&mut calls);
         view::sort_schemas(&mut schemas);
         lastdb_api::CliOpsJson {
-            uptime_secs,
+            uptime_ms,
             calls,
             schemas,
             write_phases: Some(self.writes.value()),

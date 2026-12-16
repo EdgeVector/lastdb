@@ -26,24 +26,24 @@
       "record_keys": {
         "primary": {
           "kind": "hash_range",
-          "range_type": "String"
+          "range_type": "string"
         }
       },
       "fields": {
         "list_id": {
-          "type": "String",
+          "type": "string",
           "description": "List that holds the item. This is the hash of the key."
         },
         "item_id": {
-          "type": "String",
+          "type": "string",
           "description": "Time-ordered identifier of the item. This is the range of the key."
         },
         "item_text": {
-          "type": "String",
+          "type": "string",
           "description": "What to buy."
         },
         "item_state": {
-          "type": "String",
+          "type": "string",
           "key": {
             "alternate_key": true
           },
@@ -60,7 +60,7 @@
           "install",
           "--frozen-lockfile"
         ],
-        "timeout_s": 300
+        "timeout_ms": 300000
       }
     ],
     "links": [
@@ -75,7 +75,7 @@
           "./bin/example-shared-list",
           "--version"
         ],
-        "timeout_s": 10
+        "timeout_ms": 10000
       }
     ]
   }

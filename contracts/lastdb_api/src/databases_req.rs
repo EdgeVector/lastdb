@@ -58,20 +58,14 @@ impl schemars::JsonSchema for GrantPeriodMs {
     }
 }
 
-/// ttl_days or ttl_ms (whole seconds, in milliseconds), not both. It sits beside schema, not inside it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Retention of one schema. It sits beside schema, not inside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesRetention {
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub ttl_days: Option<u64>,
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub ttl_ms: Option<u64>,
+    /// How long a record is kept, in milliseconds: at least one hour, at most 3650 days.
+    pub ttl_ms: u64,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]

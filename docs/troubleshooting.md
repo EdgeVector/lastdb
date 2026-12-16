@@ -72,7 +72,7 @@ After you change `lastdb-app.json` (a new schema field, for example), run
 | `run lastdb dev check from a directory containing lastdb-app.json` | Change to the app root. |
 | `app dev-install failed: <detail>` | The manifest or grant is wrong. The last stderr line of the install is in `<detail>`. Fix it and rerun. |
 | `step <n> (<command>) exited <code>; expected <codes>` | Your `prepare` or `probe` command failed. Run that command by hand in the checkout to see the full output. |
-| `step <n> (<command>) timed out after <s> seconds` | Raise `timeout_s` for that step in the manifest, or fix the command that hangs. |
+| `step <n> (<command>) timed out after <ms> ms` | Raise `timeout_ms` for that step in the manifest, or fix the command that hangs. |
 | `the app id changed during prepare` | A step rewrote `lastdb-app.json`. Steps must not edit the manifest. |
 | `... exited or did not become ready; see stderr` | The temporary node did not start in 60 seconds. Retry. If it repeats, open an issue. |
 

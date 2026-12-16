@@ -32,7 +32,7 @@ pub(crate) fn warm_set(running: bool, socket: &Path, budget: Duration) -> Option
     }
     let native = super::uds_client::Client::at(socket)
         .timeout(budget)
-        .get::<lastdb_api::route::DbStorageGetRoute>()
+        .call::<lastdb_api::route::DbStorageGetRoute>(&lastdb_api::DatabaseScopeQuery::default())
         .ok()?;
     let disk = native.native_disk;
     Some(CliWarmSet {

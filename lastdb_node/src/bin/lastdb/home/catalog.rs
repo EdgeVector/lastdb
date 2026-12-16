@@ -9,18 +9,16 @@ use lastdb_api::limits::headers::IDEMPOTENCY_KEY;
 use lastdb_api::limits::{READS_PER_REQUEST, READ_PAGE_CAP};
 use lastdb_api::read::{ReadByKey, ReadItem, ReadKeyList, ReadResult};
 use lastdb_api::route::{
-    AppsDeclareSchemaRoute, DatabaseAppsDeclareSchemaRoute, DatabaseListSchemasRoute,
-    DatabasesCreateRoute, DatabasesListRoute, DatabasesRoute, ListSchemasRoute, ReadRoute,
-    VersionRoute, WriteRoute,
+    AppsDeclareSchemaRoute, DatabasesCreateRoute, DatabasesListRoute, DatabasesRoute,
+    ListSchemasRoute, ReadRoute, VersionRoute, WriteRoute,
 };
-use lastdb_api::schema_parts::SchemaType;
 use lastdb_api::write::{OpCreate, WriteCreate, WriteItem, WriteReply, WriteRequest};
+use lastdb_api::Route;
 use lastdb_api::{
     AppDeclareSchemaRequest, CreateDatabaseRequest, DatabaseName, DatabaseSelector,
     DatabasesGrantsRequest, DatabasesListItem, DatabasesReply, DatabasesRequest, DatabasesSchema,
-    DeclaredField,
-    ErrorCode, Key, KeyInput, ListSchemasQuery, SchemaDefinition, SchemaFieldKey, SchemaListRow,
-    SchemaName, VersionReply,
+    DeclaredField, ErrorCode, Key, KeyInput, ListSchemasQuery, SchemaDefinition, SchemaFieldKey,
+    SchemaListRow, SchemaName, SchemaRecordKeyKind, VersionReply,
 };
 
 use crate::uds_client::{describe, Client};
@@ -31,6 +29,8 @@ struct AppNamespace {
     first_current: u32,
     current: String,
     legacy: String,
+    list_builds: Vec<String>,
+    pascal_map_builds: Vec<String>,
 }
 
 /// One primary key as `(hash, range)`.
@@ -48,12 +48,23 @@ pub(super) struct Endpoint {
 }
 
 impl Endpoint {
+    // Owner versions restarted at 1. Two pre-freeze nightlies also shared
+    // app API 6 with the current build before the catalog and route change.
+    fn previous_catalog(&self) -> bool {
+        self.version.app_api_version < 6
+            || self.namespace.list_builds.contains(&self.version.build)
+            || self
+                .namespace
+                .pascal_map_builds
+                .contains(&self.version.build)
+    }
+
     pub(super) fn connect(path: &Path) -> Result<Self, String> {
         let version = Client::at(path)
             .any_build()
             .timeout(lastdb_node::lastdb_uds::admin_handler_timeout())
             .get::<VersionRoute>()
-            .map_err(|error| format!("{}: {}", <VersionRoute as lastdb_api::Route>::PATH, describe(&error)))?;
+            .map_err(|error| format!("{}: {}", VersionRoute::PATH, describe(&error)))?;
         Ok(Self {
             namespace: serde_json::from_str(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -80,7 +91,7 @@ pub(super) fn client(socket: &Endpoint) -> Client {
 pub(super) fn database_rows(socket: &Endpoint) -> Result<Vec<DatabasesListItem>, String> {
     Ok(client(socket)
         .get::<DatabasesListRoute>()
-        .map_err(|error| format!("{}: {}", <DatabasesListRoute as lastdb_api::Route>::PATH, describe(&error)))?
+        .map_err(|error| format!("{}: {}", DatabasesListRoute::PATH, describe(&error)))?
         .databases)
 }
 
@@ -108,16 +119,20 @@ pub(super) fn catalog(
     socket: &Endpoint,
     database: Option<&str>,
 ) -> Result<BTreeMap<String, SchemaListRow>, String> {
+    let (client, database) = match database {
+        Some(db) if socket.previous_catalog() => (client(socket).previous_database_path(db), None),
+        db => (client(socket), db.map(str::to_owned)),
+    };
     let query = ListSchemasQuery {
+        database,
         include_full: Some(true),
         include_definition_ids: Some(true),
         include_definitions: Some(true),
     };
-    let reply = match database {
-        Some(db) => client(socket)
-            .param("database", db)
-            .call::<DatabaseListSchemasRoute>(&query),
-        None => client(socket).call::<ListSchemasRoute>(&query),
+    let reply = if socket.previous_catalog() {
+        client.call::<super::previous_catalog::PreviousCatalog>(&query)
+    } else {
+        client.call::<ListSchemasRoute>(&query)
     }
     .map_err(|error| format!("schemas: {}", describe(&error)))?;
     let mut out = BTreeMap::new();
@@ -142,7 +157,7 @@ pub(super) fn keys_of(
     let mut cursor = None;
     loop {
         let item = ReadItem::KeyList(ReadKeyList {
- kind: lastdb_api::ReadKindKeyList,
+            kind: lastdb_api::ReadKindKeyList,
             database: database.map(|db| DatabaseName(db.to_owned())),
             schema: SchemaName(schema.to_owned()),
             limit: Some(READ_PAGE_CAP),
@@ -235,35 +250,37 @@ pub(super) fn declare_schema(
     let app_id = schema_name
         .split_once('/')
         .map_or_else(|| schema_name.to_owned(), |(app, _)| app.to_owned());
+    let (client, database) = match database {
+        Some(db) if socket.previous_catalog() => (client(socket).previous_database_path(db), None),
+        db => (client(socket), db.map(str::to_owned)),
+    };
     let request = AppDeclareSchemaRequest {
+        database: database.map(DatabaseName),
         app_id,
         schema: to_declared(definition)?,
         intent: None,
         retention: None,
     };
-    let result = match database {
-        Some(db) => client(socket)
-            .param("database", db)
-            .call::<DatabaseAppsDeclareSchemaRoute>(&request),
-        None => client(socket).call::<AppsDeclareSchemaRoute>(&request),
-    };
-    result.map(|_| ()).map_err(|error| describe(&error))
+    client
+        .call::<AppsDeclareSchemaRoute>(&request)
+        .map(|_| ())
+        .map_err(|error| describe(&error))
 }
 
 /// The declaration that recreates a stored definition: each typed field with its key mark,
 /// description, classifications, interest category and version. The schema id depends only
 /// on the name, the primary key, the field types and file_required, so it does not move.
 fn to_declared(definition: &SchemaDefinition) -> Result<DatabasesSchema, String> {
-    if definition.schema_type == SchemaType::Unknown {
-        return Err(format!(
-            "schema_type {:?} cannot be declared; a declaration is Hash or HashRange",
-            definition.schema_type
-        ));
-    }
     let record_keys = definition
         .record_keys
         .clone()
         .ok_or_else(|| "the definition has no record_keys".to_owned())?;
+    if record_keys.primary.kind == SchemaRecordKeyKind::Unknown {
+        return Err(
+            "the primary key kind cannot be declared; a declaration is hash or hash_range"
+                .to_owned(),
+        );
+    }
     let fields = definition
         .field_types
         .iter()
@@ -304,7 +321,7 @@ pub(super) fn read_by_keys(
         .iter()
         .map(|key| {
             ReadItem::ByKey(ReadByKey {
- kind: lastdb_api::ReadKindKey,
+                kind: lastdb_api::ReadKindKey,
                 database: database.map(|db| DatabaseName(db.to_owned())),
                 schema: SchemaName(schema.to_owned()),
                 key: key_input(key),

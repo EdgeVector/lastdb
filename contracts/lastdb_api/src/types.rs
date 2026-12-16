@@ -176,7 +176,7 @@ impl schemars::JsonSchema for FieldValues {
     }
 }
 
-/// One typed value of an order_by part of a marked field: text, an integer, or a boolean. A Date or a DateTime is text in its usual form.
+/// One typed value of an order_by part of a marked field: text, an integer, or a boolean. A `date` or a `date_time` is text in its usual form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -198,7 +198,7 @@ impl schemars::JsonSchema for OrderValue {
 
     fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
-            "description": "One typed value of an order_by part of a marked field: text, an integer, or a boolean. A Date or a DateTime is text in its usual form.",
+            "description": "One typed value of an order_by part of a marked field: text, an integer, or a boolean. A `date` or a `date_time` is text in its usual form.",
             "type": ["string", "integer", "boolean"]
         })
     }

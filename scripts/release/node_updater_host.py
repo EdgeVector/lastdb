@@ -100,7 +100,7 @@ def call(sock, path, body=None):
     released build below app API 6 gets its own forms, unchecked: its version decides, never a
     refusal. Paths try the versioned contract route first, then the forms older builds serve."""
     method = "GET" if body is None else "POST"
-    app_api_version = _app_api_version(sock)
+    app_api_version, _ = _version(sock)
     released = app_api_version < app_namespace.BATCH_APP_API
     operation = None
     if path.startswith(app_namespace.CURRENT):
@@ -123,7 +123,7 @@ def call(sock, path, body=None):
     return reply
 
 
-def _app_api_version(sock):
+def _version(sock):
     # An upgrade or rollback replaces the daemon behind the same socket.
     # The pinned pre-strict writer has an older VersionReply (including a
     # capabilities map). Read its discriminator before selecting the contract.
@@ -137,7 +137,7 @@ def _app_api_version(sock):
     require(type(version) is int and version > 0, "missing or invalid app API version")
     if version >= app_namespace.FIRST_CURRENT and path == _contract().current_path("/api/version"):
         _contract().check_exchange("GET", "/api/version", None, status, raw)
-    return version
+    return version, reply.get("build")
 
 
 def _seed_old_list(sock, fields):
@@ -160,25 +160,24 @@ def _seed_old_list(sock, fields):
 
 
 def _seed_schema(sock):
-    """Seed the proof schema. Current builds take the `fields` map. A previous nightly that still
-    reports app API 6 (or higher) but predates the map refuses it as a map where a list is
-    expected; only that refusal gets the old list form, unchecked. Builds below the batch app
-    API take the list form directly."""
+    """Select the declaration from the signed build before sending any seed."""
     fields = ["id", "note"]
-    if _app_api_version(sock) < app_namespace.BATCH_APP_API:
+    form = app_namespace.schema_form(*_version(sock))
+    if form == "list":
         _seed_old_list(sock, fields)
         return
     schema = {
         "name": SCHEMA, "descriptive_name": SCHEMA, "record_keys": {"primary": {"kind": "hash"}},
-        "fields": {f: {"type": "String", "description": "Updater proof " + f, "version": 1} for f in fields},
+        "fields": {f: {"type": "string", "description": "Updater proof " + f, "version": 1} for f in fields},
     }
-    try:
-        call(sock, "/api/schemas/seed-system", {"isolated_copy": True, "schema": schema})
-    except Fail as error:
-        # Same app API as the map builds, so the version cannot tell them apart (#2591).
-        if "invalid type: map, expected a sequence" not in str(error):
-            raise
-        _seed_old_list(sock, fields)
+    body = {"isolated_copy": True, "schema": schema}
+    if form == "pascal_map":
+        for field in schema["fields"].values():
+            field["type"] = "String"
+        path, status, raw = _exchange(sock, "POST", _owner_path_candidates("/api/schemas/seed-system"), body)
+        require(status == 200, f"{path} refused the previous declaration: HTTP {status}: {raw[:300]!r}")
+        return
+    call(sock, "/api/schemas/seed-system", body)
 
 
 def seed_and_write(sock, value):

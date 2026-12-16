@@ -51,7 +51,17 @@ def previous_owner_path(path):
     return "/api/" + PREVIOUS_OWNER_PATHS.get(rest, rest)
 
 
-def previous_form(path, body, version):
+def schema_form(version, build):
+    """Only two signed nightlies share app API 6 with a different schema dialect.
+    Earlier releases use a list. Unknown builds must satisfy the current contract."""
+    if version < BATCH_APP_API or build in _RULE["list_builds"]:
+        return "list"
+    if build in _RULE["pascal_map_builds"]:
+        return "pascal_map"
+    return "current"
+
+
+def previous_form(path, body, version, build=None):
     """`body` as a build of app API `version` takes it.
 
     Before the batch, read items carry no `kind` and a key list is `keys_only`.
@@ -64,7 +74,8 @@ def previous_form(path, body, version):
     aliased = alias_form(path)
     # #2590: WriteRequest carries one optional database. Builds from before that expect
     # database on each mutation; a top-level database is an unknown field.
-    if aliased == f"{CURRENT}write" and body.get("database") is not None:
+    if (aliased == f"{CURRENT}write" and body.get("database") is not None
+            and version is not None and schema_form(version, build) == "list"):
         database = body["database"]
         return {"mutations": [{**item, "database": database} for item in body["mutations"]]}
     if version is None or version >= BATCH_APP_API or aliased != f"{CURRENT}read":

@@ -200,7 +200,8 @@ pub struct OpsWritePhases {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CliOpsJson {
-    pub uptime_secs: u64,
+    /// How long the daemon has run, in milliseconds.
+    pub uptime_ms: u64,
     pub calls: Vec<OpsCallRow>,
     pub schemas: Vec<OpsSchemaRow>,
     #[serde(default, deserialize_with = "crate::some")]
@@ -214,13 +215,16 @@ pub struct CliOpsJson {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CliOpsWindow {
-    pub since_secs: u64,
-    /// Unix seconds of the oldest line; null when the window holds no line.
+    /// The length of the window, in milliseconds.
+    pub since_ms: u64,
+    /// The time of the oldest line, in milliseconds since the Unix epoch; null when the window
+    /// holds no line.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub from_ts: Option<u64>,
-    /// Unix seconds of the window end; null when the window holds no line.
+    pub from_ms: Option<u64>,
+    /// The time of the window end, in milliseconds since the Unix epoch; null when the window
+    /// holds no line.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub to_ts: Option<u64>,
+    pub to_ms: Option<u64>,
     pub lines: u64,
     /// The count of daemon runs the lines come from.
     pub daemons: u64,

@@ -298,8 +298,8 @@ def _verify_seatbelt_status_and_cache(source, directory, prefix, exec_node, r10_
         "purpose_statement": "Synthetic item with alternate key for sandboxed status --check proof.",
         "record_keys": {"primary": {"kind": "hash"}},
         "fields": {
-            "item_id": {"type": "String", "description": "Primary item identifier."},
-            "tag": {"type": "String", "description": "Tag alternate key.", "key": {"alternate_key": True}},
+            "item_id": {"type": "string", "description": "Primary item identifier."},
+            "tag": {"type": "string", "description": "Tag alternate key.", "key": {"alternate_key": True}},
         },
     }
     fq = f"{SELF_STATUS_APP}/Item"

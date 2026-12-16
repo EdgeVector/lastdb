@@ -216,8 +216,9 @@ pub struct StatusCloudUsage {
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusBlockedUpload {
     pub seq: u64,
+    /// The entry's time in milliseconds; null when the node has not read the entry.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub time: Option<u64>,
+    pub time_ms: Option<u64>,
     pub reason: String,
 }
 
@@ -299,39 +300,40 @@ pub struct StatusNeedsUpgrade {
     pub database_paused: bool,
     /// How many streams of the database wait at an entry this LastDB does not understand.
     pub streams: u64,
-    /// The LastDB version the entry says it needs (`0.24.0`), when that is newer than this
-    /// LastDB: "needs LastDB `needs` or newer; this is `versions.this`". Absent when the entry
-    /// names no newer version.
+    /// The protocol feature level the entry needs, in decimal (`3`), when it is above the level
+    /// this LastDB reads (`versions.this`). Levels are u16 values from the one `FEATURES` table of
+    /// the mutation log protocol, not LastDB release versions. Absent when the entry needs no
+    /// higher level.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub needs: Option<String>,
 }
 
-/// The LastDB versions one stream showed this node, under
-/// `cloud_sync.databases.<id>.versions.streams`. Every signed entry carries the LastDB version
-/// that signed it and the oldest LastDB that understands it.
+/// The protocol feature level one stream showed this node, under
+/// `cloud_sync.databases.<id>.versions.streams`. Every signed entry carries the level it needs:
+/// a u16 from the one `FEATURES` table of the mutation log protocol, not a LastDB release version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusStreamVersions {
     /// The stream: `<signer key>:<stream id>`.
     pub stream: String,
-    /// The LastDB version that signed the newest entry this node read of the stream.
-    pub written_by: String,
-    /// The highest LastDB version that an entry this node read of the stream needs.
+    /// The highest protocol feature level, in decimal, that an entry this node read of the
+    /// stream needs.
     pub needs: String,
 }
 
-/// The LastDB versions in one database as this node sees them, under
-/// `cloud_sync.databases.<id>.versions`: its own, and what each stream it read showed. It is a
-/// readout only; no version here is a basis for access.
+/// The protocol feature levels in one database as this node sees them, under
+/// `cloud_sync.databases.<id>.versions`: its own, and what each stream it read showed. Levels are
+/// u16 values from the one `FEATURES` table of the mutation log protocol, written in decimal; they
+/// are not LastDB release versions. It is a readout only; no level here is a basis for access.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusVersions {
-    /// The LastDB version of this node: what it signs as `written_by`, and what it compares
-    /// the `needs` of an entry with.
+    /// The highest protocol feature level this node reads, in decimal: what it compares the
+    /// `needs` of an entry with.
     pub this: String,
     /// One row for each stream of the database that this node read from a relay, by stream.
     pub streams: Vec<StatusStreamVersions>,

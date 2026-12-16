@@ -30,8 +30,7 @@ fn cloud_failure(home: &Path) -> ConfigError {
     }
 }
 
-/// `POST /api/v2/databases/{database}/share/link` on any database of this node, through the one
-/// selector.
+/// The `databases` action `share_link` on any database of this node, through the one selector.
 pub(super) fn share_link(selector: &str, host: &Host) -> Result<DatabasesShareLinkReply, Error> {
     let target = super::app_api::target(Some(selector), host)?;
     let database = host

@@ -185,7 +185,7 @@ def same_schemas(node, sock, database):
         "action": "schemas", "database": database,
         "include_full": True, "include_definition_ids": True,
     })
-    path = f"/api/databases/{database}/schemas?include_full=true&include_definition_ids=true"
+    path = f"/api/schemas?database={database}&include_full=true&include_definition_ids=true"
     owner_status, raw = owner_exchange(node, "GET", path, None)
     require(status == 200 and owner_status == 200 and reply == json.loads(raw),
             f"schemas differ: extension {status} owner {owner_status}")

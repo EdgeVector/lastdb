@@ -1,7 +1,7 @@
 //! Owner-only admin, storage maintenance, schema-retention, and isolated system-seed routes.
 //!
 //! Each route acts on the store of the database the request runs in (`Host::records`):
-//! the one `/api/v2/databases/{id}/...` names, or the default database when the path names none.
+//! the one the request's `database` member names, or the default database when it names none.
 
 use fold_db::access::AccessContext;
 use fold_db::schema::types::DeclarativeSchemaDefinition;
@@ -199,8 +199,8 @@ fn check_clear_expiry(
         return Err(HostError::new(
             lastdb_api::ErrorCode::Conflict,
             format!(
-                "clearing the operator policy of {}s puts the manifest TTL of {}s in force. existing_records_may_expire: every record older than {}s is deleted for good, a Range schema's at the next sweep.",
-                op.ttl_ms / 1000, res.ttl_ms / 1000, res.ttl_ms / 1000
+                "clearing the operator policy of {} ms puts the manifest TTL of {} ms in force. existing_records_may_expire: every record older than {} ms is deleted for good, a Range schema's at the next sweep.",
+                op.ttl_ms, res.ttl_ms, res.ttl_ms
             ),
         ));
     }

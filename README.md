@@ -433,11 +433,11 @@ stored in sorted order. The node computes the field hashes. The older form, a
   "record_keys": { "primary": { "kind": "hash" } },
   "fields": {
     "secret_metadata_bucket_key": {
-      "type": "String",
+      "type": "string",
       "description": "Bucket that holds the secret metadata."
     },
-    "secret_metadata_list_json": { "type": "String" },
-    "secret_metadata_updated_at": { "type": "DateTime" }
+    "secret_metadata_list_json": { "type": "string" },
+    "secret_metadata_updated_at": { "type": "date_time" }
   }
 }
 ```

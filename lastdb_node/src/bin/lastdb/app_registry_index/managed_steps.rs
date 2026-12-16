@@ -197,7 +197,7 @@ fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
                 log_tail(invoke.log)
             ));
         }
-        if start.elapsed() >= Duration::from_secs(step.timeout_s) {
+        if start.elapsed() >= Duration::from_millis(step.timeout_ms) {
             #[cfg(unix)]
             let _ = Command::new("/bin/kill")
                 .args(["-KILL", &format!("-{}", child.id())])
@@ -205,9 +205,9 @@ fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!(
-                "install step {} exceeded {} seconds{}",
+                "install step {} exceeded {} ms{}",
                 step.argv[0],
-                step.timeout_s,
+                step.timeout_ms,
                 log_tail(invoke.log)
             ));
         }

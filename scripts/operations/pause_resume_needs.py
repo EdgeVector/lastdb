@@ -58,7 +58,7 @@ def prove_needs(args, relay, a, b):
     name = f"{stream['signer']}:{a.device_id()}"
     expected = {"unknown": label, "stream": name, "seq": seq, "database_paused": True, "streams": 1, "needs": newer}
     require(shown == expected, f"B's needs_upgrade is {shown!r}, expected {expected!r}")
-    readout = {"stream": name, "written_by": "", "needs": newer}
+    readout = {"stream": name, "needs": newer}
     wait("B's readout to show A's stream", lambda: stream_versions(b.node, b.database, name) == readout)
     said = status_lines(b)
     lines = [line for line in said if line.startswith("Upgrade LastDB")]

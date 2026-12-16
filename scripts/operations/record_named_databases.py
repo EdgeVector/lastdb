@@ -5,10 +5,10 @@ that used to be reserved, and checks that the same key stays isolated. After
 the daemon restarts, the same database ids still return those values through
 the socket and the lastdb CLI.
 
-RecordById on each named database is still placed by
-POST /api/databases/{id}/schemas/seed-system, which requires an isolated copy.
-demo/CircleNote is placed by POST /api/databases/{id}/apps/declare-schema,
-written and read with the database field, and absent from the personal database.
+RecordById on each named database is still placed by POST /api/schemas/seed-system with the
+database member, which requires an isolated copy. demo/CircleNote is placed by
+POST /api/apps/declare-schema with the database member, written and read with the database field,
+and absent from the personal database.
 """
 import json
 import os
@@ -125,8 +125,8 @@ PLACED_NOTE = "placed in the named database"
 def place_named_schema(node, database_id):
     """Place one app schema in an owned database and write one record of it there."""
     schema = definition(PLACED_SCHEMA, "Hash", ["id", "note"], description_prefix="Named database ")
-    placed = node.call(f"/api/databases/{database_id}/apps/declare-schema", {
-        "app_id": "demo", "schema": schema,
+    placed = node.call("/api/apps/declare-schema", {
+        "database": database_id, "app_id": "demo", "schema": schema,
     })[0]
     require(placed.get("schema_name") == PLACED_SCHEMA and placed.get("namespace") == "demo"
             and placed.get("resolution") == "register" and placed.get("schema") == PLACED_SCHEMA,
@@ -148,7 +148,7 @@ def check_placed_schema(node, database_id):
 
 
 def schema_names(node, database_id):
-    path = "/api/schemas" if database_id is None else f"/api/databases/{database_id}/schemas"
+    path = "/api/schemas" if database_id is None else f"/api/schemas?database={database_id}"
     return {row["name"] for row in node.call(path)[0]["schemas"]}
 
 

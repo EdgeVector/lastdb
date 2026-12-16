@@ -66,7 +66,7 @@ def check(node):
     schema(schemas, "read", BY_BUCKET, 1)
     schema(schemas, "write", BY_ID, 2)
     schema(schemas, "write", BY_BUCKET, 1)
-    uptime = payload.get("uptime_secs")
+    uptime = payload.get("uptime_ms")
     require(isinstance(uptime, int) and not isinstance(uptime, bool), f"uptime: {uptime!r}")
     status, reply = app_call(apps, "GET", "/api/ops", None, unchecked=True)
     require(status == 404 and reply.get("error", {}).get("code") == "not_found",

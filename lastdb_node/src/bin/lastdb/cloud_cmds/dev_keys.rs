@@ -20,7 +20,8 @@ pub(super) use super::dev_key_cmds::run_developer_key;
 pub(crate) struct IssuedDeveloperKey {
     pub raw: Zeroizing<String>,
     pub prefix: String,
-    pub created_at: i64,
+    /// When LastDB Cloud created the key, in milliseconds since the Unix epoch.
+    pub created_at_ms: u64,
     pub env: Environment,
 }
 
@@ -63,7 +64,7 @@ pub(super) fn issue_developer_key(
     };
     let raw_key = Zeroizing::new(clean_str(&parsed.key, "key", "developer key create")?);
     let prefix = clean_str(&parsed.prefix, "prefix", "developer key create")?;
-    let created_at = parsed.created_at;
+    let created_at_ms = epoch_secs_to_ms(parsed.created_at);
     if !is_valid_developer_key(&raw_key) || !key_has_prefix(&raw_key, &prefix) {
         return Err("developer key create returned an invalid API key or mismatched prefix".into());
     }
@@ -84,7 +85,7 @@ pub(super) fn issue_developer_key(
     Ok(IssuedDeveloperKey {
         raw: raw_key,
         prefix,
-        created_at,
+        created_at_ms,
         env: session.env,
     })
 }
@@ -99,6 +100,12 @@ fn revoke_unbound_key(session: &CloudSession, prefix: &str, reason: &str) -> Str
             "{reason}; best-effort revocation of unbound key {prefix} failed ({revoke_err}); revoke it manually with 'lastdb cloud developer-key revoke {prefix}'"
         ),
     }
+}
+
+/// A LastDB Cloud time in Unix seconds as milliseconds since the Unix epoch. A time before the
+/// epoch is 0.
+fn epoch_secs_to_ms(secs: i64) -> u64 {
+    u64::try_from(secs).unwrap_or(0).saturating_mul(1000)
 }
 
 pub(crate) fn issue_bound_developer_key(
@@ -219,8 +226,8 @@ pub(super) fn fetch_developer_key_rows(
             .transpose()?;
         keys.push(DevKeyRowJson {
             prefix,
-            created_at: row.created_at,
-            last_used_at: row.last_used_at,
+            created_at_ms: epoch_secs_to_ms(row.created_at),
+            last_used_at_ms: row.last_used_at.map(epoch_secs_to_ms),
             is_active: row.is_active,
             delegate_key,
             app_id,

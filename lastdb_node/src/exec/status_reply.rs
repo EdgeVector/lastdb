@@ -11,7 +11,8 @@ use crate::host::Host;
 use crate::lastdb_uds::UdsPoolSnapshot;
 
 pub(super) fn status(host: &Host) -> Result<StatusReply, Error> {
-    let up = fold_db::clock::unix_secs().saturating_sub(host.process_start_ts);
+    let up =
+        fold_db::clock::unix_millis().saturating_sub(host.process_start_ts.saturating_mul(1000));
     // `spool` and `commit_log` are the default database's. They are absent while it is
     // not open, and `databases` says why. `databases.all` has them for every open database.
     let captures_accepted = host
@@ -32,8 +33,8 @@ pub(super) fn status(host: &Host) -> Result<StatusReply, Error> {
             build: BuildInfo {
                 version: crate::version::build_version().to_owned(),
             },
-            process_start_ts: host.process_start_ts,
-            uptime_secs: up,
+            process_start_ms: host.process_start_ts.saturating_mul(1000),
+            uptime_ms: up,
             uds: host.uds_workers.get().map(|pool| pool_row(pool.snapshot())),
             app_socket: host
                 .app_uds_workers

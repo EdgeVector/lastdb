@@ -90,7 +90,7 @@ pub use error::{
     CasConflictDetail, EnvelopeKindError, Error, ErrorCode, ErrorDetail, ErrorEnvelope,
     ErrorReason, FieldValueTooLargeDetail, StorageFullDetail, UnknownFieldsDetail,
 };
-pub use error::{RETRY_ATTEMPTS, RETRY_FIRST_DELAY_MS, RETRY_MAX_WAIT_SECS};
+pub use error::{RETRY_ATTEMPTS, RETRY_FIRST_DELAY_MS, RETRY_MAX_WAIT_MS};
 pub use grantee::GranteeSelector;
 pub use limits::sockets::{SocketRule, SOCKET_RULE};
 pub use local::{
@@ -114,12 +114,12 @@ pub use owner::{
 };
 pub use owner_admin::{
     AdminShedReply, AlternateIndexBody, BackupSnapshotGetReply, BackupSnapshotPostReply,
-    BackupSnapshotRequest, BuildInfo, CloudWakeReply, DatabaseWriteStatusRequest,
-    DbAlternateKeysAction, DbAlternateKeysReply, DbAlternateKeysRequest, DbCleanupReply,
-    DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply, DbSchemaRetentionAction,
-    DbSchemaRetentionPartitionsReply, DbSchemaRetentionPolicyReply, DbSchemaRetentionReply,
-    DbSchemaRetentionRequest, DbSchemasReply, DbStorageReply, DbStorageRequest, DeleteLedgerBody,
-    NodeStatusBody, ShedOutcome, StatusDatabasesSummary, StatusReply,
+    BackupSnapshotRequest, BuildInfo, CloudWakeReply, DatabaseScopeRequest, DbAlternateKeysAction,
+    DbAlternateKeysReply, DbAlternateKeysRequest, DbCleanupReply, DbCleanupRequest,
+    DbDeleteLedgerReply, DbFlushReply, DbSchemaRetentionAction, DbSchemaRetentionPartitionsReply,
+    DbSchemaRetentionPolicyReply, DbSchemaRetentionReply, DbSchemaRetentionRequest, DbSchemasReply,
+    DbStorageReply, DbStorageRequest, DeleteLedgerBody, NodeStatusBody, ShedOutcome,
+    StatusDatabasesSummary, StatusReply,
 };
 pub use owner_db::{
     BackupReport, BackupSnapshotReport, BackupSweepReport, DbAlternateKeysSchema,
@@ -147,8 +147,8 @@ pub use read::{
     ReadResult, Record, ResultKindKeys, ResultKindRecords,
 };
 pub use route::{
-    BackupSnapshotQuery, Body, DeleteLedgerQuery, ListSchemasQuery, Method, NoRequest, Route,
-    RouteInfo, RouteResponse, Surface, ROUTES,
+    BackupSnapshotQuery, Body, DatabaseScopeQuery, DeleteLedgerQuery, ListSchemasQuery, Method,
+    NoRequest, Route, RouteInfo, RouteResponse, Surface, ROUTES,
 };
 pub use route::{BatchLimit, HeaderSource, RouteHeader};
 pub use schema_def::{
@@ -157,7 +157,7 @@ pub use schema_def::{
     RetentionStatus, SchemaAlternateKeyMark, SchemaAlternateKeyState, SchemaDefinition,
     SchemaFieldKey, SchemaFieldOrder, SchemaFieldValueType, SchemaListRow, SchemaOrderBy,
     SchemaOrderPart, SchemaOrderedField, SchemaRecordKeyDefinition, SchemaRecordKeyKind,
-    SchemaRecordKeys, SchemaState, SchemaType, SchemaWithState,
+    SchemaRecordKeys, SchemaState, SchemaWithState,
 };
 pub use sdk_routes::{
     AcceptDatabaseLinkRequest, CliOpsCommitLog, CliOpsJson, CliOpsSinceJson, CliOpsWindow,

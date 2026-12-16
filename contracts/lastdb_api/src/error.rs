@@ -80,8 +80,8 @@ pub const RETRY_ATTEMPTS: u32 = 4;
 /// The wait before the second run when the node sent no `Retry-After`. It doubles on each run,
 /// up to eight times this value.
 pub const RETRY_FIRST_DELAY_MS: u64 = 50;
-/// The longest `Retry-After` a client obeys.
-pub const RETRY_MAX_WAIT_SECS: u64 = 10;
+/// The longest `Retry-After` a client obeys, in milliseconds.
+pub const RETRY_MAX_WAIT_MS: u64 = 10_000;
 
 impl ErrorCode {
     /// True when the node refused before it changed anything and the same request can succeed
@@ -173,7 +173,7 @@ impl schemars::JsonSchema for ErrorCode {
             "x-lastdb-retry": {
                 "attempts": RETRY_ATTEMPTS,
                 "first_delay_ms": RETRY_FIRST_DELAY_MS,
-                "max_wait_secs": RETRY_MAX_WAIT_SECS,
+                "max_wait_ms": RETRY_MAX_WAIT_MS,
                 "timeout_ms": crate::limits::DEFAULT_CALL_TIMEOUT_MS
             }
         })

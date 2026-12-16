@@ -143,7 +143,6 @@ macro_rules! stored_definition {
             #[serde(skip_serializing_if = "Option::is_none")]
             #[cfg_attr(feature = "schema", schemars(with = "String"))]
             pub purpose_statement: Option<String>,
-            pub schema_type: SchemaType,
             #[serde(default, deserialize_with = "crate::some")]
             #[serde(skip_serializing_if = "Option::is_none")]
             #[cfg_attr(feature = "schema", schemars(with = "SchemaRecordKeys"))]
@@ -254,7 +253,7 @@ pub struct SchemaAlternateKeyState {
 
 stored_definition! {
     /// One schema of GET /api/v2/schemas and of the databases schemas action. Without
-    /// include_full only name, descriptive_name, purpose_statement, schema_type, record_keys,
+    /// include_full only name, descriptive_name, purpose_statement, record_keys,
     /// fields, identity_hash, owner_app_id and state come from the definition; include_full
     /// adds the other definition fields.
     pub struct SchemaListRow {

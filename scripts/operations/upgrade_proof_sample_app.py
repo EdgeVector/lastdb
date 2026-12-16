@@ -29,14 +29,14 @@ def sample_manifest(app, version, origin, schema, key):
             "purpose_statement": "An item of the sample app that the LastDB upgrade proof installs.",
             "record_keys": {"primary": {"kind": "hash"}},
             "fields": {
-                "item_id": {"type": "String", "description": "Stable opaque identifier of this item."},
-                key: {"type": "String", "description": "Label that finds the items that carry it.",
+                "item_id": {"type": "string", "description": "Stable opaque identifier of this item."},
+                key: {"type": "string", "description": "Label that finds the items that carry it.",
                       "key": {"alternate_key": True}},
             },
         }],
         "install": {
             "links": [{"source": launcher, "command": app}],
-            "probe": [{"argv": [f"./{launcher}", "--version"], "timeout_s": 10}],
+            "probe": [{"argv": [f"./{launcher}", "--version"], "timeout_ms": 10_000}],
         },
     }
     return contract.validate("AppManifest", manifest)

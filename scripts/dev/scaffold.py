@@ -1,7 +1,7 @@
 """Generate an SDK app that uses the same manifest in development and in the registry."""
 
 
-STARTER_SDK_VERSION = "7.7.0"
+STARTER_SDK_VERSION = "7.8.0"
 # The app API version a scaffolded app declares. The SDK has its own SemVer, so its major is not this.
 STARTER_APP_API_VERSION = 6
 STARTER_SKILL_DIR = "skills/notes-usage"
@@ -81,14 +81,14 @@ def starter_manifest(app_id):
             "purpose_statement": "A short note owned by this app.",
             "record_keys": {"primary": {"kind": "hash"}},
             "fields": {
-                "note_id": {"type": "String", "description": "Stable opaque identifier of this note."},
-                "note_text": {"type": "String", "description": "Body of the note."},
+                "note_id": {"type": "string", "description": "Stable opaque identifier of this note."},
+                "note_text": {"type": "string", "description": "Body of the note."},
             },
         }],
         "install": {
-            "prepare": [{"argv": ["bun", "install", "--frozen-lockfile"], "timeout_s": 300}],
+            "prepare": [{"argv": ["bun", "install", "--frozen-lockfile"], "timeout_ms": 300_000}],
             "links": [{"source": launcher, "command": app_id}],
-            "probe": [{"argv": [f"./{launcher}", "--version"], "timeout_s": 10}],
+            "probe": [{"argv": [f"./{launcher}", "--version"], "timeout_ms": 10_000}],
         },
     }
 

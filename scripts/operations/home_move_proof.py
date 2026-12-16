@@ -44,7 +44,7 @@ sys.path[:0] = [str(_OPS), str(_OPS.parent), str(_OPS.parent / "release"), str(_
 import app_namespace  # noqa: E402
 from harness import append_step_summary, send_unix_request  # noqa: E402
 from personal_proof_nodes import DeployedRelay, Device, Relay, require, wait  # noqa: E402
-from previous_build import PreviousBuildNode  # noqa: E402
+from previous_build import PreviousBuildNode, database_route  # noqa: E402
 from shared_proof_relay import enroll_publisher  # noqa: E402
 import home_copy_proof  # noqa: E402
 import home_move_prod  # noqa: E402
@@ -131,7 +131,7 @@ def databases(node):
 
 
 def schemas(node, database):
-    path = "/api/schemas" if database is None else f"/api/databases/{database}/schemas"
+    path, _ = database_route(node, "GET", "/api/schemas", database)
     return sorted(r["name"] for r in node.call(path)[0]["schemas"] if r["name"].startswith(f"{APP}/"))
 
 

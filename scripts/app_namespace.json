@@ -1,1 +1,11 @@
-{"first_current": 5, "current": "/app/", "legacy": "/v1/"}
+{
+  "first_current": 5,
+  "current": "/app/",
+  "legacy": "/v1/",
+  "list_builds": [
+    "0.24.0-nightly.20261216.gd825e8baa"
+  ],
+  "pascal_map_builds": [
+    "0.24.0-nightly.20261216.g4627f633c"
+  ]
+}

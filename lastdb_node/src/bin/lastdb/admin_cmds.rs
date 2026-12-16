@@ -2,11 +2,11 @@
 
 use super::*;
 use lastdb_api::route::{
-    DatabaseDbCleanupRequestRoute, DatabaseDbCleanupStatusRoute, DatabasesCreateRoute,
-    DatabasesListRoute, DbCleanupRequestRoute, DbCleanupStatusRoute, StatusRoute,
+    DatabasesCreateRoute, DatabasesListRoute, DbCleanupRequestRoute, DbCleanupStatusRoute,
+    StatusRoute,
 };
 use lastdb_api::{
-    CreateDatabaseRequest, DatabaseRowState, DatabasesListItem, DatabasesListReply, DbCleanupPhase,
+    CreateDatabaseRequest, DatabaseName, DatabaseRowState, DatabaseScopeQuery, DatabasesListItem, DatabasesListReply, DbCleanupPhase,
     DbCleanupReply, DbCleanupRequest, DbCleanupStatus, NodeStatusBody, StatusCloudSync,
 };
 use lastdb_node::lastdb_uds::{admin_handler_timeout_override, DEFAULT_CLI_UDS_TIMEOUT_SECS};
@@ -158,7 +158,7 @@ pub(super) fn status(
             println!("Build: {ver}");
         }
         if let Some(status) = status_val.as_ref() {
-            println!("Uptime: {}s", status.uptime_secs);
+            println!("Uptime: {}s", status.uptime_ms / 1000);
         }
         if let Some(log) = status_val.as_ref().and_then(|s| s.commit_log.as_ref()) {
             println!("{}", super::status_lines::commit_log_line(log));
@@ -247,16 +247,15 @@ fn cleanup_call(
     timeout: Duration,
 ) -> Result<DbCleanupStatus, String> {
     let client = Client::at(socket).timeout(timeout);
-    let body = DbCleanupRequest::default();
-    let reply: Result<DbCleanupReply, lastdb_api::Error> = match (database, request) {
-        (None, false) => client.get::<DbCleanupStatusRoute>(),
-        (None, true) => client.call::<DbCleanupRequestRoute>(&body),
-        (Some(id), false) => client
-            .param("database", id)
-            .get::<DatabaseDbCleanupStatusRoute>(),
-        (Some(id), true) => client
-            .param("database", id)
-            .call::<DatabaseDbCleanupRequestRoute>(&body),
+    let reply: Result<DbCleanupReply, lastdb_api::Error> = if request {
+        client.call::<DbCleanupRequestRoute>(&DbCleanupRequest {
+            database: database.map(|id| DatabaseName(id.to_owned())),
+            request_id: None,
+        })
+    } else {
+        client.call::<DbCleanupStatusRoute>(&DatabaseScopeQuery {
+            database: database.map(str::to_owned),
+        })
     };
     let s = reply
         .map_err(|error| format!("cleanup: {}", describe(&error)))?

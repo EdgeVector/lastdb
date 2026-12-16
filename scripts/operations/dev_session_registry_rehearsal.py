@@ -37,7 +37,7 @@ def prepare_release(source, version, extensions=(), *, bad_prepare=False):
     skill_path = f"skills/{SKILL}/SKILL.md"
     manifest.setdefault("skills", {})[SKILL] = {"path": skill_path, "description": DESCRIPTION}
     if bad_prepare:
-        manifest["install"]["prepare"] = [{"argv": ["/usr/bin/false"], "timeout_s": 5}]
+        manifest["install"]["prepare"] = [{"argv": ["/usr/bin/false"], "timeout_ms": 5_000}]
     path.write_text(json.dumps(manifest, indent=2) + "\n")
     markdown = (
         f"---\nname: {SKILL}\ndescription: {DESCRIPTION}\n---\n\n"

@@ -10,7 +10,7 @@ import threading
 import time
 
 from node import save
-from harness import send_unix_request  # noqa: E402  (node puts scripts/ on sys.path)
+from benchmarks.seed import seed  # noqa: E402  (node puts scripts/ on sys.path)
 import v1_records as v1  # noqa: E402  (node puts scripts/ on sys.path)
 from phases import capture_phases, read_ops
 from process_counters import counter_delta, read_counters
@@ -43,19 +43,8 @@ def bucket(number):
 def benchmark_schema():
     return {
         "name": SCHEMA, "descriptive_name": SCHEMA,
-        "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"}},
-        "fields": {f: {"type": "String", "description": f"generated benchmark {f}"} for f in FIELDS},
-    }
-
-
-def old_benchmark_schema():
-    """The same schema in the old list form, for a baseline build from before the `fields` map."""
-    return {
-        "name": SCHEMA, "descriptive_name": SCHEMA,
-        "schema_type": "HashRange",
-        "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"}},
-        "fields": FIELDS, "field_types": dict.fromkeys(FIELDS, "String"),
-        "field_descriptions": {f: f"generated benchmark {f}" for f in FIELDS},
+        "record_keys": {"primary": {"kind": "hash_range", "range_type": "string"}},
+        "fields": {f: {"type": "string", "description": f"generated benchmark {f}"} for f in FIELDS},
     }
 
 
@@ -101,35 +90,8 @@ def write_request(numbers, revision, insert):
     return encoded({"mutations": mutations})
 
 
-def seed_request():
-    return v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema=benchmark_schema())
-
-
-SEED_PATH = "/api/schemas/seed-system"
-
-
 def seed_schema(node):
-    """Seed the benchmark schema on either build of a comparison. The candidate takes the `fields`
-    map. While the comparison baseline is a main build from before the map (the same owner API
-    version, so the version cannot tell them apart), that baseline refuses the map as an invalid
-    `fields` value (a map where it expects a list); only that refusal gets the old list form, unchecked. Not measured. Once main
-    holds the map, no baseline refuses it and the old form goes."""
-    request = seed_request()
-    headers = {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"}
-    status, raw, _, _, _ = send_unix_request(node.socket, "POST", node.wire_path(SEED_PATH), request, headers,
-                                             timeout=60, contract_check=False)
-    if status == 200:
-        v1.contract.check_reply(v1.contract.operation_for("POST", SEED_PATH), status, json.loads(raw), request)
-        return
-    if status != 400 or not (b"fields" in raw or b"invalid type: map, expected a sequence" in raw):
-        raise RuntimeError(f"{SEED_PATH}: HTTP {status}: {raw[:600]!r}")
-    refusal = raw[:600]
-    old = {"isolated_copy": True, "schema": old_benchmark_schema()}
-    status, raw, _, _, _ = send_unix_request(node.socket, "POST", node.wire_path(SEED_PATH), old, headers,
-                                             timeout=60, contract_check=False)
-    if status != 200:
-        raise RuntimeError(f"{SEED_PATH} refused the fields map ({refusal!r}) and the old list form: "
-                           f"HTTP {status}: {raw[:600]!r}")
+    seed(node, benchmark_schema())
 
 
 def validate_read(result, numbers):
