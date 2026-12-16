@@ -332,14 +332,6 @@ fn parse<T: DeserializeOwned>(route: &RouteFacts, reply: &http::Response) -> Res
     })
 }
 
-/// The joined reply of a split list, as the route's reply type.
-fn retype<A: Serialize, B: DeserializeOwned>(route: &RouteFacts, joined: &A) -> Result<B> {
-    let bytes = body(joined)?;
-    serde_json::from_slice(&bytes).map_err(|error| {
-        Error::Unexpected(format!("{}: the joined reply: {error}", route.id))
-    })
-}
-
 fn refusal(route: &RouteFacts, reply: &http::Response) -> Result<ApiError> {
     if !route.errors.contains(&"default") && !route.errors.contains(&reply.status.to_string().as_str()) {
         return Err(Error::Unexpected(format!(

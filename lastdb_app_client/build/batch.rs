@@ -4,7 +4,8 @@
 use crate::method::path_arg;
 use crate::model::Operation;
 
-/// A list over its limit is sent in parts and the replies are joined.
+/// A list over its limit is sent in parts and the replies are joined; the joined reply is the
+/// route's own reply type.
 const BATCH: &str = "        if request.@@FIELD@@.len() > @@LIMIT@@ {
             let mut template = request.clone();
             template.@@FIELD@@ = Vec::new();
@@ -83,11 +84,6 @@ pub fn batch_block(op: &Operation) -> String {
             op.id
         )
     });
-    let finish = if batch.schema == op.reply {
-        "Ok(joined)".to_owned()
-    } else {
-        format!("retype(&{route}, &joined)")
-    };
     BATCH
         .replace("@@FIELD@@", &batch.field)
         .replace("@@REPLY_FIELD@@", &batch.reply_field)
@@ -99,5 +95,5 @@ pub fn batch_block(op: &Operation) -> String {
         .replace("@@STATUS@@", &batch.status)
         .replace("@@ID@@", &op.id)
         .replace("@@SUM@@", &sum)
-        .replace("@@FINISH@@", &finish)
+        .replace("@@FINISH@@", "Ok(joined)")
 }
