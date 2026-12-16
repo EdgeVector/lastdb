@@ -315,7 +315,7 @@ def prove(args, relay, out, work, run):
     if old_online:
         from_old = Device("restored-old", old_args, out, relay, node_class=PreviousBuildNode)
         devices.append(from_old)
-        from_old.restore(phrase)
+        from_old.restore(phrase, id_field="database_id")
         from_old.start()
         untouched = equal_homes(old.node, from_old.node, {"(default)": old_ids["(default)"]}, {"(default)": old_ids["(default)"]},
                                 work, "restore of the old backup")
