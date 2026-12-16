@@ -36,6 +36,20 @@ def wire_path(path, version):
 BATCH_APP_API = 6
 
 
+# The owner routes that app API 6 renamed, by their name on a build below it. Proof tooling that
+# speaks to a released build picks the path from that build's app API version.
+PREVIOUS_OWNER_PATHS = {"system/boot": "system/boot-identity", "system/identity": "system/auto-identity",
+                        "db/storage": "db/native-status", "db/alternate-keys": "db/alternate-index"}
+
+
+def previous_owner_path(path, version):
+    """The owner `path` (`/api/...`) as a build of app API `version` names it."""
+    if version >= BATCH_APP_API or not path.startswith("/api/"):
+        return path
+    rest = path[len("/api/"):]
+    return "/api/" + PREVIOUS_OWNER_PATHS.get(rest, rest)
+
+
 def previous_form(path, body, version):
     """`body` as a build of app API `version` takes it. Before the batch, read items carry no
     `kind` and a key list is `keys_only`. A body for the batch or later is returned as it is."""

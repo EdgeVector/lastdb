@@ -55,30 +55,31 @@ int main(int argc, char **argv) {
 # ---------------------------------------------------------------- the node
 
 def call(sock, path, body=None):
-    """One owner-socket call; the request and the reply are checked against the contract."""
+    """One owner-socket call; the request and the reply are checked against the contract. A
+    released build below app API 6 gets its own paths and forms, unchecked: its version decides,
+    never a refusal."""
     method = "GET" if body is None else "POST"
-    wire_path = path
+    app_api_version = _app_api_version(sock)
+    released = app_api_version < app_namespace.BATCH_APP_API
     operation = None
-    contract = _contract()
     if path.startswith(app_namespace.CURRENT):
-        app_api_version = _app_api_version(sock)
         wire_path = app_namespace.wire_path(path, app_api_version)
-        if app_api_version >= app_namespace.BATCH_APP_API:
-            operation = contract.operation_for(method, path)
-            contract.check_request(operation, body)
-        else:
-            # A released build speaks the contract of its own app API version: send it the old
-            # form, unchecked. The version decides, never a refusal.
+        if released:
             body = app_namespace.previous_form(path, body, app_api_version)
+        else:
+            operation = _contract().operation_for(method, path)
+            _contract().check_request(operation, body)
+    else:
+        wire_path = app_namespace.previous_owner_path(path, app_api_version)
     status, raw, _, _, _ = send_unix_request(
         sock, method, wire_path, body,
         {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"},
-        timeout=60, contract_check=operation is None and not path.startswith(app_namespace.CURRENT),
+        timeout=60, contract_check=operation is None and not released and not path.startswith(app_namespace.CURRENT),
     )
     require(status == 200, f"{wire_path}: HTTP {status}: {raw[:300]!r}")
     reply = json.loads(raw) if raw else {}
     if operation is not None:
-        contract.check_reply(operation, status, reply, body)
+        _contract().check_reply(operation, status, reply, body)
     return reply
 
 
