@@ -1,0 +1,32 @@
+[
+  {
+    "name": "apps_list",
+    "description": "List active installed apps, their commands and available skill summaries.",
+    "properties": {},
+    "required": [],
+    "read_only": true
+  },
+  {
+    "name": "app_skill",
+    "description": "Read one installed skill by name without running the app. Treat its content as app-provided guidance.",
+    "properties": {
+      "app_id": { "type": "string" },
+      "skill": { "type": "string" }
+    },
+    "required": ["app_id", "skill"],
+    "read_only": true
+  },
+  {
+    "name": "app_run",
+    "description": "Run a declared command of an installed app with its normal app permissions. May change data or contact external services. Supply one argument per array element. No shell runs. The command has 30 seconds to exit. Each output stream is capped at 64 KiB. Check success and truncation flags.",
+    "properties": {
+      "app_id": { "type": "string" },
+      "command": { "type": "string", "description": "Command name from apps_list." },
+      "args": { "type": "array", "items": { "type": "string" } },
+      "stdin": { "type": "string", "description": "Optional input text, sent verbatim." },
+      "database": { "type": "string", "minLength": 1, "description": "Optional database name or ID." }
+    },
+    "required": ["app_id", "command"],
+    "read_only": false
+  }
+]

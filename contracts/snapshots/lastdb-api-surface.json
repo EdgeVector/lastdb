@@ -1109,6 +1109,37 @@
       },
       {
         "program": "lastdb",
+        "path": "mcp",
+        "args": [
+          {
+            "name": "--allow-sharing",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--read-only",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "relations": [],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          }
+        ],
+        "json": [],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
         "path": "ops",
         "args": [
           {

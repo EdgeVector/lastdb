@@ -30,6 +30,7 @@ const NOT_THE_CONTRACT: &str = "does not match the contract";
 #[derive(Debug, Clone)]
 pub(crate) struct Client {
     socket: PathBuf,
+    client_name: &'static str,
     timeout: Duration,
     headers: Vec<(&'static str, String)>,
     /// Skip the one-build check (`build_check`).
@@ -51,6 +52,7 @@ impl Client {
     pub(crate) fn at(socket: impl Into<PathBuf>) -> Self {
         Self {
             socket: socket.into(),
+            client_name: "lastdb",
             timeout: lastdb_node::lastdb_uds::admin_handler_timeout(),
             headers: Vec::new(),
             any_build: false,
@@ -201,7 +203,7 @@ impl Client {
         })
     }
 
-    /// The route path. The CLI calls no route with a path parameter.
+    /// Route paths with a placeholder need a dedicated method such as `get_schema`.
     fn path(&self, template: &str) -> Result<String, Error> {
         if template.contains('{') {
             return Err(Error::new(
@@ -219,8 +221,9 @@ impl Client {
         body: Option<&[u8]>,
     ) -> Result<Vec<u8>, Error> {
         let mut head = format!(
-            "{} {target} HTTP/1.1\r\nHost: localhost\r\n{X_LASTDB_CLIENT}: lastdb\r\n",
+            "{} {target} HTTP/1.1\r\nHost: localhost\r\n{X_LASTDB_CLIENT}: {}\r\n",
             method.as_str(),
+            self.client_name,
         );
         for (name, value) in &self.headers {
             if value.contains(['\r', '\n']) {
@@ -323,6 +326,8 @@ pub(crate) fn print_items<T: Serialize>(items: &[T]) {
 
 #[path = "uds_client/build_check.rs"]
 mod build_check;
+#[path = "uds_client/mcp.rs"]
+mod mcp;
 #[path = "uds_client/probe.rs"]
 mod probe;
 pub(crate) use probe::{

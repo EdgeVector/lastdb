@@ -1,0 +1,47 @@
+[
+  {
+    "name": "node_status",
+    "description": "Inspect the running LastDB node, build, database state, cloud sync and backup.",
+    "properties": {}, "required": [], "read_only": true
+  },
+  {
+    "name": "node_ops",
+    "description": "Inspect completed requests and performance by client, route and schema since startup.",
+    "properties": {}, "required": [], "read_only": true
+  },
+  {
+    "name": "databases_list",
+    "description": "List databases on this node, their IDs, names and permissions. Resolve the target before writing.",
+    "properties": {}, "required": [], "read_only": true
+  },
+  {
+    "name": "database_create",
+    "description": "Create an owned LastDB database by name. List databases before retrying after an uncertain result.",
+    "properties": { "name": { "type": "string", "minLength": 1 } },
+    "required": ["name"], "read_only": false
+  },
+  {
+    "name": "schema_declare",
+    "description": "Declare a schema for the given app namespace. The database defaults to the personal database. Use an explicit primary key layout and typed fields.",
+    "properties": {
+      "database": { "type": "string" },
+      "app_id": { "type": "string" },
+      "schema": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "record_keys": { "type": "object", "description": "For example, {\"primary\":{\"kind\":\"hash\"}} or {\"primary\":{\"kind\":\"hash_range\",\"range_type\":\"string\"}}." },
+          "fields": { "type": "object", "description": "Field names mapped to definitions, e.g. {\"title\":{\"type\":\"string\"}}." }
+        },
+        "required": ["name", "record_keys"]
+      }
+    },
+    "required": ["app_id", "schema"], "read_only": false
+  },
+  {
+    "name": "grants_list",
+    "description": "Inspect the signed access grants on one database by name or ID.",
+    "properties": { "database": { "type": "string", "minLength": 1 } },
+    "required": ["database"], "read_only": true
+  }
+]
