@@ -83,10 +83,10 @@ def _current_node_tree():
 def node_index(env):
     """The current signed-list tree (`/node/v2`).
 
-    A runtime DEV config that still names the pre-#2595 `/v1/node` tree is treated as the
-    legacy index: promote it to `/node/v2` so the first write seeds the current tree the same
-    way PROD did after the grammar change, while `legacy_node_index` keeps dual-writing
-    `/v1/node` until move day. Retire the promotion with that tree.
+    A runtime DEV config that still names the legacy node tree (`LEGACY_NODE_TREE`) is treated
+    as that legacy index: promote it to `/node/v2` so the first write seeds the current tree
+    the same way PROD did after the grammar change, while `legacy_node_index` keeps dual-writing
+    the legacy tree until move day. Retire the promotion with that tree.
     """
     data = profile(env)
     current = _current_node_tree()
