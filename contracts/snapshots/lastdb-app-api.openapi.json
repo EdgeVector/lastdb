@@ -1565,7 +1565,7 @@
             "type": "boolean"
           },
           "ttl_ms": {
-            "description": "How long a record is kept, in milliseconds. A whole number of seconds.",
+            "description": "How long a record is kept, in milliseconds: at least one hour, at most 3650 days.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
