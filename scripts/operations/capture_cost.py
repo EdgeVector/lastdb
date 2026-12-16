@@ -34,7 +34,7 @@ from types import SimpleNamespace
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from benchmarks.node import Node  # noqa: E402
-from harness import append_step_summary  # noqa: E402
+from harness import append_step_summary, send_unix_request  # noqa: E402
 from personal_proof_nodes import ALPHA, FIELDS, MEBIBYTE, Device, Relay, wait  # noqa: E402
 from record_runs import definition, require, system_seed  # noqa: E402
 import v1_records as v1  # noqa: E402
@@ -70,9 +70,27 @@ def make_files(folder):
     return found
 
 
+def seed(node, schema):
+    """Seed the schema on either build. While the baseline is a main build from before the `fields`
+    map (the same app API version, so the version cannot tell them apart), it refuses the map as a
+    map where it expects a list; only that refusal gets the old list form, unchecked. Not measured.
+    Once main holds the map, no baseline refuses it and the old form goes."""
+    try:
+        system_seed(node, schema)
+    except RuntimeError as error:
+        if getattr(error, "status", None) != 400 or "invalid type: map, expected a sequence" not in str(error):
+            raise
+        from previous_build import old_list_form
+        request = {"isolated_copy": True, "schema": old_list_form(schema)}
+        status, raw, _, _, _ = send_unix_request(node.socket, "POST", "/api/schemas/seed-system", request,
+                                                 {"Content-Type": "application/json"}, timeout=60,
+                                                 contract_check=False)
+        require(status == 200, f"the baseline refused the old list form: HTTP {status}: {raw[:300]!r}")
+
+
 def workload(node, files, settle):
     """Run every class of write on one fresh home. `settle` runs between classes. Class -> times in ms."""
-    system_seed(node, definition(ALPHA, "Hash", FIELDS, description_prefix="Capture cost "))
+    seed(node, definition(ALPHA, "Hash", FIELDS, description_prefix="Capture cost "))
     for index in range(WARM):
         v1.write_items(node, [record(f"warm-{index}")])
     settle()
