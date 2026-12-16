@@ -173,11 +173,7 @@ fn query_params(route: &RouteInfo) -> Vec<Value> {
 /// `x-lastdb-action-requests` and `x-lastdb-action-replies` of an action route: the request
 /// and the reply schema of each action.
 fn action_tables(operation_id: &str) -> Option<(Value, Value)> {
-    let table = match operation_id {
-        "databases" => lastdb_api::DATABASES_ACTION_REPLIES,
-        "mailbox" => lastdb_api::MAILBOX_ACTION_REPLIES,
-        _ => return None,
-    };
+    let table = lastdb_api::action_table(operation_id)?;
     let requests: Map<String, Value> = table
         .iter()
         .map(|(action, request, _)| ((*action).to_owned(), schema_ref(request)))

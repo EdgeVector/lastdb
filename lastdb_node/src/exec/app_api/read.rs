@@ -9,6 +9,7 @@ use lastdb_api::{
     DatabaseName, FieldValues, FileInfo, InlineFileInfo, Key, Range, ReadItem, ReadKeyList,
     ReadKeysPage, ReadRecordsPage, ReadReply, ReadRequest, ReadResult, Record, SchemaName,
 };
+use serde::Deserialize;
 
 use super::super::calling_app::active_app;
 use super::{
@@ -101,12 +102,8 @@ pub(in crate::exec) async fn read_route(
 /// A read names a key, a range, or `keys_only` alone. Any other read does not parse
 /// and refuses the request with HTTP 400.
 fn parse(body: &[u8]) -> Result<Vec<ReadItem>, HostError> {
-    let parsed: ReadRequest = serde_json::from_slice(body).map_err(|error| {
-        super::refused_body(format!(
-            "invalid {} body: {error}",
-            <lastdb_api::route::ReadRoute as lastdb_api::Route>::PATH
-        ))
-    })?;
+    let parsed: ReadRequest =
+        serde_json::from_slice(body).map_err(|error| parse_error(body, &error))?;
     if parsed.reads.is_empty() {
         return Err(bad("reads must hold at least one read"));
     }
@@ -117,6 +114,31 @@ fn parse(body: &[u8]) -> Result<Vec<ReadItem>, HostError> {
         )));
     }
     Ok(parsed.reads)
+}
+
+/// When the list parses, name the first read whose shape the contract rejects.
+fn parse_error(body: &[u8], error: &serde_json::Error) -> HostError {
+    #[derive(Deserialize)]
+    struct Listed<'a> {
+        #[serde(borrow)]
+        reads: Vec<&'a serde_json::value::RawValue>,
+    }
+    let refused = serde_json::from_slice::<Listed<'_>>(body)
+        .ok()
+        .and_then(|listed| {
+            listed.reads.iter().enumerate().find_map(|(index, raw)| {
+                serde_json::from_str::<ReadItem>(raw.get())
+                    .err()
+                    .map(|error| (index, error))
+            })
+        });
+    match refused {
+        Some((index, error)) => super::refused_body(format!("read {index}: {error}")).at(index),
+        None => super::refused_body(format!(
+            "invalid {} body: {error}",
+            <lastdb_api::route::ReadRoute as lastdb_api::Route>::PATH
+        )),
+    }
 }
 
 /// The filter of a primary-key read. The forms through a marked field are

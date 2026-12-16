@@ -4,13 +4,12 @@ from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
+import runpy
 import secrets
 import shutil
-import runpy
 import tempfile
 
 from ci.python_sdk_gen import render
-
 from harness import send_unix_request
 from v1_records import contract
 from app_contract_cases import (
@@ -111,8 +110,10 @@ def bound_capability_socket(app, tag, kept=False):
         require(client.check_version() == ver, "Python SDK version differs from node")
         feature_status, features = client.call_with_status("appFeatures")
         operations = sorted(name for name, route in contract.ROUTES.items() if route["surface"] == "app")
-        require(feature_status == 200 and features["operations"] == operations,
-                "feature discovery must list exactly the app operations")
+        actions = {op: sorted(contract.ROUTES[op]["action_replies"]) for op in operations
+                   if contract.ROUTES[op]["action_replies"]}
+        require(feature_status == 200 and features["operations"] == operations and features.get("actions") == actions,
+                "feature discovery must match app operations and their action tables")
         owner_status, owner_ver = _sock_json(sock, "GET", "/api/version", app_id=app_id, expect_refusal=True)
         require(owner_status == 404 and (owner_ver.get("error") or {}).get("code") == "not_found",
                 f"an app socket served the owner route /api/version: {owner_status} {owner_ver!r}")

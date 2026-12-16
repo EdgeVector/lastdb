@@ -19,6 +19,7 @@ Real processes only. No switch of the daemon is set for this proof.
 """
 import argparse
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import sys
@@ -59,6 +60,53 @@ def clean_environment(**extra):
     return kept | extra
 
 
+def python_client(node, sdk_path, expect_update):
+    """Use the client generated from a released tag on the same isolated node."""
+    sdk = runpy.run_path(str(sdk_path))
+    client = sdk["connect"](socket_path=str(node.socket), app_id="")
+    require(client.check_version()["app_api_version"] == v1.contract.APP_API_VERSION,
+            "released Python client disagrees on the app API version")
+    features = client.call("appFeatures")
+    require("read" in features["operations"], "released Python client could not read feature discovery")
+    key = {"hash": "python-compat"}
+    fields = {"id": "python-compat", "state": "open", "n": 1}
+
+    def write(mutation):
+        reply = client.call("write", {"mutations": [mutation]})
+        require(reply["status"] == "applied", f"Python write did not apply: {reply!r}")
+        return reply["revisions"][0]
+
+    def read():
+        reply = client.call("read", {"reads": [{"kind": "key", "schema": SCHEMA, "key": key}]})
+        return reply["results"][0]["records"][0]
+
+    shared = client.call("read", {"reads": [{"kind": "key", "schema": SCHEMA, "key": {"hash": "a"}}]})
+    require(shared["results"][0]["records"][0]["record"]["n"] == 10,
+            "Python could not read the Rust client's record")
+    rev = write({"op": "create", "schema": SCHEMA, "key": key, "record": fields})
+    row = read()
+    require(row["record"] == fields and row["revision"] == rev, "Python create did not round-trip")
+    if expect_update:
+        require(callable(getattr(client, "update", None)), "released Python client is missing update")
+        reply = client.update(schema=SCHEMA, current=row, set={"n": 2})
+        require(reply["status"] == "applied", f"Python update did not apply: {reply!r}")
+        new_rev = reply["revisions"][0]
+    else:
+        new_rev = write({"op": "replace", "schema": SCHEMA, "key": key,
+                         "revision": rev, "record": {**row["record"], "n": 2}})
+    current = read()
+    require(current["record"] == {**fields, "n": 2} and current["revision"] == new_rev,
+            "Python edit did not preserve the record")
+    try:
+        write({"op": "replace", "schema": SCHEMA, "key": key, "revision": rev, "record": fields})
+    except sdk["ApiError"] as error:
+        require(error.status == 409 and error.code == "conflict", f"unexpected Python refusal: {error}")
+    else:
+        raise RuntimeError("Python client accepted a stale revision")
+    write({"op": "delete", "schema": SCHEMA, "key": key, "revision": new_rev})
+    print("ok: released Python client creates, reads, edits, conflicts and deletes", flush=True)
+
+
 def register_app(node, root, app, read, write, extensions):
     data = (root.resolve() / "apps" / app / "data").resolve()
     data.mkdir(parents=True, exist_ok=True)
@@ -80,6 +128,8 @@ def main():
     for name in ("daemon", "program", "revision"):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--python-sdk", type=Path, help="generated Python client from a released SDK tag")
+    parser.add_argument("--python-update", action="store_true", help="the released Python client provides update")
     args = parser.parse_args()
     (args.output / "node").mkdir(parents=True)
     node = Node(Path(args.daemon), args.revision, args.output / "node")
@@ -94,6 +144,8 @@ def main():
         require(left == ["a", "b"], f"the node holds {left!r} after the proof, expected ['a', 'b']")
         record = v1.read_items(node, [{"kind": "key", "schema": SCHEMA, "key": {"hash": "a"}}])[0]["records"][0]["record"]
         require(record["n"] == 10, f"the replace did not land: {record!r}")
+        if args.python_sdk is not None:
+            python_client(node, args.python_sdk, args.python_update)
         # Child app_bind while LASTDB_APP=<parent> is set, and the mailbox actions.
         register_app(node, args.output, "clientproof-parent", [SCHEMA], [SCHEMA], ["app_bind", "mailbox"])
         register_app(node, args.output, "clientproof-child", [SCHEMA], [], ["mailbox"])

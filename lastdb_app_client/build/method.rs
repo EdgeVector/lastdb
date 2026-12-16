@@ -27,7 +27,13 @@ const ITEM_RETRY: &str = "        let mut merged = send(request)?;
             if failed.is_empty() {
                 break;
             }
-            sleep(retry.wait(run, None));
+            let wait = failed.iter().filter_map(|&index| {
+                lastdb_api::route::ItemResult::item_error(&merged.@@REPLY_FIELD@@[index])
+            }).map(|envelope| retry.wait_error(run, &envelope.error, None)).max().unwrap_or_default();
+            if wait > retry.max_wait {
+                break;
+            }
+            sleep(wait);
             let mut again = request.clone();
             again.@@FIELD@@ = failed
                 .iter()

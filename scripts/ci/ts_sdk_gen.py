@@ -438,23 +438,29 @@ function declaredProperties(schema: ContractSchema): Set<string> {
 }
 
 /** Tagged objects have a fallback in the schema itself. Never relax their payload checks. */
-function check(schema: Schema, value: unknown, path: string): string | null {
-  const problem = checkShape(schema, value, path);
-  if (problem === null || typeof schema === 'boolean' || schema['type'] === 'object' || schema['x-lastdb-open'] !== true) return problem;
-  if (typeof value === 'string') return null;
-  if (isPlainObject(value) && Object.keys(value).length === 1) return null;
+function check(schema: Schema, value: unknown, path: string, strict = false): string | null {
+  const problem = checkShape(schema, value, path, strict);
+  if (problem === null || strict || typeof schema === 'boolean' || schema['type'] === 'object' || schema['x-lastdb-open'] !== true) return problem;
+  const branches = (schema['oneOf'] ?? []) as Schema[];
+  const hasType = (type: string) => schema['type'] === type || branches.some(b => typeof b !== 'boolean' && b['type'] === type);
+  if (typeof value === 'string' && hasType('string')) return null;
+  if (isPlainObject(value) && hasType('object')) {
+    const [tag, extra] = Object.keys(value);
+    if (tag !== undefined && extra === undefined && !branches.some(b =>
+      typeof b !== 'boolean' && isPlainObject(b['properties']) && Object.hasOwn(b['properties'], tag))) return null;
+  }
   return problem;
 }
 
-function checkShape(schema: Schema, value: unknown, path: string): string | null {
+function checkShape(schema: Schema, value: unknown, path: string, strict: boolean): string | null {
   if (schema === SCHEMAS['FieldValues'] && isPlainObject(value)) {
     return recordProblem(value, path);
   }
   if (schema === true) return null;
   if (schema === false) return `${path}: no value is allowed here`;
   const ref = schema['$ref'];
-  if (typeof ref === 'string') return check(resolve(ref), value, path);
-  if ('not' in schema && check(schema['not'] as Schema, value, path) === null) {
+  if (typeof ref === 'string') return check(resolve(ref), value, path, strict);
+  if ('not' in schema && check(schema['not'] as Schema, value, path, strict) === null) {
     return `${path}: matches an excluded schema`;
   }
 
@@ -515,7 +521,7 @@ function checkShape(schema: Schema, value: unknown, path: string): string | null
     for (let i = 0; i < value.length; i += 1) {
       const itemSchema = Array.isArray(prefix) && i < prefix.length ? (prefix[i] as Schema) : items;
       if (itemSchema === undefined) continue;
-      const problem = check(itemSchema, value[i], `${path}[${i}]`);
+      const problem = check(itemSchema, value[i], `${path}[${i}]`, strict);
       if (problem !== null) return problem;
     }
   }
@@ -539,19 +545,19 @@ function checkShape(schema: Schema, value: unknown, path: string): string | null
     for (const [name, field] of Object.entries(value)) {
       const where = `${path}.${name}`;
       if (names !== undefined) {
-        const problem = check(names, name, `${where} (name)`);
+        const problem = check(names, name, `${where} (name)`, strict);
         if (problem !== null) return problem;
       }
       const own = Object.hasOwn(props, name) ? props[name] : undefined;
       if (own !== undefined) {
-        const problem = check(own, field, where);
+        const problem = check(own, field, where, strict);
         if (problem !== null) return problem;
         continue;
       }
       if (declared !== null && !declared.has(name)) return `${where}: unknown field`;
       if (additional === undefined) continue;
       if (additional === false) return `${where}: unknown field`;
-      const problem = check(additional, field, where);
+      const problem = check(additional, field, where, strict);
       if (problem !== null) return problem;
     }
   }
@@ -559,20 +565,20 @@ function checkShape(schema: Schema, value: unknown, path: string): string | null
   const all = schema['allOf'];
   if (Array.isArray(all)) {
     for (const branch of all as Schema[]) {
-      const problem = check(branch, value, path);
+      const problem = check(branch, value, path, strict);
       if (problem !== null) return problem;
     }
   }
   const any = schema['anyOf'];
   if (Array.isArray(any)) {
-    const problems = (any as Schema[]).map((branch) => check(branch, value, path));
+    const problems = (any as Schema[]).map((branch) => check(branch, value, path, strict));
     if (!problems.some((problem) => problem === null)) {
       return `${path}: matches no branch (${problems.join('; ')})`;
     }
   }
   const one = schema['oneOf'];
   if (Array.isArray(one)) {
-    const problems = (one as Schema[]).map((branch) => check(branch, value, path));
+    const problems = (one as Schema[]).map((branch) => check(branch, value, path, strict));
     const matched = problems.filter((problem) => problem === null).length;
     if (matched === 0) return `${path}: matches no branch (${problems.join('; ')})`;
     if (matched > 1) return `${path}: matches ${matched} branches of a oneOf`;
@@ -725,9 +731,9 @@ export class NodeVersionError extends LastDbError {
 export interface RetryPolicy {
   /** Runs in all, the first one included. 1 sends once. */
   readonly attempts: number;
-  /** The wait before the second run when the node sent no `Retry-After`; it doubles, up to eight times. */
+  /** The wait before the second run when the node specified no delay. It doubles up to eight times. */
   readonly firstDelayMs: number;
-  /** The longest `Retry-After` obeyed, in milliseconds. */
+  /** Maximum wait in milliseconds. A longer wait stops retries. */
   readonly maxWaitMs: number;
 }
 
@@ -884,7 +890,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 function retryWaitMs(policy: RetryPolicy, run: number, retryAfter: number | undefined): number {
-  if (retryAfter !== undefined) return Math.min(retryAfter * 1000, policy.maxWaitMs);
+  if (retryAfter !== undefined) return retryAfter * 1000;
   return policy.firstDelayMs * 2 ** Math.min(run - 1, 3);
 }
 
@@ -1006,8 +1012,8 @@ export class AppClient {
       return;
     }
     let problem: string | null = null;
-    if (route.query !== null) problem = check(route.query, request, 'query');
-    else if (schema !== null) problem = contractMismatch(schema, request);
+    if (route.query !== null) problem = check(route.query, request, 'query', true);
+    else if (schema !== null) problem = check(SCHEMAS[schema] ?? false, request, schema, true);
     if (problem !== null) throw new ContractMismatchError(`${route.id} request: ${problem}`, 0, request);
   }
 
@@ -1131,7 +1137,10 @@ export class AppClient {
     for (let run = 1; run < policy.attempts; run += 1) {
       const failed = results.flatMap((result, index) => (retryableItem(result) ? [index] : []));
       if (failed.length === 0) break;
-      await sleep(retryWaitMs(policy, run, undefined));
+      const fallback = retryWaitMs(policy, run, undefined);
+      const wait = failed.reduce((longest, i) => Math.max(longest, (results[i] as C.ErrorEnvelope).error.retry_after_ms ?? fallback), 0);
+      if (wait > policy.maxWaitMs) break;
+      await sleep(wait);
       const again = await this.send(route, params, { ...request, [batch.field]: failed.map((index) => items[index]) }, headers, options);
       const answers = isPlainObject(again) ? again[batch.replyField] : undefined;
       if (!Array.isArray(answers) || answers.length !== failed.length) {
@@ -1232,8 +1241,9 @@ export class AppClient {
         throw new ContractMismatchError(`${route.id} answered ${reply.status} for ${error.code}`, reply.status, body);
       }
       const failure = apiError(reply.status, error, retryAfterOf(reply));
-      if (!failure.retryable || run >= policy.attempts) throw failure;
-      await sleep(retryWaitMs(policy, run, failure.retryAfter));
+      const wait = error.retry_after_ms ?? retryWaitMs(policy, run, failure.retryAfter);
+      if (!failure.retryable || run >= policy.attempts || wait > policy.maxWaitMs) throw failure;
+      await sleep(wait);
     }
   }
 }

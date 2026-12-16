@@ -176,7 +176,7 @@ pub struct DatabasesDatabaseReply {
     pub database: DatabasesListItem,
 }
 
-/// grant and remove_member. entry_hash and writer_seq name the signed entry on this node's publisher stream. The grant fields carry the names of the request and of the signed entry: until_ms is the grant end, period_ms the time from signing to that end, and renew_until_ms the renew-until when the grant has one.
+/// A grant acknowledgement or publication status. entry_id and seq name the signed entry on this node's publisher stream. until_ms is the grant end, period_ms the time from signing to that end, and renew_until_ms the renew-until when the grant has one. status is present only for publication_status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -232,7 +232,7 @@ pub struct DatabasesGrantMember {
     pub renew_until_ms: Option<u64>,
 }
 
-/// The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entry_hash and writer_seq name the latest signed grant.
+/// The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entry_id and seq name the latest signed grant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
