@@ -59,15 +59,6 @@ def _unique(paths):
     return [path for path in paths if path not in seen and not seen.add(path)]
 
 
-def _unknown_route(raw):
-    """True when the daemon says this path is not a route (try the next candidate)."""
-    try:
-        error = json.loads(raw or b"").get("error")
-    except (TypeError, ValueError, AttributeError):
-        return False
-    return isinstance(error, dict) and error.get("message") == "no route has this path"
-
-
 def _owner_path_candidates(path):
     """Owner paths to try, newest first: versioned current, alias, then pre-rename forms."""
     current = _contract().current_path(path)
@@ -87,7 +78,11 @@ def _app_path_candidates(path, app_api_version):
 
 
 def _exchange(sock, method, candidates, body):
-    """Send along `candidates` until one is not an unknown-route 404."""
+    """Send along `candidates` until one is not a 404.
+
+    Older builds answer a missing path as plain `Not Found`; current builds use the JSON
+    unknown-route envelope. Either way the path is absent, so try the next form.
+    """
     status, raw, wire_path = None, None, None
     for wire_path in candidates:
         status, raw, _, _, _ = send_unix_request(
@@ -95,7 +90,7 @@ def _exchange(sock, method, candidates, body):
             {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"},
             timeout=60, contract_check=False,
         )
-        if status != 404 or not _unknown_route(raw):
+        if status != 404:
             return wire_path, status, raw
     return wire_path, status, raw
 
