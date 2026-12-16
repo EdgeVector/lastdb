@@ -129,7 +129,7 @@ def refusals(node):
                 f"{path} {body!r} was not refused with {code} in the one error shape: {status} {reply!r}")
     body = {"mutations": [{**by_id("y", "b1", "v"), "database": MISSING_DATABASE}]}
     status, reply = error_body(node, "/app/write", body, unchecked=True)
-    require(status == 400 and reply["error"]["code"] == "invalid_request" and reply["error"]["message"],
+    require(status == 400 and reply["error"]["code"] == "unknown_fields" and "database" in reply["error"]["message"],
             f"a mutation that names its own database was not refused in the one error shape: {status} {reply!r}")
     status, reply = error_body(node, "/app/write", {"database": MISSING_DATABASE, "mutations": [by_id("x", "b1", "v")]})
     require(status == 404 and reply["error"]["code"] == "not_found",
