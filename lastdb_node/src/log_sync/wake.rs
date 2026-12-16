@@ -3,8 +3,7 @@
 //! A wake needs no durability: a lost wake waits for the next timed turn, and
 //! the loop runs a turn when it starts. So nothing here waits for the drive.
 //! - Inside the daemon, [`wake_loop`] queues the database and wakes the sleeping loop
-//!   through a `Notify`. A read signals that the scheduler should reconsider its deadline.
-//!   Neither needs to touch a file.
+//!   through a `Notify` without touching a file.
 //! - Another process (the `lastdb` command) calls [`request_wake`], which
 //!   creates the empty `log-sync/wake` marker. The sleeping loop checks for it
 //!   every `WAKE_POLL`.
@@ -24,7 +23,6 @@ const WAKE_FILE: &str = disk_format::layout::LOG_SYNC_WAKE_FILE;
 /// How often a sleeping sync turn checks for the marker of another process.
 const WAKE_POLL: Duration = Duration::from_millis(50);
 
-const READ: u8 = 1;
 const WORK: u8 = 2;
 const EXPLICIT: u8 = 4;
 static PENDING: AtomicU8 = AtomicU8::new(0);
@@ -51,10 +49,6 @@ pub(crate) fn wake_loop(database_id: &str) {
         .work
         .insert(database_id.to_owned());
     signal(WORK);
-}
-
-pub(crate) fn wake_for_read() {
-    signal(READ);
 }
 
 /// Ask the sync loop to run now and drop every timed retry backoff for an explicit user/admin

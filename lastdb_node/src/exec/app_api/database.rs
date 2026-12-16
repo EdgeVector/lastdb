@@ -34,16 +34,14 @@ pub(super) async fn run_in<T>(
     host.with_database(target.id, target.store, future).await
 }
 
-/// Serve a local read and let an idle database refresh from its relay in the background.
-pub(super) async fn run_read<T>(
+/// Serve the local change feed and request a coalesced background refresh.
+pub(super) async fn run_refresh<T>(
     selector: Option<&str>,
     host: &Host,
     future: impl Future<Output = Result<T, HostError>>,
 ) -> Result<T, HostError> {
     let database = open(selector, host)?;
-    if database.note_read() {
-        crate::log_sync::wake_for_read();
-    }
+    database.request_refresh();
     host.with_database(database.id.clone(), Arc::clone(&database.store), future)
         .await
 }

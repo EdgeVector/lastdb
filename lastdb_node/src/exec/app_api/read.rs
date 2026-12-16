@@ -179,7 +179,7 @@ async fn list_keys(host: &Host, item: ReadKeyList) -> Result<ReadKeysPage, HostE
     let schema = item.schema.0;
     let cursor = item.cursor;
     let database = item.database.map(|d| d.0);
-    database::run_read(database.as_deref(), host, async {
+    database::run_in(database.as_deref(), host, async {
         require_exact_name(host, &schema)?;
         let canonical = resolve_schema_name(host, &schema)?
             .ok_or_else(|| HostError::schema_absent(format!("no schema is named {schema}")))?;
@@ -220,7 +220,7 @@ async fn read_one(host: &Host, item: ReadItem) -> Result<ReadResult, HostError> 
     let owner_dir = file_dir(host, &shared)?;
     let cursor = decode_cursor_token(shared.cursor, "", "invalid cursor")?;
     let database = shared.database.map(|d| d.0.clone());
-    database::run_read(
+    database::run_in(
         database.as_deref(),
         host,
         read_in(host, &read, cursor, owner_dir),

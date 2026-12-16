@@ -11,12 +11,6 @@ use super::reply::HostError;
 pub(in crate::exec) use super::schema_names::resolve_schema_name;
 use crate::host::Host;
 
-fn note_schema_read(host: &Host) {
-    if host.note_active_read() {
-        crate::log_sync::wake_for_read();
-    }
-}
-
 fn api_state(state: SchemaState) -> lastdb_api::SchemaState {
     match state {
         SchemaState::Available => lastdb_api::SchemaState::Available,
@@ -77,7 +71,6 @@ pub(in crate::exec) fn list_schemas(
     let defs = query.include_definitions.unwrap_or(false);
     let store = host.records().map_err(HostError::from)?;
     let mgr = store.schema_manager();
-    note_schema_read(host);
     let entries = mgr
         .get_schemas_with_states()
         .map_err(|e| HostError::internal(format!("schema listing failed: {e}")))?;
@@ -131,7 +124,6 @@ pub(in crate::exec) fn get_schema(name: &str, host: &Host) -> Result<SchemaDetai
     }
     let store = host.records().map_err(HostError::from)?;
     let mgr = store.schema_manager();
-    note_schema_read(host);
     let nf = || {
         HostError::new(
             lastdb_api::ErrorCode::NotFound,

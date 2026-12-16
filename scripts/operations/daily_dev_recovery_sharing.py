@@ -130,10 +130,15 @@ def main():
         proposal = receiver.propose("create", "receiver-write", {"id": "receiver-write", "note": "accepted"},
                                     {"type": "absent"})
         proposals["receiver-write"] = (receiver, proposal)
+        # Local reads have no scheduling side effect. Request a bounded refresh
+        # while the publisher waits for the submitted entry to reach the relay.
+        refresh_at = 0.0
+
         def proposal_status():
-            # Keep publisher within its 30s READ_ACTIVITY_WINDOW so hosted DEV never
-            # drops to IDLE_POLL (600s) while awaiting proposal incorporation.
-            pub.row("tail")
+            nonlocal refresh_at
+            if time.monotonic() >= refresh_at:
+                pub.node.call("/app/x/changes", {"database": db, "limit": 0, "refresh": True})
+                refresh_at = time.monotonic() + 31
             status = receiver.status(proposal)
             return status if status in ("published", "not_accepted") else None
 
