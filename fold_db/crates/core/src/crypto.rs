@@ -1,7 +1,5 @@
 //! Cryptographic primitives: content cipher keys, AES-GCM envelopes, at-rest sealing, and Ed25519 signing.
 
-use hkdf::Hkdf;
-use sha2::Sha256;
 use thiserror::Error;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -42,10 +40,8 @@ impl E2eKeys {
         secret[0] &= 248;
         secret[31] &= 63;
         secret[31] |= 64;
-        let hk = Hkdf::<Sha256>::new(Some(disk_format::crypto::CONTENT_KEY_SALT), &*secret);
-        let mut encryption_key = [0u8; 32];
-        hk.expand(disk_format::crypto::CONTENT_KEY_INFO, &mut encryption_key)
-            .expect("32 bytes is a valid HKDF-SHA256 output length");
+        let encryption_key =
+            *unified_crypto::derive(&*secret, disk_format::crypto::STORE_CONTENT_LABEL, &[]);
         Ok(Self { encryption_key })
     }
 

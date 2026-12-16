@@ -72,7 +72,7 @@ pub fn document() -> Value {
                 "bearerAuth": {
                     "type": "http",
                     "scheme": "bearer",
-                    "description": "Account API key (from /api/auth/cli/register) or developer API key (ldc_<48 hex>; older keys em_<48 hex>)"
+                    "description": format!("Account API key (from {}) or developer API key (ldc_<48 hex>; older keys em_<48 hex>)", crate::auth::CLI_REGISTER_PATH)
                 }
             },
             "schemas": schemas

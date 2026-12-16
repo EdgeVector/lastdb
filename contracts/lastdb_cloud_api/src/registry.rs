@@ -28,27 +28,39 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+macro_rules! list_grammar {
+    () => {
+        3
+    };
+}
+
 /// Publish app release endpoint template (`POST`).
-pub const REGISTRY_APP_RELEASES_PATH_TEMPLATE: &str = "/v5/apps/{app_id}/releases";
+pub const REGISTRY_APP_RELEASES_PATH_TEMPLATE: &str = cloud_path!("/apps/{app_id}/releases");
 /// Inspect owner app endpoint template (`GET`).
-pub const REGISTRY_APP_PATH_TEMPLATE: &str = "/v1/apps/{app_id}";
+pub const REGISTRY_APP_PATH_TEMPLATE: &str = cloud_path!("/apps/{app_id}");
 /// Withdraw app release endpoint template (`POST`).
-pub const REGISTRY_APP_WITHDRAW_PATH_TEMPLATE: &str = "/v1/apps/{app_id}/withdraw";
+pub const REGISTRY_APP_WITHDRAW_PATH_TEMPLATE: &str = cloud_path!("/apps/{app_id}/withdraw");
 /// Revoke app release or signing key endpoint template (`POST`).
-pub const REGISTRY_APP_REVOKE_PATH_TEMPLATE: &str = "/v1/apps/{app_id}/revoke";
+pub const REGISTRY_APP_REVOKE_PATH_TEMPLATE: &str = cloud_path!("/apps/{app_id}/revoke");
 /// Registry health endpoint (`GET`).
-pub const REGISTRY_HEALTH_PATH: &str = "/v1/health";
+pub const REGISTRY_HEALTH_PATH: &str = cloud_path!("/health");
 
 /// The grammar of the signed app list. It names the tree (`/lists/v3`); it is not a field.
-pub const LIST_GRAMMAR: u32 = 3;
+pub const LIST_GRAMMAR: u32 = list_grammar!();
 /// The `kind` of a signed app list, and the label of its signature.
 pub const LIST_KIND: &str = "registry.list";
 /// Atomic public app list and signature (`GET`).
-pub const REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE: &str =
-    "/lists/v3/{channel}/api/{api_version}/releases.signed.json";
+pub const REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE: &str = concat!(
+    "/lists/v",
+    list_grammar!(),
+    "/{channel}/api/{api_version}/releases.signed.json"
+);
 /// Atomic private app list and signature (`GET`).
-pub const REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE: &str =
-    "/lists/v3/private/{prefix}/{channel}/api/{api_version}/releases.signed.json";
+pub const REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE: &str = concat!(
+    "/lists/v",
+    list_grammar!(),
+    "/private/{prefix}/{channel}/api/{api_version}/releases.signed.json"
+);
 
 fn bundle_key(template: &'static str, channel: &str, api: u32) -> String {
     crate::route::bundle_parts(template)
@@ -212,7 +224,7 @@ pub struct PublishAppResponse {
     pub status: String,
 }
 
-/// Request body for `POST /v1/apps/{app_id}/withdraw`.
+/// Request body for `POST /v5/apps/{app_id}/withdraw`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -223,7 +235,7 @@ pub struct WithdrawAppRequest {
     pub app_version: Option<String>,
 }
 
-/// 2xx response body for `POST /v1/apps/{app_id}/withdraw`.
+/// 2xx response body for `POST /v5/apps/{app_id}/withdraw`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct WithdrawAppResponse {
@@ -239,7 +251,7 @@ pub use crate::registry_rotation::{
     APP_KEY_ROTATION_KIND, REGISTRY_APP_KEY_ROTATIONS_PATH_TEMPLATE,
 };
 
-/// 2xx response body for `GET /v1/health`.
+/// 2xx response body for `GET /v5/health`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct RegistryHealthResponse {
@@ -248,7 +260,7 @@ pub struct RegistryHealthResponse {
     pub revision: String,
 }
 
-/// Owner metadata block returned by `GET /v1/apps/{app_id}`.
+/// Owner metadata block returned by `GET /v5/apps/{app_id}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct OwnerAppMetadata {
@@ -263,7 +275,7 @@ pub struct OwnerAppMetadata {
     pub private_prefix: Option<String>,
 }
 
-/// One listed interface row returned by `GET /v1/apps/{app_id}`.
+/// One listed interface row returned by `GET /v5/apps/{app_id}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct OwnerAppInterface {
@@ -275,7 +287,7 @@ pub struct OwnerAppInterface {
     pub published_at: String,
 }
 
-/// One mirrored source tarball row returned by `GET /v1/apps/{app_id}`.
+/// One mirrored source tarball row returned by `GET /v5/apps/{app_id}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct OwnerAppTarball {
@@ -285,7 +297,7 @@ pub struct OwnerAppTarball {
     pub uploaded_at: String,
 }
 
-/// 2xx response body for `GET /v1/apps/{app_id}`.
+/// 2xx response body for `GET /v5/apps/{app_id}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct OwnerAppResponse {

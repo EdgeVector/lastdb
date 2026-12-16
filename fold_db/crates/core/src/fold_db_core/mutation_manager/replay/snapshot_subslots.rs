@@ -259,9 +259,9 @@ pub(super) fn in_bounds(
 
 fn fallback_stamp(live: &StoredRecord) -> ReplayStamp {
     ReplayStamp {
-        ordering_ms: live.stamp.authored_at_ms,
+        time_ms: live.stamp.authored_at_ms,
         writer_key: live.updated_by.clone().unwrap_or_default(),
-        writer_device: "local".to_owned(),
+        stream: "local".to_owned(),
         writer_seq: 0,
         extra: disk_format::dto_store::UnknownMembers::new(),
     }

@@ -169,7 +169,7 @@ impl MutationManager {
             .max()
     }
 
-    /// Greatest `ordering_ms` among existing replay-winner rows (including schema
+    /// Greatest `time_ms` among existing replay-winner rows (including schema
     /// `drop-winner` floors) that a local write batch will stamp, so local writes
     /// advance strictly above any existing LWW winner or schema drop floor.
     pub(in crate::fold_db_core::mutation_manager) async fn existing_winner_floor(
@@ -181,7 +181,7 @@ impl MutationManager {
         let mut floor: Option<u64> = None;
         let mut bump = |stamp: Option<ReplayStamp>| {
             if let Some(held) = stamp {
-                floor = Some(floor.map_or(held.ordering_ms, |cur| cur.max(held.ordering_ms)));
+                floor = Some(floor.map_or(held.time_ms, |cur| cur.max(held.time_ms)));
             }
         };
         let mut seen_schemas = std::collections::HashSet::new();

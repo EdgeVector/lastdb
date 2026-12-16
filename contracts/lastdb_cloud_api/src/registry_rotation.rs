@@ -5,7 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Rotate app root publisher key endpoint template (`POST`).
-pub const REGISTRY_APP_KEY_ROTATIONS_PATH_TEMPLATE: &str = "/v5/apps/{app_id}/key-rotations";
+pub const REGISTRY_APP_KEY_ROTATIONS_PATH_TEMPLATE: &str =
+    cloud_path!("/apps/{app_id}/key-rotations");
 /// The `kind` of a key rotation statement, and the label of both its signatures.
 pub const APP_KEY_ROTATION_KIND: &str = "app.key-rotation";
 
@@ -59,7 +60,7 @@ pub struct RotateAppKeyResponse {
 }
 
 /// Read a list of key rotations and leave out each member that is not a [`KeyRotationRecord`],
-/// such as a rotation of the earlier grammar that the owner reply at `/v1/apps/{app_id}` still
+/// such as a rotation of the earlier grammar that the owner reply at `/v5/apps/{app_id}` still
 /// carries for released builds.
 pub(crate) fn readable_rotations<'de, D>(
     deserializer: D,

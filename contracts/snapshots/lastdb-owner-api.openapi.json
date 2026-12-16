@@ -5631,7 +5631,7 @@
       },
       "OwnerAppInterface": {
         "additionalProperties": true,
-        "description": "One listed interface row returned by `GET /v1/apps/{app_id}`.",
+        "description": "One listed interface row returned by `GET /v5/apps/{app_id}`.",
         "properties": {
           "api_version": {
             "minimum": 0,
@@ -5665,7 +5665,7 @@
       },
       "OwnerAppTarball": {
         "additionalProperties": true,
-        "description": "One mirrored source tarball row returned by `GET /v1/apps/{app_id}`.",
+        "description": "One mirrored source tarball row returned by `GET /v5/apps/{app_id}`.",
         "properties": {
           "sha": {
             "type": "string"
@@ -7178,7 +7178,7 @@
       },
       "SignedAppRevocation": {
         "additionalProperties": false,
-        "description": "Revocations stay closed: a reader rebuilds the statement bytes to verify it, and a list that\ncarries a revocation this build cannot read is refused as a whole rather than read without\nit. A new revocation form goes in a new list tree.\n\nRoot-signed revocation statement carried in `POST /v1/apps/{app_id}/revoke`\nand in top-level `revocations` of signed app lists.",
+        "description": "Revocations stay closed: a reader rebuilds the statement bytes to verify it, and a list that\ncarries a revocation this build cannot read is refused as a whole rather than read without\nit. A new revocation form goes in a new list tree.\n\nRoot-signed revocation statement carried in `POST /v5/apps/{app_id}/revoke`\nand in top-level `revocations` of signed app lists.",
         "properties": {
           "sig": {
             "type": "string"

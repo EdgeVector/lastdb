@@ -17,6 +17,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from lastdb_contract import SIGNED_OBJECTS  # noqa: E402
+
 ADVICE = "Check your network connection, then retry."
 
 
@@ -40,8 +43,9 @@ def check_network(bin_path: Path, home: Path) -> None:
         ("lastdb-proof.invalid", "DNS lookup failed"),
         ("127.0.0.1:9", "connection refused"),
     ]
+    lists = SIGNED_OBJECTS["registrySignedReleaseList"][0]
     for host, cause in cases:
-        index = f"https://{host}/v1/lists"
+        index = f"https://{host}{lists}"
         done = run(bin_path, home, ["app", "list", "no-such-app", "--index", index])
         err = done.stderr
         require(done.returncode != 0, f"app list against {host} should fail")
@@ -49,7 +53,7 @@ def check_network(bin_path: Path, home: Path) -> None:
         require(cause in err, f"error names the cause '{cause}' for {host}")
         require(ADVICE in err, f"error gives the next step for {host}")
         require("error sending request" not in err, f"raw reqwest text is gone for {host}")
-        require("/v1/lists" not in err, f"long index URL is not repeated for {host}")
+        require(lists not in err, f"long index URL is not repeated for {host}")
 
 
 def check_data_dir(bin_path: Path, home: Path, scratch: Path) -> None:

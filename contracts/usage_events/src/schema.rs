@@ -74,7 +74,7 @@ impl JsonSchema for UsageEvent {
     fn json_schema(_gen: &mut SchemaGenerator) -> Schema {
         let branches: Vec<Value> = EVENTS.iter().map(branch).collect();
         json_schema!({
-            "description": "The request body of `POST /v1/usage`: one event in its envelope. One branch per event of the usage event allowlist, each a closed object that names the event and the property keys it may carry with their values; the channel, os and arch come from their fixed lists. `props` is absent or null when the event has no properties.",
+            "description": "The request body of `POST /v5/usage`: one event in its envelope. One branch per event of the usage event allowlist, each a closed object that names the event and the property keys it may carry with their values; the channel, os and arch come from their fixed lists. `props` is absent or null when the event has no properties.",
             "type": "object",
             "x-lastdb-max-body-bytes": MAX_BODY_BYTES,
             "oneOf": branches

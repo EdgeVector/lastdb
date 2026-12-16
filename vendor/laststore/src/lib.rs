@@ -194,8 +194,8 @@ pub(crate) mod frame {
         if bytes[6..16] != [0; 10] {
             return Err(corrupt("reserved block header bytes are not zero"));
         }
-        let counter = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
-        let len = usize::try_from(u64::from_le_bytes(bytes[24..32].try_into().unwrap()))
+        let counter = u64::from_be_bytes(bytes[16..24].try_into().unwrap());
+        let len = usize::try_from(u64::from_be_bytes(bytes[24..32].try_into().unwrap()))
             .map_err(|_| corrupt("frame payload length too large"))?;
         let id =
             Uuid::from_slice(&bytes[32..48]).map_err(|e| Error::Corrupt(format!("uuid: {e}")))?;
@@ -231,7 +231,7 @@ pub(crate) mod frame {
             );
             let saved = payload.len().saturating_sub(compressed.len() + LEN_BYTES);
             if saved >= 64 && saved * 10 >= payload.len() {
-                stored.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+                stored.extend_from_slice(&(payload.len() as u64).to_be_bytes());
                 stored.extend_from_slice(&compressed);
                 flag = FLAG_ZSTD;
             }
@@ -243,8 +243,8 @@ pub(crate) mod frame {
         header[..4].copy_from_slice(&MAGIC);
         header[4] = VERSION;
         header[5] = flag;
-        header[16..24].copy_from_slice(&ctr.to_le_bytes());
-        header[24..32].copy_from_slice(&(stored.len() as u64).to_le_bytes());
+        header[16..24].copy_from_slice(&ctr.to_be_bytes());
+        header[24..32].copy_from_slice(&(stored.len() as u64).to_be_bytes());
         header[32..48].copy_from_slice(id.as_bytes());
         let Ok(tag) = new_cipher(key, id)?.encrypt_in_place_detached(
             Nonce::from_slice(&nonce),
@@ -302,7 +302,7 @@ pub(crate) mod frame {
         let payload = Zeroizing::new(payload);
         let raw_len = payload
             .first_chunk::<LEN_BYTES>()
-            .map(|s| u64::from_le_bytes(*s));
+            .map(|s| u64::from_be_bytes(*s));
         let expected = raw_len
             .and_then(|n| usize::try_from(n).ok())
             .filter(|&n| n <= max_plain_bytes.min(MAX_DECOMPRESSED_FRAME_BYTES))

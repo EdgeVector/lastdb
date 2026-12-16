@@ -72,7 +72,7 @@ Cases where traffic to LastDB Cloud can happen without your own account:
 ## Anonymous usage counts
 
 On by default. Each event is one small JSON request to the LastDB Cloud API
-(`POST /v1/usage`). It tells us that a step happened, so we can see where new
+(`POST /v5/usage`). It tells us that a step happened, so we can see where new
 developers get stuck. It never holds your data.
 
 - **What one event holds:** a random install id, the event name, the time, the

@@ -66,12 +66,12 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
         Err((stage, error)) => {
             let diagnostic = format!("{}: {error}", stage.as_str());
             if args.json {
-                // One document: print_pretty_json sets JSON_PRINTED so Err skips the envelope.
-                print_pretty_json(&PreviewFailed {
+                let failed = PreviewFailed {
                     error,
                     ok: ConstFalse,
                     stage,
-                });
+                };
+                print_pretty_json(&failed);
             }
             Err(diagnostic)
         }

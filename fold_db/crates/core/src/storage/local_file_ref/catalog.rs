@@ -16,7 +16,7 @@ pub(super) use disk_format::dto_ops::{
 };
 
 const CATALOG_FILE: &str = disk_format::layout::LOCAL_FILE_REFS_FILE;
-const CATALOG_AAD: &[u8] = disk_format::crypto::LOCAL_FILE_REFS_AAD;
+const CATALOG_AAD: &[u8] = disk_format::crypto::STORE_FILE_REFS_LABEL.as_bytes();
 
 pub(in crate::storage) struct LocalFileRefsState {
     lock: Mutex<()>,

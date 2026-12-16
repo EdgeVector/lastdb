@@ -27,11 +27,11 @@ fn schema_decl_prefix(schema: &str) -> String {
 }
 
 fn schema_decl_key(schema: &str, stamp: &ReplayStamp) -> String {
-    let stream_hash = sha256_hex(format!("{}\0{}", stamp.writer_key, stamp.writer_device));
+    let stream_hash = sha256_hex(format!("{}\0{}", stamp.writer_key, stamp.stream));
     format!(
         "{}{:016x}:{:016x}:{stream_hash}",
         schema_decl_prefix(schema),
-        stamp.ordering_ms,
+        stamp.time_ms,
         stamp.writer_seq
     )
 }

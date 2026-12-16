@@ -10,10 +10,30 @@
 //! - [`registry`]: App registry publish/inspect/withdraw/health and signed list (`/lists/v3`) and rank (`/rank/v2`) documents.
 //! - [`node_release`]: Signed node release list (`/node/v2/{channel}/{target}.json`).
 //! - [`route`]: Every HTTP route as a marker type in [`route::ROUTES`]; OpenAPI paths come from that table.
-//!   Includes `POST /v1/usage` (body [`usage_events::UsageEvent`]) and `POST /api/developer/validate-key`.
+//!   Includes `POST /v5/usage` (body [`usage_events::UsageEvent`]) and `POST /v5/developer/validate-key`.
 //!
 //! The `lastdb-cloud-openapi` binary (feature `schema`) emits
 //! `contracts/snapshots/lastdb-cloud.openapi.json`.
+
+// Use one literal for the version and for the Cloud and registry HTTP operations.
+// Mailbox operations have a separate namespace but the same contract version.
+macro_rules! cloud_api_version {
+    () => {
+        5
+    };
+}
+
+macro_rules! cloud_path {
+    ($rest:literal) => {
+        concat!("/v", cloud_api_version!(), $rest)
+    };
+}
+
+macro_rules! mailbox_path {
+    ($rest:literal) => {
+        concat!("/mailbox/v", cloud_api_version!(), $rest)
+    };
+}
 
 /// The non-relay LastDB Cloud API version.
 ///
@@ -21,7 +41,7 @@
 /// type that exists stays as it is; a new route or type is an addition. A change to
 /// anything that exists, or a removal, raises this number
 /// (`scripts/ci/check_contracts.py`).
-pub const CLOUD_API_VERSION: u32 = 5;
+pub const CLOUD_API_VERSION: u32 = cloud_api_version!();
 
 pub mod auth;
 pub mod decode;
