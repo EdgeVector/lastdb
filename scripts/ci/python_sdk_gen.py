@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a standalone synchronous Python app client from the API 5 OpenAPI snapshot.
+"""Generate a standalone synchronous Python app client from the app OpenAPI snapshot.
 
 Consumers run this script from a pinned LastDB checkout with `--output` set to a source file
 inside their app. The generated file is self-contained and has no runtime build dependency.
@@ -13,13 +13,18 @@ import pprint
 import sys
 from pathlib import Path
 
+if __package__:
+    from .sdk_replies import tagged_payloads
+else:
+    from sdk_replies import tagged_payloads
+
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "contracts/snapshots/lastdb-app-api.openapi.json"
 RUNTIME = Path(__file__).with_name("python_sdk_runtime.py")
 SUPPORTED = {
     "$ref", "type", "enum", "const", "nullable", "minimum", "maximum", "minLength",
     "maxLength", "pattern", "minItems", "maxItems", "uniqueItems", "items", "required",
-    "properties", "additionalProperties", "minProperties", "maxProperties", "oneOf", "anyOf",
+    "properties", "additionalProperties", "minProperties", "maxProperties", "oneOf", "anyOf", "allOf", "not",
 }
 PROSE = {"description", "title", "default", "examples", "deprecated", "format"}
 METHODS = ("get", "post", "put", "patch", "delete")
@@ -44,9 +49,9 @@ def validate_schema(schema, where):
         elif key == "properties":
             for name, child in value.items():
                 validate_schema(child, f"{where}.{name}")
-        elif key in ("items", "additionalProperties"):
+        elif key in ("items", "additionalProperties", "not"):
             validate_schema(value, f"{where}/{key}")
-        elif key in ("oneOf", "anyOf"):
+        elif key in ("oneOf", "anyOf", "allOf"):
             for index, child in enumerate(value):
                 validate_schema(child, f"{where}/{key}/{index}")
 
@@ -55,9 +60,9 @@ def stripped(schema):
     if isinstance(schema, bool):
         return schema
     return {
-        key: stripped(value) if key in ("items", "additionalProperties") else
+        key: stripped(value) if key in ("items", "additionalProperties", "not") else
         {name: stripped(child) for name, child in value.items()} if key == "properties" else
-        [stripped(child) for child in value] if key in ("oneOf", "anyOf") else value
+        [stripped(child) for child in value] if key in ("oneOf", "anyOf", "allOf") else value
         for key, value in schema.items()
         if key not in PROSE and (not key.startswith("x-") or key == "x-lastdb-open")
     }
@@ -175,7 +180,11 @@ def py_type(schema):
 def render_types(schemas):
     lines = []
     aliases = {}
+    tagged = {}
     for name, schema in sorted(schemas.items()):
+        if isinstance(schema, dict) and (payloads := tagged_payloads(name, schema, fail)):
+            tagged[name] = payloads
+            continue
         if not isinstance(schema, dict) or schema.get("type") != "object" or not isinstance(schema.get("properties"), dict):
             aliases[name] = py_type(schema)
             continue
@@ -197,6 +206,16 @@ def render_types(schemas):
         if not schema["properties"]:
             lines.append("    pass")
         lines.append("")
+    # A tagged variant inherits the fields of its payload and adds the tag.
+    for name, payloads in tagged.items():
+        variants = []
+        for tag, payload in payloads.items():
+            variant = f"_{name}_{payload}"
+            lines.extend((f"class {variant}({payload}):", f"    kind: Literal[{tag!r}]", ""))
+            variants.append(variant)
+        variants.append(f"_Unknown{name}")
+        lines.extend((f"class _Unknown{name}(TypedDict):", "    kind: str", ""))
+        aliases[name] = "Union[" + ", ".join(variants) + "]"
     # Object annotations are postponed. Alias expressions are evaluated on import.
     dependencies = {
         name: sorted({node.id for node in ast.walk(ast.parse(value, mode="eval"))

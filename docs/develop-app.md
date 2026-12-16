@@ -5,6 +5,12 @@ manifest, and launches the app with the same identity and access it gets from
 the App Registry. The SDK is the library the app uses to read and write data
 over that connection.
 
+This guide targets App API 6. Use the guide, starter and SDK pins for the
+release you installed. Check the exact revision when evaluating a pre-release
+node. Earlier development builds can report the same API number and use a
+different manifest. Local development works before the registry accepts a new
+manifest version. Check registry support before planning a release.
+
 ## Create an app and write a record
 
 Install a [LastDB release](../README.md#install-on-an-apple-silicon-mac)
@@ -95,24 +101,23 @@ disposable node is removed afterward.
 
 ### Add the SDK to an existing app
 
-Keep the dependency pin and lockfile in the app checkout. SDK 5.5.0 speaks
-App API 5. The SDKs have their own semver: a new app or owner API version is a
-new SDK major, and SDK 6 makes the Rust contract types `#[non_exhaustive]` (build
-them with `new`). An SDK reads a reply tolerantly: it ignores a member it does not
-know and reads an unknown enum value, error code included, as `unknown`. A newer
-SDK can recognize additional errors within the same app API version. For example, a write refused with `needs_upgrade` means the
-database needs a newer LastDB before the app can write to it again.
+The published pins below speak App API 6 and Owner API 2.
+
+Keep the dependency pin and lockfile in the app checkout. SDKs have independent
+semantic versions. Build Rust's non-exhaustive types with `new`. Read the
+error code before inspecting optional detail. A refusal with `needs_upgrade`
+means the database needs a newer LastDB before the app can write again.
 
 **TypeScript** uses the published npm package.
 
 ```sh
-bun add --exact @lastdb/app-sdk@5.5.0
+bun add --exact @lastdb/app-sdk@7.8.0
 ```
 
 **Rust** uses this entry under `[dependencies]` in `Cargo.toml`.
 
 ```toml
-lastdb_app_client = "=5.5.0"
+lastdb_app_client = "=7.8.0"
 ```
 
 Commit `Cargo.lock` for a Rust app. Run `lastdb dev check` from the app

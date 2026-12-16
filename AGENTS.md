@@ -19,7 +19,7 @@ at the top of `CLAUDE.md` and the app API contract in `docs/app-api.md`. If a
 code comment disagrees with them, they win; fix the comment.
 
 `docs/app-api.md` is the app
-API contract. `docs/home-format.md` describes the format 20 home on disk as
+API contract. `docs/home-format.md` describes the format 40 home on disk as
 built: the files, the rows, and what travels in a snapshot. Update it in the
 same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
 removed page with `git show 13a2cf188:<path>`.

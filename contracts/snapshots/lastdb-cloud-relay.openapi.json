@@ -780,6 +780,7 @@
         "description": "One item of a `log.read` page, tagged by `kind`: `{\"kind\": \"entry\", \"entry\": <frame>}` or\n`{\"kind\": \"segment\", \"segment\": {...}}`. A reader skips an item of a kind it does not know\n([`ReadItem::Unknown`]): its stream reads as having a gap there, so the reader stops that\nstream at it, as at any gap, until an upgrade reads the item. An entry whose frame is of a\nformat this build does not know (`mutation_log::FrameError::UnknownFormat`) reads the same\nway: it is applied nowhere and its stream waits there until a build that knows the format\nreads it. Members of an item that this build does not know are ignored.",
         "oneOf": [
           {
+            "additionalProperties": true,
             "description": "One signed entry (boxed: the enum would otherwise trip `large_enum_variant`).",
             "properties": {
               "entry": {
@@ -798,6 +799,7 @@
             "type": "object"
           },
           {
+            "additionalProperties": true,
             "description": "A stored log segment, in its place in the stream.",
             "properties": {
               "kind": {
@@ -816,10 +818,16 @@
             "type": "object"
           },
           {
+            "additionalProperties": true,
             "description": "An item of a kind this build does not know. A relay never sends it; a reader skips it.",
             "properties": {
               "kind": {
-                "const": "unknown",
+                "not": {
+                  "enum": [
+                    "entry",
+                    "segment"
+                  ]
+                },
                 "type": "string"
               }
             },
@@ -828,7 +836,9 @@
             ],
             "type": "object"
           }
-        ]
+        ],
+        "type": "object",
+        "x-lastdb-open": true
       },
       "SegmentAppend": {
         "additionalProperties": false,

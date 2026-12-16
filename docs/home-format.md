@@ -1,4 +1,4 @@
-# The format 26 home
+# The format 40 home
 
 > **Non-normative guide.** The canonical machine-checked disk format contract lives
 > in [`contracts/disk_format/`](../contracts/disk_format/) (versions, binary headers,

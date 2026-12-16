@@ -16,8 +16,8 @@ def _refs(node, out):
 def _closed_objects(schema, where, found):
     if not isinstance(schema, dict):
         return
-    if schema.get("x-lastdb-open"):
-        # An open enum: the SDK accepts any string or one-key object it does not name.
+    if schema.get("x-lastdb-open") and schema.get("type") != "object":
+        # Externally tagged enums can close each one-key variant.
         return
     if "properties" in schema and schema.get("additionalProperties") is False:
         found.append(where)
@@ -54,3 +54,25 @@ def check_tolerant_replies(doc, label, fail):
         _closed_objects(schemas.get(name), name, found)
     if found:
         fail(label, "a reply object must be open (additionalProperties true): " + ", ".join(found))
+
+
+def tagged_payloads(name, schema, fail):
+    """Read the kind and payload of each tagged reply, plus its fallback for newer nodes."""
+    if schema.get("type") != "object" or schema.get("x-lastdb-open") is not True or "oneOf" not in schema:
+        return None
+    known, fallbacks = {}, []
+    for branch in schema.get("oneOf", []):
+        kind = branch.get("properties", {}).get("kind", {})
+        if "kind" not in branch.get("required", []) or kind.get("type") != "string":
+            fail(name, "a tagged reply must require a string kind")
+        if "not" in kind:
+            fallbacks.append(kind["not"].get("enum"))
+            continue
+        tag = kind.get("const")
+        parts = branch.get("allOf", [])
+        if not isinstance(tag, str) or tag in known or len(parts) != 1 or "$ref" not in parts[0]:
+            fail(name, "each known kind must name one payload")
+        known[tag] = parts[0]["$ref"].rsplit("/", 1)[1]
+    if not known or len(fallbacks) != 1 or not isinstance(fallbacks[0], list) or set(fallbacks[0]) != set(known):
+        fail(name, "the fallback must exclude the known kinds")
+    return known

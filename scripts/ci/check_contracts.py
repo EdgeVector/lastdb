@@ -3,9 +3,8 @@
 
 The documents under `contracts/snapshots/` are build inputs: the SDK clients, the Python
 script contract module and the home format proofs read them. This check keeps them equal to
-what the crates generate. It does not hold a contract to its earlier shape: the version
-rules, the frozen command rule and the closed-record audit were
-removed on 2026-12-14 for the clean-slate protocol.
+what the crates generate. The freeze gate also compares accepted shapes with
+the original baseline and the immediate base of the change.
 
 1. Every crate-generated file under `contracts/snapshots/` equals the crate output byte for
    byte, and the directory holds no other file. Refresh a stale file with
@@ -25,6 +24,7 @@ removed on 2026-12-14 for the clean-slate protocol.
      `// min_reader <n>: <reason>`, and it rises only together with `HOME_FORMAT`.
    - Neither number goes down.
 5. Changes to either SDK contract require fresh packages for both clients and their Rust types.
+6. Published operations, CLI bindings, stored formats and signing inputs stay compatible.
 """
 
 from __future__ import annotations
@@ -202,6 +202,10 @@ def main() -> int:
     matched = check_snapshot_equality(args.generated_dir)
     print("\n=== Home rule ===", flush=True)
     home_ok = check_home_rule(args.base)
+    freeze_ok = run_gate(
+        [sys.executable, "scripts/ci/contract_freeze.py", "--base", args.base],
+        "Additive contract compatibility",
+    )
     try:
         sync_release(args.base, write=False)
     except (KeyError, ValueError, subprocess.CalledProcessError) as exc:
@@ -216,7 +220,7 @@ def main() -> int:
          str(args.generated_dir / "disk-format.manifest.json")],
         "Disk format manifest holds every stored type",
     )
-    return 0 if orphans_ok and matched and home_ok and surface_ok and disk_ok else 1
+    return 0 if all((orphans_ok, matched, home_ok, freeze_ok, surface_ok, disk_ok)) else 1
 
 
 if __name__ == "__main__":

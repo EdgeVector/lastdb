@@ -62,7 +62,10 @@ pub struct UnknownFieldsDetail {
 /// [`ErrorDetail::Unknown`] and acts on the error's `code` alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(extend("x-lastdb-open" = true), transform = open_error_details)
+)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum ErrorDetail {
@@ -74,4 +77,40 @@ pub enum ErrorDetail {
     #[serde(other, skip_serializing)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     Unknown,
+}
+
+/// Schemars puts the tag beside the payload reference. The OpenAPI normalizer
+/// discards siblings of a reference, so put the payload under `allOf` first.
+/// Derive the fallback from those same tags. It must never match a known kind
+/// whose payload is malformed.
+#[cfg(feature = "schema")]
+fn open_error_details(schema: &mut schemars::Schema) {
+    use serde_json::{json, Value};
+
+    let object = schema.ensure_object();
+    object.insert("type".into(), json!("object"));
+    let variants = object
+        .get_mut("oneOf")
+        .and_then(Value::as_array_mut)
+        .expect("ErrorDetail is an internally tagged enum");
+    let mut known = Vec::new();
+    for variant in &mut *variants {
+        let kind = variant
+            .pointer("/properties/kind/const")
+            .and_then(Value::as_str)
+            .expect("each ErrorDetail has a kind");
+        known.push(kind.to_owned());
+        variant["type"] = json!("object");
+        variant["properties"]["kind"]["type"] = json!("string");
+        let fields = variant.as_object_mut().expect("tagged detail object");
+        if let Some(payload) = fields.remove("$ref") {
+            fields.insert("allOf".into(), json!([{ "$ref": payload }]));
+        }
+    }
+    variants.push(json!({
+        "type": "object",
+        "properties": { "kind": { "type": "string", "not": { "enum": known } } },
+        "required": ["kind"],
+        "additionalProperties": true
+    }));
 }

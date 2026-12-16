@@ -39,7 +39,7 @@ const EMPTY: ResponseBody = ResponseBody::Empty;
 cloud_routes! {
     CliRegisterRoute: Post CLI_REGISTER_PATH, "cliRegister",
         Json(CliRegisterRequest) => CliRegisterResponse, auth None, path_params [],
-        responses ["200": "The device API key and the account id" => ResponseBody::Json("CliRegisterResponse"), "400": "Invalid member; field timestamp (outside the clock window, Date header), environment (another environment), public_key, device_id, nonce or idempotency_key" => ERR, "401": "The signature does not verify (field signature)" => ERR, "409": "The nonce was already used (field nonce), or the Idempotency-Key with another body (field idempotency_key)" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
+        responses ["200": "The device API key and the account id" => ResponseBody::Json("CliRegisterResponse"), "400": "Invalid member; field timestamp (outside the clock window, Date header), environment (another environment), public_key, device_id, nonce or idempotency_key" => ERR, "401": "The signature does not verify (field signature)" => ERR, "409": "The nonce was already used (field nonce), or a reused key with different bytes or an unresolved outcome (field idempotency_key)" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
         contract_only false, mailbox_origin false, idempotent true,
         "Self-register a node identity and issue a device API key";
     PaymentsStatusRoute: Get PAYMENTS_STATUS_PATH, "paymentsStatus",
@@ -59,7 +59,7 @@ cloud_routes! {
         "Create a hosted Stripe Billing Portal session URL";
     DeveloperKeysCreateRoute: Post DEVELOPER_API_KEYS_PATH, "developerKeysCreate",
         Json(DeveloperKeyCreateRequest) => DeveloperKeyCreateResponse, auth Bearer, path_params [],
-        responses ["200": "Newly created developer API key" => ResponseBody::Json("DeveloperKeyCreateResponse"), "400": "Invalid delegate_key, app_id or idempotency_key" => ERR, "401": "Rejected cloud API key" => ERR, "403": "Paid subscription required (code paid_account_required)" => ERR, "409": "The Idempotency-Key was used with another body (field idempotency_key)" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
+        responses ["200": "Newly created developer API key" => ResponseBody::Json("DeveloperKeyCreateResponse"), "400": "Invalid delegate_key, app_id or idempotency_key" => ERR, "401": "Rejected cloud API key" => ERR, "403": "Paid subscription required (code paid_account_required)" => ERR, "409": "The Idempotency-Key has different request bytes or an unresolved outcome (field idempotency_key)" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
         contract_only false, mailbox_origin false, idempotent true,
         "Issue a new developer API key for app registry publication";
     DeveloperKeysListRoute: Get DEVELOPER_API_KEYS_PATH, "developerKeysList",
@@ -84,7 +84,7 @@ cloud_routes! {
         "Inspect aggregate Origin App earnings and clearing balances";
     DeveloperEarningsCreditRoute: Post DEVELOPER_EARNINGS_CREDIT_PATH, "developerEarningsCredit",
         Json(DeveloperBillCreditRequest) => DeveloperBillCreditResponse, auth Bearer, path_params [],
-        responses ["200": "Applied billing credit receipt" => ResponseBody::Json("DeveloperBillCreditResponse"), "400": "Invalid credit amount or idempotency_key" => ERR, "401": "Rejected cloud API key" => ERR, "403": "Active paid subscription required" => ERR, "409": "Requested credit exceeds available cleared earnings, or the Idempotency-Key was used with another body (field idempotency_key)" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
+        responses ["200": "Applied billing credit receipt" => ResponseBody::Json("DeveloperBillCreditResponse"), "400": "Invalid credit amount or idempotency_key" => ERR, "401": "Rejected cloud API key" => ERR, "403": "Active paid subscription required" => ERR, "409": "Requested credit exceeds available cleared earnings, or the Idempotency-Key has different request bytes or an unresolved outcome (field idempotency_key)" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
         contract_only false, mailbox_origin false, idempotent true,
         "Apply cleared developer earnings as a billing credit on this account's LastDB Cloud subscription";
     MailboxUploadRoute: Post MAILBOX_UPLOAD_PATH, "mailboxUpload",

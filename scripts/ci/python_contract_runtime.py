@@ -58,6 +58,12 @@ def mismatch(schema, value, path="$"):
         return mismatch(SCHEMAS[schema["$ref"].rsplit("/", 1)[1]], value, path)
     if value is None and schema.get("nullable"):
         return None
+    if "not" in schema and mismatch(schema["not"], value, path) is None:
+        return f"{path}: matches an excluded schema"
+    for branch in schema.get("allOf", []):
+        problem = mismatch(branch, value, path)
+        if problem:
+            return problem
     if "oneOf" in schema or "anyOf" in schema:
         found = _union(schema, value, path)
         if found:

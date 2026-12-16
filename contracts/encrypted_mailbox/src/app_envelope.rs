@@ -4,12 +4,12 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
 /// The sealed content of a mailbox object: `{"app", "plaintext"}`. An object opens only for
-/// the app it names. `plaintext` is the app's bytes as standard base64.
+/// the app it names. `plaintext` is the app's bytes as standard base64. Once the object is
+/// authenticated, a reader ignores additional metadata. Both named fields remain required.
 ///
 /// The field order is the order of the bytes a node has always sealed (`app`, then
 /// `plaintext`); do not reorder the fields.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AppEnvelope {
     /// The app id, or a reserved namespace such as the pairing namespace.
     pub app: String,

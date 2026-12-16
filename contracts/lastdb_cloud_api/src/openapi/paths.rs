@@ -75,7 +75,7 @@ fn idempotency_parameter() -> Value {
         "name": IDEMPOTENCY_KEY_HEADER,
         "in": "header",
         "required": false,
-        "description": format!("1 to 64 characters of A-Z a-z 0-9 _ -, chosen at random for one operation and sent unchanged with each retry of it. For {IDEMPOTENCY_KEEP_SECS} seconds a repeat with the same key and body gets the first reply and changes nothing; the same key with another body is 409 conflict, field {IDEMPOTENCY_KEY_FIELD}."),
+        "description": format!("1 to 64 characters of A-Z a-z 0-9 _ -, chosen at random for one operation and sent unchanged with each retry of it. For {IDEMPOTENCY_KEEP_SECS} seconds a completed operation returns its original success on retry with the same key and body. Retry 503 with the same key and bytes. A different body or an unresolved prior outcome returns 409 conflict, field {IDEMPOTENCY_KEY_FIELD}. Reconcile the account before starting another operation. Never automatically retry a conflict with a new key."),
         "schema": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" }
     })
 }
