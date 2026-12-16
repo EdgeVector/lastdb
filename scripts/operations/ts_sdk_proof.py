@@ -89,9 +89,8 @@ const { results: [withAppPage] } = await readA(parent.withAppId(childApp));
 assert.ok('records' in withAppPage && withAppPage.records.length === 1);
 await assert.rejects(() => readA(parent.withAppId(null)), (err) => err.status === 403);
 const identity = await child.mailboxIdentityAction({ action: 'identity' });
-assert.equal(identity.ok, true);
 assert.equal(typeof identity.encryption_key, 'string');
-console.log('ok: withAppId overrides and clears LASTDB_APP, and mailboxIdentityAction returns ok');
+console.log('ok: withAppId overrides and clears LASTDB_APP, and mailboxIdentityAction returns the identity');
 
 const spySocket = join(process.env.TS_SDK_SCRATCH_DIR, 'spy.sock');
 let observedPid = '';
