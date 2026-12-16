@@ -147,7 +147,7 @@ pub fn list_schemas(client: &Client) -> Result<(), String> {
 pub fn retries(client: &Client) -> Result<(), String> {
     let version = client.version(&CallOptions::NONE).map_err(|e| text(&e))?;
     let ok = serde_json::to_string(&version).map_err(|e| format!("the version reply: {e}"))?;
-    let busy = r#"{"error":{"code":"busy","message":"a busy refusal made by the proof spy","retryable":true}}"#;
+    let busy = r#"{"kind":"error","error":{"code":"busy","message":"a busy refusal made by the proof spy","retryable":true}}"#;
     let spy = Spy::start(
         "retry-spy",
         vec![
@@ -185,7 +185,7 @@ pub fn retries(client: &Client) -> Result<(), String> {
         "the client stops at its attempts and returns the busy refusal",
     )?;
 
-    let conflict = r#"{"error":{"code":"conflict","message":"a conflict made by the proof spy","retryable":false}}"#;
+    let conflict = r#"{"kind":"error","error":{"code":"conflict","message":"a conflict made by the proof spy","retryable":false}}"#;
     let spy = Spy::start("conflict-spy", vec![reply("409 Conflict", "", conflict)])?;
     let refused = Client::at(&spy.path, "conflict-spy").version(&CallOptions::NONE);
     let seen = spy.finish()?;

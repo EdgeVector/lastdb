@@ -2738,6 +2738,13 @@
             },
             "type": "array"
           },
+          "next_cursor": {
+            "description": "Null when the list is whole, the only answer today. A later node may page this list:\na reader that finds a cursor sends it back as `cursor` until this is null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ok": {
             "type": "boolean"
           },
@@ -2748,7 +2755,8 @@
         "required": [
           "ok",
           "user_hash",
-          "databases"
+          "databases",
+          "next_cursor"
         ],
         "type": "object"
       },
@@ -2845,14 +2853,42 @@
                 "type": "null"
               },
               {
-                "type": "integer"
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "const": "http"
+                  },
+                  "status": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "status"
+                ],
+                "type": "object"
               },
               {
-                "enum": [
-                  "no_credentials"
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "const": "failure"
+                  },
+                  "reason": {
+                    "enum": [
+                      "no_credentials"
+                    ],
+                    "type": "string",
+                    "x-lastdb-open": true
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reason"
                 ],
-                "type": "string",
-                "x-lastdb-open": true
+                "type": "object"
               }
             ]
           }
@@ -4617,9 +4653,14 @@
         "properties": {
           "error": {
             "$ref": "#/components/schemas/Error"
+          },
+          "kind": {
+            "const": "error",
+            "description": "Always `error`. It tells a refusal apart from the other kinds of a read result."
           }
         },
         "required": [
+          "kind",
           "error"
         ],
         "type": "object"
@@ -6943,6 +6984,13 @@
             },
             "type": "array"
           },
+          "next_cursor": {
+            "description": "Null when the list is whole, the only answer today. A later node may page this list:\na reader that finds a cursor sends it back as `cursor` until this is null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ok": {
             "type": "boolean"
           },
@@ -6963,6 +7011,7 @@
           "ok",
           "user_hash",
           "schemas",
+          "next_cursor",
           "count",
           "ready",
           "counts_included",

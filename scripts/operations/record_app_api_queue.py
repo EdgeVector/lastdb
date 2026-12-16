@@ -75,7 +75,7 @@ def ok_read(reply):
 
 
 def exchange(sock, app):
-    body = {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]}
+    body = {"reads": [{"kind": "key", "schema": BY_ID, "key": {"hash": "dup"}}]}
     contract.check_request(contract.operation_for("POST", "/app/read"), body)
     payload = request_bytes(app, body)
     conns = []

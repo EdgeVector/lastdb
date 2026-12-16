@@ -119,6 +119,7 @@ pub(super) fn result((key, record): PointRecord) -> ReadResult {
         .into_iter()
         .collect();
     ReadResult::Records(ReadRecordsPage {
+        kind: lastdb_api::ResultKindRecords,
         records,
         next_cursor: None,
     })

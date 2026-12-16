@@ -37,8 +37,8 @@ const written = await db.write({
   mutations: [{ schema, op: 'create', key: { hash: 'ts' }, record: { id: 'ts', text: 'from the npm package' } }],
 });
 if (written.status !== 'applied') throw new Error(`the write is ${written.status}`);
-const { results: [page] } = await db.read({ reads: [{ schema, key: { hash: 'ts' } }] });
-if (page === undefined || !('records' in page) || page.records[0]?.record['text'] !== 'from the npm package') {
+const { results: [page] } = await db.read({ reads: [{ kind: 'key', schema, key: { hash: 'ts' } }] });
+if (page === undefined || page.kind !== 'records' || page.records[0]?.record['text'] !== 'from the npm package') {
   throw new Error(`the read answered ${JSON.stringify(page)}`);
 }
 console.log(`ok: the npm package wrote and read a record on build ${version.build}`);

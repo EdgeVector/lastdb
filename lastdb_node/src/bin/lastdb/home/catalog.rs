@@ -14,7 +14,6 @@ use lastdb_api::route::{
     VersionRoute, WriteRoute,
 };
 use lastdb_api::schema_parts::{DeclaredSchemaType, SchemaType};
-use lastdb_api::tags::OnlyTrue;
 use lastdb_api::write::{OpCreate, WriteCreate, WriteItem, WriteReply, WriteRequest};
 use lastdb_api::{
     AppDeclareSchemaRequest, CreateDatabaseRequest, DatabaseName, DatabaseSelector,
@@ -142,9 +141,9 @@ pub(super) fn keys_of(
     let mut cursor = None;
     loop {
         let item = ReadItem::KeyList(ReadKeyList {
+ kind: lastdb_api::ReadKindKeyList,
             database: database.map(|db| DatabaseName(db.to_owned())),
             schema: SchemaName(schema.to_owned()),
-            keys_only: OnlyTrue,
             limit: Some(READ_PAGE_CAP),
             cursor,
         });
@@ -295,6 +294,7 @@ pub(super) fn read_by_keys(
         .iter()
         .map(|key| {
             ReadItem::ByKey(ReadByKey {
+ kind: lastdb_api::ReadKindKey,
                 database: database.map(|db| DatabaseName(db.to_owned())),
                 schema: SchemaName(schema.to_owned()),
                 key: key_input(key),

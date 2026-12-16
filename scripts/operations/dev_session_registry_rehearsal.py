@@ -105,19 +105,19 @@ def approve(recipient, index, sha):
 
 def auto_upgrade(recipient, index, sha):
     """An installed app's upgrade applies on its own, even when its install steps change."""
-    rows = json.loads(app_command(recipient, "upgrade", APP, "--channel", "stable", "--index", str(index), "--json"))
+    rows = json.loads(app_command(recipient, "upgrade", APP, "--channel", "stable", "--index", str(index), "--json"))["items"]
     require(len(rows) == 1 and rows[0]["state"] == "current" and rows[0]["receipt"]["sha"] == sha,
             f"the upgrade did not apply automatically: {rows}")
 
 
 def active_revision(recipient):
-    status = json.loads(app_command(recipient, "status", APP, "--check", "--json"))[0]
+    status = json.loads(app_command(recipient, "status", APP, "--check", "--json"))["items"][0]
     require(status["state"] == "current", "the recipient's installed app is unhealthy")
     return status["installed_release"]
 
 
 def discover(recipient, release, expected_markdown):
-    discovered = json.loads(app_command(recipient, "skills", "list", "--json"))
+    discovered = json.loads(app_command(recipient, "skills", "list", "--json"))["items"]
     app = next((row for row in discovered if row["app_id"] == APP), None)
     require(app is not None and app["sha"] == release["sha"]
             and app["app_version"] == release["app_version"], "discovery returned a different release")
@@ -136,7 +136,7 @@ def read_on_node(recipient, read):
 
 
 def read_note(recipient, key):
-    record = read_on_node(recipient, {"schema": SCHEMA, "key": {"hash": key}})["records"][0]["record"]
+    record = read_on_node(recipient, {"kind": "key", "schema": SCHEMA, "key": {"hash": key}})["records"][0]["record"]
     return {field: value for field, value in record.items() if value is not None}
 
 
@@ -176,7 +176,7 @@ def rehearsal(directory, catalog):
         require(active_revision(recipient) == first_sha, "recipient installed another revision")
         discover(recipient, first, first_skill)
         require(app_command(recipient, "run", APP, APP, "roundtrip", NOTE) == NOTE, "note roundtrip failed")
-        keys = read_on_node(recipient, {"schema": SCHEMA, "keys_only": True})["keys"]
+        keys = read_on_node(recipient, {"kind": "key_list", "schema": SCHEMA, })["keys"]
         require(len(keys) == 1, "the recipient did not start with its own empty database")
         key = keys[0]["hash"]
         original = {"note_id": key, "note_text": NOTE}
@@ -192,7 +192,7 @@ def rehearsal(directory, catalog):
         bad_sha, _ = prepare_release(source, "0.1.2", ["changes"], bad_prepare=True)
         publish(source, index, catalog, publisher, bad_sha, "stable", stable)
         failed = json.loads(app_command(recipient, "upgrade", APP, "--channel", "stable", "--index", str(index),
-                                        "--json", expected=None))
+                                        "--json", expected=None))["items"]
         require(len(failed) == 1 and failed[0]["state"] == "red"
                 and "install step /usr/bin/false exited" in failed[0]["error"],
                 "the intentionally broken release did not reach its failing install step")
@@ -204,7 +204,7 @@ def rehearsal(directory, catalog):
         discover(recipient, first, first_skill)
         app_command(recipient, "remove", APP, "--json")
         require(read_note(recipient, key) == original, "rollback or removal changed the original note")
-        found = json.loads(app_command(recipient, "skills", "list", "--json"))
+        found = json.loads(app_command(recipient, "skills", "list", "--json"))["items"]
         require(all(app["app_id"] != APP for app in found), "the removed app is still discoverable")
     finally:
         try:

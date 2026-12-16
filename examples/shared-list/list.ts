@@ -56,8 +56,8 @@ export async function readItems(db: AppClient, database: string, state?: string)
   const items: Item[] = [];
   let cursor: string | undefined;
   do {
-    const range = { hash: state ?? LIST };
-    const { results: [result] } = await db.read({ reads: [{ database, schema, ...(state ? { via: 'item_state' } : {}), range, ...(cursor ? { cursor } : {}) }] });
+    const range = { kind: 'all' as const, hash: state ?? LIST };
+    const { results: [result] } = await db.read({ reads: [{ kind: 'range', database, schema, ...(state ? { via: 'item_state' } : {}), range, ...(cursor ? { cursor } : {}) }] });
     if (result === undefined || 'error' in result) throw new Error(result === undefined ? 'no result' : result.error.code);
     if ('keys' in result) throw new Error('Unexpected key page.');
     items.push(...result.records);
@@ -67,7 +67,7 @@ export async function readItems(db: AppClient, database: string, state?: string)
 }
 
 export async function markDone(db: AppClient, database: string, id: string): Promise<void> {
-  const { results: [result] } = await db.read({ reads: [{ database, schema, key: { hash: LIST, range: id } }] });
+  const { results: [result] } = await db.read({ reads: [{ kind: 'key', database, schema, key: { hash: LIST, range: id } }] });
   const current = result !== undefined && 'records' in result ? result.records[0] : undefined;
   if (current === undefined) throw new Error(`No item ${id}.`);
   await db.write({ mutations: [{ database, schema, op: 'replace', key: keyInput(current.key), revision: current.revision, record: { ...current.record, item_state: 'done' } }] });

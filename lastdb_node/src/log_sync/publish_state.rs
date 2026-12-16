@@ -147,9 +147,9 @@ fn last_attempt(database_id: &str) -> Option<DatabasesPublishAttempt> {
         at: attempt.at,
         outcome: attempt.outcome,
         status: match attempt.status {
-            StatusKind::Http(code) => Some(PublishStatus::Http(code)),
+            StatusKind::Http(code) => Some(PublishStatus::Http { status: code }),
             StatusKind::Missing => None,
-            StatusKind::Reason(reason) => Some(PublishStatus::Reason(reason)),
+            StatusKind::Reason(reason) => Some(PublishStatus::Failure { reason }),
         },
     })
 }

@@ -51,41 +51,20 @@ Add a released version to your Cargo dependencies and commit the app's
 `LASTDB_SOCKET_PATH`, the app client uses `<LASTDB_HOME or ~/.lastdb>/apps.sock`.
 
 ```rust
-use lastdb_app_client::lastdb_api::write::OpCreate;
 use lastdb_app_client::lastdb_api::{KeyInput, ReadByKey, SchemaName, WriteCreate};
 use lastdb_app_client::{AppClient, CallOptions, FieldValues, ReadItem, ReadRequest, WriteItem, WriteRequest};
 
 let client = AppClient::connect("my-app")?;
-let key = KeyInput { hash: "n1".into(), range: None };
+let key = KeyInput::new("n1".into());
 let record = FieldValues(serde_json::from_str(r#"{"text":"hi"}"#)?);
+// The contract types are #[non_exhaustive]: build each with `new`, then set optional fields.
+let schema = SchemaName("my/Note".into());
 client.write(
-    &WriteRequest {
-        mutations: vec![WriteItem::Create(WriteCreate {
-            database: None,
-            schema: SchemaName("my/Note".into()),
-            op: OpCreate,
-            key: key.clone(),
-            record,
-            file: None,
-            inline_file: None,
-        })],
-    },
+    &WriteRequest::new(vec![WriteItem::Create(WriteCreate::new(schema.clone(), key.clone(), record))]),
     &CallOptions::NONE,
 )?;
 let reply = client.read(
-    &ReadRequest {
-        reads: vec![ReadItem::ByKey(ReadByKey {
-            database: None,
-            schema: SchemaName("my/Note".into()),
-            key,
-            via: None,
-            limit: None,
-            cursor: None,
-            keys_only: None,
-            file: None,
-            file_dir: None,
-        })],
-    },
+    &ReadRequest::new(vec![ReadItem::ByKey(ReadByKey::new(schema, key))]),
     &CallOptions::NONE,
 )?;
 ```

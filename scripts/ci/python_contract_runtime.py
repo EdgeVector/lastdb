@@ -315,13 +315,13 @@ def key(hash, range=None):
     return build("KeyInput", hash=hash, range=range or None)
 
 def read_by_key(schema, key_input, **options):
-    return build("ReadByKey", schema=schema, key=key_input, **options)
+    return build("ReadByKey", kind="key", schema=schema, key=key_input, **options)
 
 def read_by_range(schema, range_input, **options):
-    return build("ReadByRange", schema=schema, range=range_input, **options)
+    return build("ReadByRange", kind="range", schema=schema, range=range_input, **options)
 
 def read_key_list(schema, **options):
-    return build("ReadKeyList", schema=schema, keys_only=True, **options)
+    return build("ReadKeyList", kind="key_list", schema=schema, **options)
 
 def read_request(reads):
     return validate("ReadRequest", {"reads": list(reads)})

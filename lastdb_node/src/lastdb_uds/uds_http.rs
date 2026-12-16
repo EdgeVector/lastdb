@@ -241,7 +241,7 @@ fn read_body(
 
 /// A full worker queue, on either socket: a whole-request `busy`, sent with `Retry-After: 1`.
 pub(super) const QUEUE_FULL_BODY: &[u8] =
-    br#"{"error":{"code":"busy","message":"the socket is busy","retryable":true,"retry_after_ms":1000}}"#;
+    br#"{"kind":"error","error":{"code":"busy","message":"the socket is busy","retryable":true,"retry_after_ms":1000}}"#;
 
 /// The reason phrase of an HTTP status this node answers with.
 #[must_use]
@@ -269,7 +269,7 @@ pub const fn reason_phrase(status: u16) -> &'static str {
 #[must_use]
 pub fn envelope_response(status: u16, error: lastdb_api::Error) -> UdsResponse {
     let body = serde_json::to_vec(&lastdb_api::ErrorEnvelope::from(error)).unwrap_or_else(|_| {
-        br#"{"error":{"code":"internal","message":"internal error","retryable":false}}"#.to_vec()
+        br#"{"kind":"error","error":{"code":"internal","message":"internal error","retryable":false}}"#.to_vec()
     });
     UdsResponse::new(status, reason_phrase(status), body)
         .with_header("Content-Type", "application/json")

@@ -50,7 +50,7 @@ const { BusyError, LastDbClient, TooLargeError, connectApp } = await import(
 const parentApp = process.env.LASTDB_APP;
 const childApp = process.env.TS_SDK_CHILD_APP;
 const schema = process.env.TS_SDK_SCHEMA;
-const readA = (client) => client.read({ reads: [{ schema, key: { hash: 'child-k' } }] });
+const readA = (client) => client.read({ reads: [{ kind: 'key', schema, key: { hash: 'child-k' } }] });
 
 assert.equal(parentApp, process.env.TS_SDK_APP_ID);
 const parent = connectApp();
@@ -111,7 +111,7 @@ const spyServer = http.createServer((req, res) => {
     versionCalls += 1;
     if (versionCalls <= 2) {
       res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '0' });
-      res.end(JSON.stringify({ error: { code: 'busy', message: 'a busy refusal made by the proof spy', retryable: true, retry_after_ms: 0 } }));
+      res.end(JSON.stringify({ kind: 'error', error: { code: 'busy', message: 'a busy refusal made by the proof spy', retryable: true, retry_after_ms: 0 } }));
       return;
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -119,7 +119,7 @@ const spyServer = http.createServer((req, res) => {
     return;
   }
   res.writeHead(413, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({ error: { code: 'too_large', message: 'request body exceeds 8388608 bytes', retryable: false } }));
+  res.end(JSON.stringify({ kind: 'error', error: { code: 'too_large', message: 'request body exceeds 8388608 bytes', retryable: false } }));
 });
 await new Promise((resolve) => spyServer.listen(spySocket, resolve));
 try {

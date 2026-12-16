@@ -141,13 +141,13 @@ def bound_capability_socket(app, tag, kept=False):
             f"delegated socket did not serve GET /app/version: {cver_status} {cver!r}")
 
     child = _bound_app(app.node, child_sock)
-    child.refused("/app/read", {"reads": [{"schema": THING, "key": {"hash": record_key}}]},
+    child.refused("/app/read", {"reads": [{"kind": "key", "schema": THING, "key": {"hash": record_key}}]},
                   403, "permission_denied", app_id=APP)
     child.refused("/app/write", {"mutations": [create(THING, {"hash": f"spoof-{tag}"}, {"thing_id": "x"})]},
                   403, "permission_denied", app_id=APP)
     child.refused("/app/write", {"mutations": [item(f"denied-{tag}", None)]},
                   403, "permission_denied", app_id=None)
-    denied_read = _sock_json(child_sock, "POST", "/app/read", {"reads": [{"schema": ITEM, "key": {"hash": "x"}}]})
+    denied_read = _sock_json(child_sock, "POST", "/app/read", {"reads": [{"kind": "key", "schema": ITEM, "key": {"hash": "x"}}]})
     require(denied_read[0] == 200 and (denied_read[1]["results"][0].get("error") or {}).get("code") == "permission_denied",
             f"bound socket allowed reading an ungranted schema: {denied_read!r}")
 
@@ -159,7 +159,7 @@ def bound_capability_socket(app, tag, kept=False):
         require(wstatus == 200 and wreply.get("status") == "applied" and wreply.get("written") == 1,
                 f"bound database write failed: {wstatus} {wreply!r}")
     for selector in (None, db_name, db_id):
-        query = {"schema": THING, "key": {"hash": record_key}}
+        query = {"kind": "key", "schema": THING, "key": {"hash": record_key}}
         if selector is not None:
             query["database"] = selector
         rstatus, rreply = _sock_json(child_sock, "POST", "/app/read", {"reads": [query]})
@@ -168,7 +168,7 @@ def bound_capability_socket(app, tag, kept=False):
                 f"bound socket read with selector {selector!r} failed: {rstatus} {rreply!r}")
     cross_read = _sock_json(
         child_sock, "POST", "/app/read",
-        {"reads": [{"database": "default", "schema": THING, "key": {"hash": record_key}}]},
+        {"reads": [{"kind": "key", "database": "default", "schema": THING, "key": {"hash": record_key}}]},
     )
     require(cross_read[0] == 200 and (cross_read[1]["results"][0].get("error") or {}).get("code") == "permission_denied",
             f"bound socket did not refuse another database on read: {cross_read!r}")
@@ -179,7 +179,7 @@ def bound_capability_socket(app, tag, kept=False):
     )
     require(other.one(THING, {"hash": record_key}) is None,
             "bound database write leaked into the default database")
-    in_named = other.read({"database": db_name, "schema": THING, "key": {"hash": record_key}})[0].get("records") or []
+    in_named = other.read({"kind": "key", "database": db_name, "schema": THING, "key": {"hash": record_key}})[0].get("records") or []
     require(len(in_named) == 1 and held(in_named[0]["record"]) == {"thing_id": record_key},
             f"unbound read of {db_name} did not find bound write: {in_named!r}")
 
@@ -273,12 +273,12 @@ def record_files_and_inline(app, tag, kept=False):
     }
     plain_file = {"name": "doc.bin", "media_type": "application/octet-stream", "size": len(ext_bytes), "local": ext_real}
     pages = app.read(
-        {"schema": ITEM, "key": {"hash": k_kept}},
-        {"schema": ITEM, "key": {"hash": k_kept}, "file": True},
-        {"schema": ITEM, "key": {"hash": k_clear}, "file": True},
-        {"schema": ITEM, "key": {"hash": k_lost}},
-        {"schema": ITEM, "key": {"hash": k_lost}, "file": True},
-        {"schema": ITEM, "key": {"hash": k_kept}, "file": True, "file_dir": str(stage)},
+        {"kind": "key", "schema": ITEM, "key": {"hash": k_kept}},
+        {"kind": "key", "schema": ITEM, "key": {"hash": k_kept}, "file": True},
+        {"kind": "key", "schema": ITEM, "key": {"hash": k_clear}, "file": True},
+        {"kind": "key", "schema": ITEM, "key": {"hash": k_lost}},
+        {"kind": "key", "schema": ITEM, "key": {"hash": k_lost}, "file": True},
+        {"kind": "key", "schema": ITEM, "key": {"hash": k_kept}, "file": True, "file_dir": str(stage)},
     )
     r0, r1, r2, r3 = (pages[idx]["records"][0] for idx in range(4))
     require(r0["file"] == plain_file and r0["inline_file"] == want_inline,
@@ -330,13 +330,13 @@ def compound_alternate_key_order(app, tag, kept=False):
             (v["severity"], -_instant(v["updated"]), v["title"], key) for key, v in indexed.items()
         )
     ]
-    full = ranked.read({"schema": RANKED, "via": "state", "range": {"hash": state}})[0]
+    full = ranked.read({"kind": "range", "schema": RANKED, "via": "state", "range": {"kind": "all", "hash": state}})[0]
     require([r["key"]["hash"] for r in full["records"]] == expected,
             f"compound order_by read differed: {[r['key']['hash'] for r in full['records']]!r} != {expected!r}")
 
     paged, cursor = [], None
     for _ in range(len(expected) + 1):
-        query = {"schema": RANKED, "via": "state", "range": {"hash": state}, "limit": 2}
+        query = {"kind": "range", "schema": RANKED, "via": "state", "range": {"kind": "all", "hash": state}, "limit": 2}
         if cursor is not None:
             query["cursor"] = cursor
         page = ranked.read(query)[0]
@@ -348,8 +348,8 @@ def compound_alternate_key_order(app, tag, kept=False):
     require(paged == expected and cursor is None, f"paged compound order_by differed: {paged!r} != {expected!r}")
 
     bounded = ranked.read(
-        {"schema": RANKED, "via": "state", "range": {"hash": state, "start": [2], "end": [100]}},
-        {"schema": RANKED, "via": "state", "range": {"hash": state, "prefix": [2, "2026-11-30T10:30:00Z"]}, "keys_only": True},
+        {"kind": "range", "schema": RANKED, "via": "state", "range": {"kind": "field_from", "hash": state, "start": [2], "end": [100]}},
+        {"kind": "range", "schema": RANKED, "via": "state", "range": {"kind": "field_prefix", "hash": state, "prefix": [2, "2026-11-30T10:30:00Z"]}, "keys_only": True},
     )
     want_mid = [k for k in expected if 2 <= indexed[k]["severity"] < 100]
     want_tie = [f"rk-{tag}-d", f"rk-{tag}-c"]
@@ -374,13 +374,13 @@ def asymmetric_access_and_restricted_schemas(app, tag, kept=False):
 
     row = asym.one(ITEM, {"hash": f"asym-item-{tag}"})
     require(row and held(row["record"])["body"] == "readable", f"read-granted app could not read {ITEM}: {row!r}")
-    denied_asym = asym.read({"schema": ENTRY, "key": {"hash": list_key, "range": "a"}})[0]
+    denied_asym = asym.read({"kind": "key", "schema": ENTRY, "key": {"hash": list_key, "range": "a"}})[0]
     require((denied_asym.get("error") or {}).get("code") == "permission_denied",
             f"write-only grant on {ENTRY} allowed /app/read: {denied_asym!r}")
-    denied_wo = writer_only.read({"schema": ENTRY, "key": {"hash": list_key, "range": "b"}})[0]
+    denied_wo = writer_only.read({"kind": "key", "schema": ENTRY, "key": {"hash": list_key, "range": "b"}})[0]
     require((denied_wo.get("error") or {}).get("code") == "permission_denied",
             f"write-only app was allowed /app/read: {denied_wo!r}")
-    entries = app.read({"schema": ENTRY, "range": {"hash": list_key}})[0]["records"]
+    entries = app.read({"kind": "range", "schema": ENTRY, "range": {"kind": "all", "hash": list_key}})[0]["records"]
     require([held(r["record"])["body"] for r in entries] == ["from-asym", "from-write-only"],
             f"asymmetric writes were not durable across rounds: {entries!r}")
 

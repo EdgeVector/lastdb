@@ -300,11 +300,18 @@ impl Error {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ErrorEnvelope {
+    /// Always `error`. It tells a refusal apart from the other kinds of a read result.
+    pub kind: EnvelopeKindError,
     pub error: Error,
 }
 
+crate::define_literal_tag!(const EnvelopeKindError = "error");
+
 impl From<Error> for ErrorEnvelope {
     fn from(error: Error) -> Self {
-        Self { error }
+        Self {
+            kind: EnvelopeKindError,
+            error,
+        }
     }
 }

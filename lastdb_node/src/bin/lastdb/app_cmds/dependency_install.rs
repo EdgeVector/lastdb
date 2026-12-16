@@ -8,7 +8,7 @@ use std::path::Path;
 use app_identity_crypto::DependencyRequirements;
 
 use super::{
-    catalog_candidates, install_consent, install_policy::InstallPolicy, print_pretty_json,
+    catalog_candidates, install_consent, install_policy::InstallPolicy,
     CatalogSource,
 };
 use crate::app_registry_index::{
@@ -299,7 +299,7 @@ pub(super) fn install_command(
     };
     let receipts = install(home, consent, inactive, ids, source)?;
     crate::origin_app::record_first_installed(home, ids, &receipts);
-    print_pretty_json(
+    crate::uds_client::print_items(
         &receipts
             .iter()
             .map(ReceiptExt::redacted)

@@ -98,7 +98,7 @@ def exercise(app):
         command(node, environment, "app", "install", "--from-checkout", str(source),
                 "--accept-install", "--json")
         app.managed_stdio_installed = True
-    status = command(node, environment, "app", "status", APP, "--check", "--json")
+    status = command(node, environment, "app", "status", APP, "--check", "--json")["items"]
     if not isinstance(status, list) or len(status) != 1 or status[0].get("state") != "current":
         raise RuntimeError(f"the managed sample did not pass its lifecycle probe: {status!r}")
     contents = log.read_text()

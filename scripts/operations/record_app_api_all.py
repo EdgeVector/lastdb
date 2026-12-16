@@ -28,7 +28,7 @@ def all_schemas(node):
         return status, json.loads(raw)
 
     app_id = register({"read": "*", "write": [], "extensions": []})
-    status, reply = call(app_id, "/app/read", {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]})
+    status, reply = call(app_id, "/app/read", {"reads": [{"kind": "key", "schema": BY_ID, "key": {"hash": "dup"}}]})
     require(status == 200 and len(reply["results"][0].get("records") or []) == 1,
             f"all-schemas read could not read a schema it did not name: {status} {reply!r}")
     status, reply = call(

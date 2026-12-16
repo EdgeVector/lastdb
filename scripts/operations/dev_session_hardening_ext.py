@@ -45,7 +45,7 @@ st = subprocess.run(
     capture_output=True, text=True, timeout=30, check=False,
 )
 assert st.returncode == 0, f"sandbox status --check failed: {st.returncode} {st.stdout} {st.stderr}"
-rows = json.loads(st.stdout)
+rows = json.loads(st.stdout)["items"]
 assert rows[0]["state"] == "current" and rows[0]["probe"] is None, f"unexpected status: {rows}"
 assert (app_data / "tmp/last-steps.log").is_file(), "sandbox step_log did not write under app_data/tmp"
 

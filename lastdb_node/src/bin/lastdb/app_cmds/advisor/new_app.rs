@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SDK_VERSION: &str = "7.0.0";
+const SDK_VERSION: &str = "7.3.0";
 const SKILL_DIR: &str = "skills/notes-usage";
 const SKILL: &str = include_str!("../../../../../../scripts/dev/starter-skill.md");
 
@@ -209,7 +209,7 @@ if (command === '--version') {
     throw new Error(`Expected a local write to apply, received ${write.status}.`);
   }
 
-  const { results: [result] } = await db.read({ reads: [{ schema, key }] });
+  const { results: [result] } = await db.read({ reads: [{ kind: 'key', schema, key }] });
   if (result && 'error' in result) {
     throw new Error(`${result.error.code}: ${result.error.message}`);
   }

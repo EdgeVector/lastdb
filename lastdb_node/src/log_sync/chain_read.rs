@@ -94,6 +94,7 @@ pub(crate) async fn read(
             }))
         }
         View::Relays => Ok(DatabasesReply::Relays(DatabasesRelaysReply {
+            next_cursor: None,
             ok: true,
             user_hash,
             database_id: id,
@@ -141,6 +142,7 @@ fn grants(database_id: String, book: &GrantBook, user_hash: String) -> Databases
         };
     let tip = book.latest();
     DatabasesGrantsReply {
+        next_cursor: None,
         ok: true,
         user_hash,
         database_id,

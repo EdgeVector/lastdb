@@ -60,7 +60,7 @@ def main() -> int:
         note = review.stderr.strip().splitlines()[-1]
         print(f"app review: catalog not checked. The PROD stable rank is absent: {note}", flush=True)
         summary["review_catalog"] = f"not checked: {note}"
-    findings = json.loads(review.stdout)
+    findings = json.loads(review.stdout)["items"]
     if not isinstance(findings, list) or not findings or not findings[0].get("findings"):
         raise SystemExit(f"review returned no findings: {review.stdout!r}")
     summary["review_findings"] = len(findings[0]["findings"])
@@ -230,7 +230,7 @@ def check_omitted_schema_type_and_catalog(bin_path: Path, summary: dict[str, obj
                     raise SystemExit(f"unexpected catalog warning on prod/{channel}: {rev.stderr!r}")
             if CATALOG_UNAVAILABLE not in rev.stderr:
                 read.append(f"prod/{channel}")
-            docs = json.loads(rev.stdout)
+            docs = json.loads(rev.stdout)["items"]
             if [d.get("schema") for d in docs] != ["HashNote", "TimelineEvent"]:
                 raise SystemExit(f"unexpected review output for omitted schema_type: {rev.stdout!r}")
         summary["signed_rank_read"] = read

@@ -29,3 +29,36 @@ def wire_path(path, version):
     if version < FIRST_CURRENT:
         return _RULE["legacy"] + path[len(CURRENT):]
     return path
+
+
+# The app API version of the pre-freeze batch (app 6, owner 2). A client of a released build
+# chooses the request form from the app API version that build reports, never from a refusal.
+BATCH_APP_API = 6
+
+
+def previous_form(path, body, version):
+    """`body` as a build of app API `version` takes it. Before the batch, read items carry no
+    `kind` and a key list is `keys_only`. A body for the batch or later is returned as it is."""
+    if version is None or version >= BATCH_APP_API or body is None or alias_form(path) != f"{CURRENT}read":
+        return body
+    reads = []
+    for item in body["reads"]:
+        old = {name: value for name, value in item.items() if name != "kind"}
+        if item.get("kind") == "key_list":
+            old["keys_only"] = True
+        reads.append(old)
+    return {**body, "reads": reads}
+
+
+def refuses_read_kind(socket, version, send):
+    """Whether the build behind `socket` refuses a read item's `kind`. A build below app API 6 does.
+    A benchmark baseline is a main build at the candidate's app API version, so the version cannot
+    tell; one read of an absent schema in the tagged form asks that build before anything is
+    measured. Once main holds the tagged form, no baseline refuses it and this probe can go."""
+    if version < BATCH_APP_API:
+        return True
+    probe = {"reads": [{"kind": "key", "schema": "benchmark-probe/Absent", "key": {"hash": "probe"}}]}
+    status, raw, _, _, _ = send(socket, "POST", wire_path(f"{CURRENT}read", version), probe,
+                                {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"},
+                                timeout=60, contract_check=False)
+    return status == 400 and b"unknown field `kind`" in raw

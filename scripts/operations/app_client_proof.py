@@ -92,7 +92,7 @@ def main():
         read = v1.read_items(node, [v1.key_list(SCHEMA)])[0]
         left = sorted(key["hash"] for key in read["keys"])
         require(left == ["a", "b"], f"the node holds {left!r} after the proof, expected ['a', 'b']")
-        record = v1.read_items(node, [{"schema": SCHEMA, "key": {"hash": "a"}}])[0]["records"][0]["record"]
+        record = v1.read_items(node, [{"kind": "key", "schema": SCHEMA, "key": {"hash": "a"}}])[0]["records"][0]["record"]
         require(record["n"] == 10, f"the replace did not land: {record!r}")
         # Child app_bind while LASTDB_APP=<parent> is set, and the mailbox actions.
         register_app(node, args.output, "clientproof-parent", [SCHEMA], [SCHEMA], ["app_bind", "mailbox"])

@@ -10,7 +10,7 @@ use lastdb_api::route::{
     DbNativeStatusGetRoute, DbSchemasRoute, StatusRoute, SystemAutoIdentityRoute,
     SystemBootIdentityRoute,
 };
-use lastdb_api::{Key, KeyInput, OnlyTrue, SchemaName};
+use lastdb_api::{Key, KeyInput, SchemaName};
 use sha2::{Digest as _, Sha256};
 
 use crate::probe_health;
@@ -142,6 +142,7 @@ pub(super) fn record_hash(
     range: Option<&str>,
 ) -> Result<String, String> {
     let item = ReadItem::ByKey(ReadByKey {
+ kind: lastdb_api::ReadKindKey,
         database: None,
         schema: SchemaName(schema.to_owned()),
         key: KeyInput {
@@ -195,9 +196,9 @@ fn pick_sample(socket: &Path) -> Result<Option<Sample>, String> {
     };
     let schema = schema.to_owned();
     let item = ReadItem::KeyList(ReadKeyList {
+ kind: lastdb_api::ReadKindKeyList,
         database: None,
         schema: SchemaName(schema.clone()),
-        keys_only: OnlyTrue,
         limit: Some(1),
         cursor: None,
     });

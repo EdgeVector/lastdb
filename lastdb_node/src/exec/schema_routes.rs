@@ -111,6 +111,7 @@ pub(in crate::exec) fn list_schemas(
         .collect();
     let newer = mgr.schemas_with_newer_identity_algo().unwrap_or_default();
     Ok(SchemasListReply {
+        next_cursor: None,
         ok: true,
         user_hash: ctx.user_id.clone(),
         count: rows.len(),

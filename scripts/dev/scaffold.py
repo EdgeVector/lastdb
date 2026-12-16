@@ -1,7 +1,7 @@
 """Generate an SDK app that uses the same manifest in development and in the registry."""
 
 
-STARTER_SDK_VERSION = "7.0.0"
+STARTER_SDK_VERSION = "7.3.0"
 # The app API version a scaffolded app declares. The SDK has its own SemVer, so its major is not this.
 STARTER_APP_API_VERSION = 6
 STARTER_SKILL_DIR = "skills/notes-usage"
@@ -33,7 +33,7 @@ if (command === '--version') {
     throw new Error(`Expected a local write to apply, received ${write.status}.`);
   }
 
-  const { results: [result] } = await db.read({ reads: [{ schema, key }] });
+  const { results: [result] } = await db.read({ reads: [{ kind: 'key', schema, key }] });
   if (result && 'error' in result) {
     throw new Error(`${result.error.code}: ${result.error.message}`);
   }

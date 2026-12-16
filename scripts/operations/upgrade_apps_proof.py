@@ -87,7 +87,7 @@ def version_of(host, folder):
 
 def app_state(host, base):
     done = host.lastdb(base, "app", "status", APP, "--check", "--json")
-    rows = json.loads(done.stdout)
+    rows = json.loads(done.stdout)["items"]
     require(len(rows) == 1 and rows[0]["app"] == APP, f"app status printed {done.stdout[:300]}")
     return rows[0]
 

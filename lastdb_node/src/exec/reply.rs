@@ -55,7 +55,7 @@ pub(in crate::exec) fn error_reply_with_retry(mut error: Error, retry: Option<u6
         error.retry_after_ms = None;
     }
     let body = serde_json::to_vec(&ErrorEnvelope::from(error)).unwrap_or_else(|_| {
-        br#"{"error":{"code":"internal","message":"internal error","retryable":false}}"#.to_vec()
+        br#"{"kind":"error","error":{"code":"internal","message":"internal error","retryable":false}}"#.to_vec()
     });
     let response = UdsResponse::new(status, status_reason(status), body)
         .with_header("Content-Type", "application/json");

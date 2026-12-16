@@ -2,9 +2,15 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::define_literal_tag;
 use crate::error::ErrorEnvelope;
 use crate::range::Range;
-use crate::tags::OnlyTrue;
+
+define_literal_tag!(const ReadKindKey = "key");
+define_literal_tag!(const ReadKindRange = "range");
+define_literal_tag!(const ReadKindKeyList = "key_list");
+define_literal_tag!(const ResultKindRecords = "records");
+define_literal_tag!(const ResultKindKeys = "keys");
 #[cfg(feature = "schema")]
 use crate::types::Nullable;
 use crate::types::{DatabaseName, FieldValues, Key, KeyInput, SchemaName};
@@ -37,6 +43,8 @@ impl schemars::JsonSchema for InlineFileSize {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ReadByKey {
+    /// Always `key`: a read by one key.
+    pub kind: ReadKindKey,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
@@ -90,6 +98,8 @@ pub struct ReadByKey {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ReadByRange {
+    /// Always `range`: a read by a range.
+    pub kind: ReadKindRange,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
@@ -143,13 +153,13 @@ pub struct ReadByRange {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ReadKeyList {
+    /// Always `key_list`: a list of the schema's primary keys.
+    pub kind: ReadKindKeyList,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
     pub database: Option<DatabaseName>,
     pub schema: SchemaName,
-    /// Must be true. This form lists primary keys.
-    pub keys_only: OnlyTrue,
     /// Page size. Omit it for 100. Values above 1000 are capped at 1000. Zero is invalid_request on this item.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,7 +181,7 @@ pub struct ReadKeyList {
     pub cursor: Option<String>,
 }
 
-/// One read: by one key, by a range, or a list of the schema's primary keys. A body that matches none of these forms (no key and no range without keys_only, a key and a range together, or a key list that sets via, file, or file_dir) is refused: the whole request is HTTP 400 invalid_request. A keyed cursor is URL-safe base64 with no padding. A key-list cursor is a storage key. Both are opaque strings.
+/// One read, named by its required `kind`: key (by one key), range (by a range) or key_list (a list of the schema's primary keys). A read with another kind, or with a member its form does not have, is refused: the whole request is HTTP 400 invalid_request. A keyed cursor is URL-safe base64 with no padding. A key-list cursor is a storage key. Both are opaque strings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
@@ -183,22 +193,20 @@ pub enum ReadItem {
 }
 
 impl<'de> Deserialize<'de> for ReadItem {
-    /// A read with `key` is a keyed read, a read with `range` is a range read, and any other
-    /// read is a key list. Each form is then parsed as a closed object.
+    /// The `kind` names the form; the form is then parsed as a closed object.
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         use serde::de::Error as _;
         let value = serde_json::Value::deserialize(d)?;
-        let Some(object) = value.as_object() else {
-            return Err(D::Error::custom("a read must be a JSON object"));
-        };
-        let (has_key, has_range) = (object.contains_key("key"), object.contains_key("range"));
-        let parsed = match (has_key, has_range) {
-            (true, true) => {
-                return Err(D::Error::custom("a read names a key or a range, not both"))
+        let parsed = match crate::kind_of(&value) {
+            Some("key") => ReadByKey::deserialize(value).map(Self::ByKey),
+            Some("range") => ReadByRange::deserialize(value).map(Self::ByRange),
+            Some("key_list") => ReadKeyList::deserialize(value).map(Self::KeyList),
+            Some(other) => return Err(D::Error::custom(format!("unknown read kind `{other}`"))),
+            None => {
+                return Err(D::Error::custom(
+                    "a read needs a kind: key, range or key_list",
+                ))
             }
-            (true, false) => ReadByKey::deserialize(value).map(Self::ByKey),
-            (false, true) => ReadByRange::deserialize(value).map(Self::ByRange),
-            (false, false) => ReadKeyList::deserialize(value).map(Self::KeyList),
         };
         parsed.map_err(D::Error::custom)
     }
@@ -282,6 +290,8 @@ pub struct Record {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ReadRecordsPage {
+    /// Always `records`.
+    pub kind: ResultKindRecords,
     pub records: Vec<Record>,
     /// Null when this is the last page. Otherwise an opaque cursor.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
@@ -293,14 +303,16 @@ pub struct ReadRecordsPage {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ReadKeysPage {
+    /// Always `keys`.
+    pub kind: ResultKindKeys,
     pub keys: Vec<Key>,
     /// Null when this is the last page. A schema key list uses a storage key. A keyed read uses URL-safe base64.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub next_cursor: Option<String>,
 }
 
-/// A records page, a keys page, or one item error.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A records page, a keys page, or one item error, named by its required `kind`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -308,6 +320,25 @@ pub enum ReadResult {
     Records(ReadRecordsPage),
     Keys(ReadKeysPage),
     Error(ErrorEnvelope),
+}
+
+impl<'de> Deserialize<'de> for ReadResult {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        let value = serde_json::Value::deserialize(d)?;
+        match crate::kind_of(&value) {
+            Some("records") => ReadRecordsPage::deserialize(value).map(Self::Records),
+            Some("keys") => ReadKeysPage::deserialize(value).map(Self::Keys),
+            Some("error") => ErrorEnvelope::deserialize(value).map(Self::Error),
+            Some(other) => {
+                return Err(D::Error::custom(format!(
+                    "unknown read result kind `{other}`"
+                )))
+            }
+            None => return Err(D::Error::custom("a read result needs a kind")),
+        }
+        .map_err(D::Error::custom)
+    }
 }
 
 /// `POST /app/v6/read` reply body.

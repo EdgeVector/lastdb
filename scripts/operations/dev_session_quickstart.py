@@ -183,7 +183,7 @@ def install_and_open(source, directory, rev, index, catalog, publisher, entry1):
         exec_node = [*prefix, "exec", "owner", "--", "lastdb", "app"]
         run(source, *exec_node, "install", APP, "--env", "prod", "--channel", "next",
             "--index", str(index), "--accept-install", "--json")
-        status = json.loads(run(source, *exec_node, "status", APP, "--check", "--json"))
+        status = json.loads(run(source, *exec_node, "status", APP, "--check", "--json"))["items"]
         require(status[0]["installed_release"] == rev, "the installed commit differs from the dry run")
         read_starter_skill(source, exec_node, rev)
         reopened = run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB")
@@ -201,7 +201,7 @@ def read_starter_skill(source, exec_node, rev):
     name = "notes-usage"
     manifest = json.loads((source / "lastdb-app.json").read_text())
     declared = manifest["skills"][name]
-    apps = json.loads(run(source, *exec_node, "skills", "list", "--json"))
+    apps = json.loads(run(source, *exec_node, "skills", "list", "--json"))["items"]
     matches = [app for app in apps if app["app_id"] == APP]
     require(len(matches) == 1 and matches[0]["sha"] == rev,
             "automatic skill discovery selected a different app revision")
