@@ -127,11 +127,11 @@ def refusals(node):
         status, reply = error_body(node, path, body, unchecked=True)
         require(status == 400 and reply["error"]["code"] == code and reply["error"]["message"],
                 f"{path} {body!r} was not refused with {code} in the one error shape: {status} {reply!r}")
-    body = {"mutations": [by_id("x", "b1", "v"), by_id("y", "b1", "v", database=MISSING_DATABASE)]}
-    status, reply = error_body(node, "/app/write", body)
-    require(status == 400 and reply["error"]["code"] == "invalid_request" and reply["error"]["message"],
-            f"a write list across two databases was not refused in the one error shape: {status} {reply!r}")
-    status, reply = error_body(node, "/app/write", {"mutations": [by_id("x", "b1", "v", database=MISSING_DATABASE)]})
+    body = {"mutations": [{**by_id("y", "b1", "v"), "database": MISSING_DATABASE}]}
+    status, reply = error_body(node, "/app/write", body, unchecked=True)
+    require(status == 400 and reply["error"]["code"] == "unknown_fields" and "database" in reply["error"]["message"],
+            f"a mutation that names its own database was not refused in the one error shape: {status} {reply!r}")
+    status, reply = error_body(node, "/app/write", {"database": MISSING_DATABASE, "mutations": [by_id("x", "b1", "v")]})
     require(status == 404 and reply["error"]["code"] == "not_found",
             f"a write to an absent database was not refused: {status} {reply!r}")
     require(value_of(node, "x") is None, "a refused write wrote a record")

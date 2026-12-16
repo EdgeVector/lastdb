@@ -219,8 +219,8 @@ import { randomUUID } from 'node:crypto';
 
 const idempotencyKey = randomUUID();
 const answer = await recipient.write({
+  database: albumDatabaseId,
   mutations: [{
-    database: albumDatabaseId,
     schema: 'social/Comment',
     op: 'create',
     key: { hash: 'photo-7', range: idempotencyKey },
@@ -264,10 +264,11 @@ per-item error is returned, not thrown; `apiError(200, result.error)` gives its 
 place; a result that is still a refusal after the last run is returned. A
 write item is `WriteCreate`, `WriteReplace` or `WriteDelete`, chosen by `op`.
 
-A read list over `APP_API_READS_PER_REQUEST` or a write list over
-`APP_API_MUTATIONS_PER_REQUEST` is sent as several calls, in order, and the replies are joined.
-Such a list is not atomic: when a part fails, the client throws a `SplitCallError` whose
-`completed` counts the items committed before that part and whose `cause` is the failure.
+A read list over `APP_API_READS_PER_REQUEST` is sent as several calls, in order, and the replies
+are joined. Such a list is not atomic: when a part fails, the client throws a `SplitCallError`
+whose `completed` counts the items answered before that part and whose `cause` is the failure.
+A write list over `APP_API_MUTATIONS_PER_REQUEST` is refused with a `ContractMismatchError` before
+anything is sent: a write is one atomic request.
 The other limits are exported as `APP_API_READ_PAGE_DEFAULT`, `APP_API_READ_PAGE_CAP`,
 `APP_API_CHANGES_PAGE_DEFAULT`, `APP_API_CHANGES_PAGE_CAP`, `APP_API_CHANGES_KEPT`,
 `APP_API_MANIFEST_ACCESS_ENTRIES` and `APP_API_MAX_BODY_BYTES`. Every value of a closed string

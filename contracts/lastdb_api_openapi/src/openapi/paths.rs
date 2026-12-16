@@ -258,7 +258,8 @@ fn operation(route: &RouteInfo) -> Value {
                 "reply_field": batch.reply_field,
                 "limit": batch.limit,
                 "constant": batch.constant,
-                "sum_field": batch.sum_field
+                "sum_field": batch.sum_field,
+                "split": batch.split
             }),
         );
     }

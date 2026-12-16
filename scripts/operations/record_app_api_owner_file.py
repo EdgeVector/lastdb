@@ -50,7 +50,7 @@ def unknown_database(node):
     page = read(node, {"kind": "key", "schema": BY_ID, "key": {"hash": "dup"}, "database": MISSING_DATABASE})[0]
     require(page["error"]["code"] == "not_found" and page["error"]["message"] == NOT_REGISTERED,
             "an unknown database on a read used another message: " + repr(page))
-    status, reply = error_body(node, "/app/write", {"mutations": [by_id("x", "b1", "v", database=MISSING_DATABASE)]})
+    status, reply = error_body(node, "/app/write", {"database": MISSING_DATABASE, "mutations": [by_id("x", "b1", "v")]})
     require(status == 404 and reply["error"]["code"] == "not_found"
             and reply["error"]["message"] == NOT_REGISTERED,
             f"a write to an unknown database used another message: {status} {reply!r}")

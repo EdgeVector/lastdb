@@ -326,18 +326,36 @@ def read_key_list(schema, **options):
 def read_request(reads):
     return validate("ReadRequest", {"reads": list(reads)})
 
-def write_create(schema, key_input, record, **options):
-    return build("WriteCreate", schema=schema, op="create", key=key_input, record=record, **options)
+def _with_database(item, database):
+    """A mutation keeps the `database` it was built with beside it; write_request lifts it to the
+    request, which names one database for every mutation."""
+    if database is not None:
+        item["database"] = database
+    return item
 
-def write_replace(schema, key_input, record, revision, **options):
-    return build("WriteReplace", schema=schema, op="replace", key=key_input, record=record,
-                 revision=revision, **options)
+def write_create(schema, key_input, record, database=None, **options):
+    return _with_database(
+        build("WriteCreate", schema=schema, op="create", key=key_input, record=record, **options), database)
 
-def write_delete(schema, key_input, revision, **options):
-    return build("WriteDelete", schema=schema, op="delete", key=key_input, revision=revision, **options)
+def write_replace(schema, key_input, record, revision, database=None, **options):
+    return _with_database(
+        build("WriteReplace", schema=schema, op="replace", key=key_input, record=record,
+              revision=revision, **options), database)
 
-def write_request(mutations):
-    return validate("WriteRequest", {"mutations": list(mutations)})
+def write_delete(schema, key_input, revision, database=None, **options):
+    return _with_database(
+        build("WriteDelete", schema=schema, op="delete", key=key_input, revision=revision, **options), database)
+
+def write_request(mutations, database=None):
+    """The write request. A mutation built with `database=` gives the request its database; every
+    mutation of one write names the same one."""
+    items = [dict(item) for item in mutations]
+    named = {item.pop("database") for item in items if "database" in item}
+    if database is not None:
+        named.add(database)
+    if len(named) > 1:
+        raise ContractError(f"one write names one database, got {sorted(named)}")
+    return build("WriteRequest", database=next(iter(named), None), mutations=items)
 
 def action_request(operation_id, action, **fields):
     """One request of an action-tagged route (databases, mailbox). A None field is omitted."""

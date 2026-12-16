@@ -309,7 +309,11 @@ pub(super) fn read_by_keys(
         .collect())
 }
 
-pub(super) fn write_mutations(socket: &Endpoint, mutations: Vec<WriteItem>) -> Result<(), String> {
+pub(super) fn write_mutations(
+    socket: &Endpoint,
+    database: Option<&str>,
+    mutations: Vec<WriteItem>,
+) -> Result<(), String> {
     if mutations.is_empty() {
         return Ok(());
     }
@@ -318,7 +322,10 @@ pub(super) fn write_mutations(socket: &Endpoint, mutations: Vec<WriteItem>) -> R
         .max(lastdb_node::lastdb_uds::admin_handler_timeout());
     let reply = Client::at(&socket.path)
         .timeout(timeout)
-        .call::<WriteRoute>(&WriteRequest { mutations })
+        .call::<WriteRoute>(&WriteRequest {
+            database: database.map(|db| DatabaseName(db.to_owned())),
+            mutations,
+        })
         .map_err(|error| {
             format!(
                 "{}: {}",
@@ -340,12 +347,10 @@ pub(super) fn create_mutation(
     schema: &str,
     key: &RecordKey,
     record: lastdb_api::FieldValues,
-    database: Option<&str>,
     file: Option<lastdb_api::write::FileLink>,
     inline_file: Option<lastdb_api::write::FileLink>,
 ) -> WriteItem {
     WriteItem::Create(WriteCreate {
-        database: database.map(|db| DatabaseName(db.to_owned())),
         schema: SchemaName(schema.to_owned()),
         op: OpCreate,
         key: key_input(key),

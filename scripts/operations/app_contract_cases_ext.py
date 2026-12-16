@@ -174,7 +174,7 @@ def bound_capability_socket(app, tag, kept=False):
             f"bound socket did not refuse another database on read: {cross_read!r}")
     child.refused(
         "/app/write",
-        {"mutations": [{**create(THING, {"hash": f"cross-{tag}"}, {"thing_id": "x"}), "database": "default"}]},
+        {"database": "default", "mutations": [create(THING, {"hash": f"cross-{tag}"}, {"thing_id": "x"})]},
         403, "permission_denied", app_id=None,
     )
     require(other.one(THING, {"hash": record_key}) is None,

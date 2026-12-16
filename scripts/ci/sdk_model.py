@@ -276,7 +276,11 @@ def batch_model(batch, request, responses, schemas, where):
     sum_field = batch.get("sum_field")
     if sum_field is not None and sum_field not in ((schemas.get(name) or {}).get("properties") or {}):
         fail(where, f"the reply {name} has no field {sum_field}")
+    split = batch.get("split")
+    if not isinstance(split, bool):
+        fail(where, "x-lastdb-batch-limit needs split true or false")
     return {
+        "split": split,
         "sum_field": sum_field,
         "field": field,
         "reply_field": reply_field,

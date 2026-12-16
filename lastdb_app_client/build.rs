@@ -8,6 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
+#[path = "build/batch.rs"]
+mod batch;
 #[path = "build/method.rs"]
 mod method;
 #[path = "build/model.rs"]

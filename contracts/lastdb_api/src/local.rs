@@ -240,7 +240,8 @@ pub struct AppSkill {
     pub description: String,
 }
 
-/// The app manifest, `lastdb-app.json`. Unknown keys are refused.
+/// The app manifest, `lastdb-app.json`. A key this build does not know is ignored, so a newer
+/// manifest still installs on an older node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]

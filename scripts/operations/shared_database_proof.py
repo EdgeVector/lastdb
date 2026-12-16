@@ -133,12 +133,13 @@ class Member:
 
     def write(self, op, key, record, expected, mid):
         """The plain write call for one record, under the id `mid`. `expected` names the revision."""
-        item = {"database": self.db, "schema": SCHEMA, "op": op, "key": {"hash": key}}
+        item = {"schema": SCHEMA, "op": op, "key": {"hash": key}}
         if record is not None:
             item["record"] = record
         if expected.get("type") == "revision":
             item["revision"] = expected["revision"]
-        return self.post("/app/write", {"mutations": [item]}, extra_headers={"Idempotency-Key": mid})
+        return self.post("/app/write", {"database": self.db, "mutations": [item]},
+                         extra_headers={"Idempotency-Key": mid})
 
     def propose(self, op, key, record, expected):
         """A write by a node that may only propose: it waits (`pending`). The id of the proposal."""
@@ -232,7 +233,7 @@ def prove_keyed_create(pub, schema):
     require((pub.node.home / "log-sync" / keyed / "creation.json").is_file(), "a keyed create must mint a creation")
     pub.act(action="declare_schema", database=keyed, schema=schema)
     item = v1.create_item(SCHEMA, {"hash": "keyed"}, {"id": "keyed", "note": "keyed"}, database=keyed)
-    status, reply = pub.post("/app/write", {"mutations": [item]})
+    status, reply = pub.post("/app/write", v1.contract.write_request([item]))
     require(status == 200, f"keyed database write: HTTP {status} {reply!r}")
     print(f"keyed create: retry returned {keyed[:12]}..., born, declared and written", flush=True)
     return keyed
@@ -247,7 +248,7 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     pub.act(action="declare_schema", database=pub.db, schema=schema)
     keyed = prove_keyed_create(pub, schema)
     seed = v1.create_item(SCHEMA, {"hash": "seed"}, {"id": "seed", "note": "seed"}, database=pub.db)
-    status, reply = pub.post("/app/write", {"mutations": [seed]})
+    status, reply = pub.post("/app/write", v1.contract.write_request([seed]))
     require(status == 200, f"seed write: HTTP {status} {reply!r}")
     enroll_publisher(pub)
     link = pub.act(action="share_link", database=pub.db)["link"]
@@ -309,14 +310,14 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     converge((pub2,), "k1", "a2", a.key, a.key)
     converge((pub2,), "k2", note, winner.key, winner.key)
     p1 = v1.create_item(SCHEMA, {"hash": "p1"}, {"id": "p1", "note": "from-pub1"}, database=pub.db)
-    status, reply = pub.post("/app/write", {"mutations": [p1]})
+    status, reply = pub.post("/app/write", v1.contract.write_request([p1]))
     require(status == 200, f"pub1 write: HTTP {status} {reply!r}")
     converge((pub2,), "p1", "from-pub1", pub.key, pub.key)
     p1_row = pub2.row("p1")
     p1_rep = v1.replace_item(SCHEMA, {"hash": "p1"}, {"id": "p1", "note": "from-pub2-replace"},
                              p1_row["revision"], database=pub.db)
     p2_new = v1.create_item(SCHEMA, {"hash": "p2"}, {"id": "p2", "note": "from-pub2"}, database=pub.db)
-    status, reply = pub2.post("/app/write", {"mutations": [p1_rep, p2_new]})
+    status, reply = pub2.post("/app/write", v1.contract.write_request([p1_rep, p2_new]))
     require(status == 200, f"pub2 write: HTTP {status} {reply!r}")
     converge(all_nodes, "p2", "from-pub2", pub.key, pub.key)
     converge(all_nodes, "p1", "from-pub2-replace", pub.key, pub.key)

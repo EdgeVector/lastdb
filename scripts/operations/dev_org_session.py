@@ -46,9 +46,9 @@ def participant(action, argument=None):
             raise SystemExit(1)
         return result["records"]
     if action == "write":
-        mutation = {name: value for name, value in item.items() if name != "kind"}
-        return socket_request(sock, "/app/write", {"mutations": [{**mutation, "op": "create",
-                                                               "record": {"text": "From the writer"}}]})
+        mutation = {name: value for name, value in item.items() if name not in ("kind", "database")}
+        return socket_request(sock, "/app/write", {"database": item["database"], "mutations": [{
+            **mutation, "op": "create", "record": {"text": "From the writer"}}]})
     return socket_request(sock, "/app/x/databases", {"database": db, "action": "write_status",
                                                      "mutation_id": argument})["status"]
 

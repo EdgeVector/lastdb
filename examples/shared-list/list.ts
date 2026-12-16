@@ -46,7 +46,7 @@ export function itemId(): string {
 export async function addItem(db: AppClient, database: string, text: string): Promise<string> {
   const id = itemId();
   const record = { list_id: LIST, item_id: id, item_text: text, item_state: 'open' };
-  const answer = await db.write({ mutations: [{ database, schema, op: 'create', key: { hash: LIST, range: id }, record }] });
+  const answer = await db.write({ database, mutations: [{ schema, op: 'create', key: { hash: LIST, range: id }, record }] });
   if (answer.status !== 'applied') throw new Error(`Expected a direct write, received ${answer.status}.`);
   return id;
 }
@@ -70,7 +70,7 @@ export async function markDone(db: AppClient, database: string, id: string): Pro
   const { results: [result] } = await db.read({ reads: [{ kind: 'key', database, schema, key: { hash: LIST, range: id } }] });
   const current = result !== undefined && 'records' in result ? result.records[0] : undefined;
   if (current === undefined) throw new Error(`No item ${id}.`);
-  await db.write({ mutations: [{ database, schema, op: 'replace', key: keyInput(current.key), revision: current.revision, record: { ...current.record, item_state: 'done' } }] });
+  await db.write({ database, mutations: [{ schema, op: 'replace', key: keyInput(current.key), revision: current.revision, record: { ...current.record, item_state: 'done' } }] });
 }
 
 /** The request form of a key a reply returned. */

@@ -298,14 +298,15 @@ write that names `created_by` or `updated_by` inside `record` is refused.
 
 ## Write
 
-`POST /app/v6/write` takes a `WriteRequest`: `mutations`, a list of 1 to 1024
-`WriteItem`s. A write item is tagged by `op`:
+`POST /app/v6/write` takes a `WriteRequest`: an optional `database` (omitted: the database the
+call runs in) and `mutations`, a list of 1 to 1024 `WriteItem`s, all in that one database. An SDK
+refuses a longer list before it sends anything. A write item is tagged by `op`:
 
 | `op` | Type | Members | Condition |
 |---|---|---|---|
-| `create` | `WriteCreate` | `schema`, `key`, `record`, optional `database`, `file`, `inline_file` | No record holds the key |
-| `replace` | `WriteReplace` | `schema`, `key`, `record`, `revision`, optional `database`, `file` (a `FileLink` or null), `inline_file` | The record is still at `revision` |
-| `delete` | `WriteDelete` | `schema`, `key`, `revision`, optional `database` | The record is still at `revision` |
+| `create` | `WriteCreate` | `schema`, `key`, `record`, optional `file`, `inline_file` | No record holds the key |
+| `replace` | `WriteReplace` | `schema`, `key`, `record`, `revision`, optional `file` (a `FileLink` or null), `inline_file` | The record is still at `revision` |
+| `delete` | `WriteDelete` | `schema`, `key`, `revision` | The record is still at `revision` |
 
 <!-- contract: WriteRequest -->
 ```json
@@ -723,8 +724,10 @@ Sending a call again:
   `key_filling` is the one 400 to read again.
 - Both SDKs do this in every generated method: a refusal marked `retryable` is sent again
   after `retry_after_ms` (else `Retry-After`), up to the
-  `x-lastdb-retry` policy (its `timeout_ms` is the default wait for one run), and a read list over 64 items or a write list over 1024 is split
-  into several calls (`x-lastdb-batch-limit`). A split list is not atomic. On `/app/v6/read`
+  `x-lastdb-retry` policy (its `timeout_ms` is the default wait for one run), and a read list over 64 items is split
+  into several calls (`x-lastdb-batch-limit`, `split: true`). A split read list is not atomic. A write
+  list over 1024 mutations is refused before anything is sent (`split: false`): a write is one atomic
+  request, and an app that writes more sends several writes itself. On `/app/v6/read`
   (`x-lastdb-item-retry`) the SDK also sends again, with the same policy, only the items whose
   result is a retryable `ErrorEnvelope`, and puts the new results in their places; an app does
   not write its own item retry loop.
@@ -764,7 +767,8 @@ The documents carry everything a client needs, as OpenAPI extensions:
 - `x-lastdb-action-requests` and `x-lastdb-action-replies` on `/app/v6/x/databases` and
   `/app/v6/x/mailbox`, the request and reply schema of each action;
 - `x-lastdb-batch-limit` on `/app/v6/read` and `/app/v6/write`: the list field, the reply field, the
-  limit, and the count the joined reply adds up (`written`);
+  limit, the count the reply adds up (`written`), and `split`: true when a client sends a longer list
+  in parts (read), false when it refuses one (write);
 - `x-lastdb-item-retry` on `/app/v6/read`: a list item whose result is an `ErrorEnvelope` with a
   retryable code is sent again on its own;
 - `x-lastdb-retryable` and `x-lastdb-retry` on the `ErrorCode` schema: the codes to send again

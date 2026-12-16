@@ -833,6 +833,8 @@ interface BatchFact {
   readonly replyField: string;
   readonly sumField?: string;
   readonly limit: number;
+  /** A longer list is sent in parts (true) or refused before anything is sent (false). */
+  readonly split: boolean;
   readonly status: string;
   readonly schema: string;
 }
@@ -1034,7 +1036,7 @@ export class AppClient {
     const batch = route.batch;
     if (batch !== null && isPlainObject(request)) {
       const items = request[batch.field];
-      if (Array.isArray(items) && items.length > batch.limit) {
+      if (Array.isArray(items) && items.length > batch.limit && batch.split) {
         return this.split(route, params, request, items, batch, headers, options);
       }
     }
@@ -1308,7 +1310,8 @@ def route_fact(op, schemas):
         sum_field = f", sumField: {ts_literal(b['sum_field'])}" if b["sum_field"] else ""
         batch = (
             f"{{ field: {ts_literal(b['field'])}, replyField: {ts_literal(b['reply_field'])}{sum_field}, "
-            f"limit: {b['limit']}, status: {ts_literal(b['status'])}, schema: {ts_literal(b['schema'])} }}"
+            f"limit: {b['limit']}, split: {'true' if b['split'] else 'false'}, status: {ts_literal(b['status'])}, "
+            f"schema: {ts_literal(b['schema'])} }}"
         )
     responses = ", ".join(f"{ts_literal(status)}: {ts_literal(name)}" for status, name in op["responses"].items())
     actions = ", ".join(

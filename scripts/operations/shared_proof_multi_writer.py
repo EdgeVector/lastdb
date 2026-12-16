@@ -54,7 +54,7 @@ def attached_write(writer):
     file.write_bytes(FILE_BYTES)
     item = v1.create_item(SCHEMA, {"hash": "attachment"}, {"id": "attachment", "note": "file"},
                          database=writer.db, file={"path": str(file), "media_type": "text/plain"})
-    reply = writer.node.call("/app/write", {"mutations": [item]})[0]
+    reply = writer.node.call("/app/write", v1.contract.write_request([item]))[0]
     require(reply.get("status") == "applied", f"member file write: {reply!r}")
 
 

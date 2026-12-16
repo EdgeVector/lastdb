@@ -89,7 +89,7 @@ def prove_admin(pub, member, wait, default):
 
     def write(key, note, database):
         item = v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": note}, database=database)
-        code, reply = pub.post("/app/write", {"mutations": [item]})
+        code, reply = pub.post("/app/write", v1.contract.write_request([item]))
         require(code == 200 and reply.get("status") == "applied",
                 f"the write of {key}: HTTP {code} {reply!r}")
 

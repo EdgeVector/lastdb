@@ -265,8 +265,8 @@ def fetch_schema(sock, caller, database, name):
 
 
 def write_record(sock, caller, database, key, record):
-    item = create(SCHEMA, {"hash": key}, record, database=database)
-    status, reply = app_post(sock, caller, "/app/write", {"mutations": [item]})
+    item = create(SCHEMA, {"hash": key}, record)
+    status, reply = app_post(sock, caller, "/app/write", {"database": database, "mutations": [item]})
     require(status == 200 and reply.get("written") == 1, f"write {key} failed: {status} {reply!r}")
 
 

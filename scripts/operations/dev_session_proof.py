@@ -75,8 +75,9 @@ def as_app(action, database):
     schema = "devother/Note" if action == "read-other" else f"{app}/Note"
     item = {"kind": "key", "database": database, "schema": schema, "key": {"hash": "k1"}}
     if action == "write":
-        mutation = {name: value for name, value in item.items() if name != "kind"}
-        status, body = post(socket_path, "/app/write", {"mutations": [{**mutation, "op": "create", "record": {"text": "hi"}}]}, app)
+        mutation = {name: value for name, value in item.items() if name not in ("kind", "database")}
+        status, body = post(socket_path, "/app/write",
+                            {"database": database, "mutations": [{**mutation, "op": "create", "record": {"text": "hi"}}]}, app)
     else:
         status, body = post(socket_path, "/app/read", {"reads": [item]}, app)
     return {"status": status, "body": body, "refused": refused(status, body)}
@@ -289,7 +290,8 @@ def post_install_proof(dev, cli, status, parent):
 
     def served():
         """A write on the app socket as the app: a fresh key each time, so only the grant can refuse it."""
-        write = {"mutations": [{"database": database, "schema": f"{app}/Note", "key": {"hash": f"k{next(writes)}"}, "op": "create",
+        write = {"database": database,
+                 "mutations": [{"schema": f"{app}/Note", "key": {"hash": f"k{next(writes)}"}, "op": "create",
                                 "record": {"text": "hi"}}]}
         return not refused(*post(node["app_socket"], "/app/write", write, app))
 
