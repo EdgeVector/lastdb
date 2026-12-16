@@ -355,3 +355,17 @@ pub fn build(app: &Value, owner: &Value) -> Fallible<Model> {
     }
     Ok(model)
 }
+
+pub fn properties<'a>(
+    schemas: &'a Map<String, Value>,
+    name: &str,
+) -> Option<&'a Map<String, Value>> {
+    schemas.get(name)?.get("properties")?.as_object()
+}
+
+pub fn is_list(schemas: &Map<String, Value>, name: &str, field: &str) -> bool {
+    properties(schemas, name)
+        .and_then(|props| props.get(field))
+        .and_then(|prop| text(prop, "type"))
+        == Some("array")
+}

@@ -81,7 +81,7 @@ def prove_accountless(pub, wait, relay):
         require(code == 200, f"{joiner.name} personal declare_schema: HTTP {code} {reply!r}")
         local_item = v1.create_item(SCHEMA, {"hash": "local-personal"},
                                     {"id": "local-personal", "note": "uncaptured"})
-        code, reply = joiner.post("/app/write", {"mutations": [local_item]})
+        code, reply = joiner.post("/app/write", v1.contract.write_request([local_item]))
         require(code == 200, f"{joiner.name} personal write: HTTP {code} {reply!r}")
 
         role = "read" if relay.deployed else "submit"

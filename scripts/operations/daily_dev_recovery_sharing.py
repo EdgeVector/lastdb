@@ -21,7 +21,7 @@ WAIT_SECONDS = 180
 
 def write(member, key, note):
     item = v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": note}, database=member.db)
-    status, reply = member.post("/app/write", {"mutations": [item]})
+    status, reply = member.post("/app/write", v1.contract.write_request([item]))
     require(status == 200 and reply.get("written") == 1,
             f"{member.name} write {key}: HTTP {status} {reply!r}")
 
