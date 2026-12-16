@@ -142,7 +142,7 @@ pub(super) fn chain_head(head: &ReplayStreamHead) -> Result<StreamHead, String> 
         entry_id: EntryId::from_hex(&head.hash)
             .map_err(|_| "a stream head row holds a bad hash".to_owned())?,
         seq: head.seq,
-        time: head.order,
+        time: head.time_ms,
     })
 }
 

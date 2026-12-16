@@ -208,7 +208,7 @@ pub mod ttl_sweep {
             fields: schema.fields.as_ref().map_or(1, |f| f.len().max(1)),
             alternates: schema.record_keys.as_ref().map_or(0, |k| k.marked.len()),
             batch_cap: usize::MAX,
-            cutoff: now.saturating_sub(policy.ttl_seconds),
+            cutoff: now.saturating_sub(policy.ttl_ms / 1000),
             source,
             keys: Vec::new(),
             abandoned: 0,

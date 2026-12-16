@@ -203,17 +203,15 @@ pub(super) fn entry_needed(
     min_active_frontier: u64,
 ) -> bool {
     if entry
-        .added_after_frontier
+        .added_after_head
         .is_some_and(|added| added >= committed_frontier)
     {
         return false;
     }
-    match entry.removed_after_frontier {
+    match entry.removed_after_head {
         Some(removed) if removed < committed_frontier => {
             min_active_frontier <= removed
-                && entry
-                    .added_after_frontier
-                    .is_none_or(|added| removed > added)
+                && entry.added_after_head.is_none_or(|added| removed > added)
         }
         _ => true,
     }
@@ -236,17 +234,17 @@ pub(super) fn reconcile_entries(
     let mut changed = catalog.files.len() != before_len;
     for entry in catalog.files.values_mut() {
         if entry
-            .removed_after_frontier
+            .removed_after_head
             .is_some_and(|removed| removed >= committed_frontier)
         {
-            entry.removed_after_frontier = None;
+            entry.removed_after_head = None;
             changed = true;
         }
         if entry
-            .added_after_frontier
+            .added_after_head
             .is_some_and(|added| added < min_active)
         {
-            entry.added_after_frontier = None;
+            entry.added_after_head = None;
             changed = true;
         }
     }
@@ -266,11 +264,11 @@ pub(super) fn apply_plan_ops(
         match op {
             SidecarOp::Remove(key) => {
                 if let Some(entry) = catalog.files.get_mut(key) {
-                    if entry.added_after_frontier == Some(before_main_frontier) {
+                    if entry.added_after_head == Some(before_main_frontier) {
                         catalog.files.remove(key);
                         changed = true;
-                    } else if entry.removed_after_frontier.is_none() {
-                        entry.removed_after_frontier = Some(before_main_frontier);
+                    } else if entry.removed_after_head.is_none() {
+                        entry.removed_after_head = Some(before_main_frontier);
                         has_removals = true;
                         changed = true;
                     } else {
@@ -288,10 +286,10 @@ pub(super) fn apply_plan_ops(
                     addition.cas_key.clone(),
                     Entry {
                         path: path_text,
-                        sha256: addition.sha256.clone(),
+                        blob_id: addition.sha256.clone(),
                         size_bytes: addition.size_bytes,
-                        added_after_frontier: Some(before_main_frontier),
-                        removed_after_frontier: None,
+                        added_after_head: Some(before_main_frontier),
+                        removed_after_head: None,
                     },
                 );
                 changed = true;

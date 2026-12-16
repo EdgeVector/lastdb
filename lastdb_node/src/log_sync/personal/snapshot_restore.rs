@@ -286,7 +286,7 @@ pub(super) async fn adopt(
         let same = head.is_some_and(|held| {
             held.seq == position.seq
                 && held.hash == position.entry_id.to_hex()
-                && held.order == position.time
+                && held.time_ms == position.time
         });
         if !same {
             return Err(

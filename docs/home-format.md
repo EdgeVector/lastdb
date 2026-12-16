@@ -82,6 +82,19 @@ footer and the encrypted block header are big-endian. It raises the minimum read
 Format 39 (2026-12-15) drops two stored values that no build writes any more: the `Single` and `Range`
 schema types of a schema row, and `contribution` of an accepted body row. A build of format 38 reads
 what is left, so `min_reader` stays 38.
+Format 40 (2026-12-16) renames the stored members that still held retired words. Stamps and
+positions name `time_ms` and `seq` (were `authored_at_ms`, `sequence`); replay stamps `signer`
+and `seq` (were `writer_key`, `writer_seq`); `share/heads`, `share/mine/*` and
+`operation/grant/*` name `stream`, `seq` and `entry_id`; `share/cited/*` stubs name `time_ms`,
+`signer`, `stream`, `owner`, `seq` and `grant_time_ms`; `signed-replay-head:*` names `time_ms`
+and `paused` (were `order`, `frozen`); the spool names `seq`, `stream`, `signer` and
+`opened_head`; the retention policy names `ttl_ms` and `overridden_manifest_ttl_ms` and holds
+milliseconds (was seconds); the node cleanup boundary names `main_head` and `cas_head`; a local
+file reference names `blob_id`, `added_after_head` and `removed_after_head`; the cloud
+registration intent names `cloud_device`; a managed tarball entry names `blob_id`.
+`FileMarkerRow.sha256` (inside a signed body) and `OrderedFieldRow.order` (the schema document
+behind the schema id) keep their names. It raises the minimum reader format to 40. A home of
+format 39 moves with the one-time move.
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 
@@ -182,7 +195,7 @@ not decided (`designs/one-database-type.md`, section 9).
                              database, one this node made and one it received differ only in their ids
       data/                  the store
         layout                   [S] 15 bytes `lastdb-store 1\n`: the snapshot layout, never the home format
-        home-format                  the home marker `writer=39\nmin_reader=38\n`: the newest home format
+        home-format                  the home marker `writer=40\nmin_reader=40\n`: the newest home format
                                      that wrote the home and the oldest that may open it; later
                                      `name=value` lines are ignored. Local, never in a snapshot.
                                      A restore writes the restoring build's own
@@ -413,21 +426,21 @@ relay are the ones named by content (the SHA-256 of the stored bytes).
 
 | Key | Value | Purpose |
 |---|---|---|
-| `signed-replay-winner:record:<hash>` | `time_ms`, `writer_key`, `stream`, `writer_seq` | The stamp of the newest write of a record's fields. An incoming entry replaces the fields only if its stamp is higher. |
+| `signed-replay-winner:record:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest write of a record's fields. An incoming entry replaces the fields only if its stamp is higher. |
 | `signed-replay-fields:record:<hash>` | `fields`, `writer`, `created_by`, `meta`, `time_ms`, `inline_file` | Winning record payload held while a `file_required` record awaits its file. Any other member is refused. |
 | `signed-replay-fields:schema:<space>:<hash>` | Empty marker. | Indexes pending `signed-replay-fields:record:<hash>` rows by schema space so dropping a `file_required` schema sweeps them and their replay stamps even when no record or applied-delete row was materialized yet. |
-| `signed-replay-file-winner:record:<hash>`, `-inline-winner:record:<hash>` | `time_ms`, `writer_key`, `stream`, `writer_seq` | The stamp of the newest write that set or cleared a record's file, or its inline file. A delete is a write of both. |
-| `signed-replay-delete-winner:record:<hash>` | `time_ms`, `writer_key`, `stream`, `writer_seq` | The stamp of the newest delete of a record. A write at or below it is not part of the record's current life. |
+| `signed-replay-file-winner:record:<hash>`, `-inline-winner:record:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest write that set or cleared a record's file, or its inline file. A delete is a write of both. |
+| `signed-replay-delete-winner:record:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest delete of a record. A write at or below it is not part of the record's current life. |
 | `signed-replay-created:record:<hash>` | `stamp` (the four stamp fields), `created_by` | The first write of the record's current life: the lowest stamp of a write above its newest delete, and the writer the record names as `created_by`. |
 | `signed-replay-created:schema:<hash>` | `stamp` (the four stamp fields; `created_by` omitted) | The first declaration stamp of a schema's current live epoch (above its newest drop fence), cleared when the schema is dropped. |
-| `signed-replay-created:schema-decl:<hash>:<time_ms_hex>:<writer_seq_hex>:<stream_sha256>` | `stamp` (the four stamp fields; `created_by` omitted) | Compatible declaration stamps of a schema's current live epoch (`<time_ms_hex>` and `<writer_seq_hex>` are 16-digit lowercase hex; `<stream_sha256>` is `sha256(writer_key + "\0" + stream)`). Retained across snapshot trims so late compatible declarations still compute the earliest live-epoch record floor, pruned at or below a rising `schema-fence`, and cleared when the schema is dropped. |
-| `signed-replay-winner:schema:<hash>` | `time_ms`, `writer_key`, `stream`, `writer_seq` | The stamp of the newest schema put or drop. |
+| `signed-replay-created:schema-decl:<hash>:<time_ms_hex>:<seq_hex>:<stream_sha256>` | `stamp` (the four stamp fields; `created_by` omitted) | Compatible declaration stamps of a schema's current live epoch (`<time_ms_hex>` and `<seq_hex>` are 16-digit lowercase hex; `<stream_sha256>` is `sha256(signer + "\0" + stream)`). Retained across snapshot trims so late compatible declarations still compute the earliest live-epoch record floor, pruned at or below a rising `schema-fence`, and cleared when the schema is dropped. |
+| `signed-replay-winner:schema:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest schema put or drop. |
 | `signed-replay-winner:schema-fields:<hash>` | `fields` (map of every declared field to its stamp), optional `purpose` stamp, required `deferred_keys` and per-field `meta` maps (either map may be empty) | Per-field replay provenance for additive schema superset merges, so concurrent field and mark edits converge independently of arrival order. `purpose` exists exactly when the schema has non-empty `purpose_statement`; `meta` has stamps only for optional metadata that is present. A declared field without its own stamp, or present optional metadata without its own stamp, is invalid. No schema-wide stamp fills a missing field or purpose stamp. Cleared when the schema is dropped. |
-| `signed-replay-drop-winner:schema:<hash>` | `time_ms`, `writer_key`, `stream`, `writer_seq` | The stamp of the newest schema drop, incompatible replacement, or post-drop recreation, so record entries older than that floor stay superseded. |
-| `signed-replay-drop-winner:schema-fence:<hash>` | `time_ms`, `writer_key`, `stream`, `writer_seq` | The stamp of the newest explicit schema drop or losing incompatible schema declaration, fencing older schema declarations while allowing compatible intermediate declarations above the fence to merge into a newer winning schema. It is present exactly when `signed-replay-drop-winner:schema:<hash>` is present; a mismatched pair is invalid. |
+| `signed-replay-drop-winner:schema:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest schema drop, incompatible replacement, or post-drop recreation, so record entries older than that floor stay superseded. |
+| `signed-replay-drop-winner:schema-fence:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest explicit schema drop or losing incompatible schema declaration, fencing older schema declarations while allowing compatible intermediate declarations above the fence to merge into a newer winning schema. It is present exactly when `signed-replay-drop-winner:schema:<hash>` is present; a mismatched pair is invalid. |
 | `signed-replay-drop:schema:<hash>` | `<receipt id>:<digest>` | Marks an in-progress paged schema drop so an interrupted drop resumes under the same receipt and blocks conflicting edits until removal finishes. |
 | `signed-replay-chain:<device id>` | `seq`, `hash`, `order` | The newest entry of this device's stream, written by the commit that signed it. The next commit signs the entry after it. It can be ahead of this device's `signed-replay-head` row by the entries the relay has not acknowledged. |
-| `signed-replay-head:<node key>:<device id>` | `seq`, `hash`, `order`, `frozen` | The last entry of one device stream that this node applied, and for its own stream the last entry the relay acknowledged. |
+| `signed-replay-head:<node key>:<device id>` | `seq`, `hash`, `time_ms`, `paused` | The last entry of one device stream that this node applied, and for its own stream the last entry the relay acknowledged. |
 | `signed-replay-receipt:<receipt id>` | The digest of a completed schema drop. | Makes the store's paged schema removal idempotent once finished. |
 | `signed-log:<key>` | Opaque bytes subject to the native store’s value limit. | Signed-log metadata can hold an entire signed frame. When a build cannot interpret a verified frame, it keeps the exact bytes under `share/held/<stream>` so the pause survives a restart without the relay. A shared database keeps its birth, grants, proposal inbox, decisions and device heads here, under `share/` (`share/cited/creation`, `share/heads`, `share/versions/*` (the highest protocol feature level read on each stream, 2 bytes, big-endian), `share/cited/*`, `share/grant/*`, `share/decided/*`, `share/inbox/*`, `share/mine/*`; `designs/shared-databases.md`, "Signed-log rows"). The personal database keeps its birth there too (`share/cited/creation`, the signed birth entry) with the head row of its birth stream (`signed-replay-head:<owner key>:<birth device>`). Its first sync turn writes both in one transaction if they are missing. The node interprets these keys and values. A row is written in the transaction of the write or applied entry it belongs to, so it travels in a snapshot like the other rows here. A restorer removes the device-local rows of the snapshot format (`contracts/disk_format/src/snapshot.rs`, group `device_local_reset`) when it adopts the files. |
 | `mutation_author_clock:<sha256_hex(device_id)>` | Physical nanosecond floor and logical counter. | Stamps local writes and rises past every remote entry applied here. Key suffix is the lowercase hex SHA-256 of the device id. |
@@ -530,12 +543,12 @@ acknowledge.
 - The spool is records in `records`, written in the same commit as the write
   they describe, so a write and its entry become durable together:
   - `accepted_entries/<seq>`: the signed entry of the device stream, as the
-    bytes the relay stores, after a short header (`sequence`, optional sealed
+    bytes the relay stores, after a short header (`seq`, optional sealed
     `file_sha256`, and `file_bytes`; any other field is refused). The key is
     the sequence as 20 digits.
   - `accepted_state/state`: the acknowledged position, the upload position
     that confirms it (one record, so the two are one write), `snapshot_required`
-    and the frontier when the stream started. The head is the last entry, or the
+    and the store head when the stream started (`opened_head`). The head is the last entry, or the
     acknowledged position when no entry is left.
   - A captured write's mutation id is new by construction: a record write
     carries a fresh UUIDv4 that the node made, and a schema put or drop names
@@ -646,7 +659,7 @@ Only the first one is the disk format; the complete canonical table lives in
 
 | Number | Where | What it versions |
 |---|---|---|
-| 39 (`min_reader` 38) | `HOME_FORMAT` and `HOME_MIN_READER`, the `home-format` file (`writer=`, `min_reader=`), `lastdb status` | The home as a whole. A build of format F opens a home whose `min_reader` is at most F; a stored addition raises only `HOME_FORMAT`, and only a change an older build would misread raises `HOME_MIN_READER` (38: retired words renamed in stored rows, the content key derived by the Unified key rule, and big-endian store bytes; 37: frames start with a format byte and carry a feature level; 33: the marker became two numbers; before 33 it was one `format=<n>` line, compared byte for byte; 36: a received database keeps a share link v2) (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
+| 40 (`min_reader` 40) | `HOME_FORMAT` and `HOME_MIN_READER`, the `home-format` file (`writer=`, `min_reader=`), `lastdb status` | The home as a whole. A build of format F opens a home whose `min_reader` is at most F; a stored addition raises only `HOME_FORMAT`, and only a change an older build would misread raises `HOME_MIN_READER` (40: stored members renamed to glossary words; 38: retired words renamed in stored rows, the content key derived by the Unified key rule, and big-endian store bytes; 37: frames start with a format byte and carry a feature level; 33: the marker became two numbers; before 33 it was one `format=<n>` line, compared byte for byte; 36: a received database keeps a share link v2) (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
 | v2 | `store`, `.run` | The run file engine (laststore) |
 | v1 | `layout` | The name of the marker file |
 | 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |

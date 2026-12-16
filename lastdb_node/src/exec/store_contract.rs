@@ -205,12 +205,12 @@ pub(in crate::exec) fn delete_ledger_entry(row: RecordDeleteLedgerRow) -> DbDele
 
 pub(in crate::exec) fn retention_policy(policy: SchemaRetentionPolicy) -> DbRetentionPolicy {
     DbRetentionPolicy {
-        ttl_seconds: policy.ttl_seconds,
+        ttl_seconds: policy.ttl_ms / 1000,
         source: match policy.source {
             RetentionSource::Operator => DbRetentionSource::Operator,
             RetentionSource::Manifest => DbRetentionSource::Manifest,
         },
-        overridden_manifest_ttl_seconds: policy.overridden_manifest_ttl_seconds,
+        overridden_manifest_ttl_seconds: policy.overridden_manifest_ttl_ms.map(|ms| ms / 1000),
         hash_partitions: policy.hash_partitions,
     }
 }

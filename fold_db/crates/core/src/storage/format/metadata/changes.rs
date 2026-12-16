@@ -72,7 +72,7 @@ pub(super) fn append_rows(
     rows: &mut Vec<KvMutation>,
 ) -> StorageResult<()> {
     for (stamp, &(schema, key, deleted)) in stamps.iter().zip(records) {
-        let (stream, seq) = (&stamp.position.source_stream, stamp.position.sequence);
+        let (stream, seq) = (&stamp.position.source_stream, stamp.position.seq);
         let row = Row {
             s: schema.to_owned(),
             h: key.hash.clone(),

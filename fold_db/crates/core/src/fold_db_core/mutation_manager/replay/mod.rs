@@ -85,7 +85,7 @@ impl MutationManager {
     }
 
     /// Give each mutation its author time. Every local write takes a
-    /// millisecond of its own, floored above `previous.order` (when captured)
+    /// millisecond of its own, floored above `previous.time` (when captured)
     /// and any existing replay winner (`existing_floor`) and below
     /// `MAX_ORDERING_MS`, before staging the updated clock.
     pub(super) async fn prepare_mutation_author_clocks(

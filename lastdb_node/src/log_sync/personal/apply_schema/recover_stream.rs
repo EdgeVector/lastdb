@@ -48,7 +48,7 @@ struct StreamAnchor {
 
 /// Stream already-applied entries for `stream` through `head`, verifying entry
 /// signatures, `prev` chain continuity, monotonic time, and anchoring to
-/// `head.hash` / `head.order` (or the verified snapshot anchor when trimmed).
+/// `head.hash` / `head.time_ms` (or the verified snapshot anchor when trimmed).
 /// Returns `(candidates, used_snapshot)` where `used_snapshot` is true whenever any
 /// scanned range was trimmed or covered by a snapshot anchor.
 pub(super) async fn scan_stream_range(
@@ -74,7 +74,7 @@ pub(super) async fn scan_stream_range(
         prev_time: None,
         head_seq: head.seq,
         head_entry_id,
-        head_order: head.order,
+        head_order: head.time_ms,
         snap_seq,
     };
     match scan_authenticated_stream(ctx, client, scope, stream, from_start).await {
@@ -114,7 +114,7 @@ async fn scan_after_snapshot(
         return Ok(BTreeMap::new());
     }
     if snap_seq == head.seq {
-        if snap_hash != head_entry_id || snap_order != head.order {
+        if snap_hash != head_entry_id || snap_order != head.time_ms {
             return Err(format!(
                 "snapshot anchor for stream {} disagrees with its accepted head",
                 stream.stream
@@ -128,7 +128,7 @@ async fn scan_after_snapshot(
         prev_time: Some(snap_order),
         head_seq: head.seq,
         head_entry_id,
-        head_order: head.order,
+        head_order: head.time_ms,
         snap_seq,
     };
     scan_authenticated_stream(ctx, client, scope, stream, after_snap).await

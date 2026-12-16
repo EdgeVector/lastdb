@@ -237,7 +237,7 @@ pub(super) fn recover_credentials_home(
         version: disk_format::versions::NATIVE_BACKUP_REGISTRATION_VERSION,
         account_id: account.as_str().to_owned(),
         environment: env.as_str().to_owned(),
-        device_id: device.clone(),
+        cloud_device: device.clone(),
         registration_attempted: true,
     })
     .map_err(|_| "cannot encode registration intent")?;

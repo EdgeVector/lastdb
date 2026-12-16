@@ -92,7 +92,7 @@ impl MutationManager {
     /// Apply the record write of an entry of another device, in the caller's replay scope.
     ///
     /// The writer of the record is `mutation.writer` when the caller sets it, and
-    /// the signer of the entry (`stamp.writer_key`) otherwise. A member replica sets
+    /// the signer of the entry (`stamp.signer`) otherwise. A member replica sets
     /// it to the proposer an owner entry incorporates, so `created_by` names the
     /// proposer as it does in the owner's store. A personal entry leaves it unset.
     pub async fn merge_replay_record(
@@ -140,7 +140,7 @@ impl MutationManager {
         let creator = mutation
             .writer
             .clone()
-            .unwrap_or_else(|| stamp.writer_key.clone());
+            .unwrap_or_else(|| stamp.signer.clone());
         let preimage = self.replay_preimage(address).await?;
         let is_live = preimage
             .as_deref()
@@ -221,7 +221,7 @@ impl MutationManager {
             if deletes {
                 metadata.stage_saved_replay_fields(address, None).await?;
                 return self
-                    .apply_replay_record(schema, mutation, &stamp.writer_key)
+                    .apply_replay_record(schema, mutation, &stamp.signer)
                     .await;
             }
             let before = self.replay_preimage(address).await?;
@@ -240,12 +240,12 @@ impl MutationManager {
                 let mut removal = as_mutation(&schema.name, live.key.clone(), None);
                 removal.imported_written_at = mutation.imported_written_at;
                 return self
-                    .apply_replay_record(schema, removal, &stamp.writer_key)
+                    .apply_replay_record(schema, removal, &stamp.signer)
                     .await;
             }
             metadata.stage_saved_replay_fields(address, None).await?;
         }
-        self.apply_replay_record(schema, mutation, &stamp.writer_key)
+        self.apply_replay_record(schema, mutation, &stamp.signer)
             .await
     }
 }

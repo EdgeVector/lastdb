@@ -129,7 +129,7 @@ fn record_entry(
         state.entries.push(TarballManifestEntry {
             path: rel.to_owned(),
             kind: EntryKind::Symlink,
-            sha256: None,
+            blob_id: None,
             target: Some(target_str.to_owned()),
             executable: false,
         });
@@ -142,7 +142,7 @@ fn record_entry(
         state.entries.push(TarballManifestEntry {
             path: rel.to_owned(),
             kind: EntryKind::Dir,
-            sha256: None,
+            blob_id: None,
             target: None,
             executable: false,
         });
@@ -178,7 +178,7 @@ fn record_entry(
     state.entries.push(TarballManifestEntry {
         path: rel.to_owned(),
         kind: EntryKind::File,
-        sha256: Some(fold_db::hex::sha256_hex(&bytes)),
+        blob_id: Some(fold_db::hex::sha256_hex(&bytes)),
         target: None,
         executable,
     });

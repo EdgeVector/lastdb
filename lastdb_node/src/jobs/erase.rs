@@ -223,7 +223,9 @@ async fn erase_batch(
         tracing::info!(target: "lastdbd::ttl_sweep", schema = %b.schema_name, "retention policy is gone; dropping rest of schema");
         return Ok((0, listed, 0));
     };
-    let cutoff = b.cutoff.min(unix_secs().saturating_sub(policy.ttl_seconds));
+    let cutoff = b
+        .cutoff
+        .min(unix_secs().saturating_sub(policy.ttl_ms / 1000));
     let mut keys = if b.schema_type == DeclarativeSchemaType::Hash {
         host.records()?
             .db_ops()

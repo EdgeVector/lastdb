@@ -131,7 +131,7 @@ pub(super) fn list_entries(physical: &V2Home) -> Result<Vec<(u64, Meta, u64)>, E
     range(physical, ENTRIES, b"", ALL, |key, value| {
         let sequence = parse_seq(&key)?;
         let (meta, signed) = decode_entry(&value).ok_or(Error::Gap)?;
-        if meta.sequence != sequence {
+        if meta.seq != sequence {
             return Err(Error::Gap);
         }
         let weight = meta.weight(signed.len());
@@ -157,7 +157,7 @@ pub(super) fn read_entries(
         let value = found.ok_or(Error::Gap)?;
         let encoded_bytes = value.len() as u64;
         let (meta, signed) = decode_entry(&value).ok_or(Error::Gap)?;
-        if meta.sequence != sequence {
+        if meta.seq != sequence {
             return Err(Error::Gap);
         }
         let signed = signed.to_vec();
@@ -168,7 +168,7 @@ pub(super) fn read_entries(
 
 pub(super) fn entry_op(meta: &Meta, signed: &[u8]) -> Result<HomeMutation, Error> {
     let value = encode_entry(meta, signed).ok_or(Error::Gap)?;
-    Ok(put(ENTRIES, seq_key(meta.sequence), value))
+    Ok(put(ENTRIES, seq_key(meta.seq), value))
 }
 
 pub(super) fn delete_entry_op(sequence: u64, hides: u64) -> HomeMutation {

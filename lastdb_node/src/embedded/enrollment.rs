@@ -46,7 +46,7 @@ impl Node {
 }
 
 fn registration_device(directory: &Directory) -> Result<String, String> {
-    let name = disk_format::layout::NATIVE_BACKUP_DEVICE_ID_FILE;
+    let name = disk_format::layout::NATIVE_BACKUP_DEVICE_FILE;
     if let Some(bytes) = directory.read(name).map_err(|e| e.to_string())? {
         let text = std::str::from_utf8(&bytes).map_err(|_| "invalid registration device")?;
         let id = uuid::Uuid::parse_str(text).map_err(|_| "invalid registration device")?;

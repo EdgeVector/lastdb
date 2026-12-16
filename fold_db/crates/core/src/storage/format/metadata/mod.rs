@@ -349,14 +349,14 @@ impl Metadata {
                 .unwrap_or(0)
                 .max(state.progress.applied_through_ms.unwrap_or(0));
             let local_ms = now_ms.max(floor);
-            let authored_at_ms = imported.unwrap_or(local_ms);
+            let time_ms = imported.unwrap_or(local_ms);
             state.progress.applied_through = sequence;
             state.progress.applied_through_ms = Some(local_ms);
             stamps.push(Stamp {
-                authored_at_ms,
+                time_ms,
                 position: Position {
                     source_stream: state.stream.clone(),
-                    sequence,
+                    seq: sequence,
                 },
             });
         }

@@ -78,7 +78,7 @@ A personal database needs no row per accepted entry. Its entries cite only the b
 One rule for every database:
 
 - **The value.** When a write is made, the device stamps it with the larger of its clock (milliseconds) and one more than the highest value it has seen. The store already keeps that high mark: the author clock, raised by `observe_replay_time` when a remote entry is applied.
-- **The order.** The value, then node key, then device id. This is the existing stamp row's order (`ReplayStamp`: `time_ms`, `writer_key`, `stream`, `writer_seq`), so it fits with no format change, and "written at" stays a real time.
+- **The order.** The value, then node key, then device id. This is the existing stamp row's order (`ReplayStamp`: `time_ms`, `signer`, `stream`, `seq`), so it fits with no format change, and "written at" stays a real time.
 - **Valid when** the value is higher than the previous entry on the same stream, higher than every entry it cites, and below a fixed far-future limit. The old "exactly one more than the highest seen" check goes.
 
 What it gives: the later edit wins across devices; an edit made after seeing another always wins; an offline edit keeps the time it was made. The relay takes no part.
@@ -173,7 +173,7 @@ This section is the record of the code. It replaces the plan where the two diffe
 
 One family in the metadata namespace of the store, beside the `signed-replay-*` rows:
 
-`signed-replay-head:<node key hex>:<device id hex>` holds JSON `{"seq": n, "hash": "<entry hash hex>", "order": <order value>, "frozen": false}`. There is one row for each device stream that this node has applied an entry of, and one for its own stream (the last entry the relay acknowledged). There is no row for an accepted entry. A schema drop of another device keeps a receipt row, as the store's paged removal requires.
+`signed-replay-head:<node key hex>:<device id hex>` holds JSON `{"seq": n, "hash": "<entry hash hex>", "time_ms": <order value>, "paused": false}`. There is one row for each device stream that this node has applied an entry of, and one for its own stream (the last entry the relay acknowledged). There is no row for an accepted entry. A schema drop of another device keeps a receipt row, as the store's paged removal requires.
 
 *(Retired on 23 November 2026: signed entries and sealed files now stay in the spool until acknowledged; `outgoing.json` and `outgoing-blobs/` below were part of the earlier step-2 build.)* The signed entries that wait for the relay were a file, `log-sync/<database>/outgoing.json`, with their sealed blobs in `outgoing-blobs/`. A file and not rows, because the entries are needed only until the relay acknowledges them, are never read by key, and must not travel in a snapshot of the store (a restored home has its own stream and nothing of the old one to send). The file was written whole with a rename, as the old retry store was.
 
@@ -190,7 +190,7 @@ One family in the metadata namespace of the store, beside the `signed-replay-*` 
 
 ### An entry from another device
 
-Each turn the node lists the owner's device streams (`log/streams`, no entries). A stream whose relay head is above its head row is read from the next entry, one page at a time. Streams are merged by order value, then node key, device id and sequence number, so a schema arrives before the records that use it. An entry is checked with `AcceptEntry` (signature, chain to the head row, order rule, direct `data` kind, and `namespace == "sealed"`), its payload is opened, a file it names is fetched and checked, and the change is applied with the stamp `ReplayStamp {time_ms: order value, writer_key: node key, stream: device id, writer_seq}`. Only an invalid entry carrying a valid owner signature on that `(database_id, device_id)` stream at the expected sequence freezes the stream; an unverified or misrouted response from an untrusted relay fails transiently without freezing. An idle turn reads no entry.
+Each turn the node lists the owner's device streams (`log/streams`, no entries). A stream whose relay head is above its head row is read from the next entry, one page at a time. Streams are merged by order value, then node key, device id and sequence number, so a schema arrives before the records that use it. An entry is checked with `AcceptEntry` (signature, chain to the head row, order rule, direct `data` kind, and `namespace == "sealed"`), its payload is opened, a file it names is fetched and checked, and the change is applied with the stamp `ReplayStamp {time_ms: order value, signer: node key, stream: device id, seq}`. Only an invalid entry carrying a valid owner signature on that `(database_id, device_id)` stream at the expected sequence freezes the stream; an unverified or misrouted response from an untrusted relay fails transiently without freezing. An idle turn reads no entry.
 
 ### A local write that waits
 

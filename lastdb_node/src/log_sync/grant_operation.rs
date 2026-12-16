@@ -34,8 +34,8 @@ const fn role_to_row(role: mutation_log::Role) -> GrantRoleRow {
 fn reply_from_row(grant: GrantOperationGrantRow) -> DatabasesGrantReply {
     DatabasesGrantReply {
         database_id: grant.database_id,
-        entry_hash: grant.entry_hash,
-        writer_seq: grant.writer_seq,
+        entry_hash: grant.entry_id,
+        writer_seq: grant.seq,
         role: match grant.role {
             GrantRoleRow::Read => lastdb_api::Role::Read,
             GrantRoleRow::Submit => lastdb_api::Role::Submit,
@@ -57,8 +57,8 @@ impl Marker {
         let grant = GrantOperationGrantRow {
             user_hash: self.user_hash.clone(),
             database_id: self.database.clone(),
-            entry_hash: entry.id().to_hex(),
-            writer_seq: head.seq,
+            entry_id: entry.id().to_hex(),
+            seq: head.seq,
             role: role_to_row(body.role),
             until_ms: body.until_ms,
             period_ms: body.until_ms.saturating_sub(head.time_ms),

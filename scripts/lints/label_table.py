@@ -10,7 +10,8 @@ covers. This check fails when:
   `_LABEL`, `_DOMAIN`, `_INFO`, `_SALT` or `_TAG`, and every constant of
   `mutation_log::labels` and `unified_crypto`);
 - a label is not `area.name` (lowercase, one dot, no version and no product word) and the table
-  gives no `legacy` reason.
+  does not mark it `frozen` with a reason;
+- a row still has the retired `legacy` key.
 
     python3 scripts/lints/label_table.py
 """
@@ -55,10 +56,12 @@ def main():
         if row["use"] not in ("sign", "id", "key"):
             problems.append(f"{row['const']}: use `{row['use']}` is not sign, id or key")
         shaped = FORM.match(value) and not any(word in value.split(".") for word in PRODUCT)
-        if not shaped and not row.get("legacy"):
-            problems.append(f"{row['const']}: `{value}` is not `area.name` and gives no legacy reason")
-        if shaped and row.get("legacy"):
-            problems.append(f"{row['const']}: `{value}` has the form `area.name`; drop its legacy reason")
+        if "legacy" in row:
+            problems.append(f"{row['const']}: `legacy` is retired; a label is `area.name` or `frozen`")
+        if not shaped and not row.get("frozen"):
+            problems.append(f"{row['const']}: `{value}` is not `area.name` and is not `frozen` with a reason")
+        if shaped and row.get("frozen"):
+            problems.append(f"{row['const']}: `{value}` has the form `area.name`; drop its frozen reason")
     known = {(row["at"], row["const"]): row["value"] for row in rows}
     found = set()
     for path in SCANNED:
@@ -76,8 +79,8 @@ def main():
         for problem in problems:
             print(f"  {problem}")
         return 1
-    legacy = sum(1 for row in rows if row.get("legacy"))
-    print(f"label table: OK ({len(rows)} labels, {legacy} legacy)")
+    frozen = sum(1 for row in rows if row.get("frozen"))
+    print(f"label table: OK ({len(rows)} labels, {frozen} frozen)")
     return 0
 
 

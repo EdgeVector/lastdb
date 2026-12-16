@@ -305,7 +305,7 @@ pub(crate) mod current_keys {
             let hash = sha256_hex(record);
             Ok(format!(
                 "{RECORD_FILE_PREFIX}{space}:{hash}:{}:{:020}",
-                version.source_stream, version.sequence
+                version.source_stream, version.seq
             ))
         }
     }

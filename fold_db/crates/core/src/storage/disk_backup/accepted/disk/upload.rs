@@ -37,9 +37,9 @@ pub(super) fn checkpoint_new(identity: &UploadIdentity, position: UploadPosition
         },
         environment: identity.environment.clone(),
         database_id: identity.database_id.clone(),
-        device_id: identity.stream.clone(),
-        writer_key: identity.signer.clone(),
-        writer_seq: position.seq,
+        stream: identity.stream.clone(),
+        signer: identity.signer.clone(),
+        seq: position.seq,
         spool_through: position.spool_through,
     }
 }
@@ -55,7 +55,7 @@ pub(super) fn checkpoint_position(
     checkpoint: &Checkpoint,
     identity: &UploadIdentity,
 ) -> Result<UploadPosition, Error> {
-    if checkpoint.writer_seq == u64::MAX {
+    if checkpoint.seq == u64::MAX {
         return Err(Error::Gap);
     }
     if checkpoint.scope.account_id != identity.scope.account_id.as_str()
@@ -63,13 +63,13 @@ pub(super) fn checkpoint_position(
             != identity.scope.account_generation.get().to_string()
         || checkpoint.environment != identity.environment
         || checkpoint.database_id != identity.database_id
-        || checkpoint.device_id != identity.stream
-        || checkpoint.writer_key != identity.signer
+        || checkpoint.stream != identity.stream
+        || checkpoint.signer != identity.signer
     {
         return Err(Error::Conflict);
     }
     Ok(UploadPosition {
-        seq: checkpoint.writer_seq,
+        seq: checkpoint.seq,
         spool_through: checkpoint.spool_through,
     })
 }

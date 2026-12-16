@@ -198,7 +198,7 @@ impl Metadata {
                 Ok(Some(LocalEntry {
                     seq: sent.seq,
                     hash: sent.hash,
-                    time: sent.order,
+                    time: sent.time_ms,
                 }))
             }
             // No entry of this device's stream is in this home: the stream starts here. A spool
@@ -252,9 +252,9 @@ impl Metadata {
         };
         Ok(ReplayStamp {
             time_ms: order,
-            writer_key: writer_hex(writer)?,
+            signer: writer_hex(writer)?,
             stream: stream.to_owned(),
-            writer_seq: seq,
+            seq,
             extra: disk_format::dto_store::UnknownMembers::new(),
         })
     }

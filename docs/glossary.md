@@ -96,37 +96,7 @@ The words of the LastDB sync protocol: the relay, the signed log, the stored syn
 | `scripts/operations/personal_proof_by_id.py` | `node_key` | `members[].node_key` of the app-facing databases API; apps read it, so it keeps its name. |
 | `scripts/operations/personal_proof_keys.py` | `order` | The sort order of an alternate-key read (`largest_first`): a data word, not a time. |
 | `scripts/operations/shared_proof_admin.py` | `seconds` | `ttl_seconds` of the schema retention policy in the app and owner API: a data word, out of the sync scope. |
-| `contracts/disk_format/src/crypto.rs` | `device_id` | A key label that LastDB Cloud holds (registry publisher key, recovery device id); it waits for a decision (pre-freeze #7, contracts/labels.toml legacy). |
-| `contracts/disk_format/src/dto_home.rs` | `device_id` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_home.rs` | `sha256` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_ops.rs` | `frontier` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_ops.rs` | `sha256` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_share.rs` | `device_id` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_share.rs` | `writer_seq` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_share.rs` | `entry_hash` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store.rs` | `sequence` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store.rs` | `authored_at_ms` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store.rs` | `sha256` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_replay.rs` | `writer_key` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_replay.rs` | `writer_seq` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_replay.rs` | `entry_hash` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_replay.rs` | `lamport` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_replay.rs` | `node_key` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_replay.rs` | `device_id` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_replay.rs` | `publisher` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_replay.rs` | `authored_at_ms` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_replay.rs` | `order` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_spool.rs` | `device_id` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_spool.rs` | `writer_key` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_spool.rs` | `writer_seq` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_spool.rs` | `frontier` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_spool.rs` | `sequence` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_spool.rs` | `order` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_spool.rs` | `frozen` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/dto_store_spool.rs` | `seconds` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/layout.rs` | `device_id` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/disk_format/src/layout.rs` | `frontier` | A stored member of the home not yet renamed (pre-freeze #7); it is renamed with a home format bump. |
-| `contracts/encrypted_mailbox/src/accept.rs` | `publisher` | The encrypted mailbox and its LastDB Cloud route name the app publisher and the node key; they move with the mailbox owner (pre-freeze #7, not yet renamed). |
-| `contracts/encrypted_mailbox/src/deliver.rs` | `publisher` | The encrypted mailbox and its LastDB Cloud route name the app publisher and the node key; they move with the mailbox owner (pre-freeze #7, not yet renamed). |
-| `contracts/encrypted_mailbox/src/signed.rs` | `node_key` | The encrypted mailbox and its LastDB Cloud route name the app publisher and the node key; they move with the mailbox owner (pre-freeze #7, not yet renamed). |
-| `contracts/disk_format/src/crypto.rs` | `publisher` | A key label that LastDB Cloud holds (registry publisher key, recovery device id); it waits for a decision (pre-freeze #7, contracts/labels.toml legacy). |
+| `contracts/disk_format/src/crypto.rs` | `device_id` | The constant of a frozen identity label (APP_PUBLISHER_KEY_INFO, CREDENTIALS_RECOVERY_DEVICE_ID_INFO; contracts/labels.toml frozen): its name follows the label bytes, which stay as they are. |
+| `contracts/disk_format/src/crypto.rs` | `publisher` | The constant of a frozen identity label (APP_PUBLISHER_KEY_INFO, CREDENTIALS_RECOVERY_DEVICE_ID_INFO; contracts/labels.toml frozen): its name follows the label bytes, which stay as they are. |
+| `contracts/disk_format/src/dto_store.rs` | `sha256` | `FileMarkerRow.sha256` is a member inside the signed body of a frame (the `inline_file.marker` section of an accepted body) and of the app API file marker; a signed input keeps its name. |
+| `contracts/disk_format/src/dto_store_replay.rs` | `order` | `OrderedFieldRow.order` mirrors the `order` member of a schema document, which is the hashed input of the schema id (SCHEMA_ID_DOMAIN); a hashed identity input keeps its name. |

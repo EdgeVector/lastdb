@@ -193,7 +193,7 @@ async fn apply_own(
         .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex))
         .map_or(0, |stream| stream.head_seq);
     let held = ctx.own_head().await?;
-    if held.as_ref().is_some_and(|head| head.frozen) {
+    if held.as_ref().is_some_and(|head| head.paused) {
         // The stream carried an entry that is not valid. It is not read again, here or anywhere.
         return Ok(None);
     }
