@@ -80,7 +80,7 @@ fn manifest_retention(retention: &DatabasesRetention) -> Result<ManifestRetentio
 
 /// A retention TTL of the API, in milliseconds, as the whole seconds the store keeps.
 pub(in crate::exec) fn whole_seconds(ttl_ms: u64) -> Result<u64, HostError> {
-    if ttl_ms % 1000 == 0 {
+    if ttl_ms.is_multiple_of(1000) {
         Ok(ttl_ms / 1000)
     } else {
         Err(HostError::new(

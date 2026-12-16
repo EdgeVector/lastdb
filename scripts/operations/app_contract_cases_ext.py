@@ -268,7 +268,7 @@ def record_files_and_inline(app, tag, kept=False):
         "name": "thumb.bin",
         "media_type": "application/octet-stream",
         "size": len(inl_bytes),
-        "sha256": hashlib.sha256(inl_bytes).hexdigest(),
+        "blob_id": hashlib.sha256(inl_bytes).hexdigest(),
         "data": base64.b64encode(inl_bytes).decode("ascii"),
     }
     plain_file = {"name": "doc.bin", "media_type": "application/octet-stream", "size": len(ext_bytes), "local": ext_real}

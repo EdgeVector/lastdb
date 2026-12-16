@@ -57,7 +57,7 @@ pub(crate) async fn status(
     Ok(DatabasesGrantReply {
         database: id,
         entry_id: hash.to_hex(),
-        seq: seq,
+        seq,
         role: chain_read::api_role(grant.body.role),
         until_ms: grant.body.until_ms,
         period_ms: grant.body.until_ms.saturating_sub(authored_at),
