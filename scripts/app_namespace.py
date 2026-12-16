@@ -52,9 +52,22 @@ def previous_owner_path(path):
 
 
 def previous_form(path, body, version):
-    """`body` as a build of app API `version` takes it. Before the batch, read items carry no
-    `kind` and a key list is `keys_only`. A body for the batch or later is returned as it is."""
-    if version is None or version >= BATCH_APP_API or body is None or alias_form(path) != f"{CURRENT}read":
+    """`body` as a build of app API `version` takes it.
+
+    Before the batch, read items carry no `kind` and a key list is `keys_only`.
+    Before #2590, a write names `database` on each mutation instead of once on the request
+    (app API was not raised for that change, so a previous build is selected by this rewrite
+    when the caller already chose a previous-build exchange).
+    """
+    if body is None:
+        return body
+    aliased = alias_form(path)
+    # #2590: WriteRequest carries one optional database. Builds from before that expect
+    # database on each mutation; a top-level database is an unknown field.
+    if aliased == f"{CURRENT}write" and body.get("database") is not None:
+        database = body["database"]
+        return {"mutations": [{**item, "database": database} for item in body["mutations"]]}
+    if version is None or version >= BATCH_APP_API or aliased != f"{CURRENT}read":
         return body
     reads = []
     for item in body["reads"]:
