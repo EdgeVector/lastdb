@@ -112,3 +112,8 @@ The words of the LastDB sync protocol: the relay, the signed log, the stored syn
 | `lastdb_node/src/bin/lastdb/cli_defs/app.rs` | `publisher` | The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it. |
 | `lastdb_node/src/bin/lastdb/cli_defs/frozen.rs` | `frozen` | The frozen CLI contract (`lastdb_api::cli`): `frozen` names the fixed command set, not a pause. |
 | `lastdb_node/src/bin/lastdb/cloud_cmds/enrollment_home.rs` | `device_id` | The LastDB Cloud enrollment device id (a UUID of the cloud account API), not a sync stream. |
+| `lastdb_node/src/bin/lastdb/home/previous_read.rs` | `sha256` | API 5 inline file replies carry this immutable historical digest name. The home copier translates it to the current blob ID. |
+| `lastdb_node/src/bin/lastdb/home/previous_read.rs` | `publisher` | API 5 database list rows use this field for the remote owner. The home copier uses it to exclude joined databases. |
+| `lastdb_node/src/bin/lastdb/home/previous_read.rs` | `node_key` | API 5 grants name the member with this field. The home copier reads it to preserve the membership guard. |
+| `lastdb_node/src/bin/lastdb/home/previous_read.rs` | `entry_hash` | API 5 grants replies include this historical signed entry field. |
+| `lastdb_node/src/bin/lastdb/home/previous_read.rs` | `writer_seq` | API 5 grants replies include this historical signed entry position. |

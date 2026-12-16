@@ -89,6 +89,10 @@ pub(super) fn client(socket: &Endpoint) -> Client {
 }
 
 pub(super) fn database_rows(socket: &Endpoint) -> Result<Vec<DatabasesListItem>, String> {
+    if socket.version.app_api_version == 5 {
+        return super::previous_read::databases(&client(socket))
+            .map_err(|error| format!("{}: {}", DatabasesListRoute::PATH, describe(&error)));
+    }
     Ok(client(socket)
         .get::<DatabasesListRoute>()
         .map_err(|error| format!("{}: {}", DatabasesListRoute::PATH, describe(&error)))?
@@ -222,6 +226,10 @@ pub(super) fn members_of(socket: &Endpoint, database_id: &str) -> Result<Vec<Str
         action: ActionGrants,
         database: Some(DatabaseSelector(database_id.to_owned())),
     });
+    if socket.version.app_api_version == 5 {
+        return super::previous_read::grants(&client(socket), &request, database_id)
+            .map_err(|error| describe(&error));
+    }
     let reply = match client(socket).call::<DatabasesRoute>(&request) {
         Ok(reply) => reply,
         Err(error) if error.code == ErrorCode::NoCloudAccount => return Ok(Vec::new()),
