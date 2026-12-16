@@ -77,14 +77,16 @@ def refused(call, words):
 
 def definition(name, layout, fields, description_prefix="Record home example ", field_keys=None):
     """A declared schema of String fields. `layout` is "Hash" or "HashRange" (a String range key);
-    `field_keys` marks fields as alternate keys or as sorted."""
+    `field_keys` marks fields as alternate keys or as sorted. A `description_prefix` of None
+    declares the fields without descriptions."""
     primary = {"kind": "hash_range", "range_type": "String"} if layout == "HashRange" else {"kind": "hash"}
     unknown = set(field_keys or {}) - set(fields)
     if unknown:
         raise ValueError(f"{name}: key marks name undeclared fields {sorted(unknown)}")
     declared = {}
     for f in fields:
-        declared[f] = {"type": "String", "description": description_prefix + f, "version": 1}
+        described = {} if description_prefix is None else {"description": description_prefix + f}
+        declared[f] = {"type": "String", **described, "version": 1}
         if field_keys and f in field_keys:
             declared[f]["key"] = field_keys[f]
     return {"name": name, "descriptive_name": name, "record_keys": {"primary": primary}, "fields": declared}

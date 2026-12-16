@@ -304,10 +304,7 @@ def late_loser_preserves_evolved_records(merge, a, b, c):
         time.sleep(1.5)
         system_seed(b.node, definition(nu, "Hash", ["id", "note", "extra"], description_prefix="Personal proof "))
         b.write([v1.create_item(nu, {"hash": "n-after"}, {"id": "n-after", "note": "after-t4", "extra": "v2"})])
-        undescribed = definition(om, "Hash", FIELDS)
-        for declared in undescribed["fields"].values():
-            del declared["description"]
-        system_seed(c.node, undescribed)
+        system_seed(c.node, definition(om, "Hash", FIELDS, description_prefix=None))
         other.stop()
         merge.relay.start()
         first_key = "n-lose" if uploads_first is a else "n-after"
