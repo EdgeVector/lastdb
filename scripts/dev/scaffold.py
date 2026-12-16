@@ -1,7 +1,7 @@
 """Generate an SDK app that uses the same manifest in development and in the registry."""
 
 
-STARTER_SDK_VERSION = "7.2.0"
+STARTER_SDK_VERSION = "7.3.0"
 # The app API version a scaffolded app declares. The SDK has its own SemVer, so its major is not this.
 STARTER_APP_API_VERSION = 6
 STARTER_SKILL_DIR = "skills/notes-usage"
