@@ -1476,7 +1476,7 @@ dependencies = [
 
 [[package]]
 name = "lastdb_api"
-version = "7.4.0"
+version = "7.5.0"
 dependencies = [
  "schemars",
  "serde",
@@ -1497,7 +1497,7 @@ dependencies = [
 
 [[package]]
 name = "lastdb_app_client"
-version = "7.4.0"
+version = "7.5.0"
 dependencies = [
  "httparse",
  "lastdb_api",
