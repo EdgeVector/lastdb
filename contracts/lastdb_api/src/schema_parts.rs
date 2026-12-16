@@ -107,15 +107,6 @@ pub enum SchemaType {
     Unknown,
 }
 
-/// The layout a declaration may name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub enum DeclaredSchemaType {
-    Hash,
-    HashRange,
-}
-
 /// The kind of a primary key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

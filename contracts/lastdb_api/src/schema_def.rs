@@ -1,8 +1,8 @@
 //! The schema definition on the wire: the declared schema an app sends, the stored
 //! definition the node returns, and the schema listing rows.
 //!
-//! A declaration uses the stored list form: `fields` is a list of names and each field's
-//! type is in `field_types`. The field-object form is not part of the contract.
+//! A declaration names each field once: `fields` maps a name to its type, key mark and
+//! description. A stored definition keeps the list form the node stores.
 
 use std::collections::BTreeMap;
 
@@ -61,9 +61,11 @@ impl schemars::JsonSchema for DefinitionIdText {
 // The definition parts live in their own module; this path keeps them under `schema_def`.
 pub use crate::schema_parts::*;
 
-/// The declared schema in the stored list form: fields is a list of names and each field's
-/// type is in field_types. record_keys is required. A declaration does not carry
-/// identity_hash, identity_hash_algo_version or owner_app_id: the node computes them.
+/// A declared schema. `fields` maps each field name to its type, key mark and description.
+/// record_keys is required; the layout follows from record_keys.primary.kind. A declaration
+/// does not carry the schema id, the field hashes or owner_app_id: the node computes them.
+/// The schema id depends only on the name, the primary key, each field's name and type, and
+/// file_required, so the same declaration gives the same id in this form as in the old list form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -78,34 +80,43 @@ pub struct DatabasesSchema {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub purpose_statement: Option<String>,
-    /// Optional; when omitted it is inferred from record_keys.primary.kind. Must match it.
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DeclaredSchemaType"))]
-    pub schema_type: Option<DeclaredSchemaType>,
     pub record_keys: SchemaRecordKeys,
     /// Records carry a file. Omitted when false.
     #[serde(default, skip_serializing_if = "is_false")]
     pub file_required: bool,
-    /// The field names, each with an entry in field_types. Field names are nonempty and contain no whitespace, control characters, commas or colons; "__record" is reserved.
+    /// Each field by name. Field names are nonempty and contain no whitespace, control
+    /// characters, commas or colons; "__record" is reserved.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fields: BTreeMap<String, DeclaredField>,
+}
+
+/// One declared field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct DeclaredField {
+    #[serde(rename = "type")]
+    pub field_type: SchemaFieldValueType,
+    /// The field's alternate-key or sort mark. Omitted when the field has none.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "SchemaFieldKey"))]
+    pub key: Option<SchemaFieldKey>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub fields: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub field_classifications: BTreeMap<String, Vec<String>>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub field_descriptions: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub field_interest_categories: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub field_types: BTreeMap<String, SchemaFieldValueType>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub field_keys: BTreeMap<String, SchemaFieldKey>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub field_hashes: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub field_versions: BTreeMap<String, u32>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub field_declarations: BTreeMap<String, String>,
+    pub classifications: Vec<String>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub interest_category: Option<String>,
+    /// The canonical field version. Omitted: 1.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u32"))]
+    pub version: Option<u32>,
 }
 
 /// Declare a stored definition struct: the fields every stored form shares, then `$extra`.

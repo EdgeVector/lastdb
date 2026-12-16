@@ -75,14 +75,21 @@ def refused(call, words):
     raise RuntimeError("the call did not fail: " + repr(words))
 
 
-def definition(name, schema_type, fields, description_prefix="Record home example ", field_keys=None):
-    """A schema of String fields. `field_keys` marks fields as alternate keys or as sorted."""
-    return ({"field_keys": field_keys} if field_keys else {}) | {
-        "name": name, "descriptive_name": name, "schema_type": schema_type,
-        "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"} if schema_type == "HashRange" else {"kind": "hash"}},
-        "fields": fields, "field_types": {f: "String" for f in fields},
-        "field_descriptions": {f: description_prefix + f for f in fields}, "field_versions": {f: 1 for f in fields},
-    }
+def definition(name, layout, fields, description_prefix="Record home example ", field_keys=None):
+    """A declared schema of String fields. `layout` is "Hash" or "HashRange" (a String range key);
+    `field_keys` marks fields as alternate keys or as sorted. A `description_prefix` of None
+    declares the fields without descriptions."""
+    primary = {"kind": "hash_range", "range_type": "String"} if layout == "HashRange" else {"kind": "hash"}
+    unknown = set(field_keys or {}) - set(fields)
+    if unknown:
+        raise ValueError(f"{name}: key marks name undeclared fields {sorted(unknown)}")
+    declared = {}
+    for f in fields:
+        described = {} if description_prefix is None else {"description": description_prefix + f}
+        declared[f] = {"type": "String", **described, "version": 1}
+        if field_keys and f in field_keys:
+            declared[f]["key"] = field_keys[f]
+    return {"name": name, "descriptive_name": name, "record_keys": {"primary": primary}, "fields": declared}
 
 
 # The records of one bucket, in the order of their ids: the field `bucket` is marked as an alternate key.
@@ -94,8 +101,15 @@ RACED = definition("RecordRace", "Hash", FIELDS, field_keys=BY_BUCKET)
 
 
 def system_seed(node, schema, database_id=None):
+    """Seed a declared schema. A previous build (an unchecked `PreviousBuildNode`) that reports an
+    owner API version from before the `fields` map gets the same declaration in its old list form."""
     path = "/api/schemas/seed-system" if database_id is None else f"/api/databases/{database_id}/schemas/seed-system"
-    node.call(path, v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema=schema))
+    request = v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema=schema)
+    if not getattr(node, "contract_bound", True):
+        from previous_build import old_list_form, takes_list_form
+        if takes_list_form(node.socket):
+            request = {**request, "schema": old_list_form(schema)}
+    node.call(path, request)
 
 
 def install(node):

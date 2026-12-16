@@ -211,10 +211,9 @@ def operations(node):
     if (node.home / "databases" / default_id / "data" / HOME_FORMAT_FILE).read_bytes() != HOME_FORMAT_BYTES:
         raise RuntimeError("The packaged daemon did not initialize a home in the current format")
     node.call("/api/schemas/seed-system", v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema={
-        "name": SCHEMA, "descriptive_name": SCHEMA, "schema_type": "HashRange",
+        "name": SCHEMA, "descriptive_name": SCHEMA,
         "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"}},
-        "fields": FIELDS, "field_types": dict.fromkeys(FIELDS, "String"),
-        "field_descriptions": {field: f"generated nightly release {field}" for field in FIELDS},
+        "fields": {field: {"type": "String", "description": f"generated nightly release {field}"} for field in FIELDS},
     }))
     write(node, range(8), create=True)
     read(node, set())

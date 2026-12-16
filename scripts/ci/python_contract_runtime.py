@@ -365,15 +365,22 @@ def action_request(operation_id, action, **fields):
     body = {"action": action, **{name: value for name, value in fields.items() if value is not None}}
     return validate(entry["request"], body, f"{operation_id} {action} request")
 
-def declared_schema(name, schema_type, record_keys, field_types, descriptions=None, field_keys=None, **extra):
-    """A DatabasesSchema in its list form. The field list is sorted, as the node stores it."""
-    body = {"name": name, "schema_type": schema_type, "record_keys": record_keys,
-            "fields": sorted(field_types), "field_types": dict(field_types), **extra}
-    if descriptions:
-        body["field_descriptions"] = dict(descriptions)
-    if field_keys:
-        body["field_keys"] = dict(field_keys)
-    return validate("DatabasesSchema", body)
+def declared_schema(name, record_keys, field_types, descriptions=None, field_keys=None, versions=None, **extra):
+    """A DatabasesSchema: `fields` maps each name to {type, key?, description?, version?}.
+
+    `field_types` maps a field to its type; `descriptions`, `field_keys` and `versions` map a
+    field to its description, its key mark and its canonical field version."""
+    fields = {}
+    for field, field_type in field_types.items():
+        entry = {"type": field_type}
+        if field_keys and field in field_keys:
+            entry["key"] = field_keys[field]
+        if descriptions and field in descriptions:
+            entry["description"] = descriptions[field]
+        if versions and field in versions:
+            entry["version"] = versions[field]
+        fields[field] = entry
+    return validate("DatabasesSchema", {"name": name, "record_keys": record_keys, "fields": fields, **extra})
 
 def limit(component, field, keyword):
     """A numeric bound from the contract, for example limit("ReadRequest", "reads", "maxItems")."""

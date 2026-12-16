@@ -22,22 +22,6 @@ pub(super) struct ListedSchema {
 }
 
 pub(super) fn listed_schemas(manifest: &AppManifest) -> Result<Vec<ListedSchema>, String> {
-    let untyped: Vec<String> = manifest
-        .schemas
-        .iter()
-        .flat_map(|s| {
-            s.fields
-                .iter()
-                .filter(|f| !s.field_types.contains_key(*f))
-                .map(|f| format!("{}.{f}", s.name))
-        })
-        .collect();
-    if !untyped.is_empty() {
-        return Err(format!(
-            "every schema field needs a type in field_types; these fields have none: {}",
-            untyped.join(", ")
-        ));
-    }
     manifest
         .schemas
         .iter()

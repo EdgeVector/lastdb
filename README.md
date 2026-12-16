@@ -418,14 +418,13 @@ links (dependencies, reads of other apps' schemas, and indexer opt-ins when
 `indexers` is present); advice never blocks a publish.
 
 Write each schema field once. In `schemas`, `fields` is an object from the
-field name to an object with a required `type` and optional `description`,
-`classifications`, `interest_category`, `version`, `declaration`, and `hash`.
-`schema_type` and `descriptive_name` can be left out. When `record_keys` is
-present, `schema_type` follows `record_keys.primary.kind`; otherwise it defaults
-to `Hash`. A blank
+field name to an object with a required `type` and optional `key` (the field's
+alternate-key or sort mark), `description`, `classifications`,
+`interest_category`, and `version`. `record_keys` is required, and the layout
+follows `record_keys.primary.kind`. `descriptive_name` can be left out; a blank
 `descriptive_name` becomes the schema's local name. Names in the object are
-stored in sorted order. The older form, a `fields` array plus separate
-`field_*` maps, is still read. Do not mix the two in one entry.
+stored in sorted order. The node computes the field hashes. The older form, a
+`fields` array plus separate `field_*` maps and `schema_type`, is refused.
 
 ```json
 {

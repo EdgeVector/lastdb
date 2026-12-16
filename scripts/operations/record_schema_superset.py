@@ -6,7 +6,7 @@ Proves Tom's approved Declaration (by hash) -> Schema superset (by name) model:
    `superset-a/Item` with `{a, c (sorted)}` -> merges into superset `{a, b, c}`,
    preserving `b`'s `alternate_key`, preserving `a`'s description when omitted,
    and sparsely indexing `c` (records missing `c` have no `c` entry).
-3. App B re-declaring `superset-a/Item` with `{a}` (no `field_keys`) returns
+3. App B re-declaring `superset-a/Item` with `{a}` (no key marks) returns
    `resolution: "reuse"` with the superset `definition_id`/`identity_hash` and
    does NOT wipe `b`'s `alternate_key` or `c`'s `sorted` key.
 4. App B attempting to modify `b`'s existing `field_key` (to a sorted mark or to
@@ -39,14 +39,17 @@ PRIMARY_HASH = {"primary": {"kind": "hash"}}
 
 
 def decl(name, types, descriptions=None, keys=None, **extra):
-    """A declaration in the stored list form. `types` maps each field to its type, in field order."""
-    body = {"name": name, "schema_type": "Hash", "record_keys": PRIMARY_HASH,
-            "fields": list(types), "field_types": dict(types), **extra}
-    if descriptions:
-        body["field_descriptions"] = descriptions
-    if keys is not None:
-        body["field_keys"] = keys
-    return body
+    """A declaration. `types` maps each field to its type; `descriptions` and `keys` map a declared
+    field to its description and its key mark."""
+    fields = {}
+    for field, kind in types.items():
+        entry = {"type": kind}
+        if descriptions and field in descriptions:
+            entry["description"] = descriptions[field]
+        if keys and field in keys:
+            entry["key"] = keys[field]
+        fields[field] = entry
+    return {"name": name, "record_keys": PRIMARY_HASH, "fields": fields, **extra}
 
 
 ALTERNATE = {"alternate_key": True}
@@ -186,14 +189,9 @@ def prove_cross_namespace_hardening(sock, database):
             and after_squat.get("field_keys") == {"ext": {"alternate_key": True}},
             f"cross-namespace squatted owner metadata: {after_squat!r}")
 
-    owner_upgrade = {
-        "name": HARDENED, "schema_type": "Hash", "record_keys": PRIMARY_HASH,
-        "purpose_statement": "owner purpose",
-        "fields": ["a", "tag"],
-        "field_types": {"a": "String", "tag": "String"},
-        "field_descriptions": {"a": "owner description"},
-        "field_keys": {"ext": {"alternate_key": False}},
-    }
+    # The owner reclaims the foreign key mark on `ext` by declaring the field with the mark cleared.
+    owner_upgrade = decl(HARDENED, {"a": "String", "tag": "String", "ext": "String"}, {"a": "owner description"},
+                         {"ext": {"alternate_key": False}}, purpose_statement="owner purpose")
     declare_ok(sock, APP_A, database, owner_upgrade, expect_resolution="register")
     reclaimed = fetch_schema(sock, APP_A, database, HARDENED)
     require(reclaimed.get("purpose_statement") == "owner purpose"
@@ -204,12 +202,8 @@ def prove_cross_namespace_hardening(sock, database):
 
 
 def prove_omitted_fields_list_merge(sock, database):
-    """A declaration omitting `fields` (only `field_types`) merges cleanly with later declarations."""
-    first = {
-        "name": NO_FIELDS, "schema_type": "Hash", "record_keys": PRIMARY_HASH,
-        "field_types": {"a": "String"},
-        "field_keys": {"a": {"alternate_key": True}},
-    }
+    """A one-field declaration with a marked field merges cleanly with a later declaration."""
+    first = decl(NO_FIELDS, {"a": "String"}, keys={"a": {"alternate_key": True}})
     declare_ok(sock, APP_A, database, first, expect_resolution="register")
     second = decl(NO_FIELDS, {"b": "String"})
     declare_ok(sock, APP_B, database, second, app_id=APP_A, expect_resolution="register")

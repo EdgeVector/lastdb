@@ -53,11 +53,9 @@ def checkout(parent, app, name):
     """A synthetic app checkout: one schema and an access block that names only it."""
     directory = parent / app
     directory.mkdir()
-    field = {"text": "String"}
     schema = {"name": name, "descriptive_name": name, "purpose_statement": "Proof note.",
-              "schema_type": "Hash", "record_keys": {"primary": {"kind": "hash"}},
-              "fields": ["text"], "field_types": field, "field_descriptions": {"text": "Note text."},
-              "field_versions": {"text": 1}}
+              "record_keys": {"primary": {"kind": "hash"}},
+              "fields": {"text": {"type": "String", "description": "Note text.", "version": 1}}}
     names = [f"{app}/{name}"]
     manifest = {"app_id": app, "version": "0.1.0", "app_api_version": contract.APP_API_VERSION,
                 "metadata": {"display_name": app, "description": "Proof app of lastdb dev."},

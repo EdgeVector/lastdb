@@ -26,14 +26,11 @@
           "kind": "hash"
         }
       },
-      "fields": [
-        "note_text"
-      ],
-      "field_types": {
-        "note_text": "String"
-      },
-      "field_descriptions": {
-        "note_text": "Body of the note."
+      "fields": {
+        "note_text": {
+          "type": "String",
+          "description": "Body of the note."
+        }
       }
     }
   ],

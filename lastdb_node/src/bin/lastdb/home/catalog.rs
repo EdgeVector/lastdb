@@ -13,11 +13,12 @@ use lastdb_api::route::{
     DatabasesCreateRoute, DatabasesListRoute, DatabasesRoute, ListSchemasRoute, ReadRoute,
     VersionRoute, WriteRoute,
 };
-use lastdb_api::schema_parts::{DeclaredSchemaType, SchemaType};
+use lastdb_api::schema_parts::SchemaType;
 use lastdb_api::write::{OpCreate, WriteCreate, WriteItem, WriteReply, WriteRequest};
 use lastdb_api::{
     AppDeclareSchemaRequest, CreateDatabaseRequest, DatabaseName, DatabaseSelector,
     DatabasesGrantsRequest, DatabasesListItem, DatabasesReply, DatabasesRequest, DatabasesSchema,
+    DeclaredField,
     ErrorCode, Key, KeyInput, ListSchemasQuery, SchemaDefinition, SchemaFieldKey, SchemaListRow,
     SchemaName, VersionReply,
 };
@@ -249,37 +250,46 @@ pub(super) fn declare_schema(
     result.map(|_| ()).map_err(|error| describe(&error))
 }
 
+/// The declaration that recreates a stored definition: each typed field with its key mark,
+/// description, classifications, interest category and version. The schema id depends only
+/// on the name, the primary key, the field types and file_required, so it does not move.
 fn to_declared(definition: &SchemaDefinition) -> Result<DatabasesSchema, String> {
-    let schema_type = match definition.schema_type {
-        SchemaType::Hash => DeclaredSchemaType::Hash,
-        SchemaType::HashRange => DeclaredSchemaType::HashRange,
-        SchemaType::Unknown => {
-            return Err(format!(
-                "schema_type {:?} cannot be declared; a declaration is Hash or HashRange",
-                definition.schema_type
-            ));
-        }
-    };
+    if definition.schema_type == SchemaType::Unknown {
+        return Err(format!(
+            "schema_type {:?} cannot be declared; a declaration is Hash or HashRange",
+            definition.schema_type
+        ));
+    }
     let record_keys = definition
         .record_keys
         .clone()
         .ok_or_else(|| "the definition has no record_keys".to_owned())?;
+    let fields = definition
+        .field_types
+        .iter()
+        .map(|(name, field_type)| {
+            let field = DeclaredField {
+                field_type: field_type.clone(),
+                key: definition.field_keys.get(name).cloned(),
+                description: definition.field_descriptions.get(name).cloned(),
+                classifications: definition
+                    .field_classifications
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_default(),
+                interest_category: definition.field_interest_categories.get(name).cloned(),
+                version: definition.field_versions.get(name).copied(),
+            };
+            (name.clone(), field)
+        })
+        .collect();
     Ok(DatabasesSchema {
         name: definition.name.clone(),
         descriptive_name: definition.descriptive_name.clone(),
         purpose_statement: definition.purpose_statement.clone(),
-        schema_type: Some(schema_type),
         record_keys,
         file_required: definition.file_required,
-        fields: definition.fields.clone().unwrap_or_default(),
-        field_classifications: definition.field_classifications.clone(),
-        field_descriptions: definition.field_descriptions.clone(),
-        field_interest_categories: definition.field_interest_categories.clone(),
-        field_types: definition.field_types.clone(),
-        field_keys: definition.field_keys.clone(),
-        field_hashes: definition.field_hashes.clone(),
-        field_versions: definition.field_versions.clone(),
-        field_declarations: definition.field_declarations.clone(),
+        fields,
     })
 }
 

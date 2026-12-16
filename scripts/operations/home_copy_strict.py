@@ -34,10 +34,13 @@ def pre_strict(node):
 
 
 def old_declare_form(node, schema):
-    """A pre-strict node requires `record_keys.alternates` on the declare body; the strict contract no longer sends it."""
+    """A pre-strict node takes the old list form (`schema_type`, a `fields` list and per-member maps such as
+    `field_types`) and requires `record_keys.alternates`; the strict contract sends a `fields` map and neither."""
     if not pre_strict(node):
         return schema
-    return {**schema, "record_keys": {**schema["record_keys"], "alternates": {}}}
+    from previous_build import old_list_form
+    old = old_list_form(schema)
+    return {**old, "record_keys": {**old["record_keys"], "alternates": {}}}
 
 
 def one_time_copy(source, target, mode, files, report):

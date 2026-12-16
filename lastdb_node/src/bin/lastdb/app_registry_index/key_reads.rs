@@ -117,8 +117,11 @@ pub(crate) fn declared(
         if !may_read {
             continue;
         }
-        // `field_keys` marks a field as an alternate key or as sorted.
-        for (field, mark) in &entry.field_keys {
+        // A field's `key` marks it as an alternate key or as sorted.
+        for (field, declared) in &entry.fields {
+            let Some(mark) = &declared.key else {
+                continue;
+            };
             if mark.alternate_key.is_none() && mark.sorted.is_none() {
                 continue;
             }
@@ -126,11 +129,7 @@ pub(crate) fn declared(
                 schema: schema.clone(),
                 key: field.clone(),
                 sorted: mark.sorted.is_some(),
-                hash: entry
-                    .field_types
-                    .get(field)
-                    .map_or(PROBE_HASH, probe_hash)
-                    .to_owned(),
+                hash: probe_hash(&declared.field_type).to_owned(),
             });
         }
     }
