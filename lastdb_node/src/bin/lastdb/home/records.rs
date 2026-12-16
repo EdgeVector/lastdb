@@ -7,14 +7,12 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use lastdb_api::limits::READS_PER_REQUEST;
 use lastdb_api::read::{FileInfo, InlineFileInfo, ReadReply, ReadRequest, ReadResult, Record};
-use lastdb_api::route::ReadRoute;
 use lastdb_api::write::{FileLink, WriteItem};
 use lastdb_api::FieldValues;
 use sha2::{Digest as _, Sha256};
 
 use super::catalog::{
-    self, create_mutation, read_by_keys, write_mutations, Endpoint, RecordKey, WRITE_BATCH,
-    WRITE_BYTES,
+    create_mutation, read_by_keys, write_mutations, Endpoint, RecordKey, WRITE_BATCH, WRITE_BYTES,
 };
 use crate::uds_client::describe;
 
@@ -35,8 +33,7 @@ pub(super) fn read_records(
     let mut out = BTreeMap::new();
     for chunk in keys.chunks(READS_PER_REQUEST) {
         let items = read_by_keys(socket, schema, chunk, database, None)?;
-        let reply = catalog::client(socket)
-            .call::<ReadRoute>(&ReadRequest { reads: items })
+        let reply = super::previous_read::read(socket, &ReadRequest { reads: items })
             .map_err(|error| format!("{schema}: {}", describe(&error)))?;
         let rows = take_records(schema, chunk, reply)?;
         for (key, row) in chunk.iter().zip(rows) {
@@ -81,8 +78,7 @@ fn read_one_with_file(
         database,
         Some(files),
     )?;
-    let reply = catalog::client(socket)
-        .call::<ReadRoute>(&ReadRequest { reads: items })
+    let reply = super::previous_read::read(socket, &ReadRequest { reads: items })
         .map_err(|error| format!("{schema}: {}", describe(&error)))?;
     take_records(schema, std::slice::from_ref(key), reply)?
         .into_iter()

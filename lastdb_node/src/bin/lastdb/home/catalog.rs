@@ -10,7 +10,7 @@ use lastdb_api::limits::{READS_PER_REQUEST, READ_PAGE_CAP};
 use lastdb_api::read::{ReadByKey, ReadItem, ReadKeyList, ReadResult};
 use lastdb_api::route::{
     AppsDeclareSchemaRoute, DatabasesCreateRoute, DatabasesListRoute, DatabasesRoute,
-    ListSchemasRoute, ReadRoute, VersionRoute, WriteRoute,
+    ListSchemasRoute, VersionRoute, WriteRoute,
 };
 use lastdb_api::write::{OpCreate, WriteCreate, WriteItem, WriteReply, WriteRequest};
 use lastdb_api::Route;
@@ -89,6 +89,10 @@ pub(super) fn client(socket: &Endpoint) -> Client {
 }
 
 pub(super) fn database_rows(socket: &Endpoint) -> Result<Vec<DatabasesListItem>, String> {
+    if socket.version.app_api_version == 5 {
+        return super::previous_databases::databases(&client(socket))
+            .map_err(|error| format!("{}: {}", DatabasesListRoute::PATH, describe(&error)));
+    }
     Ok(client(socket)
         .get::<DatabasesListRoute>()
         .map_err(|error| format!("{}: {}", DatabasesListRoute::PATH, describe(&error)))?
@@ -179,9 +183,9 @@ fn read_keys_page(
     item: ReadItem,
     schema: &str,
 ) -> Result<lastdb_api::read::ReadKeysPage, String> {
-    let reply = client(socket)
-        .call::<ReadRoute>(&lastdb_api::read::ReadRequest { reads: vec![item] })
-        .map_err(|error| format!("{schema}: {}", describe(&error)))?;
+    let reply =
+        super::previous_read::read(socket, &lastdb_api::read::ReadRequest { reads: vec![item] })
+            .map_err(|error| format!("{schema}: {}", describe(&error)))?;
     match reply.results.into_iter().next() {
         Some(ReadResult::Keys(page)) => Ok(page),
         Some(ReadResult::Error(envelope)) => {
@@ -210,6 +214,10 @@ pub(super) fn members_of(socket: &Endpoint, database_id: &str) -> Result<Vec<Str
         action: ActionGrants,
         database: Some(DatabaseSelector(database_id.to_owned())),
     });
+    if socket.version.app_api_version == 5 {
+        return super::previous_databases::grants(&client(socket), &request, database_id)
+            .map_err(|error| describe(&error));
+    }
     let reply = match client(socket).call::<DatabasesRoute>(&request) {
         Ok(reply) => reply,
         Err(error) if error.code == ErrorCode::NoCloudAccount => return Ok(Vec::new()),
