@@ -58,15 +58,16 @@ def read_home_marker(data):
 def parse_accepted_home(stdout: bytes):
     """`(format, min_reader)` from `lastdbd --accepted-home-format` stdout, or None.
 
-    Current builds print `format=<n>` then `min_reader=<n>`. Older builds print only the
-    format line; then `min_reader` equals `format`.
+    Current builds print `format=<n>` then `min_reader=<n>`. Builds that print only the
+    format line treat `min_reader` as `format`. Pre-33 builds print `format=<n>` plus
+    `home=` / `cas=` lines; those are format-only (`min_reader` equals `format`).
     """
     try:
         text = stdout.decode("ascii").rstrip("\n")
     except UnicodeDecodeError:
         return None
     lines = text.split("\n")
-    if not lines or len(lines) > 2:
+    if not lines:
         return None
 
     def keyed(line: str, key: str):
@@ -80,12 +81,18 @@ def parse_accepted_home(stdout: bytes):
     fmt = keyed(lines[0], "format")
     if fmt is None:
         return None
-    if len(lines) == 1:
+    rest = lines[1:]
+    if not rest:
         return fmt, fmt
-    min_reader = keyed(lines[1], "min_reader")
-    if min_reader is None or min_reader == 0 or min_reader > fmt:
-        return None
-    return fmt, min_reader
+    if rest[0].startswith("min_reader="):
+        min_reader = keyed(rest[0], "min_reader")
+        if min_reader is None or min_reader == 0 or min_reader > fmt or len(rest) != 1:
+            return None
+        return fmt, min_reader
+    # Legacy multi-line marker (format 16 and earlier): name=value lines after format=.
+    if all("=" in line and not line.startswith("min_reader=") for line in rest):
+        return fmt, fmt
+    return None
 
 
 if read_home_marker(HOME_FORMAT_BYTES) != (HOME_FORMAT, HOME_MIN_READER):
