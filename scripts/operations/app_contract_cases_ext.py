@@ -25,6 +25,13 @@ WRITE_ONLY_APP = "contract-write-only"
 RANKED = f"{RANKED_APP}/Ranked"
 
 
+def python_sdk():
+    with tempfile.TemporaryDirectory() as directory:
+        module = Path(directory) / "lastdb_app_python.py"
+        module.write_text(render(), encoding="utf-8")
+        return runpy.run_path(str(module))
+
+
 def ranked_schema():
     order = ["severity", {"field": "updated", "order": "largest_first"}, "title"]
     return schema(RANKED, HASH,
@@ -98,10 +105,7 @@ def bound_capability_socket(app, tag, kept=False):
     shared_ver_status, shared_ver = _sock_json(app.sock, "GET", "/app/version", app_id=APP)
     require(shared_ver_status == 200 and shared_ver == ver,
             f"apps.sock did not serve the same GET /app/version: {shared_ver_status} {shared_ver!r}")
-    with tempfile.TemporaryDirectory() as directory:
-        module = Path(directory) / "lastdb_app_python.py"
-        module.write_text(render(), encoding="utf-8")
-        connect_app = runpy.run_path(str(module))["connect_app"]
+    connect_app = python_sdk()["connect_app"]
     for sock, app_id in ((parent_sock, None), (app.sock, APP)):
         client = connect_app(socket_path=str(sock), app_id=app_id)
         require(client.check_version() == ver, "Python SDK version differs from node")

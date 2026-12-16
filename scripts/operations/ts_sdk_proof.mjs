@@ -113,19 +113,39 @@ const [overRead] = await read(owner, [{ kind: 'key', schema, key: { hash: 'over-
 assert.ok('records' in overRead && overRead.records.length === 0);
 ok('a write of 1025 mutations is refused before anything is sent');
 
-const replaced = await owner.write({
-  mutations: [
-    {
-      schema,
-      op: 'replace',
-      key: { hash: 'a' },
-      revision: rev1,
-      record: { id: 'a', state: 'done', n: 2 },
-    },
-  ],
-});
+// The frozen, published SDK still exercises replace on the same candidate.
+const supportsUpdate = typeof owner.update === 'function';
+if (supportsUpdate) {
+  for (const n of [Number.MIN_SAFE_INTEGER - 1, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity, -Infinity]) {
+    await assert.rejects(
+      () => owner.update({ schema, current: rec, set: { n: [n] } }),
+      err => err instanceof ContractMismatchError && err.status === 0 && err.message.includes('n[0]'),
+    );
+  }
+}
+const replaced = supportsUpdate
+  ? await owner.update({ schema, current: rec, set: { state: 'done', n: 2 } })
+  : await owner.write({
+      mutations: [
+        {
+          schema,
+          op: 'replace',
+          key: { hash: 'a' },
+          revision: rev1,
+          record: { id: 'a', state: 'done', n: 2 },
+        },
+      ],
+    });
 assert.equal(replaced.status, 'applied');
 const rev2 = replaced.revisions[0];
+if (supportsUpdate) {
+  const [next] = await read(owner, [{ kind: 'key', schema, key: { hash: 'a' } }]);
+  assert.deepEqual(next.records[0].record, { id: 'a', state: 'done', n: 2 });
+  assert.deepEqual(next.records[0].inline_file, rec.inline_file);
+  assert.equal(rec.record.state, 'open');
+  await assert.rejects(() => owner.update({ schema, current: rec, remove: ['state'] }), ConflictError);
+  ok('update preserves omitted fields and inline data, refuses unsafe numbers and stale edits');
+}
 ok('replace at read revision succeeds');
 
 // While the node fills the marked field it answers key_filling; the client sends the read again.

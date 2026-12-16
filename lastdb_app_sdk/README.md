@@ -276,9 +276,24 @@ The other limits are exported as `APP_API_READ_PAGE_DEFAULT`, `APP_API_READ_PAGE
 `APP_API_MANIFEST_ACCESS_ENTRIES` and `APP_API_MAX_BODY_BYTES`. Every value of a closed string
 enum is exported as `<Name>Values`, for example `ErrorCodeValues`.
 
-JSON integer fields use TypeScript `number`. The client accepts only JavaScript safe integers
-(`Number.isSafeInteger`) in requests and replies. It rejects larger integer values because
-JavaScript cannot represent them exactly.
+### Edit a record
+
+Pass the complete row from a read, with the same schema and database. For example,
+
+```ts
+await client.update({ schema: 'notes/Note', current: row, set: { title: 'Plan' }, remove: ['color'] });
+```
+
+The SDK preserves every other field and both attachments. It sends one replacement
+using the original key and revision. If the revision has changed locally, the
+caller gets a conflict. Each named field is replaced in full. Use `remove` to
+drop a field and `set: { color: null }` to store null if the schema permits it.
+
+The client rejects non-finite record numbers and integers outside
+−9,007,199,254,740,991 through 9,007,199,254,740,991 on reads and writes,
+including nested values. A `ContractMismatchError` names the field. Use strings
+for large identifiers from the start. Converting an already rounded number to
+a string cannot restore its original digits.
 
 ## Errors
 

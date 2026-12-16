@@ -44,7 +44,7 @@ import http from 'node:http';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const { BusyError, LastDbClient, TooLargeError, connectApp } = await import(
+const { BusyError, ContractMismatchError, LastDbClient, TooLargeError, connectApp } = await import(
   pathToFileURL(process.env.TS_SDK_ENTRY).href
 );
 const parentApp = process.env.LASTDB_APP;
@@ -95,11 +95,19 @@ console.log('ok: withAppId overrides and clears LASTDB_APP, and mailboxIdentityA
 const spySocket = join(process.env.TS_SDK_SCRATCH_DIR, 'spy.sock');
 let observedPid = '';
 let versionCalls = 0;
+let largeRecord = false;
 // Every app socket serves GET /app/version to a registered app.
 const version = await child.appVersion();
 const spyServer = http.createServer((req, res) => {
   // The SDK sends the versioned path (/app/v<APP_API_VERSION>/...); the spy names the route.
-  const route = req.url.replace(/^\/app\/v[0-9]+\//, '/app/');
+  const route = req.url.replace(/^\\/app\\/v[0-9]+\\//, '/app/');
+  if (largeRecord && route === '/app/read') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    const row = { ...childPage.records[0], record: { n: ['__large_id__'] } };
+    const page = { ...childPage, records: [row] };
+    res.end(JSON.stringify({ results: [page] }).replace('"__large_id__"', '9007199254740993'));
+    return;
+  }
   if (route === '/app/x/app_bind') {
     observedPid = String(req.headers['x-lastdb-consumer-pid'] ?? '');
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -141,6 +149,11 @@ try {
     (err) => err instanceof BusyError && err.retryable,
   );
   assert.equal(versionCalls, 2);
+  if (typeof spyClient.update === 'function') {
+    largeRecord = true;
+    await assert.rejects(() => readA(spyClient),
+      err => err instanceof ContractMismatchError && err.status === 200 && err.message.includes('n[0]'));
+  }
 } finally {
   await new Promise((resolve) => spyServer.close(resolve));
 }

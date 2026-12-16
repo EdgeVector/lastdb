@@ -250,6 +250,7 @@ def render():
         "SCHEMAS": {name: stripped(schema) for name, schema in schemas.items()},
     }
     runtime = RUNTIME.read_text(encoding="utf-8")
+    records = RUNTIME.with_name("python_sdk_records.py.in").read_text(encoding="utf-8")
     marker = "# --- generated contract data ---\n"
     types_marker = "# --- generated type declarations ---\n"
     if runtime.count(marker) != 1 or runtime.count(types_marker) != 1:
@@ -265,7 +266,7 @@ def render():
     ]
     for name, value in data.items():
         generated.append(f"{name} = {pprint.pformat(value, width=100, sort_dicts=True)}\n")
-    generated.extend((marker_tail, render_types(schemas), rest))
+    generated.extend((marker_tail, render_types(schemas), "\n", records, rest))
     return "".join(generated)
 
 

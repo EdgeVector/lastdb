@@ -326,8 +326,10 @@ A key that may only propose answers 202 with a `WritePending`:
 { "status": "pending", "mutation_id": "0b6f5a0e-7f43-4c1e-9d8a-2c7d4e9b1f00", "submission_seq": 12 }
 ```
 
-Every write carries a condition, so two writers cannot overwrite each other
-without knowing it.
+Each node checks the write against its local copy. Two disconnected nodes can
+both accept edits to the same record. When they reconnect, sync picks one
+winning set of record fields. Edits to different fields can still overwrite
+each other.
 
 - `create` carries the record and no revision. `replace` carries the complete
   record and the revision the caller read. `delete` carries no record.
@@ -747,8 +749,17 @@ Send the same call again after the wait.
 Both app SDKs are generated at build time from the two OpenAPI documents of
 `contracts/lastdb_api`: `@lastdb/app-sdk` by `scripts/ci/ts_sdk_gen.py` (`npm run generate`) and
 the Rust crate `lastdb_app_client` by its `build.rs`. The generated code is not committed. The
-only hand-written code in each is the transport function that moves the bytes of one request
-over the Unix socket (`src/transport.ts`, `src/http.rs`).
+clients include helpers for common operations and send requests over the Unix socket
+(`src/transport.ts`, `src/http.rs`).
+
+To edit a few fields, use `update` with the complete row returned by a read and
+the same schema and database. This keeps fields added by newer apps. The SDK
+copies the fields, applies `set` and `remove`, and sends one `replace` using the
+original key and revision. It makes no extra read. It leaves file attachments
+alone. Each named field is replaced in full, including any nested object or
+list. Setting a field to null and removing it are separate operations. A field
+cannot appear in both lists. A stale revision returns the usual conflict.
+Use `replace` directly when supplying the entire new record is intentional.
 
 The documents carry everything a client needs, as OpenAPI extensions:
 
@@ -1814,6 +1825,11 @@ Ship the generated module with the app. Use Python 3.9 or newer and repeat
 the command with `--check` in CI. Call `connect_app(app_id=...)` to default to the app socket, then
 `client.check_version()` and `client.call(operation_id, request=...)`.
 The client validates requests, status codes and replies against the snapshot.
+For example, `client.update(schema="notes/Note", current=row, set={"title": "Plan"}, remove=["color"])`
+edits the complete row from a read. Python record integers must fit a signed
+or unsigned 64-bit integer. The SDK rejects larger integers and non-finite
+numbers even inside arrays and objects. Individual fields can have tighter
+limits. Use strings for large identifiers shared with JavaScript.
 Use `status, reply = client.call_with_status("write", request)` when the outcome
 matters. HTTP 200 confirms the write. HTTP 202 means the node submitted a
 proposal. Check its outcome with the `write_status` action before reporting it
