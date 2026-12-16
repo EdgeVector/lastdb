@@ -194,11 +194,12 @@ def read_record(sock):
     return records[0]["record"]
 
 
-def running_build(sock):
-    # Both builds report the running daemon build through VersionReply. BootReply
-    # changed its start-time field within app API 6, so it cannot identify an older
-    # daemon using the new boot contract.
-    return call(sock, "/api/version")["build"].split()[0]
+def running_build(sock, *, legacy=False):
+    # A previously listed daemon may use the older BootReply within app API 6.
+    # VersionReply identifies that daemon using the same build string. Keep
+    # boot validation for the build under test.
+    path = "/api/version" if legacy else "/api/system/boot"
+    return call(sock, path)["build"].split()[0]
 
 
 class Host:
