@@ -36,15 +36,16 @@ def wire_path(path, version):
 BATCH_APP_API = 6
 
 
-# The owner routes that app API 6 renamed, by their name on a build below it. Proof tooling that
-# speaks to a released build picks the path from that build's app API version.
+# Owner routes the glossary rename (#2588) changed. That rename kept app API 6 / owner API 2, so
+# the app API version cannot select the name: try the current path first, then this form on a 404.
 PREVIOUS_OWNER_PATHS = {"system/boot": "system/boot-identity", "system/identity": "system/auto-identity",
                         "db/storage": "db/native-status", "db/alternate-keys": "db/alternate-index"}
 
 
-def previous_owner_path(path, version):
-    """The owner `path` (`/api/...`) as a build of app API `version` names it."""
-    if version >= BATCH_APP_API or not path.startswith("/api/"):
+def previous_owner_path(path):
+    """Unversioned owner path a build from before the glossary rename (#2588) serves for `path`."""
+    path = alias_form(path)
+    if not path.startswith("/api/"):
         return path
     rest = path[len("/api/"):]
     return "/api/" + PREVIOUS_OWNER_PATHS.get(rest, rest)

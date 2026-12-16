@@ -54,31 +54,76 @@ int main(int argc, char **argv) {
 
 # ---------------------------------------------------------------- the node
 
+def _unique(paths):
+    seen = set()
+    return [path for path in paths if path not in seen and not seen.add(path)]
+
+
+def _unknown_route(raw):
+    """True when the daemon says this path is not a route (try the next candidate)."""
+    try:
+        error = json.loads(raw or b"").get("error")
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return isinstance(error, dict) and error.get("message") == "no route has this path"
+
+
+def _owner_path_candidates(path):
+    """Owner paths to try, newest first: versioned current, alias, then pre-rename forms."""
+    current = _contract().current_path(path)
+    alias = app_namespace.alias_form(current)
+    previous = app_namespace.previous_owner_path(path)
+    paths = [current, alias]
+    if previous != alias:
+        paths.extend([_contract().current_path(previous), previous])
+    return _unique(paths)
+
+
+def _app_path_candidates(path, app_api_version):
+    """App paths to try, newest first: versioned current, `/app/...`, then pre-`/app` legacy."""
+    current = _contract().current_path(path)
+    return _unique([current, app_namespace.alias_form(current),
+                    app_namespace.wire_path(path, app_api_version)])
+
+
+def _exchange(sock, method, candidates, body):
+    """Send along `candidates` until one is not an unknown-route 404."""
+    status, raw, wire_path = None, None, None
+    for wire_path in candidates:
+        status, raw, _, _, _ = send_unix_request(
+            sock, method, wire_path, body,
+            {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"},
+            timeout=60, contract_check=False,
+        )
+        if status != 404 or not _unknown_route(raw):
+            return wire_path, status, raw
+    return wire_path, status, raw
+
+
 def call(sock, path, body=None):
     """One owner-socket call; the request and the reply are checked against the contract. A
-    released build below app API 6 gets its own paths and forms, unchecked: its version decides,
-    never a refusal."""
+    released build below app API 6 gets its own forms, unchecked: its version decides, never a
+    refusal. Paths try the versioned contract route first, then the forms older builds serve."""
     method = "GET" if body is None else "POST"
     app_api_version = _app_api_version(sock)
     released = app_api_version < app_namespace.BATCH_APP_API
     operation = None
     if path.startswith(app_namespace.CURRENT):
-        wire_path = app_namespace.wire_path(path, app_api_version)
         if released:
             body = app_namespace.previous_form(path, body, app_api_version)
         else:
             operation = _contract().operation_for(method, path)
             _contract().check_request(operation, body)
+        candidates = _app_path_candidates(path, app_api_version)
     else:
-        wire_path = app_namespace.previous_owner_path(path, app_api_version)
-    status, raw, _, _, _ = send_unix_request(
-        sock, method, wire_path, body,
-        {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"},
-        timeout=60, contract_check=operation is None and not released and not path.startswith(app_namespace.CURRENT),
-    )
+        if not released:
+            operation = _contract().operation_for(method, path)
+            _contract().check_request(operation, body)
+        candidates = _owner_path_candidates(path)
+    wire_path, status, raw = _exchange(sock, method, candidates, body)
     require(status == 200, f"{wire_path}: HTTP {status}: {raw[:300]!r}")
     reply = json.loads(raw) if raw else {}
-    if operation is not None:
+    if operation is not None and wire_path == candidates[0]:
         _contract().check_reply(operation, status, reply, body)
     return reply
 
@@ -87,14 +132,15 @@ def _app_api_version(sock):
     # An upgrade or rollback replaces the daemon behind the same socket.
     # The pinned pre-strict writer has an older VersionReply (including a
     # capabilities map). Read its discriminator before selecting the contract.
-    status, raw, _, _, _ = send_unix_request(
-        sock, "GET", "/api/version", headers={"X-LastDB-Client": "node-updater-proof"},
-        timeout=60, contract_check=False)
-    require(status == 200, f"/api/version: HTTP {status}: {raw[:300]!r}")
+    path, status, raw = _exchange(
+        sock, "GET",
+        _unique([_contract().current_path("/api/version"), "/api/version"]),
+        None)
+    require(status == 200, f"{path}: HTTP {status}: {raw[:300]!r}")
     reply = json.loads(raw)
     version = reply.get("app_api_version")
     require(type(version) is int and version > 0, "missing or invalid app API version")
-    if version >= app_namespace.FIRST_CURRENT:
+    if version >= app_namespace.FIRST_CURRENT and path == _contract().current_path("/api/version"):
         _contract().check_exchange("GET", "/api/version", None, status, raw)
     return version
 
