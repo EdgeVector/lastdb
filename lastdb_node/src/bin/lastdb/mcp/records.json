@@ -1,0 +1,112 @@
+[
+  {
+    "name": "schemas_list",
+    "description": "List schemas and their fields in one database, sorted by name. Count is the total. Use next_offset as offset until null. Use schema_get for one full definition.",
+    "properties": {
+      "database": {"type": "string", "description": "Database ID or name. Defaults to the personal database."},
+      "offset": {"type": "integer", "minimum": 0, "default": 0},
+      "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
+      "include_full": {"type": "boolean", "description": "Include full field metadata."},
+      "include_definition_ids": {"type": "boolean", "description": "Include definition IDs and marked field keys."},
+      "include_definitions": {"type": "boolean", "description": "Include portable schema definitions."}
+    },
+    "required": [],
+    "read_only": true
+  },
+  {
+    "name": "schema_get",
+    "description": "Inspect a schema's record key layout, field types, alternate keys and their fill states before accessing records.",
+    "properties": {
+      "database": {"type": "string", "description": "Database ID or name. Defaults to the personal database."},
+      "schema": {"type": "string", "minLength": 1, "description": "Full schema name returned by schemas_list."}
+    },
+    "required": ["schema"],
+    "read_only": true
+  },
+  {
+    "name": "records_read",
+    "description": "Batch reads by key or range. Use key_list for paged primary keys, then batch reads by those keys. Check each result for errors. Pass each next_cursor back as cursor until null. For large records use small pages.",
+    "properties": {
+      "reads": {
+        "type": "array", "minItems": 1, "maxItems": 64,
+        "items": {
+          "type": "object",
+          "properties": {
+            "database": {"type": "string", "description": "Database ID or name. Defaults to the personal database."},
+            "schema": {"type": "string", "minLength": 1},
+            "kind": {"type": "string", "enum": ["key", "range", "key_list"], "description": "Send the matching key or range object. For key_list omit key, range, via and keys_only."},
+            "key": {
+              "type": "object",
+              "properties": {
+                "hash": {"type": "string", "minLength": 1},
+                "range": {"type": "string", "description": "Omit when the key has no range."}
+              },
+              "required": ["hash"], "additionalProperties": false
+            },
+            "range": {
+              "type": "object",
+              "description": "Within one hash use all, prefix with a string prefix, or bounds with string start (included) and end (excluded). For via, use sorted or a field_* form with typed arrays in order_by order. Sorted fields omit hash.",
+              "properties": {
+                "kind": {"type": "string", "enum": ["all", "prefix", "bounds", "sorted", "field_prefix", "field_from", "field_until"]},
+                "hash": {"type": "string"},
+                "prefix": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": ["string", "integer", "boolean"]}}]},
+                "start": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": ["string", "integer", "boolean"]}}]},
+                "end": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": ["string", "integer", "boolean"]}}]}
+              },
+              "required": ["kind"], "additionalProperties": false
+            },
+            "via": {"type": "string", "description": "Name of a field marked as an alternate key or sorted."},
+            "keys_only": {"type": "boolean"},
+            "cursor": {"type": "string"},
+            "limit": {"type": "integer", "minimum": 0, "maximum": 1000, "description": "Default 100. Use at least 1 for key_list."}
+          },
+          "required": ["schema", "kind"], "additionalProperties": false
+        }
+      }
+    },
+    "required": ["reads"],
+    "read_only": true
+  },
+  {
+    "name": "records_write",
+    "description": "Submit one conditional batch to one database. Use primary keys. Create requires an absent key. Replace and delete require the revision you read. Replace removes omitted fields and keeps attachments. On conflict, read again before deciding. A pending proposal has not been applied.",
+    "properties": {
+      "database": {"type": "string", "description": "Database ID or name. Defaults to the personal database."},
+      "mutations": {
+        "type": "array", "minItems": 1, "maxItems": 1024,
+        "items": {
+          "type": "object",
+          "properties": {
+            "schema": {"type": "string", "minLength": 1},
+            "op": {"type": "string", "enum": ["create", "replace", "delete"]},
+            "key": {
+              "type": "object",
+              "properties": {
+                "hash": {"type": "string", "minLength": 1},
+                "range": {"type": "string", "description": "Omit when the primary key has no range."}
+              },
+              "required": ["hash"], "additionalProperties": false
+            },
+            "record": {"type": "object", "additionalProperties": true, "description": "Complete record for create and replace. Omit for delete."},
+            "revision": {"type": "string", "description": "Required for replace and delete. Omit for create."}
+          },
+          "required": ["schema", "op", "key"], "additionalProperties": false
+        }
+      }
+    },
+    "required": ["mutations"],
+    "read_only": false
+  },
+  {
+    "name": "records_changes",
+    "description": "Read changed keys from the local feed. Batch read current records using records_read. Save through as the next after. If gap is true or id changed, rebuild using key_list pages.",
+    "properties": {
+      "database": {"type": "string", "description": "Database ID or name. Defaults to the personal database."},
+      "after": {"type": "integer", "minimum": 0, "default": 0},
+      "limit": {"type": "integer", "minimum": 0, "maximum": 500, "description": "Use 0 to read the head without entries."},
+      "schemas": {"type": "array", "items": {"type": "string", "minLength": 1}}
+    },
+    "required": [],
+    "read_only": true
+  }
+]

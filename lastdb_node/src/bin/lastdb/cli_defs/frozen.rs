@@ -133,6 +133,7 @@ const FROZEN: &[Frozen] = &[
             output("--json --since", "CliOpsSinceJson", false, "owner"),
         ],
     ),
+    plain("mcp", &[]),
     plain("read", &[output("always", "ReadReply", false, "app")]),
     plain("write", &[output("always", "WriteReply", false, "app")]),
     with(

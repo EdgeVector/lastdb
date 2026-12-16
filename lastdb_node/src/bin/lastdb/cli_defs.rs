@@ -115,6 +115,15 @@ pub(super) enum Command {
     /// Operator tasks: storage cleanup, cloud backup credentials, alternate-key index checks.
     #[command(subcommand)]
     Admin(AdminCommand),
+    /// Serve LastDB and installed app tools over MCP on stdin and stdout as the local owner.
+    Mcp {
+        /// Expose only inspection tools. Excludes app execution and all writes.
+        #[arg(long)]
+        read_only: bool,
+        /// Also allow signed grant changes. Use only with a trusted client.
+        #[arg(long)]
+        allow_sharing: bool,
+    },
     /// Show whether the node is running, its version, and its cloud sync state.
     Status {
         #[arg(long)]
