@@ -3,6 +3,8 @@
 //! These constants are the only hand-edited interface version numbers.
 //! `scripts/lints/api_surface.py` and the release workflows read them from this file.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// The owner socket version and the app API version, each written once. The version
@@ -131,6 +133,11 @@ closed_names! {
 pub struct AppFeaturesReply {
     /// Sorted app operation IDs from the route table. Owner-only operations never appear.
     pub operations: Vec<String>,
+    /// Sorted action names by app operation ID. Older nodes may omit this map.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, Vec<String>>"))]
+    pub actions: Option<BTreeMap<String, Vec<String>>>,
 }
 
 /// `GET /app/v6/version` reply body: what an app checks before it calls the node. It carries the

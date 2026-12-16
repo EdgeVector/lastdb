@@ -48,9 +48,11 @@ The generator (`build/*.rs`) needs only `serde_json`; it runs no other program.
 
 Every request and reply is a type of `lastdb_api`, re-exported at the crate root and as
 `lastdb_app_client::lastdb_api`. Every method sends the headers its route declares, returns a
-refusal as `Error::Api` with its `ErrorCode`, sends a retryable refusal (`RETRYABLE_CODES`) again
-after `Retry-After` (`Retry`), and splits a read list over 64 items into several calls; a split
-read list is not atomic, and `Error::Split` counts the items answered before the part that failed.
+refusal as `Error::Api` with its `ErrorCode`, and retries when the node permits it.
+`Retry` uses `retry_after_ms`, then `Retry-After`, then an increasing delay. A batch waits
+for the longest delay among failed items. A wait above `max_wait` stops retries.
+The client splits a read list over 64 items into several calls. The parts can observe
+different revisions. `Error::Split` counts the items answered before the part that failed.
 A write list over 1024 mutations is refused with `Error::Request` before anything is sent: a write
 is one atomic request. After a read reply, `read` sends again only the items whose result is an
 `ErrorEnvelope` with a retryable code (`key_filling`, `busy`, ...), in order, with the same

@@ -276,10 +276,11 @@ The typed forms apply to a read through a field marked as an alternate key with
   `invalid_request` with the message `invalid database identifier`.
 - On the app socket the schema must be in the app's `access.read`, or the app
   must have `"*"`.
-- Each read gets its own result or its own error, in order. A request that is
-  not a valid `ReadRequest` (a missing or unknown `kind`, a member its form does
-  not have) is refused as a whole: `400 invalid_request`, with `index` set
-  to the position of the read.
+- Each valid read gets its own result or error, in order. A malformed item
+  rejects the whole request with HTTP 400. When the list can be parsed,
+  `index` gives the zero-based position of the first malformed item. A missing
+  or unknown read kind gives `invalid_request`. An unknown field gives
+  `unknown_fields`. Errors in the request as a whole have no item index.
 
 A record carries its `revision` beside its key. It also carries `created_by` and
 `updated_by` when the record has them: each is the lowercase hex node key of a
@@ -592,9 +593,9 @@ requires the extension.
 - `declare_schema` is allowed by the `databases` extension. An app that declared the extension may place a schema. The read list and the write list are not consulted for `declare_schema`. Those lists govern `/app/v6/read` and `/app/v6/write`.
 - On the app socket `declare_schema` takes an optional `app_id`. A present string is passed to the owner handler as that `app_id`. Omit the field and `app_id` is the calling app's id. The owner handler requires that name to be `{app_id}/{local}`, or a local name with no slash, which it prefixes with the app id. An app places a schema in another namespace by setting `app_id` to that namespace, with two cross-namespace limits: `retention` is only allowed on the calling app's own namespace (otherwise 403 `permission_denied`), and key marks (each declared field's `key`) merge additively onto the installed schema — existing marks are always preserved when omitted, new sparse marks may be added on unmarked fields (up to the 16-key limit), and attempting to modify or clear an already-installed mark is refused with 403 `permission_denied`. Those same cross-namespace limits apply on the owner socket (`owner.sock`) whenever the caller passes the optional `X-LastDB-App` header with a value different from `app_id` (used e.g. by `lastdb app install` on `POST /api/v2/apps/declare-schema` and `POST /app/v6/x/databases` `declare_schema`); omit `X-LastDB-App` on `owner.sock` for unattributed owner authority. Without `app_id`, the owner handler refuses a foreign namespace: `invalid_request` and the message is `schema.name namespace must match request.app_id`. A missing or empty name is the owner handler's refusal. On the owner socket `app_id` is required. A missing or empty value is `app_id is required`.
 - `intent` is `catalog_sync`. Omit it for that value. `retention` sits beside `schema`, not inside it. It has `ttl_ms` (required; milliseconds, at least one hour and at most 3650 days) and optional `confirm_expire_existing`.
-- `grant`, `grants`, `heads`, `relays`, and `bootstrap_relay` are answered on this node from the signed log. `grantee` is a 64-character lowercase hex node key, or `any` (public read, which only `read` can give). `role` is `read`, `submit`, or `write`. Every grant has a grant end, `until_ms`, in milliseconds since the epoch (exclusive): in the future and at most one grant period (`period_ms`, default 24 hours) ahead, and one period after signing when omitted. `period_ms` is a default of this call and not a field of the signed grant, which carries its end only. The reply to `grant` and `remove_member`, and each member of `grants`, name a grant's fields as the request and the signed entry do: `until_ms`, `period_ms` (the time from signing to the end), `renew_until_ms`. `renew_until_ms` (renew-until, in the future) asks owner devices to renew the grant: in each sync turn, an owner device renews a grant whose newest grant ends within half a period while renew-until is ahead, copying its role and renew-until. A role change is a new grant, so a weaker role applies from the next period. `remove_member` writes a grant that copies the grantee's newest grant with renew-until now: renewal stops, and access ends at the current grant end. The relay checks only `until_ms`. `grant` authors a publisher-signed `grant` entry with this node's key and device, accepts it locally, appends it to the signed log, and wakes sync. `entry_hash` and `writer_seq` name that entry, and `until_ms`, `period_ms` and `renew_until_ms` describe it. Grants only add: a grantee holds the strongest role among its grants still in force, and a grant ends only when its `until_ms` passes. There is no revoke, and a weaker grant does not narrow a stronger one. `grant` and `remove_member` are served where this node's key may make grants (`may.grant` of the row); where it may not, they are 403 with the message `this node's key may not sign that entry in this database`. An unknown database is 404. Before this database has published its first snapshot, `grant`, `remove_member`, and `publication_status` answer 503 `busy` with a `Retry-After` header and the message `this database must publish its first snapshot before signing authority entries`. The node signs no authority entry. Send the same call again after the wait.
+- `grant`, `grants`, `heads`, `relays`, and `bootstrap_relay` are answered on this node from the signed log. `grantee` is a 64-character lowercase hex node key, or `any` (public read, which only `read` can give). `role` is `read`, `submit`, or `write`. Every grant has a grant end, `until_ms`, in milliseconds since the epoch (exclusive): in the future and at most one grant period (`period_ms`, default 24 hours) ahead, and one period after signing when omitted. `period_ms` is a default of this call and not a field of the signed grant, which carries its end only. The reply to `grant` and `remove_member`, and each member of `grants`, name a grant's fields as the request and the signed entry do: `until_ms`, `period_ms` (the time from signing to the end), `renew_until_ms`. `renew_until_ms` (renew-until, in the future) asks owner devices to renew the grant: in each sync turn, an owner device renews a grant whose newest grant ends within half a period while renew-until is ahead, copying its role and renew-until. A role change is a new grant, so a weaker role applies from the next period. `remove_member` writes a grant that copies the grantee's newest grant with renew-until now: renewal stops, and access ends at the current grant end. The relay checks only `until_ms`. `grant` authors a publisher-signed `grant` entry with this node's key and device, accepts it locally, appends it to the signed log, and wakes sync. `entry_id` and `seq` name that entry, and `until_ms`, `period_ms` and `renew_until_ms` describe it. Grants only add: a grantee holds the strongest role among its grants still in force, and a grant ends only when its `until_ms` passes. There is no revoke, and a weaker grant does not narrow a stronger one. `grant` and `remove_member` are served where this node's key may make grants (`may.grant` of the row); where it may not, they are 403 with the message `this node's key may not sign that entry in this database`. An unknown database is 404. Before this database has published its first snapshot, `grant`, `remove_member`, and `publication_status` answer 503 `busy` with a `Retry-After` header and the message `this database must publish its first snapshot before signing authority entries`. The node signs no authority entry. Send the same call again after the wait.
 - `grants` lists each member (`signer`, its node key) with its strongest role in force now, and `until_ms`, the latest end among its grants of that role or stronger; `any_until_ms` is the latest end of public read. A key whose grants have all ended, and a key that was never granted, are absent. `any` is `read` while public read is in force. `heads` and `relays` read the owner-signed tips (each head: `stream`, `seq`, `entry_id`) and the latest signed relays entry. `bootstrap_relay` returns the first signed relay URL and is 404 when no relays entry is held. It does not store the URL. This node syncs with `LASTDB_RELAY_URL` when that is set, and otherwise with the LastDB Cloud API in its saved cloud credentials, which serves `/relay/v3`.
-- A write that becomes a proposal (see [Write](#write): HTTP 202, `pending`) is signed as a `proposal` entry on this node's own stream and put in the spool of the store, which sync sends. `submission_seq` is that entry's `seq` on this node's stream. No record is written. Only a member with a `submit` grant signs proposals; a member with a `write` grant writes directly on its own stream and does not propose. The revision a replace or delete names is the revision this node shows for the record. The node signs it as the stamp of the write that won that record in its store, and the node that decides checks it against the stamp its own store keeps, so it matches across nodes even though each node keeps its own record revision. For a proposer with a `submit` grant, a node that decides accepts a create, and a replace or delete only when the proposer created the record (the record's `created_by` is the proposer) and the expected state holds. A proposal that is declined (for example when the expected state no longer holds) is cited in a `heads` entry and ends `not_accepted`. Before it signs a proposal, this node runs that same rule on it, from what its own store holds (its role now, the record's `created_by`, the record's state). A change that would not be accepted is refused at once: nothing is signed, nothing is sent, and `write_status` answers `unknown` for the id. With a `submit` grant, a replace or delete of a record another node created is 403 `not_record_creator`. A change whose expected state the record does not have (a create of a record that exists, a replace or delete at a revision the record is not at, or of a record that is gone) is 409 `expected_state_mismatch`; read the record again and make a new change. Do not retry either as it is. The check is a prediction: a change that passes is sent, and it can still end `not_accepted` when the record changes before it is decided. An `Idempotency-Key` already used for another mutation is 409 `conflict`. An entry the node cannot confirm is 503 `busy` with the message `shared mutation was not confirmed` and `Retry-After`. `write_status` answers `{ok, mutation_id, status}` from the rows of the store, for any database: `pending` while undecided, `published` once a node that decides incorporated it, `not_accepted` once it was declined (both are final), and `unknown` for an id under which this node signed no write that waits (a write the node applied itself does not wait).
+- A write that becomes a proposal (see [Write](#write): HTTP 202, `pending`) is signed as a `proposal` entry on this node's own stream and put in the spool of the store, which sync sends. `submission_seq` is that entry's `seq` on this node's stream. No record is written. Only a member with a `submit` grant signs proposals; a member with a `write` grant writes directly on its own stream and does not propose. The revision a replace or delete names is the revision this node shows for the record. The node signs it as the stamp of the write that won that record in its store, and the node that decides checks it against the stamp its own store keeps, so it matches across nodes even though each node keeps its own record revision. For a proposer with a `submit` grant, a node that decides accepts a create, and a replace or delete only when the proposer created the record (the record's `created_by` is the proposer) and the expected state holds. A proposal that is declined (for example when the expected state no longer holds) is cited in a `heads` entry and ends `not_accepted`. Before it signs a proposal, this node runs that same rule on it, from what its own store holds (its role now, the record's `created_by`, the record's state). A change that would not be accepted is refused at once: nothing is signed, nothing is sent, and `write_status` answers `unknown` for the id. With a `submit` grant, a replace or delete of a record another node created is 403 `not_record_creator`. A change whose expected state the record does not have (a create of a record that exists, a replace or delete at a revision the record is not at, or of a record that is gone) is 409 `expected_state_mismatch`; read the record again and make a new change. Do not retry either as it is. The check is a prediction: a change that passes is sent, and it can still end `not_accepted` when the record changes before it is decided. An `Idempotency-Key` already used for another mutation is 409 `conflict`. An entry the node cannot confirm is 503 `busy` with the message `shared mutation was not confirmed` and `Retry-After`. `write_status` answers `{mutation_id, status}` from the rows of the store, for any database: `pending` while undecided, `published` once a node that decides incorporated it, `not_accepted` once it was declined (both are final), and `unknown` for an id under which this node signed no write that waits (a write the node applied itself does not wait).
 - Except for `action: "schemas"`, an app that did not declare `databases` is `permission_denied` with `the app {id} did not declare the extension databases`, before the body is checked. A body that is not one of the action types (an unknown `action`, an unknown member, a missing member, a value of another type) is `invalid_request`.
 - A success reply is the reply type of the action. A refusal is the error envelope. `no_cloud_account` is 409 and the message is `this node has no cloud account`.
 - `grant`, `grants`, `heads`, `relays`, and `bootstrap_relay` ask the node for this database's cloud state before they author or read signed log. `share_link` needs saved local cloud credentials for environment and account scope, and does not call LastDB Cloud. No cloud account is final: the code is `no_cloud_account`, do not retry. Connected and unconfirmed is `busy`: the signed entry or saved credentials could not be confirmed. The cloud enforces payment on its paid operations.
@@ -727,8 +728,11 @@ Sending a call again:
   list over 1024 mutations is refused before anything is sent (`split: false`): a write is one atomic
   request, and an app that writes more sends several writes itself. On `/app/v6/read`
   (`x-lastdb-item-retry`) the SDK also sends again, with the same policy, only the items whose
-  result is a retryable `ErrorEnvelope`, and puts the new results in their places; an app does
-  not write its own item retry loop.
+  result is a retryable `ErrorEnvelope`, and puts the new results in their places.
+  Starting in SDK 7.11.0, Rust and TypeScript wait for the longest delay among
+  those items. Each missing delay uses the usual increasing wait. If the wait
+  exceeds the configured maximum, the client returns the current refusals
+  without retrying early. Python callers handle retries themselves.
 
 A local sharing call has two connection-related refusals. An app does not guess
 which one it saw.
@@ -1566,9 +1570,13 @@ A key that may do neither is refused. No call exists for one kind of database:
 ```
 POST /app/v6/x/databases
 { "action": "write_status", "database": "<id>", "mutation_id": "<uuid>" }
+```
 
-200
-{ "mutation_id": "<uuid>", "status": "pending" }
+A 200 reply has this shape.
+
+<!-- contract: DatabasesStatusReply -->
+```json
+{ "mutation_id": "0b6f5a0e-7f43-4c1e-9d8a-2c7d4e9b1f00", "status": "pending" }
 ```
 
 - This is the one status call of a write that waits, for any database of the
@@ -1579,7 +1587,7 @@ POST /app/v6/x/databases
 - The id is the `mutation_id` of the `pending` answer: the `Idempotency-Key`
   of the write (one non-nil lowercase UUID), or the id the node made.
   Repeating a write with the same key and the same mutation returns the same
-  `submission_sequence`; the same key with another mutation is `409`.
+  `submission_seq`; the same key with another mutation is `409`.
 - A node that may decide a proposal decides each one once, in the order the
   proposer signed them. The proposer's own store changes once that entry
   arrives. The rule a decision follows, and the same rule this node runs
@@ -1800,6 +1808,20 @@ The retry identity is scoped to the app and database and commits with the grant.
 This acknowledgement confirms the local durable signed-log entry and wakes
 publication. A receiver becomes ready only after it verifies and materializes
 the published log; an app must wait for that state before reporting a join complete.
+For example, a `grant` acknowledgement contains these fields.
+
+<!-- contract: DatabasesGrantReply -->
+```json
+{
+  "database": "notes",
+  "entry_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "seq": 12,
+  "role": "read",
+  "until_ms": 1800000000000,
+  "period_ms": 86400000
+}
+```
+
 The `publication_status` action takes `database`, `entry_id`, and `seq`
 from the grant acknowledgement and returns `entry_id`, `seq`, and
 `status: "pending" | "published"` beside that grant's original role and deadline
@@ -1808,6 +1830,21 @@ metadata, verifies this node/device/sequence, and checks the identity-bound
 durable relay upload checkpoint. It makes no cloud request. Unknown hashes,
 another device's grant, and mismatched sequences are refused with 404.
 
+A published grant reply includes `status`, alongside the original grant fields.
+
+<!-- contract: DatabasesGrantReply -->
+```json
+{
+  "database": "notes",
+  "entry_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "seq": 12,
+  "role": "read",
+  "until_ms": 1800000000000,
+  "period_ms": 86400000,
+  "status": "published"
+}
+```
+
 ## Discover optional operations
 
 Check the exact app API with `GET /app/v6/version` first. Within that version,
@@ -1815,6 +1852,16 @@ Check the exact app API with `GET /app/v6/version` first. Within that version,
 Ignore unfamiliar IDs. An older API 5 node can return 404 for discovery.
 Use only the baseline operations in that case. Other errors still need handling.
 The list describes what the node implements. Each call still needs its own grants.
+
+For operations with multiple actions, a node can also report an `actions`
+map. Its keys are operation IDs and its values are sorted lists of action
+names. For example, `features.actions?.databases?.includes('publication_status')`
+checks whether a TypeScript client can ask this node for a grant's publication
+status. Both the list and the API reference come from the same action tables.
+
+On an earlier App API 6 node the map may be absent. Keep using the original
+API 6 actions you already rely on. Only offer a newer action when the node
+lists it. Support is separate from the app's permission to use it.
 
 An optional operation gets its own route and reply type. Keep existing request
 and reply shapes closed and unchanged so installed clients continue to work.

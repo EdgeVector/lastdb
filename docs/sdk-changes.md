@@ -1,5 +1,24 @@
 # LastDB SDK changes
 
+## 7.11.0 · Discovering actions and handling errors
+
+App API 6 stays in place. Existing apps can keep their manifest version.
+
+- **Discover actions.** A new node lists actions under the operation that
+  provides them. Older nodes can omit this information. Keep using the
+  original API 6 operations and check support before using a newer action.
+  A listed action still requires permission. See [feature discovery](app-api.md#discover-optional-operations).
+- **Respect retry delays.** Rust and TypeScript keep successful reads and retry
+  only the items that can succeed later. If one asks for a second and another
+  asks for two seconds, the group waits two seconds. If that exceeds your
+  configured limit, the SDK returns the refusals. Python leaves retries to you.
+- **Find the bad read.** When a node can parse the list, it reports the position
+  of the first malformed item. The first position is zero.
+- **Handle invalid values.** TypeScript and Python reject malformed known
+  values, such as an object where an error code must be text. They still
+  accept unfamiliar error names in replies. Check requests before upgrading
+  if you send values outside the documented choices.
+
 ## 7.10.0 · Editing records and checking numbers
 
 [Merged December 16, 2026 in #2612](https://github.com/EdgeVector/lastdb/pull/2612) · App API 6

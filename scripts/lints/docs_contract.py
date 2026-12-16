@@ -29,6 +29,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import lastdb_contract  # noqa: E402
 
 DOCS = ("docs/app-api.md",)
+REPLY_EXAMPLES = frozenset({"DatabasesGrantReply", "DatabasesStatusReply", "WritePending"})
 MARKER = re.compile(r"^\s*<!--\s*contract:\s*([A-Za-z0-9_]+)\s*-->\s*$")
 FENCE = re.compile(r"^\s*```(\S*)\s*$")
 
@@ -69,6 +70,7 @@ def check(path: Path) -> list[str]:
     rel = path.relative_to(ROOT)
     lines = path.read_text(encoding="utf-8").splitlines()
     checked = 0
+    seen = set()
     for line, info, body, marker in blocks(lines):
         if info is None:
             errors.append(f"{rel}:{line}: marker `contract: {marker}` is not followed by a ```json block")
@@ -89,11 +91,23 @@ def check(path: Path) -> list[str]:
         except json.JSONDecodeError as error:
             errors.append(f"{rel}:{line}: the `{marker}` example is not JSON: {error}")
             continue
+        # Replies allow future fields on the wire. Examples should name fields
+        # that exist in this version of the contract so readers can use them.
+        if schema.get("properties") and isinstance(value, dict):
+            unknown = value.keys() - schema.get("properties", {}).keys()
+            if unknown:
+                errors.append(f"{rel}:{line}: unknown {marker} fields: {sorted(unknown)}")
+                continue
         found = lastdb_contract.mismatch(schema, value, "$")
         if found:
             errors.append(f"{rel}:{line}: the example is not a `{marker}`: {found}")
             continue
         checked += 1
+        seen.add(marker)
+    if str(rel) == "docs/app-api.md":
+        missing = REPLY_EXAMPLES - seen
+        if missing:
+            errors.append(f"{rel}: missing contract examples for {sorted(missing)}")
     if not errors and checked == 0:
         errors.append(f"{rel}: no marked JSON examples")
     if not errors:

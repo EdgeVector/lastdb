@@ -286,6 +286,16 @@
         "additionalProperties": true,
         "description": "Optional discovery. Operation IDs are open-ended so older clients can ignore new names.\nThis is a list of implemented operations. Each call still needs the appropriate grant.",
         "properties": {
+          "actions": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Sorted action names by app operation ID. Older nodes may omit this map.",
+            "type": "object"
+          },
           "operations": {
             "description": "Sorted app operation IDs from the route table. Owner-only operations never appear.",
             "items": {
@@ -899,7 +909,7 @@
       },
       "DatabasesGrantReply": {
         "additionalProperties": true,
-        "description": "grant and remove_member. entry_hash and writer_seq name the signed entry on this node's publisher stream. The grant fields carry the names of the request and of the signed entry: until_ms is the grant end, period_ms the time from signing to that end, and renew_until_ms the renew-until when the grant has one.",
+        "description": "A grant acknowledgement or publication status. entry_id and seq name the signed entry on this node's publisher stream. until_ms is the grant end, period_ms the time from signing to that end, and renew_until_ms the renew-until when the grant has one. status is present only for publication_status.",
         "properties": {
           "database": {
             "type": "string"
@@ -1011,7 +1021,7 @@
       },
       "DatabasesGrantsReply": {
         "additionalProperties": true,
-        "description": "The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entry_hash and writer_seq name the latest signed grant.",
+        "description": "The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entry_id and seq name the latest signed grant.",
         "properties": {
           "any": {
             "enum": [

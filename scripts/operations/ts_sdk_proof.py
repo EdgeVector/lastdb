@@ -7,6 +7,7 @@ the granted app socket (`apps.sock`, exercising `options.appId` -> `X-LastDB-App
 without `LASTDB_APP` set).
 """
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -96,11 +97,39 @@ const spySocket = join(process.env.TS_SDK_SCRATCH_DIR, 'spy.sock');
 let observedPid = '';
 let versionCalls = 0;
 let largeRecord = false;
+let retryScenario = false;
+let malformedError = false;
+let readCalls = [];
+const pageFor = (hash) => ({
+  ...childPage, records: [{ ...childPage.records[0], key: { hash, range: null } }],
+});
+const refusal = (wait) => ({
+  kind: 'error', error: { code: 'key_filling', message: 'still filling', retryable: true, retry_after_ms: wait },
+});
+const permanent = { kind: 'error', error: { code: 'invalid_request', message: 'invalid read', retryable: false } };
 // Every app socket serves GET /app/version to a registered app.
 const version = await child.appVersion();
 const spyServer = http.createServer((req, res) => {
   // The SDK sends the versioned path (/app/v<APP_API_VERSION>/...); the spy names the route.
   const route = req.url.replace(/^\\/app\\/v[0-9]+\\//, '/app/');
+  if (retryScenario && route === '/app/read') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      readCalls.push({ at: process.hrtime.bigint(), hashes: JSON.parse(body).reads.map(read => read.key.hash) });
+      const results = readCalls.length === 1
+        ? [pageFor('a'), refusal(0), refusal(40), permanent]
+        : [pageFor('b'), pageFor('c')];
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ results }));
+    });
+    return;
+  }
+  if (malformedError && route === '/app/version') {
+    res.writeHead(413, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ kind: 'error', error: { code: { future: 'bad' }, message: 'malformed', retryable: false } }));
+    return;
+  }
   if (largeRecord && route === '/app/read') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     const row = { ...childPage.records[0], record: { n: ['__large_id__'] } };
@@ -149,6 +178,24 @@ try {
     (err) => err instanceof BusyError && err.retryable,
   );
   assert.equal(versionCalls, 2);
+  if (process.env.TS_SDK_CHECK_RETRIES === '1') {
+    const reads = ['a', 'b', 'c', 'd'].map(hash => ({ kind: 'key', schema, key: { hash } }));
+    retryScenario = true;
+    const capped = await spyClient.read({ reads }, { retry: { attempts: 3, firstDelayMs: 1, maxWaitMs: 5 } });
+    assert.equal(readCalls.length, 1);
+    assert.deepEqual(capped.results, [pageFor('a'), refusal(0), refusal(40), permanent]);
+    readCalls = [];
+    const retried = await spyClient.read({ reads }, { retry: { attempts: 3, firstDelayMs: 1, maxWaitMs: 200 } });
+    assert.deepEqual(readCalls.map(call => call.hashes), [['a', 'b', 'c', 'd'], ['b', 'c']]);
+    assert.ok(readCalls[1].at - readCalls[0].at >= 35_000_000n);
+    assert.deepEqual(retried.results, [pageFor('a'), pageFor('b'), pageFor('c'), permanent]);
+    retryScenario = false;
+    malformedError = true;
+    await assert.rejects(() => spyClient.appVersion(),
+      err => err instanceof ContractMismatchError && err.status === 413);
+    malformedError = false;
+    console.log('ok: batch retries honor wait budgets and preserve completed slots, and malformed codes are refused');
+  }
   if (typeof spyClient.update === 'function') {
     largeRecord = true;
     await assert.rejects(() => readA(spyClient),
@@ -229,6 +276,8 @@ def main():
             TS_SDK_INLINE_PATH=str(inline_file),
             TS_SDK_SCRATCH_DIR=str(args.output.resolve()),
         )
+        sdk_version = json.loads((args.sdk / "package.json").read_text(encoding="utf-8"))["version"]
+        env["TS_SDK_CHECK_RETRIES"] = "1" if tuple(map(int, sdk_version.split("."))) >= (7, 11, 0) else "0"
         stdout1 = run_node_script(["node", str(_OPS / "ts_sdk_proof.mjs")], env, "ts_sdk_proof.mjs")
         stdout2 = run_node_script(
             ["node", "--input-type=module", "-e", CHILD_BIND_PROOF_JS],

@@ -255,8 +255,15 @@ def batch(app, tag, kept=False):
     require([held(page["records"][0]["record"])["body"] for page in results[:3]] == names
             and results[3]["records"] == [],
             f"a list of reads did not answer each read in order: {results!r}")
-    # A read with no key and no range matches no read form: the whole list is refused.
-    app.refused("/app/read", {"reads": [*reads, {"schema": ITEM}]}, 400, "invalid_request", unchecked=True)
+    for invalid, code in [({"schema": ITEM}, "invalid_request"),
+                          ({"kind": "unknown", "schema": ITEM}, "invalid_request"),
+                          ({**reads[0], "nope": 1}, "unknown_fields")]:
+        error = app.refused("/app/read", {"reads": [reads[0], invalid]}, 400, code, unchecked=True)
+        require(error.get("index") == 1, f"a malformed read did not name its position: {error!r}")
+    error = app.refused("/app/write", {"mutations": [item(f"batch-{tag}-unused", None),
+                        {"schema": ITEM, "op": "create", "key": {"hash": "x"}}]},
+                        400, "invalid_request", unchecked=True)
+    require(error.get("index") == 1, f"a malformed write did not name its position: {error!r}")
 
 
 @case("keys-listing")

@@ -40,7 +40,19 @@ pub(in crate::exec) fn app_features() -> lastdb_api::AppFeaturesReply {
         .map(|route| route.operation_id.to_owned())
         .collect();
     operations.sort_unstable();
-    lastdb_api::AppFeaturesReply { operations }
+    let actions = operations
+        .iter()
+        .filter_map(|id| {
+            let table = lastdb_api::action_table(id)?;
+            let mut names: Vec<_> = table.iter().map(|row| row.0.to_owned()).collect();
+            names.sort_unstable();
+            Some((id.clone(), names))
+        })
+        .collect();
+    lastdb_api::AppFeaturesReply {
+        operations,
+        actions: Some(actions),
+    }
 }
 
 /// `GET /app/v6/version`: the app API version, this node's key and build, and the closed lists

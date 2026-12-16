@@ -57,17 +57,25 @@ class ApiError(RuntimeError):
         return None if self.retry_after is None else self.retry_after * 1000
 
 
-def _mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
-    """Tagged objects include their fallback branch in the schema. Only other
-    open enums accept unfamiliar strings or externally tagged objects here."""
-    problem = _shape_mismatch(schema, value, where)
-    if problem and isinstance(schema, dict) and schema.get("x-lastdb-open") is True and schema.get("type") != "object":
-        if isinstance(value, str) or (isinstance(value, dict) and len(value) == 1):
+def _mismatch(schema: Any, value: Any, where: str, strict: bool = False) -> Optional[str]:
+    """Allow unfamiliar values only in the shapes an open enum declares."""
+    problem = _shape_mismatch(schema, value, where, strict)
+    if not problem or strict or not isinstance(schema, dict) or schema.get("x-lastdb-open") is not True:
+        return problem
+    if schema.get("type") == "object":
+        return problem  # Tagged replies already include a fallback branch.
+    branches = schema.get("oneOf", [])
+    types = {schema.get("type")} | {branch.get("type") for branch in branches}
+    if isinstance(value, str) and "string" in types:
+        return None
+    if isinstance(value, dict) and len(value) == 1 and "object" in types:
+        known = {name for branch in branches for name in branch.get("properties", {})}
+        if next(iter(value)) not in known:
             return None
     return problem
 
 
-def _shape_mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
+def _shape_mismatch(schema: Any, value: Any, where: str, strict: bool) -> Optional[str]:
     if isinstance(value, float) and not math.isfinite(value):
         return f"{where}: number is not finite"
     if schema is SCHEMAS["FieldValues"] and isinstance(value, dict):
@@ -80,18 +88,18 @@ def _shape_mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
     if schema is False:
         return f"{where}: no value is allowed here"
     if "$ref" in schema:
-        return _mismatch(SCHEMAS[schema["$ref"].rsplit("/", 1)[1]], value, where)
+        return _mismatch(SCHEMAS[schema["$ref"].rsplit("/", 1)[1]], value, where, strict)
     if value is None and schema.get("nullable"):
         return None
-    if "not" in schema and _mismatch(schema["not"], value, where) is None:
+    if "not" in schema and _mismatch(schema["not"], value, where, strict) is None:
         return f"{where}: matches an excluded schema"
     for branch in schema.get("allOf", []):
-        problem = _mismatch(branch, value, where)
+        problem = _mismatch(branch, value, where, strict)
         if problem:
             return problem
     branches = schema.get("oneOf") or schema.get("anyOf")
     if branches:
-        problems = [_mismatch(branch, value, where) for branch in branches]
+        problems = [_mismatch(branch, value, where, strict) for branch in branches]
         matches = problems.count(None)
         if not matches or ("oneOf" in schema and matches != 1):
             return f"{where}: does not match the required alternatives"
@@ -113,7 +121,7 @@ def _shape_mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
             child = properties.get(name, extra)
             if child is False:
                 return f"{where}: unknown field {name}"
-            problem = _mismatch(child, item, f"{where}.{name}")
+            problem = _mismatch(child, item, f"{where}.{name}", strict)
             if problem:
                 return problem
         if len(value) < schema.get("minProperties", 0):
@@ -128,7 +136,7 @@ def _shape_mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
         if schema.get("uniqueItems") and len({json.dumps(item, sort_keys=True) for item in value}) != len(value):
             return f"{where}: items must be unique"
         for index, item in enumerate(value):
-            problem = _mismatch(schema.get("items", True), item, f"{where}[{index}]")
+            problem = _mismatch(schema.get("items", True), item, f"{where}[{index}]", strict)
             if problem:
                 return problem
     elif isinstance(value, str):
@@ -248,7 +256,7 @@ class LastDbClient:
         if body is not None and not route["request"]:
             raise ContractError(f"{operation_id}: no request body declared")
         if body is not None:
-            problem = _mismatch(SCHEMAS[route["request"]], body, f"{operation_id} request")
+            problem = _mismatch(SCHEMAS[route["request"]], body, f"{operation_id} request", True)
             if problem:
                 raise ContractError(problem)
             action = body.get("action")
@@ -264,7 +272,7 @@ class LastDbClient:
             if path_params is None or name not in path_params:
                 raise ContractError(f"{operation_id}: missing path parameter {name}")
             value = str(path_params[name])
-            problem = _mismatch(parameter["schema"], value, f"{operation_id} path {name}")
+            problem = _mismatch(parameter["schema"], value, f"{operation_id} path {name}", True)
             if problem:
                 raise ContractError(problem)
             path = path.replace("{" + name + "}", quote(value, safe=""))
@@ -276,7 +284,7 @@ class LastDbClient:
                 if parameter["required"] and name not in query:
                     raise ContractError(f"{operation_id}: missing query parameter {name}")
             for name, value in query.items():
-                problem = _mismatch(route["query_params"][name]["schema"], value, f"{operation_id} query {name}")
+                problem = _mismatch(route["query_params"][name]["schema"], value, f"{operation_id} query {name}", True)
                 if problem:
                     raise ContractError(problem)
             path += "?" + urlencode(query, doseq=True)
@@ -292,7 +300,7 @@ class LastDbClient:
                 raise ContractError(f"{operation_id}: header {name!r} is not declared")
             parameter = route["header_params"].get(name.lower())
             if parameter:
-                problem = _mismatch(parameter["schema"], value, f"{operation_id} header {name}")
+                problem = _mismatch(parameter["schema"], value, f"{operation_id} header {name}", True)
                 if problem:
                     raise ContractError(problem)
         for name, parameter in route["header_params"].items():

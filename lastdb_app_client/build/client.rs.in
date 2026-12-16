@@ -230,7 +230,11 @@ impl<const OWNER: bool> SocketClient<OWNER> {
             if !failure.retryable() || run >= retry.attempts {
                 return Err(Error::Api(Box::new(failure)));
             }
-            sleep(retry.wait(run, failure.retry_after));
+            let wait = retry.wait_error(run, &failure.error, failure.retry_after);
+            if wait > retry.max_wait {
+                return Err(Error::Api(Box::new(failure)));
+            }
+            sleep(wait);
             run += 1;
         }
     }

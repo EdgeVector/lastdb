@@ -239,8 +239,12 @@ impl Retry {
                 self.first_delay
                     .saturating_mul(1u32 << run.saturating_sub(1).min(3))
             },
-            |seconds| Duration::from_secs(seconds).min(self.max_wait),
+            Duration::from_secs,
         )
+    }
+
+    fn wait_error(self, run: u32, error: &lastdb_api::Error, seconds: Option<u64>) -> Duration {
+        error.retry_after_ms.map(Duration::from_millis).unwrap_or_else(|| self.wait(run, seconds))
     }
 }
 

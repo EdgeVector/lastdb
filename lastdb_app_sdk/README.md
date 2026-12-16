@@ -307,9 +307,11 @@ a string cannot restore its original digits.
 - `SplitCallError`: one part of a split list failed.
 
 A retryable refusal (`RETRYABLE_CODES`: `busy`, `upgrading`, `creation_pending`, `key_filling`,
-...) is sent again after `Retry-After`, or after a doubling delay, up to `RETRY_POLICY.attempts`
-runs. Pass `retry: NO_RETRY` to send once. A transport failure is never sent again: a write's
-outcome is then unknown.
+...) is retried up to `RETRY_POLICY.attempts` total attempts. The wait comes from
+`retry_after_ms`, then `Retry-After`, then an increasing delay. A batch waits for the
+longest delay among failed items. If the wait exceeds `maxWaitMs`, the client returns
+the refusal. Pass `retry: NO_RETRY` to send once. A transport failure leaves the
+outcome unknown and stops automatic retries.
 
 ```ts
 import { ConflictError } from '@lastdb/app-sdk';

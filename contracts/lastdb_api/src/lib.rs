@@ -181,6 +181,19 @@ pub use write::{
     WriteReply, WriteRequest, WriteResult,
 };
 
+/// An action name, its request schema and its reply schema.
+pub type ActionRow = (&'static str, &'static str, &'static str);
+
+/// Shared by app feature discovery and the OpenAPI generator.
+#[must_use]
+pub fn action_table(operation_id: &str) -> Option<&'static [ActionRow]> {
+    match operation_id {
+        "databases" => Some(DATABASES_ACTION_REPLIES),
+        "mailbox" => Some(MAILBOX_ACTION_REPLIES),
+        _ => None,
+    }
+}
+
 /// The `kind` member of a JSON object, when it is a string.
 pub(crate) fn kind_of(value: &serde_json::Value) -> Option<&str> {
     value.get("kind")?.as_str()
