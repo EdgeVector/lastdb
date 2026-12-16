@@ -212,10 +212,10 @@ impl std::error::Error for Error {}
 pub struct Retry {
     /// Runs in all, the first one included. 1 sends once.
     pub attempts: u32,
-    /// The wait before the second run when the node sent no `Retry-After`; it doubles on each
+    /// The wait before the second run when the node specified no delay. It doubles on each
     /// run, up to eight times.
     pub first_delay: Duration,
-    /// The longest `Retry-After` obeyed.
+    /// A longer wait returns the refusal without retrying early.
     pub max_wait: Duration,
 }
 
@@ -233,18 +233,14 @@ impl Retry {
         ..Self::DEFAULT
     };
 
-    fn wait(self, run: u32, retry_after: Option<u64>) -> Duration {
-        retry_after.map_or_else(
-            || {
-                self.first_delay
-                    .saturating_mul(1u32 << run.saturating_sub(1).min(3))
-            },
+    fn wait_error(self, run: u32, error: &lastdb_api::Error, seconds: Option<u64>) -> Duration {
+        if let Some(ms) = error.retry_after_ms {
+            return Duration::from_millis(ms);
+        }
+        seconds.map_or_else(
+            || self.first_delay.saturating_mul(1u32 << run.saturating_sub(1).min(3)),
             Duration::from_secs,
         )
-    }
-
-    fn wait_error(self, run: u32, error: &lastdb_api::Error, seconds: Option<u64>) -> Duration {
-        error.retry_after_ms.map(Duration::from_millis).unwrap_or_else(|| self.wait(run, seconds))
     }
 }
 

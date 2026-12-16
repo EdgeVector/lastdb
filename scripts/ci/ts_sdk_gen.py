@@ -731,9 +731,9 @@ export class NodeVersionError extends LastDbError {
 export interface RetryPolicy {
   /** Runs in all, the first one included. 1 sends once. */
   readonly attempts: number;
-  /** The wait before the second run when the node sent no `Retry-After`; it doubles, up to eight times. */
+  /** The wait before the second run when the node specified no delay. It doubles up to eight times. */
   readonly firstDelayMs: number;
-  /** The longest `Retry-After` obeyed, in milliseconds. */
+  /** Maximum wait in milliseconds. A longer wait stops retries. */
   readonly maxWaitMs: number;
 }
 
