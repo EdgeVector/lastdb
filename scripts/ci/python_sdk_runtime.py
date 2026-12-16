@@ -9,7 +9,7 @@ import os
 import re
 import socket
 from pathlib import Path
-from typing import Any, Literal, Mapping, Optional, TypedDict, Union
+from typing import Any, Literal, Mapping, Optional, Sequence, TypedDict, Union
 from urllib.parse import quote, urlencode
 
 # --- generated contract data ---
@@ -70,6 +70,11 @@ def _mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
 def _shape_mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
     if isinstance(value, float) and not math.isfinite(value):
         return f"{where}: number is not finite"
+    if schema is SCHEMAS["FieldValues"] and isinstance(value, dict):
+        problem = _record_problem(value, where)
+        if problem:
+            raise ContractError(problem)
+        return None
     if schema is True:
         return None
     if schema is False:
@@ -336,6 +341,13 @@ class LastDbClient:
             raise ContractError(problem)
         _check_batch(route, body, status, decoded, operation_id)
         return status, decoded
+
+    def update(self, *, schema: str, current: Record, set: Optional[Mapping[str, Any]] = None,
+               remove: Sequence[str] = (), database: Optional[str] = None,
+               headers: Optional[Mapping[str, str]] = None) -> WriteReply:
+        """Edit top-level fields at the read revision. None as a field value stores JSON null."""
+        request = _replacement(schema, current, {} if set is None else set, remove, database)
+        return self.call("write", request, headers=headers)
 
     def check_version(self) -> Any:
         reply = self.call("appVersion")

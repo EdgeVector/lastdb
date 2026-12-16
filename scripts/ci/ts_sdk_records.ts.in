@@ -1,0 +1,65 @@
+/** One edit of the complete record returned by read. Only top-level fields are edited. */
+export interface RecordUpdate {
+  readonly schema: C.SchemaName;
+  readonly database?: C.DatabaseName;
+  readonly current: C.Record;
+  readonly set?: C.FieldValues;
+  readonly remove?: readonly string[];
+}
+
+/** FieldValues intentionally has no fixed property list. Guard nested values before
+ * JSON.stringify can omit a property or write null, and before returning a rounded ID. */
+function recordProblem(value: unknown, path: string, parents = new Set<object>()): string | null {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return `${path}: number is not finite`;
+    if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
+      return `${path}: integer is outside JavaScript's safe integer range`;
+    }
+    return null;
+  }
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return null;
+  if (typeof value !== 'object') return `${path}: expected a JSON value`;
+  if (parents.has(value)) return `${path}: circular record value`;
+  parents.add(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const problem = recordProblem(value[i], `${path}[${i}]`, parents);
+      if (problem) return problem;
+    }
+  } else {
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== null && prototype !== Object.prototype) return `${path}: expected a JSON object`;
+    for (const [field, child] of Object.entries(value)) {
+      const problem = recordProblem(child, `${path}.${field}`, parents);
+      if (problem) return problem;
+    }
+  }
+  parents.delete(value);
+  return null;
+}
+
+function replacement(edit: RecordUpdate): C.WriteRequest {
+  const { current, schema, database, set = {}, remove = [] } = edit;
+  const problem = contractMismatch('Record', current) ?? contractMismatch('FieldValues', set);
+  if (problem) throw new ContractMismatchError(`update: ${problem}`, 0, edit);
+  const { hash, range } = current.key;
+  if (!hash || !current.revision) {
+    throw new ContractMismatchError('update needs the primary key and read revision', 0, edit);
+  }
+  if (!Array.isArray(remove) || remove.some(name => typeof name !== 'string' || !name)) {
+    throw new ContractMismatchError('update.remove must list field names', 0, edit);
+  }
+  if (!Object.keys(set).length && !remove.length) {
+    throw new ContractMismatchError('update needs fields to set or remove', 0, edit);
+  }
+  const record = { ...current.record, ...set };
+  for (const name of remove) {
+    if (Object.hasOwn(set, name)) {
+      throw new ContractMismatchError(`update cannot both set and remove ${name}`, 0, edit);
+    }
+    delete record[name];
+  }
+  const key = range === null ? { hash } : { hash, range };
+  const mutation: C.WriteReplace = { op: 'replace', schema, key, record, revision: current.revision };
+  return database === undefined ? { mutations: [mutation] } : { database, mutations: [mutation] };
+}

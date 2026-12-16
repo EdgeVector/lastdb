@@ -17,7 +17,7 @@ Outputs:
                                                      per action, headers, checks, typed errors,
                                                      retries, list splitting, the socket rule
 
-The only hand-written TypeScript is lastdb_app_sdk/src/transport.ts (`send`) and index.ts.
+The record helper template lives alongside this generator in ts_sdk_records.ts.in.
 """
 
 import argparse
@@ -447,6 +447,9 @@ function check(schema: Schema, value: unknown, path: string): string | null {
 }
 
 function checkShape(schema: Schema, value: unknown, path: string): string | null {
+  if (schema === SCHEMAS['FieldValues'] && isPlainObject(value)) {
+    return recordProblem(value, path);
+  }
   if (schema === true) return null;
   if (schema === false) return `${path}: no value is allowed here`;
   const ref = schema['$ref'];
@@ -539,7 +542,7 @@ function checkShape(schema: Schema, value: unknown, path: string): string | null
         const problem = check(names, name, `${where} (name)`);
         if (problem !== null) return problem;
       }
-      const own = props[name];
+      const own = Object.hasOwn(props, name) ? props[name] : undefined;
       if (own !== undefined) {
         const problem = check(own, field, where);
         if (problem !== null) return problem;
@@ -959,6 +962,11 @@ export class AppClient {
       throw new NodeVersionError('app_api_version', LASTDB_APP_API_VERSION, node.app_api_version, node.build);
     }
     return node;
+  }
+
+  /** Apply one edit at its original revision. Omitted fields and attachments survive. */
+  async update(edit: RecordUpdate, options: CallOptions = {}): Promise<C.WriteReply> {
+    return this.write(replacement(edit), options);
   }
 
 @@METHODS@@
@@ -1442,7 +1450,7 @@ def render_client(model):
         "SOCKET_RULE", "Env", "resolveSocketPath", "resolveAppId", "LastDbError", "TransportError",
         "ContractMismatchError", "NodeVersionError", "RetryPolicy", "RETRY_POLICY", "NO_RETRY",
         "RETRYABLE_CODES", "knownCode", "isKnownErrorDetail", "AppApiError", "apiError", "SplitCallError", "contractMismatch",
-        "ClientOptions", "CallerHeaders", "CallOptions", "LastDbClient", "connect", "AppClient", "OwnerClient", "connectApp", "connectOwner",
+        "RecordUpdate", "ClientOptions", "CallerHeaders", "CallOptions", "LastDbClient", "connect", "AppClient", "OwnerClient", "connectApp", "connectOwner",
     }
     if exported & statics:
         fail("client", "an error class has the name of a client export: " + ", ".join(sorted(exported & statics)))
@@ -1477,6 +1485,7 @@ def render_client(model):
         CLIENT_MIDDLE.rstrip("\n"),
         "",
         VALIDATOR.rstrip("\n"),
+        Path(__file__).with_name("ts_sdk_records.ts.in").read_text(encoding="utf-8").rstrip(),
         "",
         "\n\n".join(facts),
         "",

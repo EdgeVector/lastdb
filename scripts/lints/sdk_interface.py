@@ -199,7 +199,7 @@ def emitted_errors(model, source, rust):
     if rust:
         impls = ("impl<const OWNER: bool> SocketClient<OWNER>", "impl SocketClient<true>")
         aliases = ("pub type AppClient = SocketClient<false>;", "pub type OwnerClient = SocketClient<true>;")
-        helpers = ({"connect", "at", "with_app_id", "with_timeout", "with_retry", "socket", "app_id", "check_version"},
+        helpers = ({"connect", "at", "with_app_id", "with_timeout", "with_retry", "socket", "app_id", "check_version", "update"},
                    {"check_owner_version"})
         pattern = r"^    pub fn (\w+)\([^\n]*\{\n(.*?)^    \}$"
         guard = "self.check_owner_version(options)?;"
@@ -207,7 +207,7 @@ def emitted_errors(model, source, rust):
     else:
         impls = ("export class AppClient", "export class LastDbClient extends AppClient")
         aliases = ("export { LastDbClient as OwnerClient };",)
-        helpers = ({"constructor", "withAppId", "checkVersion"}, {"constructor", "withAppId", "checkOwnerVersion"})
+        helpers = ({"constructor", "withAppId", "checkVersion", "update"}, {"constructor", "withAppId", "checkOwnerVersion"})
         pattern = r"^  (?:override )?(?:async )?(\w+)\([^\n]*\{\n(.*?)^  \}$"
         guard = "await this.checkOwnerVersion(options);"
         language, key = "TypeScript", "ts_name"

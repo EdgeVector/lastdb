@@ -226,8 +226,18 @@ fn writes_and_reads(client: &Client) -> Result<Vec<String>, String> {
 }
 
 fn conflicts(client: &Client, revisions: &[String]) -> Result<(), String> {
-    let replaced =
-        write(client, vec![replace("a", "open", 10, &revisions[0])]).map_err(|e| text(&e))?;
+    let before = records(first(client, vec![get("a")])?).map_err(|e| text(&e))?;
+    let schema = SchemaName(SCHEMA.to_owned());
+    let mut edit = lastdb_app_client::RecordUpdate::new(schema, &before.records[0]);
+    edit.set.0.insert("n".into(), Value::from(10));
+    let replaced = client
+        .update(edit, &CallOptions::NONE)
+        .map_err(|e| text(&e))?;
+    let after = records(first(client, vec![get("a")])?).map_err(|e| text(&e))?;
+    check(
+        after.records[0].record == item("a", "open", 10),
+        "update keeps the id and marked state when only n changes",
+    )?;
     let fresh = applied(replaced)?;
     check(
         fresh[0] != revisions[0],

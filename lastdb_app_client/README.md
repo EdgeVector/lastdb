@@ -17,8 +17,25 @@ The client is generated from the contract at build time. `build.rs` reads the tw
 documents of the [`lastdb_api`](https://docs.rs/lastdb_api) contract crate and writes
 `$OUT_DIR/generated.rs`: one method for each route of the app socket and the owner socket, and one
 for each action of `/app/v6/x/databases` and `/app/v6/x/mailbox` (`databases_create_action`,
-`mailbox_sign_action`, ...). The TypeScript SDK `@lastdb/app-sdk` has the same methods. The only
-hand-written code is `src/http.rs` and `framing.rs`, which moves the bytes of one request over the socket.
+`mailbox_sign_action`, ...). The TypeScript SDK `@lastdb/app-sdk` has the same methods. The client
+sends each request over the socket using `src/http.rs` and `framing.rs`.
+
+To edit a record, pass the complete row from a read and the same schema and
+database. For a named database, also set `edit.database`.
+
+```rust
+let mut edit = lastdb_app_client::RecordUpdate::new(schema, &row);
+edit.set.0.insert("title".into(), "Plan".into());
+edit.remove.push("color".into());
+let reply = client.update(edit, &lastdb_app_client::CallOptions::NONE)?;
+```
+
+This sends one replacement at the original revision and preserves other fields
+and attachments. A changed local revision returns a conflict. A nested value is
+replaced in full. Use `serde_json::Value::Null` to store null where allowed.
+The SDK copies integer values as integers. For floating-point input, check
+`serde_json::Number::from_f64` before building a value so non-finite numbers
+cannot become null before the SDK receives them.
 
 The generated client is not committed. Inside the LastDB workspace `build.rs` reads
 `contracts/snapshots/lastdb-app-api.openapi.json` and `lastdb-owner-api.openapi.json`. A

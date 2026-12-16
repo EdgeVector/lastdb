@@ -171,8 +171,17 @@ def write_read(app, tag, kept=False):
         require(row and row["revision"] == first and row["key"] == {"hash": name, "range": None}
                 and held(row["record"]) == {"item_id": name, "tag": f"wr-{tag}", "body": "v1"},
                 f"a read did not return the acknowledged create: {row!r}")
-        second = app.write({**item(name, f"wr-{tag}", "v2"), "op": "replace", "revision": first})[0]
-        require(second != first, "a replace kept the revision")
+        sdk = python_sdk()
+        client = sdk["connect_app"](socket_path=str(app.sock), app_id=app.app_id)
+        try:
+            client.update(schema=ITEM, current=row, set={"body": [1 << 64]})
+        except sdk["ContractError"] as error:
+            require("body[0]" in str(error), f"missing field path in {error}")
+        else:
+            raise RuntimeError("an oversized Python integer reached the node")
+        changed = client.update(schema=ITEM, current=row, set={"body": "v2"})
+        require(changed["status"] == "applied" and changed["revisions"][0] != first,
+                "a replace kept the revision")
         revision = app.write(item(gone, None))[0]
         app.write({"schema": ITEM, "op": "delete", "key": {"hash": gone}, "revision": revision})
     row = app.one(ITEM, {"hash": name})
@@ -374,4 +383,4 @@ def errors(app, tag, kept=False):
             f"a refused read did not carry its own error in the one shape: {pages!r}")
 
 
-from app_contract_cases_ext import cleanup_launcher_dirs, ext_manifests  # noqa: E402, F401
+from app_contract_cases_ext import cleanup_launcher_dirs, ext_manifests, python_sdk  # noqa: E402, F401
