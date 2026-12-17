@@ -24,44 +24,19 @@ impl DirectUpload<'_> {
         ctx: &Ctx<'_>,
         cursor: BundleCursor,
     ) -> Result<Option<PreparedBundle>, String> {
-        if ctx.node_hex != ctx.owner_hex
-            || cursor.database != ctx.database
-            || cursor.signer != ctx.identity.signer
-            || cursor.stream != ctx.identity.stream
-        {
-            return Err("direct R2 upload requires the configured owner stream".into());
-        }
         let local = position(ctx).await?;
-        let prepared = if let Some(held) = PendingBundle::resume(
+        let Some(prepared) = stage_next(
+            ctx,
+            cursor,
+            local.seq,
             self.journal,
             self.owner,
             self.generation,
             self.read_key,
-            cursor,
-        )? {
-            held
-        } else {
-            if local.seq.checked_add(1) != Some(cursor.next_mutation_seq) {
-                return Err(
-                    "the direct R2 file cursor does not follow the native upload position".into(),
-                );
-            }
-            let Some(batch) = next_batch(ctx, &[]).await.map_err(|(error, _)| error)? else {
-                return Ok(None);
-            };
-            // The DEV transport does not implicitly move legacy attachment objects.
-            if !batch.files.is_empty() {
-                return Err("direct R2 owner proof does not yet admit attached files".into());
-            }
-            let entries: Vec<_> = batch.entries.iter().collect();
-            PendingBundle::stage(
-                self.journal,
-                self.owner,
-                self.generation,
-                self.read_key,
-                cursor,
-                &entries,
-            )?
+        )
+        .await?
+        else {
+            return Ok(None);
         };
         let last = prepared
             .decoded
@@ -100,6 +75,46 @@ impl DirectUpload<'_> {
         }
         Ok(Some(prepared))
     }
+}
+
+// One staging path for the live DEV writer and the offline fixture. No confirmation here.
+pub(in crate::log_sync::personal) async fn stage_next(
+    ctx: &Ctx<'_>,
+    cursor: BundleCursor,
+    local_seq: u64,
+    journal: &Path,
+    owner: &str,
+    generation: &str,
+    read_key: &[u8; 32],
+) -> Result<Option<PreparedBundle>, String> {
+    if ctx.node_hex != ctx.owner_hex
+        || cursor.database != ctx.database
+        || cursor.signer != ctx.identity.signer
+        || cursor.stream != ctx.identity.stream
+    {
+        return Err("direct R2 upload requires the configured owner stream".into());
+    }
+
+    let prepared =
+        if let Some(held) = PendingBundle::resume(journal, owner, generation, read_key, cursor)? {
+            held
+        } else {
+            if local_seq.checked_add(1) != Some(cursor.next_mutation_seq) {
+                return Err(
+                    "the direct R2 file cursor does not follow the native upload position".into(),
+                );
+            }
+            let Some(batch) = next_batch(ctx, &[]).await.map_err(|(error, _)| error)? else {
+                return Ok(None);
+            };
+            // The DEV transport does not implicitly move legacy attachment objects.
+            if !batch.files.is_empty() {
+                return Err("direct R2 owner proof does not yet admit attached files".into());
+            }
+            let entries: Vec<_> = batch.entries.iter().collect();
+            PendingBundle::stage(journal, owner, generation, read_key, cursor, &entries)?
+        };
+    Ok(Some(prepared))
 }
 
 async fn confirm_admitted(
