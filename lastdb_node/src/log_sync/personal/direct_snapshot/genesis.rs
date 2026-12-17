@@ -350,18 +350,8 @@ pub(crate) async fn stage_dev_genesis_fixture(
         }
         write_record(&host).await?;
         stage_first_record(&host, id, &roster, &paths).await?;
-        let binding = FixtureScope {
-            account_id: hex_lower(&Sha256::digest(identity.signer.as_bytes())[..16]),
-            signer: identity.signer.to_hex(),
-            owner_locator: replay.owner.clone(),
-            database: id,
-        };
-        let path = root.join("direct-r2-scope.json");
-        let nonce = hex_lower(&rand::random::<[u8; 32]>());
-        if !crate::log_sync::direct_r2::persist_new(&path, &nonce, &binding)? {
-            return Err("direct R2 fixture scope already exists".into());
-        }
         replay.verify_fixture(root, &seed, &roster)?;
+        replay.save_scope(root, &seed)?;
         Ok(id.to_owned())
     }
     .await;

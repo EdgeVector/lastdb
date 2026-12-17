@@ -16,6 +16,26 @@ use std::path::Path;
 use zeroize::Zeroizing;
 
 impl DevGenesisJournal {
+    fn binding(&self, scope: &SnapshotScope<'_>) -> FixtureScope<'_> {
+        let owner = scope.owner();
+        FixtureScope {
+            account_id: hex_lower(&Sha256::digest(owner.as_bytes())[..16]),
+            signer: owner.to_hex(),
+            owner_locator: self.owner.clone(),
+            database: &self.database_id,
+        }
+    }
+
+    pub(super) fn save_scope(&self, root: &Path, seed: &[u8; 32]) -> Result<(), String> {
+        let binding = self.binding(&SnapshotScope::from_seed(seed));
+        let path = root.join("direct-r2-scope.json");
+        let nonce = hex_lower(&rand::random::<[u8; 32]>());
+        if !persist_new(&path, &nonce, &binding)? {
+            return Err("direct R2 fixture scope already exists".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn verify_fixture(
         &self,
         root: &Path,
@@ -94,12 +114,7 @@ impl DevGenesisJournal {
         let scope = SnapshotScope::from_seed(&seed);
         let owner = scope.owner();
         let id = &self.database_id;
-        let binding = FixtureScope {
-            account_id: hex_lower(&Sha256::digest(owner.as_bytes())[..16]),
-            signer: owner.to_hex(),
-            owner_locator: self.owner.clone(),
-            database: id,
-        };
+        let binding = self.binding(&scope);
         let bytes = serde_json::to_vec(&binding).map_err(|_| "invalid fixture scope")?;
         if hex_lower(&Sha256::digest(bytes)) != approved || host.owned.default_id() != id {
             return Err("fixture differs from reviewed binding".into());
