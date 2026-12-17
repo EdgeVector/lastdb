@@ -3,6 +3,8 @@ use super::{hex_lower, ObjectKey, OwnedDatabase, SnapshotScope, StreamRegistry};
 use crate::log_sync::personal::direct_capture::CapturedOwnerSnapshot;
 use sha2::{Digest, Sha256};
 
+mod second;
+
 /// Restartable, bounded genesis upload plan. Keep it until the disposable proof finishes.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct DevGenesisJournal {
@@ -354,7 +356,8 @@ pub async fn stage_dev_genesis_fixture(
         if replay.database_id != id {
             return Err("direct R2 genesis fixture journal identity changed".into());
         }
-        stage_fixture_record(&host, id, &roster, &paths, write_record).await?;
+        let first = stage_fixture_record(&host, id, &roster, &paths, write_record).await?;
+        second::stage_second_writer(root, &seed, &replay, &first, write_record).await?;
         let binding = FixtureScope {
             account_id: hex_lower(&Sha256::digest(identity.signer.as_bytes())[..16]),
             signer: identity.signer.to_hex(),
@@ -392,7 +395,7 @@ async fn stage_fixture_record(
     roster: &StreamRegistry,
     paths: &crate::log_sync::direct_r2::DevPaths,
     write_record: FixtureRecordWrite,
-) -> Result<(), String> {
+) -> Result<String, String> {
     write_record(host).await?;
     let bundle =
         crate::log_sync::direct_r2::stage_dev_first_bundle(host, id, roster, paths).await?;
@@ -402,5 +405,5 @@ async fn stage_fixture_record(
             "offline fixture did not separate the file index from native edit sequence".into(),
         );
     }
-    Ok(())
+    Ok(next.stream.to_hex())
 }
