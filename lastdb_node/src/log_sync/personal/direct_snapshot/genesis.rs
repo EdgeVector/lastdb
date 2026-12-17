@@ -3,6 +3,8 @@ use super::{hex_lower, ObjectKey, OwnedDatabase, SnapshotScope, StreamRegistry};
 use crate::log_sync::personal::direct_capture::CapturedOwnerSnapshot;
 use sha2::{Digest, Sha256};
 
+mod second;
+
 /// Restartable, bounded genesis upload plan. Keep it until the disposable proof finishes.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct DevGenesisJournal {
@@ -270,7 +272,7 @@ pub async fn stage_dev_native_genesis(
 /// Refuses nonempty directories, missing native creation or unverified snapshots.
 pub(crate) async fn stage_dev_genesis_fixture(
     root: &std::path::Path,
-    write_record: impl std::ops::AsyncFnOnce(&crate::host::Host) -> Result<(), String>,
+    write_record: impl std::ops::AsyncFn(&crate::host::Host) -> Result<(), String>,
 ) -> Result<String, String> {
     use crate::log_sync::direct_r2::{DevPaths, OwnerProgress};
     use relay_protocol::r2_sync::RegisteredStream;
@@ -348,7 +350,8 @@ pub(crate) async fn stage_dev_genesis_fixture(
             return Err("direct R2 genesis fixture journal identity changed".into());
         }
         write_record(&host).await?;
-        stage_first_record(&host, id, &roster, &paths).await?;
+        let first_stream = stage_first_record(&host, id, &roster, &paths).await?;
+        second::stage_second_writer(root, &seed, &replay, &first_stream, &write_record).await?;
         let binding = FixtureScope {
             account_id: hex_lower(&Sha256::digest(identity.signer.as_bytes())[..16]),
             signer: identity.signer.to_hex(),
@@ -385,7 +388,7 @@ async fn stage_first_record(
     id: &str,
     roster: &StreamRegistry,
     paths: &crate::log_sync::direct_r2::DevPaths,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let bundle =
         crate::log_sync::direct_r2::stage_dev_first_bundle(host, id, roster, paths).await?;
     let next = bundle.decoded.next();
@@ -394,5 +397,5 @@ async fn stage_first_record(
             "offline fixture did not separate the file index from native edit sequence".into(),
         );
     }
-    Ok(())
+    Ok(next.stream.to_hex())
 }

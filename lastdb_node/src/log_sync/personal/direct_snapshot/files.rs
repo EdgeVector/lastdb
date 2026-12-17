@@ -126,31 +126,12 @@ impl SnapshotScope<'_> {
             else {
                 return Err("direct R2 snapshot is missing a signed file dependency".into());
             };
-            let plain = open_object(&path, &key, &raw.bytes).map_err(|error| error.to_string())?;
-            verify_plain(file, &plain)?;
-            if file.path == disk_format::layout::LAYOUT_FILE
-                && !matches!(
-                    disk_format::snapshot::read_layout(&plain),
-                    disk_format::snapshot::Layout::Known
-                )
-            {
-                return Err("direct R2 snapshot has an unknown or damaged native layout".into());
-            }
-            let mut target = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(disk_format::layout::PRIVATE_FILE_MODE)
-                .open(data.join(&file.path))
-                .map_err(|error| error.to_string())?;
-            target
-                .write_all(&plain)
-                .and_then(|()| target.sync_all())
-                .map_err(|error| error.to_string())?;
+            install_verified_file(data, file, &path, &key, &raw.bytes)?;
         }
         native::sync_layout(data).map_err(|error| error.to_string())
     }
 
-    fn file_path(
+    pub(super) fn file_path(
         &self,
         id: &str,
         generation: &str,
@@ -166,4 +147,34 @@ impl SnapshotScope<'_> {
             &snapshot_file_id(key, &digest),
         )
     }
+}
+
+pub(super) fn install_verified_file(
+    data: &Path,
+    file: &SnapshotFileEntry,
+    path: &ObjectKey,
+    key: &[u8; 32],
+    sealed: &[u8],
+) -> Result<(), String> {
+    let plain = open_object(path, key, sealed).map_err(|error| error.to_string())?;
+    verify_plain(file, &plain)?;
+    if file.path == disk_format::layout::LAYOUT_FILE
+        && !matches!(
+            disk_format::snapshot::read_layout(&plain),
+            disk_format::snapshot::Layout::Known
+        )
+    {
+        return Err("direct R2 snapshot has an unknown or damaged native layout".into());
+    }
+    let mut target = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(disk_format::layout::PRIVATE_FILE_MODE)
+        .open(data.join(&file.path))
+        .map_err(|error| error.to_string())?;
+    target
+        .write_all(&plain)
+        .and_then(|()| target.sync_all())
+        .map_err(|error| error.to_string())?;
+    Ok(())
 }
