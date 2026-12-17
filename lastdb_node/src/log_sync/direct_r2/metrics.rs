@@ -55,15 +55,14 @@ impl Trace {
     }
 
     fn advance(&mut self, event: Event) {
+        use Stage::{FirstPublication, Idle};
+
         let now = Instant::now();
         self.stage = match (self.stage, event) {
-            // A/1 is an untimed publication through the same OwnerTurn.
-            // Count its operations and require it exactly once before B/1.
-            (Stage::FirstPublication, Event::Published) => Stage::Idle,
-            (Stage::Idle, Event::Edited) if self.samples.len() < 2 => Stage::Edited(now),
-            // Only the two forced handoffs have a live edit clock. Recovery
-            // also reads bundles, and must never start a timing sample.
-            (Stage::Idle, Event::Found(_)) => Stage::Idle,
+            // Count A/1 exactly once. Restore reads outside a handoff
+            // also count toward traffic without starting a sample.
+            (FirstPublication, Event::Published) | (Idle, Event::Found(_)) => Idle,
+            (Idle, Event::Edited) if self.samples.len() < 2 => Stage::Edited(now),
             (Stage::Edited(edit), Event::Published) => Stage::Published(edit, now),
             (Stage::Published(edit, sent), Event::Found(poll)) if sent <= poll => {
                 Stage::Found(edit, sent, poll, now)
@@ -75,7 +74,7 @@ impl Trace {
                     found.duration_since(poll).as_micros(),
                     now.duration_since(found).as_micros(),
                 ]);
-                Stage::Idle
+                Idle
             }
             _ => Stage::Invalid,
         };
