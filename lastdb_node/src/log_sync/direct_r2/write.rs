@@ -162,6 +162,12 @@ impl DirectWriter {
             WriteBeginAnswer::Committed { receipt } => {
                 return Ok(WriteOutcome::Committed(checked_receipt(&begin, receipt)?));
             }
+            WriteBeginAnswer::BundleConflict => {
+                if !matches!(&begin.target, WriteTarget::Bundle { .. }) {
+                    return Err("direct R2 bundle conflict on a non-bundle target".into());
+                }
+                return Ok(WriteOutcome::CloneConflict);
+            }
             WriteBeginAnswer::Upload { upload } => {
                 let path = format!("{}{}", self.bucket.path(), key.as_str());
                 self.send_put(upload, &path, &begin, &STANDARD.encode(digest), bytes)

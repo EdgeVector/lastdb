@@ -204,12 +204,46 @@ pub struct WriteReceipt {
     pub etag: String,
 }
 
-/// Give the writer a presigned PUT or the receipt from an already settled identical lease.
+/// Authorize a PUT, replay a confirmed receipt, or stop a divergent stream writer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum WriteBeginAnswer {
-    Upload { upload: Upload },
-    Committed { receipt: WriteReceipt },
+    Upload {
+        upload: Upload,
+    },
+    Committed {
+        receipt: WriteReceipt,
+    },
+    /// A different ciphertext has already been confirmed at this exact bundle key.
+    /// An unsettled lease or a stale metadata ETag is not a clone conflict.
+    BundleConflict,
+}
+
+impl WriteBegin {
+    /// Compare an authenticated request with a settled lease in the same account.
+    /// Only immutable bundle receipts are reusable across upload IDs. A pending
+    /// reservation cannot establish that a competing writer has published.
+    #[must_use]
+    pub fn settled_bundle(&self, prior: &Self, receipt: &WriteReceipt) -> Option<WriteBeginAnswer> {
+        if !matches!(&self.target, WriteTarget::Bundle { .. })
+            || self.target != prior.target
+            || self.owner_locator != prior.owner_locator
+            || self.condition != WriteCondition::CreateOnly
+            || prior.condition != WriteCondition::CreateOnly
+            || receipt.blob_id != prior.blob_id
+            || receipt.bytes != prior.bytes
+            || receipt.etag.is_empty()
+        {
+            return None;
+        }
+        if receipt.blob_id == self.blob_id && receipt.bytes == self.bytes {
+            Some(WriteBeginAnswer::Committed {
+                receipt: receipt.clone(),
+            })
+        } else {
+            Some(WriteBeginAnswer::BundleConflict)
+        }
+    }
 }
 
 /// The result of checking a lease against the authoritative object store.
