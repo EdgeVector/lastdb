@@ -59,16 +59,31 @@ impl RelayClient {
         let file = fs::File::open(source)
             .await
             .map_err(|e| format!("blob file: {e}"))?;
-        self.blob_put_file(database_id, blob_id, file).await
+        self.put_file(database_id, blob_id, file, None).await
     }
 
-    /// The same as [`Self::blob_put`] for a file that is already open, read from
-    /// its current position to its end. A snapshot holds its files open.
-    pub(super) async fn blob_put_file(
+    /// Snapshot files are already open. Record attachments use the default placement.
+    pub(super) async fn put_snapshot_file(
+        &self,
+        database_id: &str,
+        blob_id: &str,
+        file: fs::File,
+    ) -> Result<(), String> {
+        self.put_file(
+            database_id,
+            blob_id,
+            file,
+            Some(relay_protocol::RECOVERY_PLACEMENT),
+        )
+        .await
+    }
+
+    async fn put_file(
         &self,
         database_id: &str,
         blob_id: &str,
         mut file: fs::File,
+        placement: Option<(&'static str, &'static str)>,
     ) -> Result<(), String> {
         let len = file
             .metadata()
@@ -80,12 +95,13 @@ impl RelayClient {
             .await
             .map_err(|e| format!("blob file: {e}"))?;
         let size = len.saturating_sub(start);
-        self.put_source(database_id, blob_id, size, RawSource::File(file, start))
+        let source = RawSource::File(file, start);
+        self.put_source(database_id, blob_id, size, source, placement)
             .await
     }
 
-    /// Put `data` on the relay in memory without staging a temporary file on disk.
-    pub(super) async fn blob_put_bytes(
+    /// In-memory snapshot manifests, snapshot files and signed mutation segments.
+    pub(super) async fn put_recovery_bytes(
         &self,
         database_id: &str,
         blob_id: &str,
@@ -96,6 +112,7 @@ impl RelayClient {
             blob_id,
             data.len() as u64,
             RawSource::Bytes(data),
+            Some(relay_protocol::RECOVERY_PLACEMENT),
         )
         .await
     }
@@ -106,8 +123,12 @@ impl RelayClient {
         blob_id: &str,
         size: u64,
         raw: RawSource<'_>,
+        placement: Option<(&'static str, &'static str)>,
     ) -> Result<(), String> {
-        let Some((url, headers)) = self.begin_upload(database_id, blob_id, size).await? else {
+        let upload = self
+            .begin_upload(database_id, blob_id, size, placement)
+            .await?;
+        let Some((url, headers)) = upload else {
             return Ok(());
         };
         let source = match raw {
@@ -128,6 +149,7 @@ impl RelayClient {
         database_id: &str,
         blob_id: &str,
         size: u64,
+        placement: Option<(&'static str, &'static str)>,
     ) -> Result<Option<(String, Vec<(HeaderName, HeaderValue)>)>, String> {
         let request = BlobPutRequest {
             database_id: database_id.to_owned(),
@@ -136,7 +158,7 @@ impl RelayClient {
             stage: BlobPutStage::Begin,
         };
         let begin = self
-            .call_tracked::<BlobPut>(&request)
+            .call_with_placement::<BlobPut>(&request, placement)
             .await
             .map(|(answer, _)| answer)
             .map_err(|error| {

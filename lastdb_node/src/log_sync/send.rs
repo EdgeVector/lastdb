@@ -219,7 +219,7 @@ async fn send_segment(
     loop {
         tried += 1;
         client
-            .blob_put_bytes(database_id, &encoded.append.blob_id, &encoded.bytes)
+            .put_recovery_bytes(database_id, &encoded.append.blob_id, &encoded.bytes)
             .await?;
         match client
             .append_segment(database_id, &encoded.append, entries)

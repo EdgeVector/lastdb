@@ -4,6 +4,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// Optional HTTP placement preference on a blob begin, outside the signed JSON.
+/// A relay may ignore it. It never authorizes a write, identifies a provider,
+/// changes the digest or the charge, or overrides a previously bound location.
+pub const RECOVERY_PLACEMENT: (&str, &str) = ("x-lastdb-blob-placement", "recovery");
+
 /// The two steps of a `blob.put`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

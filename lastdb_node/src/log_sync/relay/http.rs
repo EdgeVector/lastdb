@@ -113,6 +113,14 @@ impl RelayClient {
         &self,
         request: &E::Request,
     ) -> Result<(E::Answer, bool), CallError> {
+        self.call_with_placement::<E>(request, None).await
+    }
+
+    pub(in crate::log_sync) async fn call_with_placement<E: Endpoint>(
+        &self,
+        request: &E::Request,
+        placement: Option<(&'static str, &'static str)>,
+    ) -> Result<(E::Answer, bool), CallError> {
         let path = E::ROUTE.path();
         let database_id = E::database_id(request);
         self.permanent
@@ -135,6 +143,9 @@ impl RelayClient {
                 &raw,
             );
             let mut req = self.http.post(&url).body(raw.clone());
+            if let Some((name, value)) = placement {
+                req = req.header(name, value);
+            }
             for (name, value) in headers {
                 req = req.header(name, value);
             }

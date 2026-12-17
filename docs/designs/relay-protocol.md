@@ -544,6 +544,14 @@ emitting `bundle` entries.)
 
 ### `blob.put` / `blob.get`
 
+On begin, the node sends the optional HTTP preference
+`x-lastdb-blob-placement: recovery` for snapshot files, manifests and mutation
+segments. Ordinary record files omit it. This is an untrusted placement hint
+outside the signed request, never a provider address, credential, access rule or
+retention decision. Ignoring or stripping it is safe. The same grant, digest,
+quota, verification and cleanup rules apply. A committed object keeps its
+location, including when another use of its digest prefers a different class.
+
 Blob keys are scoped per `database_id`, content-addressed by sha256 of
 the stored (encrypted) bytes. Bundle writers `blob.put` the encrypted
 bundle body (presigned; parallel or multipart allowed) **before**
