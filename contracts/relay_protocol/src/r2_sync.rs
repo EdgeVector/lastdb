@@ -216,7 +216,6 @@ impl LatestSnapshot {
 pub struct RegisteredStream {
     pub stream: String,
     pub signer: String,
-    pub device_id: String,
     pub first_seq: u64,
 }
 
@@ -242,7 +241,6 @@ impl StreamRegistry {
                 return Err("direct R2 roster repeats a stream".into());
             }
             hex(&stream.signer)?;
-            hex(&stream.device_id)?;
             nonzero(stream.first_seq)?;
         }
         Ok(())
