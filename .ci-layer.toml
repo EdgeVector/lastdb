@@ -4,3 +4,17 @@ layer = "core"
 depends_on = []
 # publishes_to: repositories this one's release writes its own build to.
 publishes_to = ["homebrew-lastdb"]
+# Core release metadata, publication and receiver-side qualification.
+publication_paths = [
+  ".github/workflows/node-list-publish.yml",
+  "scripts/release/node_list_release.py",
+  "scripts/release/stable_qualification.py",
+  "scripts/release/stable_receive.py",
+  "scripts/release/stable_tap.py",
+]
+# Fetch earlier signed core binaries for on-disk upgrade compatibility.
+release_paths = [
+  "scripts/operations/dev_session_quickstart.py",
+  "scripts/operations/upgrade_apps_proof.py",
+  "scripts/operations/upgrade_stable.py",
+]

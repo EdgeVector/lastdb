@@ -207,6 +207,7 @@ class Session:
         if name in self.state["connected"]:
             return
         home = self.home(name)
+        # repo-layer-check-ok: Developer opt-in only. CI starts the local reference relay.
         result = subprocess.run([str(self.cli), "--data-dir", str(home), "cloud", "connect", "--dev", "--json"],
                                 env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, check=True, timeout=120)
         report = json.loads(result.stdout)
