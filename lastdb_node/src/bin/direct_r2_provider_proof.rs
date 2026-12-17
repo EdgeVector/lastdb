@@ -52,7 +52,9 @@ fn root() -> Result<PathBuf, String> {
     let mut args = std::env::args_os().skip(1);
     let root = PathBuf::from(args.next().ok_or("missing disposable fixture root")?);
     let runner = PathBuf::from(std::env::var_os("RUNNER_TEMP").ok_or("missing runner temp root")?);
-    let meta = root.symlink_metadata().map_err(|_| "missing disposable fixture root")?;
+    let meta = root
+        .symlink_metadata()
+        .map_err(|_| "missing disposable fixture root")?;
     if args.next().is_some()
         || !root.is_absolute()
         || root.canonicalize().map_err(|_| "invalid disposable root")? != root
@@ -80,6 +82,18 @@ fn endpoint(var: &str) -> Result<reqwest::Url, String> {
     Ok(u)
 }
 
+fn pinned_id(var: &str, len: usize, hex: bool) -> Result<String, String> {
+    let id = std::env::var(var).map_err(|_| "missing independently pinned DEV endpoint ID")?;
+    if id.len() != len
+        || !id.bytes().all(|c| {
+            c.is_ascii_digit() || (c.is_ascii_lowercase() && (!hex || c <= b'f'))
+        })
+    {
+        return Err("invalid independently pinned DEV endpoint ID".into());
+    }
+    Ok(id)
+}
+
 fn enforce_scope(scope: &Scope, seed: &[u8; 32], journal: &JournalScope) -> Result<(), String> {
     let signer = SigningKey::from_bytes(seed).verifying_key().to_bytes();
     if scope.signer != hex_lower(&signer)
@@ -87,8 +101,10 @@ fn enforce_scope(scope: &Scope, seed: &[u8; 32], journal: &JournalScope) -> Resu
         || scope.account_id != hex_lower(&Sha256::digest(signer)[..16])
         || journal.owner != scope.owner_locator
         || journal.database_id != scope.database
-        || std::env::var("LASTDB_DIRECT_R2_PROOF_ACCOUNT").as_deref() != Ok(scope.account_id.as_str())
-        || std::env::var("LASTDB_DIRECT_R2_PROOF_DATABASE").as_deref() != Ok(scope.database.as_str())
+        || std::env::var("LASTDB_DIRECT_R2_PROOF_ACCOUNT").as_deref()
+            != Ok(scope.account_id.as_str())
+        || std::env::var("LASTDB_DIRECT_R2_PROOF_DATABASE").as_deref()
+            != Ok(scope.database.as_str())
     {
         return Err("direct R2 fixture does not match the separately pinned DEV scope".into());
     }
@@ -101,11 +117,13 @@ async fn run() -> Result<(), String> {
     let journal_path = root.join("direct-r2-genesis.json");
     let journal: JournalScope = read_json(&journal_path, 4 * 1024 * 1024)?;
     let mut seed = Zeroizing::new([0; 32]);
-    let mut src = std::fs::File::open(root.join(IDENTITY_KEY_FILE))
-        .map_err(|_| "missing disposable seed")?;
-    src.read_exact(&mut seed[..]).map_err(|_| "invalid disposable seed")?;
+    let mut src =
+        std::fs::File::open(root.join(IDENTITY_KEY_FILE)).map_err(|_| "missing disposable seed")?;
+    src.read_exact(&mut seed[..])
+        .map_err(|_| "invalid disposable seed")?;
     enforce_scope(&scope, &seed, &journal)?;
-    let stream = std::env::var("LASTDB_DIRECT_R2_PROOF_STREAM").map_err(|_| "missing writer stream")?;
+    let stream =
+        std::env::var("LASTDB_DIRECT_R2_PROOF_STREAM").map_err(|_| "missing writer stream")?;
     let database = DatabaseId::from_hex(&scope.database).map_err(|_| "invalid DEV database")?;
     let cursor = BundleCursor {
         database,
@@ -118,43 +136,68 @@ async fn run() -> Result<(), String> {
     let db_bytes = relay_protocol::decode_hex32(&scope.database).ok_or("invalid database")?;
     let key = fold_db::crypto::unified::read_key(&seed, &db_bytes);
     let pending = PendingBundle::resume(
-        &root.join("direct-r2-bundle.json"), &scope.owner_locator, &journal.generation, &key, cursor,
-    )?.ok_or("offline fixture has no staged first bundle")?;
+        &root.join("direct-r2-bundle.json"),
+        &scope.owner_locator,
+        &journal.generation,
+        &key,
+        cursor,
+    )?
+    .ok_or("offline fixture has no staged first bundle")?;
     let read = endpoint("LASTDB_DIRECT_R2_PROOF_READ_ORIGIN")?;
     let admission = endpoint("LASTDB_DIRECT_R2_PROOF_ADMISSION_ORIGIN")?;
     let s3 = endpoint("LASTDB_DIRECT_R2_PROOF_S3_BUCKET")?;
-    if !read.host_str().is_some_and(|h| h.ends_with(".dev.lastdb.com"))
-        || !admission.host_str().is_some_and(|h| h.ends_with(".execute-api.us-west-2.amazonaws.com"))
-        || !s3.host_str().is_some_and(|h| h.ends_with(".r2.cloudflarestorage.com"))
-        || s3.path() != "/lastdb-direct-sync-dev/"
+    let api_id = pinned_id("LASTDB_DIRECT_R2_PROOF_ADMISSION_API_ID", 10, false)?;
+    let r2_account = pinned_id("LASTDB_DIRECT_R2_PROOF_R2_ACCOUNT_ID", 32, true)?;
+    if read.as_str() != "https://sync-dev.lastdb.com/"
+        || admission.as_str() != format!("https://{api_id}.execute-api.us-west-2.amazonaws.com/")
+        || s3.as_str()
+            != format!("https://{r2_account}.r2.cloudflarestorage.com/lastdb-direct-sync-dev/")
     {
         return Err("pinned endpoints do not name the dedicated DEV transport".into());
     }
     let reader = DirectRead::new(read.as_str())?;
-    let writer = DirectWriter::new(admission.as_str(), s3.as_str(), SigningKey::from_bytes(&seed))?;
+    let writer = DirectWriter::new(
+        admission.as_str(),
+        s3.as_str(),
+        SigningKey::from_bytes(&seed),
+    )?;
     if !matches!(
-        reader.poll_bundle(&scope.owner_locator, &journal.generation, &key, cursor).await?,
+        reader
+            .poll_bundle(&scope.owner_locator, &journal.generation, &key, cursor)
+            .await?,
         Fetch::Missing
     ) {
         return Err("the disposable key was not missing before publish".into());
     }
-    DevGenesisJournal::load(&journal_path)?.ok_or("offline fixture has no genesis journal")?
-        .publish(&writer).await?;
-    writer.put_bundle(WriteTarget::Bundle {
-        database_id: scope.database,
-        generation: journal.generation.clone(),
-        stream,
-        bundle_index: FIRST_BUNDLE_INDEX,
-    }, &pending).await?.into_receipt()?;
-    let Fetch::Found(decoded) =
-        reader.poll_bundle(&scope.owner_locator, &journal.generation, &key, cursor).await?
+    DevGenesisJournal::load(&journal_path)?
+        .ok_or("offline fixture has no genesis journal")?
+        .publish(&writer)
+        .await?;
+    writer
+        .put_bundle(
+            WriteTarget::Bundle {
+                database_id: scope.database,
+                generation: journal.generation.clone(),
+                stream,
+                bundle_index: FIRST_BUNDLE_INDEX,
+            },
+            &pending,
+        )
+        .await?
+        .into_receipt()?;
+    let Fetch::Found(decoded) = reader
+        .poll_bundle(&scope.owner_locator, &journal.generation, &key, cursor)
+        .await?
     else {
         return Err("confirmed PUT was not visible on the immediately following exact read".into());
     };
     if decoded.next() != pending.decoded.next() || decoded.next().next_mutation_seq <= 2 {
         return Err("visible bundle differs from the unequal-range native fixture".into());
     }
-    println!("{{\"first_file\":1,\"next_file\":2,\"next_mutation\":{}}}", decoded.next().next_mutation_seq);
+    println!(
+        "{{\"first_file\":1,\"next_file\":2,\"next_mutation\":{}}}",
+        decoded.next().next_mutation_seq
+    );
     Ok(())
 }
 
@@ -167,6 +210,8 @@ fn main() -> Result<(), String> {
             tokio::time::timeout(std::time::Duration::from_secs(180), run())
                 .await
                 .map_err(|_| "direct R2 fixture exceeded its time limit")?
-                .map_err(|_| "direct R2 provider proof did not pass; preserve fixture journals".into())
+                .map_err(|_| {
+                    "direct R2 provider proof did not pass; preserve fixture journals".into()
+                })
         })
 }
