@@ -80,7 +80,7 @@ async fn open_direct_change(
 /// Open and apply a direct data entry.
 pub(super) async fn apply_data(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
+    client: Option<&RelayClient>,
     cursor: &mut Cursor,
     (header, data, proposer): (&EntryHeader, &DataBody, Option<NodeKey>),
     next: &ReplayStreamHead,

@@ -24,6 +24,8 @@
 //!   the spool position. The next turn sends the entries once more, the relay
 //!   answers with duplicates, and the spool confirms.
 
+#[cfg(feature = "direct-r2-dev")]
+pub(in crate::log_sync::personal) mod direct;
 use std::sync::Arc;
 
 use fold_db::storage::disk_backup::accepted::{

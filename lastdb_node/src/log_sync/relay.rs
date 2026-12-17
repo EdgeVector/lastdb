@@ -6,6 +6,8 @@ mod http_metrics;
 mod reset;
 mod segments;
 
+#[cfg(feature = "direct-r2-dev")]
+pub(super) use http::sign_headers;
 pub(super) use http::CallError;
 pub(super) use segments::ReadEntry;
 

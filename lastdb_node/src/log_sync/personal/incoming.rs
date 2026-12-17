@@ -39,6 +39,8 @@ use super::{apply, cited, hold, incoming_kinds, member_streams, versions, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
 mod data;
+#[cfg(feature = "direct-r2-dev")]
+pub(in crate::log_sync::personal) mod direct;
 mod file;
 mod merge;
 mod own;
@@ -212,7 +214,7 @@ async fn receive_inner(ctx: &Ctx<'_>, client: &RelayClient, own: bool) -> Receiv
 /// Verify and apply one entry. `false` when it waits for an entry or schema not held yet.
 async fn apply_entry(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
+    client: Option<&RelayClient>,
     cursor: &mut Cursor,
     entry: &SignedEntry,
     applied: &mut Applied,

@@ -1,0 +1,263 @@
+//! Protected DEV coordinator for owner-device direct R2 sync.
+//! The shipping daemon never starts this loop. Callers opt in with `direct-r2-dev`.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use app_identity_crypto::{SigningKey, VerifyingKey};
+use relay_protocol::r2_sync::{RegisteredStream, StreamRegistry, WriteReceipt, WriteTarget};
+
+use super::metadata::MetadataIntent;
+use super::navigation::{NavigationCache, RosterUpdate};
+use super::write::DirectWriter;
+use super::{DirectRead, OwnerProgress, OwnerTurn};
+use crate::host::Host;
+
+/// Spec-aligned DEV intervals. Metadata refresh is independent of bundle polling.
+#[derive(Clone, Debug)]
+pub struct DevSchedule {
+    /// Active bundle polling while recent progress is observed.
+    pub active: Duration,
+    /// Short foreground mode for explicit DEV evaluation.
+    pub foreground: Duration,
+    /// Independent `latest`/`streams` refresh cadence.
+    pub metadata: Duration,
+    /// Upper bound for quiet exponential backoff between bundle turns.
+    pub idle_max: Duration,
+}
+
+impl Default for DevSchedule {
+    fn default() -> Self {
+        Self {
+            active: Duration::from_secs(30),
+            foreground: Duration::from_secs(5),
+            metadata: Duration::from_secs(10 * 60),
+            idle_max: Duration::from_secs(10 * 60),
+        }
+    }
+}
+
+/// Durable journals the coordinator owns for one disposable owner database.
+#[derive(Clone, Debug)]
+pub struct DevPaths {
+    pub bundle_journal: PathBuf,
+    pub cursor_file: PathBuf,
+    pub metadata_journal: PathBuf,
+}
+
+/// One bounded coordinator step. Callers sleep using [`DevStep::wait`] before the next wake.
+#[derive(Clone, Debug)]
+pub struct DevStep {
+    pub bundles: usize,
+    pub wait: Duration,
+    /// Same-stream clone collision: local staged work is preserved and writing stops.
+    pub clone_conflict: bool,
+}
+
+/// Construction inputs for one disposable owner database under an absolute DEV root.
+pub struct DevDriverConfig {
+    pub database_id: String,
+    pub read: DirectRead,
+    pub write: DirectWriter,
+    pub attachment_relay: String,
+    pub paths: DevPaths,
+    pub schedule: DevSchedule,
+    pub signing_key: SigningKey,
+    pub content_key: [u8; 32],
+}
+
+/// Explicit owner-device DEV driver. Never selected by a network response or daemon spawn.
+pub struct DevDriver {
+    database_id: String,
+    read: DirectRead,
+    write: DirectWriter,
+    attachment_relay: String,
+    paths: DevPaths,
+    schedule: DevSchedule,
+    navigation: NavigationCache,
+    progress: OwnerProgress,
+    content_key: [u8; 32],
+    owner_verify: VerifyingKey,
+    signing_key: SigningKey,
+    idle_backoff: Duration,
+    foreground: bool,
+}
+
+impl DevDriver {
+    /// Build a coordinator for one verified disposable owner after a baseline is installed.
+    ///
+    /// # Errors
+    /// Refuses a relative work root, a missing cursor journal, or a scope mismatch.
+    pub fn open(config: DevDriverConfig) -> Result<Self, String> {
+        require_dev_root(
+            config
+                .paths
+                .cursor_file
+                .parent()
+                .ok_or("direct R2 DEV cursor journal needs a parent directory")?,
+        )?;
+        let progress = OwnerProgress::load(&config.paths.cursor_file)?;
+        let owner = relay_protocol::r2_sync::owner_locator(&config.signing_key.to_bytes());
+        let navigation = NavigationCache::new(
+            owner,
+            config.database_id.clone(),
+            progress.creation_id.clone(),
+            progress.generation.clone(),
+            config.schedule.metadata,
+        );
+        Ok(Self {
+            database_id: config.database_id,
+            read: config.read,
+            write: config.write,
+            attachment_relay: config.attachment_relay,
+            paths: config.paths,
+            schedule: config.schedule,
+            navigation,
+            progress,
+            content_key: config.content_key,
+            owner_verify: config.signing_key.verifying_key(),
+            signing_key: config.signing_key,
+            idle_backoff: Duration::from_secs(30),
+            foreground: false,
+        })
+    }
+
+    /// Enter the short foreground polling mode until the next quiet stretch.
+    pub fn wake_foreground(&mut self) {
+        self.foreground = true;
+        self.idle_backoff = self.schedule.active;
+    }
+
+    /// Current authenticated roster after the last successful metadata refresh.
+    #[must_use]
+    pub fn roster(&self) -> Option<&StreamRegistry> {
+        self.navigation.current().map(|held| &held.roster)
+    }
+
+    /// Durable file-cursor journal the coordinator advances after confirmed bundles.
+    #[must_use]
+    pub fn progress(&self) -> &OwnerProgress {
+        &self.progress
+    }
+
+    /// Stage and publish one writer registration through the metadata intent journal.
+    /// Bundle turns do not touch `streams` or `latest`.
+    ///
+    /// # Errors
+    /// Refuses an unverified registry, conflicting stream binding, or unsettled CAS.
+    pub async fn register_stream(
+        &mut self,
+        writer: RegisteredStream,
+    ) -> Result<Option<WriteReceipt>, String> {
+        self.refresh_metadata(true).await?;
+        let Some(update) =
+            self.navigation
+                .prepare_registration(writer, &self.signing_key, &self.content_key)?
+        else {
+            return Ok(None);
+        };
+        let receipt = self.publish_metadata(update).await?;
+        self.refresh_metadata(true).await?;
+        Ok(Some(receipt))
+    }
+
+    /// Publish exact staged metadata bytes. Retries reuse the intent without rebuilding.
+    ///
+    /// # Errors
+    /// Refuses a mismatched unsettled intent or an unsettled write.
+    pub async fn publish_metadata(&self, update: RosterUpdate) -> Result<WriteReceipt, String> {
+        if !matches!(
+            update.target,
+            WriteTarget::Streams { .. } | WriteTarget::Latest { .. }
+        ) {
+            return Err("direct R2 DEV driver only publishes streams or latest metadata".into());
+        }
+        let intent = MetadataIntent::stage(
+            &self.paths.metadata_journal,
+            update.target,
+            update.condition,
+            &update.bytes,
+        )?;
+        intent
+            .publish(&self.paths.metadata_journal, &self.write)
+            .await
+    }
+
+    /// Refresh navigation when due, then run one owner turn against the verified roster.
+    /// Quiet misses do not force a metadata GET; known gaps and wakes do.
+    ///
+    /// # Errors
+    /// Surfaces transport, verification, and clone-collision stops. Local staged work stays.
+    pub async fn step(&mut self, host: &Host, wake: bool) -> Result<DevStep, String> {
+        if wake {
+            self.wake_foreground();
+        }
+        if let Some(pending) = MetadataIntent::load(&self.paths.metadata_journal)? {
+            pending
+                .publish(&self.paths.metadata_journal, &self.write)
+                .await?;
+            self.refresh_metadata(true).await?;
+        }
+        let need_gap_refresh = self.progress.streams.is_empty();
+        self.refresh_metadata(wake || need_gap_refresh).await?;
+        let roster = self
+            .navigation
+            .current()
+            .ok_or("direct R2 DEV driver has no verified stream roster")?
+            .roster
+            .clone();
+        let turn = OwnerTurn {
+            database_id: &self.database_id,
+            read: &self.read,
+            write: &self.write,
+            attachment_relay: &self.attachment_relay,
+            journal: &self.paths.bundle_journal,
+            cursor_file: &self.paths.cursor_file,
+        };
+        match turn.run(host, &roster, &mut self.progress).await {
+            Ok(bundles) => Ok(DevStep {
+                bundles,
+                wait: self.next_wait(bundles > 0),
+                clone_conflict: false,
+            }),
+            Err(error) if error.contains("staged work preserved") => Ok(DevStep {
+                bundles: 0,
+                wait: self.schedule.idle_max,
+                clone_conflict: true,
+            }),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn refresh_metadata(&mut self, immediate: bool) -> Result<(), String> {
+        self.navigation
+            .refresh(&self.read, &self.content_key, &self.owner_verify, immediate)
+            .await
+    }
+
+    fn next_wait(&mut self, progressed: bool) -> Duration {
+        if progressed {
+            self.idle_backoff = self.schedule.active;
+            self.foreground = false;
+            return self.schedule.active;
+        }
+        if self.foreground {
+            self.foreground = false;
+            return self.schedule.foreground;
+        }
+        let wait = self.idle_backoff;
+        self.idle_backoff = (self.idle_backoff.saturating_mul(2)).min(self.schedule.idle_max);
+        wait
+    }
+}
+
+/// Require the coordinator journals to live under an explicit DEV work directory.
+///
+/// # Errors
+/// Refuses a relative or empty root.
+pub fn require_dev_root(root: &Path) -> Result<(), String> {
+    if root.as_os_str().is_empty() || !root.is_absolute() {
+        return Err("direct R2 DEV driver requires an absolute work directory".into());
+    }
+    Ok(())
+}

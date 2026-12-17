@@ -135,7 +135,7 @@ pub(in crate::log_sync::personal) async fn apply_spooled(
             let entry = mutation_log::SignedEntry::from_frame(&item.signed)
                 .map_err(|_| "a spool entry is not a signed entry of this device".to_owned())?;
             cursor.spooled = item.file.map(|file| file.path);
-            if !apply_entry(ctx, client, &mut cursor, &entry, &mut applied).await? {
+            if !apply_entry(ctx, Some(client), &mut cursor, &entry, &mut applied).await? {
                 return Err(
                     "an entry this device signed cites an entry the restored store does not hold yet"
                         .into(),

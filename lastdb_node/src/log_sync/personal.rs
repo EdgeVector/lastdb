@@ -41,8 +41,18 @@ mod catch_up;
 use crate::accepted_body as body;
 pub(super) mod cited;
 mod database;
+#[cfg(feature = "direct-r2-dev")]
+#[allow(
+    dead_code,
+    reason = "direct R2 snapshot primitives await coordinator activation"
+)]
+pub(super) mod direct_snapshot;
 pub(super) use database::upload_identity;
 use database::SyncDatabase;
+#[cfg(feature = "direct-r2-dev")]
+pub(super) mod direct_capture;
+#[cfg(feature = "direct-r2-dev")]
+pub(super) mod direct_turn;
 mod engine;
 mod erase_database;
 pub(super) mod hold;

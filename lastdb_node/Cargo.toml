@@ -37,6 +37,8 @@ sentry-telemetry = ["observability/sentry"]
 # In-process node for an app (the iOS shard client). Compiles out the Unix
 # socket server and peer credentials. Default features stay the shipping daemon.
 embedded = ["fold_db/embedded"]
+# Isolated owner-device qualification only; not enabled in shipped builds.
+direct-r2-dev = ["relay_protocol/direct-r2"]
 # Proof builds only: the node knows and can sign one extra log label, `log.proof-future`, for
 # the proof that a build without it pauses and a build with it resumes (`log-sync-proofs.yml`,
 # job `pause_resume`). No release build turns this on.
