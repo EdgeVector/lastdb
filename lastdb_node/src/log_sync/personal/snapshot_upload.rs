@@ -243,7 +243,7 @@ async fn put_file(
 ) -> Result<(), String> {
     if entry.path == super::recovery_inventory::PATH {
         return client
-            .blob_put_bytes(&ctx.database_id, &entry.blob_id, recovery)
+            .put_recovery_bytes(&ctx.database_id, &entry.blob_id, recovery)
             .await;
     }
     #[cfg(feature = "proof-future-label")]
