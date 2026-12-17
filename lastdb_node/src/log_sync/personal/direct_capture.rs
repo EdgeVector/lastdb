@@ -134,13 +134,13 @@ fn snapshot_cursors(
         .iter()
         .map(|stream| match progress.streams.get(&stream.stream) {
             Some(cursor) if cursor.stream == stream.stream => Ok(cursor.clone()),
-            None if stream.first_mutation_seq == 1 => Ok(SnapshotCursor {
+            Some(_) => Err("direct R2 snapshot cursor names the wrong stream".into()),
+            None => Ok(SnapshotCursor {
                 stream: stream.stream.clone(),
                 next_bundle_index: FIRST_BUNDLE_INDEX,
-                next_mutation_seq: 1,
+                next_mutation_seq: stream.first_mutation_seq,
                 last_entry_id: None,
             }),
-            _ => Err("direct R2 snapshot would omit a required bundle cursor".into()),
         })
         .collect()
 }

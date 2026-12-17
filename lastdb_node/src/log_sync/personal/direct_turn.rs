@@ -184,10 +184,12 @@ fn cursor_of(
                 None => EntryId::from_bytes([0; 32]),
             },
         ),
-        None if stream.first_mutation_seq == 1 => {
-            (FIRST_BUNDLE_INDEX, 1, EntryId::from_bytes([0; 32]))
-        }
-        _ => return Err("direct R2 stream requires a verified snapshot cursor".into()),
+        Some(_) => return Err("direct R2 saved cursor names the wrong stream".into()),
+        None => (
+            FIRST_BUNDLE_INDEX,
+            stream.first_mutation_seq,
+            EntryId::from_bytes([0; 32]),
+        ),
     };
     Ok(BundleCursor {
         database: ctx.database,

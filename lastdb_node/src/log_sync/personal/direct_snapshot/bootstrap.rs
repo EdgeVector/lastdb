@@ -164,17 +164,12 @@ fn progress_of(selected: &SelectedSnapshot) -> Result<OwnerProgress, String> {
         if streams.contains_key(&stream.stream) {
             continue;
         }
-        if stream.first_mutation_seq != 1 {
-            return Err(
-                "a direct R2 writer registered after the snapshot needs a genesis stream".into(),
-            );
-        }
         streams.insert(
             stream.stream.clone(),
             SnapshotCursor {
                 stream: stream.stream.clone(),
                 next_bundle_index: FIRST_BUNDLE_INDEX,
-                next_mutation_seq: 1,
+                next_mutation_seq: stream.first_mutation_seq,
                 last_entry_id: None,
             },
         );

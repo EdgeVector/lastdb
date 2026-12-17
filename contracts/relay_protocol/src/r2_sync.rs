@@ -367,7 +367,8 @@ impl DirectSnapshotManifest {
                         mutations == 0
                     } else {
                         mutations >= files
-                    }) && cursor.last_entry_id.is_some() == (cursor.next_mutation_seq > 1)
+                    }) && cursor.last_entry_id.is_some()
+                        == (cursor.next_mutation_seq > stream.first_mutation_seq)
                 });
             if !valid {
                 return Err("direct R2 snapshot cursor disagrees with stream start".into());
