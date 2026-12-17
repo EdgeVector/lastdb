@@ -278,12 +278,21 @@ def prove(args, relay, out, work, run):
 
         require({r["database_id"] for r in catalog()} == set(new_ids.values()), "owner directory mismatch")
         selected = new_ids[EXTRA]
+        command = [str(new.cli), "--data-dir", str(new.node.home), "cloud", "databases"]
+        env = {**new.cli_env(), "LASTDB_RELAY_URL": url}
+        mismatch = subprocess.run([*command, "--delete", selected, "--confirm", new_ids["(default)"]],
+                                  env=env, capture_output=True, timeout=30, check=False)
+        require(mismatch.returncode != 0 and all(not r["delete_after_ms"] for r in catalog()),
+                "mismatched deletion confirmation changed the account")
         due = catalog("--delete", selected, "--confirm", selected)[0]["delete_after_ms"]
         require(due > 0 and catalog("--delete", selected, "--confirm", selected)[0]["delete_after_ms"] == due,
                 "retry changed deletion deadline")
         pending = {r["database_id"]: r["delete_after_ms"] for r in catalog()}
         require(pending == {i: (due if i == selected else 0) for i in new_ids.values()},
                 "scheduling one cloud deletion affected another database")
+        visible = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30, check=True)
+        require(any(selected in line and "deletion scheduled" in line for line in visible.stdout.splitlines()),
+                "the CLI hid a scheduled deletion")
         require(catalog("--cancel-delete", selected)[0]["delete_after_ms"] == 0, "cancellation failed")
         require(all(not row["delete_after_ms"] for row in catalog()), "pending deletion survived cancellation")
         # Keep one request open through phrase recovery. The owner can
