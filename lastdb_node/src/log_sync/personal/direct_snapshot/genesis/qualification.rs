@@ -192,12 +192,14 @@ impl DevGenesisJournal {
         let writer = DirectWriter::new(relay, bucket, SigningKey::from_bytes(&seed))?;
         let reader = DirectRead::new("https://sync-dev.lastdb.com")?;
         let progress = OwnerProgress::load(&root.join("direct-r2-progress.json"))?;
-        if !committed(&progress, &file)? {
+        let fresh_snapshot = if committed(&progress, &file)? {
+            false
+        } else {
             // The protected private bootstrap has already admitted the exact
             // creation. The isolated API exposes only direct begin and commit.
             self.verified_creation(host, &scope).await?;
-            self.publish(&writer).await?;
-        }
+            self.qualify_snapshot(root, &writer, &reader).await?
+        };
         let inventory = scope
             .discover(&reader)
             .await?
@@ -226,7 +228,8 @@ impl DevGenesisJournal {
             journal: &journal,
             cursor_file: &cursor_file,
         };
-        confirm_first(&turn, host, &roster, &file, root).await
+        let fresh_file = confirm_first(&turn, host, &roster, &file, root).await?;
+        Ok(fresh_snapshot && fresh_file)
     }
 }
 

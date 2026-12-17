@@ -2,6 +2,7 @@
 use super::{hex_lower, ObjectKey, OwnedDatabase, SnapshotScope, StreamRegistry};
 use crate::log_sync::personal::direct_capture::CapturedOwnerSnapshot;
 use sha2::{Digest, Sha256};
+mod publication;
 mod qualification;
 
 /// Restartable, bounded genesis upload plan. Keep it until the disposable proof finishes.
@@ -152,58 +153,6 @@ impl DevGenesisJournal {
         serde_json::from_slice(&bytes)
             .map(Some)
             .map_err(|_| "direct R2 genesis journal is malformed".into())
-    }
-
-    /// Confirm one upload at a time: files, manifest, streams, latest, then inventory.
-    /// A failure preserves all ID/byte pairs so the next run can reconcile exactly.
-    ///
-    /// # Errors
-    /// Refuses inconsistent scope, order, or bytes, and stops at the first unsettled lease.
-    pub async fn publish(
-        &self,
-        writer: &crate::log_sync::direct_r2::DirectWriter,
-    ) -> Result<(), String> {
-        use relay_protocol::r2_sync::{WriteCondition, WriteTarget};
-        if writer.owner_locator() != self.owner || !(5..=36).contains(&self.uploads.len()) {
-            return Err("direct R2 genesis journal has an inconsistent owner or count".into());
-        }
-        let cutoff = self.uploads.len() - 4;
-        for (index, upload) in self.uploads.iter().enumerate() {
-            let in_scope = match (&upload.target, index.checked_sub(cutoff)) {
-                (WriteTarget::SnapshotFile { generation, .. }, None)
-                | (WriteTarget::Manifest { generation, .. }, Some(0)) => {
-                    generation == &self.generation
-                }
-                (WriteTarget::Streams { .. }, Some(1))
-                | (WriteTarget::Latest { .. }, Some(2))
-                | (WriteTarget::Inventory, Some(3)) => true,
-                _ => false,
-            };
-            if !in_scope
-                || upload
-                    .target
-                    .database_id()
-                    .is_some_and(|id| id != self.database_id)
-                || !relay_protocol::is_hex64(&upload.upload_id)
-                || upload.sealed.is_empty()
-                || hex_lower(&Sha256::digest(&upload.sealed)) != upload.blob_id
-            {
-                return Err("direct R2 genesis journal failed validation".into());
-            }
-            upload.target.key(&self.owner)?;
-        }
-        for upload in &self.uploads {
-            writer
-                .put_exact(
-                    upload.target.clone(),
-                    WriteCondition::CreateOnly,
-                    &upload.upload_id,
-                    &upload.sealed,
-                )
-                .await?
-                .into_receipt()?;
-        }
-        Ok(())
     }
 }
 
