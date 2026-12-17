@@ -73,6 +73,10 @@ fn physical_path(path: &Path) -> Option<PathBuf> {
     None
 }
 
+pub(super) fn hosted_job() -> bool {
+    set("GITHUB_ACTIONS") && !super::send::local_capture()
+}
+
 pub(super) fn exclusion(home: &Path) -> Option<&'static str> {
     if super::send::disabled() {
         return Some("invalid_destination");
@@ -94,9 +98,6 @@ pub(super) fn exclusion(home: &Path) -> Option<&'static str> {
     // cannot send to a cloud endpoint or attach an id to a checkout.
     if super::send::local_capture() {
         return None;
-    }
-    if set("GITHUB_ACTIONS") {
-        return Some("ci");
     }
     if set("LASTDB_ISOLATED_COPY") {
         return Some("isolated_copy");

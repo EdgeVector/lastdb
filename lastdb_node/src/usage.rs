@@ -51,32 +51,48 @@ fn is_off_word(raw: &str) -> bool {
 /// opt-out marker, and eligibility of the home itself.
 #[must_use]
 pub fn resolve(home: &Path) -> State {
-    let off = |source| State {
-        enabled: false,
-        source,
-    };
-    if std::env::var("CI").is_ok_and(|v| !v.is_empty()) {
-        return off("ci");
+    match eligible_environment(home) {
+        Ok(_) => State {
+            enabled: true,
+            source: "default",
+        },
+        Err(source) => State {
+            enabled: false,
+            source,
+        },
+    }
+}
+
+fn opt_out() -> Option<&'static str> {
+    if std::env::var("CI").is_ok_and(|v| !v.is_empty()) || scope::hosted_job() {
+        return Some("ci");
     }
     if observability::do_not_track_set() {
-        return off("do_not_track");
+        return Some("do_not_track");
     }
     if std::env::var(observability::USER_TELEMETRY_ENV).is_ok_and(|v| is_off_word(&v)) {
-        return off("env");
+        return Some("env");
+    }
+    None
+}
+
+// A skipped event must leave the daily marker available to a later eligible
+// command. Resolve the destination before setup or daily_active can mark today.
+fn eligible_environment(home: &Path) -> Result<Environment, &'static str> {
+    if let Some(source) = opt_out() {
+        return Err(source);
     }
     if fs::symlink_metadata(dir(home).join(OFF_FILE)).is_ok_and(|m| m.is_file()) {
-        return off("home_file");
+        return Err("home_file");
     }
     if let Some(source) = scope::exclusion(home) {
-        return off(source);
+        return Err(source);
     }
-    if dir(home).join(DEV_FILE).exists() && environment(home) != Some(Environment::Dev) {
-        return off("dev_home");
+    let selected = environment(home).ok_or("unknown_environment")?;
+    if selected == Environment::Prod && dir(home).join(DEV_FILE).exists() {
+        return Err("dev_home");
     }
-    State {
-        enabled: true,
-        source: "default",
-    }
+    Ok(selected)
 }
 
 fn private_dir(home: &Path) -> Result<PathBuf, String> {
@@ -150,8 +166,7 @@ pub fn record_setup_scope(home: &Path) {
 /// no telemetry directory yet; after that the home's own setting (`lastdb telemetry usage
 /// on|off`) decides. A home that does not exist is made only when `create` is set.
 pub fn record_env_opt_out(home: &Path, create: bool) {
-    let state = resolve(home);
-    if state.enabled || !matches!(state.source, "ci" | "do_not_track" | "env") {
+    if opt_out().is_none() {
         return;
     }
     if dir(home).exists() || !(home.is_dir() || (create && private_home(home))) {
@@ -240,10 +255,10 @@ fn environment(home: &Path) -> Option<Environment> {
 /// Send one event, only when usage is on and the home exists. Returns at once.
 /// Call [`finish`] before the process exits.
 pub fn emit(home: &Path, event: &str, props: &[(&str, PropValue)]) {
-    if !home.is_dir() || !resolve(home).enabled {
+    if !home.is_dir() {
         return;
     }
-    let Some(env) = environment(home) else {
+    let Ok(env) = eligible_environment(home) else {
         return;
     };
     let Ok(id) = install_id(home) else {
@@ -256,10 +271,10 @@ pub fn emit(home: &Path, event: &str, props: &[(&str, PropValue)]) {
 /// install id. `None` when usage counts are off or the home has no id and cannot make one.
 #[must_use]
 pub fn checkout_link(home: &Path) -> Option<lastdb_cloud_api::auth::UsageLink> {
-    if !home.is_dir() || !resolve(home).enabled || send::local_capture() {
+    if !home.is_dir() || send::local_capture() {
         return None;
     }
-    environment(home)?;
+    eligible_environment(home).ok()?;
     Some(send::link(install_id(home).ok()?))
 }
 

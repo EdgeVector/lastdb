@@ -61,7 +61,7 @@ pub fn mark_today(home: &Path) {
 
 /// Send `daily_active` if none went out today for this home.
 pub fn daily_active(home: &Path) {
-    if !home.is_dir() || !resolve(home).enabled {
+    if !home.is_dir() {
         return;
     }
     let marker = dir(home).join(DAY_FILE);
@@ -69,7 +69,8 @@ pub fn daily_active(home: &Path) {
     if fs::read_to_string(&marker).is_ok_and(|t| t.trim() == day) {
         return;
     }
-    if super::private_dir(home).is_err()
+    if !resolve(home).enabled
+        || super::private_dir(home).is_err()
         || super::write_private(&marker, &format!("{day}\n")).is_err()
     {
         return;
