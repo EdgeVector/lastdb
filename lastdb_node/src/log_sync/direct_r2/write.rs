@@ -61,6 +61,10 @@ pub struct DirectWriter {
 }
 
 impl DirectWriter {
+    pub(in crate::log_sync) fn owner_locator(&self) -> &str {
+        &self.owner_locator
+    }
+
     /// Configure the write authority. The bucket must be a dedicated HTTPS S3 path-style endpoint.
     ///
     /// # Errors

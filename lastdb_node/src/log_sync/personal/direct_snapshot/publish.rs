@@ -161,3 +161,214 @@ fn verify_replacement(
     }
     Ok(())
 }
+
+/// Restartable, bounded genesis upload plan. Keep it until the disposable proof finishes.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct DevGenesisJournal {
+    owner: String,
+    database_id: String,
+    creation_id: String,
+    generation: String,
+    uploads: Vec<GenesisUpload>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct GenesisUpload {
+    target: relay_protocol::r2_sync::WriteTarget,
+    upload_id: String,
+    blob_id: String,
+    sealed: Vec<u8>,
+}
+
+// Narrow fixture limit, not the normal snapshot file limit.
+const GENESIS_LIMIT: usize = 4 * 1024 * 1024;
+
+impl DevGenesisJournal {
+    /// Stage an exact create-only publication sequence from a previously verified native cut.
+    /// Pass an exclusive scratch journal path. On restart, use the same path and identity.
+    ///
+    /// # Errors
+    /// Refuses a mismatched scope, oversized fixture or unavailable journal.
+    pub fn stage(
+        path: &std::path::Path,
+        seed: &[u8; 32],
+        database_id: &str,
+        captured: &CapturedOwnerSnapshot,
+        roster: &StreamRegistry,
+    ) -> Result<Self, String> {
+        use relay_protocol::r2_sync::WriteTarget;
+        let scope = SnapshotScope::from_seed(seed);
+        let manifest = captured.manifest();
+        if let Some(existing) = Self::load(path)? {
+            if existing.owner != scope.locator
+                || existing.database_id != database_id
+                || existing.creation_id != manifest.creation_id
+                || existing.generation != manifest.generation
+            {
+                return Err("direct R2 genesis journal names a different scope".into());
+            }
+            return Ok(existing);
+        }
+        if manifest.files.len() > 32
+            || manifest
+                .files
+                .iter()
+                .map(|file| file.bytes)
+                .try_fold(0_u64, u64::checked_add)
+                .is_none_or(|total| total > GENESIS_LIMIT as u64)
+        {
+            return Err("direct R2 genesis fixture exceeds its snapshot bound".into());
+        }
+        let owned = OwnedDatabase {
+            database_id: database_id.to_owned(),
+            creation_id: manifest.creation_id.clone(),
+        };
+        let genesis = scope.prepare_genesis(&owned, captured, roster)?;
+        let generation = manifest.generation.clone();
+        let mut uploads = Vec::new();
+        let mut staged = std::collections::BTreeSet::new();
+        let mut stage = |target: WriteTarget, object: (ObjectKey, Vec<u8>)| {
+            if target.key(&scope.locator)? != object.0 {
+                return Err("direct R2 genesis object has the wrong path".to_owned());
+            }
+            if !staged.insert(object.0.as_str().to_owned()) {
+                return Ok(());
+            }
+            uploads.push(GenesisUpload {
+                target,
+                upload_id: hex_lower(&rand::random::<[u8; 32]>()),
+                blob_id: hex_lower(&Sha256::digest(&object.1)),
+                sealed: object.1,
+            });
+            Ok(())
+        };
+        for file in &manifest.files {
+            let object = scope.prepare_file(database_id, &generation, captured.cut(), file)?;
+            stage(
+                WriteTarget::SnapshotFile {
+                    database_id: database_id.to_owned(),
+                    generation: generation.clone(),
+                    file_id: final_id(&object.0)?,
+                },
+                object,
+            )?;
+        }
+        stage(
+            WriteTarget::Manifest {
+                database_id: database_id.to_owned(),
+                generation: generation.clone(),
+                manifest_id: final_id(&genesis.snapshot.manifest_object.0)?,
+            },
+            genesis.snapshot.manifest_object,
+        )?;
+        stage(
+            WriteTarget::Streams {
+                database_id: database_id.to_owned(),
+            },
+            genesis.streams,
+        )?;
+        stage(
+            WriteTarget::Latest {
+                database_id: database_id.to_owned(),
+            },
+            genesis.snapshot.latest_object,
+        )?;
+        stage(WriteTarget::Inventory, genesis.owner_inventory)?;
+        let journal = Self {
+            owner: scope.locator,
+            database_id: database_id.to_owned(),
+            creation_id: manifest.creation_id.clone(),
+            generation,
+            uploads,
+        };
+        let stage_id = hex_lower(&rand::random::<[u8; 32]>());
+        if !crate::log_sync::direct_r2::persist_new(path, &stage_id, &journal)? {
+            return Err("direct R2 genesis journal appeared concurrently; reopen it".into());
+        }
+        Ok(journal)
+    }
+
+    /// Load previous ciphertext and exact IDs after a restart; never re-encrypt a pending write.
+    ///
+    /// # Errors
+    /// Refuses an oversized or unreadable local journal.
+    pub fn load(path: &std::path::Path) -> Result<Option<Self>, String> {
+        use std::io::Read;
+        let file = match std::fs::File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err("cannot open direct R2 genesis journal".into()),
+        };
+        let mut bytes = Vec::new();
+        let limit = 6 * GENESIS_LIMIT;
+        file.take((limit + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "cannot read direct R2 genesis journal")?;
+        if bytes.len() > limit {
+            return Err("direct R2 genesis journal exceeds its size bound".into());
+        }
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|_| "direct R2 genesis journal is malformed".into())
+    }
+
+    /// Confirm one upload at a time: files, manifest, streams, latest, then inventory.
+    /// A failure preserves all ID/byte pairs so the next run can reconcile exactly.
+    ///
+    /// # Errors
+    /// Refuses inconsistent scope, order, or bytes, and stops at the first unsettled lease.
+    pub async fn publish(
+        &self,
+        writer: &crate::log_sync::direct_r2::DirectWriter,
+    ) -> Result<(), String> {
+        use relay_protocol::r2_sync::{WriteCondition, WriteTarget};
+        if writer.owner_locator() != self.owner || !(5..=36).contains(&self.uploads.len()) {
+            return Err("direct R2 genesis journal has an inconsistent owner or count".into());
+        }
+        let cutoff = self.uploads.len() - 4;
+        for (index, upload) in self.uploads.iter().enumerate() {
+            let in_scope = match (&upload.target, index.checked_sub(cutoff)) {
+                (WriteTarget::SnapshotFile { generation, .. }, None)
+                | (WriteTarget::Manifest { generation, .. }, Some(0)) => {
+                    generation == &self.generation
+                }
+                (WriteTarget::Streams { .. }, Some(1))
+                | (WriteTarget::Latest { .. }, Some(2))
+                | (WriteTarget::Inventory, Some(3)) => true,
+                _ => false,
+            };
+            if !in_scope
+                || upload
+                    .target
+                    .database_id()
+                    .is_some_and(|id| id != self.database_id)
+                || !relay_protocol::is_hex64(&upload.upload_id)
+                || upload.sealed.is_empty()
+                || hex_lower(&Sha256::digest(&upload.sealed)) != upload.blob_id
+            {
+                return Err("direct R2 genesis journal failed validation".into());
+            }
+            upload.target.key(&self.owner)?;
+        }
+        for upload in &self.uploads {
+            writer
+                .put_exact(
+                    upload.target.clone(),
+                    WriteCondition::CreateOnly,
+                    &upload.upload_id,
+                    &upload.sealed,
+                )
+                .await?
+                .into_receipt()?;
+        }
+        Ok(())
+    }
+}
+
+fn final_id(key: &ObjectKey) -> Result<String, String> {
+    key.as_str()
+        .rsplit('/')
+        .next()
+        .map(str::to_owned)
+        .ok_or_else(|| "missing direct R2 snapshot object ID".into())
+}
