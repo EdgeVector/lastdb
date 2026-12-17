@@ -100,3 +100,10 @@ uuid = { workspace = true, features = ["v4"] }
 test = false
 doctest = false
 bench = false
+
+[[bin]]
+bench = false
+test = false
+name = "direct_r2_genesis_proof"
+path = "src/bin/direct_r2_genesis_proof.rs"
+required-features = ["direct-r2-dev"]

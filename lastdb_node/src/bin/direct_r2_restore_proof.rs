@@ -112,13 +112,8 @@ fn inputs() -> Result<Scope, String> {
 
 async fn run() -> Result<(), String> {
     let scope = inputs()?;
-    let origin = reqwest::Url::parse(&scope.read_origin).map_err(|_| "invalid DEV read origin")?;
-    if origin.port().is_some()
-        || origin
-            .host_str()
-            .is_none_or(|host| !host.ends_with(".dev.lastdb.com"))
-    {
-        return Err("direct R2 proof requires a dedicated LastDB DEV read origin".into());
+    if scope.read_origin != "https://sync-dev.lastdb.com" {
+        return Err("direct R2 proof requires the dedicated LastDB DEV read origin".into());
     }
     let permit = DevRestorePermit::new(
         Environment::Dev,

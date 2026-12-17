@@ -18,6 +18,7 @@ use crate::log_sync::direct_r2::DirectRead;
 
 pub(in crate::log_sync) mod bootstrap;
 mod files;
+pub(in crate::log_sync) mod genesis;
 pub(in crate::log_sync) mod publish;
 
 pub(in crate::log_sync) struct SnapshotScope<'a> {
