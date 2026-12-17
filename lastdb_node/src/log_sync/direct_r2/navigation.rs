@@ -58,6 +58,12 @@ impl NavigationCache {
         self.held.as_ref()
     }
 
+    pub(super) fn remaining(&self) -> Duration {
+        self.fetched.map_or(Duration::ZERO, |last| {
+            self.interval.saturating_sub(last.elapsed())
+        })
+    }
+
     /// Fetch metadata only on its own deadline, explicit wake, or known recovery gap.
     ///
     /// # Errors
