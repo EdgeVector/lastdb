@@ -51,7 +51,7 @@ mod manifest;
 pub mod openapi;
 #[cfg(feature = "presigned")]
 pub mod presigned;
-#[cfg(feature = "direct-r2")]
+#[cfg(feature = "direct-r2-write")]
 pub mod r2_sync;
 mod reset;
 mod segment;
