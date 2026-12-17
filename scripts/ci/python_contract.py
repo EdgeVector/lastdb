@@ -191,6 +191,7 @@ def load_cloud_contract():
     merge_schemas(schemas, document, "cloud")
     objects = {}
     paths = {}
+    signed = {"nodeList", "nodeListSig", "registrySignedReleaseList", "registrySignedRank"}
     for path, methods in document["paths"].items():
         for method, operation in methods.items():
             name = operation.get("operationId")
@@ -199,14 +200,14 @@ def load_cloud_contract():
             paths[name] = path
         operation = methods.get("get", {})
         name = operation.get("operationId")
-        if name not in {"nodeList", "nodeListSig", "registrySignedReleaseList"}:
+        if name not in signed:
             continue
         base, marker, rest = path.partition("/{channel}")
         success = [int(code) for code in operation["responses"] if code.startswith("2")]
         if not marker or len(success) != 1 or name in objects:
             fail(path, "expected one channel-relative object and one success status")
         objects[name] = (base, marker[1:] + rest, success[0])
-    if len(objects) != 3:
+    if set(objects) != signed:
         fail("cloud", "missing signed object route")
     # The `kind` of each signed document and statement is also the label its signature
     # covers (`label ‖ 0x00 ‖ SHA-256(bytes)`). Scripts take it from here, never write it.

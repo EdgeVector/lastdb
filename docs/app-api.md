@@ -1047,10 +1047,9 @@ listing or a rank filed under another app API version is not read by this build
 until the app is republished under version 6.
 
 A change that raises `APP_API_VERSION` leaves apps without a listing at the new
-number until each owner republishes. `ci-required` runs
-`scripts/ci/app_listing_gap.py` (advisory, never blocks) and prints the apps and
-the republish command in the job summary. A change of only `API_VERSION` moves no
-listing.
+number until each owner republishes. The `ci-required` summary compares the two
+versions from source. The App Registry checks which live listings need to
+move. A change of only `API_VERSION` moves no listing.
 
 Each `.signed.json` object holds the base64 exact bytes of the document in
 `payload` and its KMS Ed25519 signature envelope in `signature` in one atomic
@@ -1114,6 +1113,13 @@ AWS or S3 setup. Before publishing, `lastdb app install --from-checkout <dir>`
 stages and activates an unlisted local checkout through the same managed pipeline
 (`trust: "local-checkout"`). Public catalogue listings can be browsed with
 `lastdb app search [query]`.
+
+For local `app search` and `app review` on DEV, set `LASTDB_REGISTRY_INDEX`
+to an absolute directory path. Place both signed objects under
+`<channel>/api/<app-api-version>/` and the signed list's source archives
+under `tarballs/<app_id>/<sha>.tar.gz`. The CLI verifies the DEV profile's
+pinned list key and uses only local archives. PROD always uses its HTTPS
+registry for these commands.
 
 Both `withdraw` and `revoke` accept `--app-api-version` as an alias for
 `--api-version`. Either spelling selects the app interface.

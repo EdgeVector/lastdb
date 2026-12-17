@@ -15,6 +15,7 @@ use lastdb_node::profile::endpoints::{
 };
 use schema_service_core::ranking::{rank_bundle_path, RankDocument};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 const MAX_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -26,6 +27,7 @@ enum FetchOutcome {
 pub(crate) struct RegistryClient {
     environment: Environment,
     channel: String,
+    local_index: Option<String>,
 }
 
 impl RegistryClient {
@@ -33,7 +35,16 @@ impl RegistryClient {
         if !LIST_CHANNELS.contains(&channel) {
             return Err(format!("unsupported channel {channel}"));
         }
+        // Only DEV accepts a local signed catalogue. Both files share a channel
+        // directory. Use the DEV profile's pinned keys for every verification.
+        let local_index = match environment {
+            Environment::Dev => std::env::var("LASTDB_REGISTRY_INDEX")
+                .ok()
+                .filter(|path| Path::new(path).is_absolute()),
+            Environment::Prod => None,
+        };
         Ok(Self {
+            local_index,
             environment,
             channel: channel.to_owned(),
         })
@@ -159,6 +170,9 @@ impl RegistryClient {
     }
 
     fn index_base(&self) -> Result<String, String> {
+        if let Some(directory) = &self.local_index {
+            return Ok(directory.clone());
+        }
         let index = registry_index_url_for(self.environment).trim_end_matches('/');
         if index.is_empty() {
             return Err(self.missing_config("registry index URL"));
@@ -171,6 +185,9 @@ impl RegistryClient {
 
     fn rank_base(&self) -> Result<String, String> {
         let index = self.index_base()?;
+        if self.local_index.is_some() {
+            return Ok(index);
+        }
         let Some(root) = index.strip_suffix(lastdb_cloud_api::registry::list_base_path()) else {
             return Err(format!("invalid registry list endpoint: {index}"));
         };
@@ -276,6 +293,9 @@ impl RegistryClient {
                 return Ok(Some(manifest));
             }
         }
+        if self.local_index.is_some() {
+            return Err("local catalogue requires the listed source archive".into());
+        }
         if entry.audience.as_deref() == Some("private") {
             return Ok(None);
         }
@@ -340,6 +360,13 @@ impl RegistryClient {
     }
 
     fn fetch_outcome(&self, url: &str, limit: u64) -> Result<FetchOutcome, String> {
+        if self.local_index.is_some() {
+            let cap = usize::try_from(limit).map_err(|_| "registry object limit too large")?;
+            return lastdb_node::profile::private_fs::read_file_limited(Path::new(url), cap, false)
+                .map_err(|error| format!("could not read {url}: {error}"))?
+                .map(FetchOutcome::Bytes)
+                .ok_or_else(|| format!("missing local registry object {url}"));
+        }
         let client = registry::registry_http_client()?;
         let result = crate::block_on(
             "registry fetch",

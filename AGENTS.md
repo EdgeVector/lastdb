@@ -283,8 +283,9 @@ publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 - the `app_advisor` job in `.github/workflows/ci-required.yml`
 - `examples/schema-advisor/`
 
-The proof runs the CI-built CLI against the signed PROD rank file and the
-bundled examples. No unit tests. No real user data.
+The proof runs the CI-built CLI against the bundled examples and a temporary
+signed catalogue made from a local sample app. Check both stable and next
+with a fresh DEV key. No live registry, real user data or unit tests.
 
 ### Scoped extension: embedded node proof (2026-12-09)
 
