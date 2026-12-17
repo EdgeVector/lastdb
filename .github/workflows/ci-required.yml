@@ -180,6 +180,14 @@ jobs:
             -- -D warnings -A clippy::disallowed_methods -A clippy::disallowed_types
       - name: cargo clippy (opt-in direct R2 node)
         run: cargo clippy --locked -p lastdb_node --features direct-r2-dev --lib --bin direct_r2_restore_proof --bin direct_r2_genesis_proof -- -D warnings
+      - name: Direct R2 native genesis and first record (offline)
+        env:
+          LASTDB_DIRECT_R2_PROOF: "1"
+          LASTDB_ISOLATED_COPY: "1"
+        run: |
+          root="$(mktemp -d)"
+          trap 'rm -rf -- "$root"' EXIT
+          cargo run --locked -p lastdb_node --features direct-r2-dev --bin direct_r2_genesis_proof -- "$root"
       - name: cargo clippy (lastdb_ffi optional features)
         run: |
           cargo clippy --locked -p lastdb_ffi --features embedded,proofs --lib --bins \
