@@ -79,7 +79,7 @@ impl AccountDatabasesRequest {
         match self.action.as_str() {
             "label" => row.sealed_name.clone_from(&self.sealed_name),
             "delete" if row.delete_after_ms == 0 => {
-                row.delete_after_ms = now.saturating_add(OWNER_RECOVERY_MS)
+                row.delete_after_ms = now.saturating_add(OWNER_RECOVERY_MS);
             }
             "delete" => (),
             "cancel" => row.delete_after_ms = 0,

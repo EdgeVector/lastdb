@@ -5,19 +5,7 @@ use super::*;
 #[derive(Subcommand, Debug)]
 pub(crate) enum CloudAccountCommand {
     /// List cloud backups owned by this account or manage their deletion.
-    Databases {
-        /// Schedule permanent cloud deletion after 30 days. Local data stays.
-        #[arg(long, conflicts_with = "cancel_delete", contract_requires = "confirm")]
-        delete: Option<String>,
-        /// Repeat the exact database id for deletion.
-        #[arg(long, contract_requires = "delete")]
-        confirm: Option<String>,
-        /// Withdraw a pending owner deletion before cleanup starts.
-        #[arg(long)]
-        cancel_delete: Option<String>,
-        #[arg(long)]
-        json: bool,
-    },
+    Databases(CloudDatabasesArgs),
     /// Inspect or manage the pseudonymous Stripe subscription for this home.
     #[command(subcommand)]
     Payment(CloudPaymentCommand),
@@ -183,4 +171,19 @@ pub(crate) enum BackupCommand {
         #[arg(long)]
         wait: bool,
     },
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct CloudDatabasesArgs {
+    /// Schedule permanent cloud deletion after 30 days. Local data stays.
+    #[arg(long, conflicts_with = "cancel_delete", contract_requires = "confirm")]
+    pub(crate) delete: Option<String>,
+    /// Repeat the exact database id for deletion.
+    #[arg(long, contract_requires = "delete")]
+    pub(crate) confirm: Option<String>,
+    /// Withdraw a pending owner deletion before cleanup starts.
+    #[arg(long)]
+    pub(crate) cancel_delete: Option<String>,
+    #[arg(long)]
+    pub(crate) json: bool,
 }

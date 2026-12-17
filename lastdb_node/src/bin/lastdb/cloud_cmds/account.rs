@@ -31,18 +31,7 @@ pub(crate) fn cloud_account_command(
     let data_dir_explicit = data_dir.is_some();
     let home = lastdb_node::host::resolve_home(data_dir)?;
     match action {
-        CloudAccountCommand::Databases {
-            delete,
-            confirm,
-            cancel_delete,
-            json,
-        } => super::databases::run(
-            &home,
-            delete.as_deref(),
-            confirm.as_deref(),
-            cancel_delete.as_deref(),
-            json,
-        ),
+        CloudAccountCommand::Databases(args) => super::databases::run(&home, &args),
         CloudAccountCommand::Payment(cmd) => {
             run_payment(&home, data_dir_explicit, &load_cloud_session(&home)?, &cmd)
         }

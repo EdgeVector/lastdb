@@ -4,13 +4,13 @@ use lastdb_api::cli::cloud::{CloudDatabaseJson, CloudDatabasesJson};
 use lastdb_node::{cloud, offline_home::Directory};
 use std::path::Path;
 
-pub(super) fn run(
-    home: &Path,
-    delete: Option<&str>,
-    confirm: Option<&str>,
-    cancel: Option<&str>,
-    json: bool,
-) -> Result<(), String> {
+pub(super) fn run(home: &Path, args: &super::CloudDatabasesArgs) -> Result<(), String> {
+    let (delete, confirm, cancel, json) = (
+        args.delete.as_deref(),
+        args.confirm.as_deref(),
+        args.cancel_delete.as_deref(),
+        args.json,
+    );
     if delete != confirm || (delete.is_some() && cancel.is_some()) {
         return Err(
             "to schedule permanent cloud deletion repeat the full id with --delete ID --confirm ID"
