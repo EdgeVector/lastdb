@@ -1358,6 +1358,16 @@
             },
             "description": "Refused"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused"
+          },
           "409": {
             "content": {
               "application/json": {
