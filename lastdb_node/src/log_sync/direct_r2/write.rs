@@ -19,6 +19,35 @@ use sha2::{Digest, Sha256};
 use super::PreparedBundle;
 use crate::log_sync::relay::sign_headers;
 
+/// Settled write result after create-only or CAS admission. Local staged bytes stay until
+/// [`WriteOutcome::Committed`]; a clone collision never overwrites them.
+#[derive(Clone, Debug)]
+pub enum WriteOutcome {
+    Committed(WriteReceipt),
+    /// The authoritative store has not confirmed this exact lease yet. Retry identical bytes.
+    Pending,
+    /// Another object occupies the create-only key. Preserve the outbox and stop writing.
+    CloneConflict,
+}
+
+impl WriteOutcome {
+    /// Convert a settled outcome into a receipt, preserving clone conflicts as a typed stop.
+    ///
+    /// # Errors
+    /// Reports pending confirmation or a same-stream clone collision without retiring local work.
+    pub fn into_receipt(self) -> Result<WriteReceipt, String> {
+        match self {
+            Self::Committed(receipt) => Ok(receipt),
+            Self::Pending => {
+                Err("direct R2 upload not yet confirmed; retry the same staged file".into())
+            }
+            Self::CloneConflict => {
+                Err("another object occupies the direct R2 file; staged work preserved".into())
+            }
+        }
+    }
+}
+
 /// A client explicitly configured for one admission origin and one dedicated S3 bucket path.
 pub struct DirectWriter {
     relay: Url,
@@ -80,12 +109,13 @@ impl DirectWriter {
     /// Require a matching exact-key receipt. The caller advances only after a durable local commit.
     ///
     /// # Errors
-    /// Refuses a mismatched target, unsettled attempt, or conflict. Preserve the outbox on error.
+    /// Refuses a mismatched target or transport/admission failure. Preserve the outbox on error
+    /// and on [`WriteOutcome::CloneConflict`].
     pub async fn put_bundle(
         &self,
         target: WriteTarget,
         pending: &PreparedBundle,
-    ) -> Result<WriteReceipt, String> {
+    ) -> Result<WriteOutcome, String> {
         if !matches!(&target, WriteTarget::Bundle { .. })
             || target.key(&self.owner_locator)? != pending.object
         {
@@ -103,14 +133,15 @@ impl DirectWriter {
     /// Upload exact staged bytes with a persistent request ID and an explicit condition.
     ///
     /// # Errors
-    /// A missing receipt leaves work pending; occupied different bytes cannot be overwritten.
+    /// Transport and admission failures leave work pending. A create-only collision is
+    /// [`WriteOutcome::CloneConflict`] and never overwrites the occupied object.
     pub async fn put_exact(
         &self,
         target: WriteTarget,
         condition: WriteCondition,
         upload_id: &str,
         bytes: &[u8],
-    ) -> Result<WriteReceipt, String> {
+    ) -> Result<WriteOutcome, String> {
         let digest = Sha256::digest(bytes);
         let begin = WriteBegin {
             owner_locator: self.owner_locator.clone(),
@@ -128,7 +159,9 @@ impl DirectWriter {
             upload_id: upload_id.to_owned(),
         };
         match self.call(WRITE_BEGIN_PATH, scope, &begin).await? {
-            WriteBeginAnswer::Committed { receipt } => return checked_receipt(&begin, receipt),
+            WriteBeginAnswer::Committed { receipt } => {
+                return Ok(WriteOutcome::Committed(checked_receipt(&begin, receipt)?));
+            }
             WriteBeginAnswer::Upload { upload } => {
                 let path = format!("{}{}", self.bucket.path(), key.as_str());
                 self.send_put(upload, &path, &begin, &STANDARD.encode(digest), bytes)
@@ -136,13 +169,11 @@ impl DirectWriter {
             }
         }
         match self.call(WRITE_COMMIT_PATH, scope, &commit).await? {
-            WriteCommitAnswer::Committed { receipt } => checked_receipt(&begin, receipt),
-            WriteCommitAnswer::Pending => {
-                Err("direct R2 upload not yet confirmed; retry the same staged file".into())
+            WriteCommitAnswer::Committed { receipt } => {
+                Ok(WriteOutcome::Committed(checked_receipt(&begin, receipt)?))
             }
-            WriteCommitAnswer::Conflict => {
-                Err("another object occupies the direct R2 file; staged work preserved".into())
-            }
+            WriteCommitAnswer::Pending => Ok(WriteOutcome::Pending),
+            WriteCommitAnswer::Conflict => Ok(WriteOutcome::CloneConflict),
         }
     }
 

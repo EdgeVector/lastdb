@@ -45,7 +45,9 @@ impl<'a> SnapshotScope<'a> {
         reader: &DirectRead,
     ) -> Result<Option<OwnerInventory>, String> {
         let path = ObjectKey::owner_inventory(&self.locator)?;
-        let Some(raw) = reader.get(&path, MANIFEST_LIMIT as usize).await? else {
+        let crate::log_sync::direct_r2::Fetch::Found(raw) =
+            reader.get(&path, MANIFEST_LIMIT as usize).await?
+        else {
             return Ok(None);
         };
         let inventory: OwnerInventory = self.read_metadata(&path, self.seed, &raw.bytes)?;
@@ -130,7 +132,9 @@ impl SnapshotScope<'_> {
         let id = &owned.database_id;
         let key = db_key(self.seed, id)?;
         let path = ObjectKey::latest(&self.locator, id)?;
-        let Some(raw) = reader.get(&path, MANIFEST_LIMIT as usize).await? else {
+        let crate::log_sync::direct_r2::Fetch::Found(raw) =
+            reader.get(&path, MANIFEST_LIMIT as usize).await?
+        else {
             if previous.is_some() {
                 return Err("direct R2 latest disappeared after a verified selection".into());
             }
@@ -159,19 +163,19 @@ impl SnapshotScope<'_> {
             &latest.generation,
             &latest.manifest_id,
         )?;
-        let data = reader
-            .get(&path, max)
-            .await?
-            .ok_or("direct R2 latest names a missing manifest")?;
+        let crate::log_sync::direct_r2::Fetch::Found(data) = reader.get(&path, max).await? else {
+            return Err("direct R2 latest names a missing manifest".into());
+        };
         latest.verify_manifest_bytes(&data.bytes)?;
         let manifest: DirectSnapshotManifest = self.read_metadata(&path, &key, &data.bytes)?;
         latest.verify_manifest_identity(&manifest)?;
         validate_native(&manifest)?;
         let streams = ObjectKey::streams(&self.locator, id)?;
-        let data = reader
-            .get(&streams, MANIFEST_LIMIT as usize)
-            .await?
-            .ok_or("direct R2 snapshot has no signed stream registry")?;
+        let crate::log_sync::direct_r2::Fetch::Found(data) =
+            reader.get(&streams, MANIFEST_LIMIT as usize).await?
+        else {
+            return Err("direct R2 snapshot has no signed stream registry".into());
+        };
         let roster: StreamRegistry = self.read_metadata(&streams, &key, &data.bytes)?;
         check_roster(&manifest, &roster, self.owner())?;
         Ok(Some(SelectedSnapshot {

@@ -6,9 +6,20 @@ use relay_protocol::r2_sync::{decode_bundle, open_object, BundleCursor, DecodedB
 use reqwest::{header, StatusCode, Url};
 
 /// A bounded ciphertext download and its opaque provider ETag when present.
+#[derive(Debug)]
 pub struct Downloaded {
     pub bytes: Vec<u8>,
     pub etag: Option<String>,
+}
+
+/// Distinguishes a genuine uncached miss from every other read outcome.
+/// Callers must never treat a `Result::Err` as absence.
+#[derive(Debug)]
+pub enum Fetch {
+    /// Exact object body from an uncached origin.
+    Found(Downloaded),
+    /// Uncached HTTP 404 only. Cache hits, denials, timeouts and integrity failures are errors.
+    Missing,
 }
 
 /// The read origin has no LastDB credentials and no bucket-write permissions.
@@ -44,15 +55,12 @@ impl DirectRead {
         Ok(Self { origin, http })
     }
 
-    /// Fetch a single object. Only an uncached 404 is treated as absent.
+    /// Fetch a single object. Only an uncached 404 is [`Fetch::Missing`].
     ///
     /// # Errors
-    /// Refuses caching signals, denied/partial responses, transport errors and overlarge objects.
-    pub async fn get(
-        &self,
-        object: &ObjectKey,
-        max_bytes: usize,
-    ) -> Result<Option<Downloaded>, String> {
+    /// Refuses caching signals, denials, transport errors, partial responses and overlarge objects.
+    /// Those failures are never a genuine miss.
+    pub async fn get(&self, object: &ObjectKey, max_bytes: usize) -> Result<Fetch, String> {
         let mut url = self.origin.clone();
         url.set_path(&format!("/{}", object.as_str()));
         // trace-egress: public — only an opaque path; no auth headers or credentials.
@@ -62,12 +70,19 @@ impl DirectRead {
             .header(header::CACHE_CONTROL, "no-cache, no-store")
             .send()
             .await
-            .map_err(|_| "direct R2 read failed")?;
+            .map_err(|_| "direct R2 read failed; not a genuine miss")?;
         refuse_cached(&response)?;
         match response.status() {
-            StatusCode::NOT_FOUND => return Ok(None),
+            StatusCode::NOT_FOUND => return Ok(Fetch::Missing),
+            StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => {
+                return Err("direct R2 read denied; not a genuine miss".into());
+            }
             StatusCode::OK => {}
-            status => return Err(format!("direct R2 read returned HTTP {status}")),
+            status => {
+                return Err(format!(
+                    "direct R2 read returned HTTP {status}; not a genuine miss"
+                ));
+            }
         }
         let etag = response
             .headers()
@@ -84,14 +99,14 @@ impl DirectRead {
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|_| "direct R2 body read failed")?
+            .map_err(|_| "direct R2 body read failed; not a genuine miss")?
         {
             if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
                 return Err("direct R2 object exceeds its read limit".into());
             }
             bytes.extend_from_slice(&chunk);
         }
-        Ok(Some(Downloaded { bytes, etag }))
+        Ok(Fetch::Found(Downloaded { bytes, etag }))
     }
 
     /// Ask for exactly the file named by the file cursor, then verify the signed mutation chain.
@@ -114,7 +129,7 @@ impl DirectRead {
         )?;
         // Unified seal v1 overhead is small; decode_bundle independently checks the segment limit.
         let max = relay_protocol::MAX_SEGMENT_BYTES as usize + 64;
-        let Some(download) = self.get(&object, max).await? else {
+        let Fetch::Found(download) = self.get(&object, max).await? else {
             return Ok(None);
         };
         let plaintext = open_object(&object, read_key, &download.bytes)

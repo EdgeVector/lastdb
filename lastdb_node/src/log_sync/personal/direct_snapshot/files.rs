@@ -117,10 +117,10 @@ impl SnapshotScope<'_> {
         {
             let path = self.file_path(id, &manifest.generation, &key, file)?;
             let max = max_bytes(file)? + SEALED_OVERHEAD_ALLOWANCE;
-            let raw = reader
-                .get(&path, max)
-                .await?
-                .ok_or("direct R2 snapshot is missing a signed file dependency")?;
+            let crate::log_sync::direct_r2::Fetch::Found(raw) = reader.get(&path, max).await?
+            else {
+                return Err("direct R2 snapshot is missing a signed file dependency".into());
+            };
             let plain = open_object(&path, &key, &raw.bytes).map_err(|error| error.to_string())?;
             verify_plain(file, &plain)?;
             if file.path == disk_format::layout::LAYOUT_FILE

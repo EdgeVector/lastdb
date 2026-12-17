@@ -220,7 +220,7 @@ async fn metadata<T: DeserializeOwned>(
     key: &[u8; 32],
     owner: &VerifyingKey,
 ) -> Result<Option<(T, Option<String>)>, String> {
-    let Some(raw) = read.get(path, MANIFEST_LIMIT as usize).await? else {
+    let super::Fetch::Found(raw) = read.get(path, MANIFEST_LIMIT as usize).await? else {
         return Ok(None);
     };
     let opened = open_object(path, key, &raw.bytes)

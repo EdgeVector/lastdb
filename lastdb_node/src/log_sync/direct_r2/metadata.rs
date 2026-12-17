@@ -104,7 +104,8 @@ impl MetadataIntent {
                 &self.upload_id,
                 &raw,
             )
-            .await?;
+            .await?
+            .into_receipt()?;
         let current =
             Self::load(path)?.ok_or("direct R2 metadata intent is missing after receipt")?;
         if current.upload_id != self.upload_id {

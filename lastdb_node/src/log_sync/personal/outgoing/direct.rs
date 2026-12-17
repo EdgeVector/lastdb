@@ -6,7 +6,7 @@ use fold_db::storage::disk_backup::accepted::UploadPosition;
 use relay_protocol::r2_sync::{BundleCursor, WriteTarget};
 
 use super::{commit_head, confirm, next_batch, position, Ctx};
-use crate::log_sync::direct_r2::{DirectWriter, PendingBundle, PreparedBundle};
+use crate::log_sync::direct_r2::{DirectWriter, PendingBundle, PreparedBundle, WriteOutcome};
 
 /// An isolated owner upload with an explicit file cursor and durable journal.
 pub(in crate::log_sync::personal) struct DirectUpload<'a> {
@@ -90,7 +90,19 @@ impl DirectUpload<'_> {
             stream: cursor.stream.to_hex(),
             bundle_index: cursor.next_bundle_index,
         };
-        self.writer.put_bundle(target, &prepared).await?;
+        match self.writer.put_bundle(target, &prepared).await? {
+            WriteOutcome::Committed(_) => {}
+            WriteOutcome::Pending => {
+                return Err(
+                    "direct R2 upload not yet confirmed; retry the same staged file".into(),
+                );
+            }
+            WriteOutcome::CloneConflict => {
+                return Err(
+                    "another object occupies the direct R2 file; staged work preserved".into(),
+                );
+            }
+        }
         if local.seq == before {
             // Head first, like the legacy spool, so a crash can repeat confirmation.
             commit_head(ctx, last).await?;
