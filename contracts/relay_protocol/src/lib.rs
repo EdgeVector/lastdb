@@ -231,9 +231,7 @@ impl Route {
             Self::LogRead => &[400, 401, 403, 404, 410, 426, 429, 500],
             Self::LogStreams | Self::BlobList | Self::LogChanged => &[400, 401, 403, 426, 429, 500],
             Self::LogTrim | Self::BlobGet => &[400, 401, 403, 404, 426, 429, 500],
-            // Older relays return 404/http.route until the directory is available.
-            Self::AccountDatabases => &[400, 401, 403, 404, 409, 426, 429, 500],
-            Self::DatabaseReset => &[400, 401, 403, 409, 426, 429, 500],
+            Self::AccountDatabases | Self::DatabaseReset => &[400, 401, 403, 409, 426, 429, 500],
         }
     }
 }
