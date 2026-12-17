@@ -50,6 +50,7 @@ pub(super) fn run(home: &Path, args: &WithdrawAppArgs) -> Result<(), String> {
     if args.json {
         super::print_pretty_json(&AppWithdrawJson {
             api_version: args.api_version,
+            app_api_version: Some(args.api_version),
             app_id: args.app_id.clone(),
             app_version: args.version.clone(),
             channel: args.channel.clone(),

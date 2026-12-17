@@ -114,6 +114,22 @@ pub enum AppAudience {
     #[default]
     Public,
     Private,
+    /// An audience from a newer manifest. It confers no right to install or publish.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
+}
+
+impl AppAudience {
+    /// Only recognized audiences can appear in a new listing.
+    #[must_use]
+    pub const fn listing_name(self) -> Option<&'static str> {
+        match self {
+            Self::Public => Some("public"),
+            Self::Private => Some("private"),
+            Self::Unknown => None,
+        }
+    }
 }
 
 /// What a person sees about an app.

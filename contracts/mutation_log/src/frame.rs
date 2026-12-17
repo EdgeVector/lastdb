@@ -13,7 +13,8 @@
 //! `needs` is the protocol feature level the change needs ([`crate::FeatureLevel`], from the one
 //! table [`crate::FEATURES`]). `seen` holds the cited entry ids, ascending and distinct, at most
 //! [`MAX_SEEN`]. The signer is not repeated in the signed fields because the frame carries it.
-//! A frame is at most [`crate::MAX_FRAME_BYTES`].
+//! Writers sign at most [`crate::MAX_AUTHORED_FRAME_BYTES`]. Readers accept historical
+//! frames through [`crate::MAX_FRAME_BYTES`].
 //!
 //! The two fixed streams are closed: the creation stream holds only `log.create` and the
 //! snapshot stream only `log.snapshot` ([`FIXED_STREAMS`]), and only the owner signs on them. A
@@ -223,7 +224,7 @@ pub fn read_frame(bytes: &[u8]) -> Result<Frame, FrameError> {
 /// # Errors
 ///
 /// [`FrameError::SignerMismatch`] when `signing_key` is not the signer of `header`,
-/// [`FrameError::TooLong`] above [`crate::MAX_FRAME_BYTES`], and [`FrameError::Malformed`] when
+/// [`FrameError::TooLong`] above [`crate::MAX_AUTHORED_FRAME_BYTES`], and [`FrameError::Malformed`] when
 /// the cited ids repeat, there are more than [`MAX_SEEN`] of them, the label may not stand on a
 /// fixed stream, `needs` is below what the body uses, or the body cannot be written in the
 /// layout of its label.

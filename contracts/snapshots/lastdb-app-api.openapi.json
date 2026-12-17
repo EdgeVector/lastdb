@@ -1062,7 +1062,7 @@
             "type": "array"
           },
           "next_cursor": {
-            "description": "Null when the list is whole, the only answer today. A later node may page this list:\na reader that finds a cursor sends it back as `cursor` until this is null.",
+            "description": "Always null. This action returns the whole list and accepts no cursor.",
             "type": [
               "string",
               "null"
@@ -1134,6 +1134,13 @@
               "$ref": "#/components/schemas/DatabasesHead"
             },
             "type": "array"
+          },
+          "next_cursor": {
+            "description": "Null for a complete list. Older nodes omit this field and also return every head.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -1218,7 +1225,7 @@
             "type": "array"
           },
           "next_cursor": {
-            "description": "Null when the list is whole, the only answer today. A later node may page this list:\na reader that finds a cursor sends it back as `cursor` until this is null.",
+            "description": "Always null. This action returns the whole list and accepts no cursor.",
             "type": [
               "string",
               "null"
@@ -1425,7 +1432,7 @@
             "type": "string"
           },
           "next_cursor": {
-            "description": "Null when the list is whole, the only answer today. A later node may page this list:\na reader that finds a cursor sends it back as `cursor` until this is null.",
+            "description": "Always null. This action returns the whole list and accepts no cursor.",
             "type": [
               "string",
               "null"
@@ -4007,7 +4014,7 @@
             "type": "array"
           },
           "next_cursor": {
-            "description": "Null when the list is whole, the only answer today. A later node may page this list:\na reader that finds a cursor sends it back as `cursor` until this is null.",
+            "description": "Always null. This action returns the whole list and accepts no cursor.",
             "type": [
               "string",
               "null"
@@ -4381,6 +4388,9 @@
           },
           "507": {
             "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -4463,6 +4473,9 @@
           },
           "507": {
             "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -4544,6 +4557,9 @@
             "$ref": "#/components/responses/Error"
           },
           "507": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -4648,6 +4664,9 @@
           },
           "507": {
             "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -4750,6 +4769,9 @@
           },
           "507": {
             "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -4832,6 +4854,9 @@
             "$ref": "#/components/responses/Error"
           },
           "507": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -4928,6 +4953,9 @@
             "$ref": "#/components/responses/Error"
           },
           "507": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -5099,6 +5127,9 @@
             "$ref": "#/components/responses/Error"
           },
           "507": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
             "$ref": "#/components/responses/Error"
           }
         },

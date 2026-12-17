@@ -135,6 +135,23 @@ def schema(old, new, where):
     exact(old, new, where)
 
 
+def app_error_default(before, after):
+    """Permit only an additive fallback to the app's existing shared refusal.
+
+    Existing successes, statuses, methods and the shared Error component stay
+    under exact comparison. Once present the fallback cannot be changed or lost.
+    """
+    error = {"$ref": "#/components/responses/Error"}
+    for method in HTTP & before.keys() & after.keys():
+        prior = before[method]["responses"]
+        current = after[method]["responses"]
+        if "default" in prior or current.get("default") != error:
+            continue
+        refusals = [reply for code, reply in prior.items() if code.startswith(("4", "5"))]
+        if refusals and all(reply == error for reply in refusals):
+            del current["default"]
+
+
 def document(old, new, name):
     old, new = shape(old), shape(new)
     normalize_action_additions(old, new)
@@ -154,6 +171,8 @@ def document(old, new, name):
     for path, item in old["paths"].items():
         require(path in new["paths"], f"{name} lost {path}")
         now = new["paths"][path]
+        if name == "app":
+            app_error_default(item, now)
         require(now.keys() - item.keys() <= HTTP, f"{name} changed path options on {path}")
         retained(item, now, f"{name} {path}")
     new["paths"] = old["paths"]

@@ -38,6 +38,11 @@ pub struct InstallReceipt {
     pub sha: String,
     /// The app's own version, as the listing names it.
     pub app_version: String,
+    // Explicit name outside the publisher-signed bytes. Original receipts
+    // still carry the same value under listing.api_version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u32"))]
+    pub app_api_version: Option<u32>,
     pub channel: InstallChannel,
     /// The registry index the app came from (a private index is a `private:` locator).
     pub index: String,
@@ -148,6 +153,12 @@ impl InstallTrust {
 }
 
 impl InstallReceipt {
+    /// App interface in the signed listing, independent of the owner API.
+    #[must_use]
+    pub const fn app_api_version(&self) -> u32 {
+        self.listing.api_version
+    }
+
     /// The trust label (`pinned:<key id>`, …) the node's registry code compares.
     #[must_use]
     pub fn trust_label(&self) -> String {
@@ -187,7 +198,14 @@ impl InstallReceipt {
         if version != RECEIPT_VERSION {
             return Err(ReceiptError::Invalid);
         }
-        serde_json::from_slice(bytes).map_err(|_| ReceiptError::Invalid)
+        let receipt: Self = serde_json::from_slice(bytes).map_err(|_| ReceiptError::Invalid)?;
+        if receipt
+            .app_api_version
+            .is_some_and(|api| api != receipt.app_api_version())
+        {
+            return Err(ReceiptError::Invalid);
+        }
+        Ok(receipt)
     }
 }
 

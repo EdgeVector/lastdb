@@ -88,6 +88,7 @@ pub(crate) async fn read(
             Ok(DatabasesReply::Heads(DatabasesHeadsReply {
                 database: id,
                 heads,
+                next_cursor: Some(None),
             }))
         }
         View::Relays => Ok(DatabasesReply::Relays(DatabasesRelaysReply {

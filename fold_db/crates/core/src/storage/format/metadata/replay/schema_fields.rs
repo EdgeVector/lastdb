@@ -226,18 +226,21 @@ impl From<&SchemaReplayFieldWinners> for SchemaReplayFieldWinnersRow {
     }
 }
 
-impl From<SchemaReplayFieldWinnersRow> for SchemaReplayFieldWinners {
-    fn from(row: SchemaReplayFieldWinnersRow) -> Self {
-        Self {
+impl TryFrom<SchemaReplayFieldWinnersRow> for SchemaReplayFieldWinners {
+    type Error = SchemaError;
+
+    fn try_from(row: SchemaReplayFieldWinnersRow) -> Result<Self, Self::Error> {
+        Ok(Self {
             fields: row.fields,
             purpose: row.purpose,
             deferred_keys: row
                 .deferred_keys
                 .into_iter()
-                .map(|(k, v)| (k, field_key_from_row(v)))
-                .collect(),
+                .map(|(k, v)| field_key_from_row(v).map(|value| (k, value)))
+                .collect::<Result<_, _>>()
+                .map_err(read_err)?,
             meta: row.meta,
-        }
+        })
     }
 }
 
@@ -264,8 +267,8 @@ impl Metadata {
             .map_err(read_err)?
             .map(|bytes| {
                 serde_json::from_slice::<SchemaReplayFieldWinnersRow>(&bytes)
-                    .map(SchemaReplayFieldWinners::from)
                     .map_err(read_err)
+                    .and_then(SchemaReplayFieldWinners::try_from)
             })
             .transpose()
     }

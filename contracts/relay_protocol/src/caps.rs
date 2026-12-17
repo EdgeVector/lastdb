@@ -11,9 +11,16 @@ pub const MINIMUM_PROTOCOL_VERSION: u32 = crate::relay_protocol_version!();
 /// Maximum clock skew accepted on `X-LastDB-Issued-At`, in seconds.
 pub const SKEW_SECS: u64 = 60;
 
-/// Maximum future clock skew accepted on a member `data` entry's order value `time`, in
-/// milliseconds (5 minutes).
+/// Maximum future skew of any member entry's signed `time_ms` (five minutes).
 pub const MAX_MEMBER_FUTURE_SKEW_MS: u64 = 300_000;
+
+/// Check a non-owner's entry after grant admission. The signed header is available
+/// even for a label or feature level that the relay does not yet understand.
+/// The caller supplies the same timestamp for every entry in a batch.
+#[must_use]
+pub fn member_time_allowed(entry: &mutation_log::SignedEntry, now_ms: u64) -> bool {
+    entry.header().time_ms <= now_ms.saturating_add(MAX_MEMBER_FUTURE_SKEW_MS)
+}
 
 /// Minimum retention window for seen request nonces (`2 * SKEW_SECS`), in seconds.
 pub const NONCE_RETENTION_SECS: u64 = SKEW_SECS * 2;
@@ -39,9 +46,8 @@ pub const CURSOR_MAX_LEN: usize = 256;
 /// Maximum byte length of a single log segment blob, written and read (16 MiB).
 pub const MAX_SEGMENT_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Maximum byte length of one frame in a log segment, written and read: the frame cap of the
-/// protocol, `mutation_log::MAX_FRAME_BYTES` (1 MiB). A frame of any other place is refused
-/// above it too, when it is read.
+/// Segments may carry previously signed frames up to 1 MiB. The lower limit on
+/// signing new frames does not restrict packaging or reading existing entries.
 pub const MAX_SEGMENT_FRAME_BYTES: usize = mutation_log::MAX_FRAME_BYTES;
 
 /// Maximum byte length of a relay JSON answer a client reads (8 MiB): the 6 MiB

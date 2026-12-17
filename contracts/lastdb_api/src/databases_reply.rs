@@ -162,8 +162,7 @@ pub struct DatabasesListItem {
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesListReply {
     pub databases: Vec<DatabasesListItem>,
-    /// Null when the list is whole, the only answer today. A later node may page this list:
-    /// a reader that finds a cursor sends it back as `cursor` until this is null.
+    /// Always null. This action returns the whole list and accepts no cursor.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub next_cursor: Option<String>,
 }
@@ -239,8 +238,7 @@ pub struct DatabasesGrantMember {
 pub struct DatabasesGrantsReply {
     pub database: String,
     pub members: Vec<DatabasesGrantMember>,
-    /// Null when the list is whole, the only answer today. A later node may page this list:
-    /// a reader that finds a cursor sends it back as `cursor` until this is null.
+    /// Always null. This action returns the whole list and accepts no cursor.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub next_cursor: Option<String>,
     #[serde(default, deserialize_with = "crate::some")]
@@ -288,6 +286,14 @@ pub struct DatabasesHead {
 pub struct DatabasesHeadsReply {
     pub database: String,
     pub heads: Vec<DatabasesHead>,
+    /// Null for a complete list. Older nodes omit this field and also return every head.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::types::present"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub next_cursor: Option<Option<String>>,
 }
 
 /// relays.
@@ -297,8 +303,7 @@ pub struct DatabasesHeadsReply {
 pub struct DatabasesRelaysReply {
     pub database: String,
     pub urls: Vec<String>,
-    /// Null when the list is whole, the only answer today. A later node may page this list:
-    /// a reader that finds a cursor sends it back as `cursor` until this is null.
+    /// Always null. This action returns the whole list and accepts no cursor.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub next_cursor: Option<String>,
 }

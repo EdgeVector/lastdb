@@ -7,7 +7,7 @@ use super::publish_tarball;
 use super::*;
 use crate::app_registry_index as registry;
 use fold_db::schema::types::DeclarativeSchemaDefinition;
-use lastdb_api::local::{AppAudience, AppManifest};
+use lastdb_api::local::AppManifest;
 use lastdb_cloud_api::registry::AppReleaseStatement;
 use lastdb_node::exec::normalize_app_manifest_schema;
 use std::process::Command;
@@ -227,7 +227,7 @@ pub(super) fn build_publish_payload_steps(
             } else {
                 "this lastdb build"
             };
-            format!("{from}: build {build}, api_version {api_version}")
+            format!("{from}: build {build}, app_api_version {api_version}")
         },
     )?;
     let channel = input
@@ -250,11 +250,10 @@ pub(super) fn build_publish_payload_steps(
                 lastdb_build: build.clone(),
                 access: Some(declared_access(&listed, &m.access)?),
                 audience: Some(
-                    match m.audience {
-                        AppAudience::Public => "public",
-                        AppAudience::Private => "private",
-                    }
-                    .to_owned(),
+                    m.audience
+                        .listing_name()
+                        .ok_or("unsupported app audience")?
+                        .to_owned(),
                 ),
                 dependencies: Some(super::publish_links::manifest_dependencies(&m)?),
                 indexers,

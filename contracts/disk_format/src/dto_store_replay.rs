@@ -253,6 +253,10 @@ pub enum FieldOrderRow {
     #[default]
     Ascending,
     LargestFirst,
+    /// Reader only. Never reinterpret a new order as ascending.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// One `order_by` part inside [`OrderByRow`]: either a bare field name or an explicit field + order.

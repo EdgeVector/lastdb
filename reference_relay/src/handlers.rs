@@ -11,7 +11,7 @@ use mutation_log::{DatabaseId, NodeKey, Operation, SignedEntry};
 use relay_protocol::{
     database_version, error_fields, AppendBody, DatabaseVersion, Endpoint, LogAppend,
     LogAppendAnswer, LogChanged, LogChangedAnswer, LogReadAnswer, LogReadRequest, LogStreams,
-    LogStreamsAnswer, ReadItem, MAX_MEMBER_FUTURE_SKEW_MS,
+    LogStreamsAnswer, ReadItem,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -106,7 +106,7 @@ pub(crate) async fn log_append(
     }))
 }
 
-/// Reject member (non-owner) `data` entries whose `time` order value is too far in the future.
+/// Reject future-dated member entries outside the protocol's clock allowance.
 fn check_member_time(
     creation: Option<Creation>,
     caller: &NodeKey,
@@ -115,19 +115,12 @@ fn check_member_time(
     if creation.is_none_or(|creation| creation.owner == *caller) {
         return Ok(());
     }
-    let max_time = now_ms().saturating_add(MAX_MEMBER_FUTURE_SKEW_MS);
-    for entry in entries {
-        // A member deposits data, or an entry of a kind this relay does not know. The cap is
-        // on the header, which the relay reads of both.
-        if matches!(
-            entry,
-            SignedEntry::Data { .. } | SignedEntry::NotUnderstood { .. }
-        ) {
-            let header = entry.header();
-            if header.time_ms > max_time {
-                return Err(ApiError::invalid(error_fields::ENTRIES_TIME));
-            }
-        }
+    let now = now_ms();
+    if entries
+        .iter()
+        .any(|entry| !relay_protocol::member_time_allowed(entry, now))
+    {
+        return Err(ApiError::invalid(error_fields::ENTRIES_TIME));
     }
     Ok(())
 }

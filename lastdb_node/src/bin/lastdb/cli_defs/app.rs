@@ -97,7 +97,7 @@ pub(crate) struct WithdrawAppArgs {
     #[arg(long)]
     pub channel: String,
     /// Exact app API interface. Without `--version`, every version on this interface is withdrawn.
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, alias = "app-api-version", value_parser = clap::value_parser!(u32).range(1..))]
     pub api_version: u32,
     /// Optional single app version to yank without withdrawing other versions on this interface.
     #[arg(long, value_name = "VERSION")]
@@ -131,7 +131,7 @@ pub(crate) struct RevokeAppArgs {
     #[arg(long)]
     pub channel: Option<String>,
     /// Exact app API interface (defaults to 1).
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..), default_value_t = 1)]
+    #[arg(long, alias = "app-api-version", value_parser = clap::value_parser!(u32).range(1..), default_value_t = 1)]
     pub api_version: u32,
     #[command(flatten)]
     pub target: RevokeTargetArgs,

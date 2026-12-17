@@ -102,6 +102,21 @@ How a write leaves the home and reaches the relay is in
 `designs/signed-log-on-local-machinery.md`. The relay is in
 `designs/relay-protocol.md`.
 
+## What an older reader may change
+
+An unfamiliar optional member of a schema can be carried through a rewrite.
+An unfamiliar field type, key layout or ordering can change which record a key
+identifies. The reader stops before applying the definition or a deferred key
+mark, including when the unknown type is nested. It leaves the original row
+for a newer LastDB to read. An unfamiliar role on a stored grant retry also
+requires an upgrade. The node cannot turn it into a known permission or sign
+the same operation again. Reader-only unknown values have no serialized form.
+
+The writer still emits the format 40 values. A new writer must establish that
+its readers understand a new kind before using it. An unavailable schema
+state, retention source or work phase remains a refusal. Guessing those
+values could drop a schema or remove live records.
+
 ## The model in four sentences
 
 - The store is the database.

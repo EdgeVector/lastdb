@@ -7,8 +7,8 @@ covers. This check fails when:
 - two labels have one value;
 - a label is not the value of the constant the table names;
 - a label-shaped constant of a contract crate is not in the table (a name that ends in
-  `_LABEL`, `_DOMAIN`, `_INFO`, `_SALT` or `_TAG`, and every constant of
-  `mutation_log::labels` and `unified_crypto`);
+  `_LABEL`, `_DOMAIN`, `_INFO`, `_SALT` or `_TAG`, signed document kinds in
+  `lastdb_cloud_api` and all string constants in `mutation_log::labels` and `unified_crypto`);
 - a label is not `area.name` (lowercase, one dot, no version and no product word) and the table
   does not mark it `frozen` with a reason;
 - a row still has the retired `legacy` key.
@@ -25,20 +25,14 @@ TABLE = ROOT / "contracts" / "labels.toml"
 CONST = re.compile(r'^\s*pub const ([A-Z0-9_]+): &(?:str|\[u8\]) = b?"((?:[^"\\]|\\.)*)";', re.M)
 SHAPED = re.compile(r"_(?:LABEL|DOMAIN|INFO|SALT|TAG)$")
 ALL_CONSTS = ("contracts/mutation_log/src/labels.rs", "contracts/unified_crypto/src/lib.rs")
-SCANNED = ALL_CONSTS + (
-    "contracts/relay_protocol/src/lib.rs",
-    "contracts/lastdb_cloud_api/src/auth/register.rs",
-    "contracts/disk_format/src/crypto.rs",
-    "contracts/encrypted_mailbox/src/",
-)
+CLOUD = "contracts/lastdb_cloud_api/src/"
 FORM = re.compile(r"^[a-z]+\.[a-z][a-z-]*$")
 PRODUCT = ("lastdb", "fold", "folddb")
 
 
-def consts(path):
-    """(name, value) for each string constant of `path`."""
-    files = sorted((ROOT / path).glob("*.rs")) if path.endswith("/") else [ROOT / path]
-    for file in files:
+def consts():
+    """Find public string and byte-string constants across the contract crates."""
+    for file in sorted((ROOT / "contracts").glob("*/src/**/*.rs")):
         rel = str(file.relative_to(ROOT))
         for match in CONST.finditer(file.read_text(encoding="utf-8")):
             yield rel, match.group(1), match.group(2)
@@ -65,14 +59,14 @@ def main():
             problems.append(f"{row['const']}: `{value}` has the form `area.name`; drop its frozen reason")
     known = {(row["at"], row["const"]): row["value"] for row in rows}
     found = set()
-    for path in SCANNED:
-        for rel, name, value in consts(path):
-            if (rel, name) in known:
-                found.add((rel, name))
-                if known[(rel, name)] != value:
-                    problems.append(f"{rel} {name} is `{value}`, the table says `{known[(rel, name)]}`")
-            elif SHAPED.search(name) or rel in ALL_CONSTS:
-                problems.append(f"{rel} {name} = `{value}` is a label missing from contracts/labels.toml")
+    for rel, name, value in consts():
+        signed_kind = rel.startswith(CLOUD) and name.endswith("_KIND")
+        if (rel, name) in known:
+            found.add((rel, name))
+            if known[(rel, name)] != value:
+                problems.append(f"{rel} {name} is `{value}`, the table says `{known[(rel, name)]}`")
+        elif signed_kind or SHAPED.search(name) or rel in ALL_CONSTS:
+            problems.append(f"{rel} {name} = `{value}` is a label missing from contracts/labels.toml")
     for at, name in sorted(set(known) - found):
         problems.append(f"contracts/labels.toml names {at} {name}, which is not there")
     if problems:

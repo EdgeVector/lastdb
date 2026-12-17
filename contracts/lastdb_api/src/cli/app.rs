@@ -37,6 +37,14 @@ pub struct AppPublishJson {
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppWithdrawJson {
     pub api_version: u32,
+    /// The app contract version. Older output has only `api_version`.
+    #[serde(
+        default,
+        deserialize_with = "crate::some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "u32"))]
+    pub app_api_version: Option<u32>,
     pub app_id: String,
     /// Present only when one version was withdrawn.
     #[serde(default, deserialize_with = "crate::some")]
@@ -54,6 +62,14 @@ pub struct AppWithdrawJson {
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppRevokeJson {
     pub api_version: u32,
+    /// The app contract version. Older output has only `api_version`.
+    #[serde(
+        default,
+        deserialize_with = "crate::some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "u32"))]
+    pub app_api_version: Option<u32>,
     pub app_id: String,
     pub channel: String,
     pub channels: Vec<String>,

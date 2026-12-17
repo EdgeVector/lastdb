@@ -41,8 +41,7 @@ pub struct IdentityReply {
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SchemasListReply {
     pub schemas: Vec<SchemaListRow>,
-    /// Null when the list is whole, the only answer today. A later node may page this list:
-    /// a reader that finds a cursor sends it back as `cursor` until this is null.
+    /// Always null. This action returns the whole list and accepts no cursor.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub next_cursor: Option<String>,
     pub count: usize,

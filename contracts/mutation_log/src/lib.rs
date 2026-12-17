@@ -125,7 +125,7 @@ pub use sealed::{pack_hiding_namespace, unpack_hiding_namespace, SealOpener};
 pub use signature_text::{decode_signature_b64url, encode_signature_b64url, SignatureTextError};
 pub use unified::{
     database_id, entry_id, frame_format, sign_labelled, verify_labelled, FrameError, Labelled,
-    FRAME_FORMAT, MAX_FRAME_BYTES,
+    FRAME_FORMAT, MAX_AUTHORED_FRAME_BYTES, MAX_FRAME_BYTES,
 };
 pub use versions::{
     label_feature, level_of, needs_of, reads, Feature, FeatureLevel, FEATURES, FIRST_LEVEL,

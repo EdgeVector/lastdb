@@ -73,7 +73,7 @@ cloud_error_codes! {
     // the clock window is `field` `timestamp`, and the reply carries the service clock in the
     // `Date` header.
     InvalidRequest => "invalid_request",
-    // Mailbox: the hourly upload count or the storage quota (`field` `quota.bytes`) is spent.
+    // Mailbox: the hourly upload count is spent. A full storage quota requires intervention.
     // Retryable after `retry_after_ms`.
     RateLimited => "rate_limited",
     // The service failed. Not a client error, and not retried.

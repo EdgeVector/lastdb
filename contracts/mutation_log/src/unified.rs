@@ -35,10 +35,14 @@ use crate::labels::{is_label, label, LABEL_MAX};
 /// this crate.
 pub const FRAME_FORMAT: u8 = 0x01;
 
-/// The longest frame, in bytes (1 MiB). A frame is refused above it, read or written. A data
-/// frame carries one sealed record body (at most 64 KiB of fields and a 64 KiB inline file), far
-/// below it.
+/// The longest frame a reader accepts (1 MiB). This includes older signed frames in
+/// local logs, backups and relay segments. Never truncate or re-sign an existing frame.
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
+
+/// The longest frame this build signs, including the header, label and signature.
+/// A 256 KiB frame takes 349,526 bytes in unpadded base64url, leaving room for the
+/// relay's keys and metadata in a 400 KiB inline item. Larger files travel as blobs.
+pub const MAX_AUTHORED_FRAME_BYTES: usize = 256 * 1024;
 
 /// The format byte of `frame`: its first byte. `None` for no bytes.
 #[must_use]
@@ -53,8 +57,8 @@ pub enum FrameError {
     /// newer LastDB may write it. A holder applies nothing of it.
     #[error("the frame format 0x{0:02x} is not one this LastDB understands")]
     UnknownFormat(u8),
-    /// The frame is longer than [`MAX_FRAME_BYTES`].
-    #[error("a frame is longer than {MAX_FRAME_BYTES} bytes")]
+    /// The frame exceeds the signing or reading limit.
+    #[error("frame too long (signing limit {MAX_AUTHORED_FRAME_BYTES} bytes, reading limit {MAX_FRAME_BYTES} bytes)")]
     TooLong,
     /// Fewer bytes than a format byte, a signer, a signature and a label.
     #[error("a frame is shorter than its format byte, signer, signature and label")]
@@ -104,7 +108,7 @@ pub struct Labelled<'a> {
 /// # Errors
 ///
 /// [`FrameError::BadLabel`] when `label` is not a label, and [`FrameError::TooLong`] when the
-/// frame would be longer than [`MAX_FRAME_BYTES`].
+/// frame would be longer than [`MAX_AUTHORED_FRAME_BYTES`].
 pub fn sign_labelled(
     signing_key: &SigningKey,
     label: &str,
@@ -113,7 +117,7 @@ pub fn sign_labelled(
     if !is_label(label.as_bytes()) {
         return Err(FrameError::BadLabel);
     }
-    if HEAD_BYTES + label.len() + 1 + bytes.len() > MAX_FRAME_BYTES {
+    if HEAD_BYTES + label.len() + 1 + bytes.len() > MAX_AUTHORED_FRAME_BYTES {
         return Err(FrameError::TooLong);
     }
     let mut message = Vec::with_capacity(1 + label.len() + 1 + bytes.len());

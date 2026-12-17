@@ -177,6 +177,7 @@ fn similar_finding(
             sha: row.sha.to_owned(),
             channel: row.channel.to_owned(),
             api_version: row.api_version,
+            app_api_version: Some(row.api_version),
         }),
         ..AdviceEvidence::default()
     };

@@ -864,6 +864,7 @@ interface PendingWriteFact {
 
 interface RouteFact {
   readonly id: string;
+  readonly ownerOnly: boolean;
   readonly method: 'GET' | 'POST';
   readonly path: string;
   readonly body: 'json' | 'optional_json' | 'query' | 'none';
@@ -1231,13 +1232,14 @@ export class AppClient {
         }
       }
       if (reply.status >= 200 && reply.status < 300) return { status: reply.status, body };
-      if (!route.errors.includes(String(reply.status)) && !route.errors.includes('default')) {
+      const declared = route.errors.includes(String(reply.status));
+      if (reply.status < 400 || reply.status >= 600 || (!declared && !route.errors.includes('default'))) {
         throw new ContractMismatchError(`${route.id} answered undeclared status ${reply.status}`, reply.status, body);
       }
       const problem = contractMismatch('ErrorEnvelope', body);
       if (problem !== null) throw new ContractMismatchError(`${route.id} answered ${reply.status}: ${problem}`, reply.status, body);
       const { error } = body as C.ErrorEnvelope;
-      if (knownCode(error.code) && ERROR_HTTP_STATUS[error.code] !== reply.status) {
+      if (knownCode(error.code) && (ERROR_HTTP_STATUS[error.code] !== reply.status || (!route.ownerOnly && !declared))) {
         throw new ContractMismatchError(`${route.id} answered ${reply.status} for ${error.code}`, reply.status, body);
       }
       const failure = apiError(reply.status, error, retryAfterOf(reply));
@@ -1353,6 +1355,7 @@ def route_fact(op, schemas):
         f"/** `{op['method']} {op['path']}`. */",
         f"const ROUTE_{op['const_name']}: RouteFact = {{",
         f"  id: {ts_literal(op['id'])},",
+        f"  ownerOnly: {ts_literal(op['surface'] == 'owner')},",
         f"  method: {ts_literal(op['method'])},",
         f"  path: {ts_literal(op['path'])},",
         f"  body: {ts_literal(op['body'])},",

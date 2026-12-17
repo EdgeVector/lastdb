@@ -86,6 +86,9 @@ pub(crate) fn parse_manifest(raw: &[u8]) -> Result<AppManifest, String> {
             lastdb_api::APP_API_VERSION
         ));
     }
+    if manifest.audience.listing_name().is_none() {
+        return Err("lastdb-app.json requires an audience this installer does not support".into());
+    }
     Ok(manifest)
 }
 

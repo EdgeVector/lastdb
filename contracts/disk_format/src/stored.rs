@@ -251,9 +251,32 @@ pub(crate) fn sections() -> (Value, Value) {
     check_row_kinds();
     let mut schemas = generator.definitions().clone();
     for schema in schemas.values_mut() {
+        flatten_string_enum(schema);
         normalize(schema);
     }
     (json!(stored), Value::Object(schemas))
+}
+
+// A reader-only catch-all produces a oneOf with one string enum. Keep
+// the writer vocabulary in its original form, including every variant.
+fn flatten_string_enum(value: &mut Value) {
+    let Some(schema) = value.as_object_mut() else {
+        return;
+    };
+    let Some(Value::Array(branches)) = schema.get("oneOf") else {
+        return;
+    };
+    let [Value::Object(fields)] = branches.as_slice() else {
+        return;
+    };
+    if fields.len() == 2
+        && fields.contains_key("enum")
+        && fields.get("type").and_then(Value::as_str) == Some("string")
+    {
+        let fields = fields.clone();
+        schema.remove("oneOf");
+        schema.extend(fields);
+    }
 }
 
 /// Every kv row of this list has exactly one kind in `snapshot::ROW_KINDS`, and every kind

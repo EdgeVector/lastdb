@@ -205,18 +205,15 @@ fn operation(route: &RouteInfo) -> Value {
         );
     }
     let error = json!({ "$ref": "#/components/responses/Error" });
-    match route.surface {
-        Surface::App => {
-            for code in super::normalize::error_codes() {
-                if route.surface.allows_error(code) {
-                    responses.insert(code.http_status().to_string(), error.clone());
-                }
+    if route.surface == Surface::App {
+        for code in super::normalize::error_codes() {
+            if route.surface.allows_error(code) {
+                responses.insert(code.http_status().to_string(), error.clone());
             }
         }
-        Surface::Owner => {
-            responses.insert("default".to_owned(), error);
-        }
     }
+    // New refusals share the same envelope. SDKs only use this fallback for a 4xx or 5xx.
+    responses.insert("default".to_owned(), error);
 
     let mut op = Map::new();
     op.insert("operationId".to_owned(), json!(route.operation_id));
