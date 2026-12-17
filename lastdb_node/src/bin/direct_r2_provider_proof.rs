@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use app_identity_crypto::{hex_lower, SigningKey};
 use lastdb_node::host::IDENTITY_KEY_FILE;
 use lastdb_node::log_sync::direct_r2::{
-    DevGenesisJournal, DirectRead, DirectWriter, Fetch, PendingBundle,
+    DevGenesisJournal, DirectRead, DirectWriter, PendingBundle,
 };
 use mutation_log::{DatabaseId, EntryId, NodeKey, StreamId};
 use relay_protocol::r2_sync::{owner_locator, BundleCursor, WriteTarget, FIRST_BUNDLE_INDEX};
@@ -161,12 +161,11 @@ async fn run() -> Result<(), String> {
         s3.as_str(),
         SigningKey::from_bytes(&seed),
     )?;
-    if !matches!(
-        reader
-            .poll_bundle(&scope.owner_locator, &journal.generation, &key, cursor)
-            .await?,
-        Fetch::Missing
-    ) {
+    if reader
+        .poll_bundle(&scope.owner_locator, &journal.generation, &key, cursor)
+        .await?
+        .is_some()
+    {
         return Err("the disposable key was not missing before publish".into());
     }
     DevGenesisJournal::load(&journal_path)?
@@ -185,7 +184,7 @@ async fn run() -> Result<(), String> {
         )
         .await?
         .into_receipt()?;
-    let Fetch::Found(decoded) = reader
+    let Some(decoded) = reader
         .poll_bundle(&scope.owner_locator, &journal.generation, &key, cursor)
         .await?
     else {
