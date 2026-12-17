@@ -18,7 +18,7 @@ pub(super) async fn stage_second_writer(
     seed: &[u8; 32],
     journal: &DevGenesisJournal,
     first_stream: &str,
-    write_record: &impl std::ops::AsyncFn(&Host) -> Result<(), String>,
+    write_record: &impl std::ops::AsyncFn(&Host, &str) -> Result<(), String>,
 ) -> Result<(), String> {
     let home = root.join("direct-r2-writer-b");
     std::fs::DirBuilder::new()
@@ -111,7 +111,7 @@ async fn write_second(
     owned: &OwnedDatabase,
     selected: SelectedSnapshot,
     first_stream: &str,
-    write_record: &impl std::ops::AsyncFn(&Host) -> Result<(), String>,
+    write_record: &impl std::ops::AsyncFn(&Host, &str) -> Result<(), String>,
 ) -> Result<(), String> {
     bootstrap::adopt(host, scope, owned, &selected).await?;
     let id = &owned.database_id;
@@ -140,7 +140,8 @@ async fn write_second(
         metadata_journal: home.join("metadata.json"),
     };
     progress.persist(&paths.cursor_file)?;
-    write_record(host).await?;
+    write_record(host, "writer-b-first").await?;
+    write_record(host, "writer-b-second").await?;
     let staged = super::stage_first_record(host, id, &roster, &paths).await?;
     if staged != stream {
         return Err("writer B did not stage its own native stream".into());
