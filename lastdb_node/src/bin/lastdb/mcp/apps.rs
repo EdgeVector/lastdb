@@ -3,7 +3,7 @@
 
 use crate::app_registry_index::{
     dependency_state, launch, managed,
-    managed_manifest::{InstallPlan, InstallPlanExt as _},
+    managed_manifest::{load_manifest, InstallPlan, InstallPlanExt as _},
     skills, str_err,
 };
 use lastdb_api::cli::app_local::{AppSkillJson, AppSkillShowJson};
@@ -148,11 +148,46 @@ fn launcher(home: &Path, args: &RunArgs) -> Result<Command, String> {
         return Err("app has no matching active install receipt".into());
     }
 
+    let pin = format!("{}@{}", args.app_id, app.receipt.sha);
+    if !app.receipt.is_pinned()
+        || !std::env::var("LASTDB_MCP_APPS")
+            .unwrap_or_default()
+            .split(',')
+            .any(|allowed| allowed == pin)
+    {
+        return Err("App revision not approved for MCP output capture".into());
+    }
+    let source = managed::app_root(&args.app_id)?.join("current/source");
+    let manifest = load_manifest(&source).map_err(|_| "Cannot verify app access")?;
+    if manifest.app_id != args.app_id
+        || !manifest.uses.is_empty()
+        || manifest
+            .access
+            .extensions
+            .0
+            .iter()
+            .any(|ext| ext == "app_bind")
+        || manifest
+            .schemas
+            .iter()
+            .flat_map(|schema| schema.fields.values())
+            .flat_map(|field| &field.classifications)
+            .any(|tag| tag.trim().eq_ignore_ascii_case("secret"))
+    {
+        return Err("App access is incompatible with MCP output capture".into());
+    }
+    let client = crate::uds_client::Client::owner(home).for_mcp();
+    let mut policy = super::policy::Policy::new(&client);
+    let database = args.database.clone().map(lastdb_api::DatabaseName);
+    policy.grants(database.as_ref(), &manifest.access.read)?;
+    policy.grants(database.as_ref(), &manifest.access.write)?;
+
     // Keep the invoking agent's credentials, bound sockets and sandbox
     // overrides out of the app environment. The launcher sets the app grant.
     let mut cmd = Command::new(std::env::current_exe().map_err(str_err)?);
     cmd.as_std_mut().arg0("lastdb");
     cmd.env_clear();
+    cmd.env("LASTDB_MCP_EXPECTED_APP", pin);
     for key in [
         "HOME",
         "PATH",

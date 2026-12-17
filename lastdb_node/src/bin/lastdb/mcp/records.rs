@@ -1,7 +1,7 @@
 //! The MCP boundary accepts LastDB's typed batches. The owner socket supports
 //! linking local files and exporting bytes, but these tools never take paths.
 
-use super::Document;
+use super::{policy::Policy, Document};
 use crate::uds_client::{describe, Client};
 use lastdb_api::route::{ChangesRoute, ListSchemasRoute, ReadRoute, WriteRoute};
 use lastdb_api::{
@@ -34,14 +34,21 @@ pub(super) fn call(home: &Path, name: &str, args: &Document) -> Result<Document,
             if changes.refresh.is_some() {
                 return Err("records_changes reads the local feed only. Omit refresh.".into());
             }
-            answer(client.call::<ChangesRoute>(&changes))
+            let mut page = client
+                .call::<ChangesRoute>(&changes)
+                .map_err(|_| "Cannot read changes")?;
+            let mut policy = Policy::new(&client);
+            // Preserve through/head even for a page with only protected keys.
+            page.changes
+                .retain(|entry| policy.allows(changes.database.as_ref(), &entry.schema));
+            serde_json::to_value(page).map_err(|_| "Cannot encode changes".into())
         }
         _ => Err(format!("Unknown record tool {name}")),
     }
 }
 
 fn parse<T: serde::de::DeserializeOwned>(args: &Document) -> Result<T, String> {
-    T::deserialize(args).map_err(|error| format!("Invalid arguments: {error}"))
+    T::deserialize(args).map_err(|_| "Invalid record arguments".into())
 }
 
 fn answer<T: Serialize>(reply: Result<T, lastdb_api::Error>) -> Result<Document, String> {
@@ -106,7 +113,17 @@ fn catalog(client: &Client, options: CatalogOptions) -> Result<Document, String>
 }
 
 fn read(client: &Client, request: &ReadRequest) -> Result<Document, String> {
+    if request.reads.len() > 64 {
+        return Err("Too many reads".into());
+    }
+    let mut policy = Policy::new(client);
     for item in &request.reads {
+        let (db, schema) = match item {
+            ReadItem::ByKey(r) => (&r.database, &r.schema),
+            ReadItem::ByRange(r) => (&r.database, &r.schema),
+            ReadItem::KeyList(r) => (&r.database, &r.schema),
+        };
+        policy.require(db.as_ref(), &schema.0)?;
         let export = match item {
             ReadItem::ByKey(key) => key.file.is_some() || key.file_dir.is_some(),
             ReadItem::ByRange(range) => range.file.is_some() || range.file_dir.is_some(),
@@ -120,7 +137,14 @@ fn read(client: &Client, request: &ReadRequest) -> Result<Document, String> {
 }
 
 fn write(client: Client, request: &WriteRequest) -> Result<Document, String> {
+    let mut policy = Policy::new(&client);
     for mutation in &request.mutations {
+        let schema = match mutation {
+            WriteItem::Create(w) => &w.schema,
+            WriteItem::Replace(w) => &w.schema,
+            WriteItem::Delete(w) => &w.schema,
+        };
+        policy.require(request.database.as_ref(), &schema.0)?;
         let attachment = match mutation {
             WriteItem::Create(create) => create.file.is_some() || create.inline_file.is_some(),
             WriteItem::Replace(replace) => {

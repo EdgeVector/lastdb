@@ -99,7 +99,7 @@
   },
   {
     "name": "records_changes",
-    "description": "Read changed keys from the local feed. Batch read current records using records_read. Save through as the next after. If gap is true or id changed, rebuild using key_list pages.",
+    "description": "Read changed keys from the local feed. Secret and unverifiable schemas are omitted. Batch read current records using records_read. Save through as the next after. If gap is true or id changed, rebuild using key_list pages.",
     "properties": {
       "database": {"type": "string", "description": "Database ID or name. Defaults to the personal database."},
       "after": {"type": "integer", "minimum": 0, "default": 0},
