@@ -226,6 +226,14 @@ impl RelayClient {
             status: Some(status.as_u16()),
             answer,
         };
+        // Preserve the typed refusal and normal retry schedule, including for a
+        // snapshot upload that reports this message directly to the caller.
+        if refusal.answer.as_ref().is_some_and(|answer| {
+            answer.code == ErrorCode::PaymentRequired
+                && answer.field == relay_protocol::error_fields::PAYMENT_FAILED
+        }) {
+            refusal.message = crate::cloud::PAYMENT_FAILED_MESSAGE.to_owned();
+        }
         if let Some(upgrade) = refusal
             .refusal(426)
             .filter(|a| a.code == ErrorCode::UpgradeRequired)

@@ -81,6 +81,8 @@ pub mod error_fields {
     /// Presigned URL signing secret (`presign.secret`) is malformed.
     pub const PRESIGN_SECRET: &str = "presign.secret";
 
+    /// The publisher's subscription reports a failed payment. Sent with PaymentRequired.
+    pub const PAYMENT_FAILED: &str = "payment.failed";
     /// Caller is not the database's owner or the database has no installed creation yet.
     pub const OWNER: &str = "owner";
     /// Caller's grant role does not permit the requested operation.

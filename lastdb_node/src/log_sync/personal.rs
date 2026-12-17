@@ -178,7 +178,9 @@ fn refusal_403(error: &str) -> Option<relay_protocol::ErrorAnswer> {
 }
 
 pub(super) fn normalize_error(error: &str) -> String {
-    if is_payment_refusal(error) {
+    if error.contains(crate::cloud::PAYMENT_FAILED_MESSAGE) {
+        crate::cloud::PAYMENT_FAILED_MESSAGE.to_owned()
+    } else if is_payment_refusal(error) {
         crate::cloud::PAYMENT_REQUIRED_MESSAGE.to_owned()
     } else if is_retired(error) {
         "This cloud database was retired. Local data remains, but this ID cannot sync again."

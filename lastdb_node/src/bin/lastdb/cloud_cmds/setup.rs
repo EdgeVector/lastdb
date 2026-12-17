@@ -320,17 +320,21 @@ fn prod_payment_guidance(
         let active = !configured || sub == lastdb_cloud_api::auth::SubscriptionStatus::Active;
         (Some(sub.as_str().to_owned()), !active)
     });
+    let guidance = if failed_payment(sub_status.as_deref()) {
+        lastdb_node::cloud::PAYMENT_FAILED_MESSAGE
+    } else {
+        lastdb_node::cloud::PAYMENT_REQUIRED_MESSAGE
+    };
     if !json && payment_required {
-        println!(
-            "Note: {} before prod cloud writes can sync.",
-            lastdb_node::cloud::PAYMENT_REQUIRED_MESSAGE
-        );
+        println!("Note: {guidance}");
     }
     PaymentGuidance {
         subscription_status: sub_status,
         payment_required: Some(payment_required),
-        next_step: payment_required.then(|| {
-            "run 'lastdb cloud payment checkout' to activate prod cloud writes".to_owned()
-        }),
+        next_step: payment_required.then(|| guidance.to_owned()),
     }
+}
+
+pub(super) fn failed_payment(status: Option<&str>) -> bool {
+    matches!(status, Some("past_due" | "unpaid"))
 }

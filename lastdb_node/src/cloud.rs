@@ -23,6 +23,8 @@ pub const CLOUD_CREDENTIALS_FILE: &str = disk_format::layout::CLOUD_CREDENTIALS_
 pub const DEVELOPER_API_KEY_FILE: &str = disk_format::layout::DEVELOPER_API_KEY_FILE;
 /// Largest saved credential file this home reads.
 const CONTROL_JSON_MAX_BYTES: u64 = 256 * 1024;
+pub const PAYMENT_FAILED_MESSAGE: &str =
+    "Payment failed. Cloud uploads are paused. Local changes stay queued. The owner can run 'lastdb cloud payment portal' to update billing.";
 pub const PAYMENT_REQUIRED_MESSAGE: &str =
     "active paid cloud subscription required — run 'lastdb cloud payment checkout' first";
 
