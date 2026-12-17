@@ -304,7 +304,7 @@ pub(crate) async fn stage_dev_genesis_fixture(
         .open(root.join(crate::host::IDENTITY_KEY_FILE))
         .and_then(|mut file| file.write_all(seed.as_ref()).and_then(|()| file.sync_all()))
         .map_err(|_| "cannot stage fixture identity")?;
-    prepare_fixture_baseline(root, seed_schema).await?;
+    second::prepare_fixture_baseline(root, seed_schema).await?;
     let host = crate::host::Host::boot_for_restore(root).await?;
     let result: Result<String, String> = async {
         let id = host.owned.default_id();
@@ -353,7 +353,7 @@ pub(crate) async fn stage_dev_genesis_fixture(
         }
         write_record(&host, "writer-a-first").await?;
         write_record(&host, "writer-a-second").await?;
-        let first_stream = stage_first_record(&host, id, &roster, &paths).await?;
+        let first_stream = second::stage_first_record(&host, id, &roster, &paths).await?;
         second::stage_second_writer(root, &seed, &replay, &first_stream, &write_record).await?;
         let binding = FixtureScope {
             account_id: hex_lower(&Sha256::digest(identity.signer.as_bytes())[..16]),
@@ -361,11 +361,7 @@ pub(crate) async fn stage_dev_genesis_fixture(
             owner_locator: replay.owner,
             database: id,
         };
-        let path = root.join("direct-r2-scope.json");
-        let nonce = hex_lower(&rand::random::<[u8; 32]>());
-        if !crate::log_sync::direct_r2::persist_new(&path, &nonce, &binding)? {
-            return Err("direct R2 fixture scope already exists".into());
-        }
+        second::persist_fixture_scope(root, &binding)?;
         Ok(id.to_owned())
     }
     .await;
@@ -384,34 +380,4 @@ struct FixtureScope<'a> {
     signer: String,
     owner_locator: String,
     database: &'a str,
-}
-
-async fn stage_first_record(
-    host: &crate::host::Host,
-    id: &str,
-    roster: &StreamRegistry,
-    paths: &crate::log_sync::direct_r2::DevPaths,
-) -> Result<String, String> {
-    let bundle =
-        crate::log_sync::direct_r2::stage_dev_first_bundle(host, id, roster, paths).await?;
-    let next = bundle.decoded.next();
-    if next.next_bundle_index.get() != 2 || next.next_mutation_seq <= 2 {
-        return Err(
-            "offline fixture did not separate the file index from native edit sequence".into(),
-        );
-    }
-    Ok(next.stream.to_hex())
-}
-
-// Setup the local schema before enabling the accepted spool. Subsequent writes are authored
-// normally; the verified baseline cut must have no pending or advanced writer cursor.
-async fn prepare_fixture_baseline(
-    root: &std::path::Path,
-    seed_schema: impl std::ops::AsyncFnOnce(&crate::host::Host) -> Result<(), String>,
-) -> Result<(), String> {
-    let host = crate::host::Host::boot(root).await?;
-    let seeded = seed_schema(&host).await;
-    let closed = host.shutdown_databases().await;
-    seeded?;
-    closed
 }
