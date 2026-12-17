@@ -38,7 +38,7 @@ fn run() -> Result<(), String> {
         }
         if exchange {
             let started = std::time::Instant::now();
-            let run = lastdb_node::exec::exchange_dev_fixture(&root);
+            let run = Box::pin(lastdb_node::exec::exchange_dev_fixture(&root));
             let (requests, metrics) = tokio::time::timeout(
                 std::time::Duration::from_secs(420),
                 lastdb_node::log_sync::direct_r2::measure_exchange(run),

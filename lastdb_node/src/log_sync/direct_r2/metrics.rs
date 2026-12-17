@@ -20,6 +20,7 @@ struct Trace {
 #[derive(Clone, Copy, Default)]
 enum Stage {
     #[default]
+    FirstPublication,
     Idle,
     Edited(Instant),
     Published(Instant, Instant),
@@ -56,6 +57,9 @@ impl Trace {
     fn advance(&mut self, event: Event) {
         let now = Instant::now();
         self.stage = match (self.stage, event) {
+            // A/1 is an untimed publication through the same OwnerTurn.
+            // Count its operations and require it exactly once before B/1.
+            (Stage::FirstPublication, Event::Published) => Stage::Idle,
             (Stage::Idle, Event::Edited) if self.samples.len() < 2 => Stage::Edited(now),
             // Only the two forced handoffs have a live edit clock. Recovery
             // also reads bundles, and must never start a timing sample.
@@ -98,7 +102,7 @@ impl Trace {
 /// # Errors
 /// Propagates proof failure and refuses partial or ambiguous timing evidence.
 pub async fn measure_exchange(
-    run: impl Future<Output = Result<u64, String>>,
+    run: std::pin::Pin<Box<dyn Future<Output = Result<u64, String>> + '_>>,
 ) -> Result<(u64, String), String> {
     TRACE
         .scope(RefCell::new(Trace::default()), async {
