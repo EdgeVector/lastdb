@@ -263,12 +263,22 @@ pub async fn stage_dev_native_genesis(
     DevGenesisJournal::stage(genesis_journal, &seed, database_id, &capture, roster)
 }
 
+/// Local fixture record commit, supplied by the owning API surface.
+pub type FixtureRecordWrite = for<'a> fn(
+    &'a crate::host::Host,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<(), String>> + 'a>,
+>;
+
 /// Build and verify a real local fixture baseline with no provider client.
 /// The caller owns a fresh, private directory and can explicitly publish later.
 ///
 /// # Errors
 /// Refuses nonempty directories, missing native creation or unverified snapshots.
-pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String, String> {
+pub async fn stage_dev_genesis_fixture(
+    root: &std::path::Path,
+    write_record: FixtureRecordWrite,
+) -> Result<String, String> {
     use crate::log_sync::direct_r2::{DevPaths, OwnerProgress};
     use relay_protocol::r2_sync::RegisteredStream;
     use std::{
@@ -344,7 +354,7 @@ pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String,
         if replay.database_id != id {
             return Err("direct R2 genesis fixture journal identity changed".into());
         }
-        stage_fixture_record(&host, id, &roster, &paths).await?;
+        stage_fixture_record(&host, id, &roster, &paths, write_record).await?;
         let binding = FixtureScope {
             account_id: hex_lower(&Sha256::digest(identity.signer.as_bytes())[..16]),
             signer: identity.signer.to_hex(),
@@ -381,8 +391,9 @@ async fn stage_fixture_record(
     id: &str,
     roster: &StreamRegistry,
     paths: &crate::log_sync::direct_r2::DevPaths,
+    write_record: FixtureRecordWrite,
 ) -> Result<(), String> {
-    crate::exec::write_direct_r2_fixture_record(host).await?;
+    write_record(host).await?;
     let bundle =
         crate::log_sync::direct_r2::stage_dev_first_bundle(host, id, roster, paths).await?;
     let next = bundle.decoded.next();

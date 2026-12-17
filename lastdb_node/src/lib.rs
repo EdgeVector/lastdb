@@ -45,3 +45,6 @@ pub mod soft_restart;
 #[cfg(not(any(feature = "embedded", target_os = "ios")))]
 pub mod usage;
 pub mod version;
+
+#[cfg(feature = "direct-r2-dev")]
+pub use exec::stage_direct_r2_offline_fixture;

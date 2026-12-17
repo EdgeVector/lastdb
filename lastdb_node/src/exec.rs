@@ -357,3 +357,15 @@ pub(crate) async fn write_direct_r2_fixture_record(host: &Host) -> Result<(), St
         .map_err(|error| format!("offline fixture schema failed: {error:?}"))?;
     app_api::write_direct_r2_fixture_record(host).await
 }
+
+/// Run the feature-gated, provider-free direct R2 genesis and record fixture.
+///
+/// # Errors
+/// Reports refusal by the isolated owner write API or native stage verification.
+#[cfg(feature = "direct-r2-dev")]
+pub async fn stage_direct_r2_offline_fixture(root: &std::path::Path) -> Result<String, String> {
+    crate::log_sync::direct_r2::stage_dev_genesis_fixture(root, |host| {
+        Box::pin(write_direct_r2_fixture_record(host))
+    })
+    .await
+}

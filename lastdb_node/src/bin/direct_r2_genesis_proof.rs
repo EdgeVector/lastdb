@@ -21,7 +21,7 @@ fn run() -> Result<(), String> {
     runtime.block_on(async {
         tokio::time::timeout(
             std::time::Duration::from_secs(30),
-            lastdb_node::log_sync::direct_r2::stage_dev_genesis_fixture(&root),
+            lastdb_node::stage_direct_r2_offline_fixture(&root),
         )
         .await
         .map_err(|_| "offline direct R2 fixture timed out")??;
