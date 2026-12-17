@@ -1,6 +1,7 @@
 """Bind stable completion to the tap's real accepted-main qualification run."""
 
 import base64
+import os
 import re
 import time
 
@@ -45,6 +46,9 @@ def completed_qualification(plan, mac_hash, release):
 
 def qualify(plan, mac_hash, deadline):
     from stable_publish import merged_promotion
+    # The tap receiver executes this part of the signed publisher.
+    if os.environ.get("GITHUB_REPOSITORY") != TAP:
+        raise RuntimeError("Qualification may only be started by the tap receiver")
     dispatched = {}
     while time.monotonic() < deadline:
         if merged_promotion(plan, mac_hash) is None:
@@ -59,7 +63,7 @@ def qualify(plan, mac_hash, deadline):
             return run["html_url"]
         active = any(run.get("status") != "completed" for run in candidates)
         if not active and main not in dispatched:
-            # A manual retry starts a fresh real operation after a failed attempt.
+            # repo-layer-check-ok: The tap receiver can retry only its own qualification.
             api(f"repos/{TAP}/actions/workflows/{WORKFLOW}/dispatches", "POST", {"ref": "main"})
             dispatched[main] = max((item["id"] for item in candidates), default=0)
         elif not active and candidates and main in dispatched:

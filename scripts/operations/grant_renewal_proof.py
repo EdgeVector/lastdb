@@ -52,6 +52,7 @@ def connect_dev(pub):
         return
     pub.node.stop()
     result = subprocess.run(
+        # repo-layer-check-ok: CI uses a loopback relay and returns above before this developer-only path.
         [str(pub.cli), "--data-dir", str(pub.node.home), "cloud", "connect", "--dev", "--json"],
         capture_output=True, text=True, timeout=90, check=False,
         env={**os.environ, **pub.node.daemon_env()})
