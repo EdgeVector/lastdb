@@ -172,7 +172,7 @@ jobs:
           cargo clippy --locked -p disk_format -p lastdb_cloud_api -p lastdb_api \
             -p lastdb_api_openapi -p relay_protocol --features schema --bins \
             -- -D warnings -A clippy::disallowed_methods -A clippy::disallowed_types
-          cargo clippy --locked -p relay_protocol --features presigned --lib \
+          cargo clippy --locked -p relay_protocol --features presigned,direct-r2 --lib \
             -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
           cargo clippy --locked -p relay_protocol --features schema,presigned --lib \
             -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types

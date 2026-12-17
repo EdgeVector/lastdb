@@ -1,8 +1,39 @@
 //! Read the existing signed segment framing without an out-of-band relay descriptor.
 
+use std::num::NonZeroU64;
+
 use mutation_log::{DatabaseId, EntryId, NodeKey, SignedEntry, StreamId};
+use serde::{Deserialize, Serialize};
 
 use crate::{segment_frames, MAX_SEGMENT_BYTES};
+
+/// First physical file in each stream generation, independent of its first mutation sequence.
+pub const FIRST_BUNDLE_INDEX: BundleIndex = BundleIndex(NonZeroU64::MIN);
+
+/// A positive file number, deliberately distinct from a signed mutation sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BundleIndex(NonZeroU64);
+
+impl BundleIndex {
+    /// Construct a file index from a positive number.
+    #[must_use]
+    pub fn new(index: u64) -> Option<Self> {
+        NonZeroU64::new(index).map(Self)
+    }
+
+    /// Physical file number encoded in the object key and checkpoint.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+
+    /// Next file, regardless of how many mutations were in the current file.
+    #[must_use]
+    pub fn checked_next(self) -> Option<Self> {
+        self.0.checked_add(1).map(Self)
+    }
+}
 
 /// Expected next bundle and predecessor, established from the trusted roster and local cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,7 +41,8 @@ pub struct BundleCursor {
     pub database: DatabaseId,
     pub signer: NodeKey,
     pub stream: StreamId,
-    pub next_seq: u64,
+    pub next_bundle_index: BundleIndex,
+    pub next_mutation_seq: u64,
     pub previous: EntryId,
 }
 
@@ -18,7 +50,15 @@ pub struct BundleCursor {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecodedBundle {
     pub entries: Vec<SignedEntry>,
-    pub next: BundleCursor,
+    next: BundleCursor,
+}
+
+impl DecodedBundle {
+    /// Next file index and the mutation sequence and predecessor it must start with.
+    #[must_use]
+    pub const fn next(&self) -> BundleCursor {
+        self.next
+    }
 }
 
 /// Read an opened R2 bundle as the existing length-prefixed signed frames. A later writer
@@ -27,7 +67,7 @@ pub struct DecodedBundle {
 /// # Errors
 /// Refuses an invalid frame, an unsupported entry, or a mismatch with the expected chain.
 pub fn decode_bundle(opened: &[u8], expected: BundleCursor) -> Result<DecodedBundle, String> {
-    if opened.len() as u64 > MAX_SEGMENT_BYTES || expected.next_seq == 0 {
+    if opened.len() as u64 > MAX_SEGMENT_BYTES || expected.next_mutation_seq == 0 {
         return Err("direct R2 bundle exceeds bounds or has a zero sequence".into());
     }
     let frames = segment_frames(opened).ok_or("invalid direct R2 bundle framing")?;
@@ -50,17 +90,21 @@ pub fn decode_bundle(opened: &[u8], expected: BundleCursor) -> Result<DecodedBun
         if header.database_id != next.database
             || header.signer != next.signer
             || header.stream != next.stream
-            || header.seq != next.next_seq
+            || header.seq != next.next_mutation_seq
             || header.prev != next.previous
         {
             return Err("direct R2 bundle does not extend the expected stream chain".into());
         }
         next.previous = entry.id();
-        next.next_seq = next
-            .next_seq
+        next.next_mutation_seq = next
+            .next_mutation_seq
             .checked_add(1)
             .ok_or("direct R2 bundle sequence overflow")?;
         entries.push(entry);
     }
+    next.next_bundle_index = next
+        .next_bundle_index
+        .checked_next()
+        .ok_or("direct R2 bundle index overflow")?;
     Ok(DecodedBundle { entries, next })
 }

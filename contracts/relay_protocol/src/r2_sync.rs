@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 mod bundle;
 mod crypto;
-pub use bundle::{decode_bundle, BundleCursor, DecodedBundle};
+pub use bundle::{decode_bundle, BundleCursor, BundleIndex, DecodedBundle, FIRST_BUNDLE_INDEX};
 pub use crypto::{
     open_object, owner_locator, seal_object, sign_metadata, snapshot_file_id, verify_metadata,
 };
@@ -102,24 +102,23 @@ impl ObjectKey {
         )))
     }
 
-    /// Immutable published bundle at its first sequence. The first milestone has no proposal path.
+    /// Immutable published bundle at its consecutive file index, not its first mutation sequence.
     ///
     /// # Errors
-    /// Refuses malformed identifiers or a zero first sequence.
+    /// Refuses malformed identifiers. The file index is already validated.
     pub fn bundle(
         owner: &str,
         database: &str,
         generation: &str,
         stream: &str,
-        first_seq: u64,
+        bundle_index: BundleIndex,
     ) -> Result<Self, String> {
-        nonzero(first_seq)?;
         Ok(Self(format!(
             "{}/g/{}/published/{}/{}",
             Self::database(owner, database)?,
             hex(generation)?,
             hex(stream)?,
-            first_seq
+            bundle_index.get()
         )))
     }
 
@@ -209,6 +208,22 @@ impl LatestSnapshot {
         }
         Ok(())
     }
+
+    /// Check the authenticated, decoded manifest after checking its stored bytes and signature.
+    ///
+    /// # Errors
+    /// Refuses a manifest for a different creation, generation or snapshot revision.
+    pub fn verify_manifest_identity(&self, manifest: &DirectSnapshotManifest) -> Result<(), String> {
+        self.validate()?;
+        manifest.validate()?;
+        if self.creation_id != manifest.creation_id
+            || self.generation != manifest.generation
+            || self.revision != manifest.revision
+        {
+            return Err("direct R2 manifest identity disagrees with latest".into());
+        }
+        Ok(())
+    }
 }
 
 /// A writer binding. A clone keeps this exact stream, never a synthesized replacement.
@@ -216,7 +231,8 @@ impl LatestSnapshot {
 pub struct RegisteredStream {
     pub stream: String,
     pub signer: String,
-    pub first_seq: u64,
+    /// First signed mutation in this generation, carried separately from file numbering.
+    pub first_mutation_seq: u64,
 }
 
 /// The owner-signed writer roster for a generation. There are no live heads in it.
@@ -241,18 +257,19 @@ impl StreamRegistry {
                 return Err("direct R2 roster repeats a stream".into());
             }
             hex(&stream.signer)?;
-            nonzero(stream.first_seq)?;
+            nonzero(stream.first_mutation_seq)?;
         }
         Ok(())
     }
 }
 
-/// Snapshot cursor: next_seq is the exact first sequence in the next bundle.
-/// last_entry_id is absent only for a stream with nothing included in the snapshot.
+/// Resume cursor at a completed file boundary. File index locates the object;
+/// mutation sequence and last entry ID verify the chain inside it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotCursor {
     pub stream: String,
-    pub next_seq: u64,
+    pub next_bundle_index: BundleIndex,
+    pub next_mutation_seq: u64,
     pub last_entry_id: Option<String>,
 }
 
@@ -266,6 +283,20 @@ pub struct DirectSnapshotManifest {
     /// SHA-256 and lengths describe verified plaintext; object keys use opaque file IDs.
     pub files: Vec<SnapshotFileEntry>,
     pub cursors: Vec<SnapshotCursor>,
+}
+
+impl SnapshotCursor {
+    /// Take a checkpoint cursor after an entire verified bundle has been applied.
+    #[must_use]
+    pub fn after_applied_bundle(bundle: &DecodedBundle) -> Self {
+        let next = bundle.next();
+        Self {
+            stream: next.stream.to_hex(),
+            next_bundle_index: next.next_bundle_index,
+            next_mutation_seq: next.next_mutation_seq,
+            last_entry_id: Some(next.previous.to_hex()),
+        }
+    }
 }
 
 impl DirectSnapshotManifest {
@@ -282,7 +313,7 @@ impl DirectSnapshotManifest {
             if !seen.insert(hex(&cursor.stream)?) {
                 return Err("direct R2 snapshot repeats a stream cursor".into());
             }
-            nonzero(cursor.next_seq)?;
+            nonzero(cursor.next_mutation_seq)?;
             if let Some(id) = &cursor.last_entry_id {
                 hex(id)?;
             }
@@ -291,7 +322,7 @@ impl DirectSnapshotManifest {
     }
 
     /// Validate the cursor set against the roster at capture, not a newer mutable roster.
-    /// The caller proves each cursor is a completed bundle boundary in its verified history.
+    /// The caller takes each advanced cursor only after applying a whole bundle, not mid-file.
     ///
     /// # Errors
     /// Refuses a different roster, missing cursors, and cursors inconsistent with the first key.
@@ -314,11 +345,14 @@ impl DirectSnapshotManifest {
             let cursor = by_stream
                 .get(stream.stream.as_str())
                 .ok_or("direct R2 snapshot is missing a roster cursor")?;
-            let valid = if cursor.last_entry_id.is_some() {
-                cursor.next_seq > stream.first_seq
-            } else {
-                cursor.next_seq == stream.first_seq
-            };
+            let files = cursor.next_bundle_index.get() - FIRST_BUNDLE_INDEX.get();
+            let valid = cursor
+                .next_mutation_seq
+                .checked_sub(stream.first_mutation_seq)
+                .is_some_and(|mutations| {
+                    (if files == 0 { mutations == 0 } else { mutations >= files })
+                        && cursor.last_entry_id.is_some() == (cursor.next_mutation_seq > 1)
+                });
             if !valid {
                 return Err("direct R2 snapshot cursor disagrees with stream start".into());
             }
