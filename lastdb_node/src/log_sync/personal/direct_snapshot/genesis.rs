@@ -326,7 +326,7 @@ pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String,
         OwnerProgress {
             creation_id,
             generation,
-            streams: Default::default(),
+            streams: std::collections::BTreeMap::new(),
         }
         .persist(&paths.cursor_file)?;
         let journal = root.join("direct-r2-genesis.json");
