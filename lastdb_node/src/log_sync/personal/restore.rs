@@ -61,7 +61,7 @@ fn named(ids: &[String], default_id: &str) -> Result<Vec<String>, String> {
 
 /// Refuse a home that holds a registry or a store: a restore goes into a home that holds only
 /// the identity key.
-fn require_fresh(home: &Path) -> Result<(), String> {
+pub(super) fn require_fresh(home: &Path) -> Result<(), String> {
     let databases = home.join(disk_format::layout::DATABASES_DIR);
     let held = match std::fs::read_dir(&databases) {
         Ok(entries) => {
@@ -166,7 +166,7 @@ async fn restore_each(
 
 /// The open database `id`. A store that was installed from a snapshot opened with the node.
 /// One with no snapshot opens here, empty.
-async fn opened(host: &Host, id: &str) -> Result<Arc<Database>, String> {
+pub(super) async fn opened(host: &Host, id: &str) -> Result<Arc<Database>, String> {
     if let Some(database) = host.databases.get(id) {
         return Ok(database);
     }
