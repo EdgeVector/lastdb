@@ -60,8 +60,9 @@ that build cannot read the new home. Step 8 has a one-line check that the `lastd
 ### Back up the new home
 
 For every `owned` entry in the successful id map, run `lastdb cloud snapshot --database <new_id> --wait`.
-Wait for each to succeed. **Snapshot the personal database last** with `lastdb cloud snapshot --wait` so
-its encrypted recovery inventory can identify the backed-up databases. Check `lastdb status`, keep the
+Wait for each to succeed. The owner directory discovers databases in any snapshot order.
+For compatibility with older relays, run `lastdb cloud snapshot --wait` last for the personal
+database. Compare `lastdb cloud databases` with the id map on a directory-capable relay. Check `lastdb status`, keep the
 id map private, and confirm recovery into a fresh isolated home before retiring anything. Keep the old
 home and its backup available until you have verified that every owned database was recovered.
 

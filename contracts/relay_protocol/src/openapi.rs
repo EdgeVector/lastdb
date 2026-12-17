@@ -12,6 +12,10 @@ use crate::{headers, ErrorAnswer, RouteInfo, PROTOCOL, ROUTES};
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 pub(crate) struct Shared {
+    account_databases: (
+        crate::AccountDatabasesRequest,
+        crate::AccountDatabasesAnswer,
+    ),
     log_streams: (crate::LogStreamsRequest, crate::LogStreamsAnswer),
     log_trim: (crate::LogTrimRequest, crate::LogTrimAnswer),
     blob_put: (crate::BlobPutRequest, crate::BlobPutAnswer),

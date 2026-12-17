@@ -56,7 +56,7 @@ Keep all copied People schemas and records. The one-time script remaps live app,
 to verified new database ids and preserves contacts and sharing history. Review membership and re-share
 manually. See [People and sharing](../scripts/one-time/README.md#people-and-sharing). After reconnecting,
 [snapshot every owned database first and the personal database last](../scripts/one-time/README.md#back-up-the-new-home)
-so the encrypted personal snapshot carries the recovery inventory.
+for compatibility with older relays. The signed account directory discovers new backups independently.
 
 The old home is never written. Until the last step you can stop and delete the
 new home, and nothing has changed.
@@ -294,7 +294,7 @@ The steps above handle the default database. Every other owned database has a ne
 - **New backup.** Each copied database publishes its own first snapshot on the new home. After step 9, run
   `lastdb cloud snapshot --database <name> --wait` for each one and check `lastdb status`. That makes
   sure the database is backed up before you rely on a restore.
-- **Refresh the recovery inventory.** Once every owned snapshot succeeds, run `lastdb cloud snapshot --wait`
+- **For legacy recovery clients only.** Once every owned snapshot succeeds, run `lastdb cloud snapshot --wait`
   for the personal database. Keep the new ids in the private `copy` report for explicit restore with
   `lastdb cloud restore ... --database <id>` if the personal snapshot predates the inventory.
 - **Erase the old copies.** `--erase-old-backup` on `lastdb home copy` erases the LastDB Cloud copy of each other

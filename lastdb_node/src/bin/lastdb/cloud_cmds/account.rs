@@ -30,11 +30,13 @@ pub(crate) fn cloud_account_command(
 ) -> Result<(), String> {
     let data_dir_explicit = data_dir.is_some();
     let home = lastdb_node::host::resolve_home(data_dir)?;
-    let session = load_cloud_session(&home)?;
     match action {
-        CloudAccountCommand::Payment(cmd) => run_payment(&home, data_dir_explicit, &session, &cmd),
+        CloudAccountCommand::Databases(args) => super::databases::run(&home, &args),
+        CloudAccountCommand::Payment(cmd) => {
+            run_payment(&home, data_dir_explicit, &load_cloud_session(&home)?, &cmd)
+        }
         CloudAccountCommand::DeveloperKey(cmd) => {
-            dev_keys::run_developer_key(&home, &session, &cmd)
+            dev_keys::run_developer_key(&home, &load_cloud_session(&home)?, &cmd)
         }
     }
 }

@@ -72,8 +72,37 @@ def collect_metrics(prefix):
             "metric_process_files": len(files)}
 
 
+def retirement(pub, receiver, db, url):
+    """Finish only the isolated journey with an authenticated owner request."""
+    import subprocess
+    require(url == "http://127.0.0.1:3000", "retirement requires the virtual relay")
+
+    def directory(member, *arguments, refuse=False):
+        env = {key: val for key, val in os.environ.items() if not key.startswith("LASTDB")}
+        env.update(LASTDB_HOME=str(member.node.home), LASTDB_RELAY_URL=url, LASTDB_TELEMETRY="off")
+        result = subprocess.run([str(member.cli), "cloud", "databases", "--json", *arguments],
+                                env=env, text=True, capture_output=True, timeout=60)
+        if refuse:
+            require(result.returncode != 0 and "403" in result.stdout + result.stderr,
+                    "a member deletion was not refused as forbidden")
+            return None
+        require(result.returncode == 0, f"directory request failed: {result.stderr[-300:]}")
+        return json.loads(result.stdout)["databases"]
+
+    require(any(row["database_id"] == db for row in directory(pub)), "missing owned backup")
+    require(all(row["database_id"] != db for row in directory(receiver)), "joined backup listed as owned")
+    delete = ("--delete", db, "--confirm", db)
+    directory(receiver, *delete, refuse=True)
+    due = directory(pub, *delete)[0]["delete_after_ms"]
+    require(due > 0 and directory(pub, *delete)[0]["delete_after_ms"] == due, "deadline changed")
+    require(directory(pub, "--cancel-delete", db)[0]["delete_after_ms"] == 0, "cannot undo deletion")
+    require(directory(pub, *delete)[0]["delete_after_ms"] > 0, "owner deletion not scheduled")
+    return "signed owner deletion scheduled, member refused"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--virtual-retirement", action="store_true")
     parser.add_argument("--daemon", required=True)
     parser.add_argument("--cli", required=True)
     parser.add_argument("--relay-url", required=True)
@@ -161,6 +190,8 @@ def main():
             retention_state="verified: newest signed snapshot and referenced blobs remain under LastDB retention",
             published_and_pending_logs="retained with independent positions")
         outcomes["cleanup"] = cleaned["daily"]
+        if args.virtual_retirement:
+            outcomes["retirement"] = retirement(pub, receiver, db, args.relay_url)
     except Exception as error:  # noqa: BLE001 report bounded journey evidence, then fail closed
         failure = error
         print(f"FAILED: {error}", file=sys.stderr)

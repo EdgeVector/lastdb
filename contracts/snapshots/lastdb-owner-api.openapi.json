@@ -2425,6 +2425,59 @@
         ],
         "type": "object"
       },
+      "CloudDatabaseJson": {
+        "additionalProperties": true,
+        "properties": {
+          "billing_after_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "database_id": {
+            "type": "string"
+          },
+          "delete_after_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "database_id",
+          "name",
+          "state",
+          "delete_after_ms",
+          "billing_after_ms"
+        ],
+        "type": "object"
+      },
+      "CloudDatabasesJson": {
+        "additionalProperties": true,
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "databases": {
+            "items": {
+              "$ref": "#/components/schemas/CloudDatabaseJson"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "account_id",
+          "databases"
+        ],
+        "type": "object"
+      },
       "CloudPaymentStatusJson": {
         "additionalProperties": true,
         "description": "`lastdb cloud payment status --json`.",

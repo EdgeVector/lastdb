@@ -84,6 +84,7 @@ pub(super) async fn ensure_creation(
         .append(&ctx.database_id, std::slice::from_ref(&ctx.creation_entry))
         .await?;
     if stored + duplicate == 1 {
+        super::account::label(ctx, client).await;
         Ok(())
     } else {
         Err("the relay did not take the creation entry".into())

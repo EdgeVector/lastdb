@@ -38,6 +38,7 @@
 //! so a request signed for one relay (DEV) does not verify at another (PROD). The protocol
 //! number is not in the signed bytes. Nothing stored is signed with this label.
 
+mod account;
 mod auth;
 mod blob;
 mod caps;
@@ -55,6 +56,7 @@ mod segment;
 mod stored;
 mod validate;
 
+pub use account::*;
 pub use auth::*;
 pub use blob::*;
 pub use caps::*;
@@ -154,6 +156,7 @@ pub fn signed_message(
 /// Every relay route. Each is `POST` with a JSON body and a JSON answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Route {
+    AccountDatabases,
     /// Store signed entries, or one log segment, on the caller's stream.
     LogAppend,
     /// Read one signer's entries.
@@ -178,7 +181,8 @@ pub enum Route {
 
 impl Route {
     /// Every route, in the order the OpenAPI document lists them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
+        Self::AccountDatabases,
         Self::LogAppend,
         Self::LogRead,
         Self::LogStreams,
@@ -195,6 +199,7 @@ impl Route {
     #[must_use]
     pub const fn path(self) -> &'static str {
         match self {
+            Self::AccountDatabases => relay_path!("account/databases"),
             Self::LogAppend => relay_path!("log/append"),
             Self::LogRead => relay_path!("log/read"),
             Self::LogStreams => relay_path!("log/streams"),
@@ -224,7 +229,7 @@ impl Route {
             Self::LogRead => &[400, 401, 403, 404, 410, 426, 429, 500],
             Self::LogStreams | Self::BlobList | Self::LogChanged => &[400, 401, 403, 426, 429, 500],
             Self::LogTrim | Self::BlobGet => &[400, 401, 403, 404, 426, 429, 500],
-            Self::DatabaseReset => &[400, 401, 403, 409, 426, 429, 500],
+            Self::AccountDatabases | Self::DatabaseReset => &[400, 401, 403, 409, 426, 429, 500],
         }
     }
 }
@@ -337,8 +342,16 @@ endpoint!(
     DatabaseResetRequest, DatabaseResetAnswer
 );
 
+endpoint!(
+    /// Signed owner directory and retirement requests.
+    AccountDatabases, AccountDatabases, "accountDatabases",
+    "List or manage the signing account's cloud databases.",
+    AccountDatabasesRequest, AccountDatabasesAnswer
+);
+
 /// Every relay route, in the order the OpenAPI document lists them.
 pub const ROUTES: &[RouteInfo] = &[
+    AccountDatabases::INFO,
     LogAppend::INFO,
     LogRead::INFO,
     LogStreams::INFO,

@@ -115,7 +115,7 @@ fn initialize(
     )
 }
 
-fn account_from_seed_bytes(seed: &[u8]) -> Result<(Ed25519KeyPair, AccountId), String> {
+pub(super) fn account_from_seed_bytes(seed: &[u8]) -> Result<(Ed25519KeyPair, AccountId), String> {
     let pair = Ed25519KeyPair::from_secret_key(seed).map_err(|_| "invalid native identity")?;
     let account_id = AccountId::try_from(user_hash_from_pubkey(&pair.public_key_base64())?)
         .map_err(|_| "invalid native account identity".to_owned())?;

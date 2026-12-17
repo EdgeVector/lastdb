@@ -338,6 +338,7 @@ async fn finish(
             .append(&ctx.database_id, std::slice::from_ref(&ctx.creation_entry))
             .await?;
         send::expect_all(stored, 1)?;
+        super::account::label(ctx, client).await;
         *creation_known = true;
     }
     let files: Vec<_> = batch
