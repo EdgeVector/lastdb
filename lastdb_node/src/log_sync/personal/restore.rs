@@ -112,7 +112,9 @@ pub async fn restore_databases(
     };
     let selection = ids.is_empty().then_some(&mut inventory);
     let first = install_newest_snapshot(home, seed, relay_url, &default, selection).await?;
-    if let Some(mut rows) = directory {
+    let absent = directory.as_ref().is_some_and(|listed| !listed.personal);
+    if let Some(listed) = directory {
+        let mut rows = listed.siblings;
         // Legacy names survive the transition. A deleted id in an old personal
         // snapshot must never resurrect a retired database.
         for (id, label) in &mut rows {
@@ -131,7 +133,7 @@ pub async fn restore_databases(
     }
     crate::host::owned::register_for_restore(home, seed, &ids, &inventory)?;
     let host = Host::boot_for_restore(home).await?;
-    let restored = restore_each(&host, relay_url, &ids, bases).await;
+    let restored = restore_each(&host, relay_url, &ids, bases, absent).await;
     let closed = host.shutdown_databases().await;
     let reports = restored?;
     closed?;
@@ -143,13 +145,15 @@ async fn restore_each(
     relay_url: &str,
     ids: &[String],
     bases: Vec<Option<SnapshotBase>>,
+    personal_absent: bool,
 ) -> Result<Vec<RestoreReport>, String> {
     let mut reports = Vec::with_capacity(ids.len());
     for (id, base) in ids.iter().zip(bases) {
         let database = opened(host, id).await?;
         // The owner may have retired the personal cloud copy while keeping
         // siblings. Leave the local default empty and report only recovered IDs.
-        let default = id == host.owned.default_id() && ids.len() > 1 && base.is_none();
+        let default =
+            personal_absent && id == host.owned.default_id() && ids.len() > 1 && base.is_none();
         match restore_one(host, relay_url, &database, base).await {
             Err(error) if default && error == none_held(id) => {
                 tracing::warn!("personal backup absent, restoring owned databases without it");

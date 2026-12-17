@@ -91,11 +91,19 @@ async fn pages(base: &str, seed: &[u8; 32]) -> Result<Option<Vec<AccountDatabase
     }
 }
 
-pub(super) async fn discover(base: &str, seed: &[u8; 32]) -> Result<Option<Inventory>, String> {
+pub(super) struct Directory {
+    pub(super) personal: bool,
+    pub(super) siblings: Inventory,
+}
+
+pub(super) async fn discover(base: &str, seed: &[u8; 32]) -> Result<Option<Directory>, String> {
     let Some(rows) = pages(base, seed).await? else {
         return Ok(None);
     };
     let default = crate::personal_identity::database_id(seed);
+    let personal = rows
+        .iter()
+        .any(|row| row.state == "active" && row.database_id == default);
     let mut result = Inventory::new();
     for row in rows {
         if row.state == "active" && row.database_id != default {
@@ -103,7 +111,10 @@ pub(super) async fn discover(base: &str, seed: &[u8; 32]) -> Result<Option<Inven
             result.insert(row.database_id, label);
         }
     }
-    Ok(Some(result))
+    Ok(Some(Directory {
+        personal,
+        siblings: result,
+    }))
 }
 
 /// List the connected owner's backups or change one deletion request.
@@ -120,7 +131,12 @@ pub async fn account_databases(
         req.check()
             .map_err(|_| "expected a full lowercase database id")?;
         let answer = client(base, seed)?.call::<AccountDatabases>(&req).await?;
-        if answer.more || answer.databases.len() != 1 || answer.databases[0].database_id != id {
+        if answer.more
+            || answer.databases.len() != 1
+            || answer.databases[0].database_id != id
+            || answer.databases[0].state != "active"
+            || (answer.databases[0].delete_after_ms > 0) != delete
+        {
             return Err("invalid deletion acknowledgement".into());
         }
         answer.databases

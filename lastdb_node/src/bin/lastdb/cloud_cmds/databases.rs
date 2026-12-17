@@ -55,24 +55,32 @@ pub(super) fn run(home: &Path, args: &super::CloudDatabasesArgs) -> Result<(), S
     if json {
         print_pretty_json(&report);
     } else {
-        println!(
-            "Account {} owns {} listed cloud databases",
-            report.account_id,
-            report.databases.len()
-        );
+        println!("Account {} on {relay}", report.account_id);
+        if report.databases.is_empty() {
+            println!("No cloud databases found.");
+        }
         for row in report.databases {
             println!("{}  {}  {}", row.database_id, row.name, row.state);
             for (reason, deadline) in [
-                ("Owner deletion", row.delete_after_ms),
-                ("Billing retention", row.billing_after_ms),
+                ("Owner deletion eligible", row.delete_after_ms),
+                ("Billing retention ends", row.billing_after_ms),
             ] {
                 if deadline > 0 {
-                    println!("  {reason} ends at Unix time {deadline} ms");
+                    let when = i64::try_from(deadline)
+                        .ok()
+                        .and_then(chrono::DateTime::from_timestamp_millis)
+                        .map_or_else(
+                            || "unknown".to_owned(),
+                            |at| at.format("%Y-%m-%d %H:%M UTC").to_string(),
+                        );
+                    println!("  {reason} on {when}");
                 }
             }
         }
         if let Some(id) = delete {
-            println!("Only the cloud copy is scheduled for deletion. Undo with lastdb cloud databases --cancel-delete {id}");
+            println!("Deletion ends cloud access for everyone. Local copies stay. Undo with lastdb cloud databases --cancel-delete {id}");
+        } else if cancel.is_some() {
+            println!("Owner deletion canceled. Billing deadlines still apply.");
         }
     }
     Ok(())

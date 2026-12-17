@@ -126,7 +126,8 @@ async fn read_or_rebuild(
             let seed = Zeroizing::new(key.to_bytes());
             let rows = super::account::discover(&client.base, &seed)
                 .await?
-                .filter(|rows| !rows.is_empty())
+                .filter(|listed| listed.personal)
+                .map(|listed| listed.siblings)
                 .ok_or(error)?;
             Ok((rows, Vec::new()))
         }
