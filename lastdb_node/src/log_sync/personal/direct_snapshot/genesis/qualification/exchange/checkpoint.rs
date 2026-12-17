@@ -80,6 +80,7 @@ impl Exchange<'_> {
         reader: &DirectRead,
         scope: &SnapshotScope<'_>,
         cut: &CapturedOwnerSnapshot,
+        genesis: &DevGenesisJournal,
     ) -> Result<Plan, String> {
         let manifest = cut.manifest();
         let generation = &manifest.generation;
@@ -95,7 +96,20 @@ impl Exchange<'_> {
             }
             // Digest-derived keys can recur across cuts with different seal nonces.
             // Authenticate the old plaintext instead of overwriting its ciphertext.
-            if let Fetch::Found(held) = reader.get(&object.0, object.1.len()).await? {
+            let file_id = final_id(&object.0)?;
+            let known = genesis.uploads.iter().find(|upload| {
+                matches!(
+                    &upload.target,
+                    WriteTarget::SnapshotFile { file_id: id, .. } if id == &file_id
+                )
+            });
+            if let Some(original) = known {
+                let Fetch::Found(held) = reader.get(&object.0, object.1.len()).await? else {
+                    return Err("confirmed genesis file disappeared".into());
+                };
+                if held.bytes != original.sealed {
+                    return Err("confirmed genesis file changed".into());
+                }
                 let plain = open_object(&object.0, &key, &held.bytes)
                     .map_err(|_| "cannot authenticate reused checkpoint file")?;
                 if plain.len() as u64 != file.bytes
@@ -108,7 +122,7 @@ impl Exchange<'_> {
             let target = WriteTarget::SnapshotFile {
                 database_id: self.database.to_owned(),
                 generation: generation.clone(),
-                file_id: final_id(&object.0)?,
+                file_id,
             };
             plan.push(&scope.locator, target, WriteCondition::CreateOnly, object)?;
         }
@@ -122,7 +136,7 @@ impl Exchange<'_> {
         owned: &OwnedDatabase,
         a: &DevDriver,
         b: &DevDriver,
-    ) -> Result<SelectedSnapshot, String> {
+    ) -> Result<(SelectedSnapshot, DevGenesisJournal), String> {
         let scope = SnapshotScope::from_seed(self.seed);
         let prior = scope
             .select(reader, owned, a.latest())
@@ -154,7 +168,7 @@ impl Exchange<'_> {
         {
             return Err("checkpoint lacks an agreed genesis and two-writer cut".into());
         }
-        Ok(prior)
+        Ok((prior, genesis))
     }
 
     pub(super) async fn checkpoint(
@@ -170,7 +184,7 @@ impl Exchange<'_> {
             database_id: self.database.to_owned(),
             creation_id: a.progress().creation_id.clone(),
         };
-        let prior = self.baseline(root, &reader, &owned, a, b).await?;
+        let (prior, genesis) = self.baseline(root, &reader, &owned, a, b).await?;
         let etag = prior
             .latest_etag
             .clone()
@@ -208,7 +222,7 @@ impl Exchange<'_> {
         }
         // The pinned predecessor is genesis. Never assert ancestry for a nonempty cut.
         let objects = scope.prepare(&owned, &cut, &prior.roster, Some(&prior), |_, _, _| false)?;
-        let mut plan = self.stage_files(&reader, &scope, &cut).await?;
+        let mut plan = self.stage_files(&reader, &scope, &cut, &genesis).await?;
         let manifest_target = WriteTarget::Manifest {
             database_id: self.database.to_owned(),
             generation: manifest.generation.clone(),
