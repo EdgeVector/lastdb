@@ -421,3 +421,85 @@ pub async fn stage_dev_native_genesis(
     .ok_or("direct R2 genesis native cut is not ready")?;
     DevGenesisJournal::stage(genesis_journal, &seed, database_id, &capture, roster)
 }
+
+/// Build and verify a real local fixture baseline with no provider client.
+/// The caller owns a fresh, private directory and can explicitly publish later.
+///
+/// # Errors
+/// Refuses nonempty directories, missing native creation or unverified snapshots.
+pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String, String> {
+    use crate::log_sync::direct_r2::{DevPaths, OwnerProgress};
+    use relay_protocol::r2_sync::RegisteredStream;
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    if !root.is_absolute()
+        || root
+            .read_dir()
+            .map_err(|_| "cannot inspect fixture root")?
+            .next()
+            .is_some()
+    {
+        return Err("direct R2 genesis fixture needs a fresh absolute directory".into());
+    }
+    // A generated proof identity can never select a pre-existing provider account.
+    let seed = zeroize::Zeroizing::new(rand::random::<[u8; 32]>());
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(root.join(crate::host::IDENTITY_KEY_FILE))
+        .and_then(|mut file| file.write_all(seed.as_ref()).and_then(|()| file.sync_all()))
+        .map_err(|_| "cannot stage fixture identity")?;
+    let host = crate::host::Host::boot_for_restore(root).await?;
+    let result: Result<String, String> = async {
+        let id = host.owned.default_id();
+        let db = host
+            .databases
+            .find(id)
+            .ok_or("direct R2 genesis fixture database missing")?
+            .map_err(|_| "direct R2 genesis fixture database not available")?;
+        let creation = crate::log_sync::personal::database::held_creation(&host, &db)
+            .await?
+            .ok_or("direct R2 genesis fixture has no signed creation")?;
+        crate::log_sync::personal::cited::keep_creation(&db.store, &creation).await?;
+        let author = crate::database_author::of(root, id)
+            .ok_or("direct R2 genesis fixture has no native author")?;
+        let identity = author.identity();
+        let creation_id = creation.id().to_hex();
+        let generation = hex_lower(&rand::random::<[u8; 32]>());
+        let roster = StreamRegistry {
+            creation_id: creation_id.clone(),
+            generation: generation.clone(),
+            revision: 1,
+            streams: vec![RegisteredStream {
+                signer: identity.signer.to_hex(),
+                stream: identity.stream.to_hex(),
+                // A brand-new native author's first sequence when no predecessor exists.
+                first_mutation_seq: 1,
+            }],
+        };
+        let paths = DevPaths {
+            bundle_journal: root.join("direct-r2-bundle.json"),
+            cursor_file: root.join("direct-r2-progress.json"),
+            metadata_journal: root.join("direct-r2-metadata.json"),
+        };
+        OwnerProgress {
+            creation_id,
+            generation,
+            streams: Default::default(),
+        }
+        .persist(&paths.cursor_file)?;
+        let journal = root.join("direct-r2-genesis.json");
+        stage_dev_native_genesis(&host, id, &roster, &paths, &journal).await?;
+        let replay = DevGenesisJournal::load(&journal)?
+            .ok_or("direct R2 genesis fixture did not persist its journal")?;
+        if replay.database_id != id {
+            return Err("direct R2 genesis fixture journal identity changed".into());
+        }
+        Ok(id.to_owned())
+    }
+    .await;
+    let shutdown = host.shutdown_databases().await;
+    let database = result?;
+    shutdown?;
+    Ok(database)
+}
