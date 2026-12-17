@@ -179,7 +179,13 @@ jobs:
           cargo clippy --locked -p relay_protocol --features schema,presigned --bins \
             -- -D warnings -A clippy::disallowed_methods -A clippy::disallowed_types
       - name: cargo clippy (opt-in direct R2 node)
-        run: cargo clippy --locked -p lastdb_node --features direct-r2-dev --lib -- -D warnings
+        run: |
+          cargo clippy --locked -p lastdb_node --features direct-r2-dev --lib --bin direct_r2_genesis_proof -- -D warnings
+      - name: Native direct R2 genesis journal (offline)
+        run: |
+          fixture_home="$(mktemp -d)"
+          trap 'rm -rf -- "$fixture_home"' EXIT
+          LASTDB_DIRECT_R2_PROOF=1 cargo run --locked -p lastdb_node --features direct-r2-dev --bin direct_r2_genesis_proof -- "$fixture_home"
       - name: cargo clippy (lastdb_ffi optional features)
         run: |
           cargo clippy --locked -p lastdb_ffi --features embedded,proofs --lib --bins \
