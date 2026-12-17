@@ -1,16 +1,21 @@
 //! Bounded native write/provider qualification from a disposable offline fixture.
 
-use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
+use std::io::{Read, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use app_identity_crypto::{hex_lower, SigningKey};
+use lastdb_cloud_api::scalar::AccountId;
 use lastdb_node::host::IDENTITY_KEY_FILE;
 use lastdb_node::log_sync::direct_r2::{
-    DevGenesisJournal, DirectRead, DirectWriter, PendingBundle,
+    restore_dev_through, DevDriver, DevDriverConfig, DevGenesisJournal, DevPaths, DevRestorePermit,
+    DevSchedule, DirectRead, DirectWriter, MetadataIntent, OwnerProgress, PendingBundle,
 };
+use lastdb_node::profile::endpoints::Environment;
 use mutation_log::{DatabaseId, EntryId, NodeKey, StreamId};
-use relay_protocol::r2_sync::{owner_locator, BundleCursor, WriteTarget, FIRST_BUNDLE_INDEX};
+use relay_protocol::r2_sync::{
+    owner_locator, BundleCursor, RegisteredStream, SnapshotCursor, WriteTarget, FIRST_BUNDLE_INDEX,
+};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -28,6 +33,7 @@ struct Scope {
 struct JournalScope {
     owner: String,
     database_id: String,
+    creation_id: String,
     generation: String,
 }
 
@@ -111,6 +117,112 @@ fn enforce_scope(scope: &Scope, seed: &[u8; 32], journal: &JournalScope) -> Resu
     Ok(())
 }
 
+struct StagedWriter {
+    start: BundleCursor,
+    bundle: PendingBundle,
+}
+
+impl StagedWriter {
+    fn load(
+        journal: &Path,
+        stream: &str,
+        scope: &Scope,
+        generation: &str,
+        key: &[u8; 32],
+    ) -> Result<Self, String> {
+        let start = BundleCursor {
+            database: DatabaseId::from_hex(&scope.database).map_err(|_| "invalid DEV database")?,
+            signer: NodeKey::from_hex(&scope.signer).map_err(|_| "invalid DEV signer")?,
+            stream: StreamId::from_hex(stream).map_err(|_| "invalid DEV stream")?,
+            next_bundle_index: FIRST_BUNDLE_INDEX,
+            next_mutation_seq: 1,
+            previous: EntryId::ZERO,
+        };
+        let bundle = PendingBundle::resume(journal, &scope.owner_locator, generation, key, start)?
+            .ok_or("offline fixture has no staged first bundle")?;
+        Ok(Self { start, bundle })
+    }
+
+    async fn publish(
+        &self,
+        proof: &ProofTransport<'_>,
+        resume: bool,
+    ) -> Result<(SnapshotCursor, bool), String> {
+        let missing = match proof.poll(self.start).await? {
+            None => true,
+            Some(existing) if resume && existing.next() == self.bundle.decoded.next() => {
+                false
+            }
+            Some(_) => return Err("the disposable key was not missing before publish".into()),
+        };
+        proof
+            .writer
+            .put_bundle(
+                WriteTarget::Bundle {
+                    database_id: self.start.database.to_hex(),
+                    generation: proof.generation.to_owned(),
+                    stream: self.start.stream.to_hex(),
+                    bundle_index: FIRST_BUNDLE_INDEX,
+                },
+                &self.bundle,
+            )
+            .await?
+            .into_receipt()?;
+        let Some(visible) = proof.poll(self.start).await? else {
+            return Err("confirmed PUT was not visible on the immediately following exact read".into());
+        };
+        if visible.next() != self.bundle.decoded.next() {
+            return Err("visible bundle differs from the writer-confirmed signed cursor".into());
+        }
+        Ok((SnapshotCursor::after_applied_bundle(&visible), missing))
+    }
+}
+
+struct ProofTransport<'a> {
+    reader: &'a DirectRead,
+    writer: &'a DirectWriter,
+    owner: &'a str,
+    generation: &'a str,
+    key: &'a [u8; 32],
+}
+
+impl ProofTransport<'_> {
+    async fn poll(
+        &self,
+        start: BundleCursor,
+    ) -> Result<Option<relay_protocol::r2_sync::DecodedBundle>, String> {
+        self.reader
+            .poll_bundle(self.owner, self.generation, self.key, start)
+            .await
+    }
+}
+
+async fn restore_fresh(
+    root: &Path,
+    seed: &[u8; 32],
+    permit: &DevRestorePermit,
+    through: &OwnerProgress,
+) -> Result<u64, String> {
+    let home = root.join(format!("direct-r2-reader-c-{}", uuid::Uuid::new_v4()));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&home)
+        .map_err(|_| "cannot create the third fresh DEV home")?;
+    std::fs::OpenOptions::new()
+        .mode(0o600)
+        .create_new(true)
+        .write(true)
+        .open(home.join(IDENTITY_KEY_FILE))
+        .and_then(|mut file| file.write_all(seed).and_then(|()| file.sync_all()))
+        .map_err(|_| "cannot seed the third fresh DEV home")?;
+    let evidence = restore_dev_through(&home, seed, permit, through).await?;
+    if evidence.applied_files != 2 || evidence.base.progress.streams != through.streams {
+        return Err("the fresh DEV home did not apply both exact nonzero writer tails".into());
+    }
+    std::fs::remove_dir_all(home).map_err(|_| "cannot remove the disposable restored home")?;
+    Ok(evidence.requests)
+}
+
 async fn run() -> Result<(), String> {
     let root = root()?;
     let scope: Scope = read_json(&root.join("direct-r2-scope.json"), 4096)?;
@@ -122,27 +234,42 @@ async fn run() -> Result<(), String> {
     src.read_exact(&mut seed[..])
         .map_err(|_| "invalid disposable seed")?;
     enforce_scope(&scope, &seed, &journal)?;
-    let stream =
-        std::env::var("LASTDB_DIRECT_R2_PROOF_STREAM").map_err(|_| "missing writer stream")?;
-    let database = DatabaseId::from_hex(&scope.database).map_err(|_| "invalid DEV database")?;
-    let cursor = BundleCursor {
-        database,
-        signer: NodeKey::from_hex(&scope.signer).map_err(|_| "invalid DEV signer")?,
-        stream: StreamId::from_hex(&stream).map_err(|_| "invalid DEV stream")?,
-        next_bundle_index: FIRST_BUNDLE_INDEX,
-        next_mutation_seq: 1,
-        previous: EntryId::from_bytes([0; 32]),
-    };
+    let stream_a = std::env::var("LASTDB_DIRECT_R2_PROOF_STREAM").map_err(|_| "missing writer A")?;
+    let stream_b = std::env::var("LASTDB_DIRECT_R2_PROOF_STREAM_B").map_err(|_| "missing writer B")?;
+    if stream_a == stream_b {
+        return Err("the proof requires two different native writers".into());
+    }
     let db_bytes = relay_protocol::decode_hex32(&scope.database).ok_or("invalid database")?;
     let key = fold_db::crypto::unified::read_key(&seed, &db_bytes);
-    let pending = PendingBundle::resume(
+    let a = StagedWriter::load(
         &root.join("direct-r2-bundle.json"),
-        &scope.owner_locator,
+        &stream_a,
+        &scope,
         &journal.generation,
         &key,
-        cursor,
-    )?
-    .ok_or("offline fixture has no staged first bundle")?;
+    )?;
+    let b = StagedWriter::load(
+        &root.join("direct-r2-writer-b").join("bundle.json"),
+        &stream_b,
+        &scope,
+        &journal.generation,
+        &key,
+    )?;
+    if a.bundle.decoded.next().next_mutation_seq <= 2 {
+        return Err("writer A must separate physical numbering from native mutation sequence".into());
+    }
+    let paths = DevPaths {
+        cursor_file: root.join("direct-r2-progress.json"),
+        bundle_journal: root.join("direct-r2-bundle.json"),
+        metadata_journal: root.join("direct-r2-metadata.json"),
+    };
+    let mut through = OwnerProgress::load(&paths.cursor_file)?;
+    if through.generation != journal.generation
+        || through.creation_id != journal.creation_id
+        || !through.streams.is_empty()
+    {
+        return Err("writer A fixture must have a known empty genesis baseline".into());
+    }
     let read = endpoint("LASTDB_DIRECT_R2_PROOF_READ_ORIGIN")?;
     let admission = endpoint("LASTDB_DIRECT_R2_PROOF_ADMISSION_ORIGIN")?;
     let s3 = endpoint("LASTDB_DIRECT_R2_PROOF_S3_BUCKET")?;
@@ -155,47 +282,92 @@ async fn run() -> Result<(), String> {
     {
         return Err("pinned endpoints do not name the dedicated DEV transport".into());
     }
+    let permit = DevRestorePermit::new(
+        Environment::Dev,
+        AccountId::try_from(scope.account_id.clone()).map_err(|_| "invalid disposable account")?,
+        a.start.signer,
+        &scope.owner_locator,
+        a.start.database,
+        read.as_str(),
+    )?;
+    let genesis =
+        DevGenesisJournal::load(&journal_path)?.ok_or("offline fixture has no genesis journal")?;
+    if std::env::var("LASTDB_DIRECT_R2_PROOF_PLAN_ONLY").as_deref() == Ok("1") {
+        println!("{{\"validated_two_staged_writers\":true,\"network_requests\":0}}");
+        return Ok(());
+    }
+
     let reader = DirectRead::new(read.as_str())?;
     let writer = DirectWriter::new(
         admission.as_str(),
         s3.as_str(),
         SigningKey::from_bytes(&seed),
     )?;
-    if reader
-        .poll_bundle(&scope.owner_locator, &journal.generation, &key, cursor)
-        .await?
-        .is_some()
-    {
-        return Err("the disposable key was not missing before publish".into());
+    let resume = std::env::var("LASTDB_DIRECT_R2_PROOF_RESUME").as_deref() == Ok("1");
+    let genesis_confirmed = root.join("direct-r2-genesis-confirmed");
+    if genesis_confirmed.try_exists().map_err(|_| "cannot check the genesis receipt marker")? {
+        if !resume || std::fs::read(&genesis_confirmed)
+                .map_err(|_| "cannot read the genesis receipt marker")?
+                != journal.generation.as_bytes() {
+            return Err("an existing genesis receipt requires matching explicit resume".into());
+        }
+    } else {
+        genesis.publish(&writer).await?;
+        std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&genesis_confirmed)
+            .and_then(|mut file| file.write_all(journal.generation.as_bytes()).and_then(|()| file.sync_all()))
+            .and_then(|()| std::fs::File::open(&root)?.sync_all())
+            .map_err(|_| "cannot persist the genesis receipt marker")?;
     }
-    DevGenesisJournal::load(&journal_path)?
-        .ok_or("offline fixture has no genesis journal")?
-        .publish(&writer)
+    if let Some(pending) = MetadataIntent::load(&paths.metadata_journal)? {
+        if !resume {
+            return Err("an unsettled registry intent requires explicit resume mode".into());
+        }
+        pending.publish(&paths.metadata_journal, &writer).await?;
+    }
+    let mut coordinator = DevDriver::open(DevDriverConfig {
+        database_id: scope.database.clone(),
+        read: DirectRead::new(read.as_str())?,
+        write: DirectWriter::new(admission.as_str(), s3.as_str(), SigningKey::from_bytes(&seed))?,
+        attachment_relay: admission.to_string(),
+        paths,
+        schedule: DevSchedule::default(),
+        signing_key: SigningKey::from_bytes(&seed),
+        content_key: *key,
+    })?;
+    coordinator
+        .register_stream(RegisteredStream {
+            stream: stream_b,
+            signer: scope.signer,
+            first_mutation_seq: 1,
+        })
         .await?;
-    writer
-        .put_bundle(
-            WriteTarget::Bundle {
-                database_id: scope.database,
-                generation: journal.generation.clone(),
-                stream,
-                bundle_index: FIRST_BUNDLE_INDEX,
-            },
-            &pending,
-        )
-        .await?
-        .into_receipt()?;
-    let Some(decoded) = reader
-        .poll_bundle(&scope.owner_locator, &journal.generation, &key, cursor)
-        .await?
-    else {
-        return Err("confirmed PUT was not visible on the immediately following exact read".into());
-    };
-    if decoded.next() != pending.decoded.next() || decoded.next().next_mutation_seq <= 2 {
-        return Err("visible bundle differs from the unequal-range native fixture".into());
+    let roster = coordinator.roster().ok_or("no verified writer registry")?;
+    if roster.streams.len() != 2
+        || !roster.streams.iter().any(|stream| stream.stream == stream_a)
+    {
+        return Err("the verified DEV registry does not contain exactly two writers".into());
     }
+
+    let transport = ProofTransport {
+        reader: &reader,
+        writer: &writer,
+        owner: &scope.owner_locator,
+        generation: &journal.generation,
+        key: &key,
+    };
+    let (a_end, a_missing) = a.publish(&transport, resume).await?;
+    let (b_end, b_missing) = b.publish(&transport, resume).await?;
+    let a_next_mutation = a_end.next_mutation_seq;
+    through.streams.insert(a_end.stream.clone(), a_end);
+    through.streams.insert(b_end.stream.clone(), b_end);
+    let reads = restore_fresh(&root, &seed, &permit, &through).await?;
     println!(
-        "{{\"first_file\":1,\"next_file\":2,\"next_mutation\":{}}}",
-        decoded.next().next_mutation_seq
+        "{{\"first_file\":1,\"next_file\":2,\"next_mutation\":{a_next_mutation},\"restored_writers\":2,\"tail_reads\":{reads},\"fresh_miss_both\":{}}}",
+        a_missing && b_missing
     );
     Ok(())
 }
