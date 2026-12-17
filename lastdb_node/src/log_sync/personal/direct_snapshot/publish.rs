@@ -372,3 +372,52 @@ fn final_id(key: &ObjectKey) -> Result<String, String> {
         .map(str::to_owned)
         .ok_or_else(|| "missing direct R2 snapshot object ID".into())
 }
+
+/// Capture and stage an existing disposable native host without starting a sync loop.
+/// The caller provides its qualified initial roster and exclusive fixture paths.
+///
+/// # Errors
+/// Refuses an unready host, missing native signed creation, or invalid baseline.
+pub async fn stage_dev_native_genesis(
+    host: &crate::host::Host,
+    database_id: &str,
+    roster: &StreamRegistry,
+    paths: &crate::log_sync::direct_r2::DevPaths,
+    genesis_journal: &std::path::Path,
+) -> Result<DevGenesisJournal, String> {
+    use crate::log_sync::personal::direct_capture::capture_owner_snapshot;
+    let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
+    let owner = relay_protocol::r2_sync::owner_locator(&seed);
+    let database = host
+        .databases
+        .find(database_id)
+        .ok_or("direct R2 genesis database is not open")?
+        .map_err(|_| "direct R2 genesis database is unavailable")?;
+    let creation = crate::database_creation::persisted(&database.store)
+        .await?
+        .ok_or("direct R2 genesis requires native saved creation before capture")?;
+    if creation.id().to_hex() != roster.creation_id {
+        return Err("direct R2 genesis roster names another creation".into());
+    }
+    if let Some(held) = DevGenesisJournal::load(genesis_journal)? {
+        if held.owner == owner
+            && held.database_id == database_id
+            && held.creation_id == roster.creation_id
+            && held.generation == roster.generation
+        {
+            return Ok(held);
+        }
+        return Err("direct R2 genesis journal belongs to another fixture".into());
+    }
+    let capture = capture_owner_snapshot(
+        host,
+        database_id,
+        roster,
+        &paths.cursor_file,
+        &paths.bundle_journal,
+        1,
+    )
+    .await?
+    .ok_or("direct R2 genesis native cut is not ready")?;
+    DevGenesisJournal::stage(genesis_journal, &seed, database_id, &capture, roster)
+}

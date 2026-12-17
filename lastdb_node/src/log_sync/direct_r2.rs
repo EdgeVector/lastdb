@@ -14,7 +14,7 @@ pub use super::personal::direct_snapshot::bootstrap::tail::{restore_dev_through,
 pub use super::personal::direct_snapshot::bootstrap::{
     restore_dev_base, DevRestorePermit, DevRestoredBase,
 };
-pub use super::personal::direct_snapshot::publish::DevGenesisJournal;
+pub use super::personal::direct_snapshot::publish::{stage_dev_native_genesis, DevGenesisJournal};
 pub use super::personal::direct_turn::{OwnerProgress, OwnerTurn};
 pub use driver::{require_dev_root, DevDriver, DevDriverConfig, DevPaths, DevSchedule, DevStep};
 pub use metadata::MetadataIntent;
