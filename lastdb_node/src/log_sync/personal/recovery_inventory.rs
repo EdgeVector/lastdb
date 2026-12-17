@@ -64,6 +64,38 @@ async fn read(
     Ok((rows, bytes))
 }
 
+// A name is local to a device. Keep all IDs even when names collide across
+// devices. Reserve every ID so a fallback cannot shadow a different selector.
+fn disambiguate(rows: &mut Inventory, default: &str) {
+    let mut used = std::collections::BTreeSet::from([default.to_owned()]);
+    used.extend(rows.keys().cloned());
+    for (id, name) in rows {
+        if !used.insert(name.clone()) {
+            name.clone_from(id);
+        }
+    }
+}
+
+// A matching local copy lets an unchanged snapshot repair a missing manifest
+// on the relay. Trust only the exact length and SHA-256 in the verified entry.
+async fn previous_manifest(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    head: &mutation_log::SnapshotBody,
+) -> Result<Manifest, String> {
+    let digest = head.manifest_blob_id.to_hex();
+    if let Some(last) = super::snapshot_state::load_last(&ctx.host.home, &ctx.database_id)? {
+        let raw = last.manifest.upload_bytes()?;
+        if raw.len() as u64 == head.manifest_bytes
+            && app_identity_crypto::hex_lower(&Sha256::digest(&raw)) == digest
+        {
+            super::snapshot_manifest::validate_native(&last.manifest)?;
+            return Ok(last.manifest);
+        }
+    }
+    fetch_manifest(client, &ctx.database_id, &digest, head.manifest_bytes).await
+}
+
 pub(super) async fn discover(
     client: &RelayClient,
     default: &str,
@@ -72,7 +104,10 @@ pub(super) async fn discover(
 ) -> Result<Inventory, String> {
     read(client, default, &SigningKey::from_bytes(seed), list)
         .await
-        .map(|(rows, _)| rows)
+        .map(|(mut rows, _)| {
+            disambiguate(&mut rows, default);
+            rows
+        })
 }
 
 // Carry forward the last signed inventory even on a device with a partial registry.
@@ -89,13 +124,7 @@ pub(super) async fn include(
     }
     let key = &ctx.identity.signing_key;
     let (mut rows, mut bytes) = if let Some(head) = previous {
-        let list = fetch_manifest(
-            client,
-            default,
-            &head.manifest_blob_id.to_hex(),
-            head.manifest_bytes,
-        )
-        .await?;
+        let list = previous_manifest(ctx, client, head).await?;
         read(client, default, key, &list).await?
     } else {
         (Inventory::new(), Vec::new())
@@ -117,6 +146,7 @@ pub(super) async fn include(
     if rows.is_empty() {
         return Ok(Vec::new());
     }
+    disambiguate(&mut rows, default);
     if rows != before {
         let plain = Zeroizing::new(
             serde_json::to_vec(&rows).map_err(|_| "cannot encode recovery inventory")?,
