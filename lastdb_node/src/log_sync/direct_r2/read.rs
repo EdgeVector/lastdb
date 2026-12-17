@@ -142,17 +142,15 @@ fn refuse_cached(response: &reqwest::Response) -> Result<(), String> {
     if response.headers().contains_key(header::AGE) {
         return Err("direct R2 read origin returned a cache Age header".into());
     }
-    let from_cache = response
-        .headers()
-        .get("cf-cache-status")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| {
-            ["HIT", "STALE", "UPDATING", "REVALIDATED", "EXPIRED"]
-                .iter()
-                .any(|status| value.eq_ignore_ascii_case(status))
-        });
-    if from_cache {
-        return Err("direct R2 read origin returned a cached response".into());
+    // Even MISS is cache-eligible and may populate a negative cache. Match
+    // the dedicated read origin's uncached policy for both 200 and 404.
+    for value in response.headers().get_all("cf-cache-status") {
+        let status = value
+            .to_str()
+            .map_err(|_| "direct R2 cache status is malformed")?;
+        if !status.eq_ignore_ascii_case("BYPASS") && !status.eq_ignore_ascii_case("DYNAMIC") {
+            return Err("direct R2 read origin did not bypass the cache".into());
+        }
     }
     Ok(())
 }
