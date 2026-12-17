@@ -8,10 +8,18 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 mod bundle;
+#[cfg(feature = "direct-r2")]
 mod crypto;
+mod write;
 pub use bundle::{decode_bundle, BundleCursor, BundleIndex, DecodedBundle, FIRST_BUNDLE_INDEX};
+#[cfg(feature = "direct-r2")]
 pub use crypto::{
     open_object, owner_locator, seal_object, sign_metadata, snapshot_file_id, verify_metadata,
+};
+
+pub use write::{
+    WriteBegin, WriteBeginAnswer, WriteCommit, WriteCommitAnswer, WriteCondition, WriteReceipt,
+    WriteTarget, WRITE_BEGIN_PATH, WRITE_COMMIT_PATH,
 };
 
 use crate::{is_hex64, validate_entries_structure, SnapshotFileEntry};
@@ -83,7 +91,7 @@ impl ObjectKey {
         )))
     }
 
-    /// Immutable snapshot file by its opaque ID from [`snapshot_file_id`].
+    /// Immutable snapshot file by its opaque ID from the node-side `snapshot_file_id`.
     /// The plaintext SHA-256 stays in encrypted metadata.
     ///
     /// # Errors
@@ -132,10 +140,12 @@ impl ObjectKey {
         Ok(format!("{PREFIX}/o/{}/d/{}", hex(owner)?, hex(database)?))
     }
 
+    #[cfg(feature = "direct-r2")]
     fn bound(&self) -> &[u8] {
         self.0.as_bytes()
     }
 
+    #[cfg(feature = "direct-r2")]
     fn signature_input(&self, payload: &[u8]) -> Vec<u8> {
         let mut out = self.bound().to_vec();
         out.push(0);
