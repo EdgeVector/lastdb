@@ -133,7 +133,7 @@ pub(super) fn invalid_file_reason(data: &DataBody, change: &Change) -> Option<&'
 /// Fetch the sealed blob of the file a record write sets, into a file.
 pub(super) async fn fetch(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
+    client: Option<&RelayClient>,
     cursor: &Cursor,
     header: &EntryHeader,
     data: &DataBody,
@@ -165,6 +165,7 @@ pub(super) async fn fetch(
             .map_err(|error| format!("cannot copy the file of a spool entry: {error}"))?;
         return Ok(FetchedFile::Ready(Some(dest)));
     }
+    let client = client.ok_or("direct R2 apply has no relay for external record files")?;
     match client
         .blob_get(
             &ctx.database_id,

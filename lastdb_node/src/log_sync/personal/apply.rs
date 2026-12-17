@@ -120,7 +120,7 @@ async fn records_at_head_inner(
 
 /// Verified remote direct entry ready for [`remote`].
 pub(super) struct RemoteEntry<'a> {
-    pub(super) client: &'a crate::log_sync::relay::RelayClient,
+    pub(super) client: Option<&'a crate::log_sync::relay::RelayClient>,
     pub(super) stream: &'a str,
     pub(super) next: &'a ReplayStreamHead,
     pub(super) header: &'a EntryHeader,
@@ -213,6 +213,7 @@ async fn remote_inner(ctx: &Ctx<'_>, entry: RemoteEntry<'_>) -> Result<ApplyOutc
             "an entry that decides a proposal is not a record write",
         )),
         Change::Schema(schema) => {
+            let client = client.ok_or("direct R2 apply does not admit schema recovery traffic")?;
             apply_schema::remote_schema(ctx, client, stream, next, header, *schema).await
         }
     }

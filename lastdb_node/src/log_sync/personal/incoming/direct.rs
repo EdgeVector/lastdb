@@ -11,7 +11,7 @@ use crate::log_sync::stream_reader::StreamReader;
 /// A blocked entry leaves the physical file cursor where it was.
 pub(in crate::log_sync::personal) async fn apply_direct_bundle(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
+    client: Option<&RelayClient>,
     bundle: &DecodedBundle,
 ) -> Result<Option<BundleCursor>, String> {
     let first = bundle.entries.first().ok_or("direct R2 bundle is empty")?;

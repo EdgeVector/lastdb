@@ -73,7 +73,7 @@ impl PendingBundle {
             blob_id: hex_lower(&Sha256::digest(&bytes)),
             sealed: URL_SAFE_NO_PAD.encode(bytes),
         };
-        let persisted = persist_new(path, &pending)?;
+        let persisted = persist_new(path, &pending.upload_id, &pending)?;
         if persisted {
             return pending.prepare(key, read_key, cursor);
         }
@@ -195,19 +195,23 @@ impl PreparedBundle {
     }
 }
 
-fn sync_parent(path: &Path) -> io::Result<()> {
+pub(super) fn sync_parent(path: &Path) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("the outbox must have a parent directory"))?;
     File::open(parent)?.sync_all()
 }
 
-fn persist_new(path: &Path, value: &PendingBundle) -> Result<bool, String> {
+pub(super) fn persist_new(
+    path: &Path,
+    upload_id: &str,
+    value: &impl Serialize,
+) -> Result<bool, String> {
     let serialized = serde_json::to_vec(value).map_err(|_| "cannot encode direct R2 outbox")?;
     if serialized.len() as u64 > MAX_JOURNAL_BYTES {
         return Err("direct R2 outbox exceeds its byte limit".into());
     }
-    let temp = path.with_extension(format!("staging-{}", value.upload_id));
+    let temp = path.with_extension(format!("staging-{upload_id}"));
     let mut options = OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]

@@ -50,6 +50,8 @@ pub(super) mod direct_snapshot;
 pub(super) use database::upload_identity;
 use database::SyncDatabase;
 #[cfg(feature = "direct-r2-dev")]
+pub(super) mod direct_capture;
+#[cfg(feature = "direct-r2-dev")]
 pub(super) mod direct_turn;
 mod engine;
 mod erase_database;
