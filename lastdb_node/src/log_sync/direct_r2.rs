@@ -14,7 +14,7 @@ pub use super::personal::direct_snapshot::bootstrap::tail::{restore_dev_through,
 pub use super::personal::direct_snapshot::bootstrap::{
     restore_dev_base, DevRestorePermit, DevRestoredBase,
 };
-pub use super::personal::direct_snapshot::publish::{
+pub use super::personal::direct_snapshot::genesis::{
     stage_dev_genesis_fixture, stage_dev_native_genesis, DevGenesisJournal,
 };
 pub use super::personal::direct_turn::{OwnerProgress, OwnerTurn};
