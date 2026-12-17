@@ -88,6 +88,10 @@ The approved operation uses the `direct-r2-dev` feature and generated data.
 Its entry points are `lastdb_node/src/bin/direct_r2_genesis_proof.rs` and
 `lastdb_node/src/bin/direct_r2_restore_proof.rs`, their Cargo declarations
 and the opt-in direct R2 code under `lastdb_node/src/log_sync/`.
+The first bundle uses the feature-gated `write_direct_r2_fixture_record`
+helper and its re-export in `lastdb_node/src/exec.rs`,
+`lastdb_node/src/exec/app_api/mod.rs` and `lastdb_node/src/exec/app_api/write.rs`.
+This permits one generated schema and record through the normal owner API.
 The existing `.github/workflows/ci-required.yml` may compile and lint these
 targets and stage and reopen the initial snapshot and first bundle offline
 in fresh temporary homes. PR jobs must have no live provider access.
