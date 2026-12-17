@@ -277,33 +277,7 @@ pub(crate) async fn stage_dev_genesis_fixture(
 ) -> Result<String, String> {
     use crate::log_sync::direct_r2::{DevPaths, OwnerProgress};
     use relay_protocol::r2_sync::RegisteredStream;
-    use std::{
-        io::Write,
-        os::unix::fs::{OpenOptionsExt, PermissionsExt},
-    };
-    let meta = root
-        .symlink_metadata()
-        .map_err(|_| "cannot inspect fixture directory")?;
-    if !meta.is_dir()
-        || meta.permissions().mode() & 0o077 != 0
-        || !root.is_absolute()
-        || root
-            .read_dir()
-            .map_err(|_| "cannot inspect fixture root")?
-            .next()
-            .is_some()
-    {
-        return Err("direct R2 genesis fixture needs a fresh private absolute directory".into());
-    }
-    // A generated proof identity can never select a pre-existing provider account.
-    let seed = zeroize::Zeroizing::new(rand::random::<[u8; 32]>());
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(root.join(crate::host::IDENTITY_KEY_FILE))
-        .and_then(|mut file| file.write_all(seed.as_ref()).and_then(|()| file.sync_all()))
-        .map_err(|_| "cannot stage fixture identity")?;
+    let seed = fixture_seed(root)?;
     let host = crate::host::Host::boot_for_restore(root).await?;
     let result: Result<String, String> = async {
         let id = host.owned.default_id();
@@ -376,6 +350,37 @@ pub(crate) async fn stage_dev_genesis_fixture(
     let database = result?;
     shutdown?;
     Ok(database)
+}
+
+fn fixture_seed(root: &std::path::Path) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+    use std::{
+        io::Write,
+        os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    };
+    let meta = root
+        .symlink_metadata()
+        .map_err(|_| "cannot inspect fixture directory")?;
+    if !meta.is_dir()
+        || meta.permissions().mode() & 0o077 != 0
+        || !root.is_absolute()
+        || root
+            .read_dir()
+            .map_err(|_| "cannot inspect fixture root")?
+            .next()
+            .is_some()
+    {
+        return Err("direct R2 genesis fixture needs a fresh private absolute directory".into());
+    }
+    // A generated proof identity can never select a pre-existing provider account.
+    let seed = zeroize::Zeroizing::new(rand::random::<[u8; 32]>());
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(root.join(crate::host::IDENTITY_KEY_FILE))
+        .and_then(|mut file| file.write_all(seed.as_ref()).and_then(|()| file.sync_all()))
+        .map_err(|_| "cannot stage fixture identity")?;
+    Ok(seed)
 }
 
 /// The offline synthesizer needs the binding without access to the seed or
