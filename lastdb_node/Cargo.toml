@@ -35,6 +35,13 @@ name = "direct_r2_restore_proof"
 path = "src/bin/direct_r2_restore_proof.rs"
 required-features = ["direct-r2-dev"]
 
+[[bin]]
+bench = false
+test = false
+name = "direct_r2_provider_proof"
+path = "src/bin/direct_r2_provider_proof.rs"
+required-features = ["direct-r2-dev"]
+
 [features]
 # Sentry fault reporting is compiled in by default, but runtime reporting is
 # strictly opt-in (off by default). Enable via LASTDB_TELEMETRY=1 or
