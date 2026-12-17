@@ -3,6 +3,7 @@
 
 mod apps;
 mod owner;
+mod policy;
 mod protocol;
 mod records;
 
@@ -34,6 +35,12 @@ pub(super) fn run(
     }
 
     let mut tools = apps::tools()?;
+    if std::env::var("LASTDB_MCP_APPS")
+        .unwrap_or_default()
+        .is_empty()
+    {
+        tools.retain(|tool| tool["name"] != "app_run");
+    }
     tools.extend(records::tools()?);
     tools.extend(definitions(include_str!("owner.json"))?);
     if allow_sharing {

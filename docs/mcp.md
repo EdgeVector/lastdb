@@ -23,7 +23,7 @@ describe possible effects. The server has no interactive approval prompt.
 | Launch command | Available operations |
 | --- | --- |
 | `lastdb mcp --read-only` | Inspect the node, databases, schemas, records, changes, grants, apps and skills. |
-| `lastdb mcp` | Also run installed commands, create databases, declare schemas and write or delete records. |
+| `lastdb mcp` | Also create databases, declare schemas and write or delete records. |
 | `lastdb mcp --allow-sharing` | Also sign member grants and stop renewals. Confirm the database, recipient, role and expiration with the user each time. |
 
 The flags are mutually exclusive. The server rejects calls to tools outside
@@ -31,7 +31,20 @@ the selected mode. These limits cover this MCP connection. An app command
 can have external effects under its own permissions. Use read-only mode to
 exclude all app execution.
 
+Record tools require the exact schema name from `schemas_list`. A secret
+field blocks the whole batch, including key lists, alternate keys and writes.
+The change feed skips keys from secret or unverifiable schemas. Always
+advance to `through`, including on an empty page. Schema discovery still works.
+
 ## Use an installed app
+
+Command capture is off by default. To trust an audited release with **all**
+arguments and both output streams, set `LASTDB_MCP_APPS` in the MCP server
+environment to a comma-separated list of `app_id@full_commit_sha` entries
+from `apps_list`. Review each upgrade before changing the pin. Apps with
+secret schemas, wildcard access or delegated app commands are ineligible.
+Use a dedicated app integration for sensitive operations. Classification
+cannot protect values copied into ordinary fields or printed by trusted code.
 
 1. Call `apps_list` to see active installs, versions, revisions, commands
    and skill summaries. Each call reads current installs, including apps
