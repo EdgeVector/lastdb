@@ -17,7 +17,7 @@ pub use super::personal::direct_snapshot::bootstrap::{
 pub use super::personal::direct_snapshot::genesis::{
     stage_dev_genesis_fixture, stage_dev_native_genesis, DevGenesisJournal,
 };
-pub use super::personal::direct_turn::{OwnerProgress, OwnerTurn};
+pub use super::personal::direct_turn::{stage_dev_first_bundle, OwnerProgress, OwnerTurn};
 pub use driver::{require_dev_root, DevDriver, DevDriverConfig, DevPaths, DevSchedule, DevStep};
 pub use metadata::MetadataIntent;
 pub use navigation::{verify_floor, Navigation, NavigationCache, RosterUpdate};

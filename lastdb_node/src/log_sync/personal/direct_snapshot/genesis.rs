@@ -344,6 +344,16 @@ pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String,
         if replay.database_id != id {
             return Err("direct R2 genesis fixture journal identity changed".into());
         }
+        crate::exec::write_direct_r2_fixture_record(&host).await?;
+        let bundle =
+            crate::log_sync::direct_r2::stage_dev_first_bundle(&host, id, &roster, &paths).await?;
+        let next = bundle.decoded.next();
+        if next.next_bundle_index.get() != 2 || next.next_mutation_seq <= 2 {
+            return Err(
+                "offline fixture did not separate the file index from native edit sequence".into(),
+            );
+        }
+
         let binding = FixtureScope {
             account_id: hex_lower(&Sha256::digest(identity.signer.as_bytes())[..16]),
             signer: identity.signer.to_hex(),

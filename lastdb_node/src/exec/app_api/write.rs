@@ -349,3 +349,26 @@ fn build(item: WriteItem) -> (Mutation, FilePatch, FilePatch) {
     );
     (mutation, file, inline)
 }
+
+#[cfg(feature = "direct-r2-dev")]
+pub(in crate::exec) async fn write_direct_r2_fixture_record(host: &Host) -> Result<(), String> {
+    let request = UdsRequest {
+        method: "POST".into(),
+        target: <lastdb_api::route::WriteRoute as lastdb_api::Route>::PATH.into(),
+        headers: Vec::new(),
+        body: serde_json::to_vec(&serde_json::json!({"mutations": [{
+            "op": "create",
+            "schema": "R2FixtureRecord",
+            "key": {"hash": "first"},
+            "record": {"value": "offline direct R2"}
+        }]}))
+        .map_err(|error| error.to_string())?,
+    };
+    match write(&request, host).await {
+        Ok(Written::Applied(_)) => Ok(()),
+        Ok(Written::Pending(_)) => {
+            Err("offline owner fixture unexpectedly proposed its edit".into())
+        }
+        Err(error) => Err(error.message),
+    }
+}
