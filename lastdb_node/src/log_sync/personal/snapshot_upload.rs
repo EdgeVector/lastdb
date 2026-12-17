@@ -175,7 +175,7 @@ async fn put_manifest(
     let bytes = list.upload_bytes()?;
     let blob_id = app_identity_crypto::hex_lower(&Sha256::digest(&bytes));
     client
-        .blob_put_bytes(&ctx.database_id, &blob_id, &bytes)
+        .put_recovery_bytes(&ctx.database_id, &blob_id, &bytes)
         .await?;
     Ok((blob_id, bytes.len() as u64))
 }
@@ -251,7 +251,7 @@ async fn put_file(
         if let Some(bytes) = crate::log_sync::proof_future::later_layout(ctx.host, &ctx.database_id)
         {
             return client
-                .blob_put_bytes(&ctx.database_id, &entry.blob_id, &bytes)
+                .put_recovery_bytes(&ctx.database_id, &entry.blob_id, &bytes)
                 .await;
         }
     }
@@ -260,7 +260,7 @@ async fn put_file(
         .map_err(|error| error.to_string())?;
     file.rewind().map_err(|error| error.to_string())?;
     client
-        .blob_put_file(
+        .put_snapshot_file(
             &ctx.database_id,
             &entry.blob_id,
             tokio::fs::File::from_std(file),
