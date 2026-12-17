@@ -213,7 +213,10 @@ impl LatestSnapshot {
     ///
     /// # Errors
     /// Refuses a manifest for a different creation, generation or snapshot revision.
-    pub fn verify_manifest_identity(&self, manifest: &DirectSnapshotManifest) -> Result<(), String> {
+    pub fn verify_manifest_identity(
+        &self,
+        manifest: &DirectSnapshotManifest,
+    ) -> Result<(), String> {
         self.validate()?;
         manifest.validate()?;
         if self.creation_id != manifest.creation_id
@@ -350,8 +353,11 @@ impl DirectSnapshotManifest {
                 .next_mutation_seq
                 .checked_sub(stream.first_mutation_seq)
                 .is_some_and(|mutations| {
-                    (if files == 0 { mutations == 0 } else { mutations >= files })
-                        && cursor.last_entry_id.is_some() == (cursor.next_mutation_seq > 1)
+                    (if files == 0 {
+                        mutations == 0
+                    } else {
+                        mutations >= files
+                    }) && cursor.last_entry_id.is_some() == (cursor.next_mutation_seq > 1)
                 });
             if !valid {
                 return Err("direct R2 snapshot cursor disagrees with stream start".into());
