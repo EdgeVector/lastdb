@@ -29,6 +29,7 @@ This script starts programs, calls their routes and commands, and compares what 
 writes no format bytes.
 """
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -45,7 +46,7 @@ import app_namespace  # noqa: E402
 from harness import append_step_summary, send_unix_request  # noqa: E402
 from personal_proof_nodes import DeployedRelay, Device, Relay, require, wait  # noqa: E402
 from previous_build import PreviousBuildNode  # noqa: E402
-from shared_proof_relay import enroll_publisher, require_dev_account_scope  # noqa: E402
+from shared_proof_relay import enroll_publisher, pending_owner_request, require_dev_account_scope  # noqa: E402
 import home_copy_proof  # noqa: E402
 from home_move_contents import APP, EXTRA, SHARED, check_author_reassignment, equal_homes, seed_people  # noqa: E402
 import home_move_prod  # noqa: E402
@@ -271,60 +272,17 @@ def prove(args, relay, out, work, run):
     report["published"] = published
     print(f"5. the new home connected to {cloud_name(args, relay)} and published a "
           f"first snapshot of every database under its new id: {published}", flush=True)
-    if check_owner:
-        def catalog(*args):
-            return new.run(["--data-dir", str(new.node.home), "cloud", "databases", "--json", *args],
-                           env={"LASTDB_RELAY_URL": url})["databases"]
-
-        require({r["database_id"] for r in catalog()} == set(new_ids.values()), "owner directory mismatch")
-        selected = new_ids[EXTRA]
-        command = [str(new.cli), "--data-dir", str(new.node.home), "cloud", "databases"]
-        env = {**new.cli_env(), "LASTDB_RELAY_URL": url}
     if not relay.deployed:
         left = [n for n, i in old_ids.items() if (relay.data / "logs" / i).exists()]
         require(not left, f"the relay holds something under an old id: {left}")
-    try:
-        if check_owner:
-            mismatch = subprocess.run([*command, "--delete", selected, "--confirm", new_ids["(default)"]],
-                                      env=env, capture_output=True, timeout=30, check=False)
-            require(mismatch.returncode != 0 and all(not r["delete_after_ms"] for r in catalog()),
-                    "mismatched deletion confirmation changed the account")
-            start_ms = time.time_ns() // 1_000_000
-            due = catalog("--delete", selected, "--confirm", selected)[0]["delete_after_ms"]
-            day = 86_400_000
-            require(start_ms - 120_000 <= due - 30 * day <= time.time_ns() // 1_000_000 + 120_000,
-                    "owner deadline is not 30 days from the request")
-            require(catalog("--delete", selected, "--confirm", selected)[0]["delete_after_ms"] == due,
-                    "retry changed deletion deadline")
-            pending = {r["database_id"]: r["delete_after_ms"] for r in catalog()}
-            require(pending == {i: (due if i == selected else 0) for i in new_ids.values()},
-                    "scheduling one cloud deletion affected another database")
-            visible = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30, check=True)
-            require(any(selected in line and "deletion scheduled" in line for line in visible.stdout.splitlines()),
-                    "the CLI hid a scheduled deletion")
-            require(catalog("--cancel-delete", selected)[0]["delete_after_ms"] == 0, "cancellation failed")
-            require(all(not row["delete_after_ms"] for row in catalog()), "pending deletion survived cancellation")
-            # Keep one request open through phrase recovery. The owner can
-            # still undo it after recovering to a different home.
-            catalog("--delete", selected, "--confirm", selected)
+    # The deployed production rehearsal performs no owner scheduling.
+    with pending_owner_request(new, restored, new_ids, new_ids[EXTRA], url, report) if check_owner else nullcontext():
         # Phone keyboards can capitalize the first word or insert extra spaces.
         entered = "  ".join(phrase.split()).capitalize()
         recovered = restored.restore(entered)
         require({r["database"] for r in recovered["databases"]} == set(new_ids.values()),
                 "phrase-only restore did not discover all owned databases")
         report["restore_explicit_ids"] = 0
-        if check_owner:
-            canceled = restored.run(["--data-dir", str(restored.node.home), "cloud", "databases", "--json",
-                                     "--cancel-delete", selected], env={"LASTDB_RELAY_URL": url})
-            require(canceled["databases"][0]["delete_after_ms"] == 0, "recovered owner could not cancel")
-            require(all(not r["delete_after_ms"] for r in catalog()), "cancel not visible to the original owner")
-            report["owner_recovery"] = {"window_days": 30, "personal_first": True,
-                                        "only_selected_pending": True, "recovered_owner_canceled": True}
-            print("Verified 30-day owner deadline, sibling isolation and cancellation after phrase restore", flush=True)
-    finally:
-        if check_owner and "owner_recovery" not in report:
-            # A lost response can follow a successful schedule. Cancel even then.
-            catalog("--cancel-delete", selected)
     restored.start()
     held = databases(restored.node)
     require(new_ids == held, f"the restored home holds {held}, not every new id {new_ids}")

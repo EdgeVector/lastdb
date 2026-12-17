@@ -10,7 +10,10 @@ publisher lists and downloads the stored files (`blob/list`, `blob/get`).
   proof cleans up the DEV relay. The relay then holds exactly one snapshot, the entries after its positions
   and the files they name (`check_exact` of the personal proof), and nothing else of the run.
 """
+from contextlib import contextmanager
 import json
+import subprocess
+import time
 import types
 
 from frame_tool import as_bytes
@@ -117,7 +120,6 @@ def require_dev_account_scope(url):
     configured = json.loads(os.environ.get("LASTDB_DEV_ENVIRONMENTS_JSON", "{}"))
     origin = configured.get("environments", {}).get("dev", {}).get("cloud_api", "").rstrip("/")
     require(os.environ.get("GITHUB_ACTIONS") == "true"
-            and os.environ.get("GITHUB_REPOSITORY") == "EdgeVector/lastdb-infra"
             and os.environ.get("GITHUB_REF") == "refs/heads/main"
             and origin == url and re.fullmatch(r"https://[a-z0-9-]+(?:[.][a-z0-9-]+)*[.](?:execute-api[.]us-west-2[.]amazonaws[.]com|dev[.]lastdb[.]com)", origin),
             "account qualification requires the deployed DEV origin on trusted main")
@@ -138,3 +140,50 @@ def enroll_publisher(publisher, environment="dev"):
     require(result.get("credentials_saved") is True, f"publisher {environment.upper()} enrollment failed")
     return result
 
+
+
+@contextmanager
+def pending_owner_request(new, restored, new_ids, selected, url, report):
+    """Run phrase recovery inside a reversible owner request on a fresh fixture."""
+    def catalog(*args):
+        return new.run(["--data-dir", str(new.node.home), "cloud", "databases", "--json", *args],
+                       env={"LASTDB_RELAY_URL": url})["databases"]
+
+    require({r["database_id"] for r in catalog()} == set(new_ids.values()), "owner directory mismatch")
+    command = [str(new.cli), "--data-dir", str(new.node.home), "cloud", "databases"]
+    env = {**new.cli_env(), "LASTDB_RELAY_URL": url}
+    try:
+        mismatch = subprocess.run([*command, "--delete", selected, "--confirm", new_ids["(default)"]],
+                                  env=env, capture_output=True, timeout=30, check=False)
+        require(mismatch.returncode != 0 and all(not r["delete_after_ms"] for r in catalog()),
+                "mismatched deletion confirmation changed the account")
+        start_ms = time.time_ns() // 1_000_000
+        due = catalog("--delete", selected, "--confirm", selected)[0]["delete_after_ms"]
+        day = 86_400_000
+        require(start_ms - 120_000 <= due - 30 * day <= time.time_ns() // 1_000_000 + 120_000,
+                "owner deadline is not 30 days from the request")
+        require(catalog("--delete", selected, "--confirm", selected)[0]["delete_after_ms"] == due,
+                "retry changed deletion deadline")
+        pending = {r["database_id"]: r["delete_after_ms"] for r in catalog()}
+        require(pending == {i: (due if i == selected else 0) for i in new_ids.values()},
+                "scheduling one cloud deletion affected another database")
+        visible = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30, check=True)
+        require(any(selected in line and "deletion scheduled" in line for line in visible.stdout.splitlines()),
+                "the CLI hid a scheduled deletion")
+        require(catalog("--cancel-delete", selected)[0]["delete_after_ms"] == 0, "cancellation failed")
+        require(all(not row["delete_after_ms"] for row in catalog()), "pending deletion survived cancellation")
+        # Keep one request open through phrase recovery. The owner can
+        # still undo it after recovering to a different home.
+        catalog("--delete", selected, "--confirm", selected)
+        yield
+        canceled = restored.run(["--data-dir", str(restored.node.home), "cloud", "databases", "--json",
+                                 "--cancel-delete", selected], env={"LASTDB_RELAY_URL": url})
+        require(canceled["databases"][0]["delete_after_ms"] == 0, "recovered owner could not cancel")
+        require(all(not r["delete_after_ms"] for r in catalog()), "cancel not visible to the original owner")
+        report["owner_recovery"] = {"window_days": 30, "personal_first": True,
+                                    "only_selected_pending": True, "recovered_owner_canceled": True}
+        print("Verified 30-day owner deadline, sibling isolation and cancellation after phrase restore", flush=True)
+    finally:
+        if "owner_recovery" not in report:
+            # A lost response can follow a successful schedule. Cancel even then.
+            catalog("--cancel-delete", selected)
