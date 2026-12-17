@@ -112,7 +112,8 @@ impl DevDriver {
             progress.creation_id.clone(),
             progress.generation.clone(),
             config.schedule.metadata,
-        );
+        )
+        .with_floor(&config.paths.cursor_file);
         Ok(Self {
             database_id: config.database_id,
             read: config.read,
