@@ -197,7 +197,11 @@ impl Exchange<'_> {
         // verifier input and never supplies records or a snapshot.
         let third = fresh_sibling(root, self.seed)?;
         let recovered = restore_dev_through(&third, self.seed, &self.permit, goal).await?;
-        let (revision, files) = if self.advance_snapshot { (2, 1) } else { (1, 3) };
+        let (revision, files) = if self.advance_snapshot {
+            (2, 1)
+        } else {
+            (1, 3)
+        };
         if recovered.base.snapshot_revision != revision
             || recovered.applied_files != files
             || recovered.base.progress.streams != goal.streams
