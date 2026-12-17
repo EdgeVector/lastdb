@@ -88,3 +88,33 @@ impl AccountDatabasesRequest {
         Ok(())
     }
 }
+
+/// A lapse only starts a countdown after the paid period ends. A recoverable
+/// payment failure may never authorize erasure on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BillingRetention {
+    Hold,
+    Grace,
+    Expired,
+}
+
+/// A verified subscription event and the deadline of that same event.
+/// A missing deadline means this is a new lapse.
+#[must_use]
+pub fn billing_retention(
+    status: &str,
+    period_end_secs: u64,
+    now_ms: u64,
+    deadline_ms: u64,
+) -> BillingRetention {
+    if period_end_secs == 0 || period_end_secs > now_ms / 1000 {
+        return BillingRetention::Hold;
+    }
+    match status {
+        "unpaid" | "canceled" if deadline_ms != 0 && deadline_ms <= now_ms => {
+            BillingRetention::Expired
+        }
+        "past_due" | "unpaid" | "canceled" => BillingRetention::Grace,
+        _ => BillingRetention::Hold,
+    }
+}

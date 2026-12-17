@@ -147,7 +147,15 @@ async fn restore_each(
     let mut reports = Vec::with_capacity(ids.len());
     for (id, base) in ids.iter().zip(bases) {
         let database = opened(host, id).await?;
-        reports.push(restore_one(host, relay_url, &database, base).await?);
+        // The owner may have retired the personal cloud copy while keeping
+        // siblings. Leave the local default empty and report only recovered IDs.
+        let default = id == host.owned.default_id() && ids.len() > 1 && base.is_none();
+        match restore_one(host, relay_url, &database, base).await {
+            Err(error) if default && error == none_held(id) => {
+                tracing::warn!("personal backup absent, restoring owned databases without it");
+            }
+            result => reports.push(result?),
+        }
     }
     Ok(reports)
 }
