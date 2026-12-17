@@ -13,6 +13,7 @@ use super::navigation::{NavigationCache, RosterUpdate};
 use super::write::DirectWriter;
 use super::{DirectRead, OwnerProgress, OwnerTurn};
 use crate::host::Host;
+use crate::log_sync::personal::direct_turn::StreamOutcome;
 
 /// Spec-aligned DEV intervals. Metadata refresh is independent of bundle polling.
 #[derive(Clone, Debug)]
@@ -50,6 +51,8 @@ pub struct DevPaths {
 #[derive(Clone, Debug)]
 pub struct DevStep {
     pub bundles: usize,
+    /// Verified peer files held during this step. Their file cursors did not move.
+    pub blocked: usize,
     pub wait: Duration,
     /// Same-stream clone collision: local staged work is preserved and writing stops.
     pub clone_conflict: bool,
@@ -201,7 +204,8 @@ impl DevDriver {
             self.wake_foreground();
         }
         let pending = MetadataIntent::load(&self.paths.metadata_journal)?;
-        let refresh = self.foreground || pending.is_some();
+        let due_metadata = self.navigation.remaining().is_zero();
+        let refresh = self.foreground || pending.is_some() || due_metadata;
         if let Some(pending) = pending {
             pending
                 .publish(&self.paths.metadata_journal, &self.write)
@@ -231,13 +235,29 @@ impl DevDriver {
                 .is_none_or(|(last, wait)| now.duration_since(*last) >= *wait)
         };
         match turn.run_due(host, &roster, &mut self.progress, due).await {
-            Ok(results) => Ok(DevStep {
-                bundles: results.iter().filter(|(_, moved)| *moved).count(),
-                wait: self.next_wait(results),
-                clone_conflict: false,
-            }),
+            Ok(results) => {
+                let blocked = results
+                    .iter()
+                    .filter(|(_, state)| *state == StreamOutcome::Blocked)
+                    .count();
+                // Other peers have had their turn. Check for newly registered
+                // dependencies or a newer checkpoint without skipping this file.
+                if blocked > 0 && !refresh {
+                    self.refresh_metadata(true).await?;
+                }
+                Ok(DevStep {
+                    bundles: results
+                        .iter()
+                        .filter(|(_, state)| *state == StreamOutcome::Advanced)
+                        .count(),
+                    blocked,
+                    wait: self.next_wait(results),
+                    clone_conflict: false,
+                })
+            }
             Err(error) if error.contains("staged work preserved") => Ok(DevStep {
                 bundles: 0,
+                blocked: 0,
                 wait: self.schedule.idle_max,
                 clone_conflict: true,
             }),
@@ -253,13 +273,19 @@ impl DevDriver {
 
     // A successful stream is due again after all its peers have had a turn.
     // A miss delays just that stream. Neither state changes a durable cursor.
-    fn next_wait(&mut self, results: Vec<(String, bool)>) -> Duration {
+    fn next_wait(&mut self, results: Vec<(String, StreamOutcome)>) -> Duration {
         let now = Instant::now();
         let mut wait = self.navigation.remaining().min(self.schedule.idle_max);
-        for (id, moved) in results {
-            if moved {
+        for (id, state) in results {
+            if state == StreamOutcome::Advanced {
                 self.quiet.remove(&id);
                 wait = Duration::ZERO;
+                continue;
+            }
+            if state == StreamOutcome::Blocked {
+                // Retry at active cadence, never spin on a paused file or
+                // double its delay as though the peer had nothing to publish.
+                self.quiet.insert(id, (now, self.schedule.active));
                 continue;
             }
             let delay = match self.quiet.get(&id) {
