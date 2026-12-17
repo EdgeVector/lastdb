@@ -215,3 +215,46 @@ fn declared_reads() -> Option<Vec<String>> {
 
 #[cfg(feature = "direct-r2-dev")]
 pub(in crate::exec) use write::write_direct_r2_fixture_record;
+
+/// Read the single synthetic record through the owner API. Use the revision
+/// returned by this device when replacing it, including on a restored home.
+#[cfg(feature = "direct-r2-dev")]
+pub(in crate::exec) async fn edit_dev_fixture(
+    host: &Host,
+    expected: &str,
+    next: Option<&str>,
+) -> Result<(), String> {
+    use crate::lastdb_uds::uds_http::UdsRequest;
+    use fold_db::access::AccessContext;
+    use lastdb_api::{ReadByKey, ReadItem, ReadReply, ReadRequest, ReadResult, SchemaName};
+    let point = ReadByKey::new(
+        SchemaName("R2FixtureRecord".into()),
+        KeyInput::new("first".into()),
+    );
+    let query = ReadRequest::new(vec![ReadItem::ByKey(point)]);
+    let req = UdsRequest {
+        method: "POST".into(),
+        target: <lastdb_api::route::ReadRoute as lastdb_api::Route>::PATH.into(),
+        headers: Vec::new(),
+        body: serde_json::to_vec(&query).map_err(|_| "cannot encode DEV point read")?,
+    };
+    let response = read_route(&req, &AccessContext::owner(host.public_key()), host).await;
+    let reply: ReadReply =
+        serde_json::from_slice(&response.body).map_err(|_| "DEV point read failed")?;
+    let [ReadResult::Records(page)] = reply.results.as_slice() else {
+        return Err("DEV point read did not return a record page".into());
+    };
+    let [row] = page.records.as_slice() else {
+        return Err("expected one DEV record".into());
+    };
+    if response.status != 200
+        || page.next_cursor.is_some()
+        || row.record.0.get("value").and_then(|v| v.as_str()) != Some(expected)
+    {
+        return Err("DEV record differs from the expected edit".into());
+    }
+    if let Some(value) = next {
+        write_direct_r2_fixture_record(host, Some(row.revision.clone()), value).await?;
+    }
+    Ok(())
+}

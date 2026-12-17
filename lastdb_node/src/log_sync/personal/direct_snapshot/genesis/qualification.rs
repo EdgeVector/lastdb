@@ -15,6 +15,8 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::Path;
 use zeroize::Zeroizing;
 
+mod exchange;
+
 const RETAINED: &str = "direct-r2-first-confirmation.json";
 
 // The ordinary owner turn retires its outbox as soon as the cursor is
@@ -189,6 +191,22 @@ impl DevGenesisJournal {
         let reader = DirectRead::new("https://sync-dev.lastdb.com")?;
         let progress = OwnerProgress::load(&root.join("direct-r2-progress.json"))?;
         if !committed(&progress, &file)? {
+            // The account directory fences retirement and binds direct storage
+            // to the signer on the existing v5 creation. No record or snapshot
+            // is appended to the relay by this bootstrap.
+            let owned = super::OwnedDatabase {
+                database_id: id.clone(),
+                creation_id: self.creation_id.clone(),
+            };
+            let store = host
+                .default_store()
+                .map_err(|_| "missing fixture database")?;
+            let creation = scope.verify_staged_creation(&owned, &store).await?;
+            let admission = crate::log_sync::relay::RelayClient::for_host(host, relay)?;
+            match admission.append(id, &[creation]).await? {
+                (1, 0) | (0, 1) => {}
+                _ => return Err("signed creation was not confirmed by the DEV directory".into()),
+            }
             self.publish(&writer).await?;
         }
         let inventory = scope

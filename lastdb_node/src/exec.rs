@@ -355,7 +355,7 @@ async fn write_direct_r2_fixture_record(host: &Host) -> Result<(), String> {
     admin_routes::seed_system(request, host)
         .await
         .map_err(|error| format!("offline fixture schema failed: {error:?}"))?;
-    app_api::write_direct_r2_fixture_record(host).await
+    app_api::write_direct_r2_fixture_record(host, None, "offline direct R2").await
 }
 
 /// Stage the offline owner snapshot, then submit one record through the app API.
@@ -365,5 +365,15 @@ async fn write_direct_r2_fixture_record(host: &Host) -> Result<(), String> {
 #[cfg(feature = "direct-r2-dev")]
 pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String, String> {
     crate::log_sync::direct_r2::stage_dev_genesis_fixture(root, write_direct_r2_fixture_record)
+        .await
+}
+
+/// Exercise a single generated record on two writers and a fresh recovery device.
+///
+/// # Errors
+/// Refuses a non-disposable scope, partial publication, divergent edit or incomplete restore.
+#[cfg(feature = "direct-r2-dev")]
+pub async fn exchange_dev_fixture(root: &std::path::Path) -> Result<u64, String> {
+    crate::log_sync::direct_r2::DevGenesisJournal::exchange_fixture(root, app_api::edit_dev_fixture)
         .await
 }
