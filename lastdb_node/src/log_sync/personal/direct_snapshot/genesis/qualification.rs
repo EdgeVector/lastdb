@@ -15,6 +15,8 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::Path;
 use zeroize::Zeroizing;
 
+mod exchange;
+
 const RETAINED: &str = "direct-r2-first-confirmation.json";
 
 // The ordinary owner turn retires its outbox as soon as the cursor is

@@ -7,6 +7,7 @@ fn run() -> Result<(), String> {
         return Err("explicit offline direct R2 fixture opt-in is required".into());
     }
     let mut args = std::env::args_os().skip(1).peekable();
+    let exchange = args.next_if(|arg| arg == "--exchange").is_some();
     let publish = args.next_if(|arg| arg == "--publish-first").is_some();
     let root = std::path::PathBuf::from(
         args.next()
@@ -20,6 +21,21 @@ fn run() -> Result<(), String> {
         .build()
         .map_err(|_| "cannot initialize genesis proof runtime")?;
     runtime.block_on(async {
+        if exchange && publish {
+            return Err("select one DEV operation".into());
+        }
+        if exchange {
+            let started = std::time::Instant::now();
+            let requests = tokio::time::timeout(
+                std::time::Duration::from_secs(420),
+                lastdb_node::exec::exchange_dev_fixture(&root),
+            )
+            .await
+            .map_err(|_| "DEV exchange timed out, preserve the fixture")?
+            .map_err(|_| "DEV exchange unconfirmed, preserve the fixture")?;
+            println!("Verified two writers, three files, fresh restore and record convergence in {} ms, {requests} final restore tail requests", started.elapsed().as_millis());
+            return Ok(());
+        }
         if publish {
             let started = std::time::Instant::now();
             let fresh = tokio::time::timeout(
