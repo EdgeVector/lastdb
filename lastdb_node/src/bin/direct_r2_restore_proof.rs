@@ -9,7 +9,7 @@ use lastdb_node::host::IDENTITY_KEY_FILE;
 use lastdb_node::log_sync::direct_r2::{restore_dev_through, DevRestorePermit, OwnerProgress};
 use lastdb_node::profile::endpoints::Environment;
 use mutation_log::{DatabaseId, NodeKey};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 #[derive(Deserialize)]
@@ -21,6 +21,14 @@ struct Scope {
     database: String,
     read_origin: String,
     through: OwnerProgress,
+}
+
+#[derive(Serialize)]
+struct RestoreSummary {
+    snapshot_revision: u64,
+    applied_tail_files: u64,
+    tail_requests: u64,
+    elapsed_ms: u128,
 }
 
 struct Scratch(PathBuf);
@@ -68,7 +76,11 @@ fn read_seed() -> Result<Zeroizing<[u8; 32]>, String> {
         .read_exact(&mut seed[..])
         .map_err(|_| "stdin must contain a 32-byte disposable seed")?;
     let mut excess = [0];
-    if stdin.read(&mut excess).map_err(|_| "cannot verify seed input")? != 0 {
+    if stdin
+        .read(&mut excess)
+        .map_err(|_| "cannot verify seed input")?
+        != 0
+    {
         return Err("stdin contains more than the disposable seed".into());
     }
     Ok(seed)
@@ -102,7 +114,9 @@ async fn run() -> Result<(), String> {
     let scope = inputs()?;
     let origin = reqwest::Url::parse(&scope.read_origin).map_err(|_| "invalid DEV read origin")?;
     if origin.port().is_some()
-        || origin.host_str().is_none_or(|host| !host.ends_with(".dev.lastdb.com"))
+        || origin
+            .host_str()
+            .is_none_or(|host| !host.ends_with(".dev.lastdb.com"))
     {
         return Err("direct R2 proof requires a dedicated LastDB DEV read origin".into());
     }
@@ -128,12 +142,14 @@ async fn run() -> Result<(), String> {
     if restored.base.progress.streams != scope.through.streams {
         return Err("restored stream positions differ from the confirmed writer positions".into());
     }
-    println!("{}", serde_json::json!({
-        "snapshot_revision": restored.base.snapshot_revision,
-        "applied_tail_files": restored.applied_files,
-        "tail_requests": restored.requests,
-        "elapsed_ms": started.elapsed().as_millis(),
-    }));
+    let summary = RestoreSummary {
+        snapshot_revision: restored.base.snapshot_revision,
+        applied_tail_files: restored.applied_files,
+        tail_requests: restored.requests,
+        elapsed_ms: started.elapsed().as_millis(),
+    };
+    let output = serde_json::to_string(&summary).map_err(|_| "cannot encode restore summary")?;
+    println!("{output}");
     Ok(())
 }
 
