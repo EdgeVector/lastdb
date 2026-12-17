@@ -1,4 +1,4 @@
-//! Offline native genesis rehearsal. Never creates a cloud client.
+//! Offline by default. Only an explicit protected DEV publication creates clients.
 
 fn run() -> Result<(), String> {
     if std::env::var("LASTDB_DIRECT_R2_PROOF").as_deref() != Ok("1")
@@ -6,7 +6,8 @@ fn run() -> Result<(), String> {
     {
         return Err("explicit offline direct R2 fixture opt-in is required".into());
     }
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os().skip(1).peekable();
+    let publish = args.next_if(|arg| arg == "--publish-first").is_some();
     let root = std::path::PathBuf::from(
         args.next()
             .ok_or("usage: direct_r2_genesis_proof <fresh-private-absolute-directory>")?,
@@ -19,6 +20,21 @@ fn run() -> Result<(), String> {
         .build()
         .map_err(|_| "cannot initialize genesis proof runtime")?;
     runtime.block_on(async {
+        if publish {
+            let started = std::time::Instant::now();
+            tokio::time::timeout(
+                std::time::Duration::from_secs(180),
+                lastdb_node::log_sync::direct_r2::DevGenesisJournal::qualify_first_file(&root),
+            )
+            .await
+            .map_err(|_| "DEV publication timed out, preserve the fixture")?
+            .map_err(|_| "DEV publication unconfirmed, preserve the fixture")?;
+            println!(
+                "Confirmed DEV snapshot, first-file miss and readback in {} ms",
+                started.elapsed().as_millis()
+            );
+            return Ok(());
+        }
         tokio::time::timeout(
             std::time::Duration::from_secs(30),
             lastdb_node::exec::stage_dev_genesis_fixture(&root),

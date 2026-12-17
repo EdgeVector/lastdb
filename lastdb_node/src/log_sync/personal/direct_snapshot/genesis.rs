@@ -2,6 +2,7 @@
 use super::{hex_lower, ObjectKey, OwnedDatabase, SnapshotScope, StreamRegistry};
 use crate::log_sync::personal::direct_capture::CapturedOwnerSnapshot;
 use sha2::{Digest, Sha256};
+mod qualification;
 
 /// Restartable, bounded genesis upload plan. Keep it until the disposable proof finishes.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -352,7 +353,7 @@ pub(crate) async fn stage_dev_genesis_fixture(
         let binding = FixtureScope {
             account_id: hex_lower(&Sha256::digest(identity.signer.as_bytes())[..16]),
             signer: identity.signer.to_hex(),
-            owner_locator: replay.owner,
+            owner_locator: replay.owner.clone(),
             database: id,
         };
         let path = root.join("direct-r2-scope.json");
@@ -360,6 +361,7 @@ pub(crate) async fn stage_dev_genesis_fixture(
         if !crate::log_sync::direct_r2::persist_new(&path, &nonce, &binding)? {
             return Err("direct R2 fixture scope already exists".into());
         }
+        replay.verify_fixture(root, &seed, &roster)?;
         Ok(id.to_owned())
     }
     .await;
