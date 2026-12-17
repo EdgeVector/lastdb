@@ -12,7 +12,7 @@ use relay_protocol::r2_sync::{owner_locator, SnapshotCursor, StreamRegistry, FIR
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-use super::{native_positions, SelectedSnapshot, SnapshotScope};
+use super::{native_positions, LatestSnapshot, SelectedSnapshot, SnapshotScope};
 use crate::host::{owned, Host, IDENTITY_KEY_FILE};
 use crate::log_sync::direct_r2::{DirectRead, OwnerProgress};
 use crate::log_sync::personal::{cited, restore};
@@ -28,6 +28,7 @@ pub struct DevRestorePermit {
     locator: String,
     database: DatabaseId,
     origin: String,
+    expected_snapshot: Option<LatestSnapshot>,
 }
 
 impl DevRestorePermit {
@@ -56,7 +57,12 @@ impl DevRestorePermit {
             locator: locator.to_owned(),
             database,
             origin: origin.to_owned(),
+            expected_snapshot: None,
         })
+    }
+
+    pub(super) fn expect_snapshot(&mut self, latest: LatestSnapshot) {
+        self.expected_snapshot = Some(latest);
     }
 
     /// Direct reader for this permit's dedicated origin, without cloud credentials.
@@ -116,6 +122,15 @@ pub async fn restore_dev_base(
         .select(&reader, database, None)
         .await?
         .ok_or("disposable DEV database has no verified direct R2 snapshot")?;
+    // The proof expectation never directs discovery. Compare the independently
+    // selected pointer before staging a single file in the fresh home.
+    if permit
+        .expected_snapshot
+        .as_ref()
+        .is_some_and(|expected| expected != &selected.latest)
+    {
+        return Err("fresh DEV restore selected another snapshot".into());
+    }
     let progress = progress_of(&selected)?;
     scope
         .stage(

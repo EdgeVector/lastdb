@@ -374,6 +374,16 @@ pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String,
 /// Refuses a non-disposable scope, partial publication, divergent edit or incomplete restore.
 #[cfg(feature = "direct-r2-dev")]
 pub async fn exchange_dev_fixture(root: &std::path::Path) -> Result<u64, String> {
-    crate::log_sync::direct_r2::DevGenesisJournal::exchange_fixture(root, app_api::edit_dev_fixture)
-        .await
+    run_dev_exchange(root, false).await
+}
+
+/// Run the protected exchange with an optional checkpoint after both first files.
+///
+/// # Errors
+/// Requires a fresh disposable exchange and the exact requested restore path.
+#[cfg(feature = "direct-r2-dev")]
+pub async fn run_dev_exchange(root: &std::path::Path, checkpoint: bool) -> Result<u64, String> {
+    use crate::log_sync::direct_r2::DevGenesisJournal;
+
+    DevGenesisJournal::exchange_fixture(root, checkpoint, app_api::edit_dev_fixture).await
 }

@@ -9,6 +9,7 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1).peekable();
     let prepare = args.next_if(|arg| arg == "--prepare-creation").is_some();
     let exchange = args.next_if(|arg| arg == "--exchange").is_some();
+    let checkpoint = args.next_if(|arg| arg == "--exchange-checkpoint").is_some();
     let publish = args.next_if(|arg| arg == "--publish-first").is_some();
     let root = std::path::PathBuf::from(
         args.next()
@@ -22,7 +23,8 @@ fn run() -> Result<(), String> {
         .build()
         .map_err(|_| "cannot initialize genesis proof runtime")?;
     runtime.block_on(async {
-        if u8::from(prepare) + u8::from(exchange) + u8::from(publish) > 1 {
+        let modes = [prepare, exchange, checkpoint, publish];
+        if modes.into_iter().filter(|flag| *flag).count() > 1 {
             return Err("select one DEV operation".into());
         }
         if prepare {
@@ -36,9 +38,9 @@ fn run() -> Result<(), String> {
             println!("Prepared one private DEV creation request offline");
             return Ok(());
         }
-        if exchange {
+        if exchange || checkpoint {
             let started = std::time::Instant::now();
-            let run = Box::pin(lastdb_node::exec::exchange_dev_fixture(&root));
+            let run = Box::pin(lastdb_node::exec::run_dev_exchange(&root, checkpoint));
             let (requests, metrics) = tokio::time::timeout(
                 std::time::Duration::from_secs(420),
                 lastdb_node::log_sync::direct_r2::measure_exchange(run),
@@ -46,6 +48,9 @@ fn run() -> Result<(), String> {
             .await
             .map_err(|_| "DEV exchange timed out, preserve the fixture")?
             .map_err(|_| "DEV exchange unconfirmed, preserve the fixture")?;
+            if checkpoint {
+                println!("Verified snapshot 2 after A/1 and B/1, fresh restore replayed only A/2");
+            }
             println!("Verified two writers, three files, fresh restore and record convergence in {} ms, {requests} final restore tail requests. {metrics}", started.elapsed().as_millis());
             return Ok(());
         }

@@ -16,7 +16,10 @@ use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
+mod checkpoint;
+
 struct Exchange<'a> {
+    advance_snapshot: bool,
     seed: &'a [u8; 32],
     database: &'a str,
     relay: &'a str,
@@ -27,6 +30,7 @@ struct Exchange<'a> {
 impl DevGenesisJournal {
     pub(crate) async fn exchange_fixture(
         root: &Path,
+        advance_snapshot: bool,
         edit: impl AsyncFn(&Host, &str, Option<&str>) -> Result<(), String>,
     ) -> Result<u64, String> {
         // Includes the full runner checks, the approved scope digest, the
@@ -50,6 +54,7 @@ impl DevGenesisJournal {
                 "https://sync-dev.lastdb.com",
             )?;
             let run = Exchange {
+                advance_snapshot,
                 seed: &seed,
                 database: binding.database,
                 relay,
@@ -102,7 +107,7 @@ impl Exchange<'_> {
     }
 
     async fn exchange(
-        &self,
+        mut self,
         first: &Host,
         root: &Path,
         edit: &impl AsyncFn(&Host, &str, Option<&str>) -> Result<(), String>,
@@ -138,10 +143,21 @@ impl Exchange<'_> {
             record(Event::Edited);
             advance(&mut b, &second).await?;
             advance(&mut a, first).await?;
+            let checkpoint = if self.advance_snapshot {
+                Some(Box::pin(self.checkpoint(root, first, &a, &b)).await?)
+            } else {
+                None
+            };
             edit(first, "writer B", Some("writer A again")).await?;
             record(Event::Edited);
             advance(&mut a, first).await?;
             advance(&mut b, &second).await?;
+            if let Some(latest) = checkpoint {
+                if a.latest() != Some(&latest) || b.latest() != Some(&latest) {
+                    return Err("writers missed the advanced snapshot on wake".into());
+                }
+                self.permit.expect_snapshot(latest);
+            }
             edit(&second, "writer A again", None).await?;
             edit(first, "writer A again", None).await?;
             let goal = a.progress();
@@ -181,7 +197,16 @@ impl Exchange<'_> {
         // verifier input and never supplies records or a snapshot.
         let third = fresh_sibling(root, self.seed)?;
         let recovered = restore_dev_through(&third, self.seed, &self.permit, goal).await?;
-        if recovered.applied_files != 3 || recovered.base.progress.streams != goal.streams {
+        let (revision, files) = if self.advance_snapshot {
+            (2, 1)
+        } else {
+            (1, 3)
+        };
+        if recovered.base.snapshot_revision != revision
+            || recovered.applied_files != files
+            || recovered.base.progress.streams != goal.streams
+            || (self.advance_snapshot && recovered.requests != 3)
+        {
             return Err("third-device replay did not converge".into());
         }
         let host = Host::boot_for_restore(&third).await?;

@@ -146,6 +146,10 @@ impl DevDriver {
         self.navigation.current().map(|held| &held.roster)
     }
 
+    pub(in crate::log_sync) fn latest(&self) -> Option<&relay_protocol::r2_sync::LatestSnapshot> {
+        self.navigation.current()?.latest.as_ref()
+    }
+
     /// Durable file-cursor journal the coordinator advances after confirmed bundles.
     #[must_use]
     pub fn progress(&self) -> &OwnerProgress {
