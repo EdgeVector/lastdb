@@ -43,6 +43,23 @@ impl OwnerProgress {
         })
     }
 
+    /// Load completed-file progress from the durable local cursor journal.
+    ///
+    /// # Errors
+    /// Refuses a missing, malformed or oversized journal.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        use std::io::Read as _;
+        let file = std::fs::File::open(path).map_err(|_| "cannot open direct R2 cursor journal")?;
+        let mut bytes = Vec::new();
+        file.take(relay_protocol::MANIFEST_LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "cannot read direct R2 cursor journal")?;
+        if bytes.len() as u64 > relay_protocol::MANIFEST_LIMIT {
+            return Err("direct R2 cursor journal exceeds its byte limit".into());
+        }
+        serde_json::from_slice(&bytes).map_err(|_| "invalid direct R2 cursor journal".into())
+    }
+
     /// Persist an adopted fresh-home baseline before starting the first direct turn.
     ///
     /// # Errors
@@ -137,7 +154,7 @@ impl OwnerTurn<'_> {
                     return Err("direct R2 DEV turn does not yet admit attached files".into());
                 }
                 if let Some(next) =
-                    incoming::direct::apply_direct_bundle(&ctx, &relay, &file).await?
+                    incoming::direct::apply_direct_bundle(&ctx, Some(&relay), &file).await?
                 {
                     save_progress(progress, self.cursor_file, next)?;
                     touched += 1;

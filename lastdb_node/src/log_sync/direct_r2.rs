@@ -1,14 +1,20 @@
 //! Owner-device direct R2 transport, kept opt-in until the DEV qualification passes.
 //! Network readers and the durable writer outbox do not change the relay sync loop.
 
+mod metadata;
+mod navigation;
 mod outbox;
 mod read;
 mod write;
 
+pub use super::personal::direct_capture::{capture_owner_snapshot, CapturedOwnerSnapshot};
+pub use super::personal::direct_snapshot::bootstrap::tail::{restore_dev_through, DevRestoredTail};
 pub use super::personal::direct_snapshot::bootstrap::{
     restore_dev_base, DevRestorePermit, DevRestoredBase,
 };
 pub use super::personal::direct_turn::{OwnerProgress, OwnerTurn};
+pub use metadata::MetadataIntent;
+pub use navigation::{verify_floor, Navigation, NavigationCache, RosterUpdate};
 pub use outbox::{PendingBundle, PreparedBundle};
 pub use read::{DirectRead, Downloaded};
 pub use write::DirectWriter;

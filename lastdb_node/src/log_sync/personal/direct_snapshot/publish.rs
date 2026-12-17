@@ -2,7 +2,8 @@
 
 use super::{db_key, hex_lower, native, native_positions, validate_native, SnapshotScope};
 use super::{DirectSnapshotManifest, LatestSnapshot, ObjectKey, OwnedDatabase, OwnerInventory};
-use super::{ReplayStreamHead, SelectedSnapshot, StreamRegistry};
+use super::{SelectedSnapshot, StreamRegistry};
+use crate::log_sync::personal::direct_capture::CapturedOwnerSnapshot;
 use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
 use relay_protocol::SnapshotFileEntry;
 use sha2::{Digest, Sha256};
@@ -35,18 +36,18 @@ impl SnapshotScope<'_> {
     pub(in crate::log_sync) fn prepare(
         &self,
         owned: &OwnedDatabase,
-        manifest: &DirectSnapshotManifest,
+        captured: &CapturedOwnerSnapshot,
         roster: &StreamRegistry,
-        frozen_heads: &[(String, ReplayStreamHead)],
         previous: Option<&SelectedSnapshot>,
         is_ancestor: impl Fn(&str, &str, &str) -> bool,
     ) -> Result<PreparedSnapshot, String> {
+        let manifest = captured.manifest();
         manifest.validate_capture(roster)?;
         validate_native(manifest)?;
         if manifest.creation_id != owned.creation_id {
             return Err("direct R2 manifest differs from the database creation".into());
         }
-        native_positions(manifest, roster, self.owner(), frozen_heads)?;
+        native_positions(manifest, roster, self.owner(), &captured.cut().heads)?;
         if let Some(previous) = previous {
             verify_replacement(&previous.manifest, manifest, is_ancestor)?;
         }

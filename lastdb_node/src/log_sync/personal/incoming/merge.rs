@@ -34,7 +34,7 @@ pub(super) async fn apply(
                 continue;
             }
         }
-        if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
+        if !apply_entry(ctx, Some(client), &mut cursors[index], &entry, applied).await? {
             cursors[index].reader.stop();
             applied.waited = true;
             if cursors[index].reader.writer == ctx.owner_hex {

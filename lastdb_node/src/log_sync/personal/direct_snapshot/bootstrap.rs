@@ -18,6 +18,8 @@ use crate::log_sync::direct_r2::{DirectRead, OwnerProgress};
 use crate::log_sync::personal::{cited, restore};
 use crate::profile::endpoints::Environment;
 
+pub(in crate::log_sync) mod tail;
+
 /// Explicit scope of a protected disposable DEV restore. The caller obtains the
 /// dedicated read origin and identities from that qualification's approved config.
 pub struct DevRestorePermit {
