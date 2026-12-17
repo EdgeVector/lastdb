@@ -52,11 +52,11 @@ moves to a build of the unified protocol with the one-time script in
 That move gives every database a new id, writes an id map, and erases no cloud backup:
 the "LastDB Cloud" section below does not apply to it (see that README).
 
-That move is a clean slate. Nothing carries an old database id over, and no step points an app at a new id. App-level
-setup that names a database (for example Org's database link in People, sharing, invitations) is set up again on the
-new home after the move. Before step 9, drop the data of People and Org on the new home and set them up again: the
-README section [Apps start from a clean slate](../scripts/one-time/README.md#apps-start-from-a-clean-slate) has the
-command.
+Keep all copied People schemas and records. The one-time script remaps live app, setup and circle links
+to verified new database ids and preserves contacts and sharing history. Review membership and re-share
+manually. See [People and sharing](../scripts/one-time/README.md#people-and-sharing). After reconnecting,
+[snapshot every owned database first and the personal database last](../scripts/one-time/README.md#back-up-the-new-home)
+so the encrypted personal snapshot carries the recovery inventory.
 
 The old home is never written. Until the last step you can stop and delete the
 new home, and nothing has changed.
@@ -210,7 +210,7 @@ BIN="$HOME/lastdb-next-build"
 A database you created is copied: `lastdb home copy` creates it on the new home with the same name, declares
 its schemas, and copies its records and files. **Its id on the new home is different.** LastDB makes a
 database id at creation, and a copy cannot choose one. Use the name. An app that named a database by id is set
-up again on the new home; nothing points it at the new id (`copy` prints `old id -> new id` for a database with
+up again on the new home unless the one-time mover remapped the reference (`copy` prints `old id -> new id` for a database with
 members, and `database_ids` in the `--report` file lists every one, as a record of the move).
 
 ## Databases you shared
@@ -294,8 +294,9 @@ The steps above handle the default database. Every other owned database has a ne
 - **New backup.** Each copied database publishes its own first snapshot on the new home. After step 9, run
   `lastdb cloud snapshot --database <name> --wait` for each one and check `lastdb status`. That makes
   sure the database is backed up before you rely on a restore.
-- **Record the new ids.** A restore needs the id of each non-default database (`lastdb cloud restore ... --database <id>`).
-  Use the new ids from the `copy` report, not the old ones.
+- **Refresh the recovery inventory.** Once every owned snapshot succeeds, run `lastdb cloud snapshot --wait`
+  for the personal database. Keep the new ids in the private `copy` report for explicit restore with
+  `lastdb cloud restore ... --database <id>` if the personal snapshot predates the inventory.
 - **Erase the old copies.** `--erase-old-backup` on `lastdb home copy` erases the LastDB Cloud copy of each other
   database under its old id. The new home cannot do this (the copy has a new id), so the old node does it, and it
   does it last: after every database is copied and compared record by record. Run it while the old node still runs:

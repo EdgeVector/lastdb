@@ -41,13 +41,13 @@ pub(crate) fn content_keys(node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, St
 }
 
 /// Write the registry of the staged home of a restore: the row of the default database and a
-/// derived row for each other id in `ids`. A row has the id for its name, because the name of
-/// the database is not on the relay. Whether this node may make a link of such a database is not
+/// derived row for each other id in `ids`. Legacy or explicitly selected rows use the id as their name. Whether this node may make a link of such a database is not
 /// kept in the row: the signed grants of the database decide it, as they do for every database.
 pub(crate) fn register_for_restore(
     home: &Path,
     node_seed: &[u8; 32],
     ids: &[String],
+    names: &std::collections::BTreeMap<String, String>,
 ) -> Result<(), String> {
     let mut file = registry::load(home, node_seed)?;
     for id in ids {
@@ -56,11 +56,12 @@ pub(crate) fn register_for_restore(
         }
         file.databases.push(Entry {
             id: id.clone(),
-            name: Some(id.clone()),
+            name: Some(names.get(id).unwrap_or(id).clone()),
             read_key: ReadKey::Derived,
             relay: None,
         });
     }
+    let file = registry::check(file, &crate::personal_identity::database_id(node_seed))?;
     registry::write(home, &file).map_err(|error| error.to_string())
 }
 

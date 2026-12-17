@@ -53,6 +53,7 @@ mod member_creation;
 mod member_streams;
 mod outgoing;
 mod permission;
+mod recovery_inventory;
 mod restore;
 mod shared_send;
 mod snapshot;

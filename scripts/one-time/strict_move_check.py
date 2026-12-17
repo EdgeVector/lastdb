@@ -1,7 +1,7 @@
 """The full comparison and the id map of strict_move.py. Delete with it once no home runs a pre-strict build.
 
 `compare` reads every key of every schema of one database on both nodes and compares, key by key: the record's
-fields, its file (bytes compared by SHA-256, read into a scratch folder on each side), its inline file, and its
+fields (after remapping personal database links), its file (bytes compared by SHA-256, read into a scratch folder on each side), its inline file, and its
 authors (`created_by`, `updated_by`). A difference is a problem; the caller refuses the copy for it. Authors are
 counted, not refused: the new home signs every copied record itself, so `created_by` and `updated_by` name the new
 home's node key. With the same `identity.key` (or the same recovery phrase) that is the same key as before, so a
@@ -11,6 +11,7 @@ only in the old home. Nothing lets a caller set them.
 The id map is plain JSON of what the two nodes answered: database ids are made by the new node (the Unified id
 rule, in Rust); this file only writes down the pairs. Standard library only.
 """
+import base64
 import hashlib
 import json
 import os
@@ -52,22 +53,73 @@ def read_rows(sock, schema, keys, db, file_dir=None):
 
 
 def file_digest(row):
-    """(size, SHA-256) of the bytes the node placed for this record's file."""
-    path = ((row.get("file") or {}).get("path"))
+    """Compare names and media types as well as the bytes placed by each node."""
+    marker = row["file"]
+    path = marker.get("path")
     if not path:
         raise RuntimeError("the node placed no file")
     data = Path(path).read_bytes()
-    return len(data), hashlib.sha256(data).hexdigest()
+    if len(data) != marker.get("size"):
+        raise RuntimeError("file size differs from its marker")
+    return len(data), hashlib.sha256(data).hexdigest(), marker.get("name"), marker.get("media_type")
+
+
+def inline_bytes(inline):
+    """Older readers call the digest sha256. App API 6 uses blob_id for the same bytes."""
+    raw = base64.b64decode(inline["data"], validate=True)
+    digests = {inline[k] for k in ("sha256", "blob_id") if k in inline}
+    if len(raw) != inline.get("size") or digests != {hashlib.sha256(raw).hexdigest()}:
+        raise RuntimeError("inline file data differs from its marker")
+    return raw
 
 
 def inline_digest(row):
     inline = row.get("inline_file")
-    if not inline:
+    if inline is None:
         return None
-    return inline.get("size"), inline.get("sha256"), inline.get("name"), inline.get("media_type"), inline.get("data")
+    return inline.get("name"), inline.get("media_type"), inline_bytes(inline)
 
 
-def compare(src, dst, sdb, ddb, label, counts):
+def distinct_links(pairs):
+    links = dict(pairs)
+    if len(links) != len(pairs):
+        raise RuntimeError("duplicate database in circle links")
+    return links
+
+
+def moved_record(schema, key, record, owned_ids):
+    """Only the personal database has live People bindings. Never reinterpret a sharing decision.
+
+    The source and a retry must resolve to the same target. A missing mapping also prevents
+    saving a stale link on an incomplete first copy (for example, a refused shared database).
+    """
+    if owned_ids is None:
+        return record
+
+    def target(old):
+        if not isinstance(old, str) or old not in owned_ids:
+            raise RuntimeError(f"{schema} {key}: no matching owned database for this link; "
+                               "finish setup and include its database in the move")
+        return owned_ids[old]
+
+    if schema in ("people/DatabaseApp", "people/DatabaseSetup"):
+        return {**record, "database_id": target(record.get("database_id"))}
+    if schema == "people/Circle":
+        links = json.loads(record["links"], object_pairs_hook=distinct_links)
+        if not isinstance(links, dict) or any(not isinstance(role, str) for role in links.values()):
+            raise RuntimeError(f"{schema} {key}: invalid circle links")
+        updated = {target(old): role for old, role in links.items()}
+        if len(updated) != len(links):
+            raise RuntimeError(f"{schema} {key}: circle links would collapse")
+        if updated != links:
+            return {**record, "links": json.dumps(updated, sort_keys=True, separators=(",", ":"))}
+    if ((schema == "people/DatabaseUpdate" and record["pending"] is not False)
+            or (schema == "people/SharingUpdate" and record["request"] != "")):
+        raise RuntimeError(f"{schema} {key}: finish the in-flight sharing operation before moving")
+    return record
+
+
+def compare(src, dst, sdb, ddb, label, counts, owned_ids):
     """Compare one database on both nodes. Returns the problems. `counts` gains schemas, records, files and authors."""
     problems = []
     wanted, placed = catalog(src, sdb), catalog(dst, ddb)
@@ -86,11 +138,11 @@ def compare(src, dst, sdb, ddb, label, counts):
             continue
         for start in range(0, len(keys), 640):
             part = keys[start:start + 640]
-            problems += compare_part(src, dst, sdb, ddb, f"{label}{name}", name, part, counts)
+            problems += compare_part(src, dst, sdb, ddb, f"{label}{name}", name, part, counts, owned_ids)
     return problems
 
 
-def compare_part(src, dst, sdb, ddb, label, schema, keys, counts):
+def compare_part(src, dst, sdb, ddb, label, schema, keys, counts, owned_ids):
     problems = []
     a, b = read_rows(src, schema, keys, sdb), read_rows(dst, schema, keys, ddb)
     with_file = [k for k in keys if a[k].get("file") or b[k].get("file")]
@@ -107,15 +159,17 @@ def compare_part(src, dst, sdb, ddb, label, schema, keys, counts):
             shutil.rmtree(scratch, ignore_errors=True)
     for key in keys:
         left, right = a[key], b[key]
-        if left.get("record") != right.get("record"):
+        expected = moved_record(schema, key, left["record"], owned_ids)
+        if expected != right["record"]:
             problems.append(f"{label} {key}: the record's fields differ")
             continue
         if files_a.get(key) != files_b.get(key):
-            problems.append(f"{label} {key}: the file differs: old {files_a.get(key)}, new {files_b.get(key)}")
+            problems.append(f"{label} {key}: the file or its metadata differs")
             continue
         if inline_digest(left) != inline_digest(right):
             problems.append(f"{label} {key}: the inline file differs")
             continue
+        counts["people_records_relinked"] += int(expected != left["record"])
         counts["records"] += 1
         counts["files"] += 1 if files_a.get(key) else 0
         counts["inline_files"] += 1 if left.get("inline_file") else 0
@@ -133,7 +187,7 @@ def compare_part(src, dst, sdb, ddb, label, schema, keys, counts):
 
 def new_counts():
     return {"databases": 0, "schemas": 0, "records": 0, "files": 0, "inline_files": 0, "authors_kept": 0,
-            "authors_now_owner": 0, "former_authors": set()}
+            "people_records_relinked": 0, "authors_now_owner": 0, "former_authors": set()}
 
 
 def print_counts(counts, problems):
@@ -143,7 +197,7 @@ def print_counts(counts, problems):
         print(f"NOT VERIFIED: {len(problems)} difference(s) between the old home and the new home; do not swap the homes. "
               f"First: {problems[0]}", flush=True)
     else:
-        print(f"VERIFIED: every database, schema, record (by key) and file of the old home is in the new home and equal: "
+        print(f"VERIFIED: copied schemas, records and files match after remapping personal database links: "
               f"{json.dumps(shown, sort_keys=True)}", flush=True)
     if counts["authors_now_owner"]:
         print(f"AUTHORS: {counts['authors_now_owner']} record(s) were written by another key in the old home and now name "

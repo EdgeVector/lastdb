@@ -317,7 +317,7 @@ async fn publish_cut(
         started,
         ..
     } = paused;
-    let (cut, files) = tokio::task::spawn_blocking(move || {
+    let (cut, mut files) = tokio::task::spawn_blocking(move || {
         let files = manifest::inventory(&cut)?;
         Ok::<_, String>((cut, files))
     })
@@ -326,6 +326,14 @@ async fn publish_cut(
     let capture_ms = elapsed_ms(started);
     let uploading = Instant::now();
     let streams = list_streams(ctx, client).await?.unwrap_or_default();
+    let previous = require_covers_latest(ctx, client, &streams, &through).await?;
+    let recovery = super::recovery_inventory::include(
+        ctx,
+        client,
+        previous.as_ref().map(|(_, body)| body),
+        &mut files,
+    )
+    .await?;
     let mut cached_held = None;
     if let Some(last) = load_last(&ctx.host.home, &ctx.database_id)?
         .filter(|last| known::same_relay(ctx, &client.base, last.relay.as_deref()))
@@ -349,14 +357,10 @@ async fn publish_cut(
             UnchangedCheck::NeedsPublish(held) => cached_held = held,
         }
     }
-    let existing_snap_seq = streams
-        .iter()
-        .find(|s| s.is(&ctx.owner_hex, &ctx.snapshot_device_hex))
-        .map_or(0, |s| s.head_seq);
+    let existing_snap_seq = previous.map_or(0, |(head, _)| head.seq);
     if first {
         require_empty_for_first(ctx, client, &streams).await?;
     }
-    require_covers_latest(ctx, client, &streams, &through).await?;
     ensure_creation(ctx, client, &streams).await?;
     let list = Manifest::new(uuid::Uuid::new_v4().to_string(), files);
     let (entry, blob_id, uploaded_files, uploaded_bytes) = upload_and_name(
@@ -369,6 +373,7 @@ async fn publish_cut(
             first,
             cached_held: cached_held.as_ref(),
             existing_snap_seq,
+            recovery: &recovery,
         },
     )
     .await?;

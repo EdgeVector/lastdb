@@ -3,10 +3,9 @@
 lastdb-infra `prod-move-rehearsal.yml` runs the move-day proof against LastDB Cloud PROD with synthetic data.
 Two things differ from DEV and live here:
 
-- `connect`: the new home connects to PROD as a fresh account (`lastdb cloud connect --env prod`). PROD takes
-  writes only from a paid account, so the workflow's `--after-connect` command runs with the account id first
-  (lastdb-infra gives the account a run-bound temporary subscription). The node then restarts so its uploads
-  start again under the paid account.
+- `prepare`: register only the disposable source identity in a credentials-only home, without a
+  daemon. Provision the run-bound subscription before the copy. The destination independently
+  connects with the existing account and its key on stdin, before its daemon can publish.
 - `erase_run`: step 8. Every node of the run stops, and the owner erases each database of the run from the
   relay with `database/reset` (entries, segments, heads and stored files), then reads back with `log/streams`
   and `blob/list` that the relay holds nothing of any of them. A DEV run sweeps instead and leaves one snapshot.
@@ -14,34 +13,49 @@ Two things differ from DEV and live here:
 This module starts no relay and holds no format: it calls the relay's routes signed as the owner, the way
 `personal_proof_trim.relay_post` signs them.
 """
+import json
+from pathlib import Path
 import shlex
+import shutil
+import tempfile
 import subprocess
 
 from personal_proof_deployed_trim import node_hex
 from personal_proof_nodes import require
 from personal_proof_trim import relay_post
-from shared_proof_relay import enroll_publisher, signer
+from shared_proof_relay import signer
 
 # A reset that the relay answers `done: false` is repeated; this many calls is the end (the node's own limit).
 MAX_RESET_CALLS = 64
 
 
-def connect(device, args):
-    """Enroll `device` with the LastDB Cloud of `args.cloud`. On PROD, run `--after-connect` with the account
-    id and restart the node. Returns what the report keeps."""
-    connected = enroll_publisher(device, args.cloud)
-    if args.cloud != "prod":
-        return {}
-    account = connected["account_id"]
-    if args.after_connect:
+def prepare(device, old, args, work):
+    """Create the synthetic existing account. No old protocol request goes to production."""
+    require(args.cloud == "prod" and args.after_connect, "PROD requires the bounded provisioning hook")
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        for name in ("identity.key", "recovery-phrase.txt"):
+            shutil.copyfile(old.node.home / name, Path(tmp) / name)
+            (Path(tmp) / name).chmod(0o600)
+        connected = device.run(["--data-dir", tmp, "cloud", "connect", "--env", "prod", "--json"])
+        account = connected["account_id"]
         done = subprocess.run([*shlex.split(args.after_connect), account], capture_output=True, text=True, timeout=600)
         print(done.stdout + done.stderr, end="", flush=True)
         require(done.returncode == 0, f"--after-connect exited {done.returncode}")
-    device.stop()
-    device.start()
-    print(f"5a. the new home connected to LastDB Cloud PROD as a fresh account {account[:12]} "
-          f"(subscription {connected.get('subscription_status')!r} at connect)", flush=True)
-    return {"account": account}
+        require(connected["credentials_saved"] and connected["registration_attempted"],
+                "expected a new disposable account for the synthetic source")
+        key = json.loads((Path(tmp) / "cloud-credentials.json").read_text())["api_key"]
+    return account, key
+
+
+def reconnect(device, existing):
+    """An existing identity is mandatory. Never fall back to fresh enrollment."""
+    account, key = existing
+    result = device.run(["--data-dir", str(device.node.home), "cloud", "connect", "--existing", "--env", "prod",
+                         "--expected-user-hash", account, "--api-key-stdin", "--json"], text=key + "\n")
+    require(result["credentials_saved"] and result["account_id"] == account and result["registration_attempted"] is False
+            and result.get("subscription_status") == "active", "existing paid account was not confirmed")
+    print(f"5a. reconnected the existing synthetic PROD account {account[:12]} without registration", flush=True)
+    return {"account": account, "existing_account": True}
 
 
 def nothing_held(status, answer):

@@ -85,6 +85,7 @@ pub(super) async fn install_newest_snapshot(
     seed: &[u8; 32],
     relay_url: &str,
     database_id: &str,
+    inventory: Option<&mut super::recovery_inventory::Inventory>,
 ) -> Result<Option<SnapshotBase>, String> {
     let signing_key = SigningKey::from_bytes(seed);
     let node_hex = NodeKey::from_bytes(signing_key.verifying_key().to_bytes()).to_hex();
@@ -114,7 +115,14 @@ pub(super) async fn install_newest_snapshot(
         creation_entry_id: creation.id(),
     };
     let data = crate::host::owned::Tables::data_dir(home, database_id);
-    install_database_snapshot(&data, &stream, &client, &streams).await
+    install_with_inventory(
+        &data,
+        &stream,
+        &client,
+        &streams,
+        inventory.map(|out| (seed, out)),
+    )
+    .await
 }
 
 /// Install a verified database snapshot into a fresh directory. The caller selects
@@ -124,6 +132,16 @@ pub(super) async fn install_database_snapshot(
     stream: &SnapshotStream<'_>,
     client: &RelayClient,
     streams: &[crate::log_sync::relay::StreamHead],
+) -> Result<Option<SnapshotBase>, String> {
+    install_with_inventory(data, stream, client, streams, None).await
+}
+
+async fn install_with_inventory(
+    data: &Path,
+    stream: &SnapshotStream<'_>,
+    client: &RelayClient,
+    streams: &[crate::log_sync::relay::StreamHead],
+    inventory: Option<(&[u8; 32], &mut super::recovery_inventory::Inventory)>,
 ) -> Result<Option<SnapshotBase>, String> {
     // The relay keeps one snapshot: the newest. There is no older one to fall back to.
     let Some(verified) = read_verified_head(stream, client, streams).await? else {
@@ -138,6 +156,9 @@ pub(super) async fn install_database_snapshot(
         verified.body.manifest_bytes,
     )
     .await?;
+    if let Some((seed, out)) = inventory {
+        *out = super::recovery_inventory::discover(client, stream.database_id, seed, &list).await?;
+    }
     // A snapshot that does not fit is refused before anything is written.
     // The folder of the store does not exist yet: the nearest folder that does is on the same disk.
     let free = data
