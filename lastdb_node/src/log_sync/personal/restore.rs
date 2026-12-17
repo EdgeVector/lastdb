@@ -101,12 +101,19 @@ pub async fn restore_databases(
     ids: &[String],
 ) -> Result<Vec<RestoreReport>, String> {
     require_fresh(home)?;
-    let ids = named(ids, &crate::personal_identity::database_id(seed))?;
-    let mut bases = Vec::with_capacity(ids.len());
-    for id in &ids {
-        bases.push(install_newest_snapshot(home, seed, relay_url, id).await?);
+    let default = crate::personal_identity::database_id(seed);
+    let mut inventory = super::recovery_inventory::Inventory::new();
+    // Explicit IDs retain their selective restore semantics, including recovery
+    // from a legacy manifest or a partially unavailable set of backups.
+    let selection = ids.is_empty().then_some(&mut inventory);
+    let first = install_newest_snapshot(home, seed, relay_url, &default, selection).await?;
+    let mut ids = named(ids, &default)?;
+    ids.extend(inventory.keys().cloned());
+    let mut bases = vec![first];
+    for id in ids.iter().skip(1) {
+        bases.push(install_newest_snapshot(home, seed, relay_url, id, None).await?);
     }
-    crate::host::owned::register_for_restore(home, seed, &ids)?;
+    crate::host::owned::register_for_restore(home, seed, &ids, &inventory)?;
     let host = Host::boot_for_restore(home).await?;
     let restored = restore_each(&host, relay_url, &ids, bases).await;
     let closed = host.shutdown_databases().await;

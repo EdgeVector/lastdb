@@ -95,6 +95,7 @@ pub(super) struct UploadOpts<'a> {
     pub(super) first: bool,
     pub(super) cached_held: Option<&'a BTreeMap<String, u64>>,
     pub(super) existing_snap_seq: u64,
+    pub(super) recovery: &'a [u8],
 }
 
 /// Upload missing files of `cut` and `list`, append the `snapshot` entry, and re-verify on the
@@ -120,6 +121,7 @@ pub(super) async fn upload_and_name(
         client,
         opts.first,
         (blob_id.as_str(), length),
+        opts.existing_snap_seq,
         through,
     )
     .await?;
@@ -128,6 +130,7 @@ pub(super) async fn upload_and_name(
         blob_id: &blob_id,
         bytes: length,
         first: opts.first,
+        recovery: opts.recovery,
     };
     let (again_files, again_bytes) = verify_named(ctx, client, cut, &named).await?;
     Ok((
@@ -158,7 +161,7 @@ async fn stage_cut_blobs(
     if opts.existing_snap_seq > 0 {
         super::sweep::mark_due(ctx, &client.base, opts.existing_snap_seq);
     }
-    let uploaded = upload_files(ctx, client, cut, &list.files, held, opts.first).await?;
+    let uploaded = upload_files(ctx, client, cut, &list.files, held, opts).await?;
     let manifest = put_manifest(ctx, client, list).await?;
     Ok((uploaded, manifest))
 }
@@ -186,7 +189,7 @@ async fn upload_files(
     cut: &DatabaseSnapshot,
     files: &[FileEntry],
     held: &BTreeMap<String, u64>,
-    first: bool,
+    opts: &UploadOpts<'_>,
 ) -> Result<(usize, u64), String> {
     let mut todo: Vec<&FileEntry> = files
         .iter()
@@ -208,7 +211,7 @@ async fn upload_files(
     };
     progress(0, 0);
     for entry in &todo {
-        put_file(ctx, client, cut, entry, first).await?;
+        put_file(ctx, client, cut, entry, opts.first, opts.recovery).await?;
         uploaded_files += 1;
         uploaded_bytes += entry.bytes;
         progress(uploaded_files, uploaded_bytes);
@@ -236,7 +239,13 @@ async fn put_file(
     cut: &DatabaseSnapshot,
     entry: &FileEntry,
     first: bool,
+    recovery: &[u8],
 ) -> Result<(), String> {
+    if entry.path == super::recovery_inventory::PATH {
+        return client
+            .blob_put_bytes(&ctx.database_id, &entry.blob_id, recovery)
+            .await;
+    }
     #[cfg(feature = "proof-future-label")]
     if entry.path == disk_format::layout::LAYOUT_FILE {
         if let Some(bytes) = crate::log_sync::proof_future::later_layout(ctx.host, &ctx.database_id)
@@ -272,6 +281,7 @@ struct Named<'a> {
     blob_id: &'a str,
     bytes: u64,
     first: bool,
+    recovery: &'a [u8],
 }
 
 /// Ask the relay again, after the `snapshot` entry is appended: every file of the manifest and
@@ -292,7 +302,7 @@ async fn verify_named(
         if held.get(&entry.blob_id) == Some(&entry.bytes) {
             continue;
         }
-        put_file(ctx, client, cut, entry, named.first).await?;
+        put_file(ctx, client, cut, entry, named.first, named.recovery).await?;
         files += 1;
         bytes += entry.bytes;
     }

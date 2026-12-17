@@ -121,8 +121,8 @@ pub(crate) struct BackupRestoreArgs {
     /// command finds every device stream on the relay by itself.
     #[arg(long, required = true)]
     pub(crate) recovery_phrase_stdin: bool,
-    /// The id of a database to restore besides the default one (64 hex characters). Repeat
-    /// the option for several. The default database, the one the phrase names, is always restored.
+    /// Select this database (64 hex characters) besides the default. Repeat for several.
+    /// Without this option, restore all owned databases indexed in the personal snapshot.
     #[arg(long = "database")]
     pub(crate) databases: Vec<String>,
     /// Relay origin override. Conflicts with `--env`.

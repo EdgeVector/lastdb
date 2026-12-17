@@ -234,7 +234,7 @@ pub(super) async fn require_covers_latest(
     client: &RelayClient,
     streams: &[RelayStream],
     through: &[SnapshotThrough],
-) -> Result<Option<StreamHead>, String> {
+) -> Result<Option<(StreamHead, SnapshotBody)>, String> {
     let Some((head, previous)) = snapshot_head(ctx, client, streams).await? else {
         return Ok(None);
     };
@@ -249,7 +249,7 @@ pub(super) async fn require_covers_latest(
             );
         }
     }
-    Ok(Some(head))
+    Ok(Some((head, previous)))
 }
 
 /// Sign the `snapshot` entry as the next entry of the snapshot stream.
@@ -257,11 +257,19 @@ async fn sign(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     streams: &[RelayStream],
-    manifest_blob_id: &str,
-    manifest_bytes: u64,
+    manifest: (&str, u64),
+    expected_seq: u64,
     through: &[SnapshotThrough],
 ) -> Result<SignedEntry, String> {
-    let head = require_covers_latest(ctx, client, streams, through).await?;
+    let head = require_covers_latest(ctx, client, streams, through)
+        .await?
+        .map(|(head, _)| head);
+    if head.as_ref().map_or(0, |h| h.seq) != expected_seq {
+        return Err(
+            "snapshot head moved while uploading; retry with its recovery inventory".into(),
+        );
+    }
+    let (manifest_blob_id, manifest_bytes) = manifest;
     // The order value of the entry is above every position it covers and above the
     // previous snapshot entry, so a reader sees it as made after them.
     let floor = through
@@ -295,13 +303,14 @@ pub(super) async fn append_snapshot(
     client: &RelayClient,
     first: bool,
     manifest: (&str, u64),
+    expected_seq: u64,
     through: &[SnapshotThrough],
 ) -> Result<SignedEntry, String> {
     let streams = super::list_streams(ctx, client).await?.unwrap_or_default();
     if first {
         require_empty_for_first(ctx, client, &streams).await?;
     }
-    let entry = sign(ctx, client, &streams, manifest.0, manifest.1, through).await?;
+    let entry = sign(ctx, client, &streams, manifest, expected_seq, through).await?;
     super::snapshot_state::mark_unverified(ctx)?;
     let stored = match client
         .append(&ctx.database_id, std::slice::from_ref(&entry))
