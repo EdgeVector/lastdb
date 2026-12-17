@@ -30,6 +30,8 @@ pub(crate) mod chain_error;
 pub(crate) mod chain_grant;
 pub(crate) mod chain_read;
 mod chain_renewal;
+#[cfg(feature = "direct-r2-dev")]
+pub mod direct_r2;
 pub(crate) mod grant_operation;
 pub(crate) mod publication;
 mod device {

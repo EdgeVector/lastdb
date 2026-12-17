@@ -317,7 +317,7 @@ fn retry_wait(retried: u32) -> Duration {
     rand::thread_rng().gen_range(low..=full)
 }
 
-fn sign_headers(
+pub(in crate::log_sync) fn sign_headers(
     key: &SigningKey,
     signer: &str,
     host: &str,
