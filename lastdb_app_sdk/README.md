@@ -23,8 +23,8 @@ OpenAPI documents (`contracts/snapshots/lastdb-app-api.openapi.json` and
   class for each refusal code, the retry policy, the read and write list limits, and the socket
   rule.
 
-The only hand-written code is `src/transport.ts`, which moves the bytes of one request over the
-socket, and `src/index.ts`. The generated files are not committed: `npm run generate` writes
+The hand-written code includes the socket transport, request-option negotiation and public
+exports. The generated files are not committed: `npm run generate` writes
 them (it runs `python3 ../scripts/ci/ts_sdk_gen.py --write`, so building needs Python 3 and the
 workspace), and `build`, `typecheck`, `lint` and `prepack` run it first. The npm package holds the
 compiled `dist/`, so an app that installs it needs neither. The Rust client `lastdb_app_client` is generated from the same documents and has the

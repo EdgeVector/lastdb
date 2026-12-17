@@ -74,7 +74,7 @@ cloud_error_codes! {
     // `Date` header.
     InvalidRequest => "invalid_request",
     // Mailbox: the hourly upload count or the storage quota (`field` `quota.bytes`) is spent.
-    // Retryable after `retry_after_ms`.
+    // Only a temporary limit becomes retryable after `retry_after_ms`.
     RateLimited => "rate_limited",
     // The service failed. Not a client error, and not retried.
     Internal => "internal",
@@ -242,6 +242,12 @@ impl CloudApiError {
     /// recognized code.
     #[must_use]
     pub fn should_retry(&self, status: u16) -> bool {
+        if self.code == CloudErrorCode::RateLimited
+            && self.field.as_deref() == Some(crate::mailbox::QUOTA_BYTES_FIELD)
+        {
+            // The deployed mailbox also uses 429 for exhausted storage.
+            return false;
+        }
         if self.code == CloudErrorCode::Unknown {
             return retry_by_status(status);
         }

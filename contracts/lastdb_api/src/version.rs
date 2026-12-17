@@ -138,6 +138,11 @@ pub struct AppFeaturesReply {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, Vec<String>>"))]
     pub actions: Option<BTreeMap<String, Vec<String>>>,
+    /// Explicitly supported optional request fields by operation. Older nodes may omit this map.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, Vec<String>>"))]
+    pub request_options: Option<BTreeMap<String, Vec<String>>>,
 }
 
 /// `GET /app/v6/version` reply body: what an app checks before it calls the node. It carries the

@@ -136,9 +136,10 @@ def schemas(node, database):
 
 
 def contents(node, database, files):
-    """Every record of every proof schema of one database, read by key: {(schema, key): (fields, file bytes, authors)}."""
+    """All proof schema names, including empty schemas, and records by key with files and authors."""
     found = {}
-    for schema in schemas(node, database):
+    names = schemas(node, database)
+    for schema in names:
         keys, cursor = [], None
         while True:
             page = v1.read_items(node, [v1.key_list(schema, limit=200, cursor=cursor, database=database)])[0]
@@ -150,27 +151,30 @@ def contents(node, database, files):
         named = {} if database is None else {"database": database}
         reads = [v1.point(schema, {"hash": h, **({"range": r} if r else {})}, file=True, file_dir=str(folder), **named)
                  for h, r in keys]
-        for (h, r), page in zip(keys, v1.read_all(node, reads)):
+        pages = list(v1.read_all(node, reads))
+        require(len(pages) == len(keys), f"{schema}: read returned {len(pages)} results for {len(keys)} keys")
+        for (h, r), page in zip(keys, pages):
             require(len(page["records"]) == 1, f"{schema} {h} {r}: {len(page['records'])} records")
             row = page["records"][0]
             path = (row.get("file") or {}).get("path")
             data = Path(path).read_bytes() if path else None
             found[(schema, h, r)] = (row["record"], data, row.get("created_by"), row.get("updated_by"))
         shutil.rmtree(folder, ignore_errors=True)
-    return found
+    return names, found
 
 
 def equal_homes(old, new, old_ids, new_ids, files, what):
     """Read every record of every database on both nodes and compare. Returns counts."""
     counts = {"databases": 0, "schemas": 0, "records": 0, "files": 0}
     for name, old_id in old_ids.items():
-        a = contents(old, None if name == "(default)" else old_id, files)
-        b = contents(new, None if name == "(default)" else new_ids[name], files)
+        old_names, a = contents(old, None if name == "(default)" else old_id, files)
+        new_names, b = contents(new, None if name == "(default)" else new_ids[name], files)
+        require(old_names == new_names, f"{what}: {name}: schema names differ ({old_names} vs {new_names})")
         require(set(a) == set(b), f"{what}: {name}: keys differ ({len(a)} vs {len(b)})")
         for key in a:
             require(a[key] == b[key], f"{what}: {name} {key}: differs")
         counts["databases"] += 1
-        counts["schemas"] += len({k[0] for k in a})
+        counts["schemas"] += len(old_names)
         counts["records"] += len(a)
         counts["files"] += sum(1 for v in a.values() if v[1] is not None)
     return counts
@@ -211,7 +215,7 @@ def prove(args, relay, out, work, run):
     if not relay.deployed or args.cloud == "prod":
         for device in devices:
             device.node.environment["LASTDB_DEV_ENVIRONMENTS_JSON"] = SYNTHETIC_DEV_ENV
-    report = {"source": previous["tag"], "cloud": cloud_name(args, relay)}
+    report = {"source": previous["tag"], "revision": args.revision, "cloud": cloud_name(args, relay)}
     phrase = old.init()
     old.start()
     require(old.node.api_version == 55, f"the old build speaks API {old.node.api_version}, not 55")
@@ -305,11 +309,14 @@ def prove(args, relay, out, work, run):
     if not relay.deployed:
         left = [n for n, i in old_ids.items() if (relay.data / "logs" / i).exists()]
         require(not left, f"the relay holds something under an old id: {left}")
-    restored.restore(phrase, databases=tuple(i for n, i in new_ids.items() if n != "(default)"))
+    # Phone keyboards can capitalize the first word or insert extra spaces.
+    entered = "  ".join(phrase.split()).capitalize()
+    restored.restore(entered, databases=tuple(i for n, i in new_ids.items() if n != "(default)"))
     restored.start()
     held = databases(restored.node)
     require(set(new_ids.values()) <= set(held.values()), f"the restored home holds {held}, not every new id {new_ids}")
     again_counts = equal_homes(new.node, restored.node, new_ids, new_ids, work, "restore of the new backup")
+    report["restored"] = again_counts
     print(f"6. a fresh home restored the new backup from the recovery phrase alone and equals the new home: {again_counts}",
           flush=True)
     if old_online:

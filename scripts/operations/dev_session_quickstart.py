@@ -227,11 +227,20 @@ def proof(directory, catalog):
         write_catalog(index, catalog, entry1["api_version"], 1, [entry1], [entry1])
         run(directory, "git", "config", "--global", f"url.{source.as_uri()}.insteadOf", ORIGIN)
         install_and_open(source, directory, rev, index, catalog, publisher, entry1)
+        print("Verified signed app install and node upgrade selection with only the second CI signer available.")
         print(f"Quickstart created, edited, checked, previewed and installed {APP} at {rev}.")
         print("Verified Seatbelt sandbox, nested probe_home, access requirement, key rotation, APFS tarball checks, and revocation retention.")
     finally:
         if source.is_dir():
             run(source, "lastdb", "dev", "down", "--delete")
+
+
+def failover_pins(public):
+    # The first signer is unavailable. Only the independent second signer can issue
+    # lists for the real install and updater operations in this CI-only build.
+    first = Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+    require(first != public, "the two CI pins must be distinct")
+    return [encode(first), encode(public)]
 
 
 def configure_catalog(environments, key_file, default_index, node_index):
@@ -248,10 +257,17 @@ def configure_catalog(environments, key_file, default_index, node_index):
         stream.write(catalog.private_bytes_raw())
     node_key = write_local_node_index(node_index.resolve())
     config = json.loads(environments.read_text())
-    config["environments"]["prod"]["registry_list_keys"] = [encode(catalog.public_key().public_bytes_raw())]
+    prod = config["environments"]["prod"]
+    public_pins = []
+    for field in ("registry_list_keys", "node_release_keys"):
+        require(len(prod[field]) == 2, f"{field} must include an independent standby")
+        public_pins.extend(base64.b64decode(pin, validate=True) for pin in prod[field])
+    require(len(set(public_pins)) == 4 and all(len(pin) == 32 for pin in public_pins),
+            "production catalog pins must be distinct 32-byte public keys")
+    prod["registry_list_keys"] = failover_pins(catalog.public_key().public_bytes_raw())
     config["environments"]["prod"]["registry_index"] = str(default_index)
     config["environments"]["prod"]["node_index"] = f"file://{node_index.resolve()}"
-    config["environments"]["prod"]["node_release_keys"] = [encode(node_key)]
+    prod["node_release_keys"] = failover_pins(node_key)
     environments.write_text(json.dumps(config, indent=2) + "\n")
 
 

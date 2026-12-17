@@ -141,7 +141,7 @@ pub struct CasDeleteIntentFile {
 }
 
 /// On-disk phase tag inside `<id>/data/records/NODE_CLEANUP`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum NodeCleanupPhaseFile {
@@ -154,6 +154,16 @@ pub enum NodeCleanupPhaseFile {
     RecoveryRequired,
     Complete,
 }
+
+read_stored_enum!(NodeCleanupPhaseFile, "cleanup phase", {
+    "idle" => Idle,
+    "pending" => Pending,
+    "running" => Running,
+    "waiting_for_reads" => WaitingForReads,
+    "retrying" => Retrying,
+    "recovery_required" => RecoveryRequired,
+    "complete" => Complete,
+});
 
 /// Head and generation boundary inside `<id>/data/records/NODE_CLEANUP`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -47,9 +47,9 @@ pub use list::{
 };
 pub use revocation::{
     is_entry_revoked, matching_revocation, revocation_matches_entry, revocation_statement,
-    sign_revocation, validate_revocation_target, verify_revocation, AppRevocationStatement,
-    AppRevocationTarget, AppRevocationTargetType, SignedAppRevocation, APP_REVOCATION_KIND,
-    MAX_REVOCATION_REASON_LEN,
+    sign_revocation, validate_revocation_target, verify_list_revocation, verify_revocation,
+    AppRevocationStatement, AppRevocationTarget, AppRevocationTargetType, SignedAppRevocation,
+    APP_REVOCATION_KIND, MAX_REVOCATION_REASON_LEN,
 };
 pub use rotation::{
     has_unrevoked_rotation_path, key_rotation_statement, sign_key_rotation, verify_key_rotation,

@@ -110,7 +110,7 @@ pub struct SavedReplayFieldsRow {
 }
 
 /// Phase of an alternate-key background index work row (`records/ak:<WORK_ID>:<key_id>\0`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum KeyWorkPhaseRow {
@@ -123,6 +123,13 @@ pub enum KeyWorkPhaseRow {
     /// Remove: delete every entry under the key id.
     Remove,
 }
+
+read_stored_enum!(KeyWorkPhaseRow, "key work phase", {
+    "count" => Count,
+    "rows" => Rows,
+    "records" => Records,
+    "remove" => Remove,
+});
 
 /// Background alternate-key fill/remove work row stored under `records/ak:<WORK_ID>:<key_id>\0`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,13 +193,18 @@ impl KeyWorkRow {
 }
 
 /// Availability state stored under `schema_states/<schema>`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub enum SchemaStateRow {
     #[default]
     Available,
     Blocked,
 }
+
+read_stored_enum!(SchemaStateRow, "schema state", {
+    "Available" => Available,
+    "Blocked" => Blocked,
+});
 
 /// Retention age tracking row stored under `schema_states/\0retention_age\0...`
 /// and `schema_states/\0retention_age_latest\0...`.

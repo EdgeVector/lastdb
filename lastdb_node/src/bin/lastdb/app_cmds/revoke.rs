@@ -68,6 +68,7 @@ fn target_channels<'a>(
             Ok(vec!["stable", "next"])
         }
         AppRevocationTargetType::Version | AppRevocationTargetType::Sha => Ok(vec!["next"]),
+        AppRevocationTargetType::Unknown(_) => Err("unsupported revocation target type".into()),
     }
 }
 

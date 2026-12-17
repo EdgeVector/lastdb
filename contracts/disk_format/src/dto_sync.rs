@@ -58,7 +58,7 @@ pub struct SnapshotReportFile {
 }
 
 /// Persisted state tag in `<home>/log-sync/<id>/snapshot-known.json`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SnapshotKnownState {
@@ -69,6 +69,14 @@ pub enum SnapshotKnownState {
     Installed,
     Blocked,
 }
+
+read_stored_enum!(SnapshotKnownState, "snapshot state", {
+    "none" => None,
+    "in_progress" => InProgress,
+    "published" => Published,
+    "installed" => Installed,
+    "blocked" => Blocked,
+});
 
 /// Persisted snapshot status in `<home>/log-sync/<id>/snapshot-known.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

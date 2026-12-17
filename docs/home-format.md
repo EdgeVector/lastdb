@@ -95,6 +95,11 @@ registration intent names `cloud_device`; a managed tarball entry names `blob_id
 `FileMarkerRow.sha256` (inside a signed body) and `OrderedFieldRow.order` (the schema document
 behind the schema id) keep their names. It raises the minimum reader format to 40. A home of
 format 39 moves with the one-time move.
+Stored string tags for schema availability, alternate-key work, retention source,
+cleanup phase, snapshot state, and tarball entries require a known value. A
+reader refuses an unknown tag with a newer-LastDB error. Snapshot status and
+operation results are preserved when their existing contents cannot be read.
+These reader protections leave the bytes and home format unchanged.
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 

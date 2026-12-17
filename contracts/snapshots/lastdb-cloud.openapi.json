@@ -1527,7 +1527,7 @@
       },
       "SignedAppRevocation": {
         "additionalProperties": false,
-        "description": "Revocations stay closed: a reader rebuilds the statement bytes to verify it, and a list that\ncarries a revocation this build cannot read is refused as a whole rather than read without\nit. A new revocation form goes in a new list tree.\n\nRoot-signed revocation statement carried in `POST /v5/apps/{app_id}/revoke`\nand in top-level `revocations` of signed app lists.",
+        "description": "A signed list retains unknown selector names for verification. An authenticated unknown\nselector blocks the publisher's affected app. Malformed statements still refuse the list.\n\nRoot-signed revocation statement carried in `POST /v5/apps/{app_id}/revoke`\nand in top-level `revocations` of signed app lists.",
         "properties": {
           "sig": {
             "type": "string"
