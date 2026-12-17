@@ -351,12 +351,15 @@ fn build(item: WriteItem) -> (Mutation, FilePatch, FilePatch) {
 }
 
 #[cfg(feature = "direct-r2-dev")]
-pub(in crate::exec) async fn write_direct_r2_fixture_record(host: &Host) -> Result<(), String> {
+pub(in crate::exec) async fn write_direct_r2_fixture_record(
+    host: &Host,
+    record_key: &str,
+) -> Result<(), String> {
     let mut fields = serde_json::Map::new();
     fields.insert("value".into(), "offline direct R2".into());
     let create = lastdb_api::WriteCreate::new(
         SchemaName("R2FixtureRecord".into()),
-        KeyInput::new("first".into()),
+        KeyInput::new(record_key.into()),
         FieldValues(fields),
     );
     let body = WriteRequest::new(vec![WriteItem::Create(create)]);
