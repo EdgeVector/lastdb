@@ -12,6 +12,9 @@ use lastdb_api::ErrorCode;
 /// Normalize all component schemas and attach LastDB-specific vendor metadata (`x-lastdb-status-codes`).
 pub(super) fn schemas(raw: Map<String, Value>) -> Map<String, Value> {
     let mut out = normalize_schemas(raw, &NormalizeOptions::lastdb_api());
+    if let Some(schema) = out.get_mut("AppAudience") {
+        flatten_string_enum(schema);
+    }
     for schema in out.values_mut() {
         state_open(schema);
         state_int64(schema);
@@ -20,6 +23,28 @@ pub(super) fn schemas(raw: Map<String, Value>) -> Map<String, Value> {
         error.insert("x-lastdb-status-codes".to_owned(), error_status_codes());
     }
     out
+}
+
+// A reader-only catch-all produces a oneOf with one string enum. Keep
+// the writer vocabulary in its original form, including every variant.
+fn flatten_string_enum(value: &mut Value) {
+    let Some(schema) = value.as_object_mut() else {
+        return;
+    };
+    let Some(Value::Array(branches)) = schema.get("oneOf") else {
+        return;
+    };
+    let [Value::Object(fields)] = branches.as_slice() else {
+        return;
+    };
+    if fields.len() == 2
+        && fields.contains_key("enum")
+        && fields.get("type").and_then(Value::as_str) == Some("string")
+    {
+        let fields = fields.clone();
+        schema.remove("oneOf");
+        schema.extend(fields);
+    }
 }
 
 /// Write `additionalProperties: true` on every object with properties that does not say:

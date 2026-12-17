@@ -110,7 +110,6 @@ impl LaunchEnvironment {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum AppAudience {
     #[default]
     Public,
