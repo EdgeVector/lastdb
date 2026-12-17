@@ -7,6 +7,18 @@ Check [Known issues](known-issues.md) first. If neither page helps, open an
 command, the exact output, and `lastdb --version`. Leave out record data, keys
 and tokens.
 
+## Cloud recovery and deletion
+
+Run `lastdb cloud databases` on the connected home. Verify the account
+and relay before using an ID. If `LASTDB_ENV` conflicts with the saved
+connection, clear the override or select the home you intended.
+
+A scheduled database is recoverable until cleanup starts. The original home
+or a recovered home connected to the same account can cancel with
+`lastdb cloud databases --cancel-delete ID`. A billing deadline is separate.
+Once retirement starts, that ID cannot be reused. Other owned databases
+can still be restored from the phrase even if Personal was retired.
+
 ## Setup
 
 ### `lastdb setup` fails

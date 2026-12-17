@@ -281,7 +281,7 @@ Use `lastdb --help` to see the commands in the installed release.
 | `read` | Send a contract `ReadRequest` (an absolute file path, or stdin) and print the `ReadReply`. |
 | `write` | Send a contract `WriteRequest` (an absolute file path, or stdin) and print the reply. |
 | `app` | Browse the signed registry and install, upgrade, inspect, or remove apps. |
-| `cloud` | Connect to LastDB Cloud, manage snapshots/sweep/restore, billing, and developer keys (`backup` alias kept). |
+| `cloud` | Connect to LastDB Cloud, list owned backups, schedule or undo deletion, manage snapshots, restore, billing and developer keys (`backup` alias kept). |
 | `db` | Create and list databases on this node. |
 | `upgrade` | Safely upgrade the installed LastDB release with verification and automatic rollback. |
 | `service` | Install, restart, or take over the macOS LaunchAgent service for `lastdbd`. |
@@ -463,9 +463,20 @@ The personal database is sealed: the relay stores the
 streams of every device of the owner and cannot read them, and a new device
 or a restore needs only the recovery phrase
 (`lastdb cloud restore --recovery-phrase-stdin --into <dir>`). The recovery
-phrase restores the default personal database; owned non-default databases
-also require `--database <id>`, and joined shared databases require their
-share links or re-invitation. Each write goes into the
+phrase discovers your owned cloud databases regardless of snapshot order.
+Use `--database <id>` to select specific databases alongside Personal, or
+to recover an ID missing from an older relay's snapshot inventory. Databases
+shared with you still require their share links or re-invitation.
+
+Use `lastdb cloud databases` to check the account, owned IDs and deadlines.
+To schedule deletion of one cloud copy, repeat its full ID with
+`lastdb cloud databases --delete ID --confirm ID`. Undo during the 30-day
+window with `lastdb cloud databases --cancel-delete ID`. Permanent removal
+ends cloud access for all members. Local copies stay on their devices.
+A payment lapse alone does not authorize deletion.
+[Account directory and recovery](docs/designs/relay-protocol.md#account-directory)
+
+Each write goes into the
 spool of accepted writes, is signed as the next entry of its device's stream,
 and is applied on the other devices by the store's last-writer stamp, so the
 later edit wins. A snapshot of the store's own files, named by a signed

@@ -10,7 +10,7 @@ import time
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from shared_database_proof import Member, converge, dump, wait  # noqa: E402
-from shared_proof_relay import enroll_publisher, prove_cleaned, stream_head  # noqa: E402
+from shared_proof_relay import enroll_publisher, prove_cleaned, require_dev_account_scope, stream_head  # noqa: E402
 from shared_proof_restore import cli  # noqa: E402
 from record_runs import definition, require  # noqa: E402
 import v1_records as v1  # noqa: E402
@@ -72,13 +72,18 @@ def collect_metrics(prefix):
             "metric_process_files": len(files)}
 
 
-def retirement(pub, receiver, db, url):
-    """Finish only the isolated journey with an authenticated owner request."""
+def retirement(pub, receiver, db, url, *, virtual):
+    """Only loopback leaves a scheduled request for a simulated purge."""
     import subprocess
-    require(url == "http://127.0.0.1:3000", "retirement requires the virtual relay")
+    if virtual:
+        require(url == "http://127.0.0.1:3000", "retirement requires the virtual relay")
+    else:
+        require_dev_account_scope(url)
 
     def directory(member, *arguments, refuse=False):
         env = {key: val for key, val in os.environ.items() if not key.startswith("LASTDB")}
+        if not virtual:
+            env["LASTDB_DEV_ENVIRONMENTS_JSON"] = os.environ["LASTDB_DEV_ENVIRONMENTS_JSON"]
         env.update(LASTDB_HOME=str(member.node.home), LASTDB_RELAY_URL=url, LASTDB_TELEMETRY="off")
         result = subprocess.run([str(member.cli), "cloud", "databases", "--json", *arguments],
                                 env=env, text=True, capture_output=True, timeout=60)
@@ -92,17 +97,25 @@ def retirement(pub, receiver, db, url):
     require(any(row["database_id"] == db for row in directory(pub)), "missing owned backup")
     require(all(row["database_id"] != db for row in directory(receiver)), "joined backup listed as owned")
     delete = ("--delete", db, "--confirm", db)
-    directory(receiver, *delete, refuse=True)
-    due = directory(pub, *delete)[0]["delete_after_ms"]
-    require(due > 0 and directory(pub, *delete)[0]["delete_after_ms"] == due, "deadline changed")
-    require(directory(pub, "--cancel-delete", db)[0]["delete_after_ms"] == 0, "cannot undo deletion")
+    try:
+        directory(receiver, *delete, refuse=True)
+        due = directory(pub, *delete)[0]["delete_after_ms"]
+        require(due > 0 and directory(pub, *delete)[0]["delete_after_ms"] == due, "deadline changed")
+    finally:
+        require(directory(pub, "--cancel-delete", db)[0]["delete_after_ms"] == 0, "cannot undo deletion")
+    if not virtual:
+        require(any(r["database_id"] == db and r["delete_after_ms"] == 0 for r in directory(pub)),
+                "owner cancellation did not persist")
+        return "member refused, owner request canceled"
     require(directory(pub, *delete)[0]["delete_after_ms"] > 0, "owner deletion not scheduled")
     return "signed owner deletion scheduled, member refused"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--virtual-retirement", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--virtual-retirement", action="store_true")
+    mode.add_argument("--verify-dev-account", action="store_true")
     parser.add_argument("--daemon", required=True)
     parser.add_argument("--cli", required=True)
     parser.add_argument("--relay-url", required=True)
@@ -190,8 +203,8 @@ def main():
             retention_state="verified: newest signed snapshot and referenced blobs remain under LastDB retention",
             published_and_pending_logs="retained with independent positions")
         outcomes["cleanup"] = cleaned["daily"]
-        if args.virtual_retirement:
-            outcomes["retirement"] = retirement(pub, receiver, db, args.relay_url)
+        if args.virtual_retirement or args.verify_dev_account:
+            outcomes["retirement"] = retirement(pub, receiver, db, args.relay_url, virtual=args.virtual_retirement)
     except Exception as error:  # noqa: BLE001 report bounded journey evidence, then fail closed
         failure = error
         print(f"FAILED: {error}", file=sys.stderr)

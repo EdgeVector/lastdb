@@ -29,6 +29,7 @@ This script starts programs, calls their routes and commands, and compares what 
 writes no format bytes.
 """
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -45,7 +46,7 @@ import app_namespace  # noqa: E402
 from harness import append_step_summary, send_unix_request  # noqa: E402
 from personal_proof_nodes import DeployedRelay, Device, Relay, require, wait  # noqa: E402
 from previous_build import PreviousBuildNode  # noqa: E402
-from shared_proof_relay import enroll_publisher  # noqa: E402
+from shared_proof_relay import enroll_publisher, pending_owner_request, require_dev_account_scope  # noqa: E402
 import home_copy_proof  # noqa: E402
 from home_move_contents import APP, EXTRA, SHARED, check_author_reassignment, equal_homes, seed_people  # noqa: E402
 import home_move_prod  # noqa: E402
@@ -264,32 +265,24 @@ def prove(args, relay, out, work, run):
     if old_online:
         enroll_publisher(new)
     published = {}
-    # The isolated journey deliberately snapshots personal first. Deployed
-    # journeys retain the legacy order until every relay advertises the directory.
-    for name, new_id in sorted(new_ids.items(), key=lambda pair: (pair[0] == "(default)") == relay.deployed):
+    # Snapshot Personal first so its snapshot cannot be required to discover later backups.
+    check_owner = not relay.deployed or args.verify_dev_account
+    for name, new_id in sorted(new_ids.items(), key=lambda pair: (pair[0] == "(default)") != check_owner):
         published[name] = snapshot(new, None if name == "(default)" else new_id)["seq"]
     report["published"] = published
     print(f"5. the new home connected to {cloud_name(args, relay)} and published a "
           f"first snapshot of every database under its new id: {published}", flush=True)
     if not relay.deployed:
-        def catalog(*args):
-            return new.run(["--data-dir", str(new.node.home), "cloud", "databases", "--json", *args],
-                           env={"LASTDB_RELAY_URL": url})["databases"]
-
-        require({r["database_id"] for r in catalog()} == set(new_ids.values()), "owner directory mismatch")
-        selected = new_ids[EXTRA]
-        due = catalog("--delete", selected, "--confirm", selected)[0]["delete_after_ms"]
-        require(due > 0 and catalog("--delete", selected, "--confirm", selected)[0]["delete_after_ms"] == due,
-                "retry changed deletion deadline")
-        require(catalog("--cancel-delete", selected)[0]["delete_after_ms"] == 0, "cancellation failed")
         left = [n for n, i in old_ids.items() if (relay.data / "logs" / i).exists()]
         require(not left, f"the relay holds something under an old id: {left}")
-    # Phone keyboards can capitalize the first word or insert extra spaces.
-    entered = "  ".join(phrase.split()).capitalize()
-    recovered = restored.restore(entered)
-    require({r["database"] for r in recovered["databases"]} == set(new_ids.values()),
-            "phrase-only restore did not discover all owned databases")
-    report["restore_explicit_ids"] = 0
+    # The deployed production rehearsal performs no owner scheduling.
+    with pending_owner_request(new, restored, new_ids, new_ids[EXTRA], url, report) if check_owner else nullcontext():
+        # Phone keyboards can capitalize the first word or insert extra spaces.
+        entered = "  ".join(phrase.split()).capitalize()
+        recovered = restored.restore(entered)
+        require({r["database"] for r in recovered["databases"]} == set(new_ids.values()),
+                "phrase-only restore did not discover all owned databases")
+        report["restore_explicit_ids"] = 0
     restored.start()
     held = databases(restored.node)
     require(new_ids == held, f"the restored home holds {held}, not every new id {new_ids}")
@@ -322,11 +315,15 @@ def main():
     where.add_argument("--relay-url", help="LastDB Cloud DEV (or PROD with --cloud prod), through its routes only")
     parser.add_argument("--cloud", choices=("dev", "prod"), default="dev",
                         help="which LastDB Cloud --relay-url is; prod: the old home never connects, the run erases itself")
+    parser.add_argument("--verify-dev-account", action="store_true")
     parser.add_argument("--after-connect", help="with --cloud prod: a command run with the account id once the new home connects")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("this proof runs only on an isolated CI runner")
+    if args.verify_dev_account:
+        require(args.cloud == "dev" and args.relay_url, "DEV account check needs the DEV relay")
+        require_dev_account_scope(args.relay_url)
     if args.cloud == "prod" and not args.relay_url:
         raise SystemExit("--cloud prod needs --relay-url")
     args.output.mkdir(parents=True, exist_ok=True)
