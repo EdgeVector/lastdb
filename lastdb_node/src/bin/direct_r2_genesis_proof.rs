@@ -22,13 +22,16 @@ fn run() -> Result<(), String> {
     runtime.block_on(async {
         if publish {
             let started = std::time::Instant::now();
-            tokio::time::timeout(
+            let fresh = tokio::time::timeout(
                 std::time::Duration::from_secs(180),
                 lastdb_node::log_sync::direct_r2::DevGenesisJournal::qualify_first_file(&root),
             )
             .await
             .map_err(|_| "DEV publication timed out, preserve the fixture")?
             .map_err(|_| "DEV publication unconfirmed, preserve the fixture")?;
+            if !fresh {
+                return Err("Reconciled DEV readback after interruption. Immediate visibility remains unproven.".into());
+            }
             println!(
                 "Confirmed DEV snapshot, first-file miss and readback in {} ms",
                 started.elapsed().as_millis()

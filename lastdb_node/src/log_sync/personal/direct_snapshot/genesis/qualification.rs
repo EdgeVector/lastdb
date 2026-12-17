@@ -11,9 +11,40 @@ use app_identity_crypto::{hex_lower, SigningKey};
 use mutation_log::{DatabaseId, EntryId, StreamId};
 use relay_protocol::r2_sync::{BundleCursor, ObjectKey, WriteTarget, FIRST_BUNDLE_INDEX};
 use sha2::{Digest, Sha256};
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::Path;
 use zeroize::Zeroizing;
+
+const RETAINED: &str = "direct-r2-first-confirmation.json";
+
+// The ordinary owner turn retires its outbox as soon as the cursor is
+// durable. Keep the same inode in private scratch for interrupted readback.
+pub(super) fn retain_outbox(root: &Path) -> Result<(), String> {
+    std::fs::hard_link(root.join("direct-r2-bundle.json"), root.join(RETAINED))
+        .and_then(|()| std::fs::File::open(root)?.sync_all())
+        .map_err(|_| "cannot retain staged first file".into())
+}
+
+fn committed(progress: &OwnerProgress, file: &PreparedBundle) -> Result<bool, String> {
+    if progress.streams.is_empty() {
+        return Ok(false);
+    }
+    let next = file.decoded.next();
+    let stream = next.stream.to_hex();
+    let cursor = progress
+        .streams
+        .get(&stream)
+        .ok_or("missing durable first cursor")?;
+    if progress.streams.len() != 1
+        || cursor.stream != stream
+        || cursor.next_bundle_index != next.next_bundle_index
+        || cursor.next_mutation_seq != next.next_mutation_seq
+        || cursor.last_entry_id.as_deref() != Some(next.previous.to_hex().as_str())
+    {
+        return Err("durable cursor differs from retained file".into());
+    }
+    Ok(true)
+}
 
 impl DevGenesisJournal {
     fn binding(&self, scope: &SnapshotScope<'_>) -> FixtureScope<'_> {
@@ -51,7 +82,6 @@ impl DevGenesisJournal {
         if scope.locator != self.owner
             || progress.creation_id != self.creation_id
             || progress.generation != self.generation
-            || !progress.streams.is_empty()
             || expected.creation_id != self.creation_id
             || expected.generation != self.generation
             || expected.revision != 1
@@ -70,7 +100,7 @@ impl DevGenesisJournal {
             previous: EntryId::from_bytes([0; 32]),
         };
         let file = PendingBundle::resume(
-            &root.join("direct-r2-bundle.json"),
+            &root.join(RETAINED),
             &self.owner,
             &self.generation,
             &key,
@@ -82,15 +112,32 @@ impl DevGenesisJournal {
         {
             return Err("first file must advance unequal file and mutation counters".into());
         }
+        if !committed(&progress, &file)? {
+            let pending = root
+                .join("direct-r2-bundle.json")
+                .symlink_metadata()
+                .map_err(|_| "missing outbox")?;
+            let retained = root
+                .join(RETAINED)
+                .symlink_metadata()
+                .map_err(|_| "missing confirmation")?;
+            if !pending.is_file()
+                || pending.ino() != retained.ino()
+                || pending.dev() != retained.dev()
+            {
+                return Err("active outbox differs from retained first file".into());
+            }
+        }
         Ok(file)
     }
 
     /// Publish one fixture from runner scratch and prove first-file visibility.
+    /// Returns true only for uninterrupted miss, publication and readback.
     /// The protected workflow supplies a reviewed digest of the private scope file.
     ///
     /// # Errors
     /// Refuses ambient homes, scope drift, occupied keys, and unconfirmed writes.
-    pub async fn qualify_first_file(root: &Path) -> Result<(), String> {
+    pub async fn qualify_first_file(root: &Path) -> Result<bool, String> {
         let (relay, bucket, approved) = runner_scope(root)?;
         let journal = Self::load(&root.join("direct-r2-genesis.json"))?.ok_or("missing genesis")?;
         let host = Host::boot_for_restore(root).await?;
@@ -98,8 +145,8 @@ impl DevGenesisJournal {
             .run_first(root, &host, relay, &bucket, &approved)
             .await;
         let closed = host.shutdown_databases().await;
-        result?;
-        closed
+        closed?;
+        result
     }
 
     async fn run_first(
@@ -109,7 +156,7 @@ impl DevGenesisJournal {
         relay: &str,
         bucket: &str,
         approved: &str,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let seed = Zeroizing::new(host.keypair.secret_key_bytes());
         let scope = SnapshotScope::from_seed(&seed);
         let owner = scope.owner();
@@ -140,7 +187,10 @@ impl DevGenesisJournal {
         }
         let writer = DirectWriter::new(relay, bucket, SigningKey::from_bytes(&seed))?;
         let reader = DirectRead::new("https://sync-dev.lastdb.com")?;
-        self.publish(&writer).await?;
+        let progress = OwnerProgress::load(&root.join("direct-r2-progress.json"))?;
+        if !committed(&progress, &file)? {
+            self.publish(&writer).await?;
+        }
         let inventory = scope
             .discover(&reader)
             .await?
@@ -179,42 +229,36 @@ async fn confirm_first(
     roster: &StreamRegistry,
     file: &PreparedBundle,
     root: &Path,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     // A restart may see the exact ciphertext after a lost PUT response. Only
     // accept this when the same upload previously observed a genuine 404.
     let marker = root.join(format!("miss-{}", file.upload_id));
-    match turn.read.get(&file.object, file.bytes.len()).await? {
-        Fetch::Missing => {
-            persist_new(&marker, &file.upload_id, &file.blob_id)?;
+    let mut progress = OwnerProgress::load(turn.cursor_file)?;
+    let confirmed = committed(&progress, file)?;
+    let fresh = if confirmed {
+        false
+    } else {
+        match turn.read.get(&file.object, file.bytes.len()).await? {
+            Fetch::Missing => persist_new(&marker, &file.upload_id, &file.blob_id)?,
+            Fetch::Found(held) if held.bytes == file.bytes => false,
+            Fetch::Found(_) => return Err("first file occupied, preserve local outbox".into()),
         }
-        Fetch::Found(held) if held.bytes == file.bytes => {}
-        Fetch::Found(_) => return Err("first file occupied, preserve local outbox".into()),
-    }
+    };
     let evidence = serde_json::to_vec(&file.blob_id).map_err(|_| "invalid miss marker")?;
     if std::fs::read(marker).map_err(|_| "missing original 404 evidence")? != evidence {
         return Err("miss evidence differs from staged bytes".into());
     }
-    let mut progress = OwnerProgress::load(turn.cursor_file)?;
-    if turn.run(host, roster, &mut progress).await? != 1 {
+    if !confirmed && turn.run(host, roster, &mut progress).await? != 1 {
         return Err("first upload did not advance".into());
     }
     let Fetch::Found(readback) = turn.read.get(&file.object, file.bytes.len()).await? else {
         return Err("confirmed upload is not immediately visible".into());
     };
-    let next = file.decoded.next();
     let saved = OwnerProgress::load(turn.cursor_file)?;
-    let cursor = saved
-        .streams
-        .get(&next.stream.to_hex())
-        .ok_or("missing durable first cursor")?;
-    if readback.bytes != file.bytes
-        || cursor.next_bundle_index != next.next_bundle_index
-        || cursor.next_mutation_seq != next.next_mutation_seq
-        || cursor.last_entry_id.as_deref() != Some(next.previous.to_hex().as_str())
-    {
+    if readback.bytes != file.bytes || !committed(&saved, file)? {
         return Err("first ciphertext or durable cursor mismatch".into());
     }
-    Ok(())
+    Ok(fresh)
 }
 
 fn runner_scope(root: &Path) -> Result<(&'static str, String, String), String> {
@@ -260,7 +304,7 @@ fn runner_scope(root: &Path) -> Result<(&'static str, String, String), String> {
         "direct-r2-scope.json",
         "direct-r2-progress.json",
         "direct-r2-genesis.json",
-        "direct-r2-bundle.json",
+        RETAINED,
     ] {
         let meta = root
             .join(name)

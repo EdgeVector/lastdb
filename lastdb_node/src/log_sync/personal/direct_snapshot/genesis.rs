@@ -350,6 +350,7 @@ pub(crate) async fn stage_dev_genesis_fixture(
         }
         write_record(&host).await?;
         stage_first_record(&host, id, &roster, &paths).await?;
+        qualification::retain_outbox(root)?;
         replay.verify_fixture(root, &seed, &roster)?;
         replay.save_scope(root, &seed)?;
         Ok(id.to_owned())
