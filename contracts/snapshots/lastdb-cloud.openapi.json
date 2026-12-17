@@ -4294,7 +4294,7 @@
                 }
               }
             },
-            "description": "unknown, expired, already used, or wrong-address voucher, or storage quota reached (field quota.bytes)"
+            "description": "unknown, expired, already used, or wrong-address voucher"
           },
           "409": {
             "content": {
@@ -4324,7 +4324,7 @@
                 }
               }
             },
-            "description": "rate_limited: per-IP rate limit",
+            "description": "rate_limited: per-IP rate limit or registering account quota.bytes",
             "headers": {
               "Retry-After": {
                 "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
@@ -4362,7 +4362,7 @@
     },
     "/mailbox/v5/upload": {
       "post": {
-        "description": "An authenticated account that is currently paid receives one presigned HTTPS PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes, use key `m/<address>`, are kept 172800 seconds, and are write-once: any upload to an `m/<address>` that already exists is refused atomically with code `already_exists`, and presigned `m/` PUTs enforce `If-None-Match: *`. A deliver object is at most 10485760 bytes, uses key `d/<address>`, is kept 691200 seconds after its latest upload, and while live is bound to its creating account: same-account uploads overwrite the object and restart its retention, while a cross-account overwrite is refused with code `forbidden` and field `address`. Over quota is refused with code `forbidden` and field `quota.bytes`. A `size` over the cap is refused with code `invalid_request` and field `size.max`. A store write that loses a race is 503 `unavailable`, retryable. Public reads use GET /m/{address} and GET /d/{address} against the environment's `mailbox_origin` (`lastdb_node/environments.json` and runtime DEV config).",
+        "description": "An authenticated account that is currently paid receives one presigned HTTPS PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes, use key `m/<address>`, are kept 172800 seconds, and are write-once: any upload to an `m/<address>` that already exists is refused atomically with code `already_exists`, and presigned `m/` PUTs enforce `If-None-Match: *`. A deliver object is at most 10485760 bytes, uses key `d/<address>`, is kept 691200 seconds after its latest upload, and while live is bound to its creating account: same-account uploads overwrite the object and restart its retention, while a cross-account overwrite is refused with code `forbidden` and field `address`. Over quota is refused with code `rate_limited` and field `quota.bytes`. A `size` over the cap is refused with code `invalid_request` and field `size.max`. A store write that loses a race is 503 `unavailable`, retryable. Public reads use GET /m/{address} and GET /d/{address} against the environment's `mailbox_origin` (`lastdb_node/environments.json` and runtime DEV config).",
         "operationId": "mailboxUpload",
         "requestBody": {
           "content": {
@@ -4413,7 +4413,7 @@
                 }
               }
             },
-            "description": "paid_account_required, or forbidden: live d/<address> belongs to another account (field address) or storage quota reached (field quota.bytes)"
+            "description": "paid_account_required, or forbidden: live d/<address> belongs to another account (field address)"
           },
           "409": {
             "content": {
@@ -4443,7 +4443,7 @@
                 }
               }
             },
-            "description": "rate_limited: the hourly upload count",
+            "description": "rate_limited: the hourly upload count, or the storage quota (field quota.bytes)",
             "headers": {
               "Retry-After": {
                 "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
@@ -4557,7 +4557,7 @@
                 }
               }
             },
-            "description": "rate_limited: the hourly count",
+            "description": "rate_limited: the hourly count, or the storage quota (field quota.bytes)",
             "headers": {
               "Retry-After": {
                 "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
