@@ -181,7 +181,7 @@ fn progress_of(selected: &SelectedSnapshot) -> Result<OwnerProgress, String> {
     })
 }
 
-async fn adopt(
+pub(super) async fn adopt(
     host: &Host,
     scope: &SnapshotScope<'_>,
     owned: &relay_protocol::r2_sync::OwnedDatabase,
