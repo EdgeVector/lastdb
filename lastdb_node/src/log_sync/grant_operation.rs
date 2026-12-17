@@ -31,8 +31,8 @@ const fn role_to_row(role: mutation_log::Role) -> GrantRoleRow {
 }
 
 /// The reply a retry of the request gets: the one the first call got.
-fn reply_from_row(grant: GrantOperationGrantRow) -> DatabasesGrantReply {
-    DatabasesGrantReply {
+fn reply_from_row(grant: GrantOperationGrantRow) -> Result<DatabasesGrantReply, ChainError> {
+    Ok(DatabasesGrantReply {
         database: grant.database_id,
         entry_id: grant.entry_id,
         seq: grant.seq,
@@ -40,12 +40,17 @@ fn reply_from_row(grant: GrantOperationGrantRow) -> DatabasesGrantReply {
             GrantRoleRow::Read => lastdb_api::Role::Read,
             GrantRoleRow::Submit => lastdb_api::Role::Submit,
             GrantRoleRow::Write => lastdb_api::Role::Write,
+            GrantRoleRow::Unknown => {
+                return Err(ChainError::NeedsUpgrade(
+                    "stored grant role needs a newer LastDB".into(),
+                ))
+            }
         },
         until_ms: grant.until_ms,
         period_ms: grant.period_ms,
         renew_until_ms: grant.renew_until_ms,
         status: None,
-    }
+    })
 }
 
 impl Marker {
@@ -130,8 +135,9 @@ pub(crate) async fn grant(
                 "Idempotency-Key was used with different grant parameters",
             ));
         }
+        let reply = reply_from_row(stored.grant)?;
         super::wake::wake_retry_database(&id);
-        return Ok(reply_from_row(stored.grant));
+        return Ok(reply);
     }
     require_enrolled(host, &id)?;
     let now = chain_grant::now_ms();

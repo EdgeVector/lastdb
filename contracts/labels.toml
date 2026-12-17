@@ -3,8 +3,9 @@
 # One table, checked by scripts/lints/label_table.py in CI:
 # - no two labels have one value;
 # - each label is the value of the named constant, and every label-shaped constant of the
-#   contract crates (a name that ends in _LABEL, _DOMAIN, _INFO, _SALT or _TAG, and every
-#   constant of mutation_log::labels and unified_crypto) is in this table;
+#   contract crates (a name that ends in _LABEL, _DOMAIN, _INFO, _SALT or _TAG, signed
+#   document kinds in lastdb_cloud_api and every string constant of mutation_log::labels
+#   and unified_crypto) is in this table;
 # - a label is `area.name`: lowercase, one dot, no version and no product word. A key is always
 #   derive(seed, "area.name", context) (unified_crypto::derive). A label without that form is
 #   `frozen`: an identity outside the home or an opaque local id hash input that keeps its
@@ -72,6 +73,57 @@ value = 'cloud.register'
 use = "sign"
 at = "contracts/lastdb_cloud_api/src/auth/register.rs"
 const = "REGISTER_LABEL"
+
+[[label]]
+value = 'node.list'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/node_release.rs"
+const = "NODE_LIST_KIND"
+
+[[label]]
+value = 'registry.list'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry.rs"
+const = "LIST_KIND"
+
+[[label]]
+value = 'registry.rank'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry_rank.rs"
+const = "RANK_KIND"
+
+[[label]]
+value = 'app.release'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry_statements.rs"
+const = "APP_RELEASE_KIND"
+
+[[label]]
+value = 'app.key-rotation'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry_rotation.rs"
+const = "APP_KEY_ROTATION_KIND"
+
+[[label]]
+value = 'lastdb:app-publisher-delegation:v1'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry.rs"
+const = "PUBLISHER_DELEGATION_KIND"
+frozen = "Existing publisher delegations carry this exact signed kind."
+
+[[label]]
+value = 'lastdb:app-tarball:v1'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry_tarball.rs"
+const = "APP_TARBALL_KIND"
+frozen = "Existing publisher signatures bind this kind to their source archives."
+
+[[label]]
+value = 'lastdb:app-revocation:v1'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry_revocation.rs"
+const = "APP_REVOCATION_KIND"
+frozen = "Existing revocations must remain verifiable under their original signed kind."
 
 [[label]]
 value = 'key.read'

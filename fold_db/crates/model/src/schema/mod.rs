@@ -314,7 +314,7 @@ pub mod types {
 
             /// The schema a stored row holds, with the keys of its marked fields in place.
             pub fn from_row(row: disk_format::dto_schema::SchemaRow) -> Result<Self, String> {
-                let mut wire = schema_types::DeclarativeSchemaDefinition::from_row(row);
+                let mut wire = schema_types::DeclarativeSchemaDefinition::from_row(row)?;
                 wire.apply_field_keys()?;
                 Ok(Self::from(wire))
             }

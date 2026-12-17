@@ -137,7 +137,10 @@ BIN="$HOME/lastdb-next-build"
    "$BIN/lastdb" home verify --source-socket "$SRC" --target-socket "$DST"
    ```
 
-   Both must exit 0. `verify` compares every key and every record. A second
+   Both must exit 0. `verify` compares every key, record and inline file. For
+   full files it reads the bytes from each node, checks the size against the
+   marker and compares SHA-256 digests. A missing or unreadable file stops
+   verification and prevents any requested backup erasure. A second
    `copy` writes only what is missing. On a difference, stop the new node,
    delete `$NEW`, and start again at step 3.
 

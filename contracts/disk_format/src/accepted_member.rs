@@ -2,7 +2,7 @@
 //! list may hold and still be understood.
 
 /// Every member this build reads.
-pub const ALL: [&str; 13] = [
+pub const ALL: [&str; 12] = [
     "version",
     "mutation_id",
     "kind",
@@ -15,7 +15,6 @@ pub const ALL: [&str; 13] = [
     "inline_file",
     "definition_id",
     "definition",
-    "contribution",
 ];
 
 /// True when this build reads the member `name`.

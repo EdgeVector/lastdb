@@ -16,10 +16,10 @@ const fn applied_extra_label(_label: &str) -> bool {
 }
 
 impl SignedEntry {
-    /// True when this build applies the entry: it is of one of the six log labels and needs
-    /// no higher feature level than this build's. `false` for a frame of a label this build does not
-    /// know and for one that needs a newer LastDB. A holder keeps such a frame and applies
-    /// nothing at or after it on its stream until a build that understands it reads it.
+    /// Each label names an operation. Even with a supported `needs`, an unknown
+    /// operation may affect records or grants, so its stream waits. Writers place
+    /// optional metadata in non-critical members of a known sealed body. Readers
+    /// can apply that operation while retaining the original frame bytes.
     #[must_use]
     pub fn understood(&self) -> bool {
         match self {

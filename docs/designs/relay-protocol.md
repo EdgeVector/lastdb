@@ -94,10 +94,11 @@ write made after another is always above it. Records resolve by
 
 **Relay future-time guard (member entries).** Relays do not run causal
 `AcceptEntry` checks, but as a spam/clock-skew guard on `log.append`, a relay
-rejects any **member** (non-owner) `data` entry whose
-`time > now_ms + relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS` (5 minutes =
-`300_000` ms) with **400** `invalid_request`, field `entries.time`. Owner
-(owner) entries are not subject to this wall-clock ceiling.
+checks every admitted member entry with `relay_protocol::member_time_allowed`.
+This includes proposals and unfamiliar operations because every signed header
+carries `time_ms`. An entry more than five minutes ahead of the relay's clock
+returns **400** `invalid_request`, field `entries.time`. The relay takes one
+clock reading per batch. Owner entries are exempt.
 
 ## Surface
 
@@ -185,8 +186,8 @@ Member bundles and the owner kinds remain the owner’s alone
 `forbidden`. Entries the relay already stored before the end **stay**; the
 relay does **not** retroactively delete them.
 
-Any member (non-owner) `data` entry with
-`time > now_ms + relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS` (5 minutes) is
+Any member (non-owner) entry with
+`time_ms > now_ms + relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS` (5 minutes) is
 rejected with **400** `invalid_request`, field `entries.time`.
 
 When a new `data` entry names a record `file` whose `blob_id` is not committed
@@ -773,10 +774,16 @@ relay that trimmed them, from the grants it kept apart).
 
 ## Sizes
 
-The protocol enforces a 6 MB (6 × 1024 × 1024 bytes) request and response body limit
-and a 400 KB limit per stored inline entry. The reference relay holds requests and responses
-to the same 6 MB, so CI sees what the hosted relay contract requires.
+The protocol limits each request and response body to 6 MiB and each stored
+inline entry, including keys and metadata, to 400 KiB. The reference relay
+applies the same request and response limit.
 
+- A writer signs at most 256 KiB per frame, including the header, label and
+  signature. In unpadded base64url that takes at most 349,526 bytes. The rest
+  of the inline item is available for storage keys and metadata. All writers,
+  including members who cannot deposit segments, use this limit.
+- Readers and segment transfers keep accepting previously signed frames up
+  to 1 MiB. They preserve the signed bytes and entry IDs.
 - A sender sizes each `log.append` call to fit the request limit (the node caps each
   outgoing batch at `relay_protocol::BATCH_BYTES`, 2 MiB).
 - A `log.read` page stops before its response would pass 6 MB and returns a cursor at
@@ -809,7 +816,7 @@ platform set that number. Once app text moved into ~44 KB entries, every full
 
 | HTTP | code | notes |
 |---|---|---|
-| 400 | `invalid_request` | arg paths; `grants.any.role` (any must be read); signatures; member `data` entry with `time > now_ms + MAX_MEMBER_FUTURE_SKEW_MS` (`entries.time`) |
+| 400 | `invalid_request` | arg paths, `grants.any.role` (any must be read), signatures, member entry with `time_ms > now_ms + MAX_MEMBER_FUTURE_SKEW_MS` (`entries.time`) |
 | 400 | `batch_too_large` | batch caps |
 | 401 | `unauthorized` | bad or missing request signature |
 | 403 | `forbidden` | no current grant for this `signer` / role |
@@ -854,8 +861,9 @@ schemas stay fixed, including their optional fields and error codes.
   signature(64) ‖ label ‖ 0x00 ‖ database(32) ‖ stream(32) ‖ seq(8) ‖ prev(32) ‖ time_ms(8) ‖
   needs(2) ‖ n(2) ‖ n×seen(32) ‖ body`, big-endian. `format` is `0x01`
   (`mutation_log::FRAME_FORMAT`): Ed25519 signatures, SHA-256 ids and this layout. The signature
-  covers `format ‖ label ‖ 0x00 ‖ header ‖ body`. A frame is at most 1 MiB
-  (`mutation_log::MAX_FRAME_BYTES`) and cites at most 64 entries (`MAX_SEEN`), read and written.
+  covers `format ‖ label ‖ 0x00 ‖ header ‖ body`. A writer signs at most 256 KiB
+  (`mutation_log::MAX_AUTHORED_FRAME_BYTES`). Readers retain the 1 MiB limit
+  (`mutation_log::MAX_FRAME_BYTES`). Both allow at most 64 citations (`MAX_SEEN`).
   In JSON a frame is its base64url text, without padding.
 - A frame of another format is not understood: its signature and header cannot be read, so it is
   applied nowhere. A relay refuses it on deposit (400). A node that reads one (`log.read` item or
@@ -922,6 +930,10 @@ schemas stay fixed, including their optional fields and error codes.
   a turn. `cloud_sync.databases.<id>.versions` of the owner status gives them with the highest
   level this LastDB reads (`this`), and `lastdb status` prints one line for each stream. The device's own stream
   is not in the list: what it signs carries `this`.
+- A label identifies an operation. A reader cannot infer from a supported
+  `needs` alone that an unknown operation leaves records, ownership and grants
+  unchanged. Writers add optional metadata as non-critical fields on a known
+  operation. Readers keep the original signed bytes and continue replay.
 - A node reads `version`, `kind` and `crit` of sealed content before any other member
   (`disk_format::dto_store::AcceptedBodyRow`). A body version above its own, a content kind it
   does not know, or a name in `crit` that it does not read is not understood, exactly as a

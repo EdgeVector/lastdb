@@ -863,6 +863,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "app_api_version": {
+            "description": "The app contract version. Older output has only `api_version`.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "app_id": {
             "type": "string"
           },
@@ -1260,6 +1267,13 @@
         "description": "`lastdb app withdraw --json`.",
         "properties": {
           "api_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_api_version": {
+            "description": "The app contract version. Older output has only `api_version`.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -2742,7 +2756,7 @@
             "type": "array"
           },
           "next_cursor": {
-            "description": "Null when the list is whole, the only answer today. A later node may page this list:\na reader that finds a cursor sends it back as `cursor` until this is null.",
+            "description": "Always null. This action returns the whole list and accepts no cursor.",
             "type": [
               "string",
               "null"
@@ -5380,6 +5394,12 @@
         "additionalProperties": true,
         "description": "One installed version of an app.",
         "properties": {
+          "app_api_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "app_id": {
             "type": "string"
           },
@@ -6928,6 +6948,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "app_api_version": {
+            "description": "The app contract version. Older output has only `api_version`.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "app_id": {
             "type": "string"
           },
@@ -7158,7 +7185,7 @@
             "type": "array"
           },
           "next_cursor": {
-            "description": "Null when the list is whole, the only answer today. A later node may page this list:\na reader that finds a cursor sends it back as `cursor` until this is null.",
+            "description": "Always null. This action returns the whole list and accepts no cursor.",
             "type": [
               "string",
               "null"

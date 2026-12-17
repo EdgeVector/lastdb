@@ -43,6 +43,7 @@ struct RawDevEndpoints {
     registry_index: Option<String>,
     registry_api: Option<String>,
     registry_list_keys: Vec<String>,
+    registry_list_key: Option<String>,
     registry_list_key_shared_with_prod: bool,
     node_index: Option<String>,
     mailbox_origin: Option<String>,
@@ -292,8 +293,8 @@ fn validate_parsed_dev_endpoints(parsed: &RawDevEndpoints) -> Result<(), String>
         matches_prod_key(key)
             && !(parsed.registry_list_key_shared_with_prod
                 && gen::PROD_REGISTRY_LIST_KEYS
-                    .iter()
-                    .any(|prod| same_key(key.trim(), prod.trim()))
+                    .first()
+                    .is_some_and(|prod| same_key(key.trim(), prod.trim()))
                 && !matches_prod_node_key(key))
     }) {
         tracing::warn!(
@@ -355,10 +356,18 @@ fn parse_dev_endpoints(raw: &str) -> ParsedDev {
     if entry.is_null() {
         return ParsedDev::Absent;
     }
-    let Ok(parsed) = serde_json::from_value::<RawDevEndpoints>(entry) else {
+    let Ok(mut parsed) = serde_json::from_value::<RawDevEndpoints>(entry) else {
         tracing::warn!("runtime DEV environments configuration has invalid field types");
         return ParsedDev::Rejected(REASON_FIELD_TYPES.to_owned());
     };
+    // Older deployed DEV profiles named the one active registry key.
+    if let Some(active) = parsed.registry_list_key.take() {
+        if parsed.registry_list_keys.is_empty() {
+            parsed.registry_list_keys.push(active);
+        } else if !same_key(&parsed.registry_list_keys[0], &active) {
+            return ParsedDev::Rejected("conflicting registry keys".to_owned());
+        }
+    }
     if let Err(reason) = validate_parsed_dev_endpoints(&parsed) {
         return ParsedDev::Rejected(reason);
     }

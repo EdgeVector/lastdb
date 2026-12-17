@@ -232,6 +232,11 @@ def check_reply(operation_id, status, reply, request=None):
     where = f"{operation_id} {status} reply"
     if schema == "ErrorEnvelope":
         checked = check_error_status(status, reply, where)
+        # This operational client checks the matching producer. The SDK fallback
+        # for future codes must not admit owner-only statuses on an app route.
+        entry = route(operation_id)
+        if CHECKS and entry["surface"] == "app" and str(status) not in entry["replies"]:
+            raise ContractError(f"{where}: undeclared app refusal")
     else:
         checked = validate(schema, reply, where)
     _check_batch(operation_id, status, checked, request)

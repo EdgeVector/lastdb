@@ -89,8 +89,8 @@ App routes, served on the owner socket and on every app socket:
 | POST | `/app/v6/x/databases` | `DatabasesRequest` | `DatabasesReply` | Database administration and schema metadata, one action per call. |
 | POST | `/app/v6/x/mailbox` | `MailboxRequest` | `MailboxReply` | App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. |
 
-Every app route answers a refusal with status 400, 403, 404, 409, 413, 500,
-503 or 507 and an `ErrorEnvelope` body.
+Every app route uses the same `ErrorEnvelope` for refusals. This release sends
+400, 403, 404, 409, 413, 500, 503 or 507.
 
 Owner routes, served on the owner socket only (`owner.sock` in the node home):
 
@@ -599,7 +599,7 @@ requires the extension.
 - Except for `action: "schemas"`, an app that did not declare `databases` is `permission_denied` with `the app {id} did not declare the extension databases`, before the body is checked. A body that is not one of the action types (an unknown `action`, an unknown member, a missing member, a value of another type) is `invalid_request`.
 - A success reply is the reply type of the action. A refusal is the error envelope. `no_cloud_account` is 409 and the message is `this node has no cloud account`.
 - `grant`, `grants`, `heads`, `relays`, and `bootstrap_relay` ask the node for this database's cloud state before they author or read signed log. `share_link` needs saved local cloud credentials for environment and account scope, and does not call LastDB Cloud. No cloud account is final: the code is `no_cloud_account`, do not retry. Connected and unconfirmed is `busy`: the signed entry or saved credentials could not be confirmed. The cloud enforces payment on its paid operations.
-- The replies of `list`, `grants`, `relays` and `schemas` carry `next_cursor`. It is null today: each list is whole. A later node may page a list; a reader that finds a cursor sends it back as `cursor` until `next_cursor` is null.
+- The `list`, `grants`, `heads`, `relays` and `schemas` actions return complete lists. They accept no cursor. The reply carries `next_cursor` set to null. Older nodes omit it on `heads`. Pagination would require a separate action that the client can discover.
 - Every row of `list`, and the `database` object of `create` and `accept`, says the same things about any database of this node. `default` is true for the one database a call reaches when it names none. `may` is what the node's key may do there now: `{ "read", "write", "propose", "attach_files", "grant", "snapshot", "cleanup" }`, each true or false. Each is one answer of the admission function the relays also run (`mutation_log::admit`), from the birth and the grants the store of the database holds. The key that signed the birth holds all of them. A key with a `read` grant holds `read`. A key with a `submit` grant holds `read` and `propose`. A key with a `write` grant holds `read`, `write`, and `attach_files` (`propose` is `false`: it writes directly on its own stream rather than proposing). `role` is the role the grants give this node's key, when they give one. A database whose store is not open yet has no `may`. A row names no kind of database: the fields `kind`, `access` and `selfAccess` are removed in API version 50.
 - `grant`, `remove_member`, `share_link`, a schema declaration, and `POST /api/v2/backup/snapshot` are owner-only operations (served where this node owns the database, i.e. signed its birth, and refused with 403 for any member grant including `write`). The messages name the key: `this node's key may not sign that entry in this database` (grant, remove_member), `this node's key may not share this database` (share_link), `this node's key may not change the schemas of this database` (a schema declaration, seed or drop), `this node's key may not publish a snapshot or sweep the relay storage of this database`. `grants`, `heads`, `relays` and `bootstrap_relay` read the signed chain of any database of the node.
 - Every database — the default database included — follows one sharing rule with no exemptions: what the signed grants let this node's key do there (`may.grant`). A default database, a database this node made, and a database that a restore brought back are all the same case: the node holds the key that signed its birth, so it may make grants and mint a `share_link`. A node keeps no sharing spec and a restore needs none. A link is made only where this node owns the database (its key signed the birth, `may.grant`); otherwise the refusal is 403 `this node's key may not share this database`. Accepting a link that names a database this node already owns (default or otherwise) is refused uniformly with 400 `database selector already in use`. App access declarations cover schemas and extensions. A database-bound launch sets the scope for that connection.
@@ -615,6 +615,12 @@ The app OpenAPI document maps each error code to its HTTP status in
 `x-lastdb-error-http-status`. Clients check both the route's declared statuses
 and this mapping before retrying a refused call. A failed item inside a read
 list has no HTTP status of its own. The list can still return HTTP 200.
+
+Starting with SDK 7.12.0, a new error code with an unfamiliar 4xx or 5xx
+status uses the route's `default` response. A valid `ErrorEnvelope` is required.
+Known codes must still match the declared status on that socket. Redirects
+and undeclared successes remain protocol errors. Older clients may reject a
+new status, so the node must keep sending the established statuses to them.
 
 Every refusal of every route, at every status, has one body: an `ErrorEnvelope`
 with `kind` `error` and an `error` that is an `Error`. Each item error of a read
@@ -655,7 +661,10 @@ Each code has one HTTP status:
 | 507 | `storage_full` |
 
 - `key_filling`: a read through an alternate key that is still being filled after
-  the node's 10 second wait. Read again.
+  the node's 10 second wait. Retry the affected read after `retry_after_ms`.
+- `read_resource_limit`: request fewer records or fields before trying again.
+- `write_resource_limit` and `compaction_behind`: the node needs time to catch up.
+  Follow the wait in the refusal.
 - `schema_absent`: no schema of that exact name is on this node (not installed or
   not loaded here).
 - `not_record_creator` and `expected_state_mismatch`: this node refused a
@@ -712,8 +721,8 @@ or `key_filling` sends a `Retry-After` header.
 Sending a call again:
 
 - A read is always safe to send again.
-- A refusal with status 503 is made before the node changes anything, so a read
-  or a write can be sent again after the wait.
+- On 503, retry automatically only when `retryable` is true. A `Retry-After`
+  header alone does not authorize repeating a write.
 - A write list is `create`, `replace` and `delete` mutations that each carry a
   condition, so a second send that finds the first one applied is a 409
   `conflict`, never a second change. A write that may become a proposal is sent
@@ -744,8 +753,9 @@ which one it saw.
   `share_configuration_unconfirmed` with the message `signed grant was not
   confirmed` when the signed entry did not reach local acceptance and the signed
   log. For `share_link`, saved credentials that could not be read or verified are
-  503 `share_configuration_unconfirmed` too. That is not proof of a missing account, so
-  the call may be retried.
+  503 `share_configuration_unconfirmed` too. The node sets `retryable` to false.
+  Wait at least the time in `Retry-After` and check the current grants or
+  connection before deciding whether to make a new request.
 
 Before a database has published its first snapshot, `grant`, `remove_member`,
 and `publication_status` answer 503 `busy` with `Retry-After` and the message
@@ -996,7 +1006,7 @@ The owner socket alone serves `GET /api/v2/version`. Its `VersionReply` adds
 <!-- contract: VersionReply -->
 ```json
 {
-  "api_version": 72,
+  "api_version": 2,
   "build": "lastdb 0.0.0",
   "extensions": ["app_bind", "changes", "databases", "mailbox"],
   "instance_id": "1c9e",
@@ -1024,13 +1034,17 @@ The owner socket alone serves `GET /api/v2/version`. Its `VersionReply` adds
   `AppRegisterRequest`, and the node registers only an app that declares the
   version it serves (otherwise 409 `version_mismatch`).
 
-A registry listing is filed under the app API version. The listing's signed
-`api_version` member and the catalogue member `api_version` hold it.
+A registry listing is filed under the app API version. The signed listing and
+catalogue use the historical name `api_version` for that number. The JSON
+output of app withdrawal, revocation and schema provenance also includes
+`app_api_version` for clarity. Older output has only `api_version`. New install
+receipts expose `app_api_version` at the top level. The signed value in
+`listing.api_version` remains authoritative for every receipt.
 `lastdb app publish` sends the running node's `app_api_version`. A node reads the
 atomic signed catalogue `<channel>/api/6/releases.signed.json` (and
 `<channel>/api/6/rank.signed.json` for schema and app dependency ranks). A
 listing or a rank filed under another app API version is not read by this build
-until the app is republished under version 5.
+until the app is republished under version 6.
 
 A change that raises `APP_API_VERSION` leaves apps without a listing at the new
 number until each owner republishes. `ci-required` runs
@@ -1100,6 +1114,9 @@ AWS or S3 setup. Before publishing, `lastdb app install --from-checkout <dir>`
 stages and activates an unlisted local checkout through the same managed pipeline
 (`trust: "local-checkout"`). Public catalogue listings can be browsed with
 `lastdb app search [query]`.
+
+Both `withdraw` and `revoke` accept `--app-api-version` as an alias for
+`--api-version`. Either spelling selects the app interface.
 
 `lastdb app withdraw <app> --env <dev|prod> --channel <channel> --api-version <n> [--version <ver>]`
 uses the connected owner's temporary publishing credential and the typed

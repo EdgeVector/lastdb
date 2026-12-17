@@ -336,7 +336,7 @@ class LastDbClient:
             if problem:
                 raise ContractError(problem)
             code = decoded["error"]["code"]
-            if code in ERROR_HTTP_STATUS and ERROR_HTTP_STATUS[code] != status:
+            if code in ERROR_HTTP_STATUS and (ERROR_HTTP_STATUS[code] != status or str(status) not in route["replies"]):
                 raise ContractError(f"{operation_id}: HTTP {status} does not match {code}")
             raise ApiError(operation_id, status, decoded, retry_after)
         action = body.get("action") if body else None

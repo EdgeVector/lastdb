@@ -46,7 +46,7 @@ pub mod error_fields {
     pub const ENTRIES_SIGNER: &str = "entries.signer";
     /// An entry's `stream` is not 64 lowercase hex.
     pub const ENTRIES_STREAM: &str = "entries.stream";
-    /// A member `data` entry's order value `time` is too far in the future.
+    /// A member entry's signed `time_ms` is too far in the future.
     pub const ENTRIES_TIME: &str = "entries.time";
 
     /// `segment` object is missing, duplicated with `entries`, or malformed.

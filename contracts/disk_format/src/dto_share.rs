@@ -27,6 +27,10 @@ pub enum GrantRoleRow {
     Read,
     Submit,
     Write,
+    /// Reader only. Leave the original row untouched until a newer node can use it.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// The signed grant a request produced, kept so a retry of the request answers the same.

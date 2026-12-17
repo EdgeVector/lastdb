@@ -229,6 +229,7 @@ pub(super) fn stage_version(
         app_id: entry.app_id.clone(),
         sha: entry.sha.clone(),
         app_version: entry.app_version.clone(),
+        app_api_version: Some(entry.api_version),
         channel: InstallChannel::from_name(&entry.channel),
         index: receipt_index,
         trust,
@@ -271,11 +272,7 @@ pub fn verify(
     Ok(())
 }
 
-pub fn verify_or_restore(
-    root: &Path,
-    home: &Path,
-    current: &InstallReceipt,
-) -> Result<(), String> {
+pub fn verify_or_restore(root: &Path, home: &Path, current: &InstallReceipt) -> Result<(), String> {
     if let Err(error) = verify(root, Some(home), current) {
         super::managed_recovery::restore_previous(root, home)?;
         fs::write(

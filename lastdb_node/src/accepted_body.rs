@@ -83,10 +83,18 @@ pub(crate) fn not_understood(bytes: &[u8]) -> Option<String> {
         .map(|member| format!("critical member {member}"))
 }
 
-/// Read a canonical body that [`not_understood`] passed.
+/// Batch replay and schema recovery also call this parser directly. A batch
+/// that sees an unfamiliar critical member must fall back to individual replay,
+/// where [`not_understood`] keeps the signed frame and holds the stream.
 pub(crate) fn parse(bytes: &[u8]) -> Result<AcceptedBody, String> {
     let body: AcceptedBody = serde_json::from_slice(bytes).map_err(|_| BAD.to_owned())?;
-    if body.version != ACCEPTED_BODY_VERSION || !mutation_id_ok(body.mutation_id.as_ref()) {
+    if body.version != ACCEPTED_BODY_VERSION
+        || body
+            .crit
+            .iter()
+            .any(|member| !accepted_member::known(member))
+        || !mutation_id_ok(body.mutation_id.as_ref())
+    {
         return Err(BAD.into());
     }
     Ok(body)

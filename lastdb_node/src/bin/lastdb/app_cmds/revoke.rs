@@ -158,6 +158,7 @@ pub(super) fn run(home: &Path, args: &RevokeAppArgs) -> Result<(), String> {
     if args.json {
         super::print_pretty_json(&AppRevokeJson {
             api_version: args.api_version,
+            app_api_version: Some(args.api_version),
             app_id: args.app_id.clone(),
             channel: channels[0].to_owned(),
             channels: channels.iter().map(|&ch| ch.to_owned()).collect(),

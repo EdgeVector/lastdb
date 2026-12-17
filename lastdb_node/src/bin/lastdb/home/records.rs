@@ -12,13 +12,15 @@ use lastdb_api::FieldValues;
 use sha2::{Digest as _, Sha256};
 
 use super::catalog::{
-    create_mutation, read_by_keys, write_mutations, Endpoint, RecordKey, WRITE_BATCH, WRITE_BYTES,
+    create_mutation, read_by_keys, record_key, write_mutations, Endpoint, RecordKey, WRITE_BATCH,
+    WRITE_BYTES,
 };
 use crate::uds_client::describe;
 
 /// One source record ready to create on the target.
 pub(super) struct Sourced {
     pub(super) record: FieldValues,
+    revision: String,
     pub(super) file: Option<FileLink>,
     pub(super) inline: Option<InlineFileInfo>,
 }
@@ -32,58 +34,124 @@ pub(super) fn read_records(
 ) -> Result<BTreeMap<RecordKey, Sourced>, String> {
     let mut out = BTreeMap::new();
     for chunk in keys.chunks(READS_PER_REQUEST) {
-        let items = read_by_keys(socket, schema, chunk, database, None)?;
-        let reply = super::previous_read::read(socket, &ReadRequest { reads: items })
-            .map_err(|error| format!("{schema}: {}", describe(&error)))?;
-        let rows = take_records(schema, chunk, reply)?;
+        let rows = read_batch(socket, schema, chunk, database, None)?;
         for (key, row) in chunk.iter().zip(rows) {
-            let file = match (&row.file, files) {
-                (None, _) => None,
-                (Some(info), None) => Some(file_link(info, None)?),
-                (Some(_), Some(dir)) => {
-                    let placed = read_one_with_file(socket, schema, key, database, dir)?;
-                    let info = placed.file.as_ref().ok_or_else(|| {
-                        format!("{schema} {key:?}: the file has no path on the source")
-                    })?;
-                    let path = info.path.clone().flatten().ok_or_else(|| {
-                        format!("{schema} {key:?}: the file has no path on the source")
-                    })?;
-                    Some(file_link(info, Some(path))?)
-                }
-            };
             out.insert(
                 key.clone(),
                 Sourced {
+                    revision: row.revision,
                     record: row.record,
-                    file,
+                    file: row.file.as_ref().map(file_link),
                     inline: row.inline_file,
                 },
             );
         }
     }
+    if let Some(dir) = files {
+        for chunk in file_keys(&out).chunks(FILE_BATCH) {
+            for (key, row) in
+                chunk
+                    .iter()
+                    .zip(read_batch(socket, schema, chunk, database, Some(dir))?)
+            {
+                let placed = placed_file(schema, key, &out[key], &row)?;
+                out.get_mut(key).expect("key from the same map").file = Some(file_link(placed));
+            }
+        }
+    }
     Ok(out)
 }
 
-fn read_one_with_file(
+// Bound temporary exports even if each file is at the limit of 32 MiB.
+const FILE_BATCH: usize = 4;
+
+fn file_keys(rows: &BTreeMap<RecordKey, Sourced>) -> Vec<RecordKey> {
+    rows.iter()
+        .filter(|(_, row)| has_file(row))
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
+fn read_batch(
     socket: &Endpoint,
     schema: &str,
-    key: &RecordKey,
+    keys: &[RecordKey],
     database: Option<&str>,
-    files: &Path,
-) -> Result<Record, String> {
-    let items = read_by_keys(
-        socket,
-        schema,
-        std::slice::from_ref(key),
-        database,
-        Some(files),
-    )?;
+    files: Option<&Path>,
+) -> Result<Vec<Record>, String> {
+    let items = read_by_keys(socket, schema, keys, database, files)?;
     let reply = super::previous_read::read(socket, &ReadRequest { reads: items })
         .map_err(|error| format!("{schema}: {}", describe(&error)))?;
-    take_records(schema, std::slice::from_ref(key), reply)?
-        .into_iter()
-        .next()
-        .ok_or_else(|| format!("{schema} {key:?}: missing record"))
+    take_records(schema, keys, reply)
+}
+
+fn placed_file<'a>(
+    schema: &str,
+    key: &RecordKey,
+    expected: &Sourced,
+    record: &'a Record,
+) -> Result<&'a FileInfo, String> {
+    if expected.revision != record.revision {
+        return Err(format!("{schema} {key:?}: record changed during file read"));
+    }
+    record
+        .file
+        .as_ref()
+        .filter(|file| {
+            file.path
+                .as_ref()
+                .and_then(Option::as_deref)
+                .is_some_and(|p| !p.is_empty())
+        })
+        .ok_or_else(|| format!("{schema} {key:?}: the file has no local path"))
+}
+
+/// Fetch each side into a separate private directory. A node may instead return
+/// an existing local reference. Never unlink that path, even on an error.
+pub(super) fn file_digests(
+    socket: &Endpoint,
+    schema: &str,
+    database: Option<&str>,
+    records: &BTreeMap<RecordKey, Sourced>,
+) -> Result<BTreeMap<RecordKey, [u8; 32]>, String> {
+    let mut hashes = BTreeMap::new();
+    for chunk in file_keys(records).chunks(FILE_BATCH) {
+        let stage = Stage::new()?;
+        let rows = read_batch(socket, schema, chunk, database, Some(&stage.0))?;
+        for (key, row) in chunk.iter().zip(rows) {
+            let info = placed_file(schema, key, &records[key], &row)?;
+            let path = info
+                .path
+                .as_ref()
+                .and_then(Option::as_deref)
+                .expect("placed file");
+            let digest = hash_file(Path::new(path), info.size)
+                .map_err(|err| format!("{schema} {key:?}: verify file: {err}"))?;
+            hashes.insert(key.clone(), digest);
+        }
+    }
+    Ok(hashes)
+}
+
+fn hash_file(path: &Path, size: u64) -> std::io::Result<[u8; 32]> {
+    use std::io::{Error, ErrorKind, Read as _};
+    let file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() != size {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "file differs from its marker",
+        ));
+    }
+    let mut hasher = Sha256::new();
+    let mut reader = file.take(size.saturating_add(1));
+    if std::io::copy(&mut reader, &mut hasher)? != size {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "file size changed during read",
+        ));
+    }
+    Ok(hasher.finalize().into())
 }
 
 fn take_records(schema: &str, keys: &[RecordKey], reply: ReadReply) -> Result<Vec<Record>, String> {
@@ -98,7 +166,11 @@ fn take_records(schema: &str, keys: &[RecordKey], reply: ReadReply) -> Result<Ve
     for (key, result) in keys.iter().zip(reply.results) {
         match result {
             ReadResult::Records(page) if page.records.len() == 1 => {
-                out.push(page.records.into_iter().next().expect("len 1"));
+                let row = page.records.into_iter().next().expect("len 1");
+                if &record_key(&row.key) != key {
+                    return Err(format!("{schema} {key:?}: received the wrong record"));
+                }
+                out.push(row);
             }
             ReadResult::Error(envelope) => {
                 return Err(format!("{schema} {key:?}: {}", describe(&envelope.error)));
@@ -113,13 +185,12 @@ fn take_records(schema: &str, keys: &[RecordKey], reply: ReadReply) -> Result<Ve
     Ok(out)
 }
 
-fn file_link(info: &FileInfo, path: Option<String>) -> Result<FileLink, String> {
-    let path = path.or_else(|| info.path.clone().flatten());
-    Ok(FileLink {
-        path: path.unwrap_or_default(),
+fn file_link(info: &FileInfo) -> FileLink {
+    FileLink {
+        path: info.path.clone().flatten().unwrap_or_default(),
         name: info.name.clone().filter(|name| !name.is_empty()),
         media_type: info.media_type.clone().filter(|media| !media.is_empty()),
-    })
+    }
 }
 
 pub(super) fn write_all(
@@ -129,12 +200,12 @@ pub(super) fn write_all(
     database: Option<&str>,
     _skip_inline: bool,
 ) -> Result<(), String> {
-    let stage = stage_dir()?;
+    let stage = Stage::new()?;
     let mut batch: Vec<WriteItem> = Vec::new();
     let mut size = 0usize;
     for (index, (key, sourced)) in rows.iter().enumerate() {
         let inline = match &sourced.inline {
-            Some(inline) => Some(stage_inline(&stage, index, inline, schema, key)?),
+            Some(inline) => Some(stage_inline(&stage.0, index, inline, schema, key)?),
             None => None,
         };
         let file = sourced.file.as_ref().and_then(|link| {
@@ -158,15 +229,35 @@ pub(super) fn write_all(
         size += cost;
     }
     write_mutations(socket, database, batch)?;
-    let _ = std::fs::remove_dir_all(&stage);
     Ok(())
 }
 
-fn stage_dir() -> Result<PathBuf, String> {
-    let path =
-        std::env::temp_dir().join(format!("lastdb-home-copy-inline-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&path).map_err(|error| format!("stage inline files: {error}"))?;
-    Ok(path)
+struct Stage(PathBuf);
+
+impl Stage {
+    fn new() -> Result<Self, String> {
+        let path = std::env::temp_dir().join(format!("lastdb-home-copy-{}", uuid::Uuid::new_v4()));
+        let mut dir = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            dir.mode(0o700);
+        }
+        dir.create(&path)
+            .map_err(|error| format!("stage files: {error}"))?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_dir_all(&self.0) {
+            eprintln!(
+                "cannot remove temporary files in {}: {error}",
+                self.0.display()
+            );
+        }
+    }
 }
 
 fn stage_inline(
