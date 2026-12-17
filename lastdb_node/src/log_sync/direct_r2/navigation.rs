@@ -1,5 +1,6 @@
 //! Independent refresh of immutable-navigation metadata; bundle misses do not poll this cache.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use app_identity_crypto::{hex_lower, VerifyingKey};
@@ -10,7 +11,9 @@ use relay_protocol::r2_sync::{
 use relay_protocol::MANIFEST_LIMIT;
 use serde::de::DeserializeOwned;
 
-use super::DirectRead;
+use super::{DirectRead, Fetch};
+
+mod floor;
 
 /// Authenticated navigation metadata; the writer only uses `roster_etag` for a CAS.
 pub struct Navigation {
@@ -28,6 +31,7 @@ pub struct NavigationCache {
     interval: Duration,
     fetched: Option<Instant>,
     held: Option<Navigation>,
+    floor_path: Option<PathBuf>,
 }
 
 impl NavigationCache {
@@ -49,13 +53,27 @@ impl NavigationCache {
             interval,
             fetched: None,
             held: None,
+            floor_path: None,
         }
+    }
+
+    pub(super) fn with_floor(mut self, cursor: &std::path::Path) -> Self {
+        let mut path = cursor.as_os_str().to_owned();
+        path.push(".navigation");
+        self.floor_path = Some(path.into());
+        self
     }
 
     /// The freshest verified roster and pointer, never partially replaced.
     #[must_use]
     pub fn current(&self) -> Option<&Navigation> {
         self.held.as_ref()
+    }
+
+    pub(super) fn remaining(&self) -> Duration {
+        self.fetched.map_or(Duration::ZERO, |last| {
+            self.interval.saturating_sub(last.elapsed())
+        })
     }
 
     /// Fetch metadata only on its own deadline, explicit wake, or known recovery gap.
@@ -79,13 +97,22 @@ impl NavigationCache {
         }
         let roster_path = ObjectKey::streams(&self.owner, &self.database)?;
         let latest_path = ObjectKey::latest(&self.owner, &self.database)?;
-        let (roster, latest) = tokio::try_join!(
-            metadata::<StreamRegistry>(read, &roster_path, key, owner),
-            metadata::<LatestSnapshot>(read, &latest_path, key, owner),
+        let (registry, pointer) = tokio::try_join!(
+            read.get(&roster_path, MANIFEST_LIMIT as usize),
+            read.get(&latest_path, MANIFEST_LIMIT as usize),
         )?;
-        let (roster, roster_etag) = roster.ok_or("direct R2 has no authenticated stream roster")?;
+        let Fetch::Found(registry) = registry else {
+            return Err("direct R2 has no authenticated stream roster".into());
+        };
+        let pointer = match &pointer {
+            Fetch::Found(raw) => Some(raw.bytes.as_slice()),
+            Fetch::Missing => None,
+        };
+        let roster: StreamRegistry = metadata(&registry.bytes, &roster_path, key, owner)?;
         roster.validate()?;
-        let latest = latest.map(|(value, _)| value);
+        let latest = pointer
+            .map(|bytes| metadata::<LatestSnapshot>(bytes, &latest_path, key, owner))
+            .transpose()?;
         if let Some(value) = &latest {
             value.validate()?;
         }
@@ -102,10 +129,14 @@ impl NavigationCache {
         let next = Navigation {
             roster,
             latest,
-            roster_etag,
+            roster_etag: registry.etag,
         };
         if let Some(prior) = &self.held {
             verify_floor(prior, &next)?;
+        }
+        if let Some(path) = &self.floor_path {
+            let sealed = floor::Sealed::new(&registry.bytes, pointer);
+            sealed.advance(path, &next, self, key, owner)?;
         }
         self.held = Some(next);
         self.fetched = Some(now);
@@ -214,16 +245,13 @@ pub fn verify_floor(prior: &Navigation, next: &Navigation) -> Result<(), String>
     Ok(())
 }
 
-async fn metadata<T: DeserializeOwned>(
-    read: &DirectRead,
+fn metadata<T: DeserializeOwned>(
+    bytes: &[u8],
     path: &ObjectKey,
     key: &[u8; 32],
     owner: &VerifyingKey,
-) -> Result<Option<(T, Option<String>)>, String> {
-    let super::Fetch::Found(raw) = read.get(path, MANIFEST_LIMIT as usize).await? else {
-        return Ok(None);
-    };
-    let opened = open_object(path, key, &raw.bytes)
-        .map_err(|_| "cannot open direct R2 navigation object")?;
-    Ok(Some((verify_metadata(path, owner, &opened)?, raw.etag)))
+) -> Result<T, String> {
+    let opened =
+        open_object(path, key, bytes).map_err(|_| "cannot open direct R2 navigation object")?;
+    verify_metadata(path, owner, &opened)
 }

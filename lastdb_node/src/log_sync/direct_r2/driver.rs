@@ -1,8 +1,9 @@
 //! Protected DEV coordinator for owner-device direct R2 sync.
 //! The shipping daemon never starts this loop. Callers opt in with `direct-r2-dev`.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use app_identity_crypto::{SigningKey, VerifyingKey};
 use relay_protocol::r2_sync::{RegisteredStream, StreamRegistry, WriteReceipt, WriteTarget};
@@ -12,6 +13,7 @@ use super::navigation::{NavigationCache, RosterUpdate};
 use super::write::DirectWriter;
 use super::{DirectRead, OwnerProgress, OwnerTurn};
 use crate::host::Host;
+use crate::log_sync::personal::direct_turn::StreamOutcome;
 
 /// Spec-aligned DEV intervals. Metadata refresh is independent of bundle polling.
 #[derive(Clone, Debug)]
@@ -49,6 +51,8 @@ pub struct DevPaths {
 #[derive(Clone, Debug)]
 pub struct DevStep {
     pub bundles: usize,
+    /// Verified peer files held during this step. Their file cursors did not move.
+    pub blocked: usize,
     pub wait: Duration,
     /// Same-stream clone collision: local staged work is preserved and writing stops.
     pub clone_conflict: bool,
@@ -79,7 +83,7 @@ pub struct DevDriver {
     content_key: [u8; 32],
     owner_verify: VerifyingKey,
     signing_key: SigningKey,
-    idle_backoff: Duration,
+    quiet: BTreeMap<String, (Instant, Duration)>,
     foreground: bool,
 }
 
@@ -96,6 +100,13 @@ impl DevDriver {
                 .parent()
                 .ok_or("direct R2 DEV cursor journal needs a parent directory")?,
         )?;
+        if config.schedule.active.is_zero()
+            || config.schedule.foreground.is_zero()
+            || config.schedule.metadata.is_zero()
+            || config.schedule.idle_max < config.schedule.active
+        {
+            return Err("invalid direct R2 polling intervals".into());
+        }
         let progress = OwnerProgress::load(&config.paths.cursor_file)?;
         let owner = relay_protocol::r2_sync::owner_locator(&config.signing_key.to_bytes());
         let navigation = NavigationCache::new(
@@ -104,7 +115,8 @@ impl DevDriver {
             progress.creation_id.clone(),
             progress.generation.clone(),
             config.schedule.metadata,
-        );
+        )
+        .with_floor(&config.paths.cursor_file);
         Ok(Self {
             database_id: config.database_id,
             read: config.read,
@@ -117,7 +129,7 @@ impl DevDriver {
             content_key: config.content_key,
             owner_verify: config.signing_key.verifying_key(),
             signing_key: config.signing_key,
-            idle_backoff: Duration::from_secs(30),
+            quiet: BTreeMap::new(),
             foreground: false,
         })
     }
@@ -125,7 +137,7 @@ impl DevDriver {
     /// Enter the short foreground polling mode until the next quiet stretch.
     pub fn wake_foreground(&mut self) {
         self.foreground = true;
-        self.idle_backoff = self.schedule.active;
+        self.quiet.clear();
     }
 
     /// Current authenticated roster after the last successful metadata refresh.
@@ -184,7 +196,7 @@ impl DevDriver {
     }
 
     /// Refresh navigation when due, then run one owner turn against the verified roster.
-    /// Quiet misses do not force a metadata GET; known gaps and wakes do.
+    /// Wake and pending publications refresh metadata once. Quiet misses do not.
     ///
     /// # Errors
     /// Surfaces transport, verification, and clone-collision stops. Local staged work stays.
@@ -192,14 +204,16 @@ impl DevDriver {
         if wake {
             self.wake_foreground();
         }
-        if let Some(pending) = MetadataIntent::load(&self.paths.metadata_journal)? {
+        let pending = MetadataIntent::load(&self.paths.metadata_journal)?;
+        let due_metadata = self.navigation.remaining().is_zero();
+        let refresh = self.foreground || pending.is_some() || due_metadata;
+        if let Some(pending) = pending {
             pending
                 .publish(&self.paths.metadata_journal, &self.write)
                 .await?;
-            self.refresh_metadata(true).await?;
         }
-        let need_gap_refresh = self.progress.streams.is_empty();
-        self.refresh_metadata(wake || need_gap_refresh).await?;
+        // An authenticated empty baseline is ordinary idle state, not a known gap.
+        self.refresh_metadata(refresh).await?;
         let roster = self
             .navigation
             .current()
@@ -214,14 +228,37 @@ impl DevDriver {
             journal: &self.paths.bundle_journal,
             cursor_file: &self.paths.cursor_file,
         };
-        match turn.run(host, &roster, &mut self.progress).await {
-            Ok(bundles) => Ok(DevStep {
-                bundles,
-                wait: self.next_wait(bundles > 0),
-                clone_conflict: false,
-            }),
+        let now = Instant::now();
+        let quiet = &self.quiet;
+        let due = |id: &str| {
+            quiet
+                .get(id)
+                .is_none_or(|(last, wait)| now.duration_since(*last) >= *wait)
+        };
+        match turn.run_due(host, &roster, &mut self.progress, due).await {
+            Ok(results) => {
+                let blocked = results
+                    .iter()
+                    .filter(|(_, state)| *state == StreamOutcome::Blocked)
+                    .count();
+                // Other peers have had their turn. Check for newly registered
+                // dependencies or a newer checkpoint without skipping this file.
+                if blocked > 0 && !refresh {
+                    self.refresh_metadata(true).await?;
+                }
+                Ok(DevStep {
+                    bundles: results
+                        .iter()
+                        .filter(|(_, state)| *state == StreamOutcome::Advanced)
+                        .count(),
+                    blocked,
+                    wait: self.next_wait(results),
+                    clone_conflict: false,
+                })
+            }
             Err(error) if error.contains("staged work preserved") => Ok(DevStep {
                 bundles: 0,
+                blocked: 0,
                 wait: self.schedule.idle_max,
                 clone_conflict: true,
             }),
@@ -235,18 +272,38 @@ impl DevDriver {
             .await
     }
 
-    fn next_wait(&mut self, progressed: bool) -> Duration {
-        if progressed {
-            self.idle_backoff = self.schedule.active;
-            self.foreground = false;
-            return self.schedule.active;
+    // A successful stream is due again after all its peers have had a turn.
+    // A miss delays just that stream. Neither state changes a durable cursor.
+    fn next_wait(&mut self, results: Vec<(String, StreamOutcome)>) -> Duration {
+        let now = Instant::now();
+        let mut wait = self.navigation.remaining().min(self.schedule.idle_max);
+        for (id, state) in results {
+            if state == StreamOutcome::Advanced {
+                self.quiet.remove(&id);
+                wait = Duration::ZERO;
+                continue;
+            }
+            if state == StreamOutcome::Blocked {
+                // Retry at active cadence, never spin on a paused file or
+                // double its delay as though the peer had nothing to publish.
+                self.quiet.insert(id, (now, self.schedule.active));
+                continue;
+            }
+            let delay = match self.quiet.get(&id) {
+                // An early local spool check must not push out its deadline.
+                Some((last, prior)) if now.duration_since(*last) < *prior => continue,
+                Some((_, prior)) if *prior >= self.schedule.active => {
+                    prior.saturating_mul(2).min(self.schedule.idle_max)
+                }
+                _ if self.foreground => self.schedule.foreground,
+                _ => self.schedule.active,
+            };
+            self.quiet.insert(id, (now, delay));
         }
-        if self.foreground {
-            self.foreground = false;
-            return self.schedule.foreground;
+        self.foreground = false;
+        for (last, delay) in self.quiet.values() {
+            wait = wait.min(delay.saturating_sub(now.duration_since(*last)));
         }
-        let wait = self.idle_backoff;
-        self.idle_backoff = (self.idle_backoff.saturating_mul(2)).min(self.schedule.idle_max);
         wait
     }
 }
