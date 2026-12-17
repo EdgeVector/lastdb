@@ -12,6 +12,7 @@ use zeroize::Zeroizing;
 use super::{database, engine, incoming, member_streams, outgoing, Ctx, SyncDatabase};
 use crate::host::databases::KeySource;
 use crate::host::Host;
+use crate::log_sync::direct_r2::metrics::{record, Event};
 use crate::log_sync::direct_r2::{DirectRead, DirectWriter};
 use crate::log_sync::relay::RelayClient;
 
@@ -183,6 +184,7 @@ impl OwnerTurn<'_> {
                     read_key: &key,
                 };
                 if let Some(prepared) = uploader.publish_next(&ctx, cursor).await? {
+                    record(Event::Published);
                     let next = prepared.decoded.next();
                     save_progress(progress, self.cursor_file, next)?;
                     prepared.retire_after_commit(self.journal, next)?;
@@ -202,6 +204,7 @@ impl OwnerTurn<'_> {
                     incoming::direct::apply_direct_bundle(&ctx, Some(&relay), &file).await?
                 {
                     save_progress(progress, self.cursor_file, next)?;
+                    record(Event::Applied);
                     state = StreamOutcome::Advanced;
                 } else {
                     state = StreamOutcome::Blocked;

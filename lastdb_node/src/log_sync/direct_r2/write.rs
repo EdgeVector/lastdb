@@ -209,6 +209,11 @@ impl DirectWriter {
         for (name, value) in headers {
             request = request.header(name, value);
         }
+        super::metrics::record(if path == WRITE_BEGIN_PATH {
+            super::metrics::Event::Begin
+        } else {
+            super::metrics::Event::Commit
+        });
         let mut response = request
             .send()
             .await
@@ -255,6 +260,7 @@ impl DirectWriter {
         let upload_source = UploadSource::Bytes(Arc::from(bytes));
         // Reconcile via signed admission even on timeout, collision, or an ambiguous return.
         // Never use the provider response alone to retire local work.
+        super::metrics::record(super::metrics::Event::Put);
         let _ = relay_transfer::put_presigned(
             &self.transfer,
             &upload.url,

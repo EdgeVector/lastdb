@@ -63,6 +63,7 @@ impl DirectRead {
     pub async fn get(&self, object: &ObjectKey, max_bytes: usize) -> Result<Fetch, String> {
         let mut url = self.origin.clone();
         url.set_path(&format!("/{}", object.as_str()));
+        super::metrics::record(super::metrics::Event::Get);
         // trace-egress: public — only an opaque path; no auth headers or credentials.
         let mut response = self
             .http
@@ -129,9 +130,11 @@ impl DirectRead {
         )?;
         // Unified seal v1 overhead is small; decode_bundle independently checks the segment limit.
         let max = relay_protocol::MAX_SEGMENT_BYTES as usize + 64;
+        let started = std::time::Instant::now();
         let Fetch::Found(download) = self.get(&object, max).await? else {
             return Ok(None);
         };
+        super::metrics::record(super::metrics::Event::Found(started));
         let plaintext = open_object(&object, read_key, &download.bytes)
             .map_err(|_| "direct R2 bundle does not open for the expected file")?;
         decode_bundle(&plaintext, expected).map(Some)
