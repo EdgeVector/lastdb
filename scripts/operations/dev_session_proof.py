@@ -263,7 +263,7 @@ def post_install_proof(dev, cli, status, parent):
     version = apps / "versions" / sha
     (version / "source").mkdir(parents=True)
     (version / "source" / "lastdb-app.json").write_text(json.dumps(manifest))
-    listing = {"app_id": app, "channel": "next", "app_version": "0.1.0", "source": "https://github.com/EdgeVector/devpost",
+    listing = {"app_id": app, "channel": "next", "app_version": "0.1.0", "source": f"https://github.com/example/{app}",
                "sha": sha, "api_version": contract.APP_API_VERSION, "lastdb_build": "proof", "publisher_account": "proof",
                "publisher_key": "proof", "publisher_sig": "proof", "status": "listed", "published_at": "2026-12-02T00:00:00Z"}
     (version / "lastdb-app-install.json").write_text(json.dumps({

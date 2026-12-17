@@ -2,8 +2,8 @@
 """Fail when an app-owned sharing concept appears in LastDB non-app code.
 
 Named presets (Share, Deliver, Org) and People ideas (circles, albums,
-comments, social/* schemas) belong only in the People app
-(EdgeVector/people). LastDB and LastDB Cloud pass and enforce generic
+comments, social/* schemas) belong only in the People app.
+LastDB and LastDB Cloud pass and enforce generic
 configuration: signed grants per member with role
 read|submit|write, each until an optional end.
 
@@ -41,7 +41,7 @@ def _p(*exprs: str) -> tuple[re.Pattern[str], ...]:
 CONCEPTS: tuple[Concept, ...] = (
     Concept(
         concept_id="people.schema.social",
-        belongs_in="People app (EdgeVector/people)",
+        belongs_in="People app",
         patterns=_p(
             r"STANDARD_COMMENT_SCHEMA",
             r"social/Comment",
@@ -62,7 +62,7 @@ CONCEPTS: tuple[Concept, ...] = (
     ),
     Concept(
         concept_id="people.preset.share_deliver_org",
-        belongs_in="People app (EdgeVector/people)",
+        belongs_in="People app",
         patterns=_p(
             r"Share \(the default\)",
             r"\bpartially Org\b",
@@ -75,7 +75,7 @@ CONCEPTS: tuple[Concept, ...] = (
     ),
     Concept(
         concept_id="people.app.circles_albums",
-        belongs_in="People app (EdgeVector/people)",
+        belongs_in="People app",
         patterns=_p(
             r"people-circles",
             r"shared-albums",
@@ -192,7 +192,7 @@ def main() -> int:
             print(msg, file=sys.stderr)
         print(
             f"lint-concept-boundary: FAIL — {len(errors)} hit(s) in {scanned} file(s). "
-            "App presets and People schemas belong in EdgeVector/people; "
+            "App presets and People schemas belong in the People app. "
             "LastDB may only carry generic share configuration.",
             file=sys.stderr,
         )

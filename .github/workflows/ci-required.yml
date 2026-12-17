@@ -76,7 +76,7 @@ jobs:
         run: python3 scripts/lints/contract_use.py
       - name: Docs JSON examples match their contract types
         run: python3 scripts/lints/docs_contract.py
-      - name: Registry listings across an app API version change (advisory)
+      - name: Compare local app and owner API versions (advisory)
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -86,7 +86,7 @@ jobs:
           if [ -n "${BASE_SHA:-}" ] && ! [[ "$BASE_SHA" =~ ^0+$ ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             args+=(--base "$BASE_SHA")
           fi
-          python3 scripts/ci/app_listing_gap.py "${args[@]}"
+          python3 scripts/ci/app_api_change.py "${args[@]}" >> "$GITHUB_STEP_SUMMARY"
       - name: App SDKs have every contract method
         run: python3 scripts/lints/sdk_interface.py
       - name: cargo fmt --check

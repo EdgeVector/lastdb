@@ -145,9 +145,13 @@ def write_catalog(directory, catalog, api, seq, apps, releases, tarballs=None, r
         doc["revocations"] = revocations
     if key_rotations:
         doc["key_rotations"] = key_rotations
+    write_signed_document(directory / release_key(channel, api), catalog, doc)
+
+
+def write_signed_document(target, catalog, doc):
+    """Use the same labelled Ed25519 envelope for release lists and ranks."""
     payload = json_bytes(doc)
     public = catalog.public_key().public_bytes_raw()
-    target = directory / release_key(channel, api)
     target.parent.mkdir(parents=True, exist_ok=True)
     sig = {"alg": "ed25519", "key_id": hashlib.sha256(public).hexdigest(),
            "payload_sha256": hashlib.sha256(payload).hexdigest(),
