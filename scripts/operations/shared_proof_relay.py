@@ -110,6 +110,19 @@ def prove_cleaned(relay, pub, writers, databases, cli):
     return cleaned
 
 
+def require_dev_account_scope(url):
+    """Only a trusted main DEV journey may exercise reversible account changes."""
+    import os
+    import re
+    configured = json.loads(os.environ.get("LASTDB_DEV_ENVIRONMENTS_JSON", "{}"))
+    origin = configured.get("environments", {}).get("dev", {}).get("cloud_api", "").rstrip("/")
+    require(os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("GITHUB_REPOSITORY") == "EdgeVector/lastdb-infra"
+            and os.environ.get("GITHUB_REF") == "refs/heads/main"
+            and origin == url and re.fullmatch(r"https://[a-z0-9-]+(?:[.][a-z0-9-]+)*[.](?:execute-api[.]us-west-2[.]amazonaws[.]com|dev[.]lastdb[.]com)", origin),
+            "account qualification requires the deployed DEV origin on trusted main")
+
+
 def enroll_publisher(publisher, environment="dev"):
     """The local relay needs no cloud credentials. A deployed relay enrolls with its LastDB Cloud
     environment: DEV, or PROD for the move-day rehearsal (`home_move_proof.py --cloud prod`).
