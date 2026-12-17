@@ -103,6 +103,15 @@ def step_on(endpoint, base):
     say("1. setup sends setup_started and setup_done, then one daily_active on a new day")
     host = counted_host(endpoint, {})
     try:
+        # Read status without CI, development settings or the loopback override.
+        # This command never sends an event, including on older clients.
+        clean = {"PATH": os.environ["PATH"], "HOME": str(host.root), "LASTDB_HOME": str(host.home)}
+        status = subprocess.run([str(base / "lastdb"), "--data-dir", str(host.home), "telemetry",
+                                 "status", "--json"], env=clean, capture_output=True, timeout=60, check=True)
+        usage = json.loads(status.stdout)["usage"]
+        require(usage["enabled"] is False and usage["source"] == "temporary_home"
+                and usage["install_id"] is None, "temporary home eligible for production counts")
+        say("temporary home with CI and development settings removed: usage off, no install id")
         done = setup_ready(host, base)
         require("anonymous usage counts" in done.stderr, "setup printed no one-line notice")
         sent = events(endpoint, base)

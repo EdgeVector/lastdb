@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use super::managed_manifest::{InstallPlan, InstallStep};
 use super::str_err;
 use crate::app_run::{self, AppSandboxContext, ENV_BOUND_APP_SOCKETS};
-use lastdb_api::LaunchEnvironment;
 use crate::app_sandbox::{self, SandboxSpec, ENV_IN_APP_SANDBOX};
+use lastdb_api::LaunchEnvironment;
 
 #[path = "managed_step_log.rs"]
 mod log_file;
@@ -281,8 +281,13 @@ fn configure_restricted_env(
     sandboxed: bool,
 ) {
     cmd.env(LaunchEnvironment::LASTDB_HOME, step_paths.probe_home.path())
+        // The hook starts with a cleared environment and a disposable home.
+        .env("LASTDB_TELEMETRY", "off")
         .env("LASTDB_DATA_DIR", step_paths.probe_home.path())
-        .env(LaunchEnvironment::LASTDB_APP_DATA, &step_paths.ctx.paths.data_dir)
+        .env(
+            LaunchEnvironment::LASTDB_APP_DATA,
+            &step_paths.ctx.paths.data_dir,
+        )
         .env(LaunchEnvironment::TMPDIR, &step_paths.tmp)
         .env_remove("LASTDB_SOCKET");
     if phase == StepPhase::Registered {
@@ -290,7 +295,10 @@ fn configure_restricted_env(
         if step_paths.has_access
             && (step_paths.ctx.paths.bound || app_sandbox::allow_home_app_socket_fallback())
         {
-            cmd.env(LaunchEnvironment::LASTDB_SOCKET_PATH, &step_paths.ctx.paths.socket);
+            cmd.env(
+                LaunchEnvironment::LASTDB_SOCKET_PATH,
+                &step_paths.ctx.paths.socket,
+            );
         } else {
             cmd.env_remove(LaunchEnvironment::LASTDB_SOCKET_PATH);
         }

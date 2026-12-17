@@ -250,7 +250,7 @@ def check_hook_env(cli, directory, env, app, data, probe_home):
         default = Path.home() / folder
         if configured or default.is_dir():
             hook[variable] = configured or str(default)
-    hook.update(LASTDB_APP_ID=app, LASTDB_APP_SOURCE_DIR=str(directory),
+    hook.update(LASTDB_APP_ID=app, LASTDB_APP_SOURCE_DIR=str(directory), LASTDB_TELEMETRY="off",
                 LASTDB_HOME=str(probe_home), LASTDB_DATA_DIR=str(probe_home),
                 LASTDB_APP_DATA=str(data), TMPDIR=str(data / "tmp"),
                 LAST_STACK_SETUP_PRESERVE_SERVICES="1")

@@ -57,6 +57,12 @@ def dev_events(host, base, endpoint, install_id, check_events):
         check = json.loads(run(host, source, lastdb, "dev", "check", "--json"))
         require(check["ok"], f"dev check failed: {check}")
         wait_for(endpoint, 4, "dev check")
+        report = json.loads(run(host, source, lastdb, "dev", "status", "--json"))
+        require(len(report["nodes"]) == 1, "expected one dev session node")
+        directory = Path(report["nodes"][0]["home"]) / "telemetry"
+        require(not (directory / "install-id").exists() and not (directory / "last-daily").exists(),
+                "dev session status created usage state")
+        say("dev status after install and check: no session install id or daily count")
         git = ["git", "-c", "user.name=LastDB CI", "-c", "user.email=lastdb-ci@example.invalid"]
         run(host, source, "git", "init", "-q")
         run(host, source, "git", "remote", "add", "origin", ORIGIN)
