@@ -340,16 +340,18 @@ use db_routes::db_maintenance_route;
 /// Exercise the regular owner schema and app record paths inside an isolated fixture host.
 #[cfg(feature = "direct-r2-dev")]
 pub(crate) async fn write_direct_r2_fixture_record(host: &Host) -> Result<(), String> {
-    let request = serde_json::from_value(serde_json::json!({
-        "isolated_copy": true,
-        "schema": {
-            "name": "R2FixtureRecord",
-            "descriptive_name": "R2FixtureRecord",
-            "record_keys": {"primary": {"kind": "hash"}},
-            "fields": {"value": {"type": "string", "version": 1}}
-        }
-    }))
-    .map_err(|error| format!("invalid offline fixture schema request: {error}"))?;
+    use lastdb_api::{
+        DatabasesSchema, DeclaredField, SchemaFieldValueType, SchemaRecordKeyDefinition,
+        SchemaRecordKeyKind, SchemaRecordKeys, SeedSystemSchemaRequest,
+    };
+    let keys = SchemaRecordKeys::new(SchemaRecordKeyDefinition::new(SchemaRecordKeyKind::Hash));
+    let mut schema = DatabasesSchema::new("R2FixtureRecord".into(), keys);
+    schema.descriptive_name = Some(schema.name.clone());
+    let mut field = DeclaredField::new(SchemaFieldValueType::String);
+    field.version = Some(1);
+    schema.fields.insert("value".into(), field);
+    let mut request = SeedSystemSchemaRequest::new(schema);
+    request.isolated_copy = true;
     admin_routes::seed_system(request, host)
         .await
         .map_err(|error| format!("offline fixture schema failed: {error:?}"))?;
