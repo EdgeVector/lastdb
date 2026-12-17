@@ -8,6 +8,29 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use zeroize::Zeroizing;
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CreationEvent {
+    raw_path: &'static str,
+    request_context: RequestContext,
+    headers: std::collections::BTreeMap<&'static str, String>,
+    body: String,
+    #[serde(rename = "isBase64Encoded")]
+    is_base64_encoded: bool,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RequestContext {
+    domain_name: String,
+    http: HttpMethod,
+}
+
+#[derive(serde::Serialize)]
+struct HttpMethod {
+    method: &'static str,
+}
+
 impl DevGenesisJournal {
     pub(super) async fn verified_creation(
         &self,
@@ -72,15 +95,17 @@ impl DevGenesisJournal {
             body.as_bytes(),
         )
         .into_iter()
-        .collect::<std::collections::BTreeMap<_, _>>();
-        let event = serde_json::json!({
-            "version": "2.0",
-            "rawPath": path,
-            "requestContext": { "domainName": domain, "http": { "method": "POST", "path": path } },
-            "headers": headers,
-            "isBase64Encoded": false,
-            "body": body,
-        });
+        .collect();
+        let event = CreationEvent {
+            raw_path: path,
+            request_context: RequestContext {
+                domain_name: domain,
+                http: HttpMethod { method: "POST" },
+            },
+            headers,
+            body,
+            is_base64_encoded: false,
+        };
         let file = root.join("direct-r2-creation-request.json");
         let nonce = hex_lower(&rand::random::<[u8; 32]>());
         if !persist_new(&file, &nonce, &event)? {
