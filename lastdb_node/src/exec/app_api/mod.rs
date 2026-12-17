@@ -212,3 +212,6 @@ fn declared_reads() -> Option<Vec<String>> {
             .map(|names| names.iter().cloned().collect())
     })
 }
+
+#[cfg(feature = "direct-r2-dev")]
+pub(in crate::exec) use write::write_direct_r2_fixture_record;
