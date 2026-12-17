@@ -48,7 +48,6 @@ pub(super) async fn stage_second_writer(
     let host = Host::boot_for_restore(&home).await?;
     let result = write_second(
         &host,
-        &home,
         &scope,
         &owned_db,
         selected,
@@ -108,7 +107,6 @@ fn stage_exact_snapshot(
 
 async fn write_second(
     host: &Host,
-    home: &Path,
     scope: &SnapshotScope<'_>,
     owned: &OwnedDatabase,
     selected: SelectedSnapshot,
@@ -117,6 +115,7 @@ async fn write_second(
     write_record: &impl std::ops::AsyncFn(&Host, &str, &str) -> Result<(), String>,
 ) -> Result<(), String> {
     bootstrap::adopt(host, scope, owned, &selected).await?;
+    let home = &host.home;
     let id = &owned.database_id;
     let author = crate::database_author::of(home, id)
         .ok_or("writer B did not open its own native author")?;
