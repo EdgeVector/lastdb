@@ -92,6 +92,19 @@ impl OwnerTurn<'_> {
         roster: &StreamRegistry,
         progress: &mut OwnerProgress,
     ) -> Result<usize, String> {
+        let results = self.run_due(host, roster, progress, |_| true).await?;
+        Ok(results.iter().filter(|(_, moved)| *moved).count())
+    }
+
+    /// Check one file per due peer. Local publication is always eligible when
+    /// the coordinator runs, even if every remote reader is backing off.
+    pub(in crate::log_sync) async fn run_due(
+        &self,
+        host: &Host,
+        roster: &StreamRegistry,
+        progress: &mut OwnerProgress,
+        due: impl Fn(&str) -> bool,
+    ) -> Result<Vec<(String, bool)>, String> {
         let lock = engine::turn_lock(&host.home, self.database_id);
         let _guard = lock.lock().await;
         let database = host
@@ -126,8 +139,12 @@ impl OwnerTurn<'_> {
         let key = crate::host::owned::content_encryption_key(&seed, self.database_id)?;
         let owner = relay_protocol::r2_sync::owner_locator(&seed);
         let relay = RelayClient::for_host(host, self.attachment_relay)?;
-        let mut touched = 0;
+        let mut results = Vec::new();
         for stream in &roster.streams {
+            if stream.stream != ctx.device_hex && !due(&stream.stream) {
+                continue;
+            }
+            let mut moved = false;
             let cursor = cursor_of(&ctx, progress, stream)?;
             if stream.stream == ctx.device_hex {
                 let uploader = outgoing::direct::DirectUpload {
@@ -141,7 +158,7 @@ impl OwnerTurn<'_> {
                     let next = prepared.decoded.next();
                     save_progress(progress, self.cursor_file, next)?;
                     prepared.retire_after_commit(self.journal, next)?;
-                    touched += 1;
+                    moved = true;
                 }
             } else if let Some(file) = self
                 .read
@@ -157,11 +174,12 @@ impl OwnerTurn<'_> {
                     incoming::direct::apply_direct_bundle(&ctx, Some(&relay), &file).await?
                 {
                     save_progress(progress, self.cursor_file, next)?;
-                    touched += 1;
+                    moved = true;
                 }
             }
+            results.push((stream.stream.clone(), moved));
         }
-        Ok(touched)
+        Ok(results)
     }
 }
 
