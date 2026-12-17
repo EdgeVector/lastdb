@@ -95,15 +95,9 @@ fn load_home_keypair(home: &Path) -> Result<Option<Ed25519KeyPair>, String> {
 }
 
 pub fn seed_from_phrase(words: &str) -> Result<[u8; 32], String> {
-    let entropy = bip39::Mnemonic::parse(words.trim())
-        .map_err(|_| "Invalid recovery phrase".to_string())?
-        .to_entropy();
-    entropy.as_slice().try_into().map_err(|_| {
-        format!(
-            "Recovery phrase must encode 32 bytes, got {}",
-            entropy.len()
-        )
-    })
+    portable_formats::recovery::seed(words)
+        .map(|seed| *seed)
+        .map_err(|_| "Invalid recovery phrase".to_string())
 }
 
 pub fn account_from_phrase(phrase: &str) -> Result<AccountId, String> {

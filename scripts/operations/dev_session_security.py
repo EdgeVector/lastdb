@@ -324,6 +324,18 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
             and "future-rot-app" in [app["app_id"] for app in listed["apps"]],
             f"a rotation with an unknown statement member was not read: {listed['key_rotations']}")
 
+    # A future selector must not make the entire signed catalog unavailable.
+    future_rev = sign_revocation_entry(fut_k2, api, "future_selector", "opaque", app_id="future-rot-app")
+    write_catalog(index, catalog, api, seq, [entry3_k2, fut_entry], [entry3_k2, fut_entry],
+                  tarballs=tar_meta23, revocations=[rev_k1_by_k2, future_rev], key_rotations=[rot_k1_k2, fut_rot])
+    seq += 1
+    visible = json.loads(run(source, *exec_node, "list", APP, "--env", "prod", "--channel", "next",
+                             "--index", str(index), "--json"))
+    require(visible["sha"] == rev3, "a future revocation hid an unrelated publisher")
+    hidden = run(source, *exec_node, "list", "future-rot-app", "--env", "prod", "--channel", "next",
+                 "--index", str(index), "--json", expected=None, capture_err=True)
+    require("No app named 'future-rot-app'" in hidden, "a future selector left its app installable")
+
     # K1 -> K2 where K2 revokes K1 upgrades notes-demo.
     write_catalog(index, catalog, api, seq, [entry3_k2], [entry1, entry2_nogit, entry3_k2],
                   tarballs=tar_meta23, revocations=[rev_k1_by_k2], key_rotations=[rot_k1_k2])

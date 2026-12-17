@@ -986,8 +986,8 @@ adds it to the list and proves it from then on.
 `contracts/lastdb_api/src/version.rs`. An app asks `GET /app/v6/version`, on its own
 socket. The `AppVersionReply` carries the app API version, the node key, the
 build, and the list of extensions (open: a client ignores a
-name it does not know). A client asks `GET /app/v6/features` for the operations
-the node implements; there is no capability list. It does not carry
+name it does not know). A client asks `GET /app/v6/features` for the operations,
+actions and explicitly advertised request options the node implements. It does not carry
 `api_version`.
 
 <!-- contract: AppVersionReply -->
@@ -1879,6 +1879,21 @@ status. Both the list and the API reference come from the same action tables.
 On an earlier App API 6 node the map may be absent. Keep using the original
 API 6 actions you already rely on. Only offer a newer action when the node
 lists it. Support is separate from the app's permission to use it.
+
+The optional `request_options` map lists supported optional request fields by
+operation ID. For example, `request_options.read` can list `via` for key and
+range reads, and `request_options.write` can list `inline_file` for create
+and replace mutations. Check the request form in the contract as well.
+An absent map, operation or field means support has not been established.
+Only send an option that requires negotiation after the node advertises it.
+If discovery returns 404 on an older node, use baseline requests without
+the option. Handle other errors normally. An advertised option still requires
+the appropriate grant.
+
+The TypeScript SDK provides `requireRequestOption` for callers that need
+this check. After `checkVersion()`, pass the reply from `appFeatures()`,
+the operation ID and the field name. The helper throws if support is not
+advertised. Existing baseline calls continue to work without discovery.
 
 An optional operation gets its own route and reply type. Keep existing request
 and reply shapes closed and unchanged so installed clients continue to work.

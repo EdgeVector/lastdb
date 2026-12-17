@@ -321,7 +321,7 @@ async fn refuse_rollback(
     base: &super::snapshot_restore::SnapshotBase,
 ) -> Result<(), String> {
     let origin = super::snapshot_known::origin(&base.relay);
-    let floor = super::snapshot_known::known(&ctx.host.home, &ctx.database_id)
+    let floor = super::snapshot_known::known_checked(&ctx.host.home, &ctx.database_id)?
         .filter(|status| status.relay.as_deref() == Some(origin.as_str()))
         .and_then(|status| status.seq)
         .unwrap_or(0);

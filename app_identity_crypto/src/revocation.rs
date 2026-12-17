@@ -46,6 +46,9 @@ pub fn revocation_statement(
 /// Validate a revocation target selector and its value format.
 pub fn validate_revocation_target(target: &AppRevocationTarget) -> Result<(), String> {
     match target.target_type {
+        AppRevocationTargetType::Unknown(_) => {
+            return Err("unsupported revocation target type".into())
+        }
         AppRevocationTargetType::Version => {
             if target.value.is_empty()
                 || target.value.len() > 128
@@ -96,7 +99,10 @@ pub(crate) fn valid_revocation_reason(reason: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_statement_fields(statement: &AppRevocationStatement) -> Result<(), String> {
+fn validate_statement_fields(
+    statement: &AppRevocationStatement,
+    from_list: bool,
+) -> Result<(), String> {
     if statement.kind != APP_REVOCATION_KIND {
         return Err(format!(
             "unsupported revocation statement kind '{}'",
@@ -110,7 +116,11 @@ fn validate_statement_fields(statement: &AppRevocationStatement) -> Result<(), S
     if statement.api_version == 0 {
         return Err("revocation statement api_version must be positive".into());
     }
-    validate_revocation_target(&statement.target)?;
+    match &statement.target.target_type {
+        AppRevocationTargetType::Unknown(name)
+            if from_list && !name.is_empty() && !name.chars().any(char::is_control) => {}
+        _ => validate_revocation_target(&statement.target)?,
+    }
     if let Some(reason) = statement.reason.as_deref() {
         valid_revocation_reason(reason)?;
     }
@@ -139,7 +149,7 @@ pub fn sign_revocation(
         reason: reason.map(str::to_owned),
         revoked_at: revoked_at.to_owned(),
     };
-    validate_statement_fields(&statement)?;
+    validate_statement_fields(&statement, false)?;
     let bytes = canonicalize_typed(&statement)?;
     let sig = sign(root_key, &bytes);
     Ok(SignedAppRevocation {
@@ -153,7 +163,7 @@ fn verify_signer_and_sig(
     app_id: &str,
     signer_key: &str,
     raw_sig_b64: &str,
-    statement: &AppRevocationStatement,
+    bytes: &[u8],
 ) -> Result<(), String> {
     let signer_vk = verifying_key_from_base64(signer_key)
         .map_err(|e| format!("invalid revocation signer key for {app_id}: {e}"))?;
@@ -168,8 +178,7 @@ fn verify_signer_and_sig(
     let sig: [u8; SIGNATURE_LEN] = raw_sig
         .try_into()
         .map_err(|_| "revocation signature must be 64 bytes".to_owned())?;
-    let bytes = canonicalize_typed(statement)?;
-    verify(&signer_vk, &sig, &bytes)
+    verify(&signer_vk, &sig, bytes)
         .map_err(|_| format!("revocation signature does not verify for {app_id}"))
 }
 
@@ -180,12 +189,27 @@ pub fn verify_revocation(
     expected_channel: &str,
     expected_api_version: u32,
 ) -> Result<(), String> {
+    validate_revocation_target(&revocation.statement.target)?;
+    verify_list_revocation(revocation, expected_channel, expected_api_version)
+}
+
+/// List readers retain signed selectors that this version cannot issue.
+pub fn verify_list_revocation(
+    revocation: &SignedAppRevocation,
+    expected_channel: &str,
+    expected_api_version: u32,
+) -> Result<(), String> {
     let stmt = &revocation.statement;
-    validate_statement_fields(stmt)?;
+    validate_statement_fields(stmt, true)?;
     if stmt.channel != expected_channel || stmt.api_version != expected_api_version {
         return Err("revocation does not match catalogue channel and api_version".into());
     }
-    verify_signer_and_sig(&stmt.app_id, &revocation.signer_key, &revocation.sig, stmt)
+    verify_signer_and_sig(
+        &stmt.app_id,
+        &revocation.signer_key,
+        &revocation.sig,
+        &canonicalize_typed(stmt)?,
+    )
 }
 
 /// Return whether `revocation` applies to `entry` under direct publisher-key ownership.
@@ -194,7 +218,9 @@ pub fn revocation_matches_entry(revocation: &SignedAppRevocation, entry: &ListEn
     let stmt = &revocation.statement;
     let key_wide = matches!(
         stmt.target.target_type,
-        AppRevocationTargetType::DelegateKey | AppRevocationTargetType::PublisherKey
+        AppRevocationTargetType::DelegateKey
+            | AppRevocationTargetType::PublisherKey
+            | AppRevocationTargetType::Unknown(_)
     );
     if stmt.app_id != entry.app_id
         || (!key_wide && stmt.channel != entry.channel)
@@ -204,6 +230,7 @@ pub fn revocation_matches_entry(revocation: &SignedAppRevocation, entry: &ListEn
         return false;
     }
     match stmt.target.target_type {
+        AppRevocationTargetType::Unknown(_) => true,
         AppRevocationTargetType::Version => entry.app_version == stmt.target.value,
         AppRevocationTargetType::Sha => entry.sha == stmt.target.value,
         AppRevocationTargetType::DelegateKey => entry

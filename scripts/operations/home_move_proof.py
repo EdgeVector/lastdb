@@ -305,7 +305,9 @@ def prove(args, relay, out, work, run):
     if not relay.deployed:
         left = [n for n, i in old_ids.items() if (relay.data / "logs" / i).exists()]
         require(not left, f"the relay holds something under an old id: {left}")
-    restored.restore(phrase, databases=tuple(i for n, i in new_ids.items() if n != "(default)"))
+    # Phone keyboards can capitalize the first word or insert extra spaces.
+    entered = "  ".join(phrase.split()).capitalize()
+    restored.restore(entered, databases=tuple(i for n, i in new_ids.items() if n != "(default)"))
     restored.start()
     held = databases(restored.node)
     require(set(new_ids.values()) <= set(held.values()), f"the restored home holds {held}, not every new id {new_ids}")

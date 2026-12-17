@@ -170,7 +170,9 @@ pub enum MailboxError {
     PaymentRequired,
     /// The object is larger than its kind cap.
     SizeExceeded,
-    /// HTTP 429, including the storage quota refusal.
+    /// The mailbox storage quota is exhausted.
+    StorageFull,
+    /// HTTP 429 for a temporary rate limit.
     RateLimited,
     /// The HTTP exchange did not complete.
     Transport,
@@ -204,6 +206,7 @@ impl fmt::Display for MailboxError {
             Self::CrossAccount => f.write_str("deliver object belongs to another account"),
             Self::PaymentRequired => f.write_str("mailbox upload requires a paid account"),
             Self::SizeExceeded => f.write_str("mailbox object exceeds its size cap"),
+            Self::StorageFull => f.write_str("mailbox storage quota is exhausted"),
             Self::RateLimited => f.write_str("mailbox upload is rate limited"),
             Self::Transport => f.write_str("mailbox transport failed"),
             Self::Status(code) => write!(f, "mailbox request failed: {code}"),

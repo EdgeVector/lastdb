@@ -160,7 +160,7 @@ pub struct OriginAppFile {
 }
 
 /// Entry kind recorded inside [`TarballManifestEntryFile`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TarballEntryKindFile {
@@ -168,6 +168,12 @@ pub enum TarballEntryKindFile {
     Dir,
     Symlink,
 }
+
+read_stored_enum!(TarballEntryKindFile, "tarball entry kind", {
+    "file" => File,
+    "dir" => Dir,
+    "symlink" => Symlink,
+});
 
 /// One unpacked file, directory, or symlink entry inside [`TarballManifestFile`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

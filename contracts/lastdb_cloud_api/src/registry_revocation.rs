@@ -9,10 +9,9 @@ use serde::{Deserialize, Serialize};
 pub const APP_REVOCATION_KIND: &str = "lastdb:app-revocation:v1";
 
 /// Target kind named inside a signed app revocation statement.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "snake_case")]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename_all = "snake_case"))]
 pub enum AppRevocationTargetType {
     /// Revoke one published `app_version`.
     Version,
@@ -22,18 +21,46 @@ pub enum AppRevocationTargetType {
     DelegateKey,
     /// Revoke all releases signed under one compromised root `publisher_key`.
     PublisherKey,
+    /// A future selector, retained verbatim for signature verification and fail-closed enforcement.
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown(String),
 }
 
 impl AppRevocationTargetType {
     /// Wire string representation of this revocation target kind.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Version => "version",
             Self::Sha => "sha",
             Self::DelegateKey => "delegate_key",
             Self::PublisherKey => "publisher_key",
+            Self::Unknown(value) => value,
         }
+    }
+}
+
+impl From<String> for AppRevocationTargetType {
+    fn from(value: String) -> Self {
+        match value.as_str() {
+            "version" => Self::Version,
+            "sha" => Self::Sha,
+            "delegate_key" => Self::DelegateKey,
+            "publisher_key" => Self::PublisherKey,
+            _ => Self::Unknown(value),
+        }
+    }
+}
+
+impl Serialize for AppRevocationTargetType {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for AppRevocationTargetType {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::from)
     }
 }
 
@@ -63,9 +90,8 @@ pub struct AppRevocationStatement {
     pub revoked_at: String,
 }
 
-/// Revocations stay closed: a reader rebuilds the statement bytes to verify it, and a list that
-/// carries a revocation this build cannot read is refused as a whole rather than read without
-/// it. A new revocation form goes in a new list tree.
+/// A signed list retains unknown selector names for verification. An authenticated unknown
+/// selector blocks the publisher's affected app. Malformed statements still refuse the list.
 ///
 /// Root-signed revocation statement carried in `POST /v5/apps/{app_id}/revoke`
 /// and in top-level `revocations` of signed app lists.

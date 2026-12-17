@@ -52,6 +52,15 @@ pub(in crate::exec) fn app_features() -> lastdb_api::AppFeaturesReply {
     lastdb_api::AppFeaturesReply {
         operations,
         actions: Some(actions),
+        // These names describe request fields on the read and write item forms.
+        request_options: Some(
+            [
+                ("read".to_owned(), vec!["via".to_owned()]),
+                ("write".to_owned(), vec!["inline_file".to_owned()]),
+            ]
+            .into_iter()
+            .collect(),
+        ),
     }
 }
 

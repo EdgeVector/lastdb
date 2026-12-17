@@ -296,13 +296,18 @@ pub struct ReplayStreamHeadRow {
 }
 
 /// Origin of a [`SchemaRetentionPolicyRow`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RetentionSourceRow {
     Operator,
     Manifest,
 }
+
+read_stored_enum!(RetentionSourceRow, "retention source", {
+    "operator" => Operator,
+    "manifest" => Manifest,
+});
 
 impl RetentionSourceRow {
     /// Wire/display string for this retention policy source.

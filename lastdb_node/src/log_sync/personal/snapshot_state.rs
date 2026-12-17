@@ -94,6 +94,18 @@ impl RequestFiles {
             .filter(|nonce| is_valid_nonce(nonce))
     }
 
+    fn check_previous(&self, home: &Path, database_id: &str) -> Result<(), String> {
+        let path = file_of(home, database_id, self.result);
+        if let Some(bytes) = disk::read_limited(&path, LAST_LIMIT)
+            .map_err(|_| format!("cannot read the existing {} result", self.what))?
+        {
+            serde_json::from_slice::<disk_format::dto_sync::AsyncOpResultFile>(&bytes).map_err(
+                |_| format!("unreadable {} result may require a newer LastDB", self.what),
+            )?;
+        }
+        Ok(())
+    }
+
     /// Ask now. Returns the database id and the nonce that names the request.
     pub(super) fn ask(
         &self,
@@ -115,6 +127,7 @@ impl RequestFiles {
         if host.relay_base_url().is_none() {
             return Err("no relay is configured for this home".into());
         }
+        self.check_previous(&host.home, &database_id)?;
         let nonce = uuid::Uuid::new_v4().simple().to_string();
         let _ = disk::remove_private(&file_of(&host.home, &database_id, self.result));
         let _ = disk::remove_private(&file_of(&host.home, &database_id, self.error));
@@ -175,9 +188,11 @@ impl RequestFiles {
         nonce: &str,
         report: &T,
     ) -> Result<(), String> {
+        let path = file_of(home, database_id, self.result);
+        self.check_previous(home, database_id)?;
         let answer = report.result(nonce);
         let bytes = serde_json::to_vec(&answer).map_err(|_| "cannot encode the report")?;
-        disk::write_private(&file_of(home, database_id, self.result), &bytes)
+        disk::write_private(&path, &bytes)
             .map_err(|_| format!("cannot record the {} result", self.what))?;
         self.retire(home, database_id, nonce)
             .map_err(|_| format!("cannot retire the {} request", self.what))

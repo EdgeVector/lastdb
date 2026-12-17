@@ -9,7 +9,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use app_identity_crypto::{verify_revocation, SignedAppKeyRotation, SignedAppRevocation};
+use app_identity_crypto::{verify_list_revocation, SignedAppKeyRotation, SignedAppRevocation};
 
 use super::str_err;
 
@@ -33,7 +33,7 @@ pub(super) fn merge_and_persist(
     let initial_len = retained.len();
 
     for rev in prior_cached.iter().chain(current.iter()) {
-        verify_revocation(rev, channel, api)?;
+        verify_list_revocation(rev, channel, api)?;
         if !retained.contains(rev) {
             retained.push(rev.clone());
         }
@@ -115,7 +115,7 @@ fn read_verified(path: &Path, channel: &str, api: u32) -> Result<Vec<SignedAppRe
         .map_err(|e| format!("invalid retained revocations cache: {e}"))?;
     let mut verified = Vec::with_capacity(stored.len());
     for rev in stored {
-        verify_revocation(&rev, channel, api)?;
+        verify_list_revocation(&rev, channel, api)?;
         if !verified.contains(&rev) {
             verified.push(rev);
         }

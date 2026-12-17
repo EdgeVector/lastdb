@@ -284,6 +284,7 @@ pub(super) fn refuse(error: MailboxError) -> HostError {
         MailboxError::WriteOnce => ErrorCode::Conflict,
         MailboxError::PaymentRequired | MailboxError::CrossAccount => ErrorCode::PermissionDenied,
         MailboxError::SizeExceeded => ErrorCode::TooLarge,
+        MailboxError::StorageFull => ErrorCode::StorageFull,
         MailboxError::Transport | MailboxError::RateLimited => ErrorCode::Busy,
         MailboxError::Status(status) if status >= 500 => ErrorCode::Busy,
         _ => ErrorCode::InvalidRequest,

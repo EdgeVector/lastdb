@@ -9,8 +9,8 @@ use crate::list_entry::read_entries;
 pub use crate::list_entry::{release_statement, sign_release};
 use crate::{
     list_compat::check_release_identities, rotation::read_rotations, tarball::decode_tarballs,
-    verify_detached_index_signature, verify_index_envelope, verify_revocation,
-    SignedAppKeyRotation, VerifyingKey, LIST_CHANNELS, MAX_LIST_BYTES,
+    verify_detached_index_signature, verify_index_envelope, SignedAppKeyRotation, VerifyingKey,
+    LIST_CHANNELS, MAX_LIST_BYTES,
 };
 use lastdb_cloud_api::decode::Readable;
 use lastdb_cloud_api::registry::{
@@ -61,9 +61,7 @@ pub struct LoadedInterfaceList {
 }
 
 /// A [`lastdb_cloud_api::registry::VersionedInterfaceListDoc`] read member by member: a
-/// member this build cannot read is skipped, not a reason to refuse the list. Revocations stay
-/// whole: a list whose revocation this build cannot read is refused, so no revoked release is
-/// installed for want of reading its revocation.
+/// member this build cannot read is skipped. Revocations must all verify.
 #[derive(Deserialize)]
 struct ListDocMembers {
     kind: String,
@@ -172,7 +170,7 @@ fn validate_and_decode_list(
     let mut skipped = 0;
     let key_rotations = read_rotations(doc.key_rotations, &mut skipped)?;
     for revocation in &doc.revocations {
-        verify_revocation(revocation, channel, api_version)?;
+        crate::revocation::verify_list_revocation(revocation, channel, api_version)?;
     }
     let mut apps = Vec::with_capacity(doc.apps.len());
     let mut seen_apps = HashSet::new();
