@@ -85,9 +85,9 @@ fn endpoint(var: &str) -> Result<reqwest::Url, String> {
 fn pinned_id(var: &str, len: usize, hex: bool) -> Result<String, String> {
     let id = std::env::var(var).map_err(|_| "missing independently pinned DEV endpoint ID")?;
     if id.len() != len
-        || !id.bytes().all(|c| {
-            c.is_ascii_digit() || (c.is_ascii_lowercase() && (!hex || c <= b'f'))
-        })
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (c.is_ascii_lowercase() && (!hex || c <= b'f')))
     {
         return Err("invalid independently pinned DEV endpoint ID".into());
     }
