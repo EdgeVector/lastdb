@@ -180,6 +180,24 @@ jobs:
             -- -D warnings -A clippy::disallowed_methods -A clippy::disallowed_types
       - name: cargo clippy (opt-in direct R2 node)
         run: cargo clippy --locked -p lastdb_node --features direct-r2-dev --lib --bin direct_r2_restore_proof --bin direct_r2_genesis_proof -- -D warnings
+      - name: Direct R2 native genesis and first record (offline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked -p lastdb_node --features direct-r2-dev --bin direct_r2_genesis_proof
+          # Assemble from the local executable and its loader. No registry,
+          # workspace mount, provider configuration or identity enters the image.
+          root="$(mktemp -d "$RUNNER_TEMP/direct-genesis.XXXXXXXX")"
+          install -m 0755 target/debug/direct_r2_genesis_proof "$root/proof"
+          ldd "$root/proof" | awk '/=> \// { print $3 } $1 ~ /^\// { print $1 }' |
+            xargs -r cp -L --parents -t "$root" --
+          image="$(cd "$root" && tar -cf - proof lib* | docker import -)"
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 65534:65534 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 \
+            --tmpfs /fixture:rw,noexec,nosuid,nodev,uid=65534,gid=65534,mode=0700 \
+            -e LASTDB_ISOLATED_COPY=1 -e HOME=/tmp -e LASTDB_HOME=/fixture -e LASTDB_DIRECT_R2_PROOF=1 \
+            "$image" /proof /fixture
       - name: cargo clippy (lastdb_ffi optional features)
         run: |
           cargo clippy --locked -p lastdb_ffi --features embedded,proofs --lib --bins \

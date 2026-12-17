@@ -268,7 +268,10 @@ pub async fn stage_dev_native_genesis(
 ///
 /// # Errors
 /// Refuses nonempty directories, missing native creation or unverified snapshots.
-pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String, String> {
+pub(crate) async fn stage_dev_genesis_fixture(
+    root: &std::path::Path,
+    write_record: impl std::ops::AsyncFnOnce(&crate::host::Host) -> Result<(), String>,
+) -> Result<String, String> {
     use crate::log_sync::direct_r2::{DevPaths, OwnerProgress};
     use relay_protocol::r2_sync::RegisteredStream;
     use std::{
@@ -344,6 +347,8 @@ pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String,
         if replay.database_id != id {
             return Err("direct R2 genesis fixture journal identity changed".into());
         }
+        write_record(&host).await?;
+        stage_first_record(&host, id, &roster, &paths).await?;
         let binding = FixtureScope {
             account_id: hex_lower(&Sha256::digest(identity.signer.as_bytes())[..16]),
             signer: identity.signer.to_hex(),
@@ -373,4 +378,21 @@ struct FixtureScope<'a> {
     signer: String,
     owner_locator: String,
     database: &'a str,
+}
+
+async fn stage_first_record(
+    host: &crate::host::Host,
+    id: &str,
+    roster: &StreamRegistry,
+    paths: &crate::log_sync::direct_r2::DevPaths,
+) -> Result<(), String> {
+    let bundle =
+        crate::log_sync::direct_r2::stage_dev_first_bundle(host, id, roster, paths).await?;
+    let next = bundle.decoded.next();
+    if next.next_bundle_index.get() != 2 || next.next_mutation_seq <= 2 {
+        return Err(
+            "offline fixture did not separate the file index from native edit sequence".into(),
+        );
+    }
+    Ok(())
 }

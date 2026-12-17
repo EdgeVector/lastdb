@@ -1,7 +1,7 @@
 //! Materialize signed snapshot files into a new, unpublished native data directory.
 
 use std::fs::OpenOptions;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::os::unix::fs::OpenOptionsExt;
 
 use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
@@ -49,8 +49,13 @@ impl SnapshotScope<'_> {
         }
         let max = max_bytes(file)?;
         let mut plain = Vec::with_capacity(max);
-        cut.open_file(Path::new(&file.path))
-            .map_err(|error| error.to_string())?
+        // Pinned marker handles share their offset with the inventory reader.
+        // Start at byte zero even on a second preparation of this same cut.
+        let mut source = cut
+            .open_file(Path::new(&file.path))
+            .map_err(|error| error.to_string())?;
+        source.rewind().map_err(|error| error.to_string())?;
+        source
             .take(file.bytes + 1)
             .read_to_end(&mut plain)
             .map_err(|error| error.to_string())?;
