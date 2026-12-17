@@ -272,8 +272,8 @@ pub async fn stage_dev_native_genesis(
 /// Refuses nonempty directories, missing native creation or unverified snapshots.
 pub(crate) async fn stage_dev_genesis_fixture(
     root: &std::path::Path,
-    seed_schema: impl std::ops::AsyncFnOnce(&crate::host::Host) -> Result<(), String>,
-    write_record: impl std::ops::AsyncFn(&crate::host::Host, &str) -> Result<(), String>,
+    seed_schema: impl std::ops::AsyncFn(&crate::host::Host, &str) -> Result<(), String>,
+    write_record: impl std::ops::AsyncFn(&crate::host::Host, &str, &str) -> Result<(), String>,
 ) -> Result<String, String> {
     use crate::log_sync::direct_r2::{DevPaths, OwnerProgress};
     use relay_protocol::r2_sync::RegisteredStream;
@@ -304,7 +304,6 @@ pub(crate) async fn stage_dev_genesis_fixture(
         .open(root.join(crate::host::IDENTITY_KEY_FILE))
         .and_then(|mut file| file.write_all(seed.as_ref()).and_then(|()| file.sync_all()))
         .map_err(|_| "cannot stage fixture identity")?;
-    second::prepare_fixture_baseline(root, seed_schema).await?;
     let host = crate::host::Host::boot_for_restore(root).await?;
     let result: Result<String, String> = async {
         let id = host.owned.default_id();
@@ -351,10 +350,18 @@ pub(crate) async fn stage_dev_genesis_fixture(
         if replay.database_id != id {
             return Err("direct R2 genesis fixture journal identity changed".into());
         }
-        write_record(&host, "writer-a-first").await?;
-        write_record(&host, "writer-a-second").await?;
-        let first_stream = second::stage_first_record(&host, id, &roster, &paths).await?;
-        second::stage_second_writer(root, &seed, &replay, &first_stream, &write_record).await?;
+        let first_stream =
+            second::stage_first_writer(&host, id, &roster, &paths, &seed_schema, &write_record)
+                .await?;
+        second::stage_second_writer(
+            root,
+            &seed,
+            &replay,
+            &first_stream,
+            &seed_schema,
+            &write_record,
+        )
+        .await?;
         let binding = FixtureScope {
             account_id: hex_lower(&Sha256::digest(identity.signer.as_bytes())[..16]),
             signer: identity.signer.to_hex(),

@@ -339,13 +339,13 @@ use db_routes::db_maintenance_route;
 
 /// Exercise the regular owner schema and app record paths inside an isolated fixture host.
 #[cfg(feature = "direct-r2-dev")]
-async fn seed_direct_r2_fixture_schema(host: &Host) -> Result<(), String> {
+async fn seed_direct_r2_fixture_schema(host: &Host, schema_name: &str) -> Result<(), String> {
     use lastdb_api::{
         DatabasesSchema, DeclaredField, SchemaFieldValueType, SchemaRecordKeyDefinition,
         SchemaRecordKeyKind, SchemaRecordKeys, SeedSystemSchemaRequest,
     };
     let keys = SchemaRecordKeys::new(SchemaRecordKeyDefinition::new(SchemaRecordKeyKind::Hash));
-    let mut schema = DatabasesSchema::new("R2FixtureRecord".into(), keys);
+    let mut schema = DatabasesSchema::new(schema_name.into(), keys);
     schema.descriptive_name = Some(schema.name.clone());
     let mut field = DeclaredField::new(SchemaFieldValueType::String);
     field.version = Some(1);
@@ -384,5 +384,5 @@ pub async fn write_direct_r2_fixture_append(host: &Host) -> Result<(), String> {
     {
         return Err("direct R2 fixture append requires explicit isolated proof flags".into());
     }
-    app_api::write_direct_r2_fixture_record(host, "writer-a-append").await
+    app_api::write_direct_r2_fixture_record(host, "R2FixtureRecord", "writer-a-append").await
 }
