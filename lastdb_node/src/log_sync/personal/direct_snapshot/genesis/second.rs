@@ -18,7 +18,8 @@ pub(super) async fn stage_second_writer(
     seed: &[u8; 32],
     journal: &DevGenesisJournal,
     first_stream: &str,
-    write_record: &impl std::ops::AsyncFn(&Host, &str) -> Result<(), String>,
+    seed_schema: &impl std::ops::AsyncFn(&Host, &str) -> Result<(), String>,
+    write_record: &impl std::ops::AsyncFn(&Host, &str, &str) -> Result<(), String>,
 ) -> Result<(), String> {
     let home = root.join("direct-r2-writer-b");
     std::fs::DirBuilder::new()
@@ -47,11 +48,11 @@ pub(super) async fn stage_second_writer(
     let host = Host::boot_for_restore(&home).await?;
     let result = write_second(
         &host,
-        &home,
         &scope,
         &owned_db,
         selected,
         first_stream,
+        seed_schema,
         write_record,
     )
     .await;
@@ -106,14 +107,15 @@ fn stage_exact_snapshot(
 
 async fn write_second(
     host: &Host,
-    home: &Path,
     scope: &SnapshotScope<'_>,
     owned: &OwnedDatabase,
     selected: SelectedSnapshot,
     first_stream: &str,
-    write_record: &impl std::ops::AsyncFn(&Host, &str) -> Result<(), String>,
+    seed_schema: &impl std::ops::AsyncFn(&Host, &str) -> Result<(), String>,
+    write_record: &impl std::ops::AsyncFn(&Host, &str, &str) -> Result<(), String>,
 ) -> Result<(), String> {
     bootstrap::adopt(host, scope, owned, &selected).await?;
+    let home = &host.home;
     let id = &owned.database_id;
     let author = crate::database_author::of(home, id)
         .ok_or("writer B did not open its own native author")?;
@@ -140,8 +142,9 @@ async fn write_second(
         metadata_journal: home.join("metadata.json"),
     };
     progress.persist(&paths.cursor_file)?;
-    write_record(host, "writer-b-first").await?;
-    write_record(host, "writer-b-second").await?;
+    seed_schema(host, "R2FixtureWriterBRecord").await?;
+    write_record(host, "R2FixtureWriterBRecord", "writer-b-first").await?;
+    write_record(host, "R2FixtureWriterBRecord", "writer-b-second").await?;
     let staged = stage_first_record(host, id, &roster, &paths).await?;
     if staged != stream {
         return Err("writer B did not stage its own native stream".into());
@@ -166,19 +169,6 @@ pub(super) async fn stage_first_record(
     Ok(next.stream.to_hex())
 }
 
-// Setup the local schema before enabling the accepted spool. Subsequent writes are authored
-// normally; the verified baseline cut must have no pending or advanced writer cursor.
-pub(super) async fn prepare_fixture_baseline(
-    root: &std::path::Path,
-    seed_schema: impl std::ops::AsyncFnOnce(&crate::host::Host) -> Result<(), String>,
-) -> Result<(), String> {
-    let host = crate::host::Host::boot(root).await?;
-    let seeded = seed_schema(&host).await;
-    let closed = host.shutdown_databases().await;
-    seeded?;
-    closed
-}
-
 pub(super) fn persist_fixture_scope(
     root: &Path,
     binding: &super::FixtureScope<'_>,
@@ -189,4 +179,18 @@ pub(super) fn persist_fixture_scope(
         return Err("direct R2 fixture scope already exists".into());
     }
     Ok(())
+}
+
+pub(super) async fn stage_first_writer(
+    host: &Host,
+    id: &str,
+    roster: &StreamRegistry,
+    paths: &DevPaths,
+    seed_schema: &impl std::ops::AsyncFn(&Host, &str) -> Result<(), String>,
+    write_record: &impl std::ops::AsyncFn(&Host, &str, &str) -> Result<(), String>,
+) -> Result<String, String> {
+    seed_schema(host, "R2FixtureRecord").await?;
+    write_record(host, "R2FixtureRecord", "writer-a-first").await?;
+    write_record(host, "R2FixtureRecord", "writer-a-second").await?;
+    stage_first_record(host, id, roster, paths).await
 }
