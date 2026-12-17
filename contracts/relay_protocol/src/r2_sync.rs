@@ -9,9 +9,15 @@ use sha2::{Digest, Sha256};
 
 mod bundle;
 mod crypto;
+mod write;
 pub use bundle::{decode_bundle, BundleCursor, BundleIndex, DecodedBundle, FIRST_BUNDLE_INDEX};
 pub use crypto::{
     open_object, owner_locator, seal_object, sign_metadata, snapshot_file_id, verify_metadata,
+};
+
+pub use write::{
+    WriteBegin, WriteBeginAnswer, WriteCommit, WriteCommitAnswer, WriteCondition, WriteReceipt,
+    WriteTarget, WRITE_BEGIN_PATH, WRITE_COMMIT_PATH,
 };
 
 use crate::{is_hex64, validate_entries_structure, SnapshotFileEntry};
