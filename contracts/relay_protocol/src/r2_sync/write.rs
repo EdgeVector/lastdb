@@ -123,7 +123,8 @@ fn valid_strong_etag(etag: &str) -> bool {
         .and_then(|s| s.strip_suffix('"'))
         .is_some_and(|s| {
             (1..=128).contains(&s.len())
-                && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         })
 }
 
@@ -136,7 +137,7 @@ pub struct WriteBegin {
     pub upload_id: String,
     pub bytes: u64,
     /// Lowercase SHA-256 over the exact ciphertext to upload.
-    pub sha256: String,
+    pub blob_id: String,
     pub condition: WriteCondition,
 }
 
@@ -147,7 +148,7 @@ impl WriteBegin {
     /// Rejects invalid lengths, digest, identifiers, condition or signed scope.
     pub fn validate(&self, signed_scope: &str) -> Result<ObjectKey, String> {
         nonzero(self.bytes)?;
-        hex(&self.sha256)?;
+        hex(&self.blob_id)?;
         self.condition.validate(&self.target)?;
         validate_write_scope(
             &self.owner_locator,
@@ -199,7 +200,7 @@ fn validate_write_scope(
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WriteReceipt {
     pub bytes: u64,
-    pub sha256: String,
+    pub blob_id: String,
     pub etag: String,
 }
 
@@ -217,7 +218,9 @@ pub enum WriteBeginAnswer {
 pub enum WriteCommitAnswer {
     /// Authoritative absence, or the prior matching ETag is still visible. Retry exact bytes.
     Pending,
-    Committed { receipt: WriteReceipt },
+    Committed {
+        receipt: WriteReceipt,
+    },
     /// Another object occupies the key. Do not advance the file cursor.
     Conflict,
 }
