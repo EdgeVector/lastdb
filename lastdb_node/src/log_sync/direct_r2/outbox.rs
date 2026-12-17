@@ -202,7 +202,7 @@ pub(super) fn sync_parent(path: &Path) -> io::Result<()> {
     File::open(parent)?.sync_all()
 }
 
-pub(super) fn persist_new(
+pub(in crate::log_sync) fn persist_new(
     path: &Path,
     upload_id: &str,
     value: &impl Serialize,

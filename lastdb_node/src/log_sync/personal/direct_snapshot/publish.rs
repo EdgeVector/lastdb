@@ -13,6 +13,12 @@ pub(in crate::log_sync) struct PreparedSnapshot {
     pub latest_object: (ObjectKey, Vec<u8>),
 }
 
+pub(in crate::log_sync) struct PreparedGenesis {
+    pub streams: (ObjectKey, Vec<u8>),
+    pub snapshot: PreparedSnapshot,
+    pub owner_inventory: (ObjectKey, Vec<u8>),
+}
+
 pub(in crate::log_sync) fn inventory(
     cut: &DatabaseSnapshot,
 ) -> Result<Vec<SnapshotFileEntry>, String> {
@@ -29,6 +35,41 @@ impl SnapshotScope<'_> {
         let path = ObjectKey::owner_inventory(&self.locator)?;
         let bytes = self.write_metadata(&path, self.seed, inventory)?;
         Ok((path, bytes))
+    }
+
+    /// Prepare the discovery and navigation metadata of one new disposable owner database.
+    /// Confirm snapshot files and the manifest before publishing latest. Publish inventory last,
+    /// after both navigation objects are confirmed. Stage these exact bytes before any upload.
+    pub(in crate::log_sync) fn prepare_genesis(
+        &self,
+        owned: &OwnedDatabase,
+        captured: &CapturedOwnerSnapshot,
+        roster: &StreamRegistry,
+    ) -> Result<PreparedGenesis, String> {
+        roster.validate()?;
+        if roster.revision != 1 || roster.streams.is_empty() {
+            return Err("direct R2 genesis requires an initial nonempty writer registry".into());
+        }
+        let manifest = captured.manifest();
+        if manifest.cursors.iter().any(|cursor| {
+            cursor.next_bundle_index != relay_protocol::r2_sync::FIRST_BUNDLE_INDEX
+                || cursor.last_entry_id.is_some()
+        }) {
+            return Err("direct R2 genesis refuses a cut with published bundles".into());
+        }
+        let snapshot = self.prepare(owned, captured, roster, None, |_, _, _| false)?;
+        let key = db_key(self.seed, &owned.database_id)?;
+        let streams = ObjectKey::streams(&self.locator, &owned.database_id)?;
+        let streams_bytes = self.write_metadata(&streams, &key, roster)?;
+        let owner_inventory = self.prepare_inventory(&OwnerInventory {
+            revision: 1,
+            databases: vec![owned.clone()],
+        })?;
+        Ok(PreparedGenesis {
+            streams: (streams, streams_bytes),
+            snapshot,
+            owner_inventory,
+        })
     }
 
     /// Prepare a snapshot from a complete native cut. The caller supplies signed ancestry
