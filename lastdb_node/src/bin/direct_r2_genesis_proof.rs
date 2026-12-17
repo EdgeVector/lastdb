@@ -38,14 +38,15 @@ fn run() -> Result<(), String> {
         }
         if exchange {
             let started = std::time::Instant::now();
-            let requests = tokio::time::timeout(
+            let run = lastdb_node::exec::exchange_dev_fixture(&root);
+            let (requests, metrics) = tokio::time::timeout(
                 std::time::Duration::from_secs(420),
-                lastdb_node::exec::exchange_dev_fixture(&root),
+                lastdb_node::log_sync::direct_r2::measure_exchange(run),
             )
             .await
             .map_err(|_| "DEV exchange timed out, preserve the fixture")?
             .map_err(|_| "DEV exchange unconfirmed, preserve the fixture")?;
-            println!("Verified two writers, three files, fresh restore and record convergence in {} ms, {requests} final restore tail requests", started.elapsed().as_millis());
+            println!("Verified two writers, three files, fresh restore and record convergence in {} ms, {requests} final restore tail requests. {metrics}", started.elapsed().as_millis());
             return Ok(());
         }
         if publish {

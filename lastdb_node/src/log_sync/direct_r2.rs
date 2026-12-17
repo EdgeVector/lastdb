@@ -4,6 +4,7 @@
 
 mod driver;
 mod metadata;
+pub(in crate::log_sync) mod metrics;
 mod navigation;
 mod outbox;
 mod read;
@@ -19,6 +20,7 @@ pub use super::personal::direct_snapshot::genesis::{stage_dev_native_genesis, De
 pub use super::personal::direct_turn::{stage_dev_first_bundle, OwnerProgress, OwnerTurn};
 pub use driver::{require_dev_root, DevDriver, DevDriverConfig, DevPaths, DevSchedule, DevStep};
 pub use metadata::MetadataIntent;
+pub use metrics::measure_exchange;
 pub use navigation::{verify_floor, Navigation, NavigationCache, RosterUpdate};
 pub(in crate::log_sync) use outbox::persist_new;
 pub use outbox::{PendingBundle, PreparedBundle};

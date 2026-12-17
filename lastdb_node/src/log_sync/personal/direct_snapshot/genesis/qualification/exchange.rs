@@ -1,6 +1,7 @@
 //! Single bounded two-writer exchange and fresh third-device recovery.
 use super::{runner_scope, DevGenesisJournal, Host, OwnerProgress, SnapshotScope};
 use crate::host::IDENTITY_KEY_FILE;
+use crate::log_sync::direct_r2::metrics::{record, Event};
 use crate::log_sync::direct_r2::{
     restore_dev_through, DevDriver, DevDriverConfig, DevPaths, DevRestorePermit, DevSchedule,
     DirectWriter,
@@ -134,9 +135,11 @@ impl Exchange<'_> {
             // B reads A's record, replaces it once and publishes B/1. A
             // consumes B/1 before editing, so the final value is causal.
             edit(&second, "offline direct R2", Some("writer B")).await?;
+            record(Event::Edited);
             advance(&mut b, &second).await?;
             advance(&mut a, first).await?;
             edit(first, "writer B", Some("writer A again")).await?;
+            record(Event::Edited);
             advance(&mut a, first).await?;
             advance(&mut b, &second).await?;
             edit(&second, "writer A again", None).await?;
