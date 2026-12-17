@@ -168,6 +168,15 @@ pub(super) async fn include(
             rows.insert(row.id, row.name.ok_or("missing owned database name")?);
         }
     }
+    // A signed local history or old manifest can outlive a cloud copy.
+    // Keep legacy labels only for IDs still owned here. Keep the old
+    // snapshot-only path when the relay predates account discovery.
+    if !rows.is_empty() {
+        let seed = Zeroizing::new(key.to_bytes());
+        if let Some(directory) = super::account::discover(&client.base, &seed).await? {
+            rows.retain(|id, _| directory.siblings.contains_key(id));
+        }
+    }
     if rows.is_empty() {
         return Ok(Vec::new());
     }

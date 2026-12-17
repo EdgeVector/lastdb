@@ -26,6 +26,11 @@ pub(super) fn run(home: &Path, args: &super::CloudDatabasesArgs) -> Result<(), S
     let base = cloud::relay_base_url(home).ok_or("connect to a cloud account first")?;
     let relay = cloud::validate_relay_url(&base)?;
     if let Some(saved) = cloud::load_verified_cloud_credentials(home)? {
+        if lastdb_node::profile::endpoints::Environment::explicit_from_env()
+            .is_some_and(|env| env != saved.env)
+        {
+            return Err("LASTDB_ENV conflicts with the connected cloud account".into());
+        }
         if saved
             .expected_account_id
             .as_deref()
@@ -60,10 +65,15 @@ pub(super) fn run(home: &Path, args: &super::CloudDatabasesArgs) -> Result<(), S
             println!("No cloud databases found.");
         }
         for row in report.databases {
-            println!("{}  {}  {}", row.database_id, row.name, row.state);
+            let state = if row.state == "active" && row.delete_after_ms != 0 {
+                "deletion scheduled"
+            } else {
+                row.state.as_str()
+            };
+            println!("{}  {}  {state}", row.database_id, row.name);
             for (reason, deadline) in [
                 ("Owner deletion eligible", row.delete_after_ms),
-                ("Billing retention ends", row.billing_after_ms),
+                ("Billing recovery window ends", row.billing_after_ms),
             ] {
                 if deadline > 0 {
                     let when = i64::try_from(deadline)

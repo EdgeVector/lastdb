@@ -159,14 +159,22 @@ pub(super) fn chain_head(head: &ReplayStreamHead) -> Result<StreamHead, String> 
     })
 }
 
+pub(super) fn is_retired(error: &str) -> bool {
+    refusal_403(error).is_some_and(|body| body.field == "retired")
+}
+
 pub(in crate::log_sync) fn is_unborn_403(error: &str) -> bool {
+    refusal_403(error).is_some_and(|body| body.field != "retired")
+}
+
+fn refusal_403(error: &str) -> Option<relay_protocol::ErrorAnswer> {
     if !error.contains("HTTP 403") || is_payment_refusal(error) {
-        return false;
+        return None;
     }
     error
         .find('{')
         .and_then(|at| serde_json::from_str::<relay_protocol::ErrorAnswer>(&error[at..]).ok())
-        .is_some_and(|body| body.code == relay_protocol::ErrorCode::Forbidden)
+        .filter(|body| body.code == relay_protocol::ErrorCode::Forbidden)
 }
 
 pub(super) fn normalize_error(error: &str) -> String {

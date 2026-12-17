@@ -281,7 +281,14 @@ def prove(args, relay, out, work, run):
         due = catalog("--delete", selected, "--confirm", selected)[0]["delete_after_ms"]
         require(due > 0 and catalog("--delete", selected, "--confirm", selected)[0]["delete_after_ms"] == due,
                 "retry changed deletion deadline")
+        pending = {r["database_id"]: r["delete_after_ms"] for r in catalog()}
+        require(pending == {i: (due if i == selected else 0) for i in new_ids.values()},
+                "scheduling one cloud deletion affected another database")
         require(catalog("--cancel-delete", selected)[0]["delete_after_ms"] == 0, "cancellation failed")
+        require(all(not row["delete_after_ms"] for row in catalog()), "pending deletion survived cancellation")
+        # Keep one request open through phrase recovery. The owner can
+        # still undo it after recovering to a different home.
+        catalog("--delete", selected, "--confirm", selected)
         left = [n for n, i in old_ids.items() if (relay.data / "logs" / i).exists()]
         require(not left, f"the relay holds something under an old id: {left}")
     # Phone keyboards can capitalize the first word or insert extra spaces.
@@ -290,6 +297,11 @@ def prove(args, relay, out, work, run):
     require({r["database"] for r in recovered["databases"]} == set(new_ids.values()),
             "phrase-only restore did not discover all owned databases")
     report["restore_explicit_ids"] = 0
+    if not relay.deployed:
+        canceled = restored.run(["--data-dir", str(restored.node.home), "cloud", "databases", "--json",
+                                 "--cancel-delete", selected], env={"LASTDB_RELAY_URL": url})
+        require(canceled["databases"][0]["delete_after_ms"] == 0, "recovered owner could not cancel")
+        require(all(not r["delete_after_ms"] for r in catalog()), "cancel not visible to the original owner")
     restored.start()
     held = databases(restored.node)
     require(new_ids == held, f"the restored home holds {held}, not every new id {new_ids}")
