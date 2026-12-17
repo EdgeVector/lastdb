@@ -10,6 +10,7 @@ use lastdb_node::host::IDENTITY_KEY_FILE;
 use lastdb_node::log_sync::direct_r2::{
     restore_dev_through, DevDriver, DevDriverConfig, DevGenesisJournal, DevPaths, DevRestorePermit,
     DevSchedule, DirectRead, DirectWriter, MetadataIntent, OwnerProgress, PendingBundle,
+    PreparedBundle,
 };
 use lastdb_node::profile::endpoints::Environment;
 use mutation_log::{DatabaseId, EntryId, NodeKey, StreamId};
@@ -119,7 +120,7 @@ fn enforce_scope(scope: &Scope, seed: &[u8; 32], journal: &JournalScope) -> Resu
 
 struct StagedWriter {
     start: BundleCursor,
-    bundle: PendingBundle,
+    bundle: PreparedBundle,
 }
 
 impl StagedWriter {
@@ -150,9 +151,7 @@ impl StagedWriter {
     ) -> Result<(SnapshotCursor, bool), String> {
         let missing = match proof.poll(self.start).await? {
             None => true,
-            Some(existing) if resume && existing.next() == self.bundle.decoded.next() => {
-                false
-            }
+            Some(existing) if resume && existing.next() == self.bundle.decoded.next() => false,
             Some(_) => return Err("the disposable key was not missing before publish".into()),
         };
         proof
@@ -169,7 +168,9 @@ impl StagedWriter {
             .await?
             .into_receipt()?;
         let Some(visible) = proof.poll(self.start).await? else {
-            return Err("confirmed PUT was not visible on the immediately following exact read".into());
+            return Err(
+                "confirmed PUT was not visible on the immediately following exact read".into(),
+            );
         };
         if visible.next() != self.bundle.decoded.next() {
             return Err("visible bundle differs from the writer-confirmed signed cursor".into());
@@ -234,8 +235,10 @@ async fn run() -> Result<(), String> {
     src.read_exact(&mut seed[..])
         .map_err(|_| "invalid disposable seed")?;
     enforce_scope(&scope, &seed, &journal)?;
-    let stream_a = std::env::var("LASTDB_DIRECT_R2_PROOF_STREAM").map_err(|_| "missing writer A")?;
-    let stream_b = std::env::var("LASTDB_DIRECT_R2_PROOF_STREAM_B").map_err(|_| "missing writer B")?;
+    let stream_a =
+        std::env::var("LASTDB_DIRECT_R2_PROOF_STREAM").map_err(|_| "missing writer A")?;
+    let stream_b =
+        std::env::var("LASTDB_DIRECT_R2_PROOF_STREAM_B").map_err(|_| "missing writer B")?;
     if stream_a == stream_b {
         return Err("the proof requires two different native writers".into());
     }
@@ -256,7 +259,9 @@ async fn run() -> Result<(), String> {
         &key,
     )?;
     if a.bundle.decoded.next().next_mutation_seq <= 2 {
-        return Err("writer A must separate physical numbering from native mutation sequence".into());
+        return Err(
+            "writer A must separate physical numbering from native mutation sequence".into(),
+        );
     }
     let paths = DevPaths {
         cursor_file: root.join("direct-r2-progress.json"),
@@ -305,10 +310,15 @@ async fn run() -> Result<(), String> {
     )?;
     let resume = std::env::var("LASTDB_DIRECT_R2_PROOF_RESUME").as_deref() == Ok("1");
     let genesis_confirmed = root.join("direct-r2-genesis-confirmed");
-    if genesis_confirmed.try_exists().map_err(|_| "cannot check the genesis receipt marker")? {
-        if !resume || std::fs::read(&genesis_confirmed)
+    if genesis_confirmed
+        .try_exists()
+        .map_err(|_| "cannot check the genesis receipt marker")?
+    {
+        if !resume
+            || std::fs::read(&genesis_confirmed)
                 .map_err(|_| "cannot read the genesis receipt marker")?
-                != journal.generation.as_bytes() {
+                != journal.generation.as_bytes()
+        {
             return Err("an existing genesis receipt requires matching explicit resume".into());
         }
     } else {
@@ -318,7 +328,10 @@ async fn run() -> Result<(), String> {
             .write(true)
             .mode(0o600)
             .open(&genesis_confirmed)
-            .and_then(|mut file| file.write_all(journal.generation.as_bytes()).and_then(|()| file.sync_all()))
+            .and_then(|mut file| {
+                file.write_all(journal.generation.as_bytes())
+                    .and_then(|()| file.sync_all())
+            })
             .and_then(|()| std::fs::File::open(&root)?.sync_all())
             .map_err(|_| "cannot persist the genesis receipt marker")?;
     }
@@ -331,7 +344,11 @@ async fn run() -> Result<(), String> {
     let mut coordinator = DevDriver::open(DevDriverConfig {
         database_id: scope.database.clone(),
         read: DirectRead::new(read.as_str())?,
-        write: DirectWriter::new(admission.as_str(), s3.as_str(), SigningKey::from_bytes(&seed))?,
+        write: DirectWriter::new(
+            admission.as_str(),
+            s3.as_str(),
+            SigningKey::from_bytes(&seed),
+        )?,
         attachment_relay: admission.to_string(),
         paths,
         schedule: DevSchedule::default(),
@@ -347,7 +364,10 @@ async fn run() -> Result<(), String> {
         .await?;
     let roster = coordinator.roster().ok_or("no verified writer registry")?;
     if roster.streams.len() != 2
-        || !roster.streams.iter().any(|stream| stream.stream == stream_a)
+        || !roster
+            .streams
+            .iter()
+            .any(|stream| stream.stream == stream_a)
     {
         return Err("the verified DEV registry does not contain exactly two writers".into());
     }
