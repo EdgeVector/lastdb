@@ -135,6 +135,15 @@ impl OwnerTurn<'_> {
         {
             return Err("direct R2 baseline and verified writer registry disagree".into());
         }
+        // Even before the first durable navigation refresh, a restored
+        // database already knows the writers in its adopted snapshot.
+        if progress
+            .streams
+            .keys()
+            .any(|id| !roster.streams.iter().any(|row| row.stream == *id))
+        {
+            return Err("direct R2 registry lost a writer with a durable cursor".into());
+        }
         let seed = Zeroizing::new(host.keypair.secret_key_bytes());
         let key = crate::host::owned::content_encryption_key(&seed, self.database_id)?;
         let owner = relay_protocol::r2_sync::owner_locator(&seed);
@@ -240,7 +249,7 @@ fn save_progress(
     Ok(())
 }
 
-fn write_progress(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(in crate::log_sync) fn write_progress(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or("direct R2 progress must be in a local directory")?;
