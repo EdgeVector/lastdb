@@ -271,15 +271,23 @@ pub async fn stage_dev_native_genesis(
 pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String, String> {
     use crate::log_sync::direct_r2::{DevPaths, OwnerProgress};
     use relay_protocol::r2_sync::RegisteredStream;
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
-    if !root.is_absolute()
+    use std::{
+        io::Write,
+        os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    };
+    let meta = root
+        .symlink_metadata()
+        .map_err(|_| "cannot inspect fixture directory")?;
+    if !meta.is_dir()
+        || meta.permissions().mode() & 0o077 != 0
+        || !root.is_absolute()
         || root
             .read_dir()
             .map_err(|_| "cannot inspect fixture root")?
             .next()
             .is_some()
     {
-        return Err("direct R2 genesis fixture needs a fresh absolute directory".into());
+        return Err("direct R2 genesis fixture needs a fresh private absolute directory".into());
     }
     // A generated proof identity can never select a pre-existing provider account.
     let seed = zeroize::Zeroizing::new(rand::random::<[u8; 32]>());
@@ -336,6 +344,17 @@ pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String,
         if replay.database_id != id {
             return Err("direct R2 genesis fixture journal identity changed".into());
         }
+        let binding = FixtureScope {
+            account_id: hex_lower(&Sha256::digest(identity.signer.as_bytes())[..16]),
+            signer: identity.signer.to_hex(),
+            owner_locator: replay.owner,
+            database: id,
+        };
+        let path = root.join("direct-r2-scope.json");
+        let nonce = hex_lower(&rand::random::<[u8; 32]>());
+        if !crate::log_sync::direct_r2::persist_new(&path, &nonce, &binding)? {
+            return Err("direct R2 fixture scope already exists".into());
+        }
         Ok(id.to_owned())
     }
     .await;
@@ -343,4 +362,15 @@ pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String,
     let database = result?;
     shutdown?;
     Ok(database)
+}
+
+/// The offline synthesizer needs the binding without access to the seed or
+/// encrypted journal. Keep this locator in private scratch, out of CI logs.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FixtureScope<'a> {
+    account_id: String,
+    signer: String,
+    owner_locator: String,
+    database: &'a str,
 }

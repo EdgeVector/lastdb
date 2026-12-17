@@ -19,13 +19,13 @@ fn run() -> Result<(), String> {
         .build()
         .map_err(|_| "cannot initialize genesis proof runtime")?;
     runtime.block_on(async {
-        let database = tokio::time::timeout(
+        tokio::time::timeout(
             std::time::Duration::from_secs(30),
             lastdb_node::log_sync::direct_r2::stage_dev_genesis_fixture(&root),
         )
         .await
         .map_err(|_| "offline direct R2 fixture timed out")??;
-        println!("Staged and reopened native direct R2 genesis journal for database {database}");
+        println!("Staged and reopened native direct R2 genesis journal");
         Ok(())
     })
 }
