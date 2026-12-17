@@ -82,6 +82,28 @@ add tests or test coverage requirements. Use format, syntax, type, lint, and
 product build checks. The only test-like checks are the CI product operations
 below; each one is limited to the files it names.
 
+### Scoped extension for isolated direct R2 owner recovery (2026-12-17)
+
+The approved operation uses the `direct-r2-dev` feature and generated data.
+Its entry points are `lastdb_node/src/bin/direct_r2_genesis_proof.rs` and
+`lastdb_node/src/bin/direct_r2_restore_proof.rs`, their Cargo declarations
+and the opt-in direct R2 code under `lastdb_node/src/log_sync/`.
+The existing `.github/workflows/ci-required.yml` may compile and lint these
+targets and stage and reopen the initial snapshot and first bundle offline
+in fresh temporary homes. PR jobs must have no live provider access.
+
+Live qualification runs only from reviewed main through the protected
+DEV environment in the private infrastructure repository. Use one disposable
+owner and database, two distinct writer devices and a fresh third device
+restored from the generated owner key. Limit the run to bounded publication,
+polling, reconciliation and recovery. Verify consecutive file indexes with
+unequal mutation counts, stop at a genuine miss, and compare restored
+positions with the writers' confirmed positions.
+
+Keep all credentials in the approved secret system. No primary or existing
+home, customer data, production access, live load, pruning, release changes
+or additional test targets are authorized by this scope.
+
 ### Scoped extension: record home product proofs
 
 The record model plan (#911, item 9) added a proof in CI on a fresh home with a
