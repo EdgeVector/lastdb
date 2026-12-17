@@ -24,8 +24,10 @@ presigned = ["dep:url"]
 # The program of the proofs, `frame-tool`: it seals with the wrapper of the protocol. The
 # programs that speak the protocol leave it off.
 frame-tool = ["dep:unified_crypto"]
-# Types, object keys and protection for direct R2 sync. No provider client.
-direct-r2 = ["dep:unified_crypto"]
+# Write-admission wire types and object keys; cloud does not consume crypto helpers.
+direct-r2-write = []
+# Node-side direct sync, including sealing and recovery locator derivation.
+direct-r2 = ["direct-r2-write", "dep:unified_crypto"]
 # The JSON Schema derives and the OpenAPI document, for the generator only. The programs that
 # speak the protocol leave it off.
 schema = ["dep:schemars", "dep:openapi_emit", "mutation_log/schema"]
