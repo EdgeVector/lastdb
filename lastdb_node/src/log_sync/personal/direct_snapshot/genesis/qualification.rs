@@ -15,6 +15,7 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::Path;
 use zeroize::Zeroizing;
 
+mod creation;
 mod exchange;
 
 const RETAINED: &str = "direct-r2-first-confirmation.json";
@@ -56,6 +57,7 @@ impl DevGenesisJournal {
             signer: owner.to_hex(),
             owner_locator: self.owner.clone(),
             database: &self.database_id,
+            creation_id: &self.creation_id,
         }
     }
 
@@ -191,22 +193,9 @@ impl DevGenesisJournal {
         let reader = DirectRead::new("https://sync-dev.lastdb.com")?;
         let progress = OwnerProgress::load(&root.join("direct-r2-progress.json"))?;
         if !committed(&progress, &file)? {
-            // The account directory fences retirement and binds direct storage
-            // to the signer on the existing v5 creation. No record or snapshot
-            // is appended to the relay by this bootstrap.
-            let owned = super::OwnedDatabase {
-                database_id: id.clone(),
-                creation_id: self.creation_id.clone(),
-            };
-            let store = host
-                .default_store()
-                .map_err(|_| "missing fixture database")?;
-            let creation = scope.verify_staged_creation(&owned, &store).await?;
-            let admission = crate::log_sync::relay::RelayClient::for_host(host, relay)?;
-            match admission.append(id, &[creation]).await? {
-                (1, 0) | (0, 1) => {}
-                _ => return Err("signed creation was not confirmed by the DEV directory".into()),
-            }
+            // The protected private bootstrap has already admitted the exact
+            // creation. The isolated API exposes only direct begin and commit.
+            self.verified_creation(host, &scope).await?;
             self.publish(&writer).await?;
         }
         let inventory = scope
@@ -283,6 +272,18 @@ fn runner_scope(root: &Path) -> Result<(&'static str, String, String), String> {
     let setting = |key| std::env::var(key).unwrap_or_default();
     let scratch = std::path::PathBuf::from(setting("RUNNER_TEMP"));
     let relay = cloud_api_url_for(Environment::Dev);
+    // The trusted runner pins the API ID from the reviewed isolated stack.
+    // The generic DEV endpoint alone must never authorize a proof.
+    let api_id = setting("LASTDB_DIRECT_R2_PROOF_ADMISSION_API_ID");
+    if api_id.len() != 10
+        || !api_id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        || relay.strip_suffix('/').unwrap_or(relay)
+            != format!("https://{api_id}.execute-api.us-west-2.amazonaws.com")
+    {
+        return Err("expected the isolated DEV admission API".into());
+    }
     let account = setting("LASTDB_DIRECT_R2_CF_ACCOUNT");
     let digest = setting("LASTDB_DIRECT_R2_SCOPE_SHA256");
     if setting("GITHUB_ACTIONS") != "true"

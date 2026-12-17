@@ -371,6 +371,7 @@ struct FixtureScope<'a> {
     signer: String,
     owner_locator: String,
     database: &'a str,
+    creation_id: &'a str,
 }
 
 async fn stage_first_record(

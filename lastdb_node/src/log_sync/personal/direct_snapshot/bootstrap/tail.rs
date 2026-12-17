@@ -25,7 +25,7 @@ pub struct DevRestoredTail {
 
 /// Recover a runner-created fresh staging home through exact positions supplied by the
 /// disposable DEV writers (not an R2 head object). Return only once every position is
-/// durably present in the native store. The caller owns the ordinary final home rename.
+/// durably present and each next file is confirmed missing. The caller owns the final rename.
 ///
 /// # Errors
 /// Refuses an out-of-scope target, a gap before a known endpoint, an unsupported or
@@ -175,7 +175,7 @@ impl Reader<'_> {
                 advanced = true;
             }
             if !pending {
-                return Ok(requests);
+                return self.confirm_end(ctx, progress, requests).await;
             }
             if advanced {
                 stalled_rounds = 0;
@@ -189,6 +189,36 @@ impl Reader<'_> {
                 }
             }
         }
+    }
+
+    // Writer positions bound the replay. Only an uncached 404 for each
+    // next physical file proves the isolated writers actually stopped there.
+    async fn confirm_end(
+        &self,
+        ctx: &Ctx<'_>,
+        progress: &OwnerProgress,
+        mut requests: u64,
+    ) -> Result<u64, String> {
+        for stream in &self.roster.streams {
+            if requests == MAX_REQUESTS {
+                return Err("no request budget for the DEV restore boundary".into());
+            }
+            let current = progress
+                .streams
+                .get(&stream.stream)
+                .ok_or("missing terminal DEV restore cursor")?;
+            let cursor = cursor_for(ctx, stream, current)?;
+            requests += 1;
+            if self
+                .reader
+                .poll_bundle(&self.owner, &self.roster.generation, self.key, cursor)
+                .await?
+                .is_some()
+            {
+                return Err("unexpected file beyond the verified DEV restore goal".into());
+            }
+        }
+        Ok(requests)
     }
 
     async fn one(
