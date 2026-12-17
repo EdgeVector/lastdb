@@ -352,17 +352,20 @@ fn build(item: WriteItem) -> (Mutation, FilePatch, FilePatch) {
 
 #[cfg(feature = "direct-r2-dev")]
 pub(in crate::exec) async fn write_direct_r2_fixture_record(host: &Host) -> Result<(), String> {
+    let body: WriteRequest = serde_json::from_str(
+        r#"{"mutations": [{
+        "op": "create",
+        "schema": "R2FixtureRecord",
+        "key": {"hash": "first"},
+        "record": {"value": "offline direct R2"}
+    }]}"#,
+    )
+    .map_err(|error| error.to_string())?;
     let request = UdsRequest {
         method: "POST".into(),
         target: <lastdb_api::route::WriteRoute as lastdb_api::Route>::PATH.into(),
         headers: Vec::new(),
-        body: serde_json::to_vec(&serde_json::json!({"mutations": [{
-            "op": "create",
-            "schema": "R2FixtureRecord",
-            "key": {"hash": "first"},
-            "record": {"value": "offline direct R2"}
-        }]}))
-        .map_err(|error| error.to_string())?,
+        body: serde_json::to_vec(&body).map_err(|error| error.to_string())?,
     };
     match write(&request, host).await {
         Ok(Written::Applied(_)) => Ok(()),

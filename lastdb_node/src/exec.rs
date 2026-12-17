@@ -340,7 +340,8 @@ use db_routes::db_maintenance_route;
 /// Exercise the regular owner schema and app record paths inside an isolated fixture host.
 #[cfg(feature = "direct-r2-dev")]
 pub(crate) async fn write_direct_r2_fixture_record(host: &Host) -> Result<(), String> {
-    let request = serde_json::from_value(serde_json::json!({
+    let request: lastdb_api::owner::SeedSystemSchemaRequest = serde_json::from_str(
+        r#"{
         "isolated_copy": true,
         "schema": {
             "name": "R2FixtureRecord",
@@ -348,7 +349,8 @@ pub(crate) async fn write_direct_r2_fixture_record(host: &Host) -> Result<(), St
             "record_keys": {"primary": {"kind": "hash"}},
             "fields": {"value": {"type": "string", "version": 1}}
         }
-    }))
+    }"#,
+    )
     .map_err(|error| format!("invalid offline fixture schema request: {error}"))?;
     admin_routes::seed_system(request, host)
         .await
