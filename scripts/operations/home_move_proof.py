@@ -264,13 +264,24 @@ def prove(args, relay, out, work, run):
     if old_online:
         enroll_publisher(new)
     published = {}
-    # The personal snapshot indexes confirmed sibling snapshots only.
-    for name, new_id in sorted(new_ids.items(), key=lambda pair: pair[0] == "(default)"):
+    # The isolated journey deliberately snapshots personal first. Deployed
+    # journeys retain the legacy order until every relay advertises the directory.
+    for name, new_id in sorted(new_ids.items(), key=lambda pair: (pair[0] == "(default)") == relay.deployed):
         published[name] = snapshot(new, None if name == "(default)" else new_id)["seq"]
     report["published"] = published
     print(f"5. the new home connected to {cloud_name(args, relay)} and published a "
           f"first snapshot of every database under its new id: {published}", flush=True)
     if not relay.deployed:
+        def catalog(*args):
+            return new.run(["--data-dir", str(new.node.home), "cloud", "databases", "--json", *args],
+                           env={"LASTDB_RELAY_URL": url})["databases"]
+
+        require({r["database_id"] for r in catalog()} == set(new_ids.values()), "owner directory mismatch")
+        selected = new_ids[EXTRA]
+        due = catalog("--delete", selected, "--confirm", selected)[0]["delete_after_ms"]
+        require(due > 0 and catalog("--delete", selected, "--confirm", selected)[0]["delete_after_ms"] == due,
+                "retry changed deletion deadline")
+        require(catalog("--cancel-delete", selected)[0]["delete_after_ms"] == 0, "cancellation failed")
         left = [n for n, i in old_ids.items() if (relay.data / "logs" / i).exists()]
         require(not left, f"the relay holds something under an old id: {left}")
     # Phone keyboards can capitalize the first word or insert extra spaces.

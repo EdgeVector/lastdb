@@ -66,7 +66,7 @@ async fn read(
 
 // A name is local to a device. Keep all IDs even when names collide across
 // devices. Reserve every ID so a fallback cannot shadow a different selector.
-fn disambiguate(rows: &mut Inventory, default: &str) {
+pub(super) fn disambiguate(rows: &mut Inventory, default: &str) {
     let mut used = std::collections::BTreeSet::from([default.to_owned()]);
     used.extend(rows.keys().cloned());
     for (id, name) in rows {
@@ -102,12 +102,36 @@ pub(super) async fn discover(
     seed: &[u8; 32],
     list: &Manifest,
 ) -> Result<Inventory, String> {
-    read(client, default, &SigningKey::from_bytes(seed), list)
-        .await
-        .map(|(mut rows, _)| {
-            disambiguate(&mut rows, default);
-            rows
-        })
+    let (mut rows, _) =
+        read_or_rebuild(client, default, &SigningKey::from_bytes(seed), list).await?;
+    disambiguate(&mut rows, default);
+    Ok(rows)
+}
+
+// Repair only the known supplementary inventory. Never discard a newer format
+// or interpret an outage on a legacy service as an empty directory.
+async fn read_or_rebuild(
+    client: &RelayClient,
+    default: &str,
+    key: &SigningKey,
+    list: &Manifest,
+) -> Result<(Inventory, Vec<u8>), String> {
+    match read(client, default, key, list).await {
+        Err(error)
+            if !list
+                .files
+                .iter()
+                .any(|f| f.path.starts_with("recovery/owned-") && f.path != PATH) =>
+        {
+            let seed = Zeroizing::new(key.to_bytes());
+            let rows = super::account::discover(&client.base, &seed)
+                .await?
+                .filter(|rows| !rows.is_empty())
+                .ok_or(error)?;
+            Ok((rows, Vec::new()))
+        }
+        result => result,
+    }
 }
 
 // Carry forward the last signed inventory even on a device with a partial registry.
@@ -125,7 +149,7 @@ pub(super) async fn include(
     let key = &ctx.identity.signing_key;
     let (mut rows, mut bytes) = if let Some(head) = previous {
         let list = previous_manifest(ctx, client, head).await?;
-        read(client, default, key, &list).await?
+        read_or_rebuild(client, default, key, &list).await?
     } else {
         (Inventory::new(), Vec::new())
     };
@@ -147,7 +171,7 @@ pub(super) async fn include(
         return Ok(Vec::new());
     }
     disambiguate(&mut rows, default);
-    if rows != before {
+    if bytes.is_empty() || rows != before {
         let plain = Zeroizing::new(
             serde_json::to_vec(&rows).map_err(|_| "cannot encode recovery inventory")?,
         );

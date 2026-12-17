@@ -13,6 +13,25 @@ pub const CLOUD_CONNECT_SCHEMA: &str = "lastdb.native-backup-connect.v1";
 /// `schema` of [`CloudCredentialsRecoveryJson`].
 pub const CREDENTIALS_RECOVERY_SCHEMA: &str = "lastdb.credentials-recovery.v1";
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct CloudDatabasesJson {
+    pub account_id: String,
+    pub databases: Vec<CloudDatabaseJson>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct CloudDatabaseJson {
+    pub database_id: String,
+    pub name: String,
+    pub state: String,
+    pub delete_after_ms: u64,
+    pub billing_after_ms: u64,
+}
+
 /// `lastdb cloud payment status --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -202,6 +221,7 @@ pub struct CloudCredentialsRecoveryJson {
 /// Register this module's output types in the owner OpenAPI document.
 #[cfg(feature = "schema")]
 pub(crate) fn register_schemas(generator: &mut schemars::SchemaGenerator) {
+    let _ = generator.subschema_for::<CloudDatabasesJson>();
     let _ = generator.subschema_for::<CloudPaymentStatusJson>();
     let _ = generator.subschema_for::<CloudPaymentUrlJson>();
     let _ = generator.subschema_for::<CloudBackupInitJson>();

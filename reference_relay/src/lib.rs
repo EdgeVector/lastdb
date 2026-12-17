@@ -6,6 +6,7 @@
 //! owner-signed `creation` / `grant` entries (rebuilt from the stored logs on
 //! open). No `AcceptEntry`: record payloads are never decrypted or applied.
 
+mod account;
 mod auth;
 mod blob_api;
 mod blob_http;
@@ -218,6 +219,10 @@ fn protocol_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
         .route(
             path(Route::LogAppend),
             post(log_append).layer(middleware::from_fn(run_detached)),
+        )
+        .route(
+            path(Route::AccountDatabases),
+            post(account::databases).layer(middleware::from_fn(run_detached)),
         )
         .route(path(Route::LogRead), post(log_read))
         .route(path(Route::LogStreams), post(log_streams))

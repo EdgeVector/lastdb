@@ -71,7 +71,7 @@ pub(crate) use personal::{
 // publish_and_sweep is the only caller. The shipping lib has no embedded feature.
 #[cfg(feature = "embedded")]
 pub(crate) use personal::pending;
-pub use personal::{restore_databases, RestoreReport, SnapshotBase};
+pub use personal::{account_databases, restore_databases, RestoreReport, SnapshotBase};
 // A member's proposal: the owner socket's write call, and the embedded node's record write.
 pub(crate) use proposal::submit as submit_share_write;
 // The owner socket is the only caller. An embedded or iOS build has no socket.

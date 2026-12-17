@@ -47,6 +47,7 @@ mod engine;
 mod erase_database;
 pub(super) mod hold;
 use engine::list_streams;
+mod account;
 mod incoming;
 mod incoming_kinds;
 mod member_creation;
@@ -76,6 +77,7 @@ mod turn;
 mod verify;
 mod versions;
 
+pub use account::account_databases;
 pub(super) use catch_up::{abandon_join, prepare_join, Asked};
 pub(crate) use erase_database::erase_copy as erase_database_copy;
 pub(crate) use permission::{held, write_path, WritePath};

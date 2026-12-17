@@ -1000,3 +1000,24 @@ relay, including failover, fork/withhold, bootstrap via bundles, restore-
 from-start, the bundle few-hundred-MB under-a-minute upload/restore check,
 **non-grantee append refused (403)**, and **append refused (403) once a
 member's grant has ended**. Account paths LastDB Cloud-only.
+
+### Account directory
+
+The signed `account/databases` request lists creations owned by the signer in
+ascending ID order. The account comes from the verified signing key. Neither
+a shared read/write grant nor an API key makes the holder an owner. Pages
+resume strictly after the last ID. A directory row is discovery metadata.
+The node verifies the creation and reads the snapshot and subsequent device
+streams as usual. A creation by itself is no proof that the upload finished.
+
+Run `lastdb cloud databases --json` on a connected home. Names are local or
+sealed with a per-database key derived from the owner's seed. An older backup
+can appear by ID alone. Explicit restore IDs still bypass discovery. Only a
+missing route on an older relay falls back to snapshot-only discovery.
+
+Use `lastdb cloud databases --delete ID --confirm ID` to schedule permanent
+removal of one cloud copy, including shared access to it. A repeat keeps the
+original deadline. Use `lastdb cloud databases --cancel-delete ID` during
+the 30 days before cleanup. A zero deadline means no request of that type.
+Cancellation does not cure an independent payment lapse. No operation here
+erases local data. After purge a retired ID cannot upload again.

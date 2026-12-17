@@ -4,6 +4,20 @@ use super::*;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CloudAccountCommand {
+    /// List cloud backups owned by this account or manage their deletion.
+    Databases {
+        /// Schedule permanent cloud deletion after 30 days. Local data stays.
+        #[arg(long, conflicts_with = "cancel_delete", contract_requires = "confirm")]
+        delete: Option<String>,
+        /// Repeat the exact database id for deletion.
+        #[arg(long, contract_requires = "delete")]
+        confirm: Option<String>,
+        /// Withdraw a pending owner deletion before cleanup starts.
+        #[arg(long)]
+        cancel_delete: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Inspect or manage the pseudonymous Stripe subscription for this home.
     #[command(subcommand)]
     Payment(CloudPaymentCommand),
@@ -122,7 +136,7 @@ pub(crate) struct BackupRestoreArgs {
     #[arg(long, required = true)]
     pub(crate) recovery_phrase_stdin: bool,
     /// Select this database (64 hex characters) besides the default. Repeat for several.
-    /// Without this option, restore all owned databases indexed in the personal snapshot.
+    /// Without this option, restore all owned databases listed by the relay, with a personal snapshot fallback on older relays.
     #[arg(long = "database")]
     pub(crate) databases: Vec<String>,
     /// Relay origin override. Conflicts with `--env`.

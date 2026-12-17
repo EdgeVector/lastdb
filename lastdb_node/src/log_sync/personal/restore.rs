@@ -105,8 +105,24 @@ pub async fn restore_databases(
     let mut inventory = super::recovery_inventory::Inventory::new();
     // Explicit IDs retain their selective restore semantics, including recovery
     // from a legacy manifest or a partially unavailable set of backups.
+    let directory = if ids.is_empty() {
+        super::account::discover(relay_url, seed).await?
+    } else {
+        None
+    };
     let selection = ids.is_empty().then_some(&mut inventory);
     let first = install_newest_snapshot(home, seed, relay_url, &default, selection).await?;
+    if let Some(mut rows) = directory {
+        // Legacy names survive the transition. A deleted id in an old personal
+        // snapshot must never resurrect a retired database.
+        for (id, label) in &mut rows {
+            if let Some(old) = inventory.get(id) {
+                label.clone_from(old);
+            }
+        }
+        super::recovery_inventory::disambiguate(&mut rows, &default);
+        inventory = rows;
+    }
     let mut ids = named(ids, &default)?;
     ids.extend(inventory.keys().cloned());
     let mut bases = vec![first];
