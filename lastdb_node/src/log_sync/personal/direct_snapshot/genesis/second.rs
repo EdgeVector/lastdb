@@ -108,7 +108,7 @@ async fn write_second(
         .ok_or("writer B did not open its own native author")?;
     let identity = author.identity();
     let stream = identity.stream.to_hex();
-    let progress = OwnerProgress::from_manifest(&selected.manifest, &selected.roster)?;
+    let progress = OwnerProgress::from_manifest(&selected.manifest)?;
     let mut roster = selected.roster;
     if stream == first_stream
         || roster.streams.len() != 1
