@@ -339,7 +339,7 @@ use db_routes::db_maintenance_route;
 
 /// Exercise the regular owner schema and app record paths inside an isolated fixture host.
 #[cfg(feature = "direct-r2-dev")]
-pub(crate) async fn write_direct_r2_fixture_record(host: &Host) -> Result<(), String> {
+async fn write_direct_r2_fixture_record(host: &Host) -> Result<(), String> {
     use lastdb_api::{
         DatabasesSchema, DeclaredField, SchemaFieldValueType, SchemaRecordKeyDefinition,
         SchemaRecordKeyKind, SchemaRecordKeys, SeedSystemSchemaRequest,
@@ -356,4 +356,14 @@ pub(crate) async fn write_direct_r2_fixture_record(host: &Host) -> Result<(), St
         .await
         .map_err(|error| format!("offline fixture schema failed: {error:?}"))?;
     app_api::write_direct_r2_fixture_record(host).await
+}
+
+/// Stage the offline owner snapshot, then submit one record through the app API.
+///
+/// # Errors
+/// Refuses a non-fresh home or a failed snapshot, record or bundle operation.
+#[cfg(feature = "direct-r2-dev")]
+pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String, String> {
+    crate::log_sync::direct_r2::stage_dev_genesis_fixture(root, write_direct_r2_fixture_record)
+        .await
 }
