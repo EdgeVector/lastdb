@@ -140,6 +140,10 @@ pub(crate) fn has_any_relay(host: &crate::host::Host) -> bool {
 /// not finish: the error of the default database as it is, and the error of any other database
 /// after its id.
 pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
+    #[cfg(feature = "direct-r2-dev")]
+    if host.direct_r2 {
+        return direct_r2::flush(host).await;
+    }
     let mut clients: std::collections::BTreeMap<String, relay::RelayClient> =
         std::collections::BTreeMap::new();
     let mut any_connected = has_any_relay(host);
@@ -190,6 +194,9 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
 /// the host boots and before it serves. Any database still holding `Mark::Replacing` after
 /// this step — including on an offline start without a relay — is kept closed.
 pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {
+    if host.direct_r2 {
+        return;
+    }
     let failures = personal::catch_up_at_start(host).await;
     personal::settle_replacing_at_start(host, &failures).await;
     // A database that waits for a newer LastDB refuses local writes from the first request.

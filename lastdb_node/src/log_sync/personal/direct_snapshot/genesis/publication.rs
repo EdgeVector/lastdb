@@ -1,6 +1,9 @@
 //! Ordered publication for one bounded, disposable native snapshot.
-use super::{hex_lower, DevGenesisJournal, ObjectKey};
+use super::{hex_lower, DevGenesisJournal, GenesisUpload, ObjectKey};
 use crate::log_sync::direct_r2::{persist_new, DirectRead, DirectWriter, Fetch};
+use relay_protocol::r2_sync::directory::{
+    stream_tag, AnnouncementKind, Directory, DIRECTORY_LIMIT,
+};
 use relay_protocol::r2_sync::{WriteCondition, WriteTarget};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -13,7 +16,18 @@ impl DevGenesisJournal {
     /// Refuses inconsistent scope, order, or bytes, and stops at the first unsettled lease.
     pub async fn publish(&self, writer: &DirectWriter) -> Result<(), String> {
         self.validate_uploads(writer)?;
-        self.publish_ordered(writer, None).await
+        self.publish_ordered(writer, None, false).await
+    }
+
+    /// Before serving writes, confirm every dependency through the actual read
+    /// origin. A restart submits the same journal, including each upload ID.
+    pub(in crate::log_sync) async fn publish_owner(
+        &self,
+        writer: &DirectWriter,
+        reader: &DirectRead,
+    ) -> Result<(), String> {
+        self.validate_uploads(writer)?;
+        self.publish_ordered(writer, Some(reader), true).await
     }
 
     // A restart can reconcile an earlier confirmation, but cannot demonstrate
@@ -39,7 +53,7 @@ impl DevGenesisJournal {
         if std::fs::read(marker).map_err(|_| "missing initial pointer miss")? != expected {
             return Err("snapshot attempt differs from the staged journal".into());
         }
-        self.publish_ordered(writer, Some(reader)).await?;
+        self.publish_ordered(writer, Some(reader), false).await?;
         Ok(fresh)
     }
 
@@ -79,8 +93,14 @@ impl DevGenesisJournal {
         &self,
         writer: &DirectWriter,
         reader: Option<&DirectRead>,
+        service_directory: bool,
     ) -> Result<(), String> {
         for upload in &self.uploads {
+            if service_directory && upload.target.is_mutable() {
+                self.announce(writer, reader.ok_or("missing directory reader")?, upload)
+                    .await?;
+                continue;
+            }
             writer
                 .put_exact(
                     upload.target.clone(),
@@ -100,6 +120,61 @@ impl DevGenesisJournal {
                     Fetch::Missing => return Err("DEV snapshot object not yet visible".into()),
                 }
             }
+        }
+        Ok(())
+    }
+
+    // A new database emits a single writer enrollment and a completed snapshot.
+    // The service is the only component allowed to replace the discovery files.
+    async fn announce(
+        &self,
+        writer: &DirectWriter,
+        reader: &DirectRead,
+        upload: &GenesisUpload,
+    ) -> Result<(), String> {
+        let kind = match &upload.target {
+            WriteTarget::Streams { .. } => AnnouncementKind::Register {
+                stream_tag: stream_tag(
+                    self.initial_stream
+                        .as_deref()
+                        .ok_or("missing initial stream")?,
+                )?,
+            },
+            WriteTarget::Latest { .. } => {
+                let manifest = &self.uploads[self.uploads.len() - 4];
+                let WriteTarget::Manifest {
+                    manifest_id,
+                    generation,
+                    ..
+                } = &manifest.target
+                else {
+                    return Err("missing published manifest".into());
+                };
+                AnnouncementKind::Snapshot {
+                    generation: generation.clone(),
+                    manifest_id: manifest_id.clone(),
+                    manifest_sha256: manifest.blob_id.clone(),
+                    manifest_bytes: manifest.sealed.len() as u64,
+                    revision: 1,
+                }
+            }
+            WriteTarget::Inventory => AnnouncementKind::Inventory,
+            _ => return Err("unexpected discovery event".into()),
+        };
+        writer
+            .announce(&self.database_id, kind.clone(), &upload.sealed)
+            .await?;
+        let key = upload.target.key(&self.owner)?;
+        let Fetch::Found(held) = reader.get(&key, DIRECTORY_LIMIT).await? else {
+            return Err("service discovery index not visible".into());
+        };
+        let index = Directory::parse(&held.bytes)?;
+        if !index
+            .entries
+            .iter()
+            .any(|item| item.kind == kind && item.event_id == upload.blob_id)
+        {
+            return Err("announcement missing from service discovery index".into());
         }
         Ok(())
     }

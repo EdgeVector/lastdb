@@ -123,6 +123,10 @@ pub(crate) struct BackupRestoreArgs {
     /// command finds every device stream on the relay by itself.
     #[arg(long, required = true)]
     pub(crate) recovery_phrase_stdin: bool,
+    /// Recover only the default private database from direct R2 with --env dev.
+    #[cfg(feature = "direct-r2-dev")]
+    #[arg(long, value_parser = ["r2"], conflicts_with_all = ["relay_url", "databases"])]
+    pub(crate) sync_mode: Option<String>,
     /// Select this database (64 hex characters) besides the default. Repeat for several.
     /// Without this option, restore all owned databases listed by the relay, with a personal snapshot fallback on older relays.
     #[arg(long = "database")]

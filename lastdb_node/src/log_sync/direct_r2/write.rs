@@ -187,6 +187,31 @@ impl DirectWriter {
         }
     }
 
+    pub(in crate::log_sync) async fn announce(
+        &self,
+        database_id: &str,
+        kind: relay_protocol::r2_sync::directory::AnnouncementKind,
+        sealed: &[u8],
+    ) -> Result<WriteReceipt, String> {
+        use relay_protocol::r2_sync::directory::{Announcement, ANNOUNCE_PATH};
+        let event = Announcement {
+            database_id: database_id.to_owned(),
+            owner_locator: self.owner_locator.clone(),
+            event_id: hex_lower(&Sha256::digest(sealed)),
+            kind,
+            sealed: STANDARD.encode(sealed),
+        };
+        event.validate(database_id)?;
+        let receipt: WriteReceipt = self.call(ANNOUNCE_PATH, database_id, &event).await?;
+        if receipt.bytes != sealed.len() as u64
+            || receipt.blob_id != event.event_id
+            || receipt.etag.is_empty()
+        {
+            return Err("unconfirmed direct R2 announcement".into());
+        }
+        Ok(receipt)
+    }
+
     async fn call<T: Serialize, A: DeserializeOwned>(
         &self,
         path: &str,

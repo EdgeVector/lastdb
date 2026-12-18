@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use mutation_log::{EntryId, NodeKey, SignedEntry, StreamId, StreamKind};
-use relay_protocol::r2_sync::{BundleCursor, SnapshotCursor, StreamRegistry};
+use relay_protocol::r2_sync::{BundleCursor, DecodedBundle, SnapshotCursor, StreamRegistry};
 use zeroize::Zeroizing;
 
 use super::{restore_dev_base, DevRestorePermit, DevRestoredBase};
@@ -98,26 +98,31 @@ fn validate_goal(base: &OwnerProgress, target: &OwnerProgress) -> Result<u64, St
     Ok(files)
 }
 
+pub(super) async fn context<'a>(host: &'a Host, base: &DevRestoredBase) -> Result<Ctx<'a>, String> {
+    let id = base.database.to_hex();
+    let database = restore::opened(host, &id).await?;
+    let creation = crate::log_sync::personal::cited::creation(&database.store)
+        .await?
+        .ok_or("direct R2 adoption lost the signed creation")?;
+    if creation.id().to_hex() != base.progress.creation_id
+        || creation.header().database_id != base.database
+    {
+        return Err("the adopted database disagrees with the verified DEV goal".into());
+    }
+    Ok(Ctx {
+        host,
+        target: Arc::new(SyncDatabase::of(host, &database, creation)?),
+    })
+}
+
 async fn replay_open_home(
     host: &Host,
     base: &mut DevRestoredBase,
     reader: &DirectRead,
     through: &OwnerProgress,
 ) -> Result<u64, String> {
+    let ctx = context(host, base).await?;
     let id = base.database.to_hex();
-    let database = restore::opened(host, &id).await?;
-    let creation = crate::log_sync::personal::cited::creation(&database.store)
-        .await?
-        .ok_or("direct R2 adoption lost the signed creation")?;
-    if creation.id().to_hex() != through.creation_id
-        || creation.header().database_id != base.database
-    {
-        return Err("the adopted database disagrees with the verified DEV goal".into());
-    }
-    let ctx = Ctx {
-        host,
-        target: Arc::new(SyncDatabase::of(host, &database, creation)?),
-    };
     let seed = Zeroizing::new(host.keypair.secret_key_bytes());
     let key = crate::host::owned::content_encryption_key(&seed, &id)?;
     let driver = Reader {
@@ -241,26 +246,33 @@ impl Reader<'_> {
         {
             return Err("direct R2 tail disagrees with the exact DEV restore goal".into());
         }
-        if file.entries.iter().any(|entry| {
-            !matches!(entry, SignedEntry::Data { body, .. }
-                if body.stream == StreamKind::Direct
-                    && body.file.is_none() && body.incorporated_from.is_none())
-        }) {
-            return Err("direct R2 DEV restore permits only owner mutations without borrowed files or proposals".into());
-        }
-        let applied = incoming::direct::apply_direct_bundle(ctx, None, &file).await?;
-        if let Some(next) = applied {
-            if next != file.next() {
-                return Err("native replay confirmed a different direct R2 cursor".into());
-            }
-            Ok(Some(reported))
-        } else {
-            Ok(None)
-        }
+        apply_file(ctx, &file).await
     }
 }
 
-fn cursor_for(
+pub(super) async fn apply_file(
+    ctx: &Ctx<'_>,
+    file: &DecodedBundle,
+) -> Result<Option<SnapshotCursor>, String> {
+    if file.entries.iter().any(|entry| {
+        !matches!(entry, SignedEntry::Data { body, .. }
+                if body.stream == StreamKind::Direct
+                    && body.file.is_none() && body.incorporated_from.is_none())
+    }) {
+        return Err("direct R2 DEV restore permits only owner mutations without borrowed files or proposals".into());
+    }
+    let applied = incoming::direct::apply_direct_bundle(ctx, None, file).await?;
+    if let Some(next) = applied {
+        if next != file.next() {
+            return Err("native replay confirmed a different direct R2 cursor".into());
+        }
+        Ok(Some(SnapshotCursor::after_applied_bundle(file)))
+    } else {
+        Ok(None)
+    }
+}
+
+pub(super) fn cursor_for(
     ctx: &Ctx<'_>,
     registered: &relay_protocol::r2_sync::RegisteredStream,
     held: &SnapshotCursor,
@@ -287,7 +299,7 @@ fn cursor_for(
     })
 }
 
-async fn verify_native_end(
+pub(super) async fn verify_native_end(
     ctx: &Ctx<'_>,
     roster: &StreamRegistry,
     goal: &OwnerProgress,
@@ -303,6 +315,9 @@ async fn verify_native_end(
         .replay_stream_heads(&names)
         .await
         .map_err(|error| error.to_string())?;
+    if heads.len() != roster.streams.len() {
+        return Err("incomplete native head readback for direct R2 recovery".into());
+    }
     for (stream, head) in roster.streams.iter().zip(heads) {
         let expected = goal
             .streams

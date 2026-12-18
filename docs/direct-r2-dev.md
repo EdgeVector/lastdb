@@ -1,4 +1,40 @@
-# Direct R2 on an ephemeral node
+# Run LastDB with direct R2 sync in DEV
+
+Use the CLI and daemon together from the protected main Mac build. The
+normal release still uses relay sync. Create a fresh personal DEV home
+and enroll it with the usual `lastdb cloud init` and `cloud connect --env dev`
+commands. Keep the private recovery phrase with the owner. The DEV service
+must admit the owner and database. Set `LASTDB_ENV=dev`, configure the
+normal DEV endpoints and set `LASTDB_DIRECT_R2_CF_ACCOUNT` to the DEV
+provider's public account identifier. No storage key belongs on the device.
+
+Run `lastdbd --data-dir <absolute-home> --sync-mode r2` and use the normal
+owner socket. The daemon persists the transport choice before opening the
+database. On restart use the same option. A standard launch refuses the
+marked home to protect the unsent queue. Existing relay homes cannot be
+converted in place.
+
+The node registers its signed database creation and uploads immutable
+encrypted objects. It announces an individual writer and completed
+snapshot through the authenticated API. The service maintains the R2
+inventory, `streams` and `latest`. Only the service can replace those
+objects. Readers check each signed fact and its binding to the encrypted
+data. A collision on a bundle preserves unsent data for reconciliation.
+
+To recover, use `lastdb cloud restore --env dev --sync-mode r2` with the
+usual fresh destination and phrase on private stdin. The reader verifies
+the selected snapshot and reads consecutive files from each stream until
+it reaches a genuine miss. It publishes the new home only after confirming
+the final positions and stable discovery data. Reconnect it to DEV before
+starting the new writer.
+
+This mode currently supports a new private default database. Shared
+databases, attachment uploads, conversion of relay history, automatic
+pruning and production are outside the DEV rollout. The initial snapshot
+must fit the bounded genesis protocol. A reader cannot discover an object
+beyond an unexpected missing file without an independent writer position.
+
+## Offline staging and earlier one-shot verification
 
 A development build of `lastdbd` with the `direct-r2-dev` feature accepts
 `--direct-r2-dev <new-home>`. It runs one bounded upload and recovery.

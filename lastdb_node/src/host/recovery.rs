@@ -224,6 +224,9 @@ impl super::Host {
     /// The relay URL for this host: its per-host override first, then env/saved credentials.
     #[must_use]
     pub(crate) fn relay_base_url(&self) -> Option<String> {
+        if self.direct_r2 {
+            return None;
+        }
         self.relay_url_override
             .clone()
             .or_else(|| crate::cloud::relay_base_url(&self.home))

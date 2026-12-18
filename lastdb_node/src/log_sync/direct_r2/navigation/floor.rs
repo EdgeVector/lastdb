@@ -11,7 +11,7 @@ use relay_protocol::r2_sync::ObjectKey;
 use relay_protocol::MANIFEST_LIMIT;
 use serde::{Deserialize, Serialize};
 
-use super::{metadata, verify_floor, Navigation, NavigationCache};
+use super::{lookup, verify_floor, Navigation, NavigationCache};
 use crate::log_sync::personal::direct_turn::write_progress;
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -51,6 +51,11 @@ impl Sealed {
             if prior == *self {
                 return Ok(());
             }
+            if lookup::is_directory(&decode(&prior.roster)?)
+                != lookup::is_directory(&decode(&self.roster)?)
+            {
+                return Err("direct R2 registry format changed since the previous session".into());
+            }
             verify_floor(&prior.open(cache, key, owner)?, next)?;
         }
         let bytes = serde_json::to_vec(self).map_err(|_| "cannot encode direct R2 floor")?;
@@ -65,11 +70,11 @@ impl Sealed {
     ) -> Result<Navigation, String> {
         let streams = ObjectKey::streams(&cache.owner, &cache.database)?;
         let pointer = ObjectKey::latest(&cache.owner, &cache.database)?;
-        let roster = metadata(&decode(&self.roster)?, &streams, key, owner)?;
+        let roster = lookup::roster(&decode(&self.roster)?, &streams, key, owner)?;
         let latest = self
             .latest
             .as_ref()
-            .map(|sealed| metadata(&decode(sealed)?, &pointer, key, owner))
+            .map(|sealed| lookup::latest(&decode(sealed)?, &pointer, key, owner))
             .transpose()?;
         Ok(Navigation {
             roster,

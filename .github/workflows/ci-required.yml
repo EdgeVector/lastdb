@@ -190,7 +190,7 @@ jobs:
           cargo clippy --locked -p relay_protocol --features schema,presigned --bins \
             -- -D warnings -A clippy::disallowed_methods -A clippy::disallowed_types
       - name: cargo clippy (opt-in direct R2 node)
-        run: cargo clippy --locked -p lastdb_node --features direct-r2-dev --lib --bin lastdbd --bin direct_r2_restore_proof --bin direct_r2_genesis_proof -- -D warnings
+        run: cargo clippy --locked -p lastdb_node --features direct-r2-dev --lib --bin lastdb --bin lastdbd --bin direct_r2_restore_proof --bin direct_r2_genesis_proof -- -D warnings
       - name: Direct R2 native genesis and first record (offline)
         shell: bash
         run: |

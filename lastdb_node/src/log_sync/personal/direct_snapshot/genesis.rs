@@ -13,6 +13,8 @@ pub struct DevGenesisJournal {
     creation_id: String,
     generation: String,
     uploads: Vec<GenesisUpload>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    initial_stream: Option<String>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -123,6 +125,10 @@ impl DevGenesisJournal {
             creation_id: manifest.creation_id.clone(),
             generation,
             uploads,
+            initial_stream: match roster.streams.as_slice() {
+                [one] => Some(one.stream.clone()),
+                _ => None,
+            },
         };
         let stage_id = hex_lower(&rand::random::<[u8; 32]>());
         if !crate::log_sync::direct_r2::persist_new(path, &stage_id, &journal)? {

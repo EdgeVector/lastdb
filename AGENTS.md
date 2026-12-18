@@ -113,6 +113,14 @@ binding its new owner. Publish once, restore into an empty home on that Mac
 and compare the record and file position. This leaves the multi-device
 milestone separate and changes no installed service.
 
+Tom requested a running DEV feature in addition to the one-shot command.
+The protected main Mac workflow may build the CLI and daemon for explicit
+`--sync-mode r2` with a fresh personal DEV home. Use normal DEV enrollment,
+signed v5 creation and per-object admission. Only the service publishes the
+discovery files. Clients publish signed, encrypted facts and verify them on
+read. Keep primary homes, migration, shared data, production and release
+builds outside this work. PR builds stay offline.
+
 Keep all credentials in the approved secret system. No primary or existing
 home, customer data, production access, live load, pruning, release changes
 or additional test targets are authorized by this scope.

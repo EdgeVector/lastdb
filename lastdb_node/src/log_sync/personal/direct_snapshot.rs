@@ -14,7 +14,7 @@ use relay_protocol::r2_sync::{
 use relay_protocol::{decode_hex32, MANIFEST_LIMIT};
 
 use super::snapshot_manifest::{self as native, Manifest};
-use crate::log_sync::direct_r2::DirectRead;
+use crate::log_sync::direct_r2::{lookup, DirectRead};
 
 pub(in crate::log_sync) mod bootstrap;
 mod files;
@@ -25,6 +25,7 @@ pub(in crate::log_sync) struct SnapshotScope<'a> {
     seed: &'a [u8; 32],
     locator: String,
     signer: SigningKey,
+    directory: std::sync::OnceLock<bool>,
 }
 
 impl<'a> SnapshotScope<'a> {
@@ -33,11 +34,20 @@ impl<'a> SnapshotScope<'a> {
             seed,
             locator: owner_locator(seed),
             signer: SigningKey::from_bytes(seed),
+            directory: std::sync::OnceLock::new(),
         }
     }
 
     pub(in crate::log_sync) fn owner(&self) -> NodeKey {
         NodeKey::from_bytes(self.signer.verifying_key().to_bytes())
+    }
+
+    fn require_format(&self, bytes: &[u8]) -> Result<(), String> {
+        let directory = lookup::is_directory(bytes);
+        if *self.directory.get_or_init(|| directory) != directory {
+            return Err("direct R2 inventory and database navigation formats disagree".into());
+        }
+        Ok(())
     }
 
     /// Recover the owned database inventory from the node seed without a relay read grant.
@@ -51,8 +61,9 @@ impl<'a> SnapshotScope<'a> {
         else {
             return Ok(None);
         };
-        let inventory: OwnerInventory = self.read_metadata(&path, self.seed, &raw.bytes)?;
-        inventory.validate()?;
+        self.require_format(&raw.bytes)?;
+        let inventory =
+            lookup::inventory(&raw.bytes, &path, self.seed, &self.signer.verifying_key())?;
         Ok(Some(inventory))
     }
 
@@ -141,8 +152,8 @@ impl SnapshotScope<'_> {
             }
             return Ok(None);
         };
-        let latest: LatestSnapshot = self.read_metadata(&path, &key, &raw.bytes)?;
-        latest.validate()?;
+        self.require_format(&raw.bytes)?;
+        let latest = lookup::latest(&raw.bytes, &path, &key, &self.signer.verifying_key())?;
         if latest.creation_id != owned.creation_id {
             return Err("direct R2 latest is not from the recovered database creation".into());
         }
@@ -177,7 +188,8 @@ impl SnapshotScope<'_> {
         else {
             return Err("direct R2 snapshot has no signed stream registry".into());
         };
-        let roster: StreamRegistry = self.read_metadata(&streams, &key, &data.bytes)?;
+        self.require_format(&data.bytes)?;
+        let roster = lookup::roster(&data.bytes, &streams, &key, &self.signer.verifying_key())?;
         check_roster(&manifest, &roster, self.owner())?;
         Ok(Some(SelectedSnapshot {
             latest,
