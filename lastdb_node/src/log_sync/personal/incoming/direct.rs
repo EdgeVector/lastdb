@@ -4,14 +4,12 @@ use relay_protocol::r2_sync::{BundleCursor, DecodedBundle};
 
 use super::{apply_entry, Applied, Cursor};
 use crate::log_sync::personal::Ctx;
-use crate::log_sync::relay::RelayClient;
 use crate::log_sync::stream_reader::StreamReader;
 
 /// Apply only the suffix not already committed in the native store.
 /// A blocked entry leaves the physical file cursor where it was.
 pub(in crate::log_sync::personal) async fn apply_direct_bundle(
     ctx: &Ctx<'_>,
-    client: Option<&RelayClient>,
     bundle: &DecodedBundle,
 ) -> Result<Option<BundleCursor>, String> {
     let first = bundle.entries.first().ok_or("direct R2 bundle is empty")?;
@@ -65,9 +63,15 @@ pub(in crate::log_sync::personal) async fn apply_direct_bundle(
         head,
         spooled: None,
     };
-    let mut applied = Applied::default();
+    // Independent R2 files have no global ordering. A declaration may be in
+    // a different stream's next file. Defer missing schemas without consuming
+    // the file, just as when an earlier stream is waiting in a relay pass.
+    let mut applied = Applied {
+        paused_earlier: true,
+        ..Applied::default()
+    };
     for entry in &bundle.entries[skip..] {
-        if !apply_entry(ctx, client, &mut cursor, entry, &mut applied).await?
+        if !apply_entry(ctx, None, &mut cursor, entry, &mut applied).await?
             || cursor.head.as_ref().is_some_and(|head| head.paused)
             || !applied.held.is_empty()
         {

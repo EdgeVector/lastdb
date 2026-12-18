@@ -292,7 +292,6 @@ impl DevDriver {
             database_id: &self.database_id,
             read: &self.read,
             write: &self.write,
-            attachment_relay: &self.attachment_relay,
             journal: &self.paths.bundle_journal,
             cursor_file: &self.paths.cursor_file,
         };
