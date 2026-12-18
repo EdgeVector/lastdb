@@ -17,7 +17,7 @@ for _entry in (str(_OPS), str(_SCRIPTS)):
         sys.path.insert(0, _entry)
 
 from harness import (  # noqa: E402
-    HOME_FORMAT, LAYOUT, NODE_MARKER as PRIVATE_MARKER,
+    HOME_FORMAT, LAYOUT, HOME_FORMAT_BYTES as PRIVATE_MARKER, read_home_marker,
     poll_until, send_unix_request, source_constant, stop_process,
 )
 import v1_records as v1  # noqa: E402
@@ -28,9 +28,11 @@ from record_runs import (  # noqa: E402
 
 TRACKED_HASHES = 40_050
 
-MARKER_FILE = source_constant(LAYOUT, "NODE_MARKER")
+MARKER_FILE = source_constant(LAYOUT, "HOME_FORMAT_FILE")
 BOOT_ERROR = source_constant(LAYOUT, "LAST_BOOT_ERROR_FILE")
-REFUSAL = "node range admission: the node range format is unsupported"
+# The two refusals of the home marker (fold_db disk_pack store_marker.rs).
+REFUSAL = "node range admission: the home marker is not `writer=<n>` and `min_reader=<n>`"
+NEWER_REFUSAL = f"node range admission: the home needs home format {HOME_FORMAT + 1} or newer"
 PANIC_MARKER = "LastDB panic"
 DEADLINE_SECONDS = 120
 
@@ -69,7 +71,7 @@ def exercise_drop_tracking(node):
     kept = definition("RecordDropKeep", "HashRange", DROP_FIELDS)
     system_seed(node, kept)
     node.call("/api/db/schema-retention",
-              {"action": "set", "schema": kept["name"], "ttl_seconds": TTL_SECONDS})
+              {"action": "set", "schema": kept["name"], "ttl_ms": TTL_SECONDS * 1000})
     write(node, [run_mutation(kept["name"], {"hash": "aged", "range": key},
                               {"id": key, "bucket": "aged", "value": "kept"}, "create")])
     hashes = [f"drop-{number:05d}" for number in range(TRACKED_HASHES)]
@@ -90,17 +92,19 @@ def exercise_drop_tracking(node):
 
 def _wrong_bytes(marker):
     require(len(marker) > 2 and marker.endswith(b"\n"), "the private marker has no trailing line")
-    changed = bytearray(marker)
-    changed[-2] ^= 1
-    return bytes(changed)
+    return marker + b"extra\n"
 
 
-def _older_format(marker):
-    prefix = f"format={HOME_FORMAT}\n".encode()
-    require(marker.startswith(prefix), "the private marker does not start with the current format")
+def _older_format(_marker):
+    """A marker of the single-number form that homes before the two-number marker had."""
     claimed = HOME_FORMAT - 1
     require(claimed > 0, "there is no older format to claim")
-    return f"format={claimed}\n".encode() + marker[len(prefix):]
+    return f"format={claimed}\n".encode()
+
+
+def _newer_reader(_marker):
+    """A marker whose minimum reader format is above this build's home format."""
+    return f"writer={HOME_FORMAT + 1}\nmin_reader={HOME_FORMAT + 1}\n".encode()
 
 
 def _serving(socket):
@@ -138,7 +142,7 @@ def _expect_refusal(node, directory, label, refusal, prepare_home, expected_mark
             if outcome == "opened":
                 status = json.loads(send_unix_request(socket, "GET", "/api/status", timeout=10)[1])
                 named = status["status"]["databases"]["unavailable"]
-                reply = send_unix_request(socket, "GET", "/api/db/native-status", timeout=10)
+                reply = send_unix_request(socket, "GET", "/api/db/storage", timeout=10)
                 answer = (reply[0], reply[1].decode("utf-8", "replace"))
         finally:
             stop_process(process, timeout=10, crash=True)
@@ -167,19 +171,19 @@ def exercise_format_refusal(node):
     require(node.process is None, "stop the daemon before copying its home")
     marker = (node.store_dir() / MARKER_FILE).read_bytes()
     require(marker == PRIVATE_MARKER, "the generated home marker is not the current private marker")
-    changed, previous = _wrong_bytes(marker), _older_format(marker)
-    require(changed != previous, "the two refused markers are the same")
-    require(changed.startswith(f"format={HOME_FORMAT}\n".encode()),
-            "the altered marker no longer claims the current format")
-    require(previous.startswith(f"format={HOME_FORMAT - 1}\n".encode()),
-            "the older marker does not claim the previous format")
+    changed, previous, newer = _wrong_bytes(marker), _older_format(marker), _newer_reader(marker)
+    require(len({changed, previous, newer}) == 3, "two refused markers are the same")
+    require(read_home_marker(changed) is None and read_home_marker(previous) is None,
+            "an altered or single-number marker still reads as a home marker")
+    require(read_home_marker(newer) == (HOME_FORMAT + 1, HOME_FORMAT + 1), "the newer marker does not read")
     root = node.root / "format-refusal"
     root.mkdir(mode=0o700)
     for name, bad, label, refusal in (
         ("wrong-bytes", changed, "altered marker bytes", REFUSAL),
         ("older-format", previous, f"format {HOME_FORMAT - 1} marker", REFUSAL),
+        ("newer-reader", newer, f"min_reader {HOME_FORMAT + 1} marker", NEWER_REFUSAL),
     ):
         require(bad != PRIVATE_MARKER, f"{label} is still an admitted marker")
         _expect_refusal(node, root / name, label, refusal, lambda _s, p, b=bad: p.write_bytes(b), bad)
-    print("Format refusal: altered bytes and an older format left the default database unavailable as "
-          "unsupported", flush=True)
+    print("Format refusal: altered bytes, an older single-number marker and a newer minimum reader format "
+          "left the default database unavailable as unsupported", flush=True)

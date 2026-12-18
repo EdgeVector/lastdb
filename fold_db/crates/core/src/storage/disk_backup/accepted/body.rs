@@ -4,7 +4,7 @@ pub(super) use super::payload::{AcceptedBody as Body, FileSection, InlineSection
 use crate::schema::types::{Mutation, MutationType};
 use crate::storage::error::{StorageError, StorageResult};
 use lastdb_model::hex::hex_lower;
-use lastdb_model::record_value::{DroppedOnRead, FileMarker, InlineFile};
+use lastdb_model::record_value::{FileMarker, InlineFile};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
@@ -55,12 +55,13 @@ pub(super) fn action_name(kind: MutationType) -> &'static str {
 /// Body kind for a record write. When both an external file and an inline file
 /// are present, the kind is still `"file"` so file transport dominates.
 pub(super) fn kind_name(file: bool, inline: bool) -> &'static str {
+    use disk_format::dto_store::accepted_kind;
     if file {
-        "file"
+        accepted_kind::FILE
     } else if inline {
-        "inline"
+        accepted_kind::INLINE
     } else {
-        "record"
+        accepted_kind::RECORD
     }
 }
 
@@ -75,8 +76,11 @@ pub(super) struct RecordParts<'a> {
 
 /// The canonical bytes of a body. The author seals and signs these bytes.
 pub(super) fn plain(body: &Body<'_>) -> StorageResult<Vec<u8>> {
-    let plain = cloud_backup_protocol::v2::hash::canonical_bytes(body)
-        .map_err(|_| StorageError::SerializationError("accepted body is not canonical".into()))?;
+    // RFC 8785 bytes. The author seals and signs exactly these.
+    let plain = serde_json::to_value(body)
+        .ok()
+        .and_then(|value| json_canon::to_vec(&value).ok())
+        .ok_or_else(|| StorageError::SerializationError("accepted body is not canonical".into()))?;
     if plain.len() > BODY_MAX {
         return Err(StorageError::MutationLimit {
             detail: "accepted body exceeds 1 MiB".into(),
@@ -167,15 +171,14 @@ pub(super) fn record_body<'a>(mutation: &'a Mutation, parts: &'a RecordParts<'a>
         mutation_id: Cow::Borrowed(mutation.uuid.as_str()),
         kind: Cow::Borrowed(parts.kind),
         schema: Cow::Borrowed(mutation.schema_name.as_str()),
+        crit: Vec::new(),
         action: Cow::Borrowed(parts.action),
         key: Some(Cow::Borrowed(&mutation.key_value)),
         fields: Some(Cow::Borrowed(&parts.fields)),
-        old_alternates: DroppedOnRead,
         file: parts.file.clone(),
         inline_file: parts.inline_file.clone(),
         definition_id: parts.definition_id.map(Cow::Borrowed),
         definition: None,
-        contribution: None,
     }
 }
 
@@ -188,16 +191,15 @@ pub(super) fn schema_body<'a>(
     Body {
         version: disk_format::versions::ACCEPTED_BODY_VERSION,
         mutation_id: Cow::Borrowed(mutation_id),
-        kind: Cow::Borrowed("schema"),
+        kind: Cow::Borrowed(disk_format::dto_store::accepted_kind::SCHEMA),
         schema: Cow::Borrowed(name),
+        crit: Vec::new(),
         action: Cow::Borrowed(action),
         key: None,
         fields: None,
-        old_alternates: DroppedOnRead,
         file: None,
         inline_file: None,
         definition_id: None,
         definition: definition.cloned(),
-        contribution: None,
     }
 }

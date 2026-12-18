@@ -7,7 +7,7 @@ use fold_db::schema::{
     SchemaError, SchemaRetentionPolicy,
 };
 use lastdb_api::schema_def::{RetentionSourceManifest, RetentionStillRunning};
-use lastdb_api::tags::{ConstFalse, NullValue};
+use lastdb_api::tags::ConstFalse;
 use lastdb_api::{
     AppDeclareRetention, AppDeclareRetentionApplied, AppDeclareRetentionStillRunning,
     RetentionChange, RetentionStatus,
@@ -18,7 +18,7 @@ use crate::exec::store_contract;
 use crate::host::Host;
 
 pub(super) struct ManifestRetentionLayout {
-    pub(super) ttl_seconds: u64,
+    pub(super) ttl_ms: u64,
     pub(super) age_rule: &'static str,
     pub(super) warnings: Vec<String>,
     pub(super) range_keyed: bool,
@@ -38,10 +38,10 @@ pub(super) fn validate_manifest_retention(
     let Some(ret) = retention else {
         return Ok(None);
     };
-    let ttl_seconds = ret.ttl()?;
-    if matches!(schema.schema_type, SchemaType::Hash | SchemaType::Single) {
+    let ttl_ms = ret.ttl()?;
+    if schema.schema_type == SchemaType::Hash {
         return Ok(Some(ManifestRetentionLayout {
-            ttl_seconds,
+            ttl_ms,
             age_rule: "records expire by the time since the last write; a rewrite resets the age",
             warnings: Vec::new(),
             range_keyed: false,
@@ -59,7 +59,7 @@ pub(super) fn validate_manifest_retention(
         .into_iter()
         .collect();
     Ok(Some(ManifestRetentionLayout {
-        ttl_seconds,
+        ttl_ms,
         age_rule: "records expire by the entry time at the front of the range key: unix seconds, zero-padded to 20 digits. A range key without that prefix never expires",
         warnings,
         range_keyed: true,
@@ -68,7 +68,7 @@ pub(super) fn validate_manifest_retention(
 
 fn existing_warning(binding: &str, ttl: u64) -> String {
     format!(
-        "existing_records_may_expire: {binding} already holds records. Every record whose range key is older than {ttl}s is deleted for good: at the next sweep for a Range schema, and in every HashRange partition that receives a later write"
+        "existing_records_may_expire: {binding} already holds records. Every record whose range key is older than {ttl} ms is deleted for good: at the next sweep for a Range schema, and in every HashRange partition that receives a later write"
     )
 }
 
@@ -124,7 +124,7 @@ pub(super) async fn check_retention(
         }
         if plan.shortened {
             why.push(format!(
-                "the manifest TTL would be shortened to {ttl}s, so records between the two TTLs expire"
+                "the manifest TTL would be shortened to {ttl} ms, so records between the two TTLs expire"
             ));
         }
         return Err(format!(
@@ -148,23 +148,21 @@ async fn still_running(
     };
     let Some(m_ttl) = policy
         .as_ref()
-        .and_then(SchemaRetentionPolicy::manifest_ttl_seconds)
+        .and_then(SchemaRetentionPolicy::manifest_ttl_ms)
     else {
         return Ok(None);
     };
     let warn = format!(
-        "this manifest no longer declares a retention for {}, but a manifest TTL of {m_ttl}s is still running. Removing the key does not clear the policy. Clear it via POST /api/db/schema-retention with {{\"action\":\"clear\",\"schema\":\"{anchor}\"}}",
+        "this manifest no longer declares a retention for {}, but a manifest TTL of {m_ttl} ms is still running. Removing the key does not clear the policy. Clear it via POST /api/v2/db/schema-retention with {{\"action\":\"clear\",\"schema\":\"{anchor}\"}}",
         d.local_schema_id
     );
     Ok(Some(AppDeclareRetention::StillRunning(
         AppDeclareRetentionStillRunning {
             declared: ConstFalse,
             status: RetentionStillRunning,
-            ttl_seconds: m_ttl,
+            ttl_ms: m_ttl,
             anchor: anchor.to_owned(),
-            notes: Vec::new(),
             warnings: vec![warn],
-            blocked: NullValue,
         },
     )))
 }
@@ -181,7 +179,7 @@ pub(super) async fn finish_retention(
     let Some((mut lay, &(ref plan, may_expire))) = layout.zip(checked) else {
         return still_running(schemas, d, anchor).await;
     };
-    let ttl = lay.ttl_seconds;
+    let ttl = lay.ttl_ms;
     let (confirmed, binding) = (
         d.retention
             .as_ref()
@@ -194,17 +192,17 @@ pub(super) async fn finish_retention(
         .map_err(|e| e.to_string())?;
     tracing::info!(
         target: "lastdb_node::apps_declare_schema",
-        schema = %binding, anchor = %out.anchor, ttl_seconds = ttl, status = ?out.status,
+        schema = %binding, anchor = %out.anchor, ttl_ms = ttl, status = ?out.status,
         "applied the manifest retention"
     );
     let prev_ttl = plan
         .current
         .as_ref()
-        .and_then(SchemaRetentionPolicy::manifest_ttl_seconds);
+        .and_then(SchemaRetentionPolicy::manifest_ttl_ms);
     let change = match (plan.status, plan.current.as_ref()) {
         (ManifestRetentionStatus::Unchanged, _) => RetentionChange::Unchanged,
         (_, Some(c)) if c.source == RetentionSource::Manifest => {
-            if ttl < c.ttl_seconds {
+            if ttl < c.ttl_ms {
                 RetentionChange::Shortened
             } else {
                 RetentionChange::Lengthened
@@ -217,22 +215,23 @@ pub(super) async fn finish_retention(
     }
     let notes = match out.status {
         ManifestRetentionStatus::Applied => {
-            vec![format!("a new manifest TTL of {ttl}s is in force")]
+            vec![format!("a new manifest TTL of {ttl} ms is in force")]
         }
         ManifestRetentionStatus::Updated => vec![format!(
-            "the manifest TTL changed from {}s to {ttl}s ({})",
+            "the manifest TTL changed from {} ms to {ttl} ms ({})",
             prev_ttl.unwrap_or(0),
             match change {
                 RetentionChange::Unchanged => "unchanged",
                 RetentionChange::Shortened => "shortened",
                 RetentionChange::Lengthened => "lengthened",
                 RetentionChange::New => "new",
+                RetentionChange::Unknown => "unknown",
             }
         )],
         ManifestRetentionStatus::Unchanged => Vec::new(),
         ManifestRetentionStatus::OperatorOverride => vec![format!(
-            "an operator policy of {}s is in force and wins; the manifest TTL of {ttl}s is kept beside it. Clearing the operator policy puts the manifest TTL in force: when it is shorter, that needs `--confirm-expire-existing`",
-            out.effective.ttl_seconds
+            "an operator policy of {} ms is in force and wins; the manifest TTL of {ttl} ms is kept beside it. Clearing the operator policy puts the manifest TTL in force: when it is shorter, that needs `--confirm-expire-existing`",
+            out.effective.ttl_ms
         )],
     };
     let status = match out.status {
@@ -244,11 +243,11 @@ pub(super) async fn finish_retention(
     let effective = store_contract::retention_policy(out.effective);
     Ok(Some(AppDeclareRetention::Applied(
         AppDeclareRetentionApplied {
-            ttl_seconds: ttl,
+            ttl_ms: ttl,
             source: RetentionSourceManifest,
             anchor: anchor.to_owned(),
             change,
-            previous_ttl_seconds: prev_ttl,
+            previous_ttl_ms: prev_ttl,
             age_rule: lay.age_rule.to_owned(),
             warnings: lay.warnings,
             existing_records_may_expire: may_expire,

@@ -1,5 +1,5 @@
-//! `lastdb read` and `lastdb write`: one contract request to `POST /v1/read` or
-//! `POST /v1/write`, sent as is, and the contract reply printed as is.
+//! `lastdb read` and `lastdb write`: one contract request to `POST /app/v6/read` or
+//! `POST /app/v6/write`, sent as is, and the contract reply printed as is.
 
 use crate::uds_client::{describe, print_pretty_json, resolve_client_home_and_socket, Client};
 use lastdb_api::read::ReadRequest;
@@ -15,7 +15,32 @@ pub(crate) fn read(data_dir: Option<PathBuf>, request: Option<&Path>) -> Result<
     let request: ReadRequest = load(request, "ReadRequest")?;
     let reply = client(data_dir)?
         .call::<ReadRoute>(&request)
-        .map_err(|error| format!("/v1/read: {}", describe(&error)))?;
+        .map_err(|error| {
+            format!(
+                "{}: {}",
+                <ReadRoute as lastdb_api::Route>::PATH,
+                describe(&error)
+            )
+        })?;
+    print_pretty_json(&reply);
+    Ok(())
+}
+
+#[cfg(feature = "direct-r2-dev")]
+pub(crate) fn restored(data_dir: Option<PathBuf>, request: Option<&Path>) -> Result<(), String> {
+    let home = data_dir.ok_or("restored reads require an explicit --data-dir")?;
+    let query: ReadRequest = load(request, "ReadRequest")?;
+    let reply = std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(move || {
+            crate::block_on(
+                "restored read",
+                lastdb_node::exec::restored_read::read(&home, query),
+            )
+        })
+        .map_err(|_| "cannot start restored read")?
+        .join()
+        .map_err(|_| "restored read stopped")??;
     print_pretty_json(&reply);
     Ok(())
 }
@@ -29,7 +54,13 @@ pub(crate) fn write(data_dir: Option<PathBuf>, request: Option<&Path>) -> Result
     let reply = client(data_dir)?
         .timeout(timeout)
         .call::<WriteRoute>(&request)
-        .map_err(|error| format!("/v1/write: {}", describe(&error)))?;
+        .map_err(|error| {
+            format!(
+                "{}: {}",
+                <WriteRoute as lastdb_api::Route>::PATH,
+                describe(&error)
+            )
+        })?;
     print_pretty_json(&reply);
     Ok(())
 }

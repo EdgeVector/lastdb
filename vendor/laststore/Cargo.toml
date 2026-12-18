@@ -15,10 +15,9 @@ exclude = ["target/", ".git/"]
 [dependencies]
 crc32fast = "1.5"
 disk_format = { workspace = true }
+unified_crypto = { path = "../../contracts/unified_crypto" }
 serde.workspace = true
 aes-gcm = { version = "0.10", features = ["zeroize"] }
-hkdf = "0.12"
-sha2 = { workspace = true }
 rustix = { version = "1", features = ["fs", "process"] }
 uuid = { workspace = true, features = ["v4"] }
 zstd = "0.13"
@@ -28,9 +27,13 @@ zeroize.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 
-# Hardware SHA-256 on aarch64. The x86 backend of `sha2` uses SHA-NI without this feature.
+# Hardware SHA-256 on aarch64 for the whole node (the snapshot hashes every file). The x86
+# backend of `sha2` uses SHA-NI without this feature. This crate itself no longer hashes.
 [target.'cfg(target_arch = "aarch64")'.dependencies]
 sha2 = { workspace = true, features = ["asm"] }
+
+[package.metadata.cargo-machete]
+ignored = ["sha2"]
 
 [lib]
 test = false

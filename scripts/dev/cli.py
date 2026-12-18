@@ -14,6 +14,8 @@ def main():
     up = actions.add_parser("up", help="create or resume a session")
     up.add_argument("--preset", choices=("single", "org"))
     up.add_argument("--people-source", type=Path, help="People checkout or installed source for Org")
+    up.add_argument("--channel", choices=("stable", "next"), default="stable",
+                    help="registry channel to take People from when no People source is installed (default stable)")
     up.add_argument("--env", choices=("dev", "prod"), help="dev: sync through the LastDB Cloud DEV relay with a fresh DEV account for each node")
     up.add_argument("--json", action="store_true", help="print the session facts as JSON")
     actions.add_parser("status", help="show node roles, readiness and database ID").add_argument("--json", action="store_true")
@@ -51,7 +53,7 @@ def main():
         if args.action == "up":
             source = Path(session.state.get("people", session.root))
             if args.preset == "org" and not session.state:
-                source = people_source(session.root, args.people_source)
+                source = people_source(session.root, args.people_source, cli, args.channel)
             if args.env == "prod":
                 raise ValueError("a dev session never uses the prod relay; use --env dev")
             session.configure(args.preset, source, args.env)
@@ -85,14 +87,14 @@ def main():
             session.start_node(args.node)
             return
         elif args.action == "install":
-            if not owned_process(session.home(args.node)) or not ready_node(session.home(args.node)):
+            if not owned_process(session.home(args.node)) or not ready_node(cli, session.home(args.node)):
                 raise ValueError(f"{args.node} is offline")
             session.install_app(args.node, args.directory)
             emit_usage(cli, "dev_install")
             return
         elif args.action == "exec":
             home = session.home(args.node)
-            if not owned_process(home) or not ready_node(home):
+            if not owned_process(home) or not ready_node(cli, home):
                 raise ValueError(f"{args.node} is offline")
             command = args.command
             if command[:1] == ["--"]:

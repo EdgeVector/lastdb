@@ -39,18 +39,21 @@ SYNTHETIC_DEV_CLOUD_API = "https://dev-proof.invalid"
 SYNTHETIC_DEV_ENV_JSON = json.dumps({"cloud_api": SYNTHETIC_DEV_CLOUD_API})
 
 
-def credentials(device):
-    """Saved credentials make the grant and link routes available. No cloud call is made."""
+def credentials(device, app_api_version=contract.APP_API_VERSION):
+    """Saved credentials make the grant and link routes available. No cloud call is made.
+
+    `app_api_version` None registers the app as a build before app API 2 does (no version)."""
     body = {"api_url": SYNTHETIC_DEV_CLOUD_API,
             "api_key": "ldc_" + secrets.token_hex(24)}
     with os.fdopen(os.open(device.node.home / "cloud-credentials.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
         json.dump(body, handle)
-    device.node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": APP, "access": {"read": [SHARED], "write": [SHARED], "extensions": ["databases"]}})
+    version = {} if app_api_version is None else {"app_api_version": app_api_version}
+    device.node.call("/api/apps/register", {**version, "app": APP, "access": {"read": [SHARED], "write": [SHARED], "extensions": ["databases"]}})
 
 
 def act(device, expect=200, **body):
     """One call of the `databases` extension on the app socket. The reply, after the status is checked."""
-    status, raw, *_ = send_unix_request(Path(device.node.socket).with_name("apps.sock"), "POST", "/v1/x/databases", body,
+    status, raw, *_ = send_unix_request(Path(device.node.socket).with_name("apps.sock"), "POST", "/app/x/databases", body,
                                         {"Content-Type": "application/json", "X-LastDB-App": APP})
     require(status == expect, f"{device.name} {body.get('action')}: HTTP {status} {raw[:300]!r}, expected {expect}")
     return json.loads(raw) if raw else {}
@@ -68,7 +71,7 @@ def uploaded(device, database):
 def snapshot_of(device, database):
     """Ask the daemon for a snapshot of `database` and wait until its entry is on the relay."""
     env = {**device.cli_env(), "LASTDB_SOCKET_PATH": str(device.node.socket), "LASTDB_HOME": str(device.node.home)}
-    result = subprocess.run([str(device.cli), "backup", "snapshot", "--database", database, "--wait"],
+    result = subprocess.run([str(device.cli), "cloud", "snapshot", "--database", database, "--wait"],
                             capture_output=True, text=True, timeout=600, check=False, env=env)
     require(result.returncode == 0, f"{device.name}: backup snapshot of {database[:12]} failed: {result.stderr[-500:]}")
 
@@ -129,7 +132,7 @@ def prove_restore_by_id(args):
 
         # One call, one path, both databases: the home is rebuilt from the phrase alone.
         restored = y.restore(phrase, (shared,))
-        found = {one["database_id"]: one for one in restored["databases"]}
+        found = {one["database"]: one for one in restored["databases"]}
         require(sorted(found) == sorted((a.database, shared)), f"the restore named {sorted(found)!r}")
         for database, one in found.items():
             require(one["snapshot"] is not None and one["replayed"] == (4 if database == shared else 3),
@@ -150,7 +153,7 @@ def prove_restore_by_id(args):
         # The grant signed before the loss is in the restored database; the owner can still grant, and can
         # make a link: no row keeps a sharing spec, so the grants decide, as they do on A.
         held = act(y, action="grants", database=shared)["members"]
-        require(any(member["nodeKey"] == before for member in held), f"the grant before the loss is gone: {held!r}")
+        require(any(member["signer"] == before for member in held), f"the grant before the loss is gone: {held!r}")
         act(y, action="grant", database=shared, grantee=secrets.token_hex(32), role="read",
             until_ms=int(time.time() * 1000) + HOUR_MS)
         link = act(y, action="share_link", database=shared).get("link")

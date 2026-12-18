@@ -1,6 +1,5 @@
-//! Relay client: OpenAPI `nodeSignature` over `log.*` and `blob.*`. The presigned transfers go
-//! through [`relay_transfer`], the node's own uploader and downloader, so this probe measures
-//! what users run.
+//! Relay client: OpenAPI `nodeSignature` over `log.*` and `blob.*`. Presigned transfers go through
+//! [`relay_transfer`], the node's own uploader and downloader: what users run.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -8,13 +7,13 @@ use std::time::{Duration, Instant};
 
 use app_identity_crypto::SigningKey;
 use bytes::Bytes;
-use mutation_log::{DatabaseId, DeviceId, SignedEntry};
+use mutation_log::{DatabaseId, SignedEntry, StreamId};
 use relay_protocol::{
-    sign_request_headers, BlobGet, BlobGetAnswer, BlobGetRequest, BlobPut, BlobPutRequest,
-    BlobPutStage, Endpoint, LogAppend, LogAppendRequest, LogRead, LogReadRequest, LogStreams,
-    LogStreamsRequest, LogTrim, LogTrimAnswer, LogTrimRequest, ReadItem, SignInput, MAX_BATCH,
-    MAX_BATCH_U32,
+    BlobGet, BlobGetAnswer, BlobGetRequest, BlobPut, BlobPutRequest, BlobPutStage, Endpoint,
+    LogAppend, LogAppendRequest, LogRead, LogReadRequest, LogStreams, LogStreamsRequest, LogTrim,
+    LogTrimAnswer, LogTrimRequest, ReadItem, Route, SignInput, MAX_BATCH,
 };
+pub use relay_protocol::{StreamHead, MAX_BATCH_U32 as READ_LIMIT};
 use serde_json::Value;
 
 use crate::identity::{nonce_hex, now_ms, Actor};
@@ -22,9 +21,6 @@ use crate::transfer;
 pub use crate::transfer::{BlobGetTiming, BlobPutTiming};
 
 const ATTEMPTS: u32 = 4;
-const APPEND_BATCH: usize = MAX_BATCH;
-/// Largest `log.read` page the relay protocol allows.
-pub const READ_LIMIT: u32 = MAX_BATCH_U32;
 
 /// Shared HTTP client for relay calls. Presigned transfers use [`relay_transfer`] clients.
 pub fn http_client() -> Result<reqwest::Client, String> {
@@ -36,69 +32,99 @@ pub fn http_client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("http client: {e}"))
 }
 
-// One line of `log.streams`.
-pub use relay_protocol::StreamHead;
+/// The path of `route`.
+const fn route_path(route: Route) -> &'static str {
+    route.path()
+}
 
 struct Failure {
     message: String,
     retryable: bool,
 }
 
-/// Signed relay client for one `(node_key, device_id)` caller and one database.
+/// Signed relay client for one `(signer, stream)` caller and one database.
 #[derive(Clone)]
 pub struct RelayClient {
     pub(crate) base: String,
     pub(crate) http: reqwest::Client,
     signing_key: SigningKey,
-    node_key_hex: String,
+    signer_hex: String,
     pub(crate) database_hex: String,
-    device_hex: String,
+    /// The host of `base` that every request signature covers.
+    host: String,
 }
 
 impl RelayClient {
+    /// A client of `actor` on `database_id`. `_stream` is the caller's stream; a request no
+    /// longer names it (the relay protocol has no stream header), so the client keeps none.
     pub fn new(
         base: &str,
         http: &reqwest::Client,
         actor: &Actor,
         database_id: DatabaseId,
-        device_id: DeviceId,
+        _stream: StreamId,
     ) -> Self {
         Self {
             base: base.trim_end_matches('/').to_owned(),
             http: http.clone(),
             signing_key: actor.signing_key.clone(),
-            node_key_hex: actor.node_key_hex(),
+            signer_hex: actor.signer_hex(),
             database_hex: database_id.to_hex(),
-            device_hex: device_id.to_hex(),
+            host: relay_protocol::request_host(base).unwrap_or_default(),
         }
     }
 
     /// `log.append`, split into relay-sized batches.
     pub async fn append(&self, entries: &[SignedEntry]) -> Result<(), String> {
-        let values = entries
-            .iter()
-            .map(serde_json::to_value)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("encode body: {e}"))?;
-        self.append_values(&values).await
-    }
-
-    /// `log.append` of entries as JSON, for an entry the product's types cannot express (a grant
-    /// with no `until_ms`).
-    pub async fn append_values(&self, values: &[Value]) -> Result<(), String> {
-        for chunk in values.chunks(APPEND_BATCH) {
+        for chunk in entries.chunks(MAX_BATCH) {
             let request = LogAppendRequest::entries(self.database_hex.clone(), chunk.to_vec());
             self.call::<LogAppend>(&request).await?;
         }
         Ok(())
     }
 
-    /// One `log.trim` call for the snapshot entry at `writer_seq` of stream `device_hex`.
-    pub async fn trim(&self, device_hex: &str, writer_seq: u64) -> Result<LogTrimAnswer, String> {
+    /// Probe only: `log.append` of items that are no valid signed entry (a frame whose signature
+    /// does not verify, an unknown label, a body with a part missing). Posts outside the typed
+    /// request, because a `SignedEntry` holds only a frame that verified.
+    pub async fn append_values(&self, values: &[Value]) -> Result<(), String> {
+        let path = route_path(LogAppend::ROUTE);
+        for chunk in values.chunks(MAX_BATCH) {
+            let body = serde_json::json!({
+                "database_id": self.database_hex,
+                "entries": chunk,
+            });
+            let raw = serde_json::to_vec(&body).map_err(|e| format!("encode body: {e}"))?;
+            let mut last = String::new();
+            let mut ok = false;
+            for attempt in 0..ATTEMPTS {
+                if attempt > 0 {
+                    backoff(attempt).await;
+                }
+                match self.post_once(path, &raw).await {
+                    Ok(_) => {
+                        ok = true;
+                        break;
+                    }
+                    Err(failure) if failure.retryable => {
+                        eprintln!("relay {path} try {}: {}", attempt + 1, failure.message);
+                        last = failure.message;
+                    }
+                    Err(failure) => return Err(failure.message),
+                }
+            }
+            if !ok {
+                return Err(last);
+            }
+        }
+        Ok(())
+    }
+
+    /// One `log.trim` call for the snapshot entry at `seq` of stream `device_hex`.
+    pub async fn trim(&self, device_hex: &str, seq: u64) -> Result<LogTrimAnswer, String> {
         let request = LogTrimRequest {
             database_id: self.database_hex.clone(),
-            device_id: device_hex.to_owned(),
-            writer_seq,
+            stream: device_hex.to_owned(),
+            seq,
         };
         self.call::<LogTrim>(&request).await
     }
@@ -106,14 +132,14 @@ impl RelayClient {
     /// `log.read` of one device stream from `from_seq`.
     pub async fn read(
         &self,
-        writer_key: &str,
+        signer: &str,
         device_hex: &str,
         from_seq: u64,
     ) -> Result<Vec<SignedEntry>, String> {
         self.read_page(LogReadRequest {
             database_id: self.database_hex.clone(),
-            writer_key: Some(writer_key.to_owned()),
-            device_id: Some(device_hex.to_owned()),
+            signer: Some(signer.to_owned()),
+            stream: Some(device_hex.to_owned()),
             from_seq: Some(from_seq),
             cursor: None,
             limit: Some(READ_LIMIT),
@@ -121,11 +147,11 @@ impl RelayClient {
         .await
     }
 
-    /// `log.read` of every device of `writer_key` from seq 1 (no `device_id`).
-    pub async fn read_writer(&self, writer_key: &str) -> Result<Vec<SignedEntry>, String> {
+    /// `log.read` of every device of `signer` from seq 1 (no `stream`).
+    pub async fn read_writer(&self, signer: &str) -> Result<Vec<SignedEntry>, String> {
         self.read_page(LogReadRequest {
             database_id: self.database_hex.clone(),
-            writer_key: Some(writer_key.to_owned()),
+            signer: Some(signer.to_owned()),
             limit: Some(READ_LIMIT),
             ..LogReadRequest::default()
         })
@@ -140,32 +166,34 @@ impl RelayClient {
             .entries
             .into_iter()
             .map(|item| match item {
-                ReadItem::Entry(value) => serde_json::from_value::<SignedEntry>(value)
-                    .map_err(|e| format!("log.read entries: {e}")),
+                ReadItem::Entry { entry } => Ok(*entry),
                 ReadItem::Segment { .. } => {
                     Err("log.read entries: a log segment, which this client does not read".into())
+                }
+                ReadItem::Unknown => {
+                    Err("log.read entries: an item of a kind this client does not know".into())
                 }
             })
             .collect()
     }
 
-    /// `log.streams`: the device streams of `writer_key`, sorted by device id.
-    pub async fn streams(&self, writer_key: &str) -> Result<Vec<StreamHead>, String> {
-        self.list_streams(Some(writer_key)).await
+    /// `log.streams`: the device streams of `signer`, sorted by device id.
+    pub async fn streams(&self, signer: &str) -> Result<Vec<StreamHead>, String> {
+        self.list_streams(Some(signer)).await
     }
 
     pub(crate) async fn fence_streams(&self) -> Result<Vec<StreamHead>, String> {
         let streams = self.list_streams(None).await?;
-        if streams.iter().any(|head| head.writer_key.is_none()) {
+        if streams.iter().any(|head| head.signer.is_none()) {
             return Err("database stream listing omitted the writer".into());
         }
         Ok(streams)
     }
 
-    async fn list_streams(&self, writer_key: Option<&str>) -> Result<Vec<StreamHead>, String> {
+    async fn list_streams(&self, signer: Option<&str>) -> Result<Vec<StreamHead>, String> {
         let request = LogStreamsRequest {
             database_id: self.database_hex.clone(),
-            writer_key: writer_key.map(str::to_owned),
+            signer: signer.map(str::to_owned),
         };
         Ok(self.call::<LogStreams>(&request).await?.streams)
     }
@@ -173,21 +201,21 @@ impl RelayClient {
     /// A `blob.put` request of one stage for this client's database.
     pub(crate) fn blob_put_request(
         &self,
-        sha256: &str,
+        blob_id: &str,
         bytes: u64,
         stage: BlobPutStage,
     ) -> BlobPutRequest {
         BlobPutRequest {
             database_id: self.database_hex.clone(),
-            sha256: sha256.to_owned(),
+            blob_id: blob_id.to_owned(),
             bytes,
             stage,
         }
     }
 
     /// `blob.put` begin, presigned upload, commit.
-    pub async fn blob_put(&self, sha256: &str, body: Bytes) -> Result<(), String> {
-        self.blob_put_timed(sha256, Arc::from(body.as_ref()))
+    pub async fn blob_put(&self, blob_id: &str, body: Bytes) -> Result<(), String> {
+        self.blob_put_timed(blob_id, Arc::from(body.as_ref()))
             .await
             .map(|_| ())
     }
@@ -195,18 +223,18 @@ impl RelayClient {
     /// [`Self::blob_put`] with the time of each stage and every try of the upload.
     pub async fn blob_put_timed(
         &self,
-        sha256: &str,
+        blob_id: &str,
         body: Arc<[u8]>,
     ) -> Result<BlobPutTiming, String> {
         let size = body.len() as u64;
         let started = Instant::now();
         let begin = self
-            .call::<BlobPut>(&self.blob_put_request(sha256, size, BlobPutStage::Begin))
+            .call::<BlobPut>(&self.blob_put_request(blob_id, size, BlobPutStage::Begin))
             .await?;
-        let begin_seconds = started.elapsed().as_secs_f64();
-        if begin.upload.is_none() && begin.sha256 == sha256 {
+        let begin_secs = started.elapsed().as_secs_f64();
+        if begin.upload.is_none() && begin.blob_id == blob_id {
             return Ok(BlobPutTiming {
-                begin_seconds,
+                begin_secs,
                 ..BlobPutTiming::default()
             });
         }
@@ -220,33 +248,33 @@ impl RelayClient {
                 size,
             )
             .await?;
-        let put_seconds = put_started.elapsed().as_secs_f64();
+        let put_secs = put_started.elapsed().as_secs_f64();
         let commit_started = Instant::now();
-        self.call::<BlobPut>(&self.blob_put_request(sha256, size, BlobPutStage::Commit))
+        self.call::<BlobPut>(&self.blob_put_request(blob_id, size, BlobPutStage::Commit))
             .await?;
         Ok(BlobPutTiming {
-            begin_seconds,
-            put_seconds,
-            commit_seconds: commit_started.elapsed().as_secs_f64(),
+            begin_secs,
+            put_secs,
+            commit_secs: commit_started.elapsed().as_secs_f64(),
             attempts,
         })
     }
 
     /// `blob.get`, then the presigned download into the file `dest` through the node's downloader
     /// ([`transfer::download_file`]). `dest` holds the blob, checked against `expect_size` and
-    /// `sha256`, when this returns `Ok`.
+    /// `blob_id`, when this returns `Ok`.
     pub async fn blob_get(
         &self,
-        sha256: &str,
+        blob_id: &str,
         expect_size: u64,
         dest: &Path,
     ) -> Result<BlobGetTiming, String> {
         let started = Instant::now();
-        let meta = self.blob_get_meta(sha256).await?;
-        let get_seconds = started.elapsed().as_secs_f64();
+        let meta = self.blob_get_meta(blob_id).await?;
+        let get_secs = started.elapsed().as_secs_f64();
         if meta.bytes != expect_size {
             return Err(format!(
-                "blob.get size differs from the uploaded blob for {sha256}"
+                "blob.get size differs from the uploaded blob for {blob_id}"
             ));
         }
         let download_started = Instant::now();
@@ -254,23 +282,23 @@ impl RelayClient {
             &self.base,
             &meta.url,
             &meta.headers,
-            sha256,
+            blob_id,
             expect_size,
             dest,
         )
         .await?;
         Ok(BlobGetTiming {
-            get_seconds,
-            download_seconds: download_started.elapsed().as_secs_f64(),
+            get_secs,
+            download_secs: download_started.elapsed().as_secs_f64(),
             attempts,
         })
     }
 
     /// The answer of `blob.get`: the presigned URL of the blob, its headers and its length.
-    pub(crate) async fn blob_get_meta(&self, sha256: &str) -> Result<BlobGetAnswer, String> {
+    pub(crate) async fn blob_get_meta(&self, blob_id: &str) -> Result<BlobGetAnswer, String> {
         let request = BlobGetRequest {
             database_id: self.database_hex.clone(),
-            sha256: sha256.to_owned(),
+            blob_id: blob_id.to_owned(),
         };
         self.call::<BlobGet>(&request).await
     }
@@ -281,7 +309,7 @@ impl RelayClient {
         &self,
         request: &E::Request,
     ) -> Result<E::Answer, String> {
-        let path = E::ROUTE.path();
+        let path = route_path(E::ROUTE);
         let raw = serde_json::to_vec(request).map_err(|e| format!("encode body: {e}"))?;
         let mut last = String::new();
         for attempt in 0..ATTEMPTS {
@@ -321,7 +349,7 @@ impl RelayClient {
             message: format!("relay {path} body: {e}"),
             retryable: true,
         })?;
-        if !status.is_success() {
+        if status.as_u16() != relay_protocol::SUCCESS_STATUS {
             return Err(Failure {
                 message: format!("relay {path} HTTP {status}: {text}"),
                 retryable: retry_status(status),
@@ -331,13 +359,13 @@ impl RelayClient {
     }
 
     /// [`relay_protocol::signed_message`] signed by this client's node key.
-    fn sign_headers(&self, path: &str, raw: &[u8]) -> [(&'static str, String); 8] {
+    fn sign_headers(&self, path: &str, raw: &[u8]) -> [(&'static str, String); 7] {
         let nonce = nonce_hex();
-        sign_request_headers(
+        relay_protocol::sign_request_headers(
             &self.signing_key,
             &SignInput {
-                node_key: &self.node_key_hex,
-                device_id: &self.device_hex,
+                signer: &self.signer_hex,
+                host: &self.host,
                 database_id: &self.database_hex,
                 path,
                 body: raw,

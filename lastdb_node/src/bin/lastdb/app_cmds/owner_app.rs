@@ -5,20 +5,19 @@ use super::{print_pretty_json, OwnerAppArgs};
 use crate::app_registry_index as registry;
 use lastdb_api::cli::app::AppPublishJson;
 use lastdb_cloud_api::registry::{
-    OwnerAppInterface, OwnerAppResponse, OwnerAppTarball, PublishAppRequest, SignedAppKeyRotation,
+    AppReleaseStatement, KeyRotationRecord, OwnerAppInterface, OwnerAppResponse, OwnerAppTarball,
     SignedAppRevocation,
 };
 use lastdb_node::profile::endpoints::{
     environment_for_registry_api_url, registry_index_url_for, Environment,
 };
-use serde::Serialize;
 use std::path::Path;
 
 pub(super) fn record_published_location(
     target: &RegistryTarget,
     api_key: &str,
     key_source: &str,
-    payload: &PublishAppRequest,
+    payload: &AppReleaseStatement,
     out: &mut AppPublishJson,
 ) -> Result<Option<String>, String> {
     let audience = payload.audience.as_deref().unwrap_or("public");
@@ -43,38 +42,25 @@ pub(super) fn record_published_location(
         .filter(|p| registry::private_lists::valid_private_prefix(p))
         .ok_or("registry owner metadata missing valid 32-hex private_prefix")?;
     if let Some(env) = reg_env {
-        let locator = registry::private_lists::save_for_app(env, account, Some(app_id), prefix)?;
+        let locator = registry::private_lists::save_for_app(env, account, app_id, prefix)?;
         out.index = Some(locator.clone());
         return Ok(Some(format!(
             "Saved private list locator {locator} (run 'lastdb app show {app_id}' to view the private list URL)"
         )));
     }
-    let path = format!("/v1/lists/private/{prefix}");
+    let path = lastdb_cloud_api::registry::private_list_base_path(prefix);
     out.private_list_path = Some(path.clone());
     Ok(Some(format!("Listed privately under {path}")))
 }
 
 /// What `lastdb app show --json` prints: the owner's registry documents as the registry sent
-/// them. Fields are declared in sorted order so the output keeps the key order it had when it
-/// was built as a JSON object.
-#[derive(Debug, Serialize)]
-struct AppShowSummary {
-    account: String,
-    app_id: String,
-    audience: String,
-    environment: &'static str,
-    index: Option<String>,
-    interfaces: Vec<OwnerAppInterface>,
-    key_rotations: Vec<SignedAppKeyRotation>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    list_url: Option<String>,
-    publisher_key: String,
-    revocations: Vec<SignedAppRevocation>,
-    saved: bool,
-    source: String,
-    status: String,
-    tarballs: Vec<OwnerAppTarball>,
-}
+/// them.
+type AppShowSummary = lastdb_api::cli::app_outputs::AppShowSummary<
+    OwnerAppInterface,
+    KeyRotationRecord,
+    SignedAppRevocation,
+    OwnerAppTarball,
+>;
 
 pub(super) fn show_owned_app(home: &Path, args: &OwnerAppArgs) -> Result<(), String> {
     if !registry::valid_app_id(&args.app_id) {
@@ -129,7 +115,7 @@ fn build_summary(
             index = Some(registry::private_lists::save_for_app(
                 env,
                 &meta.account,
-                Some(app_id),
+                app_id,
                 prefix,
             )?);
             saved = true;
@@ -137,7 +123,7 @@ fn build_summary(
                 list_url = Some(registry::private_lists::private_index_url(env, prefix));
             }
         } else if !save_only {
-            list_url = Some(format!("/v1/lists/private/{prefix}"));
+            list_url = Some(lastdb_cloud_api::registry::private_list_base_path(prefix));
         }
     } else if let Some(env) = reg_env {
         let public = registry_index_url_for(env).to_owned();
@@ -156,7 +142,7 @@ fn build_summary(
         account: meta.account,
         app_id: app_id.to_owned(),
         audience,
-        environment: reg_env.unwrap_or(target_env).as_str(),
+        environment: reg_env.unwrap_or(target_env).as_str().to_owned(),
         index,
         interfaces,
         key_rotations: owned.key_rotations,
@@ -209,10 +195,16 @@ fn print_owner_supply_chain(summary: &AppShowSummary) {
     }
     println!("Key rotations: {}", summary.key_rotations.len());
     for row in &summary.key_rotations {
-        println!(
-            "  {} -> {}\t{}",
-            row.old_publisher_key, row.new_publisher_key, row.rotated_at,
-        );
+        match app_identity_crypto::verify_key_rotation(row) {
+            Ok(rotation) => println!(
+                "  v{} {} -> {}\t{}",
+                rotation.version,
+                rotation.old_publisher_key,
+                rotation.new_publisher_key,
+                rotation.rotated_at,
+            ),
+            Err(error) => println!("  (unreadable: {error})\t{}", row.rotated_at),
+        }
     }
     println!("Revocations:   {}", summary.revocations.len());
     for row in &summary.revocations {

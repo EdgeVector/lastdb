@@ -3,12 +3,15 @@ name: CI required
 # Required merge gate on GitHub Actions.
 # GitHub owns the required gate; retired Forgejo workflows are absent from this tree.
 # mutation_log clippy checks --lib only. The gate runs fmt, clippy, lints, lastdb_app_sdk
-# typecheck, contract-use and docs-contract lints, secret scan, cargo-deny, cargo-machete, builds, record home
-# proof, device pairing proof, embedded node proof, app contract conformance (every request and reply checked
-# against the contract, including shared databases), schema advisor CLI proof, upgrade proof, the contract
-# snapshots with the one API_VERSION rule, and
-# cloud_backup_protocol vs deployed LastDB Cloud prod-relay-source. No job installs or
-# checks out an app. The single required check is the `ci-required` job at the bottom.
+# typecheck, contract-use, docs-contract and glossary-name lints, secret scan, cargo-deny, cargo-machete, builds, record home
+# proof, app contract conformance on one node (every request and reply checked against the contract),
+# alternate keys and the Rust and TypeScript app clients on one node, schema advisor CLI proof, upgrade
+# proof, and the contract documents (current, with home and SDK release rules). No job installs or checks out an app.
+# The single required check is the `ci-required` job at the bottom.
+#
+# The contracts job protects the first accepted freeze and all subsequent additions.
+# The app client job exercises the candidate and independently released SDKs.
+# Relay journeys remain in log-sync-proofs.yml.
 
 on:
   push:
@@ -43,7 +46,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check that CI points down the layers
-        uses: EdgeVector/.github/repo-layer-check@cdfc526f998ce1961183f4195458a4384356fd6a # warnings only
+        uses: EdgeVector/.github/repo-layer-check@f4a6ca9672e78e6179f741f2f20eb34a37568683
+        with:
+          fail-on-findings: "true"
       - name: Install Rust
         uses: ./.github/actions/setup-rust
         with:
@@ -55,7 +60,6 @@ jobs:
         run: >-
           python3 -m py_compile
           scripts/lints/*.py
-          scripts/lints/protocol_pin/*.py
           scripts/harness.py
           scripts/check-app-versioning.py
           scripts/operations/*.py
@@ -63,7 +67,7 @@ jobs:
           scripts/release/*.py
           scripts/ci/*.py
       - name: No build-artifact blobs in tree
-        uses: EdgeVector/.github/no-build-artifacts@f250aa7f93f92e9d6876fbedbb097a7c5e145f95
+        uses: EdgeVector/.github/no-build-artifacts@d449647f04e8ff727484074a7ec23053bc2d6d7e
         with:
           tree: HEAD
       - name: Source lints (egress, redaction, byte slice, spawn, URLs, edition, statics, model purity)
@@ -74,7 +78,7 @@ jobs:
         run: python3 scripts/lints/contract_use.py
       - name: Docs JSON examples match their contract types
         run: python3 scripts/lints/docs_contract.py
-      - name: Registry listings across an app API version change (advisory)
+      - name: Compare local app and owner API versions (advisory)
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -84,7 +88,7 @@ jobs:
           if [ -n "${BASE_SHA:-}" ] && ! [[ "$BASE_SHA" =~ ^0+$ ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             args+=(--base "$BASE_SHA")
           fi
-          python3 scripts/ci/app_listing_gap.py "${args[@]}"
+          python3 scripts/ci/app_api_change.py "${args[@]}" >> "$GITHUB_STEP_SUMMARY"
       - name: App SDKs have every contract method
         run: python3 scripts/lints/sdk_interface.py
       - name: cargo fmt --check
@@ -94,7 +98,7 @@ jobs:
       - name: App concept boundary (People presets stay in People)
         run: python3 scripts/lints/lint-concept-boundary.py
       - name: Module layer check
-        uses: EdgeVector/.github/layer-check@f250aa7f93f92e9d6876fbedbb097a7c5e145f95
+        uses: EdgeVector/.github/layer-check@d449647f04e8ff727484074a7ec23053bc2d6d7e
         with:
           crates: fold_db/crates/model fold_db/crates/core lastdb_node
       - name: Heavy clippy workspace-coverage lint
@@ -157,25 +161,54 @@ jobs:
           ulimit -n 8192 || true
           cargo clippy --workspace --lib --bins --locked \
             -- -D warnings
+      # Run separately so workspace feature unification cannot hide a dependency on registry.
+      - name: Check signing and hashing without JSON or registry helpers
+        run: >-
+          cargo clippy --locked -p app_identity_crypto -p mutation_log -p relay_protocol -p unified_crypto --lib
+          -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
+      - name: Check canonical JSON consumers without registry helpers
+        run: >-
+          cargo clippy --locked -p encrypted_mailbox -p portable_formats --lib
+          -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
       - name: cargo clippy (domain & canonical contract libs)
         run: >-
-          cargo clippy --locked -p schema_service_core -p app_identity_crypto -p cloud_backup_protocol
-          -p mutation_log -p disk_format -p encrypted_mailbox -p lastdb_cloud_api -p lastdb_api -p relay_protocol -p usage_events --lib
+          cargo clippy --locked -p schema_service_core -p app_identity_crypto
+          -p mutation_log -p disk_format -p encrypted_mailbox -p mailbox_limits -p lastdb_cloud_api -p lastdb_api -p lastdb_api_openapi -p openapi_emit -p relay_protocol -p usage_events -p unified_crypto --lib
           -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
       - name: cargo clippy (canonical contracts with optional features)
         run: |
           cargo clippy --locked -p disk_format -p lastdb_cloud_api -p lastdb_api \
-            -p mutation_log -p relay_protocol --features schema --lib \
+            -p lastdb_api_openapi -p mutation_log -p relay_protocol -p usage_events --features schema --lib \
             -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
           cargo clippy --locked -p disk_format -p lastdb_cloud_api -p lastdb_api \
-            -p relay_protocol --features schema --bins \
+            -p lastdb_api_openapi -p relay_protocol --features schema --bins \
             -- -D warnings -A clippy::disallowed_methods -A clippy::disallowed_types
-          cargo clippy --locked -p relay_protocol --features presigned --lib \
+          cargo clippy --locked -p relay_protocol --features presigned,direct-r2 --lib \
             -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
           cargo clippy --locked -p relay_protocol --features schema,presigned --lib \
             -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
           cargo clippy --locked -p relay_protocol --features schema,presigned --bins \
             -- -D warnings -A clippy::disallowed_methods -A clippy::disallowed_types
+      - name: cargo clippy (opt-in direct R2 node)
+        run: cargo clippy --locked -p lastdb_node --features direct-r2-dev --lib --bin lastdb --bin lastdbd --bin direct_r2_restore_proof --bin direct_r2_genesis_proof -- -D warnings
+      - name: Direct R2 native genesis and first record (offline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked -p lastdb_node --features direct-r2-dev --bin direct_r2_genesis_proof
+          # Assemble from the local executable and its loader. No registry,
+          # workspace mount, provider configuration or identity enters the image.
+          root="$(mktemp -d "$RUNNER_TEMP/direct-genesis.XXXXXXXX")"
+          install -m 0755 target/debug/direct_r2_genesis_proof "$root/proof"
+          ldd "$root/proof" | awk '/=> \// { print $3 } $1 ~ /^\// { print $1 }' |
+            xargs -r cp -L --parents -t "$root" --
+          image="$(cd "$root" && tar -cf - proof lib* | docker import -)"
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 65534:65534 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 \
+            --tmpfs /fixture:rw,noexec,nosuid,nodev,uid=65534,gid=65534,mode=0700 \
+            -e LASTDB_ISOLATED_COPY=1 -e HOME=/tmp -e LASTDB_HOME=/fixture -e LASTDB_DIRECT_R2_PROOF=1 \
+            "$image" /proof /fixture
       - name: cargo clippy (lastdb_ffi optional features)
         run: |
           cargo clippy --locked -p lastdb_ffi --features embedded,proofs --lib --bins \
@@ -193,11 +226,25 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Enforce source diff size and allow policy
-        uses: EdgeVector/.github/source-diff-policy@f250aa7f93f92e9d6876fbedbb097a7c5e145f95
+        uses: EdgeVector/.github/source-diff-policy@d449647f04e8ff727484074a7ec23053bc2d6d7e
         with:
           base: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
           head: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           extensions: .rs,.py,.ts
+
+  glossary_names:
+    name: glossary names
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # contracts/glossary.toml holds the words of the sync protocol and its retired names. This
+      # refuses a retired name in the protocol code and its Python drivers, and checks that
+      # docs/glossary.md is the document the file writes.
+      - name: No retired name in the sync protocol; the glossary document is current
+        run: python3 scripts/lints/glossary_names.py
 
   secret_scan:
     name: secret scan
@@ -208,7 +255,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Scan tracked text files for secrets
-        uses: EdgeVector/.github/secret-scan@f250aa7f93f92e9d6876fbedbb097a7c5e145f95
+        uses: EdgeVector/.github/secret-scan@d449647f04e8ff727484074a7ec23053bc2d6d7e
 
   # Both tools read Cargo.lock, the manifests, and the RustSec advisory DB.
   # Neither compiles. A newly published advisory fails this job on every PR
@@ -264,57 +311,14 @@ jobs:
       contents: read
     uses: ./.github/workflows/upgrade-proof.yml
 
-  # Compares cloud_backup_protocol with the fold gitlink at LastDB Cloud's
-  # prod-relay-source ref, published only after a successful PROD deploy.
-  # No cloud credentials. Try PROTOCOL_PIN_READ_TOKEN and GH_PAT independently;
-  # one stale credential must not suppress another.
-  # A missing pin fails closed and reports safe per-credential access statuses.
-  # External fork and Dependabot pull requests lack private-repo secrets: allow
-  # them only when cloud_backup_protocol and client usage are unchanged from base.
-  protocol_pin:
-    name: cloud protocol vs deployed storage
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Cache protocol pin metadata
-        if: >-
-          !(github.event_name == 'pull_request' &&
-            (github.event.pull_request.head.repo.full_name != github.repository ||
-             github.actor == 'dependabot[bot]' ||
-             github.event.pull_request.user.login == 'dependabot[bot]'))
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/protocol-pin-cache
-          key: protocol-pin-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            protocol-pin-v1-
-      - name: Install tree-sitter
-        run: python3 -m pip install --quiet tree-sitter==0.23.2 tree-sitter-rust==0.23.2
-      - name: Deployed storage must accept this protocol
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          PROTOCOL_PIN_READ_TOKEN: ${{ secrets.PROTOCOL_PIN_READ_TOKEN }}
-          GH_PAT: ${{ secrets.GH_PAT }}
-          PROTOCOL_PIN_CACHE_DIR: ${{ runner.temp }}/protocol-pin-cache
-          IS_FORK_PR: >-
-            ${{ github.event_name == 'pull_request' &&
-                (github.event.pull_request.head.repo.full_name != github.repository ||
-                 github.actor == 'dependabot[bot]' ||
-                 github.event.pull_request.user.login == 'dependabot[bot]') }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: python3 scripts/lints/lint-cloud-protocol-pin.py
-
-  # Canonical contracts: regenerate all machine-readable snapshots from `contracts/*`,
-  # verify byte-for-byte equality with `contracts/snapshots/`, and apply the one version
-  # rule: a snapshot change <=> an API_VERSION change in the same change. No labels.
+  # Contract documents: regenerate every machine-readable document from `contracts/*` and
+  # require the committed copies under `contracts/snapshots/` to be current (the SDK clients
+  # and the script contract module are built from them). Compare with the base for
+  # HOME_FORMAT and for publishable SDK versions when the socket contracts change.
   contracts:
-    name: Canonical contracts (generated, one API_VERSION)
+    name: Contract documents (generated, current)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -338,14 +342,72 @@ jobs:
           mkdir -p "$out"
           cargo run --locked --quiet -p relay_protocol --features schema \
             --bin relay-protocol-openapi >"$out/lastdb-cloud-relay.openapi.json"
-          cargo run --locked --quiet -p lastdb_api --features schema \
+          cargo run --locked --quiet -p lastdb_api_openapi --features schema \
             --bin lastdb-api-openapi >"$out/lastdb-app-api.openapi.json"
-          cargo run --locked --quiet -p lastdb_api --features schema \
+          cargo run --locked --quiet -p lastdb_api_openapi --features schema \
             --bin lastdb-api-openapi -- --owner >"$out/lastdb-owner-api.openapi.json"
           cargo run --locked --quiet -p disk_format --features schema \
             --bin disk-format-manifest >"$out/disk-format.manifest.json"
           cargo run --locked --quiet -p lastdb_cloud_api --features schema \
             --bin lastdb-cloud-openapi >"$out/lastdb-cloud.openapi.json"
+          cargo run --locked --quiet -p schema_types --bin schema-id-examples >"$out/schema-ids.json"
+          # The frozen command list, from the clap definitions of the program that ships.
+          cargo run --locked --quiet -p lastdb_node --bin lastdb -- __frozen-commands >"$out/lastdb-cli.json"
+          # The one frozen flag of the daemon: it must exist and print the node marker.
+          marker="$(cargo run --locked --quiet -p lastdb_node --bin lastdbd -- --accepted-home-format)"
+          case "$marker" in
+            format=*) ;;
+            *) echo "::error::lastdbd --accepted-home-format did not print the node marker"; exit 1 ;;
+          esac
+      - name: Check emitted SDK methods and owner guards against each socket
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/sdk-interfaces"
+          mkdir -p "$sdk"
+          python3 scripts/ci/ts_sdk_gen.py --write --out "$sdk"
+          cargo build --locked -p lastdb_app_client --message-format=json >"$sdk/cargo.jsonl"
+          python3 scripts/lints/sdk_interface.py --emitted "$sdk/lastdb_app_sdk/src/client.generated.ts" "$sdk/cargo.jsonl"
+      - name: Check Cloud HTTP status and reply bindings against the route table
+        run: cargo run --locked --quiet -p lastdb_cloud_api --bin cloud-decode-proof
+      # The byte vectors of the unified protocol: one frame per log label, a label this
+      # build does not know, the database id and the stream names. The program signs them
+      # with fixed keys, reads each frame back and checks it, and prints the document. The
+      # committed file was first written by a second implementation, so equal bytes mean
+      # the codec and the file agree. The output is kept with the contract snapshots.
+      - name: Unified protocol byte vectors match the frame codec
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/contracts/protocol-vectors.json"
+          cargo run --locked --quiet -p mutation_log --bin protocol-vectors >"$out"
+          if ! diff -u contracts/mutation_log/vectors/protocol.json "$out"; then
+            echo "::error::contracts/mutation_log/vectors/protocol.json differs from what the frame codec writes"
+            exit 1
+          fi
+      # A label is a byte of the format. A Rust or Python file outside contracts/ that writes one
+      # as a string literal holds a second copy of it (scripts/lints/protocol_labels.py).
+      - name: Protocol labels are written in the contract crates only
+        run: python3 scripts/lints/protocol_labels.py
+      # Every label (sign, id, key) is in contracts/labels.toml once, and has the form
+      # `area.name` or a stated legacy reason (scripts/lints/label_table.py).
+      - name: One table of labels, each unique
+        run: python3 scripts/lints/label_table.py
+      # The byte vectors of the Unified key rule and the Unified encryption wrapper: every
+      # derivation gives its output, every sealed value and seal to a key opens, and a fresh
+      # seal opens again. The file was written by a second implementation; the rule is defined
+      # once, in contracts/unified_crypto.
+      - name: Unified key and encryption vectors match the product functions
+        run: cargo run --locked --quiet -p unified_crypto --bin unified-crypto-vectors -- contracts/mutation_log/vectors/keys.json
+      # The install receipt (lastdb-app-install.json) is a portable format: a current receipt reads
+      # and writes back in its shape, unknown members and values read, a newer version is refused
+      # as too new (contracts/portable_formats).
+      - name: Install receipt vectors match the receipt reader
+        run: cargo run --locked --quiet -p portable_formats --bin portable-receipt-vectors -- contracts/portable_formats/vectors/install.json
+      # The pairing codes, the pairing bundle, the share link and the recovery phrase are portable
+      # formats: each sample writes to its text and reads back, unknown parameters and members
+      # read, a newer version is too new, and phrase -> seed -> node key -> account id -> content
+      # key holds. vectors/write_vectors.py wrote the file as a second implementation.
+      - name: Pairing, share link and recovery phrase vectors match the contract crate
+        run: cargo run --locked --quiet -p portable_formats --bin portable-format-vectors -- contracts/portable_formats/vectors/formats.json
       - name: Keep the generated contract snapshots
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -355,7 +417,7 @@ jobs:
           retention-days: 14
           overwrite: true
           if-no-files-found: ignore
-      - name: Verify snapshots and the API_VERSION rule
+      - name: Verify frozen contracts, generated documents, home format, SDK and route versions
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
         run: |
@@ -363,14 +425,29 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && git rev-parse --verify -q HEAD^2 >/dev/null 2>&1; then
             base="$(git rev-parse HEAD^1)"
           fi
+          # A manual run and a first push carry no base. The home rule needs one, so
+          # compare with the parent commit.
+          case "$base" in
+            ''|*[!0]*) ;;
+            *) base="" ;;
+          esac
+          if [ -z "$base" ]; then
+            base="$(git rev-parse HEAD^1)"
+          fi
           python3 scripts/ci/check_contracts.py \
             --base "$base" \
             --generated-dir "$RUNNER_TEMP/contracts"
+          # The version in each route path is the version of its contract, and an addition
+          # keeps the version (decision-2026-12-15-route-path-version-equals-contract-version).
+          python3 scripts/ci/route_versions.py --base "$base"
 
-  pairing_proof:
-    name: Device pairing proof
+  alternate_keys:
+    # The one-node proofs of native alternate keys. They ran inside `shared_nodes` until that job
+    # passed ten minutes (613 s on main at f00921864). The proof on several devices is part `keys`
+    # of `personal_nodes`.
+    name: alternate keys on one real node
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -382,54 +459,141 @@ jobs:
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          shared-key: schema-node-operations-debug
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build the product and the reference relay
+          shared-key: log-sync-shared-nodes
+          save-if: false
+      - name: Build lastdbd and lastdb
         run: |
+          set -euo pipefail
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
-          cargo build --locked -p reference_relay --bin reference_relay
-          mkdir -p "$RUNNER_TEMP/pairing-bins"
-          cp target/debug/lastdbd target/debug/lastdb target/debug/reference_relay "$RUNNER_TEMP/pairing-bins/"
-      - name: Pair two fresh homes through a loopback mailbox
+      - name: Fields marked as alternate keys are computed by LastDB and read in typed order
         run: |
-          python3 scripts/operations/pairing_proof.py \
-            --daemon "$RUNNER_TEMP/pairing-bins/lastdbd" \
-            --cli "$RUNNER_TEMP/pairing-bins/lastdb" \
-            --relay "$RUNNER_TEMP/pairing-bins/reference_relay" \
-            --revision "$GITHUB_SHA"
-      - name: Pair an embedded node through the FFI
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/marked-fields"
+          mkdir -p "$OUT"
+          python3 scripts/operations/marked_field_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
+      - name: An alternate key is added, changed and removed on a schema that holds records
         run: |
-          cargo build -p lastdb_ffi --features embedded --locked --bin pairing_ffi_proof
-          python3 scripts/operations/pairing_ffi_proof.py \
-            --daemon "$RUNNER_TEMP/pairing-bins/lastdbd" \
-            --cli "$RUNNER_TEMP/pairing-bins/lastdb" \
-            --relay "$RUNNER_TEMP/pairing-bins/reference_relay" \
-            --ffi target/debug/pairing_ffi_proof \
-            --revision "$GITHUB_SHA"
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/key-change"
+          mkdir -p "$OUT"
+          python3 scripts/operations/key_change_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: log-sync-alternate-keys-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/marked-fields/proof.log
+            ${{ runner.temp }}/key-change/proof.log
+          retention-days: 7
+          if-no-files-found: warn
 
-  embedded_node:
-    name: embedded node proof
+  app_client:
+    # The Rust app client against one real node. It builds the node, the `lastdb` command and the proof
+    # program only, so it stays far under ten minutes.
+    name: Rust app client on a real node
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Install Rust
-        uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          profile: minimal
-      - name: Cache cargo and target (embedded_node)
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+          shared-key: log-sync-shared-nodes
+          save-if: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          shared-key: embedded
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build lastdb_ffi with the embedded and proofs features and prove catch-up, restore and sharing
+          node-version: '24'
+      - name: Build lastdbd, the proof program of lastdb_app_client, and @lastdb/app-sdk
         run: |
-          cargo build -p lastdb_ffi --features embedded,proofs --locked --bin embedded_proof --bin social_proof --bin share_proof
-          ./target/debug/embedded_proof
-          ./target/debug/social_proof
-          ./target/debug/share_proof
+          set -euo pipefail
+          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+          cargo build --locked -p lastdb_app_client --example live_proof
+          (cd lastdb_app_sdk && npm ci --no-audit --no-fund && npm run build)
+      - name: The crate writes, reads, conflicts, reads through a marked field, follows the changes feed, retries, splits long lists and runs the status command
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/app-client"
+          mkdir -p "$OUT"
+          python3 scripts/operations/app_client_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --program "$PWD/target/debug/examples/live_proof" \
+            --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
+      - name: The TypeScript SDK writes, reads, handles inline files, conflicts, marked fields, changes, databases, and app-socket isolation
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/app-client"
+          mkdir -p "$OUT"
+          python3 scripts/operations/ts_sdk_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --sdk "$PWD/lastdb_app_sdk" \
+            --revision "$GITHUB_SHA" --output "$OUT/ts-nodes" 2>&1 | tee "$OUT/ts-proof.log"
+      - name: Read the pinned compatibility SDK
+        id: sdk_baseline
+        run: |
+          python3 -c 'import tomllib; print("version=" + tomllib.load(open("contracts/freeze.toml", "rb"))["published_sdk"])' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/tags/sdk-v${{ steps.sdk_baseline.outputs.version }}
+          path: .sdk-compat/baseline
+          sparse-checkout: |
+            scripts/ci
+            contracts/snapshots
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: f1f79049508dbb2aa4f487df47dd33950a2a1d9c # sdk-v7.10.0
+          path: .sdk-compat/7.10.0
+          sparse-checkout: |
+            scripts/ci
+            contracts/snapshots
+          persist-credentials: false
+      - name: Released Rust, TypeScript and Python clients on the candidate node
+        env:
+          BASELINE_SDK: ${{ steps.sdk_baseline.outputs.version }}
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/app-client/released"
+          mkdir -p "$OUT"
+          baseline="$BASELINE_SDK"
+          versions=("$baseline")
+          if [[ "$baseline" != 7.10.0 ]]; then versions+=(7.10.0); fi
+          for sdk in "${versions[@]}"; do
+            source=.sdk-compat/7.10.0
+            if [[ "$sdk" == "$baseline" ]]; then source=.sdk-compat/baseline; fi
+            lane="$OUT/$sdk"
+            mkdir -p "$lane"
+            echo "Released client $sdk on candidate $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+            npm install --prefix "$lane" --ignore-scripts --no-audit --no-fund --save-exact "@lastdb/app-sdk@$sdk"
+            cargo install --locked --debug --target-dir "$PWD/target" --root "$lane" --version "=$sdk" --example live_proof lastdb_app_client
+            python3 "$source/scripts/ci/python_sdk_gen.py" --write --output "$lane/lastdb_app_python.py"
+            python_options=()
+            if [[ "$sdk" == 7.10.0 ]]; then python_options+=(--python-update); fi
+            python3 scripts/operations/app_client_proof.py \
+              "${python_options[@]}" --daemon "$PWD/target/debug/lastdbd" --program "$lane/bin/live_proof" \
+              --python-sdk "$lane/lastdb_app_python.py" \
+              --revision "$GITHUB_SHA" --output "$lane/rust-nodes" 2>&1 | tee "$lane/rust-python.log"
+            python3 scripts/operations/ts_sdk_proof.py \
+              --daemon "$PWD/target/debug/lastdbd" --sdk "$lane/node_modules/@lastdb/app-sdk" \
+              --revision "$GITHUB_SHA" --output "$lane/ts-nodes" 2>&1 | tee "$lane/ts.log"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: log-sync-app-client-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/app-client/proof.log
+            ${{ runner.temp }}/app-client/ts-proof.log
+            ${{ runner.temp }}/app-client/released/*/*.log
+          retention-days: 7
+          if-no-files-found: warn
 
   ci-required:
     name: ci-required
@@ -438,16 +602,16 @@ jobs:
       - lastdb_app_sdk_check
       - full_workspace_check
       - diff_file_size
+      - glossary_names
       - secret_scan
       - supply_chain
       - record_home
       - app_contract
       - app_advisor
       - upgrade_proof
-      - protocol_pin
       - contracts
-      - pairing_proof
-      - embedded_node
+      - alternate_keys
+      - app_client
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

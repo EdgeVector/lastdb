@@ -35,8 +35,8 @@ pub(super) enum Mark {
         own: Option<Own>,
         /// The snapshot that is installed: what the adopt checks the store against.
         base: Option<Box<SnapshotBase>>,
-        /// Verified birth learned during first-snapshot join, retained until stored in the DB.
-        birth: Option<Box<mutation_log::SignedEntry>>,
+        /// Verified creation learned during first-snapshot join, retained until stored in the DB.
+        creation: Option<Box<mutation_log::SignedEntry>>,
     },
     /// The restored store holds the own stream again. Its entries through `through` are still
     /// to be applied.
@@ -50,14 +50,14 @@ impl Mark {
                 cause: cause.clone(),
                 at_ms: *at_ms,
             },
-            Self::Replacing { own, base, birth } => CatchUpMarkFile::Replacing {
+            Self::Replacing {
+                own,
+                base,
+                creation,
+            } => CatchUpMarkFile::Replacing {
                 own: own.clone(),
                 base: base.as_deref().map(|b| Box::new(base_to_disk(b))),
-                birth: birth
-                    .as_deref()
-                    .map(serde_json::to_value)
-                    .transpose()
-                    .map_err(|_| "cannot encode the catch-up mark".to_owned())?,
+                creation: creation.as_deref().map(mutation_log::SignedEntry::to_text),
             },
             Self::Applying { through } => CatchUpMarkFile::Applying { through: *through },
         })
@@ -67,14 +67,18 @@ impl Mark {
         let invalid = || "the catch-up mark of this database is not valid".to_owned();
         Ok(match file {
             CatchUpMarkFile::Behind { cause, at_ms } => Self::Behind { cause, at_ms },
-            CatchUpMarkFile::Replacing { own, base, birth } => Self::Replacing {
+            CatchUpMarkFile::Replacing {
+                own,
+                base,
+                creation,
+            } => Self::Replacing {
                 own,
                 base: base
                     .map(|b| base_from_disk(*b).map(Box::new).map_err(|_| invalid()))
                     .transpose()?,
-                birth: birth
+                creation: creation
                     .map(|v| {
-                        serde_json::from_value(v)
+                        mutation_log::SignedEntry::from_text(&v)
                             .map(Box::new)
                             .map_err(|_| invalid())
                     })
@@ -93,15 +97,15 @@ pub(super) use disk_format::dto_sync::CatchUpUnsentEntryFile as Unsent;
 pub(super) fn own_stream(own: &Own, dir: &Path) -> Result<OwnStream, String> {
     let mut unsent = Vec::with_capacity(own.unsent.len());
     for entry in &own.unsent {
-        let signed = disk::read_limited(&entry_path(dir, entry.sequence), ENTRY_LIMIT)
+        let signed = disk::read_limited(&entry_path(dir, entry.seq), ENTRY_LIMIT)
             .ok()
             .flatten()
             .ok_or("a kept entry of this device's own stream is missing")?;
         unsent.push(Entry {
-            sequence: entry.sequence,
+            sequence: entry.seq,
             signed,
             file: entry.file.as_ref().map(|(sha256, bytes)| EntryFile {
-                path: file_path(dir, entry.sequence),
+                path: file_path(dir, entry.seq),
                 sha256: sha256.clone(),
                 bytes: *bytes,
             }),
@@ -161,12 +165,12 @@ pub(in crate::log_sync::personal) fn is_replacing(
     ))
 }
 
-pub(in crate::log_sync::personal) fn replacing_birth(
+pub(in crate::log_sync::personal) fn replacing_creation(
     home: &Path,
     database_id: &str,
 ) -> Result<Option<mutation_log::SignedEntry>, String> {
     match read_mark(home, database_id)? {
-        Some(Mark::Replacing { birth, .. }) => Ok(birth.map(|entry| *entry)),
+        Some(Mark::Replacing { creation, .. }) => Ok(creation.map(|entry| *entry)),
         _ => Ok(None),
     }
 }
@@ -195,10 +199,11 @@ fn phase_name(phase: StatusCatchUpPhase) -> &'static str {
         StatusCatchUpPhase::Behind => "behind",
         StatusCatchUpPhase::Replacing => "replacing",
         StatusCatchUpPhase::Applying => "applying",
+        StatusCatchUpPhase::Unknown => "unknown",
     }
 }
 
-/// Show the mark of a database in `/api/status` (`cloud_sync.databases.<id>.catch_up`). A
+/// Show the mark of a database in `/api/v2/status` (`cloud_sync.databases.<id>.catch_up`). A
 /// write of the mark shows it; a start and a turn show the mark they find, which an earlier
 /// run of the node can have left.
 pub(super) fn show(host: &Host, database_id: &str, mark: &Mark) {
@@ -217,7 +222,7 @@ pub(super) fn show(host: &Host, database_id: &str, mark: &Mark) {
 }
 
 /// Adoption of an installed snapshot failed while `Mark::Replacing` remains on disk.
-/// Record the cause in `/api/status` without overwriting the preserved mark.
+/// Record the cause in `/api/v2/status` without overwriting the preserved mark.
 pub(super) fn replacing_failed(host: &Host, database_id: &str, error: &str) {
     let status = CatchUpStatus {
         phase: StatusCatchUpPhase::Replacing,
@@ -229,7 +234,7 @@ pub(super) fn replacing_failed(host: &Host, database_id: &str, error: &str) {
 }
 
 /// The store holds the snapshot, and the read of this device's own entries through `through`
-/// ended with `error`. The node serves the store without them, and `/api/status` says so, and
+/// ended with `error`. The node serves the store without them, and `/api/v2/status` says so, and
 /// whether the relay was reached.
 pub(super) fn waits(host: &Host, database_id: &str, through: u64, error: &str) {
     let status = CatchUpStatus {

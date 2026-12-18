@@ -9,6 +9,8 @@ mod contract;
 mod declarative_schemas;
 pub mod field_keys;
 mod range_profile;
+pub mod schema_id;
+pub mod stored;
 pub mod typed_key;
 
 pub use declarative_schemas::DeclarativeSchemaDefinition;
@@ -223,9 +225,7 @@ fn datetime_shape(b: &[u8]) -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum DeclarativeSchemaType {
-    Single,
     Hash,
-    Range,
     HashRange,
 }
 
@@ -238,7 +238,7 @@ pub mod record_keys {
     const MAX_ALTERNATE_KEYS: usize = 16;
 
     /// The refusal for an alternate key that no field mark defines. Every
-    /// entry of `record_keys.alternates` is the key of a marked field.
+    /// entry of `record_keys.marked` is the key of a marked field.
     pub const NAMED_KEYS_REMOVED: &str = "named alternate keys (record_keys.alternates) are removed; mark a field as an alternate key instead (\"alternate_key\": true, or \"alternate_key\": { \"order_by\": [..] }, or \"sorted\")";
 
     /// The refusal for a schema update that changes or removes a declared key.
@@ -269,10 +269,8 @@ pub mod record_keys {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub range_type: Option<FieldValueType>,
         /// The key of a marked field, which LastDB computes from the record
-        /// (see `field_keys`). `None` for the primary key, and for a named key
-        /// in bytes stored before named keys were removed: those are dropped
-        /// when read ([`RecordKeys::drop_named`]). It is never read from or
-        /// written to JSON.
+        /// (see `field_keys`). `None` for the primary key. It is never read
+        /// from or written to JSON.
         #[serde(skip)]
         pub fields: Option<crate::typed_key::ComputedKey>,
     }
@@ -314,21 +312,12 @@ pub mod record_keys {
     #[serde(deny_unknown_fields)]
     pub struct RecordKeys {
         pub primary: RecordKeyDefinition,
-        /// In memory, the key of each marked field under the field's name.
-        /// Written as the empty object: a schema names no key. Read as a map,
-        /// because bytes stored before named keys were removed (a stored
-        /// schema, a schema in a database's log or a snapshot) can name some;
-        /// [`RecordKeys::drop_named`] drops them. A declaration arrives as
-        /// `lastdb_api::DatabasesSchema`, which names no key.
-        #[serde(default, serialize_with = "no_named_keys")]
-        pub alternates: BTreeMap<String, RecordKeyDefinition>,
-    }
-
-    fn no_named_keys<S: serde::Serializer>(
-        _alternates: &BTreeMap<String, RecordKeyDefinition>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        lastdb_api::EmptyObject.serialize(serializer)
+        /// The key of each marked field under the field's name, computed from
+        /// `field_keys` when the schema is read. In memory only: the stored and
+        /// wire form of `record_keys` is the primary key alone, and a stored or
+        /// declared `alternates` member is refused as an unknown field.
+        #[serde(skip)]
+        pub marked: BTreeMap<String, RecordKeyDefinition>,
     }
 
     impl RecordKeys {
@@ -337,12 +326,12 @@ pub mod record_keys {
                 return Err("a primary key cannot allow an absent address".into());
             }
             self.primary.range_profile()?;
-            if self.alternates.len() > MAX_ALTERNATE_KEYS {
+            if self.marked.len() > MAX_ALTERNATE_KEYS {
                 return Err(format!(
                     "a schema permits at most {MAX_ALTERNATE_KEYS} alternate keys"
                 ));
             }
-            for (name, key) in &self.alternates {
+            for (name, key) in &self.marked {
                 if key.fields.is_none() {
                     return Err(NAMED_KEYS_REMOVED.into());
                 }
@@ -363,13 +352,6 @@ pub mod record_keys {
                 return Err(KEYS_IMMUTABLE);
             }
             Ok(())
-        }
-
-        /// Drop the named keys of bytes written before they were removed (a
-        /// stored schema, a schema in a database's log or a snapshot). No key
-        /// and no entry is kept for them.
-        pub fn drop_named(&mut self) {
-            self.alternates.retain(|_, key| key.fields.is_some());
         }
     }
 }

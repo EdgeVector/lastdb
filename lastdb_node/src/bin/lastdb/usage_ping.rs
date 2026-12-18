@@ -3,8 +3,8 @@
 //! error text never does.
 
 use super::cli_defs::{
-    AppCommand, BackupCommand, CloudAccountCommand, CloudCommand, CloudPaymentCommand, Command,
-    ShareCommand,
+    AdminBackupCommand, AdminCommand, AppCommand, AppSkillsCommand, BackupCommand,
+    CloudAccountCommand, CloudCommand, CloudPaymentCommand, Command,
 };
 use super::pair_cmds::PairCommand;
 use lastdb_node::profile::endpoints::Environment;
@@ -15,15 +15,32 @@ use usage_events::PropValue;
 /// sent before the home holds credentials (`cloud_signup_started`) go to that environment.
 pub(crate) fn hint_environment(home: Option<&Path>, cmd: Option<&Command>) {
     let flag = match cmd {
-        Some(
-            Command::Backup(BackupCommand::Connect(a))
-            | Command::Cloud(CloudCommand::Backup(BackupCommand::Connect(a))),
-        ) => a.dev.then_some("dev").or(a.env.as_deref()),
-        Some(
-            Command::Backup(BackupCommand::Restore(a))
-            | Command::Cloud(CloudCommand::Backup(BackupCommand::Restore(a))),
-        ) => a.env.as_deref(),
-        Some(Command::App(AppCommand::Publish(a))) => a.env.as_deref(),
+        Some(Command::Cloud(CloudCommand::Backup(BackupCommand::Connect(a)))) => {
+            a.dev.then_some("dev").or(a.env.as_deref())
+        }
+        Some(Command::Cloud(CloudCommand::Backup(BackupCommand::Restore(a)))) => a.env.as_deref(),
+        Some(Command::Admin(AdminCommand::Backup(AdminBackupCommand::Init(a)))) => {
+            Some(a.env.as_str())
+        }
+        Some(Command::Admin(AdminCommand::Backup(AdminBackupCommand::RecoverCredentialsHome(
+            a,
+        )))) => Some(a.env.as_str()),
+        Some(Command::App(app)) => match app {
+            AppCommand::List { source, .. }
+            | AppCommand::Install { source, .. }
+            | AppCommand::Upgrade { source, .. }
+            | AppCommand::Skills {
+                action: AppSkillsCommand::Catalog { source, .. },
+            } => source.env.as_deref(),
+            AppCommand::Search(a) => a.registry.env.as_deref(),
+            AppCommand::Review(a) => a.registry.env.as_deref(),
+            AppCommand::Show(a) => a.env.as_deref(),
+            AppCommand::Publish(a) => a.env.as_deref(),
+            AppCommand::Withdraw(a) => a.env.as_deref(),
+            AppCommand::Revoke(a) => a.env.as_deref(),
+            AppCommand::RotateKey(a) => a.env.as_deref(),
+            _ => None,
+        },
         Some(Command::Setup(a)) => a.source.env.as_deref(),
         _ => None,
     };
@@ -36,17 +53,35 @@ pub(crate) fn hint_environment(home: Option<&Path>, cmd: Option<&Command>) {
     }
 }
 
+/// A restore may use the default home for credentials but write a throwaway
+/// destination. Do not count that operation against the caller.
+pub(crate) fn counted_target(cmd: Option<&Command>) -> bool {
+    let target = match cmd {
+        Some(Command::Cloud(CloudCommand::Backup(BackupCommand::Restore(a)))) => {
+            if a.relay_url.is_some() {
+                return false;
+            }
+            &a.into
+        }
+        Some(Command::Admin(AdminCommand::Backup(AdminBackupCommand::Init(a)))) => &a.into,
+        Some(Command::Admin(AdminCommand::Backup(AdminBackupCommand::RecoverCredentialsHome(
+            a,
+        )))) => &a.into,
+        _ => return true,
+    };
+    lastdb_node::usage::resolve(target).enabled
+}
+
 /// The fixed command word for `command_failed`.
 pub(crate) fn command_word(cmd: Option<&Command>) -> &'static str {
     match cmd {
         Some(Command::Setup(_)) => "setup",
         Some(Command::Dev { .. }) => "dev",
         Some(Command::App(_)) => "app",
-        Some(Command::Cloud(CloudCommand::Backup(_)) | Command::Backup(_)) => "backup",
+        Some(Command::Cloud(CloudCommand::Backup(_))) => "backup",
         Some(Command::Cloud(_)) => "cloud",
         Some(Command::Upgrade(_) | Command::Service(_)) => "upgrade",
         Some(Command::Home { .. }) => "home",
-        Some(Command::Share(_)) => "share",
         Some(Command::Pair(_)) => "pair",
         _ => "other",
     }
@@ -136,6 +171,7 @@ pub(crate) fn setup_finished(home: &Path, ok: bool, stage: &str, first_install: 
 /// is set, record the off switch in the home instead. The service the setup starts does
 /// not inherit this shell's environment, so the home carries the choice.
 pub(crate) fn setup_started(home: &Path) {
+    lastdb_node::usage::record_setup_scope(home);
     let state = lastdb_node::usage::resolve(home);
     if state.enabled {
         lastdb_node::usage::mark_today(home);
@@ -150,7 +186,7 @@ type Event = (&'static str, Vec<(&'static str, PropValue)>);
 
 /// The event a command reports when it begins. Only a funnel start has one.
 pub(crate) fn start_event(cmd: Option<&Command>) -> Option<Event> {
-    let (Command::Backup(backup) | Command::Cloud(CloudCommand::Backup(backup))) = cmd? else {
+    let Command::Cloud(CloudCommand::Backup(backup)) = cmd? else {
         return None;
     };
     matches!(backup, BackupCommand::Connect(_)).then(|| ("cloud_signup_started", vec![]))
@@ -198,7 +234,7 @@ fn backup_event(backup: &BackupCommand) -> Option<Event> {
             vec![("kind", PropValue::from("erase_old"))],
         ),
         BackupCommand::Snapshot { .. } => ("backup_snapshot_done", vec![]),
-        BackupCommand::Reclaim { .. } => return None,
+        BackupCommand::Sweep { .. } => return None,
     })
 }
 
@@ -212,15 +248,10 @@ pub(crate) fn outcome_event(cmd: Option<&Command>, ok: bool) -> Option<Event> {
         return None;
     }
     match cmd {
-        Command::Backup(b) | Command::Cloud(CloudCommand::Backup(b)) => backup_event(b),
+        Command::Cloud(CloudCommand::Backup(b)) => backup_event(b),
         Command::Cloud(CloudCommand::Account(CloudAccountCommand::Payment(
             CloudPaymentCommand::Checkout { .. },
         ))) => Some(("cloud_checkout_started", vec![])),
-        Command::Share(ShareCommand::Link { .. }) => Some((
-            "share_link_created",
-            vec![("role", PropValue::from("read"))],
-        )),
-        Command::Share(ShareCommand::Accept { .. }) => Some(("share_joined", vec![])),
         Command::Pair(PairCommand::Qr { no_wait: false, .. } | PairCommand::Export { .. }) => {
             Some(("device_paired", vec![]))
         }

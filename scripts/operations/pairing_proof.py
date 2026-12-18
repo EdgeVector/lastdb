@@ -24,9 +24,10 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 _OPS = Path(__file__).resolve().parent
-sys.path[:0] = [str(_OPS), str(_OPS.parent)]
+sys.path[:0] = [str(_OPS), str(_OPS.parent), str(_OPS.parent / "lib")]
+from lastdb_contract import CLOUD_PATHS  # noqa: E402
 from benchmarks.node import Node  # noqa: E402
-from harness import poll_until, send_unix_request  # noqa: E402
+from harness import node_key, poll_until, send_unix_request  # noqa: E402
 from record_runs import definition, held, require  # noqa: E402
 import v1_records as v1  # noqa: E402
 
@@ -42,7 +43,7 @@ class Mailbox(BaseHTTPRequestHandler):
     """The existing mailbox put contract on loopback, plus DELETE for import."""
 
     def do_POST(self):
-        if self.path != "/mailbox/v1/upload":
+        if self.path != CLOUD_PATHS["mailboxUpload"]:
             self._send(404, b"")
             return
         body = json.loads(self._read())
@@ -217,11 +218,29 @@ def pair_json(cli, node, origin, *args):
     return json.loads(text)
 
 
+def decode_code(text):
+    """The prefix and parameters of a pairing code (contracts/portable_formats pairing.rs).
+
+    The text is `<stem><version>/<base32>`; the body is `tag, length, value` triples.
+    Returns the prefix (`LASTDB:JOIN1`, `LASTDB:PAIR1`) and `{tag: bytes}`.
+    """
+    prefix, _, body = text.strip().upper().partition("/")
+    raw = base64.b32decode(body + "=" * (-len(body) % 8))
+    params = {}
+    while raw:
+        tag, length = raw[0], raw[1]
+        params[tag] = raw[2:2 + length]
+        raw = raw[2 + length:]
+    return prefix, params
+
+
 def check_code(payload):
-    code = json.loads(payload)
-    require(set(code) == {"v", "k", "a", "exp"} and code["v"] == 1, "pairing code shape")
-    require(len(code["k"]) == 64 and len(code["a"]) == 64, "pairing code key or address")
-    remaining = code["exp"] - int(time.time() * 1000)
+    prefix, params = decode_code(payload)
+    require(prefix == "LASTDB:JOIN1" and set(params) == {1, 2, 3}, f"pairing code shape {prefix}")
+    require(len(params[1]) == 32 and len(params[2]) == 32, "pairing code key or address")
+    require(all(ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567:/" for ch in payload.removeprefix("LASTDB:JOIN1/")),
+            "pairing code is not in the QR alphanumeric set")
+    remaining = int.from_bytes(params[3], "big") - int(time.time() * 1000)
     require(8 * 60 * 1000 < remaining <= 10 * 60 * 1000, f"pairing expiry {remaining}")
 
 
@@ -236,7 +255,7 @@ def prepare(cli, publisher, owner):
     write_record(owner, owner.db, "owned-1", "from-owner")
     link = act(publisher, action="share_link", database=publisher.db)["link"]
     act(owner, action="accept", link=link)
-    owner.key = contact_key(cli, owner)
+    owner.key = node_key(owner.socket)
     act(publisher, action="grant", database=publisher.db, grantee=owner.key, role="read",
         until_ms=int(time.time() * 1000) + 3_600_000)
     wait_record(owner, publisher.db, "shared-1", "from-publisher")
@@ -247,22 +266,11 @@ def prepare(cli, publisher, owner):
 def act(node, **body):
     socket = Path(node.socket).with_name("apps.sock")
     status, raw, *_ = send_unix_request(
-        socket, "POST", "/v1/x/databases", body,
+        socket, "POST", "/app/x/databases", body,
         {"Content-Type": "application/json", "X-LastDB-App": APP})
     reply = json.loads(raw) if raw else {}
     require(status == 200, f"{body.get('action')}: HTTP {status} {reply!r}")
     return reply
-
-
-def contact_key(cli, node):
-    result = subprocess.run(
-        [cli, "--data-dir", str(node.home), "share", "contact", "--out", str(node.root / "contact.txt")],
-        capture_output=True, text=True, timeout=60, check=False,
-        env={**os.environ, "LASTDB_HOME": str(node.home)})
-    require(result.returncode == 0, f"share contact failed: {result.stderr}")
-    key = json.loads(result.stdout)["recipient_public_key"]
-    require(len(key) == 64, "node key length")
-    return key
 
 
 def write_record(node, database, key, note):
@@ -307,7 +315,7 @@ def bloat(home):
         used.add(ident)
         doc["databases"].append({
             "id": ident, "name": f"pad{number:04d}",
-            "read_key": {"source": "derived"}, "relay": None,
+            "read_key": {"source": "derived"},
         })
     fd = os.open(path, os.O_WRONLY | os.O_TRUNC, 0o600)
     os.write(fd, json.dumps(doc).encode())
@@ -324,8 +332,9 @@ def stop_node(node):
         print(f"stop: {error}", file=sys.stderr)
 
 
-def mailbox_get(origin, payload):
-    address = json.loads(payload)["a"]
+def mailbox_get(origin, code):
+    """GET the mailbox object of a pairing code, or of a hex address."""
+    address = decode_code(code)[1][2].hex() if code.upper().startswith("LASTDB:") else code
     try:
         with urllib.request.urlopen(f"{origin}/m/{address}", timeout=10) as response:
             return response.status, response.read()
@@ -347,7 +356,7 @@ def prove_app_refusal(cli, node, origin, code):
 def app_open(node, object_b64):
     socket = Path(node.socket).with_name("apps.sock")
     status, raw, *_ = send_unix_request(
-        socket, "POST", "/v1/x/mailbox", {"action": "open", "object": object_b64},
+        socket, "POST", "/app/x/mailbox", {"action": "open", "object": object_b64},
         {"Content-Type": "application/json", "X-LastDB-App": APP})
     return status, raw.decode("utf-8", "replace")
 

@@ -1,17 +1,62 @@
 # Move your home to a new home format
 
 LastDB never converts a home in place, and no build reads two home formats.
-When a release changes the home format, `lastdb upgrade` refuses it and your
-current build keeps serving your data, unchanged. To move to the new release,
-you copy your data once into a new home: the old build keeps running on the old
-home, the new build runs on a new home, and `lastdb home` reads one and writes
-the other through their normal sockets.
 
-`lastdb upgrade` says this when it refuses a release:
+Most releases never need this page. Each store of a home has a marker,
+`databases/<id>/data/home-format`, with two numbers:
+
+```
+writer=40
+min_reader=40
+```
+
+`writer` is the newest home format that wrote the home, and `min_reader` is the
+oldest home format that may open it. A build opens the home when its own home
+format is at least `min_reader`, and on open it raises the two numbers to its
+own, never lowering either. A release that only adds to what a home stores
+raises `writer` alone: `lastdb upgrade` installs it as usual, and a rollback to
+the older build still opens the home. Only a change that an older build would
+misread raises `min_reader`. That is the SQLite read and write version rule.
+`lastdbd --accepted-home-format` prints a build's home format and its minimum
+reader (`format=40` then `min_reader=40`). `lastdb upgrade` refuses a build whose
+format is below the `min_reader` of any store of the home:
+
+```
+this home needs home format 41 or newer and this build is home format 40; it would misread the home, so it is refused and this home is unchanged
+```
+
+It also refuses a build whose published `min_reader` is above a store's `writer`
+(that home still holds the older shape; a raise of the minimum reader is never an
+in-place upgrade):
+
+```
+this build stores home format 40 or newer and this home is home format 39; a release that raises the minimum reader is never an upgrade. Copy this home once into a new home with `lastdb home` of the new build: https://github.com/EdgeVector/lastdb/blob/main/docs/home-format-change.md
+```
+
+A home whose marker is the single `format=<n>` line of home format 32 or
+older is a home of another format: no build of format 33 or later opens it, and
+`lastdb upgrade` refuses to move it. When a release raises the home format past
+what your home can open this way, you copy your data once into a new home: the old
+build keeps running on the old home, the new build runs on a new home, and
+`lastdb home` reads one and writes the other through their normal sockets.
+
+`lastdb upgrade` of a home format 32 build says this when it refuses such a release:
 
 ```
 this build opens a different home format than this home holds. A release with a new home format is never an upgrade.
 ```
+
+A home of the old protocol (home format 16: stable 0.23.104 and the nightlies of 2026-12-11)
+moves to a build of the unified protocol with the one-time script in
+[scripts/one-time](../scripts/one-time/README.md), which runs where the steps below run `lastdb home`.
+That move gives every database a new id, writes an id map, and erases no cloud backup:
+the "LastDB Cloud" section below does not apply to it (see that README).
+
+Keep all copied People schemas and records. The one-time script remaps live app, setup and circle links
+to verified new database ids and preserves contacts and sharing history. Review membership and re-share
+manually. See [People and sharing](../scripts/one-time/README.md#people-and-sharing). After reconnecting,
+[snapshot every owned database first and the personal database last](../scripts/one-time/README.md#back-up-the-new-home)
+for compatibility with older relays. The signed account directory discovers new backups independently.
 
 The old home is never written. Until the last step you can stop and delete the
 new home, and nothing has changed.
@@ -44,8 +89,9 @@ BIN="$HOME/lastdb-next-build"
 1. **Get the new build.** Download `lastdb-aarch64-apple-darwin.tar.gz` and
    `SHA256SUMS.txt` from the release on
    [EdgeVector/homebrew-lastdb releases](https://github.com/EdgeVector/homebrew-lastdb/releases),
-   check the sum, and unpack it into `$BIN`. Do not run `brew upgrade lastdb`
-   yet: until step 8 the `lastdb` on your PATH must stay the build of the old home.
+   check the sum, and unpack it into `$BIN`. Do not run `brew upgrade lastdb`:
+   until step 8 the `lastdb` on your PATH must stay the build of the old home,
+   and step 8 says how the PATH command moves to the new build.
 
    ```sh
    mkdir -p "$BIN" && cd "$BIN"
@@ -91,7 +137,10 @@ BIN="$HOME/lastdb-next-build"
    "$BIN/lastdb" home verify --source-socket "$SRC" --target-socket "$DST"
    ```
 
-   Both must exit 0. `verify` compares every key and every record. A second
+   Both must exit 0. `verify` compares every key, record and inline file. For
+   full files it reads the bytes from each node, checks the size against the
+   marker and compares SHA-256 digests. A missing or unreadable file stops
+   verification and prevents any requested backup erasure. A second
    `copy` writes only what is missing. On a difference, stop the new node,
    delete `$NEW`, and start again at step 3.
 
@@ -111,13 +160,39 @@ BIN="$HOME/lastdb-next-build"
    ```sh
    mv "$OLD" "$OLD-old-format" && mv "$NEW" "$OLD"
    "$BIN/lastdb" service install
-   brew upgrade lastdb
-   lastdb status
+   [ "$(lastdb --version)" = "$("$BIN/lastdb" --version)" ] && echo "PATH lastdb is the new build" || echo "PATH lastdb $(command -v lastdb) is NOT the new build"
+   "$BIN/lastdb" status
    ```
 
-   `lastdb service install` stages the build in the home, starts the service
-   and installs the update check. `brew upgrade` brings the `lastdb` on your
-   PATH to the same build. Later releases arrive through `lastdb upgrade` as before.
+   `lastdb service install` stages the build in the home (`<home>/current`),
+   starts the service and installs the update check. It also points
+   `~/.local/bin/lastdb` at `<home>/current/lastdb`. Later releases arrive through
+   `lastdb upgrade`, which is the only command that moves `current`, so that
+   link follows every later release on its own.
+
+   Which `lastdb` your shell runs depends on your PATH, so the check line compares
+   it with `"$BIN/lastdb"`:
+
+   - **The PATH `lastdb` is `~/.local/bin/lastdb`** (it links through the home's
+     `current`): `service install` already moved it to the new build. Nothing
+     else to do.
+   - **The PATH `lastdb` comes from Homebrew** (`command -v lastdb` names
+     `$(brew --prefix)/bin`): Homebrew owns that file, and `service install`
+     does not touch it. It must be the same version as `$BIN`. If the check
+     line says it is not, **do not run `brew upgrade lastdb`**: Homebrew stable
+     can still be the old-protocol build (0.23.104), which cannot read the new
+     home. Until a stable release of the new build is published, call
+     `"$BIN/lastdb"` (or `~/.local/bin/lastdb`) instead of `lastdb`, or put
+     `~/.local/bin` before Homebrew on your PATH, or `brew uninstall lastdb`.
+     Run `brew upgrade lastdb` only once Homebrew's version equals
+     `"$BIN/lastdb" --version`.
+   - **`~/.local/bin/lastdb` is a regular file**, not a link: `service install`
+     leaves it alone and says so. Replace it with
+     `ln -sf "$OLD/current/lastdb" "$HOME/.local/bin/lastdb"`.
+
+   On the real move day the stable release of the new build is cut **before**
+   the homes move, so Homebrew already has the new build. This document does
+   not authorize cutting that release; that is the owner's call.
 
 9. **Register your apps again** and restart them. `lastdb app status` lists the
    installed apps.
@@ -134,9 +209,9 @@ BIN="$HOME/lastdb-next-build"
 
 A database you created is copied: `lastdb home copy` creates it on the new home with the same name, declares
 its schemas, and copies its records and files. **Its id on the new home is different.** LastDB makes a
-database id at creation, and a copy cannot choose one. Use the name, and point any app that names a
-database by id at the new id (`copy` prints `old id -> new id` for a database with members, and
-`database_ids` in the `--report` file lists every one).
+database id at creation, and a copy cannot choose one. Use the name. An app that named a database by id is set
+up again on the new home unless the one-time mover remapped the reference (`copy` prints `old id -> new id` for a database with
+members, and `database_ids` in the `--report` file lists every one, as a record of the move).
 
 ## Databases you shared
 
@@ -150,9 +225,10 @@ FAILED database team-notes: it has members (1: 3fa9c01d2b4e) and the copy gets a
 Every other database is still copied. To copy a shared database anyway, run the copy again with
 `--accept-new-id`. Then, after the swap (step 8), for each such database:
 
-1. Make a new link: `lastdb share link --database <name>`.
-2. Grant each member again on the new database, and send them the new link. They join it with
-   `lastdb share accept --link <link>`. Their old copy of the database stops receiving changes.
+1. Share the new database with each member again from the app you share with (People). That grants
+   them access and gives you a new invitation to send.
+2. Each member accepts the new invitation in that app. Their old copy of the database stops
+   receiving changes.
 
 If `lastdb home` cannot read the members of a database, it refuses that database too, for the same reason.
 
@@ -160,7 +236,7 @@ A database you joined from someone else (an invitation or share link) keeps its 
 `lastdb home` does not copy it. `plan`, `copy` and `verify` print one line for each, for example:
 
 ```
-NOT COPIED: database team-notes is joined from <publisher key>; its data stays with the publisher. Ask them for a new link, then run: lastdb share accept --link <link from the publisher> --name team-notes
+NOT COPIED: database team-notes is joined from <publisher key>; its data stays with the publisher. To join it again: accept a new invitation to team-notes from the publisher, in the app you share with
 ```
 
 After the swap, ask each publisher for a new link and run that command on the new home. The old
@@ -183,14 +259,18 @@ sockets swapped to list them first.
 
 ## LastDB Cloud
 
-If the old home backs up to LastDB Cloud, the new home takes over that backup
+A move from home format 16 (the one-time script) skips this section: every database of the new
+home has a new id, so its first backup does not meet the old one, and nothing is erased. The old
+backup stays until you delete it.
+
+For a move between two later formats: if the old home backs up to LastDB Cloud, the new home takes over that backup
 once, after the copy and before it writes anything new:
 
 1. Stop the old home for good (step 8). It must not write to the relay again.
 2. Start the new home with its cloud connection (step 9), then run:
 
    ```bash
-   lastdb backup snapshot --erase-old-backup --wait
+   lastdb cloud snapshot --erase-old-backup --wait
    ```
 
    The new home erases the old home's copy on the relay and publishes its own
@@ -202,8 +282,8 @@ CAUTION: the erase cannot be undone. After it, the old backup is gone; the
 recovery phrase restores the new home's backup. Keep the old home folder (see
 "Going back") until a restore of the new backup works for you.
 
-The erase needs a relay that serves relay protocol revision 9. An older relay
-refuses it and leaves the old backup unchanged. It applies to the personal
+The new home speaks relay protocol 5 (`/relay/v5/`). A relay that does not
+serve protocol 5 answers `426 upgrade_required` and leaves the old backup unchanged. It applies to the personal
 database only: a shared database is never erased this way. If anything stops
 you, [open an issue](https://github.com/EdgeVector/lastdb/issues/new/choose).
 
@@ -212,10 +292,11 @@ you, [open an issue](https://github.com/EdgeVector/lastdb/issues/new/choose).
 The steps above handle the default database. Every other owned database has a new id on the new home, so:
 
 - **New backup.** Each copied database publishes its own first snapshot on the new home. After step 9, run
-  `lastdb backup snapshot --database <name> --wait` for each one and check `lastdb status`. That makes
+  `lastdb cloud snapshot --database <name> --wait` for each one and check `lastdb status`. That makes
   sure the database is backed up before you rely on a restore.
-- **Record the new ids.** A restore needs the id of each non-default database (`lastdb backup restore ... --database <id>`).
-  Use the new ids from the `copy` report, not the old ones.
+- **For legacy recovery clients only.** Once every owned snapshot succeeds, run `lastdb cloud snapshot --wait`
+  for the personal database. Keep the new ids in the private `copy` report for explicit restore with
+  `lastdb cloud restore ... --database <id>` if the personal snapshot predates the inventory.
 - **Erase the old copies.** `--erase-old-backup` on `lastdb home copy` erases the LastDB Cloud copy of each other
   database under its old id. The new home cannot do this (the copy has a new id), so the old node does it, and it
   does it last: after every database is copied and compared record by record. Run it while the old node still runs:
@@ -231,8 +312,8 @@ The steps above handle the default database. Every other owned database has a ne
 - **A shared database keeps its old copy.** If you copied a database that has members with `--accept-new-id`, its
   old copy is kept, because the members still read it. Remove it after they have moved to the new database.
 - **Old nodes and relays.** The old node must be a build that has this erase; an older one refuses with
-  `the source node is too old`. The relay must serve relay protocol revision 9; an older relay refuses and the old
-  copy stays. In both cases the copy itself is complete, and the old copy stays until you run the erase with a
+  `the source node is too old`. The old node speaks relay protocol 1 (`/relay/v1/`), which LastDB Cloud still serves
+  for released builds; a relay that refuses the erase leaves the old copy. In both cases the copy itself is complete, and the old copy stays until you run the erase with a
   newer build.
 
 Homes with no cloud connection can follow every step above.

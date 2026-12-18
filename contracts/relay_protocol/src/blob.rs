@@ -4,6 +4,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// Optional HTTP placement preference on a blob begin, outside the signed JSON.
+/// A relay may ignore it. It never authorizes a write, identifies a provider,
+/// changes the digest or the charge, or overrides a previously bound location.
+pub const RECOVERY_PLACEMENT: (&str, &str) = ("x-lastdb-blob-placement", "recovery");
+
 /// The two steps of a `blob.put`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -24,7 +29,7 @@ pub struct BlobPutRequest {
     /// The database, 64 lowercase hex.
     pub database_id: String,
     /// The SHA-256 of the blob, 64 lowercase hex.
-    pub sha256: String,
+    pub blob_id: String,
     /// The length of the blob. A relay that holds a limit on one blob answers a larger begin with
     /// 400 `invalid_request`, field `bytes`.
     pub bytes: u64,
@@ -35,12 +40,11 @@ pub struct BlobPutRequest {
 /// The answer to a `blob.put`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct BlobPutAnswer {
     /// The stage this answers.
     pub stage: BlobPutStage,
     /// The SHA-256 of the blob, 64 lowercase hex.
-    pub sha256: String,
+    pub blob_id: String,
     /// On a begin for a blob the relay does not hold: where to upload it. Absent when the blob is
     /// committed already, and on a commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -51,7 +55,6 @@ pub struct BlobPutAnswer {
 /// enforces), except `content-length`, which it sets itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct Upload {
     /// Presigned PUT.
     pub url: String,
@@ -70,13 +73,12 @@ pub struct BlobGetRequest {
     /// The database, 64 lowercase hex.
     pub database_id: String,
     /// The SHA-256 of the blob, 64 lowercase hex.
-    pub sha256: String,
+    pub blob_id: String,
 }
 
 /// The answer to a `blob.get`: exactly one download path, a presigned URL.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct BlobGetAnswer {
     /// Presigned GET.
     pub url: String,
@@ -88,7 +90,7 @@ pub struct BlobGetAnswer {
     /// The length of the blob.
     pub bytes: u64,
     /// The SHA-256 of the blob, 64 lowercase hex.
-    pub sha256: String,
+    pub blob_id: String,
 }
 
 /// `blob.list`: the committed blobs of a database, ascending by digest, a page at a time.
@@ -106,7 +108,6 @@ pub struct BlobListRequest {
 /// One page of a `blob.list`, at most 1,000 blobs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct BlobListAnswer {
     /// The committed blobs of this page.
     pub blobs: Vec<BlobListed>,
@@ -118,28 +119,27 @@ pub struct BlobListAnswer {
 /// One committed blob.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct BlobListed {
     /// The SHA-256 of the blob, 64 lowercase hex.
-    pub sha256: String,
+    pub blob_id: String,
     /// The length of the blob.
     pub bytes: u64,
 }
 
 /// `blob.drop`: drop named blobs while all stream heads are exactly as named. Only
-/// the database publisher can drop blobs.
+/// the database owner can drop blobs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BlobDropRequest {
     /// The database, 64 lowercase hex.
     pub database_id: String,
-    /// The head of the publisher's snapshot stream. Its manifest may not be dropped.
+    /// The head of the owner's snapshot stream. Its manifest may not be dropped.
     pub snapshot: StreamPosition,
     /// The head of every other stream in the database, as `log.streams` listed them. At most 1024.
     pub heads: Vec<StreamPosition>,
     /// The blobs to drop: 1 to 25 digests, each once, 64 lowercase hex.
-    pub sha256: Vec<String>,
+    pub blob_id: Vec<String>,
 }
 
 /// One stream at one entry.
@@ -147,30 +147,29 @@ pub struct BlobDropRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StreamPosition {
-    /// Stream signer when different from the snapshot publisher.
+    /// Stream signer when different from the snapshot owner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub writer_key: Option<String>,
+    pub signer: Option<String>,
     /// The stream, 64 lowercase hex.
-    pub device_id: String,
+    pub stream: String,
     /// The sequence number.
-    pub writer_seq: u64,
+    pub seq: u64,
 }
 
 impl StreamPosition {
-    /// Resolve this position against the authenticated snapshot publisher.
-    pub fn writer_or<'a>(&'a self, publisher: &'a str) -> &'a str {
-        self.writer_key.as_deref().unwrap_or(publisher)
+    /// Resolve this position against the authenticated snapshot owner.
+    pub fn signer_or<'a>(&'a self, owner: &'a str) -> &'a str {
+        self.signer.as_deref().unwrap_or(owner)
     }
 }
 
 /// The answer to a `blob.drop`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct BlobDropAnswer {
     /// Blobs dropped.
     pub dropped: u64,
-    /// Their summed length, released from the publisher's stored bytes.
+    /// Their summed length, released from the owner's stored bytes.
     pub released_bytes: u64,
     /// Named digests with no committed blob.
     pub absent: u64,

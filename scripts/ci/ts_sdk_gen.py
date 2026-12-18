@@ -17,7 +17,7 @@ Outputs:
                                                      per action, headers, checks, typed errors,
                                                      retries, list splitting, the socket rule
 
-The only hand-written TypeScript is lastdb_app_sdk/src/transport.ts (`send`) and index.ts.
+The record helper template lives alongside this generator in ts_sdk_records.ts.in.
 """
 
 import argparse
@@ -29,6 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sdk_model  # noqa: E402
 from sdk_model import camel, pascal  # noqa: E402
+from sdk_replies import tagged_payloads  # noqa: E402
 
 OUT_TYPES = "lastdb_app_sdk/src/contract.generated.ts"
 OUT_SCHEMAS = "lastdb_app_sdk/src/contract.schemas.generated.ts"
@@ -44,7 +45,7 @@ SHAPE = {
 NARROW = {
     "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
     "minItems", "maxItems", "uniqueItems", "minLength", "maxLength", "pattern",
-    "minProperties", "maxProperties", "propertyNames",
+    "minProperties", "maxProperties", "propertyNames", "not",
 }
 # Keywords that carry prose only.
 PROSE = {"description", "title", "default", "examples", "deprecated", "readOnly", "writeOnly", "format"}
@@ -110,7 +111,7 @@ def walk(schema, path):
         if not isinstance(schema["items"], (dict, bool)):
             fail(path, "items must be one schema")
         walk(schema["items"], path + "/items")
-    for key in ("additionalProperties", "unevaluatedProperties", "propertyNames"):
+    for key in ("additionalProperties", "unevaluatedProperties", "propertyNames", "not"):
         if isinstance(schema.get(key), dict):
             walk(schema[key], f"{path}/{key}")
     for key in ("oneOf", "anyOf", "allOf", "prefixItems"):
@@ -147,7 +148,7 @@ def comment(schema):
             parts.append(" ".join(value.split()))
     notes = []
     if schema.get("type") == "integer":
-        notes.append("Integer.")
+        notes.append("Integer; LastDB SDK accepts JavaScript safe integers only.")
     for key, label in (
         ("minimum", "Minimum"), ("maximum", "Maximum"), ("minItems", "Minimum items"),
         ("maxItems", "Maximum items"), ("minLength", "Minimum length"),
@@ -164,7 +165,18 @@ def group(text):
     return f"({text})" if ("|" in text or "&" in text) else text
 
 
+# Keep editor completion for known values of open string enums.
+OPEN_STRING = "(string & NonNullable<unknown>)"
+
+
 def render_type(schema, path):
+    base = render_closed_type(schema, path)
+    if isinstance(schema, dict) and schema.get("x-lastdb-open") is True and schema.get("type") != "object":
+        return f"{base} | {OPEN_STRING}"
+    return base
+
+
+def render_closed_type(schema, path):
     if isinstance(schema, bool):
         return "unknown" if schema else "never"
     if "$ref" in schema:
@@ -224,12 +236,16 @@ def closed(schema):
 
 
 def index_type(schema, path):
-    """The index signature value type, or None for a closed object."""
+    """The index signature value type, or None for a closed object.
+
+    An open object with named members (every reply type) gets no index signature: TypeScript
+    already accepts a value with more members, and a signature would make `'name' in value`
+    stop narrowing a union of replies. A member a newer node sends is kept at run time."""
     if closed(schema):
         return None
     additional = schema.get("additionalProperties", True)
     if additional is True:
-        return "unknown"
+        return None if schema.get("properties") else "unknown"
     if isinstance(additional, dict):
         return render_type(additional, path + "/additionalProperties")
     fail(path, "additionalProperties is not a boolean or a schema")
@@ -341,12 +357,19 @@ def emit_schema(name, schema, nevers):
         fail(name, "schema name is not a TypeScript identifier")
     doc = comment(schema)
     head = f"/** {doc} */\n" if doc else ""
+    if payloads := tagged_payloads(name, schema, fail):
+        variants = " | ".join(f"({payload} & {{ kind: {literal(tag, name)} }})" for tag, payload in payloads.items())
+        return (
+            f"export type Known{name} = {variants};\n"
+            f"{head}export type {name} = Known{name} | {{ kind: string }};"
+        )
     if string_enum(schema):
         inner = ", ".join(literal(value, name) for value in schema["enum"])
         return (
             f"/** Every value of `{name}`, in schema order. */\n"
             f"export const {name}Values = [{inner}] as const;\n\n"
-            f"{head}export type {name} = (typeof {name}Values)[number];"
+            f"{head}export type {name} = (typeof {name}Values)[number]"
+            + (f" | {OPEN_STRING};" if schema.get("x-lastdb-open") is True else ";")
         )
     if plain_object(schema):
         lines = field_lines(schema, name, nevers)
@@ -355,7 +378,6 @@ def emit_schema(name, schema, nevers):
         body = "\n".join(lines)
         return f"{head}export interface {name} {{\n{body}\n}}"
     return f"{head}export type {name} = {render_type(schema, name)};"
-
 
 
 # The strict runtime check of a value against one contract schema.
@@ -374,7 +396,7 @@ function typeMatches(name: string, value: unknown): boolean {
     case 'boolean':
       return typeof value === 'boolean';
     case 'integer':
-      return typeof value === 'number' && Number.isInteger(value);
+      return typeof value === 'number' && Number.isSafeInteger(value);
     case 'number':
       return typeof value === 'number' && Number.isFinite(value);
     case 'string':
@@ -415,18 +437,39 @@ function declaredProperties(schema: ContractSchema): Set<string> {
   return names;
 }
 
-/** The first mismatch between `value` and `schema`, or `null` when the value conforms. */
-function check(schema: Schema, value: unknown, path: string): string | null {
+/** Tagged objects have a fallback in the schema itself. Never relax their payload checks. */
+function check(schema: Schema, value: unknown, path: string, strict = false): string | null {
+  const problem = checkShape(schema, value, path, strict);
+  if (problem === null || strict || typeof schema === 'boolean' || schema['type'] === 'object' || schema['x-lastdb-open'] !== true) return problem;
+  const branches = (schema['oneOf'] ?? []) as Schema[];
+  const hasType = (type: string) => schema['type'] === type || branches.some(b => typeof b !== 'boolean' && b['type'] === type);
+  if (typeof value === 'string' && hasType('string')) return null;
+  if (isPlainObject(value) && hasType('object')) {
+    const [tag, extra] = Object.keys(value);
+    if (tag !== undefined && extra === undefined && !branches.some(b =>
+      typeof b !== 'boolean' && isPlainObject(b['properties']) && Object.hasOwn(b['properties'], tag))) return null;
+  }
+  return problem;
+}
+
+function checkShape(schema: Schema, value: unknown, path: string, strict: boolean): string | null {
+  if (schema === SCHEMAS['FieldValues'] && isPlainObject(value)) {
+    return recordProblem(value, path);
+  }
   if (schema === true) return null;
   if (schema === false) return `${path}: no value is allowed here`;
   const ref = schema['$ref'];
-  if (typeof ref === 'string') return check(resolve(ref), value, path);
+  if (typeof ref === 'string') return check(resolve(ref), value, path, strict);
+  if ('not' in schema && check(schema['not'] as Schema, value, path, strict) === null) {
+    return `${path}: matches an excluded schema`;
+  }
 
   const nullable = schema['nullable'] === true;
   if (nullable && value === null) return null;
   const type = schema['type'];
   if (type !== undefined) {
     const names = Array.isArray(type) ? (type as string[]) : [type as string];
+    if (names.includes('integer') && typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value)) return `${path}: integer is outside JavaScript's safe integer range`;
     if (!names.some((name) => typeMatches(name, value))) {
       return `${path}: expected ${names.join(' or ')}`;
     }
@@ -478,7 +521,7 @@ function check(schema: Schema, value: unknown, path: string): string | null {
     for (let i = 0; i < value.length; i += 1) {
       const itemSchema = Array.isArray(prefix) && i < prefix.length ? (prefix[i] as Schema) : items;
       if (itemSchema === undefined) continue;
-      const problem = check(itemSchema, value[i], `${path}[${i}]`);
+      const problem = check(itemSchema, value[i], `${path}[${i}]`, strict);
       if (problem !== null) return problem;
     }
   }
@@ -502,19 +545,19 @@ function check(schema: Schema, value: unknown, path: string): string | null {
     for (const [name, field] of Object.entries(value)) {
       const where = `${path}.${name}`;
       if (names !== undefined) {
-        const problem = check(names, name, `${where} (name)`);
+        const problem = check(names, name, `${where} (name)`, strict);
         if (problem !== null) return problem;
       }
-      const own = props[name];
+      const own = Object.hasOwn(props, name) ? props[name] : undefined;
       if (own !== undefined) {
-        const problem = check(own, field, where);
+        const problem = check(own, field, where, strict);
         if (problem !== null) return problem;
         continue;
       }
       if (declared !== null && !declared.has(name)) return `${where}: unknown field`;
       if (additional === undefined) continue;
       if (additional === false) return `${where}: unknown field`;
-      const problem = check(additional, field, where);
+      const problem = check(additional, field, where, strict);
       if (problem !== null) return problem;
     }
   }
@@ -522,20 +565,20 @@ function check(schema: Schema, value: unknown, path: string): string | null {
   const all = schema['allOf'];
   if (Array.isArray(all)) {
     for (const branch of all as Schema[]) {
-      const problem = check(branch, value, path);
+      const problem = check(branch, value, path, strict);
       if (problem !== null) return problem;
     }
   }
   const any = schema['anyOf'];
   if (Array.isArray(any)) {
-    const problems = (any as Schema[]).map((branch) => check(branch, value, path));
+    const problems = (any as Schema[]).map((branch) => check(branch, value, path, strict));
     if (!problems.some((problem) => problem === null)) {
       return `${path}: matches no branch (${problems.join('; ')})`;
     }
   }
   const one = schema['oneOf'];
   if (Array.isArray(one)) {
-    const problems = (one as Schema[]).map((branch) => check(branch, value, path));
+    const problems = (one as Schema[]).map((branch) => check(branch, value, path, strict));
     const matched = problems.filter((problem) => problem === null).length;
     if (matched === 0) return `${path}: matches no branch (${problems.join('; ')})`;
     if (matched > 1) return `${path}: matches ${matched} branches of a oneOf`;
@@ -576,8 +619,7 @@ def render_constants(model):
     if not model["launch_environment"]:
         fail("x-lastdb-launcher-environment", "missing object")
     lines = [
-        number_const_line("LASTDB_API_VERSION", model["api_version"], "The `lastdbd` socket protocol version (`info.version`). A client and a node agree on exactly this number."),
-        number_const_line("LASTDB_APP_API_VERSION", model["app_api_version"], "`x-lastdb-app-api-version`: the one app API version a node binds."),
+        number_const_line("LASTDB_APP_API_VERSION", model["app_api_version"], "`x-lastdb-app-api-version`: the one app API version a node binds, and the only version an app checks."),
     ]
     lines += [number_const_line(LIMITS[key], value, f"`x-lastdb-limits.{key}`.") for key, value in limits.items()]
     lines.append(number_const_line("APP_API_MAX_BODY_BYTES", model["max_body_bytes"], "`x-lastdb-app-socket-max-body-bytes`."))
@@ -607,7 +649,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import type * as C from './contract.generated.js';
-import { LASTDB_API_VERSION, LASTDB_APP_API_VERSION } from './contract.generated.js';
+import { LASTDB_APP_API_VERSION } from './contract.generated.js';
 import { SCHEMAS, type ContractSchema } from './contract.schemas.generated.js';
 import { send, type Reply } from './transport.js';
 
@@ -633,11 +675,15 @@ function expandHome(path: string): string {
  * in `~/.lastdb` ({@link SOCKET_RULE}).
  */
 export function resolveSocketPath(env: Env = process.env): string {
+  return socketPathFor(env, SOCKET_RULE.ownerSocket);
+}
+
+function socketPathFor(env: Env, defaultSocket: string): string {
   const explicit = env[SOCKET_RULE.pathEnv];
   if (explicit !== undefined && explicit.length > 0) return expandHome(explicit);
   const home = env[SOCKET_RULE.homeEnv];
   const base = home !== undefined && home.length > 0 ? expandHome(home) : join(homedir(), SOCKET_RULE.defaultHome);
-  return join(base, SOCKET_RULE.ownerSocket);
+  return join(base, defaultSocket);
 }
 
 /** The app id the launcher set (`LASTDB_APP`), or `undefined`. */
@@ -669,10 +715,10 @@ export class ContractMismatchError extends LastDbError {
   }
 }
 
-/** The node speaks another version than this SDK. There is one version and no supported range. */
+/** The node serves another API version than this SDK. There is no supported range. */
 export class NodeVersionError extends LastDbError {
   constructor(
-    readonly field: 'api_version' | 'app_api_version',
+    readonly field: 'app_api_version' | 'api_version',
     readonly expected: number,
     readonly reported: number,
     readonly build: string,
@@ -685,10 +731,10 @@ export class NodeVersionError extends LastDbError {
 export interface RetryPolicy {
   /** Runs in all, the first one included. 1 sends once. */
   readonly attempts: number;
-  /** The wait before the second run when the node sent no `Retry-After`; it doubles, up to eight times. */
+  /** The wait before the second run when the node specified no delay. It doubles up to eight times. */
   readonly firstDelayMs: number;
-  /** The longest `Retry-After` obeyed, in seconds. */
-  readonly maxWaitSecs: number;
+  /** Maximum wait in milliseconds. A longer wait stops retries. */
+  readonly maxWaitMs: number;
 }
 
 /** The contract's retry policy. */
@@ -699,6 +745,18 @@ export const NO_RETRY: RetryPolicy = { ...RETRY_POLICY, attempts: 1 };
 
 /** `x-lastdb-retryable`: the codes of a refusal made before the node changed anything, which the same request can pass later. */
 export const RETRYABLE_CODES: readonly C.ErrorCode[] = @@RETRYABLE@@;
+const ERROR_HTTP_STATUS: Readonly<Record<string, number>> = @@ERROR_HTTP_STATUS@@;
+
+/** True for a code this SDK knows. A newer node may send another; it is read as it is. */
+export function knownCode(code: string): boolean {
+  return Object.prototype.hasOwnProperty.call(ERROR_HTTP_STATUS, code);
+}
+
+/** Narrow a refusal detail before switching on its kind. */
+export function isKnownErrorDetail(value: unknown): value is C.KnownErrorDetail {
+  return isPlainObject(value) && typeof value.kind === 'string' &&
+    @@DETAIL_KINDS@@.includes(value.kind) && contractMismatch('ErrorDetail', value) === null;
+}
 
 /** The node refused the call with one `ErrorEnvelope`. Each code has its own subclass, such as {@link BusyError}. */
 export class AppApiError extends LastDbError {
@@ -710,24 +768,26 @@ export class AppApiError extends LastDbError {
     readonly status: number,
     /** The refusal as the node sent it. */
     readonly error: C.Error,
-    /** Seconds from the `Retry-After` header, when the node sent one. */
+    /** Seconds before a retry: the refusal's `retry_after_ms` rounded up, else the `Retry-After` header. */
     readonly retryAfter?: number,
   ) {
     super(`LastDB ${status} ${error.code}: ${error.message}`);
     this.code = error.code;
   }
 
-  /** The same request can pass later (`x-lastdb-retryable`). */
+  /** The same request can pass later: the refusal's own `retryable`, also for a code this SDK does not know. */
   get retryable(): boolean {
-    return RETRYABLE_CODES.includes(this.code);
+    return this.error.retryable;
   }
 }
 '''
 
 CLIENT_MIDDLE = r'''
 /** The typed error of one refusal. Also takes the error of one failed item of a read list (status 200). */
-export function apiError(status: number, error: C.Error, retryAfter?: number): AppApiError {
-  return new ERROR_CLASSES[error.code](status, error, retryAfter);
+export function apiError(status: number, error: C.Error, header?: number): AppApiError {
+  const retryAfter = error.retry_after_ms !== undefined ? Math.ceil(error.retry_after_ms / 1000) : header;
+  const known = knownCode(error.code) ? ERROR_CLASSES[error.code as keyof typeof ERROR_CLASSES] : undefined;
+  return new (known ?? AppApiError)(status, error, retryAfter);
 }
 
 /**
@@ -791,20 +851,32 @@ interface BatchFact {
   readonly replyField: string;
   readonly sumField?: string;
   readonly limit: number;
+  /** A longer list is sent in parts (true) or refused before anything is sent (false). */
+  readonly split: boolean;
   readonly status: string;
   readonly schema: string;
 }
 
+interface PendingWriteFact {
+  readonly status: string;
+  readonly field: string;
+}
+
 interface RouteFact {
   readonly id: string;
+  readonly ownerOnly: boolean;
   readonly method: 'GET' | 'POST';
   readonly path: string;
   readonly body: 'json' | 'optional_json' | 'query' | 'none';
   readonly request: string | null;
   readonly query: ContractSchema | null;
+  readonly errors: readonly string[];
   readonly responses: { readonly [status: string]: string };
   readonly headers: readonly HeaderFact[];
   readonly batch: BatchFact | null;
+  readonly pendingWrite: PendingWriteFact | null;
+  /** Reply schema selected by the request action for a generic action route. */
+  readonly actions: { readonly [action: string]: { readonly request: string; readonly reply: string } };
   /** `x-lastdb-item-retry`: a failed item of the batch list is sent again on its own. */
   readonly itemRetry: boolean;
 }
@@ -819,7 +891,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 function retryWaitMs(policy: RetryPolicy, run: number, retryAfter: number | undefined): number {
-  if (retryAfter !== undefined) return Math.min(retryAfter, policy.maxWaitSecs) * 1000;
+  if (retryAfter !== undefined) return retryAfter * 1000;
   return policy.firstDelayMs * 2 ** Math.min(run - 1, 3);
 }
 
@@ -850,10 +922,10 @@ function queryString(request: unknown): string {
   return text.length > 0 ? `?${text}` : '';
 }
 
-/** A list item that is one item's refusal (an `ErrorEnvelope`) with a retryable code. */
+/** A list item that is one item's refusal (an `ErrorEnvelope`) marked `retryable`. */
 function retryableItem(result: unknown): boolean {
   if (!isPlainObject(result) || !('error' in result) || contractMismatch('ErrorEnvelope', result) !== null) return false;
-  return RETRYABLE_CODES.includes((result as unknown as C.ErrorEnvelope).error.code);
+  return (result as unknown as C.ErrorEnvelope).error.retryable;
 }
 
 function describe(error: unknown): string {
@@ -861,7 +933,7 @@ function describe(error: unknown): string {
 }
 
 /** A client of one node socket. Cheap: each call opens the socket, sends one request and reads the reply. */
-export class LastDbClient {
+export class AppClient {
   /** The socket this client talks to. */
   readonly socketPath: string;
   /** The app id sent as `X-LastDB-App`, or `undefined` to send none. */
@@ -870,12 +942,12 @@ export class LastDbClient {
   readonly clientName: string;
   private readonly timeoutMs: number;
   private readonly retry: RetryPolicy;
-  private readonly options: ClientOptions;
+  protected readonly options: ClientOptions;
 
   constructor(options: ClientOptions = {}) {
     const env = options.env ?? process.env;
     this.options = options;
-    this.socketPath = options.socketPath ?? resolveSocketPath(env);
+    this.socketPath = options.socketPath ?? socketPathFor(env, SOCKET_RULE.appSocket);
     this.appId = options.appId === null || options.appId?.trim() === '' ? undefined : (nonEmpty(options.appId) ?? resolveAppId(env));
     this.clientName = nonEmpty(options.clientName) ?? this.appId ?? 'lastdb-app-sdk';
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -883,20 +955,25 @@ export class LastDbClient {
   }
 
   /** The same client with another app id; `null` or `''` sends none. */
-  withAppId(appId: string | null): LastDbClient {
-    return new LastDbClient({ ...this.options, socketPath: this.socketPath, appId });
+  withAppId(appId: string | null): AppClient {
+    return new AppClient({ ...this.options, socketPath: this.socketPath, appId });
   }
 
-  /** `GET /api/version`, and a {@link NodeVersionError} when the node's versions are not this SDK's. */
-  async checkVersion(): Promise<C.VersionReply> {
-    const node = await this.version();
-    if (node.api_version !== LASTDB_API_VERSION) {
-      throw new NodeVersionError('api_version', LASTDB_API_VERSION, node.api_version, node.build);
-    }
+  /**
+   * `GET /app/version`, and a {@link NodeVersionError} when the node's `app_api_version` is not
+   * this SDK's.
+   */
+  async checkVersion(): Promise<C.AppVersionReply> {
+    const node = await this.appVersion();
     if (node.app_api_version !== LASTDB_APP_API_VERSION) {
       throw new NodeVersionError('app_api_version', LASTDB_APP_API_VERSION, node.app_api_version, node.build);
     }
     return node;
+  }
+
+  /** Apply one edit at its original revision. Omitted fields and attachments survive. */
+  async update(edit: RecordUpdate, options: CallOptions = {}): Promise<C.WriteReply> {
+    return this.write(replacement(edit), options);
   }
 
 @@METHODS@@
@@ -936,12 +1013,12 @@ export class LastDbClient {
       return;
     }
     let problem: string | null = null;
-    if (route.query !== null) problem = check(route.query, request, 'query');
-    else if (schema !== null) problem = contractMismatch(schema, request);
+    if (route.query !== null) problem = check(route.query, request, 'query', true);
+    else if (schema !== null) problem = check(SCHEMAS[schema] ?? false, request, schema, true);
     if (problem !== null) throw new ContractMismatchError(`${route.id} request: ${problem}`, 0, request);
   }
 
-  private async call<T>(
+  protected async call<T>(
     route: RouteFact,
     params: { readonly [name: string]: string },
     request: unknown,
@@ -949,12 +1026,26 @@ export class LastDbClient {
     action?: { readonly request: string; readonly reply: string },
   ): Promise<T> {
     const headers = this.headers(route, options);
-    const reply = await this.send(route, params, request, headers, options, action);
+    const selectedAction = action ?? this.actionFor(route, request);
+    const reply = await this.send(route, params, request, headers, options, selectedAction);
     const batch = route.batch;
-    if (route.itemRetry && action === undefined && batch !== null && isPlainObject(request)) {
+    if (route.itemRetry && selectedAction === undefined && batch !== null && isPlainObject(request)) {
       return (await this.retryItems(route, params, request, reply, batch, headers, options)) as T;
     }
     return reply as T;
+  }
+
+  /** Select the action reply from the request and contract metadata. */
+  private actionFor(
+    route: RouteFact,
+    request: unknown,
+  ): { readonly request: string; readonly reply: string } | undefined {
+    if (Object.keys(route.actions).length === 0 || !isPlainObject(request)) return undefined;
+    const name = request.action;
+    if (typeof name !== 'string' || !Object.prototype.hasOwnProperty.call(route.actions, name)) {
+      throw new ContractMismatchError(`${route.id} request names an action absent from the contract`, 0, request);
+    }
+    return route.actions[name];
   }
 
   /** One call: a list over its limit is split, and the reply is checked against the contract. */
@@ -969,7 +1060,7 @@ export class LastDbClient {
     const batch = route.batch;
     if (batch !== null && isPlainObject(request)) {
       const items = request[batch.field];
-      if (Array.isArray(items) && items.length > batch.limit) {
+      if (Array.isArray(items) && items.length > batch.limit && batch.split) {
         return this.split(route, params, request, items, batch, headers, options);
       }
     }
@@ -981,7 +1072,48 @@ export class LastDbClient {
     }
     const problem = contractMismatch(action?.reply ?? schema, body);
     if (problem !== null) throw new ContractMismatchError(`${route.id} reply: ${problem}`, status, body);
+    this.checkBatchReply(route, request, body, status);
+    this.checkPendingWrite(route, request, body, status);
     return body;
+  }
+
+  /** A pending write carries one mutation and no file links. */
+  private checkPendingWrite(route: RouteFact, request: unknown, reply: unknown, status: number): void {
+    const pending = route.pendingWrite;
+    if (pending === null || String(status) !== pending.status) return;
+    const mutations = isPlainObject(request) ? request[pending.field] : undefined;
+    if (!Array.isArray(mutations) || mutations.length !== 1) {
+      throw new ContractMismatchError(`${route.id}: a pending write must contain exactly one mutation`, status, request);
+    }
+    const mutation = mutations[0];
+    if (isPlainObject(mutation) && ['file', 'inline_file'].some((field) => mutation[field] !== undefined)) {
+      throw new ContractMismatchError(`${route.id}: a pending write cannot contain a file`, status, reply);
+    }
+  }
+
+  /** Check the result count for each unsplit or retried list call. */
+  private checkBatchReply(route: RouteFact, request: unknown, reply: unknown, status: number): void {
+    const batch = route.batch;
+    if (batch === null || String(status) !== batch.status || !isPlainObject(request)) return;
+    const submitted = request[batch.field];
+    const returned = isPlainObject(reply) ? reply[batch.replyField] : undefined;
+    if (!Array.isArray(submitted) || !Array.isArray(returned) || returned.length !== submitted.length) {
+      throw new ContractMismatchError(
+        `${route.id}: the reply result count does not match the ${batch.field} request count`,
+        status,
+        reply,
+      );
+    }
+    if (batch.sumField !== undefined) {
+      const count = isPlainObject(reply) ? reply[batch.sumField] : undefined;
+      if (!Number.isSafeInteger(count) || count !== submitted.length) {
+        throw new ContractMismatchError(
+          `${route.id}: ${batch.sumField} does not match the ${batch.field} request count`,
+          status,
+          reply,
+        );
+      }
+    }
   }
 
   /**
@@ -1006,7 +1138,10 @@ export class LastDbClient {
     for (let run = 1; run < policy.attempts; run += 1) {
       const failed = results.flatMap((result, index) => (retryableItem(result) ? [index] : []));
       if (failed.length === 0) break;
-      await sleep(retryWaitMs(policy, run, undefined));
+      const fallback = retryWaitMs(policy, run, undefined);
+      const wait = failed.reduce((longest, i) => Math.max(longest, (results[i] as C.ErrorEnvelope).error.retry_after_ms ?? fallback), 0);
+      if (wait > policy.maxWaitMs) break;
+      await sleep(wait);
       const again = await this.send(route, params, { ...request, [batch.field]: failed.map((index) => items[index]) }, headers, options);
       const answers = isPlainObject(again) ? again[batch.replyField] : undefined;
       if (!Array.isArray(answers) || answers.length !== failed.length) {
@@ -1042,6 +1177,7 @@ export class LastDbClient {
         }
         const problem = contractMismatch(batch.schema, body);
         if (problem !== null) throw new ContractMismatchError(`${route.id} reply: ${problem}`, status, body);
+        this.checkBatchReply(route, part, body, status);
         reply = body as { [key: string]: unknown };
       } catch (error) {
         throw new SplitCallError(`${route.id}: the part from item ${start} failed after ${done} items: ${describe(error)}`, done, error);
@@ -1051,7 +1187,9 @@ export class LastDbClient {
       } else {
         joined[batch.replyField] = [...(joined[batch.replyField] as unknown[]), ...(reply[batch.replyField] as unknown[])];
         if (batch.sumField !== undefined) {
-          joined[batch.sumField] = (joined[batch.sumField] as number) + (reply[batch.sumField] as number);
+          const sum = (joined[batch.sumField] as number) + (reply[batch.sumField] as number);
+          if (!Number.isSafeInteger(sum)) throw new ContractMismatchError(`${route.id}: joined ${batch.sumField} is outside JavaScript's safe integer range`, 200, reply);
+          joined[batch.sumField] = sum;
         }
       }
       done = Math.min(start + batch.limit, items.length);
@@ -1094,23 +1232,66 @@ export class LastDbClient {
         }
       }
       if (reply.status >= 200 && reply.status < 300) return { status: reply.status, body };
+      const declared = route.errors.includes(String(reply.status));
+      if (reply.status < 400 || reply.status >= 600 || (!declared && !route.errors.includes('default'))) {
+        throw new ContractMismatchError(`${route.id} answered undeclared status ${reply.status}`, reply.status, body);
+      }
       const problem = contractMismatch('ErrorEnvelope', body);
       if (problem !== null) throw new ContractMismatchError(`${route.id} answered ${reply.status}: ${problem}`, reply.status, body);
-      const failure = apiError(reply.status, (body as C.ErrorEnvelope).error, retryAfterOf(reply));
-      if (!failure.retryable || run >= policy.attempts) throw failure;
-      await sleep(retryWaitMs(policy, run, failure.retryAfter));
+      const { error } = body as C.ErrorEnvelope;
+      if (knownCode(error.code) && (ERROR_HTTP_STATUS[error.code] !== reply.status || (!route.ownerOnly && !declared))) {
+        throw new ContractMismatchError(`${route.id} answered ${reply.status} for ${error.code}`, reply.status, body);
+      }
+      const failure = apiError(reply.status, error, retryAfterOf(reply));
+      const wait = error.retry_after_ms ?? retryWaitMs(policy, run, failure.retryAfter);
+      if (!failure.retryable || run >= policy.attempts || wait > policy.maxWaitMs) throw failure;
+      await sleep(wait);
     }
   }
 }
 
-/** A client for the socket the options or the environment name. A {@link TransportError} when no socket is there. */
-export function connect(options: ClientOptions = {}): LastDbClient {
-  const client = new LastDbClient(options);
+/** Administrative operations on the owner socket, which also serves app routes. */
+export class LastDbClient extends AppClient {
+  constructor(options: ClientOptions = {}) {
+    super({ ...options, socketPath: options.socketPath ?? resolveSocketPath(options.env) });
+  }
+
+  override withAppId(appId: string | null): LastDbClient {
+    return new LastDbClient({ ...this.options, socketPath: this.socketPath, appId });
+  }
+
+  /** Read the owner version afresh before administrative operations. */
+  async checkOwnerVersion(options: CallOptions = {}): Promise<C.VersionReply> {
+    const node = await this.version(options);
+    if (node.api_version !== @@OWNER_VERSION@@) {
+      throw new NodeVersionError('api_version', @@OWNER_VERSION@@, node.api_version, node.build);
+    }
+    return node;
+  }
+
+@@OWNER_METHODS@@
+}
+
+export { LastDbClient as OwnerClient };
+
+function connected<T extends AppClient>(client: T): T {
   if (!existsSync(client.socketPath)) {
     throw new TransportError(`no LastDB socket at ${client.socketPath}; set ${SOCKET_RULE.pathEnv} or pass socketPath`);
   }
   return client;
 }
+
+/** Only app operations. Use the launcher socket or the app socket in the selected home. */
+export function connectApp(options: ClientOptions = {}): AppClient {
+  return connected(new AppClient(options));
+}
+
+/** An administrative client. The original connect() entry point keeps its behavior. */
+export function connect(options: ClientOptions = {}): LastDbClient {
+  return connected(new LastDbClient(options));
+}
+
+export { connect as connectOwner };
 '''
 
 
@@ -1122,7 +1303,20 @@ def ts_doc(text):
     return " ".join(str(text).split()).replace("*/", "* /")
 
 
-def route_fact(op):
+def pending_write_fact(op, schemas):
+    """Find a pending reply from its response schema discriminator."""
+    batch = op["batch"]
+    if batch is None:
+        return None
+    for status, name in op["responses"].items():
+        reply = schemas.get(name) or {}
+        status_schema = (reply.get("properties") or {}).get("status") or {}
+        if status_schema.get("const") == "pending" or "pending" in status_schema.get("enum", []):
+            return {"status": status, "field": batch["field"]}
+    return None
+
+
+def route_fact(op, schemas):
     headers = []
     for header in op["headers"]:
         option = f", option: {ts_literal(header['ts_option'])}" if header["ts_option"] else ""
@@ -1145,21 +1339,34 @@ def route_fact(op):
         sum_field = f", sumField: {ts_literal(b['sum_field'])}" if b["sum_field"] else ""
         batch = (
             f"{{ field: {ts_literal(b['field'])}, replyField: {ts_literal(b['reply_field'])}{sum_field}, "
-            f"limit: {b['limit']}, status: {ts_literal(b['status'])}, schema: {ts_literal(b['schema'])} }}"
+            f"limit: {b['limit']}, split: {'true' if b['split'] else 'false'}, status: {ts_literal(b['status'])}, "
+            f"schema: {ts_literal(b['schema'])} }}"
         )
     responses = ", ".join(f"{ts_literal(status)}: {ts_literal(name)}" for status, name in op["responses"].items())
+    actions = ", ".join(
+        f"{ts_literal(action['action'])}: {{ request: {ts_literal(action['request'])}, reply: {ts_literal(action['reply'])} }}"
+        for action in op["actions"]
+    )
+    pending = pending_write_fact(op, schemas)
+    pending_fact = "null" if pending is None else (
+        f"{{ status: {ts_literal(pending['status'])}, field: {ts_literal(pending['field'])} }}"
+    )
     lines = [
         f"/** `{op['method']} {op['path']}`. */",
         f"const ROUTE_{op['const_name']}: RouteFact = {{",
         f"  id: {ts_literal(op['id'])},",
+        f"  ownerOnly: {ts_literal(op['surface'] == 'owner')},",
         f"  method: {ts_literal(op['method'])},",
         f"  path: {ts_literal(op['path'])},",
         f"  body: {ts_literal(op['body'])},",
         f"  request: {ts_literal(op['request'])},",
         f"  query: {query},",
+        f"  errors: {json.dumps(op['errors'])},",
         f"  responses: {{ {responses} }},",
         "  headers: [" + ", ".join(headers) + "],",
         f"  batch: {batch},",
+        f"  pendingWrite: {pending_fact},",
+        f"  actions: {{ {actions} }},",
         f"  itemRetry: {str(op['item_retry']).lower()},",
         "};",
     ]
@@ -1205,10 +1412,13 @@ def ts_method(op, schemas, name, request_type, reply_type, action=None):
         doc = f"`{op['method']} {op['path']}` action `{action['action']}`. {ts_doc(op['summary'])}"
     else:
         doc = f"`{op['method']} {op['path']}`. {ts_doc(op['summary'])}"
+    guarded = op["surface"] == "owner" and op["id"] not in ("version", "health")
+    prefix = "async " if guarded else ""
+    check = "    await this.checkOwnerVersion(options);\n" if guarded else ""
     return (
         f"  /** {doc} */\n"
-        f"  {name}({', '.join(args)}): Promise<{reply_type}> {{\n"
-        f"    return this.call<{reply_type}>({route}, {params}, {request}, options{extra});\n"
+        f"  {prefix}{name}({', '.join(args)}): Promise<{reply_type}> {{\n"
+        f"{check}    return this.call<{reply_type}>({route}, {params}, {request}, options{extra});\n"
         f"  }}"
     )
 
@@ -1221,7 +1431,7 @@ def render_client(model):
     retry = errors["retry"]
     retry_obj = (
         f"{{ attempts: {retry['attempts']}, firstDelayMs: {retry['first_delay_ms']}, "
-        f"maxWaitSecs: {retry['max_wait_secs']} }}"
+        f"maxWaitMs: {retry['max_wait_ms']} }}"
     )
     classes, table = [], []
     exported = set()
@@ -1236,9 +1446,10 @@ def render_client(model):
         f"  /** `{h['name']}`. */\n  {h['ts_option']}?: string;" for h in model["caller_headers"]
     )
     caller_options = "[" + ", ".join(ts_literal(h["ts_option"]) for h in model["caller_headers"]) + "]"
-    methods, facts = [], []
+    by_surface, facts = {"app": [], "owner": []}, []
     for op in model["operations"]:
-        facts.append(route_fact(op))
+        methods = by_surface[op["surface"]]
+        facts.append(route_fact(op, schemas))
         if op["body"] == "query":
             request_type = qualify(ts_query_type(op), schemas)
         elif op["request"]:
@@ -1251,8 +1462,8 @@ def render_client(model):
     statics = {
         "SOCKET_RULE", "Env", "resolveSocketPath", "resolveAppId", "LastDbError", "TransportError",
         "ContractMismatchError", "NodeVersionError", "RetryPolicy", "RETRY_POLICY", "NO_RETRY",
-        "RETRYABLE_CODES", "AppApiError", "apiError", "SplitCallError", "contractMismatch",
-        "ClientOptions", "CallerHeaders", "CallOptions", "LastDbClient", "connect",
+        "RETRYABLE_CODES", "knownCode", "isKnownErrorDetail", "AppApiError", "apiError", "SplitCallError", "contractMismatch",
+        "RecordUpdate", "ClientOptions", "CallerHeaders", "CallOptions", "LastDbClient", "connect", "AppClient", "OwnerClient", "connectApp", "connectOwner",
     }
     if exported & statics:
         fail("client", "an error class has the name of a client export: " + ", ".join(sorted(exported & statics)))
@@ -1263,13 +1474,17 @@ def render_client(model):
     head = (
         CLIENT_HEAD.replace("@@SOCKET@@", socket_obj)
         .replace("@@RETRY@@", retry_obj)
+        .replace("@@ERROR_HTTP_STATUS@@", ts_literal(errors["statuses"]))
+        .replace("@@DETAIL_KINDS@@", json.dumps(list(tagged_payloads("ErrorDetail", schemas["ErrorDetail"], fail))))
         .replace("@@RETRYABLE@@", "[" + ", ".join(ts_literal(c) for c in errors["retryable"]) + "]")
     )
     rest = (
         CLIENT_REST.replace("@@CALLER_FIELDS@@", caller_fields)
         .replace("@@TIMEOUT_MS@@", str(retry["timeout_ms"]))
         .replace("@@CALLER_OPTIONS@@", caller_options)
-        .replace("@@METHODS@@", "\n\n".join(methods))
+        .replace("@@METHODS@@", "\n\n".join(by_surface["app"]))
+        .replace("@@OWNER_VERSION@@", str(model["owner_version"]))
+        .replace("@@OWNER_METHODS@@", "\n\n".join(by_surface["owner"]))
     )
     parts = [
         header("").rstrip("\n"),
@@ -1277,12 +1492,13 @@ def render_client(model):
         "",
         "\n\n".join(classes),
         "",
-        "const ERROR_CLASSES: { readonly [code in C.ErrorCode]: typeof AppApiError } = {",
+        "const ERROR_CLASSES: { readonly [code in (typeof C.ErrorCodeValues)[number]]: typeof AppApiError } = {",
         *table,
         "};",
         CLIENT_MIDDLE.rstrip("\n"),
         "",
         VALIDATOR.rstrip("\n"),
+        Path(__file__).with_name("ts_sdk_records.ts.in").read_text(encoding="utf-8").rstrip(),
         "",
         "\n\n".join(facts),
         "",

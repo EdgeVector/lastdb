@@ -9,7 +9,7 @@
 //!   this node; on an owner device, every proposal, which also leaves the inbox.
 //! - `heads`: a decision. Each proposal it cites is `not_accepted`, by the same
 //!   rule, and the device heads row is kept.
-//! - `relays`: the relay list row. `snapshot` and `blob_delete`: the head row only.
+//! - `snapshot`: the head row only.
 //!
 //! A member's published record is applied directly. A proposal leaves a cited
 //! stub and goes into the owner's inbox for a decision.
@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 
 use fold_db::fold_db_core::mutation_manager::LogRow;
-use mutation_log::{AcceptedMeta, EntryHash, NodeKey, Operation, SignedEntry};
+use mutation_log::{AcceptedMeta, EntryId, NodeKey, Operation, SignedEntry};
 
 use super::{cited, Ctx};
 
@@ -26,18 +26,18 @@ use super::{cited, Ctx};
 pub(super) fn rows(
     ctx: &Ctx<'_>,
     entry: &SignedEntry,
-    hash: &EntryHash,
-    cites: &HashMap<EntryHash, AcceptedMeta>,
+    hash: &EntryId,
+    cites: &HashMap<EntryId, AcceptedMeta>,
 ) -> Result<Vec<LogRow>, String> {
-    let owner = ctx.birth_entry.header().node_key;
-    if entry.header().node_key != owner {
+    let owner = ctx.creation_entry.header().signer;
+    if entry.header().signer != owner {
         let meta = AcceptedMeta::of(entry.clone(), false);
-        if meta.proposal.is_none() {
+        if !meta.proposal {
             return Ok(Vec::new());
         }
         let mut rows = vec![cited::cited_row(hash, &meta)?];
         if ctx.may(Operation::DepositSegment) {
-            rows.push(cited::inbox_row(entry, hash)?);
+            rows.push(cited::inbox_row(entry, hash));
         }
         return Ok(rows);
     }
@@ -53,34 +53,36 @@ pub(super) fn rows(
             let Some(from) = body.incorporated_from.as_ref() else {
                 return Ok(Vec::new());
             };
-            let accepted = entry.header().seen_heads.iter().find_map(|seen| {
-                cites
-                    .get(seen)
-                    .filter(|meta| meta.proposal.as_ref() == Some(from))
-                    .map(|meta| (seen, meta))
-            });
+            // The accepted proposal is named by its entry id, and the entry cites it.
+            let cited = entry.header().seen.contains(from);
+            let accepted = cites
+                .get(from)
+                .filter(|meta| cited && meta.proposal)
+                .map(|meta| (from, meta));
             Ok(accepted
-                .filter(|_| decides_for(ctx, from.node_key))
-                .map(|(proposal, meta)| decision(ctx, proposal, meta, "published"))
+                .filter(|(_, meta)| decides_for(ctx, meta.position.signer))
+                .map(|(proposal, meta)| decision(ctx, proposal, meta, cited::PUBLISHED))
                 .into_iter()
                 .flatten()
                 .collect())
         }
         SignedEntry::Heads { header, body, .. } => {
             let mut rows: Vec<LogRow> = header
-                .seen_heads
+                .seen
                 .iter()
                 .filter_map(|seen| {
                     let meta = cites.get(seen)?;
-                    let proposer = meta.proposal.as_ref()?.node_key;
-                    decides_for(ctx, proposer).then(|| decision(ctx, seen, meta, "not_accepted"))
+                    if !meta.proposal {
+                        return None;
+                    }
+                    decides_for(ctx, meta.position.signer)
+                        .then(|| decision(ctx, seen, meta, cited::NOT_ACCEPTED))
                 })
                 .flatten()
                 .collect();
-            rows.push(cited::heads_row(&body.publisher_heads)?);
+            rows.push(cited::heads_row(&body.heads)?);
             Ok(rows)
         }
-        SignedEntry::Relays { body, .. } => Ok(vec![cited::relays_row(&body.relays)?]),
         _ => Ok(Vec::new()),
     }
 }
@@ -88,19 +90,14 @@ pub(super) fn rows(
 /// True when this node keeps the decision on a proposal of `proposer`: an owner
 /// device keeps every decision, a member only those on its own proposals.
 fn decides_for(ctx: &Ctx<'_>, proposer: NodeKey) -> bool {
-    ctx.may(Operation::DepositSegment) || proposer == ctx.identity.node_key
+    ctx.may(Operation::DepositSegment) || proposer == ctx.identity.signer
 }
 
 /// The decided row of `proposal`, and on an owner device the deletion of its inbox row.
-fn decision(
-    ctx: &Ctx<'_>,
-    proposal: &EntryHash,
-    meta: &AcceptedMeta,
-    outcome: &str,
-) -> Vec<LogRow> {
+fn decision(ctx: &Ctx<'_>, proposal: &EntryId, meta: &AcceptedMeta, outcome: &str) -> Vec<LogRow> {
     let mut rows = vec![cited::decided_row(proposal, outcome)];
     if ctx.may(Operation::DepositSegment) {
-        rows.push(cited::inbox_delete(meta.position.lamport, proposal));
+        rows.push(cited::inbox_delete(meta.position.time, proposal));
     }
     rows
 }

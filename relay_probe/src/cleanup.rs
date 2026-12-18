@@ -1,6 +1,6 @@
 //! Cleanup: the run deletes the blobs it put on the relay, then reads back that they are gone.
 //!
-//! For each database in the [`Ledger`] (only databases this run minted), as its publisher:
+//! For each database in the [`Ledger`] (only databases this run minted), as its owner:
 //!
 //! 1. `blob/list` names every committed blob of the database. The database id comes from a fresh
 //!    random key, so everything it holds was written by this run.
@@ -9,14 +9,14 @@
 //! 3. One `snapshot` entry goes on a fresh device stream. `blob/drop` needs one to name. Its
 //!    manifest digest is one the run never uploads, so no blob has to stay for it.
 //! 4. `blob/drop` drops the listed blobs, at most 25 per call, naming the head of each of the
-//!    publisher's streams (`log/streams`) as its fence. A 409 (a head moved) reads the heads again.
+//!    owner's streams (`log/streams`) as its fence. A 409 (a head moved) reads the heads again.
 //! 5. Read-back: `blob/list` is empty, `blob/get` of each digest answers 404, and the same
 //!    presigned GET, still unexpired, is refused by the object store. A store answers 404 for a
 //!    missing key, or 403 when the signing credential may not list the bucket; the control in
 //!    step 2 shows the URL itself was good, so either answer means the object is gone.
 //!
 //! Log entries stay (a few KB). The cleanup's snapshot names no stream position, so a `log/trim` by
-//! it would drop nothing, and the run does not trim. The report counts the publisher's entries that
+//! it would drop nothing, and the run does not trim. The report counts the owner's entries that
 //! stay. The `log.streams` database (`streams.rs`) holds entries only, no blob, and is not listed
 //! here.
 
@@ -31,9 +31,9 @@ use sha2::{Digest, Sha256};
 
 use mutation_log::{Hex32, SnapshotBody};
 
-use crate::chain::{Chain, Publisher};
+use crate::chain::{Chain, Owner};
 use crate::grants::http_status;
-use crate::identity::{new_device_id, now_ms};
+use crate::identity::{new_stream, now_ms};
 use crate::ledger::{Ledger, OwnedDatabase};
 use crate::relay::RelayClient;
 
@@ -44,7 +44,7 @@ const FENCE_ATTEMPTS: u32 = 3;
 
 /// A presigned GET of one stored object, taken and tried before the drop.
 struct Presigned {
-    sha256: String,
+    blob_id: String,
     url: String,
     headers: BTreeMap<String, String>,
     expires_at_ms: u64,
@@ -101,12 +101,12 @@ async fn clean(
     owned: &OwnedDatabase,
     report: &mut Value,
 ) -> Result<(), String> {
-    let device = new_device_id();
+    let device = new_stream();
     let device_hex = device.to_hex();
-    let client = RelayClient::new(relay_url, http, &owned.publisher, owned.database_id, device);
+    let client = RelayClient::new(relay_url, http, &owned.owner, owned.database_id, device);
     let listed = match list_all(&client).await {
         Ok(listed) => listed,
-        // A run that stopped before its birth entry was stored committed no blob.
+        // A run that stopped before its creation entry was stored committed no blob.
         Err(error) if owned.blobs.is_empty() => {
             report["blobs_listed"] = json!(0);
             report["note"] = json!(format!(
@@ -118,20 +118,20 @@ async fn clean(
     };
     report["blobs_listed"] = json!(listed.len());
     report["bytes_listed"] = json!(listed.iter().map(|(_, bytes)| bytes).sum::<u64>());
-    let mut digests: Vec<String> = listed.iter().map(|(sha256, _)| sha256.clone()).collect();
-    for (sha256, _) in &owned.blobs {
-        if !digests.contains(sha256) {
-            digests.push(sha256.clone());
+    let mut digests: Vec<String> = listed.iter().map(|(blob_id, _)| blob_id.clone()).collect();
+    for (blob_id, _) in &owned.blobs {
+        if !digests.contains(blob_id) {
+            digests.push(blob_id.clone());
         }
     }
     let mut presigned = Vec::with_capacity(listed.len());
-    for (sha256, _) in &listed {
-        presigned.push(presign(&client, sha256).await?);
+    for (blob_id, _) in &listed {
+        presigned.push(presign(&client, blob_id).await?);
     }
 
     if !listed.is_empty() {
-        let publisher = Publisher {
-            actor: owned.publisher.clone(),
+        let owner = Owner {
+            actor: owned.owner.clone(),
             database_id: owned.database_id,
         };
         let manifest: [u8; 32] = Sha256::digest(format!(
@@ -140,11 +140,11 @@ async fn clean(
         ))
         .into();
         let body = SnapshotBody {
-            manifest_sha256: Hex32::from_bytes(manifest),
+            manifest_blob_id: Hex32::from_bytes(manifest),
             manifest_bytes: 0,
             through: Vec::new(),
         };
-        let snapshot = publisher.snapshot(&mut Chain::new(device), body)?;
+        let snapshot = owner.snapshot(&mut Chain::new(device), body)?;
         client
             .append(std::slice::from_ref(&snapshot))
             .await
@@ -153,7 +153,7 @@ async fn clean(
         // The first `listed.len()` digests are the listed ones.
         let dropping = drop_all(
             &client,
-            &owned.publisher.node_key_hex(),
+            &owned.owner.signer_hex(),
             &device_hex,
             &digests[..listed.len()],
             &mut counts,
@@ -168,17 +168,17 @@ async fn clean(
 
     report["readback"] = read_back(&client, &digests, &presigned).await?;
     let kept = client
-        .streams(&owned.publisher.node_key_hex())
+        .streams(&owned.owner.signer_hex())
         .await
         .map(|streams| streams.iter().map(|s| s.head_seq).sum::<u64>())
         .map_err(|e| format!("log/streams after the drop: {e}"))?;
-    report["publisher_log_entries_kept"] = json!(kept);
+    report["owner_log_entries_kept"] = json!(kept);
     Ok(())
 }
 
 async fn drop_all(
     client: &RelayClient,
-    publisher_hex: &str,
+    owner_hex: &str,
     snapshot_device: &str,
     digests: &[String],
     counts: &mut DropCounts,
@@ -190,24 +190,22 @@ async fn drop_all(
             .fence_streams()
             .await
             .map_err(|e| format!("log/streams: {e}"))?;
-        let snapshot_seq = streams
+        let snapshot_head = streams
             .iter()
             .find(|s| {
-                s.writer_key.as_deref().unwrap_or(publisher_hex) == publisher_hex
-                    && s.device_id == snapshot_device
+                s.signer.as_deref().unwrap_or(owner_hex) == owner_hex && s.stream == snapshot_device
             })
             .map(|s| s.head_seq)
             .ok_or("log/streams does not list the cleanup snapshot stream")?;
         let heads: Vec<StreamPosition> = streams
             .iter()
             .filter(|s| {
-                s.writer_key.as_deref().unwrap_or(publisher_hex) != publisher_hex
-                    || s.device_id != snapshot_device
+                s.signer.as_deref().unwrap_or(owner_hex) != owner_hex || s.stream != snapshot_device
             })
             .map(|s| StreamPosition {
-                writer_key: s.writer_key.clone().filter(|key| key != publisher_hex),
-                device_id: s.device_id.clone(),
-                writer_seq: s.head_seq,
+                signer: s.signer.clone().filter(|key| key != owner_hex),
+                stream: s.stream.clone(),
+                seq: s.head_seq,
             })
             .collect();
         while !left.is_empty() {
@@ -215,12 +213,12 @@ async fn drop_all(
             let request = BlobDropRequest {
                 database_id: client.database_hex.clone(),
                 snapshot: StreamPosition {
-                    writer_key: None,
-                    device_id: snapshot_device.to_owned(),
-                    writer_seq: snapshot_seq,
+                    signer: None,
+                    stream: snapshot_device.to_owned(),
+                    seq: snapshot_head,
                 },
                 heads: heads.clone(),
-                sha256: batch.to_vec(),
+                blob_id: batch.to_vec(),
             };
             counts.calls += 1;
             match client.call::<BlobDrop>(&request).await {
@@ -242,7 +240,7 @@ async fn drop_all(
     }
 }
 
-/// Every committed blob of the client's database: `(sha256, bytes)`, all pages.
+/// Every committed blob of the client's database: `(blob_id, bytes)`, all pages.
 async fn list_all(client: &RelayClient) -> Result<Vec<(String, u64)>, String> {
     let mut found = Vec::new();
     let mut after: Option<String> = None;
@@ -252,7 +250,11 @@ async fn list_all(client: &RelayClient) -> Result<Vec<(String, u64)>, String> {
             after: after.take(),
         };
         let page = client.call::<BlobList>(&request).await?;
-        found.extend(page.blobs.into_iter().map(|blob| (blob.sha256, blob.bytes)));
+        found.extend(
+            page.blobs
+                .into_iter()
+                .map(|blob| (blob.blob_id, blob.bytes)),
+        );
         let Some(next) = page.next else {
             return Ok(found);
         };
@@ -260,14 +262,14 @@ async fn list_all(client: &RelayClient) -> Result<Vec<(String, u64)>, String> {
     }
 }
 
-/// A presigned GET of the object of `sha256`, and the proof that it works now.
-async fn presign(client: &RelayClient, sha256: &str) -> Result<Presigned, String> {
+/// A presigned GET of the object of `blob_id`, and the proof that it works now.
+async fn presign(client: &RelayClient, blob_id: &str) -> Result<Presigned, String> {
     let meta = client
-        .call::<BlobGet>(&blob_get(client, sha256))
+        .call::<BlobGet>(&blob_get(client, blob_id))
         .await
         .map_err(|e| format!("blob/get before the drop: {e}"))?;
     let presigned = Presigned {
-        sha256: sha256.to_owned(),
+        blob_id: blob_id.to_owned(),
         url: meta.url,
         headers: meta.headers,
         expires_at_ms: meta.expires_at_ms,
@@ -275,17 +277,17 @@ async fn presign(client: &RelayClient, sha256: &str) -> Result<Presigned, String
     let (status, _) = first_byte(client, &presigned).await?;
     if !status.is_success() {
         return Err(format!(
-            "object GET of {sha256} before the drop answered {status}, expected 200 or 206"
+            "object GET of {blob_id} before the drop answered {status}, expected 200 or 206"
         ));
     }
     Ok(presigned)
 }
 
-/// A `blob/get` of `sha256` in the client's database.
-fn blob_get(client: &RelayClient, sha256: &str) -> BlobGetRequest {
+/// A `blob/get` of `blob_id` in the client's database.
+fn blob_get(client: &RelayClient, blob_id: &str) -> BlobGetRequest {
     BlobGetRequest {
         database_id: client.database_hex.clone(),
-        sha256: sha256.to_owned(),
+        blob_id: blob_id.to_owned(),
     }
 }
 
@@ -303,7 +305,7 @@ async fn first_byte(
     let resp = req
         .send()
         .await
-        .map_err(|e| format!("object GET of {}: {e}", object.sha256))?;
+        .map_err(|e| format!("object GET of {}: {e}", object.blob_id))?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     let code = text
@@ -324,17 +326,17 @@ async fn read_back(
         .await
         .map_err(|e| format!("blob/list after the drop: {e}"))?;
     if !after.is_empty() {
-        let names: Vec<&str> = after.iter().map(|(sha256, _)| sha256.as_str()).collect();
+        let names: Vec<&str> = after.iter().map(|(blob_id, _)| blob_id.as_str()).collect();
         return Err(format!(
             "blob/list still lists {} blobs: {names:?}",
             after.len()
         ));
     }
-    for sha256 in digests {
-        match client.call::<BlobGet>(&blob_get(client, sha256)).await {
+    for blob_id in digests {
+        match client.call::<BlobGet>(&blob_get(client, blob_id)).await {
             Err(error) if http_status(&error) == Some(404) => {}
-            Err(error) => return Err(format!("blob/get {sha256} after the drop: {error}")),
-            Ok(_) => return Err(format!("blob/get {sha256} still answers after the drop")),
+            Err(error) => return Err(format!("blob/get {blob_id} after the drop: {error}")),
+            Ok(_) => return Err(format!("blob/get {blob_id} still answers after the drop")),
         }
     }
     let mut answers = Vec::with_capacity(presigned.len());
@@ -342,14 +344,14 @@ async fn read_back(
         if object.expires_at_ms <= now_ms() {
             return Err(format!(
                 "the presigned GET of {} expired before the read-back",
-                object.sha256
+                object.blob_id
             ));
         }
         let (status, code) = first_byte(client, object).await?;
         if !matches!(status, StatusCode::NOT_FOUND | StatusCode::FORBIDDEN) {
             return Err(format!(
                 "object GET of {} after the drop answered {status} {code}, expected 404 or 403",
-                object.sha256
+                object.blob_id
             ));
         }
         answers.push(format!("{} {code}", status.as_u16()).trim_end().to_owned());

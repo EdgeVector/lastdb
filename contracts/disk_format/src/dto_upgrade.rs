@@ -19,7 +19,6 @@ use serde::{Deserialize, Serialize};
 /// `lastdb upgrade step probe`: the handoff version and the build of this program.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct UpgradeProbe {
     pub handoff_version: u32,
     pub build: String,
@@ -28,7 +27,6 @@ pub struct UpgradeProbe {
 /// The state of the old daemon after the drain, written by the old program.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct UpgradeHandoff {
     pub handoff_version: u32,
     /// The build the old daemon reported.
@@ -49,7 +47,6 @@ pub struct UpgradeHandoff {
 /// The sample record: its key and the digest of [`UpgradeRecordStored`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct UpgradeSample {
     pub schema: String,
     pub hash: String,
@@ -63,7 +60,6 @@ pub struct UpgradeSample {
 /// a sorted map, so both builds hash the same bytes for the same record.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct UpgradeRecordStored {
     pub hash: Option<String>,
     pub range: Option<String>,
@@ -73,7 +69,6 @@ pub struct UpgradeRecordStored {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct UpgradeAckTarget {
     pub database: String,
     pub acked: u64,
@@ -83,7 +78,6 @@ pub struct UpgradeAckTarget {
 /// whether its own probe passed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct UpgradeApp {
     pub app: String,
     pub served: Vec<UpgradeKeyRead>,
@@ -92,7 +86,6 @@ pub struct UpgradeApp {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct UpgradeKeyRead {
     pub schema: String,
     pub key: String,
@@ -103,7 +96,6 @@ pub struct UpgradeKeyRead {
 /// The one stdout line of a step.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct UpgradeStepReply {
     pub handoff_version: u32,
     /// `ok`, or the step that failed: `preflight`, `drain`, `verify`, `apps` or `soak`.

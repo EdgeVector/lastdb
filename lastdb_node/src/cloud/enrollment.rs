@@ -1,12 +1,13 @@
 //! Home identity key loading, recovery-phrase derivation, environment pinning, and device enrollment.
-use super::{load_saved_credentials, SavedConnection};
+use super::{load_saved_credentials, SavedConnection, SavedCredentials};
 use crate::cloud_backup_client::{build_shared_http_client, https, read_bounded_bytes};
 use crate::profile::endpoints::{self, cloud_api_url_for, Environment};
 use crate::profile::user_hash_from_pubkey;
 use app_identity_crypto::SigningKey;
-use cloud_backup_protocol::AccountId;
 use fold_db::security::Ed25519KeyPair;
 use hkdf::Hkdf;
+use lastdb_cloud_api::scalar::{AccountId, Id};
+use rand::RngCore;
 use sha2::Sha256;
 use std::path::Path;
 use std::time::Duration;
@@ -94,15 +95,9 @@ fn load_home_keypair(home: &Path) -> Result<Option<Ed25519KeyPair>, String> {
 }
 
 pub fn seed_from_phrase(words: &str) -> Result<[u8; 32], String> {
-    let entropy = bip39::Mnemonic::parse(words.trim())
-        .map_err(|_| "Invalid recovery phrase".to_string())?
-        .to_entropy();
-    entropy.as_slice().try_into().map_err(|_| {
-        format!(
-            "Recovery phrase must encode 32 bytes, got {}",
-            entropy.len()
-        )
-    })
+    portable_formats::recovery::seed(words)
+        .map(|seed| *seed)
+        .map_err(|_| "Invalid recovery phrase".to_string())
 }
 
 pub fn account_from_phrase(phrase: &str) -> Result<AccountId, String> {
@@ -156,19 +151,34 @@ pub async fn register_native_device(
     if parsed.get_version() != Some(uuid::Version::Random) {
         return Err("native registration requires a random UUIDv4 device ID".into());
     }
-    let (pub_hex, ts) = (
-        fold_db::hex::hex_lower(keypair.public_key_bytes()),
-        chrono::Utc::now().timestamp(),
+    let public_key = fold_db::hex::hex_lower(keypair.public_key_bytes());
+    let timestamp = chrono::Utc::now().timestamp();
+    let mut nonce = [0_u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut nonce);
+    let nonce = fold_db::hex::hex_lower(nonce);
+    let cloud_environment = match environment {
+        Environment::Dev => lastdb_cloud_api::scalar::ShareEnvironment::Dev,
+        Environment::Prod => lastdb_cloud_api::scalar::ShareEnvironment::Prod,
+    };
+    let message = lastdb_cloud_api::auth::register_message(
+        &public_key,
+        device_id,
+        cloud_environment,
+        timestamp,
+        &nonce,
     );
-    let sig = fold_db::security::KeyUtils::signature_to_base64(
-        &keypair.sign(format!("{pub_hex}:{ts}").as_bytes()),
+    let signature = fold_db::security::KeyUtils::signature_to_base64(
+        &keypair.sign(&lastdb_cloud_api::auth::register_signed_bytes(&message)),
     );
     let body = lastdb_cloud_api::auth::CliRegisterRequest {
-        public_key: pub_hex,
-        timestamp: ts,
-        signature: sig,
+        public_key,
         device_id: device_id.to_owned(),
+        environment: cloud_environment,
+        timestamp,
+        nonce,
+        signature,
     };
+    let idempotency_key = super::new_idempotency_key();
     let base = cloud_api_url_for(environment);
     if base.is_empty() {
         return Err(endpoints::dev_setting_not_configured(
@@ -187,6 +197,10 @@ pub async fn register_native_device(
         .map_err(|_| "cannot construct native registration client")?
         .post(url.clone())
         .timeout(Duration::from_secs(30))
+        .header(
+            lastdb_cloud_api::auth::IDEMPOTENCY_KEY_HEADER,
+            idempotency_key,
+        )
         .json(&body)
         .send()
         .await
@@ -199,29 +213,77 @@ pub async fn register_native_device(
     if resp.status().is_redirection() || resp.url() != &url {
         return Err("native registration redirected".into());
     }
-    if !resp.status().is_success() {
-        return Err(format!(
-            "native registration ({environment}) HTTP status {}",
-            resp.status().as_u16()
-        ));
-    }
+    let status = resp.status().as_u16();
     let bytes = read_bounded_bytes(resp, lastdb_cloud_api::auth::MAX_AUTH_JSON_BYTES as u64)
         .await
         .map_err(|_| "cannot read native registration response")?;
-    let parsed: lastdb_cloud_api::auth::CliRegisterResponse =
-        serde_json::from_slice(&bytes).map_err(|_| "Register response was not valid JSON")?;
-    if !parsed.ok {
-        return Err("Register request was rejected".into());
-    }
-    let nonempty = |raw: Option<String>, name: &str| {
-        raw.filter(|v| !v.trim().is_empty())
+    let parsed = lastdb_cloud_api::decode::decode_json_reply::<
+        lastdb_cloud_api::route::CliRegisterRoute,
+    >(status, &bytes)
+    .map_err(|refusal| {
+        super::describe_cloud_refusal(&format!("native registration ({environment})"), &refusal)
+    })?;
+    let nonempty = |raw: String, name: &str| {
+        Some(raw)
+            .filter(|v| !v.trim().is_empty())
             .ok_or_else(|| format!("Register response missing nonempty {name}"))
     };
-    let (api_key, user_hash) = (
+    let (api_key, account_id) = (
         nonempty(parsed.api_key, "api_key")?,
-        nonempty(parsed.user_hash, "user_hash")?,
+        nonempty(parsed.account_id, "account_id")?,
     );
-    (user_hash == expected)
-        .then_some((api_key, user_hash))
+    if !lastdb_cloud_api::auth::is_api_key(&api_key) {
+        return Err("Register returned an invalid API key".into());
+    }
+    (account_id == expected)
+        .then_some((api_key, account_id))
         .ok_or_else(|| "Register returned credentials for another signed account".into())
+}
+
+pub fn canonical_backup_endpoint(env: Environment) -> Result<String, String> {
+    let url = cloud_api_url_for(env);
+    if url.is_empty() {
+        return Err(crate::profile::endpoints::dev_setting_not_configured(
+            env,
+            "LastDB Cloud API URL",
+        ));
+    }
+    crate::cloud_backup_client::canonical_backup_endpoint(url).map_err(|e| e.to_string())
+}
+
+pub fn encode_connected_credentials(
+    env: Environment,
+    account_id: &AccountId,
+    api_key: String,
+    existing_home: Option<Id>,
+) -> Result<Zeroizing<Vec<u8>>, String> {
+    let endpoint = canonical_backup_endpoint(env)?;
+    let source_home = if let Some(id) = existing_home {
+        id
+    } else {
+        fresh_connection_home_id()?
+    };
+    let mut creds = SavedCredentials::new(cloud_api_url_for(env), api_key);
+    creds.connection = Some(SavedConnection {
+        account_id: account_id.clone(),
+        source_home,
+        environment: env.as_str().to_owned(),
+        endpoint,
+    });
+    creds
+        .to_json()
+        .map_err(|_| "cannot encode cloud credentials".into())
+}
+
+fn fresh_connection_home_id() -> Result<Id, String> {
+    for _ in 0..8 {
+        let mut seed = [0u8; 32];
+        rand::rngs::OsRng.fill_bytes(&mut seed);
+        let key = app_identity_crypto::SigningKey::from_bytes(&seed);
+        let hex = app_identity_crypto::hex_lower(&key.verifying_key().to_bytes());
+        if let Ok(id) = Id::try_from(hex) {
+            return Ok(id);
+        }
+    }
+    Err("cannot name this home".to_owned())
 }

@@ -10,15 +10,14 @@ use crate::http;
 
 @@REEXPORTS@@
 
-/// The api version this client is generated for (`info.version` of the OpenAPI documents).
-pub const GENERATED_API_VERSION: u32 = @@API_VERSION@@;
+const _: () = assert!(lastdb_api::API_VERSION == @@OWNER_VERSION@@, "owner API crate and snapshot differ");
+
+/// The app API version this client is generated for (`x-lastdb-app-api-version` of the app
+/// document). It is the only version an app checks; `api_version` belongs to one LastDB build.
+pub const GENERATED_APP_API_VERSION: u32 = @@APP_API_VERSION@@;
 
 const _: () = assert!(
-    lastdb_api::API_VERSION == GENERATED_API_VERSION,
-    "the lastdb_api crate is not the contract version of the OpenAPI snapshots this client was generated from"
-);
-const _: () = assert!(
-    lastdb_api::APP_API_VERSION == @@APP_API_VERSION@@,
+    lastdb_api::APP_API_VERSION == GENERATED_APP_API_VERSION,
     "the lastdb_api crate is not the contract version of the OpenAPI snapshots this client was generated from"
 );
 
@@ -60,11 +59,15 @@ fn expand_home(path: &str) -> PathBuf {
 /// # Errors
 /// [`Error::NoSocket`] when no variable names a socket and `HOME` is not set.
 pub fn socket_path() -> Result<PathBuf> {
+    resolve_socket(SOCKET_RULE.owner_socket)
+}
+
+fn resolve_socket(default_socket: &str) -> Result<PathBuf> {
     if let Some(path) = variable(SOCKET_RULE.path_env) {
         return Ok(expand_home(&path));
     }
     if let Some(home) = variable(SOCKET_RULE.home_env) {
-        return Ok(expand_home(&home).join(SOCKET_RULE.owner_socket));
+        return Ok(expand_home(&home).join(default_socket));
     }
     let home = user_home().ok_or_else(|| {
         Error::NoSocket(format!(
@@ -72,7 +75,7 @@ pub fn socket_path() -> Result<PathBuf> {
             SOCKET_RULE.path_env, SOCKET_RULE.home_env
         ))
     })?;
-    Ok(home.join(SOCKET_RULE.default_home).join(SOCKET_RULE.owner_socket))
+    Ok(home.join(SOCKET_RULE.default_home).join(default_socket))
 }
 
 /// The app id the launcher set (`LASTDB_APP`), trimmed, when set and not empty.
@@ -112,10 +115,11 @@ impl ApiError {
         self.error.code
     }
 
-    /// The same request can pass later ([`RETRYABLE_CODES`]).
+    /// The same request can pass later: the refusal's own `retryable`, also for a code this
+    /// build does not know ([`ErrorCode::Unknown`]).
     #[must_use]
     pub fn retryable(&self) -> bool {
-        RETRYABLE_CODES.contains(&self.error.code)
+        self.error.retryable
     }
 
 @@CODE_METHODS@@
@@ -150,7 +154,7 @@ pub enum Error {
     /// A list split over its limit failed in one part. The parts before it are committed;
     /// `completed` counts their items.
     Split { completed: usize, error: Box<Self> },
-    /// The node speaks another version than this client.
+    /// The node serves another app API version than this client.
     VersionMismatch {
         field: &'static str,
         client: u32,
@@ -208,10 +212,10 @@ impl std::error::Error for Error {}
 pub struct Retry {
     /// Runs in all, the first one included. 1 sends once.
     pub attempts: u32,
-    /// The wait before the second run when the node sent no `Retry-After`; it doubles on each
+    /// The wait before the second run when the node specified no delay. It doubles on each
     /// run, up to eight times.
     pub first_delay: Duration,
-    /// The longest `Retry-After` obeyed.
+    /// A longer wait returns the refusal without retrying early.
     pub max_wait: Duration,
 }
 
@@ -220,7 +224,7 @@ impl Retry {
     pub const DEFAULT: Self = Self {
         attempts: @@RETRY_ATTEMPTS@@,
         first_delay: Duration::from_millis(@@RETRY_DELAY_MS@@),
-        max_wait: Duration::from_secs(@@RETRY_MAX_WAIT@@),
+        max_wait: Duration::from_millis(@@RETRY_MAX_WAIT_MS@@),
     };
 
     /// Send once; never again.
@@ -229,13 +233,13 @@ impl Retry {
         ..Self::DEFAULT
     };
 
-    fn wait(self, run: u32, retry_after: Option<u64>) -> Duration {
-        retry_after.map_or_else(
-            || {
-                self.first_delay
-                    .saturating_mul(1u32 << run.saturating_sub(1).min(3))
-            },
-            |seconds| Duration::from_secs(seconds).min(self.max_wait),
+    fn wait_error(self, run: u32, error: &lastdb_api::Error, seconds: Option<u64>) -> Duration {
+        if let Some(ms) = error.retry_after_ms {
+            return Duration::from_millis(ms);
+        }
+        seconds.map_or_else(
+            || self.first_delay.saturating_mul(1u32 << run.saturating_sub(1).min(3)),
+            Duration::from_secs,
         )
     }
 }
@@ -295,7 +299,9 @@ struct Header {
 struct RouteFacts {
     id: &'static str,
     method: &'static str,
+    owner_only: bool,
     statuses: &'static [u16],
+    errors: &'static [&'static str],
     headers: &'static [Header],
 }
 
@@ -327,15 +333,13 @@ fn parse<T: DeserializeOwned>(route: &RouteFacts, reply: &http::Response) -> Res
     })
 }
 
-/// The joined reply of a split list, as the route's reply type.
-fn retype<A: Serialize, B: DeserializeOwned>(route: &RouteFacts, joined: &A) -> Result<B> {
-    let bytes = body(joined)?;
-    serde_json::from_slice(&bytes).map_err(|error| {
-        Error::Unexpected(format!("{}: the joined reply: {error}", route.id))
-    })
-}
-
 fn refusal(route: &RouteFacts, reply: &http::Response) -> Result<ApiError> {
+    let declared = route.errors.contains(&reply.status.to_string().as_str());
+    if !(400..600).contains(&reply.status) || (!declared && !route.errors.contains(&"default")) {
+        return Err(Error::Unexpected(format!(
+            "{} answered undeclared status {}", route.id, reply.status
+        )));
+    }
     let envelope: ErrorEnvelope = serde_json::from_slice(&reply.body).map_err(|error| {
         Error::Unexpected(format!(
             "{} answered HTTP {} with a body that is not an ErrorEnvelope: {error}: {}",
@@ -344,11 +348,26 @@ fn refusal(route: &RouteFacts, reply: &http::Response) -> Result<ApiError> {
             snippet(&reply.body)
         ))
     })?;
+    let expected = envelope.error.code.http_status();
+    // A code this build does not know (a newer node sent it) has no status to check.
+    if envelope.error.code != ErrorCode::Unknown && (expected != reply.status || (!route.owner_only && !declared)) {
+        return Err(Error::Unexpected(format!(
+            "{} answered HTTP {} with incompatible error code {} (HTTP {expected})",
+            route.id,
+            reply.status,
+            envelope.error.code.as_str()
+        )));
+    }
     let retry_after = reply
         .headers
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("retry-after"))
         .and_then(|(_, value)| value.trim().parse::<u64>().ok());
+    let retry_after = envelope
+        .error
+        .retry_after_ms
+        .map(|ms| ms.div_ceil(1000))
+        .or(retry_after);
     Ok(ApiError {
         status: reply.status,
         error: envelope.error,

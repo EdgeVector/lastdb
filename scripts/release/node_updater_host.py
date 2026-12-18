@@ -1,12 +1,10 @@
 """The node side of the updater proof: a fresh synthetic home, the launchd service, the owner
 socket, and the broken candidate. Used by node_updater_proof.py. macOS only: Apple silicon is
 the one release target (Tom, 2026-11-29)."""
-import http.client
 import json
 import os
 from pathlib import Path
 import re
-import socket
 import subprocess
 import sys
 import tempfile
@@ -16,7 +14,8 @@ from launchd_labels import label_for
 from node_updater_cleanup import OwnedCleanup
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from v1_records import contract  # noqa: E402
+import app_namespace  # noqa: E402
+from harness import _contract, send_unix_request  # noqa: E402
 
 LABEL = "com.edgevector.lastdbd"
 SCHEMA = "updaterproof"
@@ -40,11 +39,7 @@ BROKEN_C = r"""
 #include <string.h>
 int main(int argc, char **argv) {
   if (argc > 1 && strcmp(argv[1], "--version") == 0) { printf("%s %s\n", NAME, VERSION); return 0; }
-  if (argc > 1 && strcmp(argv[1], "--accepted-home-format") == 0) {
-    FILE *f = fopen(MARKER, "rb"); char buf[256]; size_t n;
-    if (!f) return 1;
-    n = fread(buf, 1, sizeof buf, f); fclose(f); fwrite(buf, 1, n, stdout); return 0;
-  }
+  if (argc > 1 && strcmp(argv[1], "--accepted-home-format") == 0) { fputs(ACCEPTED, stdout); return 0; }
   /* `lastdb upgrade step probe`: the candidate speaks the handoff, so the upgrade starts it. */
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "probe") == 0) {
@@ -57,59 +52,154 @@ int main(int argc, char **argv) {
 """
 
 
-
 # ---------------------------------------------------------------- the node
 
-class Unix(http.client.HTTPConnection):
-    def __init__(self, path):
-        super().__init__("localhost", timeout=60)
-        self.path = path
+def _unique(paths):
+    seen = set()
+    return [path for path in paths if path not in seen and not seen.add(path)]
 
-    def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(60)
-        self.sock.connect(str(self.path))
+
+def _owner_path_candidates(path):
+    """Owner paths to try, newest first: versioned current, alias, then pre-rename forms."""
+    current = _contract().current_path(path)
+    alias = app_namespace.alias_form(current)
+    previous = app_namespace.previous_owner_path(path)
+    paths = [current, alias]
+    if previous != alias:
+        paths.extend([_contract().current_path(previous), previous])
+    return _unique(paths)
+
+
+def _app_path_candidates(path, app_api_version):
+    """App paths to try, newest first: versioned current, `/app/...`, then pre-`/app` legacy."""
+    current = _contract().current_path(path)
+    return _unique([current, app_namespace.alias_form(current),
+                    app_namespace.wire_path(path, app_api_version)])
+
+
+def _exchange(sock, method, candidates, body):
+    """Send along `candidates` until one is not a 404.
+
+    Older builds answer a missing path as plain `Not Found`; current builds use the JSON
+    unknown-route envelope. Either way the path is absent, so try the next form.
+    """
+    status, raw, wire_path = None, None, None
+    for wire_path in candidates:
+        status, raw, _, _, _ = send_unix_request(
+            sock, method, wire_path, body,
+            {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"},
+            timeout=60, contract_check=False,
+        )
+        if status != 404:
+            return wire_path, status, raw
+    return wire_path, status, raw
 
 
 def call(sock, path, body=None):
-    """One owner-socket call; the request and the reply are checked against the contract."""
+    """One owner-socket call; the request and the reply are checked against the contract. A
+    released build below app API 6 gets its own forms, unchecked: its version decides, never a
+    refusal. Paths try the versioned contract route first, then the forms older builds serve."""
     method = "GET" if body is None else "POST"
-    conn = Unix(sock)
-    try:
-        conn.request(method, path, None if body is None else json.dumps(body),
-                     {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"})
-        reply = conn.getresponse()
-        raw = reply.read()
-    finally:
-        conn.close()
-    doc = contract.check_exchange(method, path, body, reply.status, raw)
-    require(reply.status == 200, f"{path}: HTTP {reply.status}: {raw[:300]!r}")
-    return doc
+    app_api_version, _ = _version(sock)
+    released = app_api_version < app_namespace.BATCH_APP_API
+    operation = None
+    if path.startswith(app_namespace.CURRENT):
+        if released:
+            body = app_namespace.previous_form(path, body, app_api_version)
+        else:
+            operation = _contract().operation_for(method, path)
+            _contract().check_request(operation, body)
+        candidates = _app_path_candidates(path, app_api_version)
+    else:
+        if not released:
+            operation = _contract().operation_for(method, path)
+            _contract().check_request(operation, body)
+        candidates = _owner_path_candidates(path)
+    wire_path, status, raw = _exchange(sock, method, candidates, body)
+    require(status == 200, f"{wire_path}: HTTP {status}: {raw[:300]!r}")
+    reply = json.loads(raw) if raw else {}
+    if operation is not None and wire_path == candidates[0]:
+        _contract().check_reply(operation, status, reply, body)
+    return reply
 
 
-def seed_and_write(sock, value):
-    fields = ["id", "note"]
-    schema = {
+def _version(sock):
+    # An upgrade or rollback replaces the daemon behind the same socket.
+    # The pinned pre-strict writer has an older VersionReply (including a
+    # capabilities map). Read its discriminator before selecting the contract.
+    path, status, raw = _exchange(
+        sock, "GET",
+        _unique([_contract().current_path("/api/version"), "/api/version"]),
+        None)
+    require(status == 200, f"{path}: HTTP {status}: {raw[:300]!r}")
+    reply = json.loads(raw)
+    version = reply.get("app_api_version")
+    require(type(version) is int and version > 0, "missing or invalid app API version")
+    if version >= app_namespace.FIRST_CURRENT and path == _contract().current_path("/api/version"):
+        _contract().check_exchange("GET", "/api/version", None, status, raw)
+    return version, reply.get("build")
+
+
+def _seed_old_list(sock, fields):
+    """Seed with the pre-map list form (unchecked). Uses owner path candidates so a versioned
+    previous nightly still receives the request."""
+    old_form = {
         "name": SCHEMA, "descriptive_name": SCHEMA, "schema_type": "Hash",
         "record_keys": {"primary": {"kind": "hash"}},
         "fields": fields, "field_types": {f: "String" for f in fields},
         "field_descriptions": {f: "Updater proof " + f for f in fields}, "field_versions": {f: 1 for f in fields},
     }
-    call(sock, "/api/schemas/seed-system", {"isolated_copy": True, "schema": schema})
-    reply = call(sock, "/v1/write", {"mutations": [
+    wire_path, status, raw = _exchange(
+        sock, "POST", _owner_path_candidates("/api/schemas/seed-system"),
+        {"isolated_copy": True, "schema": old_form},
+    )
+    require(
+        status == 200,
+        f"{wire_path} refused the old list form: HTTP {status}: {raw[:300]!r}",
+    )
+
+
+def _seed_schema(sock):
+    """Select the declaration from the signed build before sending any seed."""
+    fields = ["id", "note"]
+    form = app_namespace.schema_form(*_version(sock))
+    if form == "list":
+        _seed_old_list(sock, fields)
+        return
+    schema = {
+        "name": SCHEMA, "descriptive_name": SCHEMA, "record_keys": {"primary": {"kind": "hash"}},
+        "fields": {f: {"type": "string", "description": "Updater proof " + f, "version": 1} for f in fields},
+    }
+    body = {"isolated_copy": True, "schema": schema}
+    if form == "pascal_map":
+        for field in schema["fields"].values():
+            field["type"] = "String"
+        path, status, raw = _exchange(sock, "POST", _owner_path_candidates("/api/schemas/seed-system"), body)
+        require(status == 200, f"{path} refused the previous declaration: HTTP {status}: {raw[:300]!r}")
+        return
+    call(sock, "/api/schemas/seed-system", body)
+
+
+def seed_and_write(sock, value):
+    _seed_schema(sock)
+    reply = call(sock, "/app/write", {"mutations": [
         {"schema": SCHEMA, "op": "create", "key": {"hash": KEY}, "record": {"id": KEY, "note": value}}]})
     require(reply.get("written") == 1, f"the known record was not written: {reply!r}")
 
 
 def read_record(sock):
-    reply = call(sock, "/v1/read", {"reads": [{"schema": SCHEMA, "key": {"hash": KEY}}]})
+    reply = call(sock, "/app/read", {"reads": [{"kind": "key", "schema": SCHEMA, "key": {"hash": KEY}}]})
     records = reply["results"][0]["records"]
     require(len(records) == 1, f"the known record reads as {records!r}")
     return records[0]["record"]
 
 
-def running_build(sock):
-    return call(sock, "/api/system/boot-identity")["build"].split()[0]
+def running_build(sock, *, legacy=False):
+    # A previously listed daemon may use the older BootReply within app API 6.
+    # VersionReply identifies that daemon using the same build string. Keep
+    # boot validation for the build under test.
+    path = "/api/version" if legacy else "/api/system/boot"
+    return call(sock, path)["build"].split()[0]
 
 
 class Host:
@@ -254,14 +344,16 @@ def upgrade_handoff_version():
 
 def broken_pair(host, folder, version):
     folder.mkdir()
-    marker = next(
-        (host.home / "databases").glob("*/data/laststore-pack-node-v1"),
-        host.home / "data" / "laststore-pack-node-v1",
-    )
+    # The broken candidate says it opens the home: its home format is the writer format of a
+    # store marker of the home (`writer=<n>` and `min_reader=<n>`).
+    marker = next((host.home / "databases").glob("*/data/home-format"), None)
+    require(marker is not None, "the home has no home marker")
+    found = re.match(rb"writer=([1-9][0-9]*)\n", marker.read_bytes())
+    require(found is not None, f"{marker} is not a home marker")
     source = folder / "broken.c"
     source.write_text(BROKEN_C)
     for name in ("lastdb", "lastdbd"):
-        flags = [f'-DNAME="{name}"', f'-DVERSION="{version}"', f'-DMARKER="{marker}"',
+        flags = [f'-DNAME="{name}"', f'-DVERSION="{version}"', f'-DACCEPTED="format={int(found[1])}\\n"',
                  f"-DHANDOFF={upgrade_handoff_version()}"]
         done = subprocess.run(["cc", "-O1", *flags, "-o", str(folder / name), str(source)],
                               capture_output=True, text=True, timeout=120, check=False)

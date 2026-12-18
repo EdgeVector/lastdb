@@ -1,6 +1,6 @@
 """Acknowledged writes in the commit log survive kill -9, and a clean stop removes the log.
 
-Each record commit appends one frame to `disk-run/commit-log` with one ordered flush and stays in
+Each record commit appends one frame to `records/commit-log` with one ordered flush and stays in
 the memory layer until a seal writes it into a run. A seal starts at a quarter of the run bytes
 (at least 64 KiB), so some writes below can reach a run first; the writes still in the memory
 layer at kill -9 come back only through the log replay.
@@ -12,7 +12,7 @@ COUNT = 96
 
 
 def log_dir(node):
-    return node.store_dir() / "disk-run" / "commit-log"
+    return node.store_dir() / "records" / "commit-log"
 
 
 def stats(node):

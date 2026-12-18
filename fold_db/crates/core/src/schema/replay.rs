@@ -172,7 +172,7 @@ impl SchemaCore {
                 s.schema
                     .record_keys
                     .as_ref()
-                    .is_some_and(|keys| !keys.alternates.is_empty())
+                    .is_some_and(|keys| !keys.marked.is_empty())
             })
             .map(|s| s.schema.name.clone())
             .collect();

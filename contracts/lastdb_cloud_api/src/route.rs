@@ -8,7 +8,7 @@
 mod macros;
 mod table;
 
-pub use table::ROUTES;
+pub use table::*;
 
 #[cfg(feature = "schema")]
 pub(crate) use table::register_schemas;
@@ -63,7 +63,7 @@ pub enum ResponseBody {
     Json(&'static str),
     /// Raw object bytes (`application/octet-stream`).
     Binary,
-    /// Shared [`crate::auth::CloudApiError`] envelope.
+    /// Shared [`crate::error::CloudApiError`] envelope.
     Error,
     /// Status with no response body.
     Empty,
@@ -103,10 +103,12 @@ pub struct RouteInfo {
     pub reply: &'static str,
     pub path_params: &'static [PathParam],
     pub responses: &'static [RouteResponse],
-    /// Documented as contract-only (no handler in this repository).
+    /// Documented as contract-only: no LastDB Cloud service serves it yet.
     pub contract_only: bool,
     /// Served from the environment's `mailbox_origin`, not the API hosts.
     pub mailbox_origin: bool,
+    /// Takes the `Idempotency-Key` request header ([`crate::auth::IDEMPOTENCY_KEY_HEADER`]).
+    pub idempotent: bool,
 }
 
 /// One route: method, path, request type and success reply type.
@@ -143,6 +145,11 @@ pub(crate) const PREFIX: PathParam = PathParam {
     description: "32-character lowercase hex owner private list prefix",
     pattern: None,
 };
+pub(crate) const KEY_PREFIX: PathParam = PathParam {
+    name: "prefix",
+    description: "A developer API key prefix as listed: the key's leading characters and `...`",
+    pattern: Some("^[A-Za-z0-9._~-]{4,64}$"),
+};
 pub(crate) const TARGET: PathParam = PathParam {
     name: "target",
     description: "Target triple (e.g. aarch64-apple-darwin)",
@@ -153,3 +160,11 @@ pub(crate) const ADDRESS: PathParam = PathParam {
     description: "64 lowercase hex SHA-256 address",
     pattern: Some("^[0-9a-f]{64}$"),
 };
+
+/// Split the configured base from the channel-relative object key.
+pub(crate) fn bundle_parts(template: &'static str) -> (&'static str, &'static str) {
+    let offset = template
+        .find("/{channel}")
+        .expect("channel in signed bundle route");
+    (&template[..offset], &template[offset + 1..])
+}

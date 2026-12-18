@@ -15,7 +15,7 @@ use super::{store, DIR};
 const READ_LIMIT: usize = 16 << 20;
 
 /// The requests of the lines written in the `since_secs` seconds up to `now`, from the history
-/// files in `home`, in the shape of `GET /api/ops`. A line covers the minute before it, so the
+/// files in `home`, in the shape of `GET /api/v2/ops`. A line covers the minute before it, so the
 /// window starts at the start of its first line. `slowest_ns` is the slowest single value in
 /// the window's lines; `mean_ns` is `total_ns / count`. `window` says what the lines cover.
 pub fn window(home: &Path, since_secs: u64, now: u64) -> Result<CliOpsSinceJson, String> {
@@ -213,9 +213,9 @@ impl Sum {
             });
         CliOpsSinceJson {
             window: CliOpsWindow {
-                since_secs,
-                from_ts: self.from_ts,
-                to_ts: self.from_ts.map(|_| self.to_ts),
+                since_ms: since_secs.saturating_mul(1000),
+                from_ms: self.from_ts.map(|secs| secs.saturating_mul(1000)),
+                to_ms: self.from_ts.map(|_| self.to_ts.saturating_mul(1000)),
                 lines: self.lines,
                 daemons: self.daemons.len() as u64,
                 builds: self.builds.into_iter().collect(),

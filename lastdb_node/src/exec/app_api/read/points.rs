@@ -1,4 +1,4 @@
-//! The point reads of one `/v1/read` request.
+//! The point reads of one `/app/v6/read` request.
 //!
 //! The point reads of one schema share one schema lookup and one storage read.
 
@@ -119,6 +119,7 @@ pub(super) fn result((key, record): PointRecord) -> ReadResult {
         .into_iter()
         .collect();
     ReadResult::Records(ReadRecordsPage {
+        kind: lastdb_api::ResultKindRecords,
         records,
         next_cursor: None,
     })

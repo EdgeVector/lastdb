@@ -8,23 +8,23 @@ use crate::{ContractError, DeliverBody, NodeKey, ObjectAddress, ObjectBody, Obje
 pub struct DeliverRead {
     /// Address the bytes were read from.
     pub address: ObjectAddress,
-    /// Publisher named by the link.
-    pub publisher: NodeKey,
+    /// Signer named by the link.
+    pub signer: NodeKey,
     /// `issued_at_ms` of the object already accepted at this address, if any.
     pub prior_issued_at_ms: Option<u64>,
 }
 
 /// A deliver object whose signature matches the link.
 pub struct AcceptedDeliver {
-    /// Publisher node key.
-    pub publisher: NodeKey,
+    /// Signer node key.
+    pub signer: NodeKey,
     /// Header issue time.
     pub issued_at_ms: u64,
     /// Opened body.
     pub body: DeliverBody,
 }
 
-/// Check an opened deliver plaintext against the header and the link's publisher.
+/// Check an opened deliver plaintext against the header and the link's signer.
 pub fn accept_deliver(
     header: &ObjectHeader,
     opened: &[u8],
@@ -32,11 +32,11 @@ pub fn accept_deliver(
 ) -> Result<AcceptedDeliver, ContractError> {
     let body = opened_signed::<DeliverBody>(header, opened, read.address)?;
     require_fresh(header.issued_at_ms.get(), read.prior_issued_at_ms)?;
-    if body.signer != read.publisher {
-        return Err(ContractError::Invalid("deliver.publisher"));
+    if body.signer != read.signer {
+        return Err(ContractError::Invalid("deliver.signer"));
     }
     Ok(AcceptedDeliver {
-        publisher: body.signer,
+        signer: body.signer,
         issued_at_ms: header.issued_at_ms.get(),
         body: body.body,
     })

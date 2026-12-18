@@ -6,7 +6,6 @@
 mod merge;
 mod retention;
 
-use fold_db::access::AccessContext;
 use fold_db::schema::types::DeclarativeSchemaDefinition;
 use fold_db::schema::{ManifestRetention, ManifestRetentionPlan};
 use lastdb_api::{AppDeclareSchemaReply, AppDeclareSchemaRequest, DatabasesRetention, Error};
@@ -73,18 +72,16 @@ fn calling_app_id(header: Option<&str>) -> Option<String> {
 
 fn manifest_retention(retention: &DatabasesRetention) -> ManifestRetention {
     ManifestRetention {
-        ttl_days: retention.ttl_days,
-        ttl_seconds: retention.ttl_seconds,
+        ttl_ms: retention.ttl_ms,
         confirm_expire_existing: retention.confirm_expire_existing,
     }
 }
 
-/// `POST /api/apps/declare-schema`: declare one schema of an app in the database the request
+/// `POST /api/v2/apps/declare-schema`: declare one schema of an app in the database the request
 /// runs in. `caller` is the `X-LastDB-App` header of an owner-socket call.
 pub(in crate::exec) async fn declare(
     request: AppDeclareSchemaRequest,
     caller: Option<&str>,
-    ctx: &AccessContext,
     host: &Host,
 ) -> Result<AppDeclareSchemaReply, Error> {
     let retention = request.retention.as_ref().map(manifest_retention);
@@ -97,7 +94,7 @@ pub(in crate::exec) async fn declare(
         .map_err(|e| {
             HostError::new(
                 lastdb_api::ErrorCode::InvalidRequest,
-                format!("invalid /api/apps/declare-schema body: {e}"),
+                format!("invalid /api/v2/apps/declare-schema body: {e}"),
             )
         })?;
     let d = normalize_proposal("app_id", &request.app_id, schema, retention)
@@ -116,16 +113,16 @@ pub(in crate::exec) async fn declare(
         )
         .into());
     }
-    Ok(dispatch_declare(host, &d, caller.as_deref(), &ctx.user_id).await?)
+    Ok(dispatch_declare(host, &d, caller.as_deref()).await?)
 }
 
 async fn dispatch_declare(
     host: &Host,
     d: &Proposal,
     caller: Option<&str>,
-    user_hash: &str,
 ) -> Result<lastdb_api::AppDeclareSchemaReply, HostError> {
     let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
+    HostError::refuse_paused(host, &host.active_database_id()).await?;
     fold_db::schema::require_logical_layout(&d.catalog_schema.schema_type)
         .map_err(|e| HostError::new(lastdb_api::ErrorCode::InvalidRequest, e.to_string()))?;
     let conflict = |e| HostError::new(lastdb_api::ErrorCode::Conflict, e);
@@ -139,7 +136,7 @@ async fn dispatch_declare(
         | fold_db::schema::SchemaError::StorageFull { .. } => HostError::from(e),
         other => HostError::internal(format!("blocked schema recovery failed: {other}")),
     })?;
-    Box::pin(declare_locked(host, d, caller, layout, user_hash)).await
+    Box::pin(declare_locked(host, d, caller, layout)).await
 }
 
 struct LoadedSchema {
@@ -153,7 +150,6 @@ async fn declare_locked(
     d: &Proposal,
     caller: Option<&str>,
     layout: Option<ManifestRetentionLayout>,
-    user_hash: &str,
 ) -> Result<lastdb_api::AppDeclareSchemaReply, HostError> {
     let conflict = |e| HostError::new(lastdb_api::ErrorCode::Conflict, e);
     let loaded = load_owned(host, d, caller, layout.as_ref()).await?;
@@ -173,8 +169,6 @@ async fn declare_locked(
         )
     })?;
     Ok(lastdb_api::AppDeclareSchemaReply {
-        ok: true,
-        user_hash: user_hash.to_owned(),
         app_id: d.namespace.clone(),
         namespace: d.namespace.clone(),
         schema: d.local_schema_id.clone(),
@@ -213,7 +207,7 @@ async fn load_owned(
     let runtime = outcome.schema().name.as_str();
     let checked = match layout {
         Some(lay) => Some(
-            check_retention(host, d, runtime, lay.ttl_seconds, lay.range_keyed)
+            check_retention(host, d, runtime, lay.ttl_ms, lay.range_keyed)
                 .await
                 .map_err(|e| HostError::new(lastdb_api::ErrorCode::Conflict, e))?,
         ),

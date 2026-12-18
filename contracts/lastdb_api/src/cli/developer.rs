@@ -9,9 +9,8 @@ use crate::types::Nullable;
 /// `lastdb app earnings --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct EarningsJson {
-    pub ok: bool,
     /// Null when the home has no saved account id.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub account_id: Option<String>,
@@ -23,15 +22,15 @@ pub struct EarningsJson {
     pub cleared_cents: u64,
     pub credited_cents: u64,
     pub clawed_back_cents: u64,
-    pub clearing_hold_days: u64,
+    /// How long an earning is pending before it clears, in milliseconds.
+    pub clearing_hold_ms: u64,
 }
 
 /// `lastdb app earnings credit --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct BillCreditJson {
-    pub ok: bool,
     /// Null when the home has no saved account id.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub account_id: Option<String>,
@@ -44,35 +43,34 @@ pub struct BillCreditJson {
 /// `lastdb cloud developer-key create --save --json`: the key is saved, not printed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevKeySavedJson {
-    pub ok: bool,
     pub saved: bool,
     pub key_file: String,
     pub prefix: String,
-    pub created_at: i64,
+    /// When the key was created, in milliseconds since the Unix epoch.
+    pub created_at_ms: u64,
     pub environment: String,
 }
 
 /// `lastdb cloud developer-key create --json` without `--save`: the key itself is printed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevKeyShownJson {
-    pub ok: bool,
     pub saved: bool,
     pub key: String,
     pub prefix: String,
-    pub created_at: i64,
+    /// When the key was created, in milliseconds since the Unix epoch.
+    pub created_at_ms: u64,
     pub environment: String,
 }
 
 /// `lastdb cloud developer-key list --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevKeyListJson {
-    pub ok: bool,
     pub environment: String,
     pub keys: Vec<DevKeyRowJson>,
 }
@@ -80,13 +78,15 @@ pub struct DevKeyListJson {
 /// One developer API key in [`DevKeyListJson`] and [`PublishKeyListJson`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevKeyRowJson {
     pub prefix: String,
-    pub created_at: i64,
-    /// Null when the key was never used.
-    #[cfg_attr(feature = "schema", schemars(with = "Nullable<i64>"))]
-    pub last_used_at: Option<i64>,
+    /// When the key was created, in milliseconds since the Unix epoch.
+    pub created_at_ms: u64,
+    /// When the key was last used, in milliseconds since the Unix epoch. Null when the key was
+    /// never used.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub last_used_at_ms: Option<u64>,
     pub is_active: bool,
     /// The delegate key of a CI publish key; absent on an ordinary developer key.
     #[serde(default, deserialize_with = "crate::some")]
@@ -103,9 +103,8 @@ pub struct DevKeyRowJson {
 /// `lastdb cloud developer-key revoke --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevKeyRevokedJson {
-    pub ok: bool,
     pub prefix: String,
     pub revoked: bool,
     pub removed_saved_key: bool,
@@ -115,15 +114,15 @@ pub struct DevKeyRevokedJson {
 /// `lastdb app publish-key create --json`: the delegated CI publish key, printed once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PublishKeyCreatedJson {
     /// The one app the key may publish; null when it may publish any app of the account.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub app_id: Option<String>,
-    pub created_at: i64,
+    /// When the key was created, in milliseconds since the Unix epoch.
+    pub created_at_ms: u64,
     pub delegate_key: String,
     pub environment: String,
-    pub ok: bool,
     pub prefix: String,
     pub publish_key: String,
     pub publisher_key: String,
@@ -132,20 +131,18 @@ pub struct PublishKeyCreatedJson {
 /// `lastdb app publish-key list --json`: the developer keys bound to a delegated CI key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PublishKeyListJson {
     pub environment: String,
     pub keys: Vec<DevKeyRowJson>,
-    pub ok: bool,
 }
 
 /// `lastdb app publish-key revoke --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PublishKeyRevokedJson {
     pub environment: String,
-    pub ok: bool,
     pub prefix: String,
     pub removed_saved_key: bool,
     pub revoked: bool,

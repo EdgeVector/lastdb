@@ -28,8 +28,8 @@ pub(super) fn key_is_expired(
         .is_some_and(|d| {
             d.bytes().all(|b| b.is_ascii_digit())
                 && d.parse::<u64>().is_ok_and(|t| t < cutoff)
-                && (*schema_type == DeclarativeSchemaType::Range
-                    || (*schema_type == DeclarativeSchemaType::HashRange && key.hash.is_some()))
+                && *schema_type == DeclarativeSchemaType::HashRange
+                && key.hash.is_some()
         })
 }
 
@@ -223,12 +223,10 @@ async fn erase_batch(
         tracing::info!(target: "lastdbd::ttl_sweep", schema = %b.schema_name, "retention policy is gone; dropping rest of schema");
         return Ok((0, listed, 0));
     };
-    let cutoff = b.cutoff.min(unix_secs().saturating_sub(policy.ttl_seconds));
-    let hash_or_single = matches!(
-        b.schema_type,
-        DeclarativeSchemaType::Hash | DeclarativeSchemaType::Single
-    );
-    let mut keys = if hash_or_single {
+    let cutoff = b
+        .cutoff
+        .min(unix_secs().saturating_sub(policy.ttl_ms / 1000));
+    let mut keys = if b.schema_type == DeclarativeSchemaType::Hash {
         host.records()?
             .db_ops()
             .schemas()
@@ -243,7 +241,8 @@ async fn erase_batch(
     };
     let (dropped, cutoff_nanos, mut missing) = (
         listed - keys.len(),
-        hash_or_single.then(|| cutoff.saturating_mul(1_000_000_000)),
+        (b.schema_type == DeclarativeSchemaType::Hash)
+            .then(|| cutoff.saturating_mul(1_000_000_000)),
         0,
     );
     loop {

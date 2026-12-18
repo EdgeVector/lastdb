@@ -1,8 +1,11 @@
 //! Explicit cloud connection, payment, developer-key, and signed restore commands.
+use super::relations::LinkedArg as _;
 use super::*;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CloudAccountCommand {
+    /// List cloud backups owned by this account or manage their deletion.
+    Databases(CloudDatabasesArgs),
     /// Inspect or manage the pseudonymous Stripe subscription for this home.
     #[command(subcommand)]
     Payment(CloudPaymentCommand),
@@ -59,7 +62,7 @@ pub(crate) enum CloudDeveloperKeyCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Revoke an active developer API key by its `ldc_<10 hex>...` prefix (older keys: `em_<10 hex>...`).
+    /// Revoke an active developer API key by its prefix, as `lastdb cloud developer-key list` prints it.
     Revoke {
         prefix: String,
         #[arg(long)]
@@ -101,13 +104,13 @@ pub(crate) struct BackupConnectArgs {
     /// Shorthand for `--env dev`.
     #[arg(long, conflicts_with_all = ["env", "existing"])]
     pub(crate) dev: bool,
-    #[arg(long, conflicts_with = "dev", requires = "api_key_stdin")]
+    #[arg(long, conflicts_with = "dev", contract_requires = "api_key_stdin")]
     pub(crate) existing: bool,
     #[arg(long, value_parser = ["dev", "prod"], conflicts_with = "dev")]
     pub(crate) env: Option<String>,
-    #[arg(long, requires = "existing")]
+    #[arg(long, contract_requires = "existing")]
     pub(crate) api_key_stdin: bool,
-    #[arg(long, requires = "existing")]
+    #[arg(long, contract_requires = "existing")]
     pub(crate) expected_user_hash: Option<String>,
     #[arg(long)]
     pub(crate) json: bool,
@@ -120,8 +123,12 @@ pub(crate) struct BackupRestoreArgs {
     /// command finds every device stream on the relay by itself.
     #[arg(long, required = true)]
     pub(crate) recovery_phrase_stdin: bool,
-    /// The id of a database to restore besides the default one (64 hex characters). Repeat
-    /// the option for several. The default database, the one the phrase names, is always restored.
+    /// Recover only the default private database from direct R2 with --env dev.
+    #[cfg(feature = "direct-r2-dev")]
+    #[arg(long, value_parser = ["r2"], conflicts_with_all = ["relay_url", "databases"])]
+    pub(crate) sync_mode: Option<String>,
+    /// Select this database (64 hex characters) besides the default. Repeat for several.
+    /// Without this option, restore all owned databases listed by the relay, with a personal snapshot fallback on older relays.
     #[arg(long = "database")]
     pub(crate) databases: Vec<String>,
     /// Relay origin override. Conflicts with `--env`.
@@ -160,7 +167,7 @@ pub(crate) enum BackupCommand {
     /// Sweep the relay storage of a database of this node, where its key may,
     /// now: the relay drops every entry the newest snapshot covers and every stored file
     /// that the snapshot and the entries after it do not name.
-    Reclaim {
+    Sweep {
         /// The id or the name of a database of this node. Defaults to the default database.
         #[arg(long)]
         database: Option<String>,
@@ -168,4 +175,19 @@ pub(crate) enum BackupCommand {
         #[arg(long)]
         wait: bool,
     },
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct CloudDatabasesArgs {
+    /// Schedule permanent cloud deletion after 30 days. Local data stays.
+    #[arg(long, conflicts_with = "cancel_delete", contract_requires = "confirm")]
+    pub(crate) delete: Option<String>,
+    /// Repeat the exact database id for deletion.
+    #[arg(long, contract_requires = "delete")]
+    pub(crate) confirm: Option<String>,
+    /// Withdraw a pending owner deletion before cleanup starts.
+    #[arg(long)]
+    pub(crate) cancel_delete: Option<String>,
+    #[arg(long)]
+    pub(crate) json: bool,
 }

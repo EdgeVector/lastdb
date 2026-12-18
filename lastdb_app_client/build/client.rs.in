@@ -1,7 +1,7 @@
 /// A connection to a node's Unix socket. Each call opens the socket, sends one request and
 /// reads the reply, so a `Client` is cheap to clone and share between threads.
 #[derive(Debug, Clone)]
-pub struct Client {
+pub struct SocketClient<const OWNER: bool> {
     socket: PathBuf,
     client_name: String,
     app_id: Option<String>,
@@ -9,14 +9,76 @@ pub struct Client {
     retry: Retry,
 }
 
-impl Client {
-    /// Find the socket by [`socket_path`] and name this client (`X-LastDB-Client`). The app id
+/// App socket methods only. Defaults to the app socket.
+pub type AppClient = SocketClient<false>;
+/// Administrative and app methods. Defaults to the owner socket.
+pub type OwnerClient = SocketClient<true>;
+/// Existing callers retain the original combined client.
+pub type Client = OwnerClient;
+
+/// Top-level changes to a complete record returned by read. Omitted fields survive.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct RecordUpdate<'a> {
+    pub schema: lastdb_api::SchemaName,
+    pub database: Option<lastdb_api::DatabaseName>,
+    pub current: &'a lastdb_api::Record,
+    pub set: lastdb_api::FieldValues,
+    pub remove: Vec<String>,
+}
+
+impl<'a> RecordUpdate<'a> {
+    /// Edit the record in its original schema. Set database for a non-default database.
+    #[must_use]
+    pub fn new(schema: lastdb_api::SchemaName, current: &'a lastdb_api::Record) -> Self {
+        Self {
+            schema,
+            database: None,
+            current,
+            set: lastdb_api::FieldValues::default(),
+            remove: Vec::new(),
+        }
+    }
+
+    fn replacement(self) -> Result<WriteRequest> {
+        let current = self.current;
+        let hash = current.key.hash.as_deref().filter(|s| !s.is_empty())
+            .ok_or_else(|| Error::Request("update needs the primary key".into()))?;
+        if current.revision.is_empty() {
+            return Err(Error::Request("update needs the read revision".into()));
+        }
+        if self.set.0.is_empty() && self.remove.is_empty() {
+            return Err(Error::Request("update needs fields to set or remove".into()));
+        }
+        let mut record = current.record.clone();
+        for name in self.remove {
+            if name.is_empty() || self.set.0.contains_key(&name) {
+                return Err(Error::Request(format!("invalid or conflicting removal: {name}")));
+            }
+            record.0.remove(&name);
+        }
+        record.0.extend(self.set.0);
+        let mut key = lastdb_api::KeyInput::new(hash.to_owned());
+        key.range.clone_from(&current.key.range);
+        let item = lastdb_api::WriteReplace::new(self.schema, key, record, current.revision.clone());
+        let mut request = WriteRequest::new(vec![WriteItem::Replace(item)]);
+        request.database = self.database;
+        Ok(request)
+    }
+}
+
+impl<const OWNER: bool> SocketClient<OWNER> {
+    /// Resolve the selected socket (honoring the launcher path) and name this client (`X-LastDB-Client`). The app id
     /// is [`app_id`].
     ///
     /// # Errors
     /// [`Error::NoSocket`] when the path is unknown or no socket is there.
     pub fn connect(client_name: &str) -> Result<Self> {
-        let socket = socket_path()?;
+        let socket = if OWNER {
+            socket_path()?
+        } else {
+            resolve_socket(SOCKET_RULE.app_socket)?
+        };
         if !socket.exists() {
             return Err(Error::NoSocket(format!(
                 "nothing at {}; set {}",
@@ -73,27 +135,30 @@ impl Client {
         self.app_id.as_deref()
     }
 
-    /// `GET /api/version`, and [`Error::VersionMismatch`] when the node's versions are not
-    /// this client's.
+    /// `GET /app/v6/version`, and [`Error::VersionMismatch`] when the node's `app_api_version`
+    /// is not this client's.
     ///
     /// # Errors
-    /// [`Error::VersionMismatch`], or what [`Client::version`] returns.
-    pub fn check_version(&self) -> Result<VersionReply> {
-        let node = self.version(&CallOptions::NONE)?;
-        for (field, client, reported) in [
-            ("api_version", lastdb_api::API_VERSION, node.api_version),
-            ("app_api_version", lastdb_api::APP_API_VERSION, node.app_api_version),
-        ] {
-            if client != reported {
-                return Err(Error::VersionMismatch {
-                    field,
-                    client,
-                    node: reported,
-                    build: node.build,
-                });
-            }
+    /// [`Error::VersionMismatch`], or what [`Client::app_version`] returns.
+    pub fn check_version(&self) -> Result<AppVersionReply> {
+        let node = self.app_version(&CallOptions::NONE)?;
+        if node.app_api_version != lastdb_api::APP_API_VERSION {
+            return Err(Error::VersionMismatch {
+                field: "app_api_version",
+                client: lastdb_api::APP_API_VERSION,
+                node: node.app_api_version,
+                build: node.build,
+            });
         }
         Ok(node)
+    }
+
+    /// Apply changes at the original revision, preserving both attachment slots.
+    ///
+    /// # Errors
+    /// Returns an invalid edit or the original write error, including a stale revision.
+    pub fn update(&self, edit: RecordUpdate<'_>, options: &CallOptions) -> Result<WriteReply> {
+        self.write(&edit.replacement()?, options)
     }
 
 @@METHODS@@
@@ -165,10 +230,35 @@ impl Client {
             if !failure.retryable() || run >= retry.attempts {
                 return Err(Error::Api(Box::new(failure)));
             }
-            sleep(retry.wait(run, failure.retry_after));
+            let wait = retry.wait_error(run, &failure.error, failure.retry_after);
+            if wait > retry.max_wait {
+                return Err(Error::Api(Box::new(failure)));
+            }
+            sleep(wait);
             run += 1;
         }
     }
+}
+
+impl SocketClient<true> {
+    /// Check the owner API before administrative operations. Never cache across connections.
+    ///
+    /// # Errors
+    /// Returns the discovery error or [`Error::VersionMismatch`] on an incompatible daemon.
+    pub fn check_owner_version(&self, options: &CallOptions) -> Result<VersionReply> {
+        let node = self.version(options)?;
+        if node.api_version != lastdb_api::API_VERSION {
+            return Err(Error::VersionMismatch {
+                field: "api_version",
+                client: lastdb_api::API_VERSION,
+                node: node.api_version,
+                build: node.build,
+            });
+        }
+        Ok(node)
+    }
+
+@@OWNER_METHODS@@
 }
 
 mod routes {

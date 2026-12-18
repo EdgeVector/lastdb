@@ -9,7 +9,6 @@
 use super::{read_err, Metadata};
 use crate::schema::types::{LogRow, SchemaError};
 use lastdb_model::kind_partition::exact_prefix_bounds;
-use lastdb_model::record_value::MAX_RECORD_BYTES;
 
 type Res<T = ()> = Result<T, SchemaError>;
 
@@ -18,6 +17,9 @@ const PREFIX: &str = disk_format::kv::SIGNED_LOG_PREFIX;
 const MAX_KEY_BYTES: usize = disk_format::kv::SIGNED_LOG_MAX_KEY_BYTES;
 /// The most rows one page of [`Metadata::signed_log_rows`] returns.
 pub const SIGNED_LOG_PAGE_MAX: usize = 1000;
+/// Rows containing entire signed frames can each approach the size of a relay segment.
+/// Batch a few at a time when reading or removing them.
+pub const SIGNED_FRAME_PAGE: usize = 4;
 
 fn row_key(key: &str) -> Res<String> {
     if key.is_empty() || key.len() > MAX_KEY_BYTES || key.chars().any(char::is_control) {
@@ -74,18 +76,10 @@ impl Metadata {
     }
 
     /// Stage puts and deletes of signed-log rows in the current scope.
+    /// Values can include entire signed frames. The store enforces its value limit here.
     pub(crate) async fn stage_signed_log_rows(&self, rows: &[LogRow]) -> Res {
-        let mut staged = Vec::new();
+        let mut staged = Vec::with_capacity(rows.len());
         for row in rows {
-            if row
-                .value
-                .as_ref()
-                .is_some_and(|value| value.len() > MAX_RECORD_BYTES)
-            {
-                return Err(SchemaError::InvalidData(format!(
-                    "a signed-log row holds at most {MAX_RECORD_BYTES} bytes"
-                )));
-            }
             staged.push((row_key(&row.key)?, row.value.clone()));
         }
         if staged.is_empty() {

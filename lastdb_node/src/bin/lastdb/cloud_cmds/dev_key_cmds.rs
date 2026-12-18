@@ -38,23 +38,22 @@ fn dev_key_create(
     let IssuedDeveloperKey {
         raw: raw_key,
         prefix,
-        created_at,
+        created_at_ms,
         ..
     } = issue_developer_key(session, None, None)?;
     if save {
         let key_file = save_developer_key(home, &raw_key)?;
         if json {
             print_pretty_json(&DevKeySavedJson {
-                ok: true,
                 saved: true,
                 key_file: key_file.display().to_string(),
                 prefix,
-                created_at,
+                created_at_ms,
                 environment: session.env.as_str().to_owned(),
             });
         } else {
             println!(
-                "Saved developer API key {prefix} to {} (created_at={created_at})",
+                "Saved developer API key {prefix} to {} (created_at_ms={created_at_ms})",
                 key_file.display()
             );
         }
@@ -62,11 +61,10 @@ fn dev_key_create(
     }
     if json {
         let mut shown = DevKeyShownJson {
-            ok: true,
             saved: false,
             key: raw_key.to_string(),
             prefix,
-            created_at,
+            created_at_ms,
             environment: session.env.as_str().to_owned(),
         };
         print_pretty_json(&shown);
@@ -74,7 +72,7 @@ fn dev_key_create(
     } else {
         println!("Key:        {}", raw_key.as_str());
         println!("Prefix:     {prefix}");
-        println!("Created at: {created_at}");
+        println!("Created at: {created_at_ms} ms");
     }
     Ok(())
 }
@@ -83,7 +81,6 @@ fn dev_key_list(session: &CloudSession, json: bool) -> Result<(), String> {
     let keys = fetch_developer_key_rows(session)?;
     if json {
         print_pretty_json(&DevKeyListJson {
-            ok: true,
             environment: session.env.as_str().to_owned(),
             keys,
         });
@@ -96,8 +93,8 @@ fn dev_key_list(session: &CloudSession, json: bool) -> Result<(), String> {
     for item in &keys {
         let state = if item.is_active { "active" } else { "revoked" };
         let used = item
-            .last_used_at
-            .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
+            .last_used_at_ms
+            .map_or_else(|| "never".to_owned(), |ms| ms.to_string());
         let mut extras = String::new();
         if let Some(app_id) = item.app_id.as_deref() {
             extras.push_str("\tapp=");
@@ -108,8 +105,8 @@ fn dev_key_list(session: &CloudSession, json: bool) -> Result<(), String> {
             extras.push_str(delegate_key);
         }
         println!(
-            "{}\t{state}\tcreated_at={}\tlast_used_at={used}{extras}",
-            item.prefix, item.created_at
+            "{}\t{state}\tcreated_at_ms={}\tlast_used_at_ms={used}{extras}",
+            item.prefix, item.created_at_ms
         );
     }
     Ok(())
@@ -125,7 +122,6 @@ fn dev_key_revoke(
     let removed_saved_key = revoke_normalized_developer_key(home, session, &prefix)?;
     if json {
         print_pretty_json(&DevKeyRevokedJson {
-            ok: true,
             prefix,
             revoked: true,
             removed_saved_key,

@@ -127,9 +127,8 @@ impl Metadata {
         }
         self.accept_replay(ReplayTarget::Schema(name), replay.stamp)
             .await?;
-        if let Some(fence) = replay.fence_stamp {
-            self.accept_replay_schema_fence(name, fence).await?;
-        }
+        self.accept_replay_schema_fence(name, replay.fence_stamp)
+            .await?;
         self.accept_replay_drop_schema(name, replay.stamp).await?;
         self.stage_replay_schema_epoch(name, None).await?;
         self.stage(vec![(key, Some(intent.into_bytes()))])
@@ -199,7 +198,7 @@ impl Metadata {
                 Ok(Some(LocalEntry {
                     seq: sent.seq,
                     hash: sent.hash,
-                    order: sent.order,
+                    time: sent.time_ms,
                 }))
             }
             // No entry of this device's stream is in this home: the stream starts here. A spool
@@ -244,7 +243,7 @@ impl Metadata {
         seq: u64,
         order: u64,
     ) -> Res<ReplayStamp> {
-        let writer_device = if seq == 0 {
+        let stream = if seq == 0 {
             self.runtime
                 .capture_author()
                 .map_or("local", |author| author.device())
@@ -252,10 +251,11 @@ impl Metadata {
             self.capture_device()?
         };
         Ok(ReplayStamp {
-            ordering_ms: order,
-            writer_key: writer_hex(writer)?,
-            writer_device: writer_device.to_owned(),
-            writer_seq: seq,
+            time_ms: order,
+            signer: writer_hex(writer)?,
+            stream: stream.to_owned(),
+            seq,
+            extra: disk_format::dto_store::UnknownMembers::new(),
         })
     }
 

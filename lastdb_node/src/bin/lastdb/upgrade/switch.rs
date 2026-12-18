@@ -30,7 +30,7 @@ impl Outcome {
 
     pub(super) fn refused(message: impl Into<String>) -> Self {
         Self {
-            code: 2,
+            code: 6,
             result: "refused",
             message: message.into(),
         }
@@ -67,8 +67,6 @@ pub(super) struct Switch<'a> {
     pub(super) to: String,
     pub(super) trigger: &'static str,
     pub(super) accept_behind: bool,
-    /// `service adopt`: the job file is rewritten between the stop and the start.
-    pub(super) adopt: bool,
     /// A rollback to `previous`: on success the `from` version goes to `rejected`.
     pub(super) reject_from: bool,
 }
@@ -84,8 +82,6 @@ pub(super) struct Progress {
     pub(super) old_previous: Option<PathBuf>,
     /// A link may have changed: a rollback puts both back as preflight read them.
     pub(super) switched: bool,
-    /// The job file backup exists and the file may have changed: a rollback restores it.
-    pub(super) rewrote: bool,
     /// The new build was started, so a failure from here on is the new build's.
     pub(super) started_new: bool,
 }
@@ -108,12 +104,6 @@ pub(super) fn poll<T>(
 impl Switch<'_> {
     pub(super) fn socket(&self) -> PathBuf {
         self.paths.socket()
-    }
-
-    pub(super) fn backup_file(&self) -> PathBuf {
-        self.paths
-            .dir()
-            .join(disk_format::layout::UPGRADE_BEFORE_ADOPT_FILE)
     }
 
     /// The bound on one stop: the longer of `stop_timeout_secs` and the job's own stop

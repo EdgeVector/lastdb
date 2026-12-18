@@ -7,6 +7,18 @@ Check [Known issues](known-issues.md) first. If neither page helps, open an
 command, the exact output, and `lastdb --version`. Leave out record data, keys
 and tokens.
 
+## Cloud recovery and deletion
+
+Run `lastdb cloud databases` on the connected home. Verify the account
+and relay before using an ID. If `LASTDB_ENV` conflicts with the saved
+connection, clear the override or select the home you intended.
+
+A scheduled database is recoverable until cleanup starts. The original home
+or a recovered home connected to the same account can cancel with
+`lastdb cloud databases --cancel-delete ID`. A billing deadline is separate.
+Once retirement starts, that ID cannot be reused. Other owned databases
+can still be restored from the phrase even if Personal was retired.
+
 ## Setup
 
 ### `lastdb setup` fails
@@ -72,7 +84,7 @@ After you change `lastdb-app.json` (a new schema field, for example), run
 | `run lastdb dev check from a directory containing lastdb-app.json` | Change to the app root. |
 | `app dev-install failed: <detail>` | The manifest or grant is wrong. The last stderr line of the install is in `<detail>`. Fix it and rerun. |
 | `step <n> (<command>) exited <code>; expected <codes>` | Your `prepare` or `probe` command failed. Run that command by hand in the checkout to see the full output. |
-| `step <n> (<command>) timed out after <s> seconds` | Raise `timeout_s` for that step in the manifest, or fix the command that hangs. |
+| `step <n> (<command>) timed out after <ms> ms` | Raise `timeout_ms` for that step in the manifest, or fix the command that hangs. |
 | `the app id changed during prepare` | A step rewrote `lastdb-app.json`. Steps must not edit the manifest. |
 | `... exited or did not become ready; see stderr` | The temporary node did not start in 60 seconds. Retry. If it repeats, open an issue. |
 
@@ -159,6 +171,7 @@ that key in the error.
 | `Cloud sync: connected (prod)` | Syncing. |
 | `Cloud sync: connected (prod, local capture pending restart)` | Connected. Local capture starts after the daemon restarts. |
 | `Cloud sync: disconnected` | Credentials are saved but the connection is down. If an `error:` follows, read it. Run `lastdb cloud connect` again. |
+| `Cloud sync: ... — payment hold: Payment failed.` | Uploads are paused. The owner can run `lastdb cloud payment portal`, update billing, then run `lastdb cloud payment status`. Queued changes sync when payment is current. |
 | `Cloud sync: ... — payment hold: active paid cloud subscription required — run 'lastdb cloud payment checkout' first` | The subscription lapsed or never started. Run `lastdb cloud payment checkout`. |
 | `Cloud sync: ... — error: <message>` | The last sync attempt failed. The message says why. |
 | `Snapshot: none yet, the first snapshot of this home is in progress` | The first upload is running. Wait. |

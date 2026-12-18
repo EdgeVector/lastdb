@@ -1,10 +1,10 @@
-//! The commit log line of `lastdb status`, from `/api/status`, and the warm set
-//! line, from `/api/db/native-status`.
+//! The commit log line of `lastdb status`, from `/api/v2/status`, and the warm set
+//! line, from `/api/v2/db/storage`.
 
 use std::path::Path;
 use std::time::Duration;
 
-use fold_db::storage::disk_pack::{NODE_MARKER, RECORD_NODE_BYTES};
+use fold_db::storage::disk_pack::{HOME_FORMAT, HOME_FORMAT_FILE};
 use lastdb_api::{
     CliWarmSet, DatabasesListItem, NodeStatusBody, StatusCloudSync, StatusCommitLog,
     StatusDatabaseRow, StatusDatabasesSummary,
@@ -23,7 +23,7 @@ pub(crate) fn commit_log_line(log: &StatusCommitLog) -> String {
     )
 }
 
-/// The warm set counters from `/api/db/native-status`. `hits` and `misses`
+/// The warm set counters from `/api/v2/db/storage`. `hits` and `misses`
 /// count record fetches since the daemon started: a hit is answered from
 /// memory, a miss from disk. `None` when the daemon is not serving.
 pub(crate) fn warm_set(running: bool, socket: &Path, budget: Duration) -> Option<CliWarmSet> {
@@ -32,7 +32,7 @@ pub(crate) fn warm_set(running: bool, socket: &Path, budget: Duration) -> Option
     }
     let native = super::uds_client::Client::at(socket)
         .timeout(budget)
-        .get::<lastdb_api::route::DbNativeStatusGetRoute>()
+        .call::<lastdb_api::route::DbStorageGetRoute>(&lastdb_api::DatabaseScopeQuery::default())
         .ok()?;
     let disk = native.native_disk;
     Some(CliWarmSet {
@@ -62,7 +62,7 @@ pub(crate) fn warm_set_line(warm: &CliWarmSet) -> String {
     )
 }
 
-/// The database lines of `lastdb status`, from `databases` of `/api/status`: how many are
+/// The database lines of `lastdb status`, from `databases` of `/api/v2/status`: how many are
 /// open, each one whose store did not open, with the cause, and each one that waits for its
 /// birth. The node serves the others.
 fn database_lines(databases: &StatusDatabasesSummary) -> Vec<String> {
@@ -130,8 +130,7 @@ pub(super) fn print_tail(home: &Path) {
     println!("{telemetry}");
     if has_record_store_marker(home) {
         println!(
-            "Layout: format {} record home (disk-run for records, disk-cas for file blobs, typed range keys)",
-            fold_db::storage::disk_pack::HOME_FORMAT
+            "Layout: format {HOME_FORMAT} record home (records and blobs stores, snapshot layout 1, typed range keys)"
         );
     }
 }
@@ -165,8 +164,11 @@ fn has_record_store_marker(home: &Path) -> bool {
         return false;
     };
     entries.flatten().any(|entry| {
-        let path = entry.path().join("data").join(NODE_MARKER);
-        std::fs::read(path).ok().as_deref() == Some(RECORD_NODE_BYTES)
+        let path = entry.path().join("data").join(HOME_FORMAT_FILE);
+        std::fs::read(path)
+            .ok()
+            .and_then(|bytes| disk_format::versions::read_home_marker(&bytes))
+            .is_some_and(|marker| marker.opened_by(HOME_FORMAT))
     })
 }
 

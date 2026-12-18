@@ -54,17 +54,21 @@ FORMULA_BODY = """  desc "@DESC@"
 
   def caveats
     <<~EOS
-      Run this once to set LastDB up as a login service:
+      Already running LastDB 0.23? Keep that service and its backup.
+      Moving to the new storage format requires a separate, verified copy.
+      Read https://github.com/EdgeVector/lastdb/tree/main/scripts/one-time
+      before changing an existing installation.
+
+      For a new installation, set LastDB up as a login service:
            lastdb setup --non-interactive --json
 
       See compatible apps with lastdb app list. Pick a name from the first column. For example:
            lastdb setup --app lastsecrets --non-interactive --json
 
-      If LastDB already runs through `brew services`, do not stop it. This
-      formula has no service block, so run this once instead. It keeps the
-      same job and the same home, and points the job at the self-updating
-      copy (the daemon must be running):
-           lastdb service adopt --label homebrew.mxcl.lastdb
+      If LastDB already runs through `brew services`, stop that job first.
+      This formula has no service block. The home and its data stay:
+           brew services stop lastdb
+           lastdb setup --non-interactive --json
       After that, do not use `brew services` for LastDB.
 
       After that, LastDB updates itself. Check for an update, or install one
@@ -118,6 +122,7 @@ def smoke(folder, plan):
     if (not plan["publish"] or result.get("schema") != "lastdb.stable.smoke.v1"
             or result.get("source") != plan["source"] or result.get("version") != plan["version"]
             or result.get("run_url") != plan["run_url"] or result.get("target") != TARGET
+            or type(result.get("app_api_version")) is not int or result["app_api_version"] < 1
             or result.get("passed") is not True
             or result.get("signing") != "developer-id" or result.get("notarized") is not True
             or any(result.get("checks", {}).get(key) is not True for key in checks)
@@ -187,7 +192,12 @@ def release(plan, folder, hashes, proof):
         result = api(f"repos/{TAP}/releases", "POST", {
             "tag_name": plan["tag"], "name": "LastDB " + plan["version"], "draft": True,
             "prerelease": True, "body": marker + "\n\nThe shipped Apple silicon bundle passed the release smoke test in CI.\n\n"
-            + f'Home format {proof["home_format"]}, API {proof["api_version"]}. Older homes require an explicit conversion; this release does not convert or upgrade a primary.\n\n'
+            + f'Home format {proof["home_format"]}, API {proof["api_version"]} (owner), '
+            + f'app API {proof["app_api_version"]}.\n\n'
+            + 'For 0.23 installations, keep your running service and backups. '
+            + 'Moving to the new format requires a [one-time copy]'
+            + f'(https://github.com/EdgeVector/lastdb/tree/{plan["source"]}/scripts/one-time). '
+            + 'The updater refuses an incompatible home and leaves it in place.\n\n'
             + plan["run_url"]})
     # Existing uploaded assets are immutable, including on retry. Never --clobber.
     assets = result.get("assets", [])

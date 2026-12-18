@@ -27,7 +27,7 @@ On the stable channel:
   back at any step. The steps are in [home-format-change.md](home-format-change.md).
 - **LastDB Cloud backup moves with the copy.** After the copy, the new home takes
   over the old home's cloud backup with
-  `lastdb backup snapshot --erase-old-backup --wait`. This erases the old
+  `lastdb cloud snapshot --erase-old-backup --wait`. This erases the old
   backup on the relay and cannot be undone, so keep the old home folder until a
   restore of the new backup works for you. Other databases you own get a new id
   in the copy; `lastdb home copy --erase-old-backup` erases their old copies (see
@@ -63,27 +63,32 @@ nightly to stable is not promised to work.
 
 An app talks to a node over a local socket. The contract is the `lastdb_api`
 crate. Two numbers describe it. Both are in `contracts/lastdb_api/src/version.rs`,
-and a node reports them on `GET /api/version`.
+and a node reports the first to an app on `GET /app/v6/version` and both to its own CLI on
+`GET /api/v2/version`.
 
 | Number | Today | What it describes |
 |---|---|---|
-| `app_api_version` | 2 | The app contract: `/v1/read`, `/v1/write`, and how extensions are served under `/v1/x/<name>`. An app declares it in `lastdb-app.json`. |
-| `api_version` | 59 | The full socket protocol, used by the `lastdb` CLI and the SDKs. |
+| `app_api_version` | 5 | The app contract: `/app/v6/read`, `/app/v6/write`, and how extensions are served under `/app/v6/x/<name>`. An app declares it in `lastdb-app.json`. |
+| `api_version` | 72 | The owner socket and the CLI of one build. |
 
 How they work now:
 
 - There is one version of each and no supported range. A node registers only an
   app that declares its `app_api_version`, and reads registry listings filed under
   that version only.
-- The `lastdb` CLI and the SDKs speak exactly one `api_version`. The Rust client's
-  `check_version` and the TypeScript SDK refuse a node of another version.
+- App clients check `app_api_version` only. The Rust client's `check_version`
+  and the TypeScript SDK's `checkVersion()` refuse a node that serves another one.
+  The `lastdb` CLI and the daemon are one build and share one `api_version`; an app
+  does not compare it. Rust and TypeScript administrative methods check the
+  owner version before each call except health and version discovery.
 - Every request, reply and error is a closed contract type. A node refuses a
   request with a member the type does not name.
-- `app_api_version` changes only when `/v1/read`, `/v1/write` or the extension
-  mechanism changes in a way that breaks an installed app. The socket
-  `api_version` moves more often, and it does not move your app's listing in the
-  registry.
-- A node lists its extensions in `extensions` on `GET /api/version`.
+- Within one `app_api_version`, every route and type of the app API that exists
+  stays as it is; LastDB only adds routes, actions and types. `app_api_version`
+  changes when something that exists changes or goes away. The socket
+  `api_version` moves more often. It does not move your app's listing in the
+  registry, and your app does not have to move with it.
+- A node lists its extensions in `extensions` on `GET /app/v6/version`.
 - The behaviors in [What an app may rely on](app-api.md#what-an-app-may-rely-on)
   are checked on every build. Within one app API version that list only grows.
   Rely on a listed behavior, not on something a node happens to do.

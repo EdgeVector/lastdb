@@ -45,8 +45,7 @@ pub(super) async fn renew_owned(
             host,
             database_id,
             grantee,
-            String::new(),
-            |authored_at_ms, fresh_book| {
+            |time, fresh_book| {
                 let Some(current) = fresh_book
                     .newest()
                     .into_iter()
@@ -59,15 +58,15 @@ pub(super) async fn renew_owned(
                     .until_ms
                     .saturating_sub(current.period_ms() / 2);
                 let check_now = now_ms();
-                if !current.due_at(fresh_due.max(check_now.max(authored_at_ms))) {
+                if !current.due_at(fresh_due.max(check_now.max(time))) {
                     return Ok(None);
                 }
                 if fresh_due > check_now {
                     *postponed.lock().unwrap_or_else(PoisonError::into_inner) = Some(fresh_due);
                     return Ok(None);
                 }
-                let body = current.renewal(authored_at_ms);
-                if body.until_ms <= authored_at_ms {
+                let body = current.renewal(time);
+                if body.until_ms <= time {
                     return Ok(None);
                 }
                 Ok(Some(body))

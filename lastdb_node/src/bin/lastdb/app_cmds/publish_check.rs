@@ -4,50 +4,13 @@ use super::publish_credentials::{self, RegistryAuth, RegistryTarget};
 use super::publish_plan::{plan_publish, PlanKey, PublishPlan};
 use super::publish_tarball::prepare_tarball;
 use super::{print_pretty_json, PublishArgs};
-use serde::Serialize;
 use serde_json::value::RawValue;
 use std::path::Path;
 use zeroize::Zeroizing;
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum Status {
-    Pass,
-    Fail,
-    Skip,
-}
-
-impl Status {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Pass => "pass",
-            Self::Fail => "fail",
-            Self::Skip => "skip",
-        }
-    }
-}
-
-/// One stage of a publish. Fields are in sorted order, the key order of the `--json` output.
-#[derive(Serialize)]
-struct Step {
-    detail: String,
-    name: &'static str,
-    status: Status,
-}
-
-/// What `lastdb app publish --check --json` prints. Fields are in sorted order, the key
-/// order the output had when it was built as a JSON object.
-#[derive(Serialize)]
-struct PublishCheckSummary<'a> {
-    checks: &'a [Step],
-    /// The exact canonical listing bytes that were signed; null when planning failed.
-    listing: Option<Box<RawValue>>,
-    listing_canonical: &'a str,
-    ok: bool,
-    publisher_sig: &'a str,
-    sent: bool,
-    tarball_sig: &'a str,
-}
+use lastdb_api::cli::app_outputs::{
+    PublishCheckStatus as Status, PublishCheckStep as Step, PublishCheckSummary,
+};
 
 /// The record of the stages of a publish. A real publish builds one and drops it;
 /// `--check` prints it.
@@ -67,7 +30,7 @@ impl Steps {
             Err(error) => (Status::Fail, error.clone()),
         };
         self.0.push(Step {
-            name,
+            name: name.to_owned(),
             status,
             detail,
         });
@@ -76,7 +39,7 @@ impl Steps {
 
     fn skip(&mut self, name: &'static str, detail: impl Into<String>) {
         self.0.push(Step {
-            name,
+            name: name.to_owned(),
             status: Status::Skip,
             detail: detail.into(),
         });
@@ -87,12 +50,10 @@ impl Steps {
     }
 }
 
-/// The owner read found no app of this account. A registry that sends the `app_not_found`
-/// code gives the typed message. An older registry gives only the status, which is matched.
+/// The owner read found no app of this account: the registry refused with the code
+/// `app_not_found`, which `read_registry_json` turns into this prefix.
 fn is_not_found(error: &str) -> bool {
     error.starts_with(super::APP_NOT_FOUND_PREFIX)
-        || error.contains("HTTP status 404")
-        || error.contains("(HTTP 404")
 }
 
 /// The credential a publish would use, resolved by the same rules as
@@ -222,7 +183,7 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
         Ok(plan) => {
             canonical = String::from_utf8_lossy(&plan.statement).into_owned();
             listing = RawValue::from_string(canonical.clone()).ok();
-            listing_sig = plan.payload.publisher_sig.clone();
+            listing_sig = plan.payload.request.publisher_sig.clone();
             let tarball = steps.step(
                 "source_tarball",
                 prepare_tarball(&args.manifest, &plan.payload),
@@ -249,13 +210,13 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
     let failed = steps.count(Status::Fail);
     if args.json {
         print_pretty_json(&PublishCheckSummary {
-            checks: &steps.0,
+            checks: steps.0.clone(),
             listing,
-            listing_canonical: &canonical,
+            listing_canonical: canonical,
             ok: failed == 0,
-            publisher_sig: &listing_sig,
-            sent: false,
-            tarball_sig: &tarball_sig,
+            publisher_sig: listing_sig,
+            sent: lastdb_api::ConstFalse,
+            tarball_sig,
         });
     } else {
         println!("Publish check (no release uploaded or submitted)");

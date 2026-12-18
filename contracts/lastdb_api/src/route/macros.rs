@@ -21,13 +21,20 @@ macro_rules! route_batch {
     () => {
         None
     };
-    ($field:literal => $reply:literal max $limit:ident $(sum $sum:literal)?) => {
+    (@split max) => {
+        true
+    };
+    (@split whole) => {
+        false
+    };
+    ($field:literal => $reply:literal $mode:ident $limit:ident $(sum $sum:literal)?) => {
         Some(BatchLimit {
             field: $field,
             reply_field: $reply,
             limit: $limit,
             constant: stringify!($limit),
             sum_field: route_batch!(@sum $($sum)?),
+            split: route_batch!(@split $mode),
         })
     };
 }
@@ -73,11 +80,12 @@ macro_rules! route_query_schema {
 
 macro_rules! routes {
     ($(
-        $marker:ident: $surface:ident $method:ident $path:literal, $id:literal,
+        $marker:ident: $surface:ident $method:ident $path:expr, $id:literal,
         $body:ident($req:ident) => $reply:ident $([$($status:literal $ok:ident),+])?,
         headers [$($header:expr),*],
-        $(batch $bfield:literal => $breply:literal max $blimit:ident $(sum $bsum:literal)?,)?
+        $(batch $bfield:literal => $breply:literal $bmode:ident $blimit:ident $(sum $bsum:literal)?,)?
         $(retry $item_retry:ident,)?
+        $(action $decode:ident,)?
         $summary:literal;
     )+) => {
         $(
@@ -101,20 +109,49 @@ macro_rules! routes {
                     reply: stringify!($reply),
                     responses: route_responses!($reply; $($($status $ok),+)?),
                     headers: &[CLIENT_HEADER, $($header),*],
-                    batch: route_batch!($($bfield => $breply max $blimit $(sum $bsum)?)?),
+                    batch: route_batch!($($bfield => $breply $bmode $blimit $(sum $bsum)?)?),
                     item_retry: route_item_retry!($($item_retry)?),
                 };
                 type Request = $req;
                 type Reply = $reply;
+                $(
+                    fn decode_for(request: &$req, status: u16, payload: &[u8]) -> Option<serde_json::Result<$reply>> {
+                        Self::INFO.responses.iter().any(|r| r.status.parse::<u16>().ok() == Some(status))
+                            .then(|| request.$decode(payload))
+                    }
+                )?
+                $(
+                    fn decode_for(request: &$req, status: u16, payload: &[u8]) -> Option<serde_json::Result<$reply>> {
+                        Self::decode_success(status, payload).map(|parsed| {
+                            parsed.and_then(|reply| {
+                                if request.matches_reply(&reply) {
+                                    Ok(reply)
+                                } else {
+                                    Err(serde::de::Error::custom(concat!("reply inconsistent with submitted ", $bfield)))
+                                }
+                            })
+                        })
+                    }
+                )?
+                $(
+                    fn decode_success(status: u16, payload: &[u8]) -> Option<serde_json::Result<Self::Reply>> {
+                        $(
+                            if $status.parse::<u16>().ok() == Some(status) {
+                                return Some(serde_json::from_slice::<$ok>(payload).map(Self::Reply::from));
+                            }
+                        )+
+                        None
+                    }
+                )?
             }
         )+
 
-        /// Every route of both sockets: the 6 app routes first, then the 49 owner routes.
+        /// Every route of both sockets: app routes first, then owner routes.
         pub const ROUTES: &[RouteInfo] = &[$(<$marker as Route>::INFO),+];
 
         /// Register the request and response schemas of every route of `surface`.
         #[cfg(feature = "schema")]
-        pub(crate) fn register_schemas(generator: &mut schemars::SchemaGenerator, surface: Surface) {
+        pub fn register_schemas(generator: &mut schemars::SchemaGenerator, surface: Surface) {
             $(
                 if Surface::$surface == surface {
                     route_register_request!(generator, $body, $req);
@@ -126,7 +163,7 @@ macro_rules! routes {
 
         /// The query parameter schema of a route whose body is [`Body::Query`].
         #[cfg(feature = "schema")]
-        pub(crate) fn query_schema(operation_id: &str) -> Option<schemars::Schema> {
+        pub fn query_schema(operation_id: &str) -> Option<schemars::Schema> {
             $( route_query_schema!(operation_id, $id, $body, $req); )+
             None
         }

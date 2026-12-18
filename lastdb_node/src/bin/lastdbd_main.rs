@@ -13,42 +13,20 @@ use lastdb_node::exec::UdsServer;
 use lastdb_node::host::{self, Host};
 use lastdb_node::lastdb_uds::{self, UdsSocket, UdsWorkerPool};
 use lastdb_node::{cloud, jobs, log_sync, shutdown};
-use tokio::signal::unix::{signal, SignalKind};
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 
-#[derive(Parser, Debug)]
-#[command(
-    name = "lastdbd",
-    about = "LastDB Mini semantic daemon: core DB + app-identity + signed database sync over the owner Unix socket",
-    version = env!("FOLDDB_BUILD_VERSION")
-)]
-struct Cli {
-    #[arg(long)]
-    data_dir: Option<PathBuf>,
-    #[arg(long)]
-    socket_path: Option<PathBuf>,
-    /// Print the node marker bytes this build opens, then exit. The updater
-    /// reads them before it stops the running node.
-    #[arg(long)]
-    accepted_home_format: bool,
-}
+include!("lastdbd_sync.rs");
 
 fn spawn_background(
+    task: SyncTask,
     rt: &tokio::runtime::Runtime,
     host: &Arc<Host>,
     stop: &Arc<AtomicBool>,
 ) -> Vec<(&'static str, JoinHandle<()>)> {
     let _g = rt.enter();
     let (sh, ss) = (Arc::clone(host), Arc::clone(stop));
-    let sync = tokio::spawn(
-        async move {
-            if log_sync::spawn(sh, ss).await.is_err() {
-                tracing::warn!(target: "lastdbd::log_sync", "log sync task stopped");
-            }
-        }
-        .in_current_span(),
-    );
+    let sync = tokio::spawn(task.run(sh, ss).in_current_span());
     vec![
         (
             "ttl sweep",
@@ -141,29 +119,6 @@ fn finish_shutdown(
     Ok(())
 }
 
-fn spawn_stop_signals(
-    rt: &tokio::runtime::Runtime,
-    stop: &Arc<AtomicBool>,
-) -> Result<JoinHandle<()>, String> {
-    let _guard = rt.enter();
-    let mut term = signal(SignalKind::terminate())
-        .map_err(|e| format!("failed to register signal handler: {e}"))?;
-    let mut intr = signal(SignalKind::interrupt())
-        .map_err(|e| format!("failed to register signal handler: {e}"))?;
-    let stop = Arc::clone(stop);
-    Ok(tokio::spawn(
-        async move {
-            tokio::select! {
-                _ = term.recv() => {}
-                _ = intr.recv() => {}
-            }
-            shutdown::mark_stop_requested();
-            stop.store(true, Ordering::Release);
-        }
-        .in_current_span(),
-    ))
-}
-
 /// A database that is behind what the relay kept catches up before anything is served.
 /// The work runs on a runtime thread: its futures are too deep for the stack of the main one.
 fn catch_up_at_start(rt: &tokio::runtime::Runtime, host: &Arc<Host>) -> Result<(), String> {
@@ -218,18 +173,17 @@ fn combine_accept_errors(
     }
 }
 
-fn serve_node(
-    rt: tokio::runtime::Runtime,
-    home: &Path,
-    sock_path: Option<PathBuf>,
-) -> Result<(), String> {
-    let home_lock = host::lock_home(home)?;
-    let mut host = boot(&rt, home)?;
-    catch_up_at_start(&rt, &host)?;
+/// Open the stores and catch every database up, as often as a snapshot waits to move in.
+/// `None` when a closed store is still held and `main` runs the program again.
+fn open_caught_up(rt: &tokio::runtime::Runtime, home: &Path) -> Result<Option<Arc<Host>>, String> {
+    let mut host = boot(rt, home)?;
+    catch_up_at_start(rt, &host)?;
     // A snapshot installed beside a store moves in before that store opens. Nothing is served
     // yet, so nothing else holds a store: close every store, open them again, and adopt.
-    while lastdb_node::snapshot_move::take_waiting() {
-        let folders = close_stores(&rt, &host)?;
+    // A start that was told to stop leaves the snapshot where it waits: the next start moves
+    // it in.
+    while !shutdown::stop_requested() && lastdb_node::snapshot_move::take_waiting() {
+        let folders = close_stores(rt, &host)?;
         drop(host);
         // A store lets go of its files when its last handle drops. No store opens again, and
         // no snapshot moves, while one is held: a new process holds none, so `main` runs the
@@ -237,14 +191,34 @@ fn serve_node(
         if !lastdb_node::snapshot_move::released(&folders) {
             println!("lastdbd: a closed store is still held");
             return if lastdb_node::soft_restart::request() {
-                Ok(())
+                Ok(None)
             } else {
                 Err("a closed store is still held, and the node cannot restart in place".into())
             };
         }
         println!("lastdbd: every store closed; the start opens them again");
-        host = boot(&rt, home)?;
-        catch_up_at_start(&rt, &host)?;
+        host = boot(rt, home)?;
+        catch_up_at_start(rt, &host)?;
+    }
+    Ok(Some(host))
+}
+
+fn serve_node(
+    mode: SyncMode,
+    rt: tokio::runtime::Runtime,
+    home: &Path,
+    sock_path: Option<PathBuf>,
+) -> Result<(), String> {
+    let home_lock = host::lock_home(home)?;
+    // Before a store opens: a start, or a restart in place, can take as long as a catch-up.
+    let stop = Arc::new(AtomicBool::new(false));
+    let signal_task = shutdown::take_stop_signals(&rt, &stop)?;
+    let Some((host, task)) = mode.open(&rt, home)? else {
+        return Ok(());
+    };
+    if shutdown::stop_requested() {
+        signal_task.abort();
+        return lastdb_node::host::close_before_serving(&rt, home, &host);
     }
     if lastdb_node::soft_restart::requested() {
         // The start itself asked for a restart in place: close every store, and `main` runs
@@ -252,14 +226,12 @@ fn serve_node(
         close_stores(&rt, &host)?;
         return Ok(());
     }
-    let stop = Arc::new(AtomicBool::new(false));
     let target_sock = sock_path.unwrap_or_else(|| home.join(lastdb_uds::SOCKET_FILE_NAME));
     let app_sock = target_sock.with_file_name(lastdb_uds::APP_SOCKET_FILE_NAME);
     let socket = UdsSocket::bind_at(target_sock)
         .map_err(|e| format!("failed to bind socket in {}: {e}", home.display()))?;
     let app_socket = UdsSocket::bind_at(app_sock)
         .map_err(|e| format!("failed to bind app socket in {}: {e}", home.display()))?;
-    let signal_task = spawn_stop_signals(&rt, &stop)?;
     println!("lastdbd serving the owner socket");
     let pool = UdsWorkerPool::from_env();
     let _ = host.uds_workers.set(pool.clone());
@@ -272,7 +244,7 @@ fn serve_node(
     let server = UdsServer::new(Arc::clone(&host), rt.handle().clone(), pool.clone());
     let app_server = server.for_apps();
     let server = server.with_app_bindings(&app_server, Arc::clone(&stop));
-    let tasks = spawn_background(&rt, &host, &stop);
+    let tasks = spawn_background(task, &rt, &host, &stop);
     let app_pool = app_server.worker_pool();
     let _ = host.app_uds_workers.set(app_pool.clone());
     let app_snap = app_pool.snapshot();
@@ -328,6 +300,11 @@ fn run() -> Result<(), String> {
     if cli.accepted_home_format {
         return print_accepted_home_format().map_err(|e| e.to_string());
     }
+    #[cfg(feature = "direct-r2-dev")]
+    if let Some(root) = cli.direct_r2_dev {
+        return lastdb_node::exec::ephemeral_r2::run(&root);
+    }
+    let mode = cli.selected_mode();
     let home = host::resolve_home(cli.data_dir)?;
     let _sentry = host::init_daemon_logging(&home).map_err(|e| e.to_string())?;
     let warm = fold_db::resident::init_core_warm_bytes_from_env()?;
@@ -350,20 +327,30 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("tokio runtime construction failed: {e}"))?;
     cloud::pin_environment_from_home(&home);
     lastdb_node::usage::spawn_daily_loop(home.clone());
-    serve_node(rt, &home, cli.socket_path)
+    serve_node(mode, rt, &home, cli.socket_path)
 }
 
-/// `lastdbd --accepted-home-format`: print the exact node marker bytes this build
-/// opens. `main` answers it as the first argument before logging, the home, any
-/// lock and the environment are touched, so it works while another node serves
-/// the home. `run` answers it in any other position, so the flag never boots a node.
+/// The updater reads both format bounds without opening a home or taking its lock.
+/// Answer the leading flag before logging and every other position before boot.
 fn print_accepted_home_format() -> std::io::Result<()> {
+    use fold_db::storage::disk_pack::{ACCEPTED_HOME_FORMAT_BYTES, HOME_MIN_READER};
+    use std::io::Write;
     let mut out = std::io::stdout().lock();
-    out.write_all(fold_db::storage::disk_pack::RECORD_NODE_BYTES)?;
+    out.write_all(ACCEPTED_HOME_FORMAT_BYTES)?;
+    writeln!(out, "min_reader={HOME_MIN_READER}")?;
     out.flush()
 }
 
 fn main() -> std::process::ExitCode {
+    // Capability checked by release packaging and upgrades before opening a home.
+    #[cfg(feature = "direct-r2-dev")]
+    if std::env::args_os().skip(1).eq(["--supports-direct-r2-dev"]) {
+        return if log_sync::direct_r2::signed_dev_nightly_build() {
+            std::process::ExitCode::SUCCESS
+        } else {
+            std::process::ExitCode::FAILURE
+        };
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|first| first == "--accepted-home-format")

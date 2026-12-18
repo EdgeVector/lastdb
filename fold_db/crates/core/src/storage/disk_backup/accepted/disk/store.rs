@@ -8,15 +8,12 @@ use laststore::disk_run::home::{HomeMutation, ReadBudget};
 
 /// One record per entry, key the sequence as 20 digits so key order is sequence order.
 const ENTRIES: &str = disk_format::kv::ACCEPTED_ENTRIES_COLLECTION;
-/// Legacy write-only id collections from earlier builds, still cleared on reset/restore.
-const IDS: &str = disk_format::kv::LEGACY_ACCEPTED_IDS_COLLECTION;
-const ID_ORDER: &str = disk_format::kv::LEGACY_ACCEPTED_ID_ORDER_COLLECTION;
 /// The spool's state row.
 const STATE: &str = disk_format::kv::ACCEPTED_STATE_COLLECTION;
 const STATE_KEY: &str = disk_format::kv::ACCEPTED_STATE_KEY;
 
 /// The collections a reset empties. The state row is not deleted: the reset writes a new one.
-const CLEARED: [&str; 3] = [ENTRIES, IDS, ID_ORDER];
+const CLEARED: [&str; 1] = [ENTRIES];
 
 /// The end of a range over a whole collection: above every key byte.
 const ALL: &[u8] = &[0xff];
@@ -134,7 +131,7 @@ pub(super) fn list_entries(physical: &V2Home) -> Result<Vec<(u64, Meta, u64)>, E
     range(physical, ENTRIES, b"", ALL, |key, value| {
         let sequence = parse_seq(&key)?;
         let (meta, signed) = decode_entry(&value).ok_or(Error::Gap)?;
-        if meta.sequence != sequence {
+        if meta.seq != sequence {
             return Err(Error::Gap);
         }
         let weight = meta.weight(signed.len());
@@ -160,7 +157,7 @@ pub(super) fn read_entries(
         let value = found.ok_or(Error::Gap)?;
         let encoded_bytes = value.len() as u64;
         let (meta, signed) = decode_entry(&value).ok_or(Error::Gap)?;
-        if meta.sequence != sequence {
+        if meta.seq != sequence {
             return Err(Error::Gap);
         }
         let signed = signed.to_vec();
@@ -171,7 +168,7 @@ pub(super) fn read_entries(
 
 pub(super) fn entry_op(meta: &Meta, signed: &[u8]) -> Result<HomeMutation, Error> {
     let value = encode_entry(meta, signed).ok_or(Error::Gap)?;
-    Ok(put(ENTRIES, seq_key(meta.sequence), value))
+    Ok(put(ENTRIES, seq_key(meta.seq), value))
 }
 
 pub(super) fn delete_entry_op(sequence: u64, hides: u64) -> HomeMutation {
@@ -221,7 +218,7 @@ pub(super) fn has_any_stream_head(physical: &V2Home) -> Result<bool, Error> {
     Ok(found)
 }
 
-/// Deletes of every spool record (including legacy id records) except the state row.
+/// Deletes of every spool record except the state row.
 pub(super) fn clear_ops(physical: &V2Home) -> Result<Vec<HomeMutation>, Error> {
     let mut ops = Vec::new();
     for collection in CLEARED {

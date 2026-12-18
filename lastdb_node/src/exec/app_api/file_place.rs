@@ -1,5 +1,5 @@
 //! Where a record's file is on this device and the bytes of any inline file,
-//! for one `/v1/read` reply.
+//! for one `/app/v6/read` reply.
 //!
 //! Reporting `local` does not create a file. Asking for `path` writes a file
 //! only when LastDB holds the bytes: into the calling app's data folder, or
@@ -70,7 +70,7 @@ async fn attach_inline(
     let Some(file) = host.records()?.record_inline_file(schema, key).await? else {
         return Err(HostError::internal("inline file is missing for record"));
     };
-    if file.marker.sha256 != inline.sha256 || file.marker.size_bytes != inline.size {
+    if file.marker.sha256 != inline.blob_id || file.marker.size_bytes != inline.size {
         return Err(HostError::internal(
             "inline file differs from its record marker",
         ));

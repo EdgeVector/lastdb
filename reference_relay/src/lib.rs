@@ -3,14 +3,15 @@
 //! `reference_relay --listen 127.0.0.1:0 --data-dir DIR` prints the bound
 //! address, then serves every `relay_protocol::Route` and writes one line per request to stderr. HTTP `nodeSignature` is
 //! verified, then access is gated by a per-database grant index built from
-//! publisher-signed `birth` / `grant` entries (rebuilt from the stored logs on
+//! owner-signed `creation` / `grant` entries (rebuilt from the stored logs on
 //! open). No `AcceptEntry`: record payloads are never decrypted or applied.
 
+mod account;
 mod auth;
 mod blob_api;
 mod blob_http;
-mod blob_reclaim;
 mod blob_store;
+mod blob_sweep;
 mod error;
 mod gate;
 mod grant_index;
@@ -33,8 +34,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::HeaderValue;
+use axum::extract::{DefaultBodyLimit, Request};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -46,7 +46,7 @@ use tokio::sync::Mutex;
 
 use blob_api::{blob_get, blob_put};
 use blob_http::{blob_bytes, blob_upload};
-use blob_reclaim::{blob_drop, blob_list};
+use blob_sweep::{blob_drop, blob_list};
 use handlers::{log_append, log_changed, log_read, log_streams, AppState};
 use mailbox::{mailbox_get, mailbox_put, MAILBOX_PATH};
 use presign::{BLOB_BYTES_PATH, BLOB_UPLOAD_PATH};
@@ -142,10 +142,7 @@ async fn serve(
     announce_file: bool,
     ready: Option<tokio::sync::oneshot::Sender<SocketAddr>>,
 ) -> Result<(), String> {
-    // lint:fn-size-ok the relay's one setup sequence (store, routes, listener); unchanged in
-    // shape, one line longer since the revision header became fixed.
-    let announced =
-        HeaderValue::from_str(&relay_protocol::revision()).map_err(|e| e.to_string())?;
+    // lint:fn-size-ok the relay's one setup sequence (store, routes, listener).
     let store = Store::open(cli.data_dir.clone())
         .await
         .map_err(|e| format!("open data-dir: {e:?}"))?;
@@ -191,39 +188,14 @@ async fn serve(
         download_ignore_range: cli.download_ignore_range,
     });
     let refusals = refusal::Refusals::parse(&cli.refuse_first)?;
-    let app = Router::new()
-        .route(
-            Route::LogAppend.path(),
-            post(log_append).layer(middleware::from_fn(run_detached)),
-        )
-        .route(Route::LogRead.path(), post(log_read))
-        .route(Route::LogStreams.path(), post(log_streams))
-        .route(Route::LogChanged.path(), post(log_changed))
-        .route(
-            Route::LogTrim.path(),
-            post(log_trim).layer(middleware::from_fn(run_detached)),
-        )
-        .route(
-            Route::BlobPut.path(),
-            post(blob_put).layer(middleware::from_fn(run_detached)),
-        )
-        .route(Route::BlobGet.path(), post(blob_get))
-        .route(Route::BlobList.path(), post(blob_list))
-        .route(
-            Route::BlobDrop.path(),
-            post(blob_drop).layer(middleware::from_fn(run_detached)),
-        )
-        .route(
-            Route::DatabaseReset.path(),
-            post(database_reset).layer(middleware::from_fn(run_detached)),
-        )
+    let app = protocol_routes(Router::new())
         // The object-store stand-in behind the presigned URLs; not protocol routes.
         .route(
             &format!("{BLOB_UPLOAD_PATH}/{{database_id}}/{{token}}"),
             put(blob_upload),
         )
         .route(
-            &format!("{BLOB_BYTES_PATH}/{{database_id}}/{{sha256}}"),
+            &format!("{BLOB_BYTES_PATH}/{{database_id}}/{{blob_id}}"),
             get(blob_bytes),
         )
         // The mailbox host stand-in: write-once sealed objects; not protocol routes.
@@ -233,12 +205,46 @@ async fn serve(
             refusals,
             refusal::auth_and_refuse,
         ))
-        .layer(middleware::from_fn_with_state(announced, announce_revision))
         .layer(middleware::from_fn(request_log::log_request))
         .with_state(state);
     axum::serve(listener, app)
         .await
         .map_err(|e| format!("serve: {e}"))
+}
+
+/// The routes of the relay protocol.
+fn protocol_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
+    let path = Route::path;
+    router
+        .route(
+            path(Route::LogAppend),
+            post(log_append).layer(middleware::from_fn(run_detached)),
+        )
+        .route(
+            path(Route::AccountDatabases),
+            post(account::databases).layer(middleware::from_fn(run_detached)),
+        )
+        .route(path(Route::LogRead), post(log_read))
+        .route(path(Route::LogStreams), post(log_streams))
+        .route(path(Route::LogChanged), post(log_changed))
+        .route(
+            path(Route::LogTrim),
+            post(log_trim).layer(middleware::from_fn(run_detached)),
+        )
+        .route(
+            path(Route::BlobPut),
+            post(blob_put).layer(middleware::from_fn(run_detached)),
+        )
+        .route(path(Route::BlobGet), post(blob_get))
+        .route(path(Route::BlobList), post(blob_list))
+        .route(
+            path(Route::BlobDrop),
+            post(blob_drop).layer(middleware::from_fn(run_detached)),
+        )
+        .route(
+            path(Route::DatabaseReset),
+            post(database_reset).layer(middleware::from_fn(run_detached)),
+        )
 }
 
 /// A route that changes the store runs to its end even when the caller goes away. The server
@@ -253,24 +259,6 @@ async fn run_detached(request: Request, next: Next) -> Response {
     tokio::spawn(next.run(request)).await.unwrap_or_else(|_| {
         error::ApiError::unavailable(relay_protocol::error_fields::STORAGE).into_response()
     })
-}
-
-/// Every answer of a protocol route, a refusal included, names the contract revision this relay
-/// serves (`relay_protocol::answer_headers::REVISION`).
-/// The object-store stand-in routes are not protocol routes and do not.
-async fn announce_revision(
-    State(announced): State<HeaderValue>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let protocol = Route::from_path(request.uri().path()).is_some();
-    let mut response = next.run(request).await;
-    if protocol {
-        response
-            .headers_mut()
-            .insert(relay_protocol::answer_headers::REVISION, announced);
-    }
-    response
 }
 
 async fn load_or_create_secret(root: &std::path::Path) -> Result<Vec<u8>, String> {

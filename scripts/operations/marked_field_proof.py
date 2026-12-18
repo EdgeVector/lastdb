@@ -43,8 +43,8 @@ import v1_records as v1  # noqa: E402
 
 APP = "markedproof"
 SCHEMA = f"{APP}/Item"
-TYPES = {"id": "String", "state": "String", "severity": {"OneOf": ["Integer", "Null"]},
-         "updated": "DateTime", "title": "String", "weight": "Float", "note": "String"}
+TYPES = {"id": "string", "state": "string", "severity": {"one_of": ["integer", "null"]},
+         "updated": "date_time", "title": "string", "weight": "float", "note": "string"}
 MARKS = {"state": {"alternate_key": {"order_by": ["severity", {"field": "updated", "order": "largest_first"},
                                                   "title"]}},
          "title": {"alternate_key": True},
@@ -62,10 +62,10 @@ def schema(marks=None, types=None, alternates=None):
     marks = MARKS if marks is None else marks
     field_types = dict(types or TYPES)
     for name in marks:
-        field_types.setdefault(name, "String")
+        field_types.setdefault(name, "string")
     descriptions = {name: "Marked field proof " + name for name in (types or TYPES)}
     keys = {"primary": {"kind": "hash"}}
-    body = v1.contract.declared_schema("Item", "Hash", keys, field_types, descriptions, marks)
+    body = v1.contract.declared_schema("Item", keys, field_types, descriptions, marks)
     if alternates:
         body["record_keys"]["alternates"] = dict(alternates)
     return body
@@ -182,7 +182,7 @@ def changes(node, rows):
             "a record with no severity must have no entry under state and keep its entry under title")
     sent = v1.create_item(SCHEMA, {"hash": "sent"}, {"id": "sent", "state": "open"})
     sent["alternates"] = {"state": {"hash": "open", "range": "x"}}
-    refused(lambda: node.call("/v1/write", {"mutations": [sent]}, check=False), "alternates")
+    refused(lambda: node.call("/app/write", {"mutations": [sent]}, check=False), "alternates")
     require(v1.read_items(node, [v1.point(SCHEMA, {"hash": "sent"})])[0]["records"] == [],
             "a refused write left a record")
     print("3. a replace moved its entry; a record with no value for a part has no entry under that key; a delete "

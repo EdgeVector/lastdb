@@ -3,6 +3,7 @@
 //! design. This module owns "switch this host safely". The release pipeline owns
 //! "is this build good", and the daemon owns "can this build open this home".
 
+mod accepted_home;
 mod apps;
 mod args;
 mod auto;

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use fold_db::access::AccessContext;
 use lastdb_api::{
-    ConstTrue, ErrorCode, MailboxEnvironment, MailboxFetchReply, MailboxFetchRequest, MailboxKind,
+    ErrorCode, MailboxEnvironment, MailboxFetchReply, MailboxFetchRequest, MailboxKind,
     MailboxRegisterVoucherReply, MailboxRegisterVoucherRequest, MailboxRequest, MailboxUploadReply,
     MailboxUploadRequest,
 };
@@ -131,7 +131,7 @@ async fn run(req: &UdsRequest, host: &Host) -> Result<UdsResponse, HostError> {
     let calling_app_id = app.as_ref().map(|a| a.app.as_str());
     let scope_id = calling_app_id.unwrap_or("owner");
     let request: MailboxRequest = serde_json::from_slice(&req.body)
-        .map_err(|error| bad(format!("invalid mailbox request: {error}")))?;
+        .map_err(|error| super::refused_body(format!("invalid mailbox request: {error}")))?;
     use super::mailbox_crypto as crypto;
     Ok(match request {
         MailboxRequest::Identity(_) => {
@@ -167,6 +167,7 @@ async fn fetch(request: &MailboxFetchRequest, host: &Host) -> Result<MailboxFetc
     let kind = match request.kind {
         MailboxKind::Mailbox => encrypted_mailbox::ObjectKind::Mailbox,
         MailboxKind::DeliveryObject => encrypted_mailbox::ObjectKind::DeliverObject,
+        MailboxKind::Unknown => return Err(bad("kind is not mailbox or delivery_object")),
     };
     let object = crate::mailbox::fetch_public(
         request_environment(request.environment, host)?,
@@ -176,7 +177,6 @@ async fn fetch(request: &MailboxFetchRequest, host: &Host) -> Result<MailboxFetc
     .await
     .map_err(refuse)?;
     Ok(MailboxFetchReply {
-        ok: ConstTrue,
         object: object.map(|bytes| STANDARD.encode(bytes)),
     })
 }
@@ -198,10 +198,11 @@ pub(super) const fn wire_environment(env: Environment) -> MailboxEnvironment {
     }
 }
 
-const fn node_environment(env: MailboxEnvironment) -> Environment {
+fn node_environment(env: MailboxEnvironment) -> Result<Environment, HostError> {
     match env {
-        MailboxEnvironment::Dev => Environment::Dev,
-        MailboxEnvironment::Prod => Environment::Prod,
+        MailboxEnvironment::Dev => Ok(Environment::Dev),
+        MailboxEnvironment::Prod => Ok(Environment::Prod),
+        MailboxEnvironment::Unknown => Err(bad("environment is not dev or prod")),
     }
 }
 
@@ -211,11 +212,12 @@ fn request_environment(
 ) -> Result<Environment, HostError> {
     match requested {
         None => environment(host),
-        Some(env) => Ok(node_environment(env)),
+        Some(env) => node_environment(env),
     }
 }
 
 fn client(requested: Option<MailboxEnvironment>, host: &Host) -> Result<MailboxClient, HostError> {
+    let requested = requested.map(node_environment).transpose()?;
     let creds = crate::cloud::load_verified_cloud_credentials(&host.home)
         .map_err(|_| HostError::new(ErrorCode::Busy, "cloud credentials unavailable"))?
         .ok_or_else(|| {
@@ -224,7 +226,7 @@ fn client(requested: Option<MailboxEnvironment>, host: &Host) -> Result<MailboxC
                 "mailbox upload requires a connected paid account",
             )
         })?;
-    if requested.is_some_and(|env| node_environment(env) != creds.env) {
+    if requested.is_some_and(|env| env != creds.env) {
         return Err(bad(
             "mailbox environment does not match the connected account",
         ));
@@ -248,7 +250,7 @@ async fn register(
         .register_voucher(&voucher, crate::log_sync::chain_grant::now_ms())
         .await
         .map_err(refuse)?;
-    Ok(MailboxRegisterVoucherReply { ok: ConstTrue })
+    Ok(MailboxRegisterVoucherReply {})
 }
 
 async fn upload(
@@ -271,9 +273,8 @@ async fn upload(
     }
     .map_err(refuse)?;
     Ok(MailboxUploadReply {
-        ok: ConstTrue,
         key: stored.key,
-        sha256: stored.sha256,
+        blob_id: stored.sha256,
         size: stored.size,
     })
 }
@@ -283,6 +284,7 @@ pub(super) fn refuse(error: MailboxError) -> HostError {
         MailboxError::WriteOnce => ErrorCode::Conflict,
         MailboxError::PaymentRequired | MailboxError::CrossAccount => ErrorCode::PermissionDenied,
         MailboxError::SizeExceeded => ErrorCode::TooLarge,
+        MailboxError::StorageFull => ErrorCode::StorageFull,
         MailboxError::Transport | MailboxError::RateLimited => ErrorCode::Busy,
         MailboxError::Status(status) if status >= 500 => ErrorCode::Busy,
         _ => ErrorCode::InvalidRequest,

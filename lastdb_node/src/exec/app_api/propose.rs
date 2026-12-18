@@ -18,10 +18,7 @@ use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 use crate::log_sync::{ContributionError, WritePath};
 use lastdb_api::limits::headers::IDEMPOTENCY_KEY;
 use lastdb_api::write::StatusPending;
-use lastdb_api::{
-    ErrorCode, ErrorDetail, ErrorDetailRuleRefusal, FilePatch, RuleRefusalCode, WriteItem,
-    WritePending, WriteReply,
-};
+use lastdb_api::{ErrorCode, WriteItem, WritePending, WriteReply};
 
 const NO_PERMISSION: &str = "this node holds no permission to write in this database";
 const ONE_MUTATION: &str = "this node may only propose changes to this database, and a \
@@ -44,7 +41,7 @@ impl Pending {
         let payload = WriteReply::Pending(WritePending {
             status: StatusPending,
             mutation_id: self.mutation_id.to_string(),
-            submission_sequence: self.sequence,
+            submission_seq: self.sequence,
         });
         let mut response = json_ok(&payload);
         if response.status == 200 {
@@ -82,6 +79,7 @@ pub(super) async fn write_path(
     selector: Option<&str>,
 ) -> Result<(Target, WritePath), HostError> {
     let target = target(selector, host)?;
+    HostError::refuse_paused(host, &target.id).await?;
     let path = crate::log_sync::write_path(host, &target.id, &target.store)
         .await
         .map_err(|error| {
@@ -132,37 +130,30 @@ fn proposal_key(key: &lastdb_api::KeyInput) -> ProposalKey {
 
 /// The proposal document of one write item: what the node signs.
 fn document(item: WriteItem) -> Result<Vec<u8>, HostError> {
+    if item.has_file_change() {
+        return Err(bad(NO_FILE));
+    }
     let document = match item {
-        WriteItem::Create(m) => {
-            if m.file.is_some() || m.inline_file.is_some() {
-                return Err(bad(NO_FILE));
-            }
-            ProposalDocument {
-                kind: ProposalKind::Mutation,
-                schema: m.schema.0,
-                key_value: proposal_key(&m.key),
-                change: ProposalChange::Create {
-                    expected: ExpectAbsent::Absent,
-                    record: m.record.0,
+        WriteItem::Create(m) => ProposalDocument {
+            kind: ProposalKind::Mutation,
+            schema: m.schema.0,
+            key_value: proposal_key(&m.key),
+            change: ProposalChange::Create {
+                expected: ExpectAbsent::Absent,
+                record: m.record.0,
+            },
+        },
+        WriteItem::Replace(m) => ProposalDocument {
+            kind: ProposalKind::Mutation,
+            schema: m.schema.0,
+            key_value: proposal_key(&m.key),
+            change: ProposalChange::Replace {
+                expected: ExpectRevision::Revision {
+                    revision: m.revision,
                 },
-            }
-        }
-        WriteItem::Replace(m) => {
-            if !matches!(m.file, FilePatch::Absent) || !matches!(m.inline_file, FilePatch::Absent) {
-                return Err(bad(NO_FILE));
-            }
-            ProposalDocument {
-                kind: ProposalKind::Mutation,
-                schema: m.schema.0,
-                key_value: proposal_key(&m.key),
-                change: ProposalChange::Replace {
-                    expected: ExpectRevision::Revision {
-                        revision: m.revision,
-                    },
-                    record: m.record.0,
-                },
-            }
-        }
+                record: m.record.0,
+            },
+        },
         WriteItem::Delete(m) => ProposalDocument {
             kind: ProposalKind::Mutation,
             schema: m.schema.0,
@@ -188,23 +179,14 @@ fn contribution_error(error: &ContributionError) -> HostError {
         ContributionError::Forbidden => HostError::new(ErrorCode::PermissionDenied, message),
         ContributionError::Invalid => HostError::new(ErrorCode::InvalidRequest, message),
         ContributionError::Conflict => HostError::new(ErrorCode::Conflict, message),
-        ContributionError::NotCreator => rule_refusal(RuleRefusalCode::NotRecordCreator, message),
-        ContributionError::ExpectedState => {
-            rule_refusal(RuleRefusalCode::ExpectedStateMismatch, message)
-        }
+        ContributionError::NeedsUpgrade => HostError::new(ErrorCode::NeedsUpgrade, message),
+        ContributionError::NotCreator => rule_refusal(ErrorCode::NotRecordCreator, message),
+        ContributionError::ExpectedState => rule_refusal(ErrorCode::ExpectedStateMismatch, message),
     }
 }
 
 /// The member's device ran the owner's record rule on its own proposal and refused it.
 /// Nothing was signed, so nothing waits and nothing is sent.
-fn rule_refusal(code: RuleRefusalCode, message: String) -> HostError {
-    let wire = match code {
-        RuleRefusalCode::NotRecordCreator => ErrorCode::NotRecordCreator,
-        RuleRefusalCode::ExpectedStateMismatch => ErrorCode::ExpectedStateMismatch,
-    };
-    let detail = ErrorDetail::RuleRefusal(ErrorDetailRuleRefusal {
-        error: code,
-        message: message.clone(),
-    });
-    HostError::new(wire, message).with_detail(detail)
+fn rule_refusal(code: ErrorCode, message: String) -> HostError {
+    HostError::new(code, message)
 }

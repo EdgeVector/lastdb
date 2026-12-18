@@ -1,4 +1,4 @@
-"""Inline file round-trip proof on POST /v1/write and POST /v1/read."""
+"""Inline file round-trip proof on POST /app/write and POST /app/read."""
 
 import base64
 import hashlib
@@ -20,7 +20,7 @@ def _expected(name, media_type, payload):
         "name": name,
         "media_type": media_type,
         "size": len(payload),
-        "sha256": hashlib.sha256(payload).hexdigest(),
+        "blob_id": hashlib.sha256(payload).hexdigest(),
         "data": base64.b64encode(payload).decode("ascii"),
     }
 
@@ -61,7 +61,7 @@ def _run(node, folder):
     require(point["file"] is not None and point["file"]["name"] == "attachment.bin",
             "point read dropped regular file beside inline_file")
 
-    via_range = read(node, {"schema": BY_ID, "via": "bucket", "range": {"hash": "binline"}})[0]["records"]
+    via_range = read(node, {"kind": "range", "schema": BY_ID, "via": "bucket", "range": {"kind": "all", "hash": "binline"}})[0]["records"]
     require(len(via_range) == 1 and via_range[0]["inline_file"] == want1,
             "range read inline_file differs: " + repr(via_range))
 
@@ -70,15 +70,15 @@ def _run(node, folder):
         {"app_api_version": contract.APP_API_VERSION, "app": "inline-reader", "access": {"read": [BY_ID], "write": [], "extensions": []}},
     )[0]["app"]
     status, raw, _, _, _ = send_unix_request(
-        Path(node.socket).with_name("apps.sock"), "POST", "/v1/read",
-        {"reads": [{"schema": BY_ID, "key": {"hash": "inlined"}}]},
+        Path(node.socket).with_name("apps.sock"), "POST", "/app/read",
+        {"reads": [{"kind": "key", "schema": BY_ID, "key": {"hash": "inlined"}}]},
         {"Content-Type": "application/json", "X-LastDB-App": app_id},
     )
     app_inline = json.loads(raw)["results"][0]["records"][0]["inline_file"]
     require(status == 200 and app_inline == want1,
             f"app socket read did not return inline_file data: {status} {app_inline!r}")
 
-    keys_page = read(node, {"schema": BY_ID, "keys_only": True, "limit": 50})[0]
+    keys_page = read(node, {"kind": "key_list", "schema": BY_ID, "limit": 50})[0]
     require("records" not in keys_page and any(k["hash"] == "inlined" for k in keys_page["keys"]),
             "keys_only read did not omit records or missed key")
 
@@ -98,14 +98,15 @@ def _run(node, folder):
 
     # The last two bodies break the contract on purpose: a create cannot clear a file, and a
     # delete takes no file.
-    for bad_item, unchecked in (
-        ({**by_id("inline-bad", "binline", "v"), "inline_file": {"path": str(large_path)}}, False),
-        ({**by_id("inline-bad", "binline", "v"), "inline_file": None}, True),
-        ({**delete(BY_ID, {"hash": "inlined"}, rev4), "inline_file": second_link}, True),
+    # A delete has no inline_file member, so that body is unknown_fields.
+    for bad_item, unchecked, code in (
+        ({**by_id("inline-bad", "binline", "v"), "inline_file": {"path": str(large_path)}}, False, "invalid_request"),
+        ({**by_id("inline-bad", "binline", "v"), "inline_file": None}, True, "invalid_request"),
+        ({**delete(BY_ID, {"hash": "inlined"}, rev4), "inline_file": second_link}, True, "unknown_fields"),
     ):
-        status, reply = error_body(node, "/v1/write", {"mutations": [bad_item]}, unchecked=unchecked)
-        require(status == 400 and reply["error"]["code"] == "invalid_request",
-                f"invalid inline_file write was not refused: {status} {reply!r}")
+        status, reply = error_body(node, "/app/write", {"mutations": [bad_item]}, unchecked=unchecked)
+        require(status == 400 and reply["error"]["code"] == code,
+                f"invalid inline_file write was not refused with {code}: {status} {reply!r}")
 
     write(node, delete(BY_ID, {"hash": "inlined"}, rev4))
     require(stored(node, "inlined") is None, "deleted inline_file record still reads")

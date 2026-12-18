@@ -1,4 +1,4 @@
-//! Reads of the signed chain of a shared database: grants, publisher heads, and relay URLs.
+//! Reads of the signed chain of a shared database: grants, owner heads, and relay URLs.
 //!
 //! Nothing here asks a side channel. Every answer is a view of the signed-log
 //! rows the database's store keeps (`personal::cited`), for every database of this node.
@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use fold_db::fold_db_core::FoldDB;
 use lastdb_api::{
-    AnyRole, DatabasesBootstrapRelayReply, DatabasesGrantMember, DatabasesGrantsReply,
-    DatabasesHead, DatabasesHeadsReply, DatabasesRelaysReply, DatabasesReply,
+    AnyRole, DatabasesGrantMember, DatabasesGrantsReply, DatabasesHead, DatabasesHeadsReply,
+    DatabasesRelaysReply, DatabasesReply,
 };
 use mutation_log::{GrantBook, Grantee, NewestGrant};
 
@@ -21,11 +21,12 @@ use crate::host::{Host, NoDatabase};
 pub(crate) enum View {
     /// The folded grants.
     Grants,
-    /// The publisher-signed device heads.
+    /// The owner-signed device heads.
     Heads,
-    /// The signed relay URLs.
+    /// The signed relay URLs. No entry kind carries a relay list since the `relays` kind was
+    /// dropped and no row keeps one, so the list is empty.
     Relays,
-    /// The first signed relay URL.
+    /// The first signed relay URL: never held, so not found.
     BootstrapRelay,
 }
 
@@ -64,7 +65,6 @@ pub(crate) async fn read(
     host: &Host,
     selector: &str,
     view: View,
-    user_hash: String,
 ) -> Result<DatabasesReply, ChainError> {
     let (id, store) = store_of(host, selector)?;
     match view {
@@ -72,7 +72,7 @@ pub(crate) async fn read(
             let book = cited::grant_book(&store)
                 .await
                 .map_err(|_| ChainError::Unconfirmed)?;
-            Ok(DatabasesReply::Grants(grants(id, &book, user_hash)))
+            Ok(DatabasesReply::Grants(grants(id, &book)))
         }
         View::Heads => {
             let heads: Vec<DatabasesHead> = cited::heads(&store)
@@ -80,54 +80,34 @@ pub(crate) async fn read(
                 .map_err(|_| ChainError::Unconfirmed)?
                 .iter()
                 .map(|head| DatabasesHead {
-                    device_id: head.device_id.to_string(),
-                    writer_seq: head.writer_seq,
-                    entry_hash: head.entry_hash.to_hex(),
+                    stream: head.stream.to_string(),
+                    seq: head.seq,
+                    entry_id: head.entry_id.to_hex(),
                 })
                 .collect();
             Ok(DatabasesReply::Heads(DatabasesHeadsReply {
-                ok: true,
-                user_hash,
-                database_id: id,
+                database: id,
                 heads,
+                next_cursor: Some(None),
             }))
         }
-        View::Relays | View::BootstrapRelay => {
-            let urls: Vec<String> = cited::relays(&store)
-                .await
-                .map_err(|_| ChainError::Unconfirmed)?
-                .into_iter()
-                .map(|relay| relay.url)
-                .collect();
-            if matches!(view, View::Relays) {
-                return Ok(DatabasesReply::Relays(DatabasesRelaysReply {
-                    ok: true,
-                    user_hash,
-                    database_id: id,
-                    urls,
-                }));
-            }
-            let url = urls.into_iter().next().ok_or(ChainError::NotFound(
-                "no signed relays entry is held for this database",
-            ))?;
-            Ok(DatabasesReply::BootstrapRelay(
-                DatabasesBootstrapRelayReply {
-                    ok: true,
-                    user_hash,
-                    database_id: id,
-                    url,
-                },
-            ))
-        }
+        View::Relays => Ok(DatabasesReply::Relays(DatabasesRelaysReply {
+            next_cursor: None,
+            database: id,
+            urls: Vec::new(),
+        })),
+        View::BootstrapRelay => Err(ChainError::NotFound(
+            "no signed relays entry is held for this database",
+        )),
     }
 }
 
-/// `{databaseId, members, any?, any_until_ms?, entryHash?, writerSeq?}` from the folded
+/// `{database_id, members, any?, any_until_ms?, entry_hash?, writer_seq?}` from the folded
 /// grants. Each member has its strongest role in force now and `until_ms`, the
 /// latest end among its grants of that role or stronger, plus `period_ms` and
 /// `renew_until_ms` from its newest grant. A grant's fields carry the names the
 /// signed entry and the grant call give them.
-fn grants(database_id: String, book: &GrantBook, user_hash: String) -> DatabasesGrantsReply {
+fn grants(database_id: String, book: &GrantBook) -> DatabasesGrantsReply {
     let now = crate::log_sync::chain_grant::now_ms();
     let folded = book.state();
     let newest = book.newest();
@@ -136,7 +116,7 @@ fn grants(database_id: String, book: &GrantBook, user_hash: String) -> Databases
         .map(|(key, role)| {
             let (period_ms, renew_until_ms) = renewal_fields(&newest, Grantee::Member(key));
             DatabasesGrantMember {
-                node_key: key.to_hex(),
+                signer: key.to_hex(),
                 role: api_role(role),
                 until_ms: folded.end_of(&key, role).unwrap_or(0),
                 period_ms,
@@ -158,16 +138,15 @@ fn grants(database_id: String, book: &GrantBook, user_hash: String) -> Databases
         };
     let tip = book.latest();
     DatabasesGrantsReply {
-        ok: true,
-        user_hash,
-        database_id,
+        next_cursor: None,
+        database: database_id,
         members,
         any,
         any_until_ms,
         any_period_ms,
         any_renew_until_ms,
-        entry_hash: tip.map(|tip| tip.entry_hash.to_hex()),
-        writer_seq: tip.map(|tip| tip.writer_seq),
+        entry_id: tip.map(|tip| tip.entry_id.to_hex()),
+        seq: tip.map(|tip| tip.seq),
     }
 }
 

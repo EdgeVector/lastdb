@@ -13,14 +13,14 @@ use lastdb_api::{
 
 use crate::uds_client::{describe, Client};
 
-use super::managed::ManagedAppReceiptFile;
-use super::managed_manifest::InstallPlan;
+use super::managed::InstallReceipt;
+use super::managed_manifest::{InstallPlan, InstallPlanExt as _};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Register `receipt`'s access. An app that declares none is left unchanged. The app API
 /// version comes from the manifest of the active version.
-pub(super) fn register(home: &Path, receipt: &ManagedAppReceiptFile) -> Result<(), String> {
+pub(super) fn register(home: &Path, receipt: &InstallReceipt) -> Result<(), String> {
     let Some(access) = receipt.entry().access else {
         return Ok(());
     };
@@ -95,7 +95,7 @@ pub(super) fn unregister(home: &Path, app: &str) -> Result<bool, String> {
 /// Apply `new`'s grant state: register its access, or drop a prior grant if `old_restricted`.
 pub(super) fn sync_grant(
     home: &Path,
-    new: &ManagedAppReceiptFile,
+    new: &InstallReceipt,
     old_restricted: bool,
 ) -> Result<(), String> {
     if new.listing.access.is_some() {

@@ -22,6 +22,9 @@ pub use catalog::CatalogSchema;
 const MAX_ADVICE_FIELDS: usize = 512;
 
 /// One draft declaration: one entry of `lastdb-app.json` `schemas`.
+///
+/// Not a LastDB Cloud or socket route body. The CLI advisor builds this in-process;
+/// nothing serves it over HTTP. Left as a local shape (not a `lastdb_cloud_api` DTO).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SchemaAdviceRequest {
@@ -30,63 +33,23 @@ pub struct SchemaAdviceRequest {
     pub schema: DatabasesSchema,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AdviceKind {
-    CanonicalMatch,
-    SameNameDifferentMeaning,
-    NearMatch,
-    Abbreviation,
-    MissingType,
-    SuggestedClassification,
-    SimilarSchema,
-    /// A widely used non-canonical name; never auto-promoted.
-    PromotionCandidate,
+pub use lastdb_api::cli::app_outputs::{AdviceClassification, AdviceKind, SchemaProvenance};
+
+/// Catalog facts behind a finding (`lastdb_api::cli::app_outputs::AdviceEvidence`).
+pub type AdviceEvidence = lastdb_api::cli::app_outputs::AdviceEvidence<RankLinks>;
+/// One suggestion (`lastdb_api::cli::app_outputs::AdviceFinding`). No finding blocks anything.
+pub type AdviceFinding = lastdb_api::cli::app_outputs::AdviceFinding<RankLinks>;
+
+impl From<&DataClassification> for AdviceClassification {
+    fn from(label: &DataClassification) -> Self {
+        Self {
+            sensitivity_level: label.sensitivity_level,
+            data_domain: label.data_domain.clone(),
+        }
+    }
 }
 
-/// Signed registry listing behind a catalog suggestion.
-#[derive(Debug, Serialize)]
-pub struct SchemaProvenance {
-    pub app_id: String,
-    pub schema_name: String,
-    pub identity_hash: String,
-    pub source: String,
-    pub sha: String,
-    pub channel: String,
-    pub api_version: u32,
-}
-
-/// Catalog facts behind a finding. Every member is optional.
-#[derive(Debug, Default, Serialize)]
-pub struct AdviceEvidence {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub canonical_field_hash: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub suggested_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub suggested_type: Option<FieldValueType>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub suggested_classification: Option<DataClassification>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub schema: Option<SchemaProvenance>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rank_score: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rank_links: Option<RankLinks>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rank_apps: Option<Vec<String>>,
-}
-
-/// One suggestion. No finding blocks anything.
-#[derive(Debug, Serialize)]
-pub struct AdviceFinding {
-    pub kind: AdviceKind,
-    /// Field the finding is about; `None` for a schema-level finding.
-    pub field: Option<String>,
-    pub message: String,
-    pub evidence: AdviceEvidence,
-}
-
+/// Advisor findings for one draft. Same note as [`SchemaAdviceRequest`]: not a served route body.
 #[derive(Debug, Serialize)]
 pub struct SchemaAdviceResponse {
     pub findings: Vec<AdviceFinding>,
@@ -107,25 +70,28 @@ fn draft(schema: &DatabasesSchema) -> Result<Draft, String> {
             schema.fields.len()
         ));
     }
-    Ok(Draft {
-        fields: schema.fields.clone(),
-        types: schema
-            .field_types
-            .iter()
-            .map(|(name, kind)| (name.clone(), kind.clone().into()))
-            .collect(),
-        descriptions: schema
-            .field_descriptions
-            .iter()
-            .map(|(name, text)| (name.clone(), text.clone()))
-            .collect(),
-        versions: schema
-            .field_versions
-            .iter()
-            .map(|(name, version)| (name.clone(), *version))
-            .collect(),
-        classified: schema.field_classifications.keys().cloned().collect(),
-    })
+    let mut draft = Draft {
+        fields: schema.fields.keys().cloned().collect(),
+        types: HashMap::new(),
+        descriptions: HashMap::new(),
+        versions: HashMap::new(),
+        classified: BTreeSet::new(),
+    };
+    for (name, field) in &schema.fields {
+        draft
+            .types
+            .insert(name.clone(), field.field_type.clone().try_into()?);
+        if let Some(text) = &field.description {
+            draft.descriptions.insert(name.clone(), text.clone());
+        }
+        if let Some(version) = field.version {
+            draft.versions.insert(name.clone(), version);
+        }
+        if !field.classifications.is_empty() {
+            draft.classified.insert(name.clone());
+        }
+    }
+    Ok(draft)
 }
 
 fn finding(

@@ -61,7 +61,7 @@ impl Inner {
         Status {
             head: self.head,
             acked: state.map_or(0, |state| state.acked),
-            opened_frontier: state.map_or(0, |state| state.opened_frontier),
+            opened_frontier: state.map_or(0, |state| state.opened_head),
             snapshot_required: state.map_or(self.history, |state| state.snapshot_required),
             gap: self.blocked,
         }
@@ -82,7 +82,7 @@ impl Inner {
                 return Err(Error::Gap);
             }
             let meta = Meta {
-                sequence,
+                seq: sequence,
                 file_sha256: note.file.as_deref().map(lastdb_model::hex::sha256_hex),
                 file_bytes: note.file.as_ref().map_or(0, Vec::len) as u64,
             };
@@ -123,7 +123,7 @@ impl Inner {
 pub(super) fn fresh(opened: u64, snapshot_required: bool) -> State {
     State {
         version: STATE_VERSION,
-        opened_frontier: opened,
+        opened_head: opened,
         acked: 0,
         snapshot_required,
         upload: None,
@@ -150,7 +150,7 @@ pub(super) fn read_page(
                 if !sha_ok(&sha256) {
                     return Err(Error::Gap);
                 }
-                let path = files::path(dir, meta.sequence);
+                let path = files::path(dir, meta.seq);
                 files::check(&path, meta.file_bytes)?;
                 Some(EntryFile {
                     path,
@@ -162,7 +162,7 @@ pub(super) fn read_page(
         };
         held = held.saturating_add(weight);
         items.push(Entry {
-            sequence: meta.sequence,
+            sequence: meta.seq,
             signed,
             file,
         });

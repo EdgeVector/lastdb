@@ -10,9 +10,8 @@ use std::time::Duration;
 use fold_db::access::AccessContext;
 use lastdb_api::{
     AcceptDatabaseLinkRequest, AppDeclareSchemaRequest, CreateDatabaseRequest, DatabaseSelector,
-    DatabaseWriteStatusRequest, DatabasesAcceptLinkRequest, DatabasesCreateRequest,
-    DatabasesDeclareRequest, DatabasesRequest, DatabasesSchemasRequest,
-    DatabasesWriteStatusRequest, Error, ErrorCode, ListSchemasQuery,
+    DatabasesAcceptLinkRequest, DatabasesCreateRequest, DatabasesDeclareRequest, DatabasesRequest,
+    DatabasesSchemasRequest, DatabasesWriteStatusRequest, Error, ErrorCode, ListSchemasQuery,
 };
 
 use super::{bad, ok};
@@ -71,38 +70,38 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
     let budget = handler_timeout();
     Ok(match request {
         DatabasesRequest::List(_) => {
-            let reply = owner(ctx, budget, database_owned::list(ctx, host)).await?;
-            ok::<DatabasesRoute>(super::databases_contact::list_with_contact(
-                reply,
-                bound.as_deref(),
-                host,
-            )?)
+            let reply = owner(ctx, budget, database_owned::list(host)).await?;
+            ok::<DatabasesRoute>(bound_list(reply, bound.as_deref()))
         }
         DatabasesRequest::Create(request) => {
             let body = create_body(request)?;
             let key = req.header(lastdb_api::limits::headers::IDEMPOTENCY_KEY);
-            let created = database_owned::create(body, key, ctx, host);
+            let created = database_owned::create(body, key, host);
             ok::<DatabasesRoute>(owner(ctx, budget, created).await?)
         }
         DatabasesRequest::Accept(request) => {
-            let accepted = database_owned::accept(accept_body(request)?, ctx, host);
+            let accepted = database_owned::accept(accept_body(request)?, host);
             ok::<DatabasesRoute>(owner(ctx, budget, accepted).await?)
         }
         DatabasesRequest::Schemas(request) => {
             let (id, query) = schemas_query(&request, host)?;
             let listed = database_routes::within(&id, false, host, async {
-                schema_routes::list_schemas(&query, ctx, host)
+                schema_routes::list_schemas(&query, host)
             });
             let reply = owner(ctx, budget, listed).await?;
             ok::<DatabasesRoute>(super::schema_metadata::restrict(reply))
         }
         DatabasesRequest::DeclareSchema(request) => {
+            crate::exec::declared_members::known_schema_members(&req.body, &request.schema)
+                .map_err(|message| {
+                    super::refused_body(format!("invalid databases body: {message}"))
+                })?;
             let (id, body, caller) = declare_body(request, req, host)?;
             let declared = database_routes::within(
                 &id,
                 true,
                 host,
-                schema_declare::declare(body, caller.as_deref(), ctx, host),
+                schema_declare::declare(body, caller.as_deref(), host),
             );
             // declare_schema uses the admin budget the owner route uses. The route
             // wrapper is longer, so this deadline is the one that answers.
@@ -110,7 +109,7 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
         }
         DatabasesRequest::ShareLink(request) => {
             let id = database_id(request.database.as_ref(), host)?;
-            let linked = async { database_share::share_link(&id, ctx, host) };
+            let linked = async { database_share::share_link(&id, host) };
             ok::<DatabasesRoute>(owner(ctx, budget, linked).await?)
         }
         DatabasesRequest::WriteStatus(request) => {
@@ -153,7 +152,7 @@ fn create_body(request: DatabasesCreateRequest) -> Result<CreateDatabaseRequest,
     required(&request.name, "name")?;
     Ok(CreateDatabaseRequest {
         name: request.name,
-        database_id: request.database_id,
+        database: request.database,
     })
 }
 
@@ -173,6 +172,7 @@ fn schemas_query(
 ) -> Result<(String, ListSchemasQuery), HostError> {
     let id = database_id(request.database.as_ref(), host)?;
     let query = ListSchemasQuery {
+        database: None,
         include_full: request.include_full,
         include_definition_ids: request.include_definition_ids,
         include_definitions: None,
@@ -187,7 +187,7 @@ fn declare_body(
     host: &Host,
 ) -> Result<(String, AppDeclareSchemaRequest, Option<String>), HostError> {
     // The databases extension is the permission. The read and write lists
-    // govern /v1/read and /v1/write. A missing or empty name is the owner
+    // govern /app/v6/read and /app/v6/write. A missing or empty name is the owner
     // handler's refusal, and that handler requires the namespace to match app_id.
     // Cross-namespace `field_keys` rules (preserving installed marks, additive
     // sparse keys, refusing conflicting edits with 403) are enforced canonically
@@ -212,6 +212,7 @@ fn declare_body(
     }
     let id = database_id(request.database.as_ref(), host)?;
     let body = AppDeclareSchemaRequest {
+        database: None,
         app_id,
         schema: request.schema,
         intent: request.intent,
@@ -237,13 +238,10 @@ fn declared_app_id(app_id: Option<String>) -> Result<String, HostError> {
 fn write_status_body(
     request: DatabasesWriteStatusRequest,
     host: &Host,
-) -> Result<(String, DatabaseWriteStatusRequest), HostError> {
+) -> Result<(String, String), HostError> {
     required(&request.mutation_id, "mutation_id")?;
     let id = database_id(request.database.as_ref(), host)?;
-    let body = DatabaseWriteStatusRequest {
-        mutation_id: request.mutation_id,
-    };
-    Ok((id, body))
+    Ok((id, request.mutation_id))
 }
 
 /// The id of the database `selector` names, or the default database's.
@@ -260,4 +258,19 @@ pub(super) fn database_id(
         Some(_) => Err(bad("invalid database identifier")),
         None => Ok(host.owned.default_id().to_owned()),
     }
+}
+
+/// The database list of one socket. A bound app socket sees only its database, as the
+/// default one.
+fn bound_list(
+    mut reply: lastdb_api::DatabasesListReply,
+    bound: Option<&str>,
+) -> lastdb_api::DatabasesListReply {
+    if let Some(bound) = bound {
+        reply.databases.retain(|row| row.id == bound);
+        if let Some(row) = reply.databases.first_mut() {
+            row.default = Some(true);
+        }
+    }
+    reply
 }

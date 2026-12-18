@@ -45,6 +45,11 @@ def load(path):
 CADENCE_START = date(2026, 12, 14)
 
 
+# While this file exists, no stable release publishes (the unified protocol waits for move day).
+# It is the one hold for every stable path: the tap receiver only accepts candidates this plan made.
+STABLE_HOLD = Path(__file__).resolve().parent / "stable-hold.txt"
+
+
 def cadence_due(today):
     days = (today - CADENCE_START).days
     return days >= 0 and days % 14 == 0
@@ -59,6 +64,11 @@ def make(output):
     if _capture(["git", "status", "--porcelain"]).strip():
         raise ValueError("Release source must be clean")
     off_week = event == "schedule" and not cadence_due(datetime.now(timezone.utc).date())
+    if publish and not off_week and STABLE_HOLD.exists():
+        raise SystemExit("Stable release held: scripts/release/stable-hold.txt exists. "
+                         "Stable releases are held until move day for the unified protocol (Tom's call). "
+                         "Nightly and next are not affected. Lift it by deleting that file in a PR to main.\n\n"
+                         + STABLE_HOLD.read_text())
     if publish and not off_week:
         # Stop at once when a gate of this source was cancelled or failed; wait only for running gates.
         choose_source(source)
@@ -66,8 +76,9 @@ def make(output):
     match = re.search(r'^\s*version "(\d+)\.(\d+)\.(\d+)"', base64.b64decode(formula["content"]).decode(), re.M)
     if match is None:
         raise ValueError("The stable formula has no explicit numeric version")
-    from stable_versions import choose
-    version = choose(".".join(match.groups()), source, os.environ["GITHUB_RUN_ID"])
+    from stable_versions import choose, source_floor
+    floor = source_floor(_capture(["git", "rev-parse", "--show-toplevel"]).strip())
+    version = choose(".".join(match.groups()), source, os.environ["GITHUB_RUN_ID"], floor)
     plan = {"repository": "EdgeVector/lastdb", "source": source, "version": version,
             "base": os.environ.get("BASE_SHA") or _capture(["git", "rev-parse", "HEAD^"]).strip(),
             "tag": "v" + version, "publish": publish, "event_name": event,
@@ -145,7 +156,8 @@ def smoke_release(plan_path, bundles, output):
     write_json(output / "smoke.json", {
         "schema": "lastdb.stable.smoke.v1", "source": plan["source"], "version": plan["version"],
         "target": TARGET, "bundle_sha256": digest(bundle), **signature,
-        "api_version": version["api_version"], "home_format": HOME_FORMAT,
+        "api_version": version["api_version"], "app_api_version": version["app_api_version"],
+        "home_format": HOME_FORMAT,
         "started_at": started.isoformat(), "ended_at": datetime.now(timezone.utc).isoformat(),
         "duration_seconds": round(duration, 1),
         "checks": {name: True for name in checks}, "passed": True,

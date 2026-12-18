@@ -1,5 +1,13 @@
 # @lastdb/app-sdk
 
+Use `connectApp()` for app operations and `connectOwner()` for administrative tools.
+The original `connect()` and `LastDbClient` retain access to both method sets.
+Both honor the launcher socket. Without an explicit socket, app clients select
+the app socket and owner clients select the owner socket. The node enforces
+permissions on each socket. Administrative calls first request the owner API
+version and require an exact match. Health and version discovery remain available
+on a mismatch. App operations do not depend on the owner version.
+
 The runtime SDK for LastDB apps. A dependency-free TypeScript client over a
 node's Unix socket.
 
@@ -9,22 +17,23 @@ OpenAPI documents (`contracts/snapshots/lastdb-app-api.openapi.json` and
 
 - `src/contract.generated.ts`: every request and reply type, the versions and the limits;
 - `src/contract.schemas.generated.ts`: the schemas as data, which the client checks every
-  request and every reply against (every object is closed);
+  request and reply against. Requests are strict. Replies can carry extra fields.
 - `src/client.generated.ts`: `LastDbClient` with one method for each route and one for each
-  action of `/v1/x/databases` and `/v1/x/mailbox`, the headers each route declares, one error
+  action of `/app/v6/x/databases` and `/app/v6/x/mailbox`, the headers each route declares, one error
   class for each refusal code, the retry policy, the read and write list limits, and the socket
   rule.
 
-The only hand-written code is `src/transport.ts`, which moves the bytes of one request over the
-socket, and `src/index.ts`. The generated files are not committed: `npm run generate` writes
+The hand-written code includes the socket transport, request-option negotiation and public
+exports. The generated files are not committed: `npm run generate` writes
 them (it runs `python3 ../scripts/ci/ts_sdk_gen.py --write`, so building needs Python 3 and the
 workspace), and `build`, `typecheck`, `lint` and `prepack` run it first. The npm package holds the
 compiled `dist/`, so an app that installs it needs neither. The Rust client `lastdb_app_client` is generated from the same documents and has the
 same methods.
 
-There is one protocol version. `LASTDB_API_VERSION` and `LASTDB_APP_API_VERSION` must equal the
-node's `api_version` and `app_api_version` exactly; `checkVersion()` checks both and throws
-`NodeVersionError` otherwise. There is no supported range.
+An app checks one version. `LASTDB_APP_API_VERSION` must equal the node's `app_api_version`
+exactly; `checkVersion()` asks `GET /app/v6/version`, checks it and throws `NodeVersionError` otherwise. There is no supported
+range. The node's `api_version` identifies its owner API. The SDK has its
+own semantic version. SDK 7.9.0 speaks App API 6 and Owner API 2.
 
 ## Install
 
@@ -32,8 +41,11 @@ For a new app, start with [Build and publish a LastDB app](https://github.com/Ed
 For an existing app, install the exact version from npm and commit the lockfile.
 
 ```bash
-bun add --exact @lastdb/app-sdk@1.0.0
+bun add --exact @lastdb/app-sdk@7.9.0
 ```
+
+The SDK reports `needs_upgrade` as `NeedsUpgradeError`. Prompt the user to
+upgrade LastDB before retrying the write.
 
 See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)
 for how the package is built and released.
@@ -46,26 +58,21 @@ advisor:
 ```sh
 lastdb app new my-app
 lastdb app review lastdb-app.json --env prod
-lastdb app plan examples/schema-advisor/issue.json --id issue_id \
-  --ordered project_id issue_created_at --env prod
-lastdb app recommend examples/schema-advisor/issue.json \
-  --queries examples/schema-advisor/issue-queries.json --env prod
 ```
 
 `lastdb app review` fetches and verifies the signed registry rank file (falling
 back to offline built-in vocabulary advice if the rank file cannot be reached),
-then reviews field names and types against the canonical vocabulary. Put the
-resulting declaration in `lastdb-app.json`. Publish prints the same advice as
+then reviews field names and types against the canonical vocabulary. Publish prints the same advice as
 warnings; it never blocks on them.
 
 ## Quickstart
 
 ```ts
-import { connect } from '@lastdb/app-sdk';
+import { connectApp } from '@lastdb/app-sdk';
 
-// Uses socketPath when passed, else LASTDB_SOCKET_PATH, else owner.sock inside
+// Uses socketPath when passed, else LASTDB_SOCKET_PATH, else apps.sock inside
 // LASTDB_HOME (default ~/.lastdb). The app id defaults to LASTDB_APP.
-const db = connect({ appId: 'my-app' });
+const db = connectApp({ appId: 'my-app' });
 await db.checkVersion();
 
 await db.write({
@@ -80,14 +87,14 @@ await db.write({
 });
 
 const { results: [page] } = await db.read({
-  reads: [{ schema: 'my-app/Concept', key: { hash: 'c1' } }],
+  reads: [{ kind: 'key', schema: 'my-app/Concept', key: { hash: 'c1' } }],
 });
 if (page !== undefined && 'records' in page) {
   console.log(page.records[0]);
 }
 ```
 
-`connect()` throws a `TransportError` when no socket is at the path; `new LastDbClient(options)`
+`connectApp()` throws a `TransportError` when no socket is at the path; `new AppClient(options)`
 checks nothing until the first call.
 
 ## Run a local org
@@ -101,13 +108,13 @@ lastdb dev exec writer -- npm run dev -- --port 3001
 lastdb dev exec reader -- npm run dev -- --port 3002
 ```
 
-The org uses the preset from your installed People source when available. On a fresh installation the CLI fetches its pinned People revision with Git once.
+The org uses the preset from your installed People source when available. Otherwise the CLI fetches, with Git once, the People release that the registry lists for this build's app API (`--channel stable` by default; `--channel next` for a release before stable).
 For a checkout use `lastdb dev up --preset org --people-source /path/to/people`.
 The owner, writer, contributor and reader are real nodes. Each gets a fresh
 identity, its own home and app state, and uses the CLI's bundled loopback relay.
 Python 3 is required. Once People is available, setup and sync run locally.
 
-Run one app in each terminal. The ordinary `connect({appId})` selects that
+Run one app in each terminal. The ordinary `connectApp({appId})` selects that
 terminal's node. Use `process.env.LASTDB_DEV_DATABASE_ID` as the `database`
 on each read and write. There is no global change of active identity.
 A `writer` holds a `write` grant and writes directly as `applied` on its own
@@ -172,17 +179,17 @@ with the status of its command.
 `databasesListAction({ action: 'list' })` returns every database of the node, one
 `DatabasesListItem` each. A row says what this node's key may do there (`may`), the role the
 grants give it (`role`), and whether a call that names no database reaches it (`default`).
-`databasesCreateAction({ action: 'create', name, database_id? })` creates or joins a database.
-`database_id` joins a database that another device of the same owner created; its writes answer
-503 `birth_pending` until the birth arrives from the relay (the client sends them again). Name
+`databasesCreateAction({ action: 'create', name, database? })` creates or joins a database.
+`database` (an id) joins a database that another device of the same owner created; its writes answer
+503 `creation_pending` until the birth arrives from the relay (the client sends them again). Name
 the database with the `database` field of each read, write and action, or omit it for the
 default database.
 
 ```ts
-const root = connect({ appId: 'photos' });
+const root = connectApp({ appId: 'photos' });
 const { database } = await root.databasesCreateAction({ action: 'create', name: 'photo-drafts' });
 const { results: [album] } = await root.read({
-  reads: [{ database: database.id, schema: 'photos/Album', key: { hash: 'vacation' } }],
+  reads: [{ kind: 'key', database: database.id, schema: 'photos/Album', key: { hash: 'vacation' } }],
 });
 ```
 
@@ -197,7 +204,7 @@ Point both at the same LastDB home. The People client returns the database ID.
 
 Every database is read with `read` and written with `write`, with `database` set to its ID. A
 key that may write directly gets a `WriteResult` (`status: 'applied'`). A key that may only
-propose gets a `WritePending` (`status: 'pending'`, `mutation_id`, `submission_sequence`): the
+propose gets a `WritePending` (`status: 'pending'`, `mutation_id`, `submission_seq`): the
 node signed a proposal of the one mutation and wrote no record. A key that may do neither is
 refused with `AppApiError` 403 `permission_denied`. A change the record rule of the database
 would not accept is refused at once with `not_record_creator` (403) or
@@ -212,8 +219,8 @@ import { randomUUID } from 'node:crypto';
 
 const idempotencyKey = randomUUID();
 const answer = await recipient.write({
+  database: albumDatabaseId,
   mutations: [{
-    database: albumDatabaseId,
     schema: 'social/Comment',
     op: 'create',
     key: { hash: 'photo-7', range: idempotencyKey },
@@ -241,7 +248,9 @@ Every method is generated. A method takes the route's path parameters first, the
   `databasesCreateAction`, `databasesGrantAction`, ...) and `mailbox<Action>Action`
   (`mailboxSignAction`, `mailboxSealAction`, ...). Each returns the reply type of its action.
 - The owner socket routes, named by their operation id: `version`, `status`, `listSchemas`,
-  `getSchema(name)`, `databasesCreate`, `databaseListSchemas(database)`, ...
+  `getSchema(name)`, `databasesCreate`, ... A schema or store route names a database in its
+  request: `listSchemas({ database })`, `appsDeclareSchema({ database, app_id, schema })`. Omit
+  `database` for the default database.
 - `checkVersion()` and `withAppId(appId)`.
 
 An app started by the LastDB launcher runs on the app socket. The launcher sets
@@ -257,14 +266,34 @@ per-item error is returned, not thrown; `apiError(200, result.error)` gives its 
 place; a result that is still a refusal after the last run is returned. A
 write item is `WriteCreate`, `WriteReplace` or `WriteDelete`, chosen by `op`.
 
-A read list over `APP_API_READS_PER_REQUEST` or a write list over
-`APP_API_MUTATIONS_PER_REQUEST` is sent as several calls, in order, and the replies are joined.
-Such a list is not atomic: when a part fails, the client throws a `SplitCallError` whose
-`completed` counts the items committed before that part and whose `cause` is the failure.
+A read list over `APP_API_READS_PER_REQUEST` is sent as several calls, in order, and the replies
+are joined. Such a list is not atomic: when a part fails, the client throws a `SplitCallError`
+whose `completed` counts the items answered before that part and whose `cause` is the failure.
+A write list over `APP_API_MUTATIONS_PER_REQUEST` is refused with a `ContractMismatchError` before
+anything is sent: a write is one atomic request.
 The other limits are exported as `APP_API_READ_PAGE_DEFAULT`, `APP_API_READ_PAGE_CAP`,
 `APP_API_CHANGES_PAGE_DEFAULT`, `APP_API_CHANGES_PAGE_CAP`, `APP_API_CHANGES_KEPT`,
 `APP_API_MANIFEST_ACCESS_ENTRIES` and `APP_API_MAX_BODY_BYTES`. Every value of a closed string
 enum is exported as `<Name>Values`, for example `ErrorCodeValues`.
+
+### Edit a record
+
+Pass the complete row from a read, with the same schema and database. For example,
+
+```ts
+await client.update({ schema: 'notes/Note', current: row, set: { title: 'Plan' }, remove: ['color'] });
+```
+
+The SDK preserves every other field and both attachments. It sends one replacement
+using the original key and revision. If the revision has changed locally, the
+caller gets a conflict. Each named field is replaced in full. Use `remove` to
+drop a field and `set: { color: null }` to store null if the schema permits it.
+
+The client rejects non-finite record numbers and integers outside
+−9,007,199,254,740,991 through 9,007,199,254,740,991 on reads and writes,
+including nested values. A `ContractMismatchError` names the field. Use strings
+for large identifiers from the start. Converting an already rounded number to
+a string cannot restore its original digits.
 
 ## Errors
 
@@ -277,15 +306,17 @@ enum is exported as `<Name>Values`, for example `ErrorCodeValues`.
 - `TransportError`: no socket, a timeout, or a broken connection.
 - `SplitCallError`: one part of a split list failed.
 
-A retryable refusal (`RETRYABLE_CODES`: `busy`, `upgrading`, `birth_pending`, `key_filling`,
-...) is sent again after `Retry-After`, or after a doubling delay, up to `RETRY_POLICY.attempts`
-runs. Pass `retry: NO_RETRY` to send once. A transport failure is never sent again: a write's
-outcome is then unknown.
+A retryable refusal (`RETRYABLE_CODES`: `busy`, `upgrading`, `creation_pending`, `key_filling`,
+...) is retried up to `RETRY_POLICY.attempts` total attempts. The wait comes from
+`retry_after_ms`, then `Retry-After`, then an increasing delay. A batch waits for the
+longest delay among failed items. If the wait exceeds `maxWaitMs`, the client returns
+the refusal. Pass `retry: NO_RETRY` to send once. A transport failure leaves the
+outcome unknown and stops automatic retries.
 
 ```ts
 import { ConflictError } from '@lastdb/app-sdk';
 
-const { results: [page] } = await db.read({ reads: [{ schema: 'notes/Note', key: { hash: 'n1' } }] });
+const { results: [page] } = await db.read({ reads: [{ kind: 'key', schema: 'notes/Note', key: { hash: 'n1' } }] });
 const current = page !== undefined && 'records' in page ? page.records[0] : undefined;
 if (current !== undefined && current.key.hash !== null) {
   try {

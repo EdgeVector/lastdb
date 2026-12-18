@@ -3,8 +3,6 @@
 
 use std::time::Duration;
 
-use mutation_log::SignedEntry;
-
 use super::super::{member_streams, Ctx};
 use super::{apply_entry, Applied, Cursor};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream, BEHIND_THE_TRIM};
@@ -29,7 +27,7 @@ pub(in crate::log_sync::personal) async fn reads_behind(
     each: Duration,
 ) -> Result<Option<bool>, String> {
     let members = member_streams::members(ctx).await?;
-    let owner = std::slice::from_ref(&ctx.publisher_hex);
+    let owner = std::slice::from_ref(&ctx.owner_hex);
     for writers in [owner, members.as_slice()] {
         let mut streams = Vec::new();
         for writer in writers {
@@ -58,8 +56,8 @@ async fn behind_on(
         .iter()
         .filter(|stream| {
             !(stream.is(&ctx.node_hex, &ctx.device_hex)
-                || stream.is(&ctx.publisher_hex, &ctx.birth_device_hex)
-                || stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex))
+                || stream.is(&ctx.owner_hex, &ctx.creation_device_hex)
+                || stream.is(&ctx.owner_hex, &ctx.snapshot_device_hex))
         })
         .collect();
     if read.is_empty() {
@@ -73,7 +71,7 @@ async fn behind_on(
         .await
         .map_err(|error| format!("the stream heads could not be read: {error}"))?;
     for (stream, head) in read.iter().zip(heads) {
-        if head.as_ref().is_some_and(|held| held.frozen) {
+        if head.as_ref().is_some_and(|held| held.paused) {
             continue;
         }
         let held = head.map_or(0, |held| held.seq);
@@ -83,7 +81,7 @@ async fn behind_on(
         let next = client.read(
             &ctx.database_id,
             &stream.writer,
-            Some(&stream.device_id),
+            Some(&stream.stream),
             held + 1,
             None,
             1,
@@ -117,7 +115,7 @@ pub(in crate::log_sync::personal) async fn apply_spooled(
     let mut applied = Applied::default();
     loop {
         let after = cursor.head.as_ref().map_or(0, |head| head.seq);
-        if after >= through || cursor.head.as_ref().is_some_and(|head| head.frozen) {
+        if after >= through || cursor.head.as_ref().is_some_and(|head| head.paused) {
             return Ok(());
         }
         let runtime = std::sync::Arc::clone(&ctx.runtime);
@@ -134,16 +132,16 @@ pub(in crate::log_sync::personal) async fn apply_spooled(
             if item.sequence > through {
                 return Ok(());
             }
-            let entry: SignedEntry = serde_json::from_slice(&item.signed)
+            let entry = mutation_log::SignedEntry::from_frame(&item.signed)
                 .map_err(|_| "a spool entry is not a signed entry of this device".to_owned())?;
             cursor.spooled = item.file.map(|file| file.path);
-            if !apply_entry(ctx, client, &mut cursor, &entry, &mut applied).await? {
+            if !apply_entry(ctx, Some(client), &mut cursor, &entry, &mut applied).await? {
                 return Err(
                     "an entry this device signed cites an entry the restored store does not hold yet"
                         .into(),
                 );
             }
-            if cursor.head.as_ref().is_some_and(|head| head.frozen) {
+            if cursor.head.as_ref().is_some_and(|head| head.paused) || !applied.held.is_empty() {
                 return Ok(());
             }
         }

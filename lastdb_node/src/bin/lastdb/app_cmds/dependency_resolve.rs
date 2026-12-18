@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app_registry_index::{
-    managed::{ManagedAppReceiptFile, ReceiptExt},
+    managed::{InstallReceipt, ReceiptExt},
     ListEntry, Resolution,
 };
 use app_identity_crypto::DependencyRequirements;
@@ -28,7 +28,7 @@ type Selected = BTreeMap<String, Resolution>;
 type Requirements = BTreeMap<String, Vec<Constraint>>;
 
 pub(super) fn resolve(
-    installed: &BTreeMap<String, ManagedAppReceiptFile>,
+    installed: &BTreeMap<String, InstallReceipt>,
     available: Vec<Resolution>,
     requested: &[String],
     opts: &ResolveOptions<'_>,
@@ -56,10 +56,10 @@ pub(super) fn resolve(
                 .and_then(|rows| {
                     rows.iter().find(|row| {
                         row.entry.sha == r.sha
-                            && row.entry.app_version == r.version
+                            && row.entry.app_version == r.app_version
                             && row.entry.source == r.listing.source
                             && row.entry.publisher_key == r.publisher
-                            && row.entry.channel == r.channel
+                            && row.entry.channel == r.channel.name()
                             && row.entry.access == r.entry().access
                             && row.entry.dependency_requirements().ok()
                                 == r.entry().dependency_requirements().ok()
@@ -87,7 +87,7 @@ pub(super) fn resolve(
                 missing.insert(app.clone());
                 return Err(format!(
                     "installing '{app}' would downgrade {}; choose a compatible release explicitly",
-                    prior.version
+                    prior.app_version
                 ));
             }
         }
@@ -109,12 +109,12 @@ fn root_channel<'a>(app: &str, opts: &'a ResolveOptions<'a>) -> &'a str {
         .map_or(opts.channel, String::as_str)
 }
 
-fn receipt_resolution(receipt: &ManagedAppReceiptFile) -> Resolution {
+fn receipt_resolution(receipt: &InstallReceipt) -> Resolution {
     Resolution {
         entry: receipt.entry(),
         index: receipt.index.clone(),
         raw_base: None,
-        trust: receipt.trust.clone(),
+        trust: receipt.trust_label(),
         tarball: None,
         key_rotations: Vec::new(),
         revocations: Vec::new(),
@@ -172,7 +172,7 @@ fn matches(entry: &ListEntry, requirements: &[Constraint]) -> Result<bool, Strin
 fn permitted_for(
     app: &str,
     row: &Resolution,
-    installed: Option<&ManagedAppReceiptFile>,
+    installed: Option<&InstallReceipt>,
     roots: &BTreeSet<String>,
     opts: &ResolveOptions<'_>,
     parent_channels: &BTreeSet<&str>,
@@ -194,7 +194,7 @@ fn permitted_for(
             }
         },
         |prior| {
-            row.entry.channel == prior.channel
+            row.entry.channel == prior.channel.name()
                 && crate::app_registry_index::check_publisher(Some(prior), row, None).is_ok()
                 && (allow_downgrade || !cmp_entry_version(&row.entry, &prior.entry()).is_lt())
         },

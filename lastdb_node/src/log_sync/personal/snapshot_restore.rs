@@ -2,7 +2,7 @@
 //!
 //! A restore lists the owner's streams on the relay. When the snapshot stream has
 //! an entry, the newest one is read and checked (the relay keeps that one only): its signature is the owner's, it
-//! is on the snapshot stream of this database, and it cites the birth. The
+//! is on the snapshot stream of this database, and it cites the creation. The
 //! manifest it names is fetched and checked against the digest and length in the
 //! entry, and each file is fetched and checked against the digest and length in
 //! the manifest. The files go into the data directory of the new home while no
@@ -20,9 +20,9 @@ use std::time::Instant;
 
 use app_identity_crypto::SigningKey;
 use fold_db::storage::disk_backup::accepted::OwnStream;
-use mutation_log::{entry_hash, DatabaseId, NodeKey, SnapshotThrough};
+use mutation_log::{DatabaseId, NodeKey, SnapshotThrough};
 
-use super::member_birth;
+use super::member_creation;
 use super::snapshot_entry::{read_verified_head, SnapshotStream};
 use super::snapshot_known::{self as known, Taken};
 use super::snapshot_manifest::{self as manifest, Manifest, MANIFEST_LIMIT};
@@ -35,27 +35,27 @@ use crate::log_sync::relay::RelayClient;
 #[derive(Clone)]
 pub struct SnapshotBase {
     /// The sequence number of the `snapshot` entry on the snapshot stream.
-    pub snapshot_seq: u64,
+    pub seq: u64,
     /// Files installed.
     pub files: usize,
     /// Total length of the files.
     pub bytes: u64,
     /// Milliseconds spent fetching and installing the files.
     pub download_ms: u64,
-    pub(super) publisher: NodeKey,
-    /// The hash of the birth that the snapshot was verified and installed under.
-    pub(super) birth_hash: String,
+    pub(super) owner: NodeKey,
+    /// The hash of the creation that the snapshot was verified and installed under.
+    pub(super) creation_entry_id: String,
     pub(super) through: Vec<SnapshotThrough>,
     /// When the snapshot entry was signed, the digest of its manifest, and the relay it came from.
     pub(super) taken_at_ms: u64,
-    pub(super) manifest_sha256: String,
+    pub(super) manifest_blob_id: String,
     pub(super) relay: String,
 }
 
 impl SnapshotBase {
-    /// The hash (hex) of the birth this snapshot was verified under.
-    pub(super) fn birth_hash(&self) -> &str {
-        &self.birth_hash
+    /// The hash (hex) of the creation this snapshot was verified under.
+    pub(super) fn creation_entry_id(&self) -> &str {
+        &self.creation_entry_id
     }
 
     /// The number of streams the snapshot covers.
@@ -68,77 +68,97 @@ impl SnapshotBase {
     /// (`<node key hex>:<device id hex>`). `None` when it holds no entry of it.
     pub(super) fn through_of(&self, name: &str) -> Option<u64> {
         self.through.iter().find_map(|position| {
-            let stream = position.stream_id(self.publisher);
-            let held = format!("{}:{}", stream.node_key.to_hex(), stream.device_id.to_hex());
-            (held == name).then_some(position.writer_seq)
+            let stream = position.stream_id(self.owner);
+            let held = format!("{}:{}", stream.signer.to_hex(), stream.stream.to_hex());
+            (held == name).then_some(position.seq)
         })
     }
 }
 
 /// Fetch the newest snapshot of the database `database_id` of the node with `seed` and
-/// install its files into `home/databases/<id>/data`. The birth comes from the relay and is
+/// install its files into `home/databases/<id>/data`. The creation comes from the relay and is
 /// verified: signed by the database key, owned by this node's key. The caller compares its hash
-/// with the birth the database runs with ([`SnapshotBase::birth_hash`]). `None` when the relay holds no birth or no
+/// with the creation the database runs with ([`SnapshotBase::creation_entry_id`]). `None` when the relay holds no creation or no
 /// snapshot of it, and then nothing is written. The store of the database must not be open.
 pub(super) async fn install_newest_snapshot(
     home: &Path,
     seed: &[u8; 32],
     relay_url: &str,
     database_id: &str,
+    inventory: Option<&mut super::recovery_inventory::Inventory>,
 ) -> Result<Option<SnapshotBase>, String> {
     let signing_key = SigningKey::from_bytes(seed);
     let node_hex = NodeKey::from_bytes(signing_key.verifying_key().to_bytes()).to_hex();
     let database = DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?;
-    let device_id = device::device_id(home)?;
-    let client = RelayClient::new(relay_url, signing_key, node_hex.clone(), &device_id)?;
+    let stream = device::device_id(home)?;
+    let client = RelayClient::new(relay_url, signing_key, node_hex.clone(), &stream)?;
     let streams = match client.streams(database_id, &node_hex).await {
         Err(error) if super::is_unborn_403(&error) => return Ok(None),
         result => result?,
     };
-    // The birth stream holds only the birth, so a stream with more entries is not asked for it.
+    // The creation stream holds only the creation, so a stream with more entries is not asked for it.
     let only_one: Vec<bool> = streams.iter().map(|stream| stream.head_seq != 1).collect();
-    let Some((_, birth)) =
-        member_birth::fetch(&client, database_id, &node_hex, &streams, &only_one).await?
+    let Some((_, creation)) =
+        member_creation::fetch(&client, database_id, &node_hex, &streams, &only_one).await?
     else {
         return Ok(None);
     };
-    let snapshot_device =
-        crate::database_birth::shared_snapshot_device(birth.header().device_id, database_id);
+    let snapshot_device = mutation_log::SNAPSHOT_STREAM;
     let snapshot_device_hex = snapshot_device.to_hex();
     let stream = SnapshotStream {
         database_id,
         database,
         node_hex: &node_hex,
-        node_key: birth.header().node_key,
+        signer: creation.header().signer,
         device: snapshot_device,
         device_hex: &snapshot_device_hex,
-        birth_hash: entry_hash(&birth).map_err(|error| error.to_string())?,
+        creation_entry_id: creation.id(),
     };
     let data = crate::host::owned::Tables::data_dir(home, database_id);
-    install_database_snapshot(&data, &stream, &client, &streams).await
+    install_with_inventory(
+        &data,
+        &stream,
+        &client,
+        &streams,
+        inventory.map(|out| (seed, out)),
+    )
+    .await
 }
 
 /// Install a verified database snapshot into a fresh directory. The caller selects
-/// the store destination, relay credentials, publisher, birth and snapshot stream.
+/// the store destination, relay credentials, owner, creation and snapshot stream.
 pub(super) async fn install_database_snapshot(
     data: &Path,
     stream: &SnapshotStream<'_>,
     client: &RelayClient,
     streams: &[crate::log_sync::relay::StreamHead],
 ) -> Result<Option<SnapshotBase>, String> {
+    install_with_inventory(data, stream, client, streams, None).await
+}
+
+async fn install_with_inventory(
+    data: &Path,
+    stream: &SnapshotStream<'_>,
+    client: &RelayClient,
+    streams: &[crate::log_sync::relay::StreamHead],
+    inventory: Option<(&[u8; 32], &mut super::recovery_inventory::Inventory)>,
+) -> Result<Option<SnapshotBase>, String> {
     // The relay keeps one snapshot: the newest. There is no older one to fall back to.
     let Some(verified) = read_verified_head(stream, client, streams).await? else {
         return Ok(None);
     };
     let started = Instant::now();
-    let manifest_sha256 = verified.body.manifest_sha256.to_hex();
+    let manifest_blob_id = verified.body.manifest_blob_id.to_hex();
     let list = fetch_manifest(
         client,
         stream.database_id,
-        &manifest_sha256,
+        &manifest_blob_id,
         verified.body.manifest_bytes,
     )
     .await?;
+    if let Some((seed, out)) = inventory {
+        *out = super::recovery_inventory::discover(client, stream.database_id, seed, &list).await?;
+    }
     // A snapshot that does not fit is refused before anything is written.
     // The folder of the store does not exist yet: the nearest folder that does is on the same disk.
     let free = data
@@ -161,15 +181,15 @@ pub(super) async fn install_database_snapshot(
         return Err(error);
     }
     Ok(Some(SnapshotBase {
-        snapshot_seq: verified.head.writer_seq,
+        seq: verified.head.seq,
         files: list.files.len(),
         bytes: list.bytes(),
         download_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        publisher: stream.node_key,
-        birth_hash: stream.birth_hash.to_hex(),
+        owner: stream.signer,
+        creation_entry_id: stream.creation_entry_id.to_hex(),
         through: verified.body.through,
-        taken_at_ms: verified.authored_at_ms,
-        manifest_sha256,
+        taken_at_ms: verified.time,
+        manifest_blob_id,
         relay: client.base.clone(),
     }))
 }
@@ -178,16 +198,52 @@ pub(super) async fn install_database_snapshot(
 pub(super) async fn fetch_manifest(
     client: &RelayClient,
     database_id: &str,
-    sha256: &str,
+    blob_id: &str,
     bytes: u64,
 ) -> Result<Manifest, String> {
     if bytes == 0 || bytes > MANIFEST_LIMIT {
         return Err("the snapshot entry names a manifest of an unusable length".into());
     }
-    let raw = client.blob_get_bytes(database_id, sha256, bytes).await?;
-    let list: Manifest = serde_json::from_slice(&raw).map_err(|_| "the manifest is invalid")?;
+    let raw = client.blob_get_bytes(database_id, blob_id, bytes).await?;
+    let list = Manifest::read_stored(&raw).map_err(|_| "the manifest is invalid")?;
     manifest::validate_native(&list)?;
     Ok(list)
+}
+
+/// Check the snapshot layout before any download. The `layout` entry of this build's layout has
+/// the digest of its bytes; another entry is fetched in memory (it is a few bytes) and read: a
+/// later layout needs a newer LastDB, and bytes that are not a layout marker are damage.
+async fn check_layout(
+    client: &RelayClient,
+    database_id: &str,
+    list: &Manifest,
+) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    const MAX_LAYOUT_BYTES: u64 = 128;
+    let entry = list
+        .files
+        .iter()
+        .find(|file| file.path == disk_format::layout::LAYOUT_FILE)
+        .ok_or("the snapshot names no layout")?;
+    let ours = app_identity_crypto::hex_lower(&Sha256::digest(disk_format::versions::LAYOUT_BYTES));
+    if entry.blob_id == ours {
+        return Ok(());
+    }
+    if entry.bytes > MAX_LAYOUT_BYTES {
+        return Err("the layout marker of the snapshot is damaged".into());
+    }
+    let bytes = client
+        .blob_get_bytes(database_id, &entry.blob_id, entry.bytes)
+        .await?;
+    match disk_format::snapshot::read_layout(&bytes) {
+        disk_format::snapshot::Layout::Known => Ok(()),
+        disk_format::snapshot::Layout::Other(number) => Err(format!(
+            "the snapshot is of layout {number}; it needs a newer LastDB"
+        )),
+        disk_format::snapshot::Layout::Damaged => {
+            Err("the layout marker of the snapshot is damaged".into())
+        }
+    }
 }
 
 /// Fetch every file of the manifest into `data`, checking length and digest.
@@ -197,12 +253,18 @@ async fn install_files(
     data: &Path,
     list: &Manifest,
 ) -> Result<(), String> {
+    check_layout(client, database_id, list).await?;
     manifest::create_layout(data).map_err(|error| error.to_string())?;
-    for file in &list.files {
+    // S4: a file this build does not know is skipped; the manifest still names it.
+    for file in list
+        .files
+        .iter()
+        .filter(|file| manifest::is_native(&file.path))
+    {
         client
             .blob_get(
                 database_id,
-                &file.sha256,
+                &file.blob_id,
                 file.bytes,
                 &data.join(&file.path),
             )
@@ -220,7 +282,7 @@ pub(super) async fn adopt(
     base: &SnapshotBase,
     own: Option<OwnStream>,
 ) -> Result<(), String> {
-    let own_order = own.as_ref().map_or(0, |stream| stream.head.order);
+    let own_order = own.as_ref().map_or(0, |stream| stream.head.time);
     ctx.runtime
         .adopt_restored_snapshot(own)
         .await
@@ -231,8 +293,8 @@ pub(super) async fn adopt(
         .through
         .iter()
         .map(|position| {
-            let stream = position.stream_id(base.publisher);
-            format!("{}:{}", stream.node_key.to_hex(), stream.device_id.to_hex())
+            let stream = position.stream_id(base.owner);
+            format!("{}:{}", stream.signer.to_hex(), stream.stream.to_hex())
         })
         .collect();
     let heads = ctx
@@ -243,9 +305,9 @@ pub(super) async fn adopt(
         .map_err(|error| format!("the stream heads could not be read: {error}"))?;
     for (position, head) in base.through.iter().zip(heads) {
         let same = head.is_some_and(|held| {
-            held.seq == position.writer_seq
-                && held.hash == position.entry_hash.to_hex()
-                && held.order == position.order
+            held.seq == position.seq
+                && held.hash == position.entry_id.to_hex()
+                && held.time_ms == position.time
         });
         if !same {
             return Err(
@@ -274,19 +336,19 @@ pub(super) async fn adopt(
             taken_at_ms: base.taken_at_ms,
             files: base.files,
             bytes: base.bytes,
-            manifest_sha256: &base.manifest_sha256,
-            snapshot_seq: base.snapshot_seq,
+            manifest_blob_id: &base.manifest_blob_id,
+            seq: base.seq,
             through: &base.through,
-            device: ctx.identity.device_id,
+            device: ctx.identity.stream,
         },
     );
     Ok(())
 }
 
 /// Floor (and optional `LOCAL_AUTHOR_KEY` ceiling) for seeding a restored node's author clock.
-/// On a non-owner member node, every remote timestamp (including owner positions, grants, birth,
+/// On a non-owner member node, every remote timestamp (including owner positions, grants, creation,
 /// and the snapshot's persisted local floor) is clamped below the member's pre-spool skew ceiling
-/// so an owner with a fast clock cannot push the member past the relay's 5-minute `entries.lamport`
+/// so an owner with a fast clock cannot push the member past the relay's 5-minute `entries.time`
 /// guard. On an owner node, owner timestamps are taken as-is and member positions are clamped to
 /// wall clock + 5 minutes.
 async fn restored_clock_floor(
@@ -304,20 +366,20 @@ async fn restored_clock_floor(
     let through_floor = base
         .through
         .iter()
-        .map(|position| clamp_remote(position.order, position.publisher_device().is_some()))
+        .map(|position| clamp_remote(position.time, position.owner_stream().is_some()))
         .max()
         .unwrap_or(0);
     let grant_floor = super::cited::grant_book(&ctx.store)
         .await?
         .grants()
-        .map(|grant| clamp_remote(grant.position.lamport, true))
+        .map(|grant| clamp_remote(grant.position.time, true))
         .max()
         .unwrap_or(0);
-    let birth_floor = clamp_remote(ctx.birth_entry.header().lamport, true);
+    let creation_floor = clamp_remote(ctx.creation_entry.header().time_ms, true);
     Ok((
         through_floor
             .max(grant_floor)
-            .max(birth_floor)
+            .max(creation_floor)
             .max(own_order),
         member_ceiling,
     ))

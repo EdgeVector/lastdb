@@ -1,9 +1,10 @@
 //! Developer Origin App earnings and LastDB Cloud billing credit commands
 //! (`lastdb app earnings` and `lastdb app earnings credit`).
 
-use super::account::{clean_str, decode_ok, exchange, load_cloud_session};
+use super::account::{clean_str, decode_ok, exchange, exchange_idempotent, load_cloud_session};
 use super::print_pretty_json;
 use lastdb_api::cli::developer::{BillCreditJson, EarningsJson};
+use lastdb_cloud_api::route::{DeveloperEarningsCreditRoute, DeveloperEarningsRoute};
 use reqwest::Method;
 use std::path::Path;
 
@@ -23,10 +24,9 @@ pub(crate) fn developer_earnings(home: &Path, json: bool) -> Result<(), String> 
         ),
     )?;
     let parsed: lastdb_cloud_api::auth::DeveloperEarningsResponse =
-        decode_ok(status, &body, "developer earnings")?;
+        decode_ok::<DeveloperEarningsRoute>(status, &body, "developer earnings")?;
     if json {
         print_pretty_json(&EarningsJson {
-            ok: true,
             account_id: session.expected_account_id.clone(),
             environment: session.env.as_str().to_owned(),
             origin_referrals: parsed.origin_referrals,
@@ -36,7 +36,7 @@ pub(crate) fn developer_earnings(home: &Path, json: bool) -> Result<(), String> 
             cleared_cents: parsed.cleared_cents,
             credited_cents: parsed.credited_cents,
             clawed_back_cents: parsed.clawed_back_cents,
-            clearing_hold_days: parsed.clearing_hold_days,
+            clearing_hold_ms: parsed.clearing_hold_days.saturating_mul(86_400_000),
         });
         return Ok(());
     }
@@ -85,7 +85,7 @@ pub(crate) fn developer_bill_credit(
     let payload = lastdb_cloud_api::auth::DeveloperBillCreditRequest { amount_cents };
     let (status, body) = crate::block_on(
         "developer bill credit",
-        exchange(
+        exchange_idempotent(
             &session,
             Method::POST,
             lastdb_cloud_api::auth::DEVELOPER_EARNINGS_CREDIT_PATH,
@@ -93,11 +93,10 @@ pub(crate) fn developer_bill_credit(
         ),
     )?;
     let parsed: lastdb_cloud_api::auth::DeveloperBillCreditResponse =
-        decode_ok(status, &body, "developer bill credit")?;
+        decode_ok::<DeveloperEarningsCreditRoute>(status, &body, "developer bill credit")?;
     let credit_id = clean_str(&parsed.credit_id, "credit_id", "developer bill credit")?;
     if json {
         print_pretty_json(&BillCreditJson {
-            ok: true,
             account_id: session.expected_account_id.clone(),
             environment: session.env.as_str().to_owned(),
             credit_id,

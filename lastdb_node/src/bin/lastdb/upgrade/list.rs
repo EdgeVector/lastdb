@@ -83,19 +83,16 @@ fn validate_list_inner(
     env_name: &str,
     check_expiry: bool,
 ) -> Result<(), String> {
-    if list.list_version != lastdb_cloud_api::node_release::NODE_LIST_VERSION
-        || list.kind != lastdb_cloud_api::node_release::NODE_LIST_KIND
-    {
-        return Err("the list is not a LastDB node list version 1".into());
+    if list.kind != lastdb_cloud_api::node_release::NODE_LIST_KIND {
+        return Err(format!(
+            "the list is not a {} list",
+            lastdb_cloud_api::node_release::NODE_LIST_KIND
+        ));
     }
     if !TARGETS.contains(&target) || list.channel != channel || list.target != target {
         return Err("the list is for another channel or target".into());
     }
-    if list
-        .environment
-        .as_deref()
-        .is_some_and(|listed| listed != env_name)
-    {
+    if list.environment != env_name {
         return Err(format!(
             "the list is bound to another environment, not {env_name}"
         ));
@@ -106,14 +103,13 @@ fn validate_list_inner(
     if list.seq == 0 {
         return Err("the list has no valid seq or generated_at".into());
     }
-    if let Some(expires_at) = list.expires_at.as_deref() {
-        let exp = parse_time(expires_at).ok_or("the list has an invalid expires_at")?;
-        if exp <= generated {
-            return Err("the list expires_at is not after generated_at".into());
-        }
-        if check_expiry && chrono::Utc::now() > exp {
-            return Err(format!("the signed release list expired at {expires_at}"));
-        }
+    let expires_at = &list.expires_at;
+    let exp = parse_time(expires_at).ok_or("the list has an invalid expires_at")?;
+    if exp <= generated {
+        return Err("the list expires_at is not after generated_at".into());
+    }
+    if check_expiry && chrono::Utc::now() > exp {
+        return Err(format!("the signed release list expired at {expires_at}"));
     }
     if list.releases.is_empty() || list.releases.len() > 20 {
         return Err("the list must hold 1 to 20 releases".into());

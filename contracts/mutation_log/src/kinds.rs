@@ -1,107 +1,42 @@
-//! Entry kinds, roles, domains, and grant/data wire enums.
+//! Entry kinds, roles and the grantee of a grant.
 
 use serde::{Deserialize, Serialize};
 
-/// Domain strings written into `signed_bytes` (UTF-8 + 0x00 terminator).
-pub mod domain {
-    /// Birth entry domain (`lastdb-birth-v1`). Doc prose said "birth material in chain"; OpenAPI/kind uses this fixed string.
-    pub const BIRTH: &str = "lastdb-birth-v1";
-    /// Data / mutation domain.
-    pub const DATA: &str = "lastdb-mutation-v1";
-    /// Grant domain.
-    pub const GRANT: &str = "lastdb-grant-v1";
-    /// Schema declaration domain.
-    pub const SCHEMA: &str = "lastdb-schema-v1";
-    /// Blob delete domain.
-    pub const BLOB_DELETE: &str = "lastdb-blob-delete-v1";
-    /// Publisher heads attestation domain.
-    pub const HEADS: &str = "lastdb-heads-v1";
-    /// Publisher relay list domain.
-    pub const RELAYS: &str = "lastdb-relays-v1";
-    /// Multi-change bundle domain.
-    pub const BUNDLE: &str = "lastdb-bundle-v1";
-    /// Snapshot domain.
-    pub const SNAPSHOT: &str = "lastdb-snapshot-v1";
-}
-
-/// Wire kind discriminant (OpenAPI `kind` field).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
+/// The kind of a typed entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EntryKind {
-    /// First publisher-device chain entry.
-    Birth,
+    /// First owner-device chain entry.
+    Creation,
     /// Record mutation (direct or proposal).
     Data,
-    /// Encrypted multi-change batch, signed by the publisher.
-    Bundle,
     /// Grant of a role, optionally until a time. Grants only add.
     Grant,
-    /// Schema declaration for a namespace used by later data entries.
-    Schema,
-    /// Publisher blob reclaim marker.
-    BlobDelete,
-    /// Publisher tip vector for hidden-entry detection.
+    /// Owner tip vector for hidden-entry detection.
     Heads,
-    /// Publisher-signed relay URL list.
-    Relays,
-    /// Publisher-signed name of a database snapshot and the stream positions it covers.
+    /// Owner-signed name of a database snapshot and the stream positions it covers.
     Snapshot,
+    /// A frame of a label this build does not know.
+    NotUnderstood,
 }
 
 impl EntryKind {
-    /// Domain string for this kind.
+    /// Owner-only kinds (owner from creation may author).
     #[must_use]
-    pub const fn domain(self) -> &'static str {
-        match self {
-            Self::Birth => domain::BIRTH,
-            Self::Data => domain::DATA,
-            Self::Bundle => domain::BUNDLE,
-            Self::Grant => domain::GRANT,
-            Self::Schema => domain::SCHEMA,
-            Self::BlobDelete => domain::BLOB_DELETE,
-            Self::Heads => domain::HEADS,
-            Self::Relays => domain::RELAYS,
-            Self::Snapshot => domain::SNAPSHOT,
-        }
-    }
-
-    /// Publisher-only kinds (owner from birth may author).
-    #[must_use]
-    pub const fn is_publisher_kind(self) -> bool {
+    pub const fn is_owner_kind(self) -> bool {
         matches!(
             self,
-            Self::Birth
-                | Self::Grant
-                | Self::Schema
-                | Self::BlobDelete
-                | Self::Heads
-                | Self::Relays
-                | Self::Snapshot
+            Self::Creation | Self::Grant | Self::Heads | Self::Snapshot
         )
     }
 }
 
-/// Data stream flag: direct mutation vs proposal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
+/// Direct data (`log.data`) or a proposal (`log.proposal`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StreamKind {
-    /// Applied content (publisher or granted write).
+    /// Applied content (owner or granted write).
     Direct,
-    /// Proposal; content only after publisher incorporation.
+    /// Proposal; content only after owner incorporation.
     Proposal,
-}
-
-impl StreamKind {
-    /// Wire `u8` in signed bytes: 0=direct, 1=proposal.
-    #[must_use]
-    pub const fn wire_byte(self) -> u8 {
-        match self {
-            Self::Direct => 0,
-            Self::Proposal => 1,
-        }
-    }
 }
 
 /// Grant role (OpenAPI `GrantRole`), weakest first: the derived order is strength.
@@ -111,10 +46,10 @@ impl StreamKind {
 pub enum Role {
     /// Read-only.
     Read,
-    /// May submit proposals; the publisher accepts creates and changes to
+    /// May submit proposals; the owner accepts creates and changes to
     /// records the member created.
     Submit,
-    /// May write direct entries and attach files under the publisher's grant.
+    /// May write direct entries and attach files under the owner's grant.
     /// May finish uploading proposals already signed while holding submit.
     Write,
 }
@@ -156,17 +91,6 @@ pub enum Grantee {
     Any,
     /// Member node public key (hex).
     Member(super::ids::NodeKey),
-}
-
-impl Grantee {
-    /// Wire tag: 0=`any`, 1=member (+32-byte key).
-    #[must_use]
-    pub const fn tag(self) -> u8 {
-        match self {
-            Self::Any => 0,
-            Self::Member(_) => 1,
-        }
-    }
 }
 
 impl Serialize for Grantee {

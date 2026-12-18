@@ -4,7 +4,7 @@ The rule is the same for every database a node joins: its store opens once the n
 While the relay lets the node read no birth (the owner made no grant yet), or cannot be reached, the
 database is in the table of the node with the cause: `/api/status` (`databases.waiting`) and
 `lastdb status` name it, and a request to it is refused with the cause (HTTP 503, or the item error
-`busy` on `/v1/read`). The turn that learns the birth installs the newest snapshot, when the relay
+`busy` on `/app/read`). The turn that learns the birth installs the newest snapshot, when the relay
 holds one, and opens the store. The node never restarts in place for a join.
 """
 import time

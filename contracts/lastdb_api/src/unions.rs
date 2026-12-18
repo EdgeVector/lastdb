@@ -131,3 +131,49 @@ macro_rules! action_replies {
 }
 
 pub(crate) use action_replies;
+
+/// Declare an action request union and its request/reply mapping from one list.
+/// The reply union already owns its serialized shape. Its action replies are
+/// listed below for the reply table and handler typing.
+macro_rules! action_contract {
+    (
+        request {
+            #[doc = $request_doc:literal]
+            $(#[$request_meta:meta])*
+            pub enum $request_union:ident by $tag_field:literal {
+                $( $variant:ident($request:ident) = $tag:ident($action:literal) => $reply:ident as $reply_variant:ident ),+ $(,)?
+            }
+        }
+        $(#[$table_meta:meta])*
+        pub const $table:ident -> $reply_union:ident;
+    ) => {
+        $( $crate::define_literal_tag!(const $tag = $action); )+
+
+        $crate::unions::tagged_union! {
+            #[doc = $request_doc]
+            $(#[$request_meta])*
+            pub enum $request_union by $tag_field {
+                $( $variant($request) = $action ),+
+            }
+        }
+
+        impl $request_union {
+            /// Decode the success type selected by the request. Untagged replies
+            /// can share a wire shape, so decoding the whole union is ambiguous.
+            pub fn decode_reply(&self, payload: &[u8]) -> serde_json::Result<$reply_union> {
+                match self {
+                    $( Self::$variant(_) => serde_json::from_slice::<$reply>(payload)
+                        .map($reply_union::$reply_variant), )+
+                }
+            }
+        }
+
+        $crate::unions::action_replies! {
+            $(#[$table_meta])*
+            pub const $table;
+            $( $request = $action => $reply ),+
+        }
+    };
+}
+
+pub(crate) use action_contract;

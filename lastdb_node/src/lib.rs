@@ -14,7 +14,7 @@ pub(crate) mod author_identity;
 pub mod cloud;
 pub mod cloud_backup_client;
 pub(crate) mod database_author;
-pub(crate) mod database_birth;
+pub(crate) mod database_creation;
 pub(crate) mod device_identity;
 pub mod embedded;
 // The Unix socket server, its peer-credential gate, and the route table.
@@ -37,7 +37,6 @@ pub(crate) mod personal_identity;
 pub(crate) mod personal_seal;
 pub mod prepare_stop;
 pub mod profile;
-pub mod share_invitation;
 pub(crate) mod share_link;
 pub mod shutdown;
 pub mod snapshot_move;

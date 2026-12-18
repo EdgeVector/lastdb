@@ -41,7 +41,7 @@ SLOW_UPLOAD_MS = 5000
 def request_snapshot(device):
     """Queue a snapshot and return at once. The daemon freezes it in its next turn."""
     env = {**device.cli_env(), "LASTDB_SOCKET_PATH": str(device.node.socket), "LASTDB_HOME": str(device.node.home)}
-    result = subprocess.run([str(device.cli), "backup", "snapshot"], capture_output=True, text=True, timeout=120,
+    result = subprocess.run([str(device.cli), "cloud", "snapshot"], capture_output=True, text=True, timeout=120,
                             check=False, env=env)
     require(result.returncode == 0, f"{device.name}: backup snapshot failed: {result.stderr[-500:]}")
 
@@ -119,18 +119,18 @@ def prove_lane(args):
         # What the snapshot says, and what the relay holds.
         seq, entry = newest_snapshot_entry(relay, w.database)
         require(seq == 1 and stored_seqs(snapshot_stream(relay, w.database)) == [1], f"snapshot entries: seq {seq}")
-        through = {position["device_id"]: position["writer_seq"] for position in entry["through"]}
+        through = {position["stream"]: position["seq"] for position in entry["through"]}
         head = w.spool_state()["head"]
         require(through.get(w.device_id()) == cut and head > cut,
                 f"the snapshot holds {through!r}; W was acknowledged through {cut} at the cut and signed up to {head}")
         require(relay.stream_entries(w.database, w.device_id()) == list(range(cut + 1, head + 1))
                 and relay.stream_floor(w.database, w.device_id()) == cut,
                 "W's stream on the relay is not every sequence number after the cut, once")
-        require(w.checkpoint()["writer_seq"] == head, f"W confirmed {w.checkpoint()!r}")
+        require(w.checkpoint()["seq"] == head, f"W confirmed {w.checkpoint()!r}")
 
         # A restore from it plus the tail equals W and X.
         restored = y.restore(phrase)
-        require(restored["snapshot"]["snapshot_seq"] == 1 and restored["replayed"] == head - cut,
+        require(restored["snapshot"]["seq"] == 1 and restored["replayed"] == head - cut,
                 f"Y restore: {restored!r}, expected a replay of {head - cut} entries")
         y.start()
         wait("Y to equal W", lambda: records_of(y) == records_of(w) and records_of(y) is not None)
@@ -147,7 +147,7 @@ def prove_lane(args):
               f"and repeated nothing; the snapshot names W through entry {cut} and W signed up to {head}; Y restored "
               f"it and replayed {restored['replayed']} entries and equals W and X ({seconds:.0f} s)", flush=True)
         return {"cut": cut, "head": head, "replayed": restored["replayed"], "slow_uploads_ms": slow,
-                "files_done_first": first, "files_done_second": second, "seconds": round(seconds)}
+                "files_done_first": first, "files_done_second": second, "secs": round(seconds)}
     except Exception:
         for device in (w, x, y):
             print(f"{device.name} sync status: {device.sync_status()}", flush=True)

@@ -1,6 +1,6 @@
-//! Author one publisher entry on this node's device stream.
+//! Author one owner entry on this node's device stream.
 //!
-//! A publisher entry of a shared database this node owns (a grant, or a
+//! A owner entry of a shared database this node owns (a grant, or a
 //! decision on a proposal) goes through the database's store, which puts it in
 //! its spool as the next entry of this device's stream, as it does a captured
 //! write, with the signed-log rows that describe it (`personal::cited`) in the
@@ -13,9 +13,7 @@ use app_identity_crypto::SigningKey;
 use fold_db::fold_db_core::mutation_manager::LogRow;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::{LocalEntry, SignedLocal};
-use mutation_log::{
-    entry_hash, AuthorCtx, DatabaseId, EntryHash, NodeKey, SignedEntry, StreamHead,
-};
+use mutation_log::{AuthorCtx, DatabaseId, EntryId, NodeKey, SignedEntry, StreamHead};
 
 use super::chain_error::ChainError;
 use crate::host::Host;
@@ -26,36 +24,40 @@ pub(crate) use crate::author_identity::AuthorIdentity;
 type Signed = (SignedLocal, Vec<LogRow>);
 
 /// A shared database this node owns, ready to sign: its store captures, and its
-/// author knows the birth.
+/// author knows the creation.
 pub(super) struct OwnedTarget {
     pub(super) database_id: String,
     pub(super) store: Arc<FoldDB>,
     pub(super) identity: AuthorIdentity,
-    /// Hash and order value of the birth, which every publisher entry cites.
-    pub(super) birth: (EntryHash, u64),
+    /// Hash and order value of the creation, which every owner entry cites.
+    pub(super) creation: (EntryId, u64),
 }
 
 /// The entry that was accepted.
 pub(super) struct Authored {
-    pub(super) entry_hash: EntryHash,
-    pub(super) writer_seq: u64,
+    pub(super) entry_id: EntryId,
+    pub(super) seq: u64,
 }
 
 pub(crate) fn identity_of(host: &Host) -> Result<AuthorIdentity, ChainError> {
-    let device_id = super::device::device_id(&host.home).map_err(|_| ChainError::Unconfirmed)?;
+    let stream = super::device::device_id(&host.home).map_err(|_| ChainError::Unconfirmed)?;
     Ok(AuthorIdentity {
         signing_key: SigningKey::from_bytes(&host.keypair.secret_key_bytes()),
-        node_key: NodeKey::from_bytes(host.keypair.public_key_bytes()),
-        device_id,
+        signer: NodeKey::from_bytes(host.keypair.public_key_bytes()),
+        stream,
     })
 }
 
-/// Whether `admit` lets this node's key sign a publisher entry (a grant, a decision) in the
+/// Whether `admit` lets this node's key sign a owner entry (a grant, a decision) in the
 /// database `database_id`: an entry of this device's own stream. Asked the same way of
 /// every database. A store with no author signs nothing, which `owned_target` answers.
 pub(super) fn may_sign(host: &Host, database_id: &str) -> Result<(), ChainError> {
-    let refused = crate::database_author::of(&host.home, database_id)
-        .is_some_and(|author| !author.writes_directly());
+    let author = crate::database_author::of(&host.home, database_id);
+    // A database that waits for a newer LastDB signs nothing on this device.
+    if let Some(author) = &author {
+        author.refuse_paused().map_err(ChainError::NeedsUpgrade)?;
+    }
+    let refused = author.is_some_and(|author| !author.writes_directly());
     if refused {
         return Err(ChainError::Forbidden(
             "this node's key may not sign that entry in this database",
@@ -64,9 +66,9 @@ pub(super) fn may_sign(host: &Host, database_id: &str) -> Result<(), ChainError>
     Ok(())
 }
 
-/// The database `database_id`, when this node can sign a publisher entry in it on this
+/// The database `database_id`, when this node can sign a owner entry in it on this
 /// device: `admit` lets its key (`may_sign`), its store captures, and its author knows the
-/// birth. Any database of this node is asked the same way.
+/// creation. Any database of this node is asked the same way.
 pub(super) fn owned_target(host: &Host, database_id: &str) -> Result<OwnedTarget, ChainError> {
     may_sign(host, database_id)?;
     let store = super::open_store(host, database_id).ok_or(ChainError::NotFound(
@@ -86,47 +88,47 @@ pub(super) fn owned_target(host: &Host, database_id: &str) -> Result<OwnedTarget
     let author = crate::database_author::of(&host.home, database_id).ok_or(
         ChainError::Conflict("this database does not sign its writes on this node"),
     )?;
-    let birth = author.birth().ok_or(ChainError::Conflict(
-        "this database has no signed birth on this node",
+    let creation = author.creation().ok_or(ChainError::Conflict(
+        "this database has no signed creation on this node",
     ))?;
     Ok(OwnedTarget {
         database_id: database_id.to_owned(),
         store,
         identity: identity_of(host)?,
-        birth,
+        creation,
     })
 }
 
-/// Author a publisher entry on a shared database this node owns: the store puts
+/// Author a owner entry on a shared database this node owns: the store puts
 /// it in its spool as the next entry of this device's stream, in one commit with
-/// its signed-log rows. The entry cites the birth and every entry in `cites`
+/// its signed-log rows. The entry cites the creation and every entry in `cites`
 /// (hash, order value), and its order value is above all of them. `declined`
 /// holds the member proposals a `heads` entry declines.
-pub(super) async fn author_publisher(
+pub(super) async fn author_owner(
     target: &OwnedTarget,
-    cites: &[(EntryHash, u64)],
+    cites: &[(EntryId, u64)],
     declined: &[SignedEntry],
     build: impl FnOnce(AuthorCtx) -> Result<SignedEntry, ChainError> + Send,
 ) -> Result<Authored, ChainError> {
-    author_publisher_rows(target, cites, declined, build, |_| Ok(Vec::new())).await
+    author_owner_rows(target, cites, declined, build, |_| Ok(Vec::new())).await
 }
 
-pub(super) async fn author_publisher_rows(
+pub(super) async fn author_owner_rows(
     target: &OwnedTarget,
-    cites: &[(EntryHash, u64)],
+    cites: &[(EntryId, u64)],
     declined: &[SignedEntry],
     build: impl FnOnce(AuthorCtx) -> Result<SignedEntry, ChainError> + Send,
     describe: impl FnOnce(&SignedEntry) -> Result<Vec<LogRow>, ChainError> + Send,
 ) -> Result<Authored, ChainError> {
     let database = DatabaseId::from_hex(&target.database_id)
         .map_err(|_| ChainError::Invalid("database id is not a 64-hex id"))?;
-    let (birth_hash, birth_lamport) = target.birth;
+    let (creation_entry_id, creation_time) = target.creation;
     // The order value of the entry is above every entry it cites, so it is the
-    // entry's lamport as the author helpers compute it.
+    // entry's time as the author helpers compute it.
     let at_least = cites
         .iter()
-        .map(|(_, lamport)| *lamport)
-        .chain(std::iter::once(birth_lamport))
+        .map(|(_, time)| *time)
+        .chain(std::iter::once(creation_time))
         .max()
         .unwrap_or(0)
         .saturating_add(1);
@@ -142,27 +144,26 @@ pub(super) async fn author_publisher_rows(
             .map_err(|()| fail(ChainError::Unconfirmed, "a stream head has a bad hash"))?;
         let mut ctx = AuthorCtx {
             database_id: database,
-            node_key: identity.node_key,
-            device_id: identity.device_id,
+            signer: identity.signer,
+            stream: identity.stream,
             stream_head,
-            seen_heads: Vec::new(),
-            seen_lamports: Vec::new(),
-            authored_at_ms: order,
+            seen: Vec::new(),
+            seen_times: Vec::new(),
+            time: order,
         };
-        ctx.cite(birth_hash, birth_lamport);
-        for (hash, lamport) in cites {
-            ctx.cite(*hash, *lamport);
+        ctx.cite(creation_entry_id, creation_time);
+        for (hash, time) in cites {
+            ctx.cite(*hash, *time);
         }
         let entry = build(ctx).map_err(|error| fail(error, "entry build failed"))?;
-        if entry.header().lamport != order {
+        if entry.header().time_ms != order {
             return Err(fail(
                 ChainError::Unconfirmed,
                 "the entry's order value is not the one the store gave",
             ));
         }
-        let hash = entry_hash(&entry).map_err(|_| fail(ChainError::Unconfirmed, "no hash"))?;
-        let bytes = serde_json::to_vec(&entry)
-            .map_err(|_| fail(ChainError::Unconfirmed, "cannot encode a signed entry"))?;
+        let hash = entry.id();
+        let bytes = entry.frame().to_vec();
         let mut rows = super::personal::cited::authored_rows(&entry, &hash, declined)
             .map_err(|detail| fail(ChainError::Unconfirmed, &detail))?;
         rows.extend(describe(&entry).map_err(|error| fail(error, "operation marker failed"))?);
@@ -171,11 +172,12 @@ pub(super) async fn author_publisher_rows(
         Ok((SignedLocal { entry, hash }, rows))
     };
     // The engine's commit future is large; keep it off the caller's stack.
-    let appended = Box::pin(target.store.mutation_manager().append_log_entry(
-        "publisher",
-        at_least,
-        sign,
-    ))
+    let appended = Box::pin(
+        target
+            .store
+            .mutation_manager()
+            .append_log_entry("owner", at_least, sign),
+    )
     .await;
     if let Err(error) = appended {
         if let Some(cause) = cause.lock().unwrap_or_else(PoisonError::into_inner).take() {
@@ -190,8 +192,8 @@ pub(super) async fn author_publisher_rows(
         .ok_or(ChainError::Unconfirmed)?;
     super::wake::wake_retry_database(&target.database_id);
     Ok(Authored {
-        entry_hash: entry_hash(&entry).map_err(|_| ChainError::Unconfirmed)?,
-        writer_seq: entry.header().writer_seq,
+        entry_id: entry.id(),
+        seq: entry.header().seq,
     })
 }
 
@@ -200,9 +202,9 @@ pub(super) fn head_of(previous: Option<&LocalEntry>) -> Result<Option<StreamHead
     previous
         .map(|held| {
             Ok(StreamHead {
-                entry_hash: EntryHash::from_hex(&held.hash).map_err(|_| ())?,
-                writer_seq: held.seq,
-                lamport: held.order,
+                entry_id: EntryId::from_hex(&held.hash).map_err(|_| ())?,
+                seq: held.seq,
+                time: held.time,
             })
         })
         .transpose()

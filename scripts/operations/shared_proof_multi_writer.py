@@ -2,21 +2,17 @@
 
 import argparse
 import base64
-import copy
-import hashlib
 import json
 import os
 from pathlib import Path
 import secrets
 import signal
-import struct
 import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from frame_tool import change_signature, sign_data, view
 from personal_proof_trim import relay_post
 from shared_database_proof import (
     Member, SCHEMA, cli, converge, definition, dump, enroll_publisher, held, require, wait,
@@ -36,7 +32,7 @@ def now_ms():
 
 def member_grant(owner, key):
     rows = owner.act(action="grants", database=owner.db).get("members") or []
-    return next((row for row in rows if row.get("nodeKey") == key), None)
+    return next((row for row in rows if row.get("signer") == key), None)
 
 
 def applied(result):
@@ -58,7 +54,7 @@ def attached_write(writer):
     file.write_bytes(FILE_BYTES)
     item = v1.create_item(SCHEMA, {"hash": "attachment"}, {"id": "attachment", "note": "file"},
                          database=writer.db, file={"path": str(file), "media_type": "text/plain"})
-    reply = writer.node.call("/v1/write", {"mutations": [item]})[0]
+    reply = writer.node.call("/app/write", v1.contract.write_request([item]))[0]
     require(reply.get("status") == "applied", f"member file write: {reply!r}")
 
 
@@ -111,40 +107,42 @@ def post_snapshot_and_offline_restart(args, b, reader, restored, joined_writer):
     entries = wait("joined writer's direct entries on the relay", lambda: (
         found if len(found := held_entries(args.relay, joined_writer, joined_writer.db)[0]) >= 2 else None
     ))
-    require(all(entry.get("stream") == "direct" for entry in entries),
+    require(all(entry.get("data_stream") == "direct" for entry in entries),
             f"offline-restarted writer emitted non-direct entries: {entries!r}")
     print("A post-snapshot Write member published directly before and after an offline restart.", flush=True)
 
 
 def bad_sig_and_expiry(args, owner, a, b, reader, restored, joined_writer, expiring):
-    """Prove bad-sig member stream isolation, owner grant renewal, and remove_member expiry."""
+    """Prove a relay stores no frame whose signature does not verify, owner grant renewal, and remove_member expiry."""
     join(owner, expiring, "write", period_ms=SHORT_PERIOD_MS, renew_until_ms=now_ms() + 3_600_000)
     applied(plain(expiring, "expiring-before", "before expiry", expiring.db))
     converge((owner, reader, restored), "expiring-before", "before expiry", expiring.key, expiring.key)
 
     applied(plain(a, "before-bad-sig", "honest before bad sig", a.db))
-    entries = wait("a's data entry on the relay", lambda: [
+    wait("a's data entry on the relay", lambda: [
         entry for entry in held_entries(args.relay, a, a.db)[0] if entry.get("kind") == "data"
     ])
+    # An entry is its frame, and a relay verifies a frame as it receives it: a frame of A on a new
+    # stream, with one bit of its signature changed, is refused and no stream starts.
     bad_device = secrets.token_hex(32)
-    bad = copy.deepcopy(entries[0])
-    bad.pop("file", None)
-    bad["device_id"] = bad_device
-    bad["writer_seq"] = 1
-    bad["prev_hash"] = "0" * 64
-    bad["lamport"] = 1
-    bad["signature"] = "A" * 86
+    key = (a.node.home / "identity.key").read_bytes()
+    honest = sign_data(key, a.db, bad_device, 1, "0" * 64, now_ms(), [], secrets.token_bytes(64))
     base_signer = signer(a, a.db)
     bad_signer = SimpleNamespace(
         name=base_signer.name, node=base_signer.node, database=base_signer.database,
         device_id=lambda: bad_device,
     )
     status, answer = relay_post(
-        args.relay, bad_signer, a.db, a.key, "/relay/v1/log/append",
-        {"database_id": a.db, "entries": [bad]},
+        args.relay, bad_signer, a.db, a.key, "/relay/v5/log/append",
+        {"database_id": a.db, "entries": [change_signature(honest)]},
     )
-    require(status == 200 and answer.get("stored") == 1,
-            f"inject bad-sig member entry: HTTP {status} {answer!r}")
+    require(status == 400, f"a frame with a bad signature was not refused: HTTP {status} {answer!r}")
+    status, answer = relay_post(
+        args.relay, bad_signer, a.db, a.key, "/relay/v5/log/streams",
+        {"database_id": a.db, "signer": a.key},
+    )
+    require(status == 200 and bad_device not in {item["stream"] for item in answer["streams"]},
+            f"the relay started a stream from a frame with a bad signature: HTTP {status} {answer!r}")
 
     applied(plain(b, "after-bad-sig", "honest B after bad sig", b.db))
     applied(plain(a, "honest-a-after-bad-sig", "honest A device after bad sig", a.db))
@@ -155,13 +153,13 @@ def bad_sig_and_expiry(args, owner, a, b, reader, restored, joined_writer, expir
     grant = member_grant(owner, expiring.key)
     require(grant is not None and grant.get("role") == "write", f"expiring grant missing: {grant!r}")
     after_bad_end = grant["until_ms"]
-    wait("owner to renew expiring's grant despite the frozen bad stream", lambda: (
+    wait("owner to renew expiring's grant", lambda: (
         (row := member_grant(owner, expiring.key)) is not None
         and row.get("role") == "write"
         and row["until_ms"] > after_bad_end
     ), seconds=45)
-    print("A bad-signature member entry froze only its own stream while honest writes and owner renewals continued.",
-          flush=True)
+    print("The relay refused a member frame with a bad signature and stored nothing of it; honest writes and "
+          "owner renewals continued.", flush=True)
 
     removed = owner.act(action="remove_member", database=owner.db, grantee=expiring.key)
     end = removed["until_ms"]
@@ -182,13 +180,14 @@ def bad_sig_and_expiry(args, owner, a, b, reader, restored, joined_writer, expir
           flush=True)
 
 
-def sign_deferred_missing_schema_entry(owner, member, device_hex, seen_heads, lamport):
-    """Build a valid-sig direct entry targeting an undeclared schema (triggers MissingSchema deferral)."""
+def sign_deferred_missing_schema_entry(owner, member, device_hex, seen_heads, time_ms):
+    """Sign a direct data frame that targets an undeclared schema (it waits for its schema).
+    Returns the frame and its entry id."""
     link = owner.act(action="share_link", database=owner.db)["link"]
-    prefix = "lastdb-read-v1."
+    prefix = "lastdb-read-v2."
     require(link.startswith(prefix), f"unexpected share link prefix: {link!r}")
     token = link[len(prefix):]
-    read_key = bytes.fromhex(json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)))["content_key"])
+    read_key = json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)))["content_key"]
     plain_body = json.dumps({
         "version": 1,
         "mutation_id": "deferred-missing-schema-1",
@@ -197,77 +196,60 @@ def sign_deferred_missing_schema_entry(owner, member, device_hex, seen_heads, la
         "action": "create",
         "key": {"hash": "deferred-1"},
         "fields": {"id": "deferred-1", "note": "missing schema"},
-    }, separators=(",", ":")).encode()
-    aad = bytes.fromhex(member.db) + bytes.fromhex(member.key) + bytes.fromhex(device_hex) + struct.pack(">Q", 1)
-    nonce = secrets.token_bytes(12)
-    sealed = b"\x01" + nonce + AESGCM(read_key).encrypt(nonce, plain_body, aad)
-    sorted_heads = sorted(seen_heads)
-    sb = bytearray(b"lastdb-mutation-v1\x00")
-    sb += bytes.fromhex(member.db) + bytes.fromhex(member.key) + bytes.fromhex(device_hex)
-    sb += struct.pack(">Q", 1) + (b"\x00" * 32) + struct.pack(">QQ", lamport, lamport)
-    sb += struct.pack(">H", len(sorted_heads)) + b"".join(bytes.fromhex(h) for h in sorted_heads)
-    sb += b"\x00" + struct.pack(">H", 6) + b"sealed" + struct.pack(">I", len(sealed)) + sealed + b"\x00"
-    sig = Ed25519PrivateKey.from_private_bytes((member.node.home / "identity.key").read_bytes()).sign(bytes(sb))
-    entry = {
-        "kind": "data",
-        "database_id": member.db,
-        "node_key": member.key,
-        "device_id": device_hex,
-        "writer_seq": 1,
-        "prev_hash": "0" * 64,
-        "authored_at_ms": lamport,
-        "lamport": lamport,
-        "seen_heads": sorted_heads,
-        "stream": "direct",
-        "namespace": "sealed",
-        "payload_b64": base64.urlsafe_b64encode(sealed).rstrip(b"=").decode(),
-        "signature": base64.urlsafe_b64encode(sig).rstrip(b"=").decode(),
-    }
-    return entry, hashlib.sha256(bytes(sb) + sig).hexdigest()
+    }, separators=(",", ":"))
+    # The program seals the content, bound to the place of the entry, and signs the frame.
+    key = (member.node.home / "identity.key").read_bytes()
+    frame = sign_data(key, member.db, device_hex, 1, "0" * 64, time_ms, seen_heads,
+                      plain=plain_body, read_key=read_key, nonce=secrets.token_bytes(12))
+    return frame, view(frame)["id"]
 
 
 def deferred_bad_sig_reclaim(args, owner, a, b, reader, restored):
-    """Prove a deferred MissingSchema seq=1 + bad-sig seq=2 member stream does not brick Owner sync or reclaim."""
+    """Prove a member stream whose first entry waits for its schema does not block Owner sync or reclaim,
+    and that the relay refuses the entry after it when its signature does not verify."""
     base_signer = signer(a, a.db)
     own_device = base_signer.device_id()
     a_entries = wait("a's direct data entry on the relay", lambda: [
         entry for entry in held_entries(args.relay, a, a.db)[0]
         if entry.get("kind") == "data"
-        and entry.get("stream") == "direct"
-        and entry.get("device_id") == own_device
-        and entry.get("seen_heads")
+        and entry.get("data_stream") == "direct"
+        and entry.get("stream") == own_device
+        and entry.get("seen")
     ])
     template = a_entries[-1]
     deferred_device = secrets.token_hex(32)
-    lamport = max(int(template["lamport"]), now_ms())
+    time_ms = max(int(template["time_ms"]), now_ms())
     seq1, entry1_hash = sign_deferred_missing_schema_entry(
-        owner, a, deferred_device, template["seen_heads"], lamport,
+        owner, a, deferred_device, template["seen"], time_ms,
     )
-    bad_seq2 = copy.deepcopy(seq1)
-    bad_seq2["writer_seq"] = 2
-    bad_seq2["prev_hash"] = entry1_hash
-    bad_seq2["authored_at_ms"] = lamport + 1
-    bad_seq2["lamport"] = lamport + 1
-    bad_seq2["signature"] = "A" * 86
+    key = (a.node.home / "identity.key").read_bytes()
+    bad_seq2 = change_signature(sign_data(
+        key, a.db, deferred_device, 2, entry1_hash, time_ms + 1, template["seen"], secrets.token_bytes(64),
+    ))
     deferred_signer = SimpleNamespace(
         name=base_signer.name, node=base_signer.node, database=base_signer.database,
         device_id=lambda: deferred_device,
     )
     status, answer = relay_post(
-        args.relay, deferred_signer, a.db, a.key, "/relay/v1/log/append",
-        {"database_id": a.db, "entries": [seq1, bad_seq2]},
+        args.relay, deferred_signer, a.db, a.key, "/relay/v5/log/append",
+        {"database_id": a.db, "entries": [seq1]},
     )
-    require(status == 200 and answer.get("stored") == 2,
-            f"inject deferred MissingSchema + bad-sig stream: HTTP {status} {answer!r}")
+    require(status == 200 and answer.get("stored") == 1,
+            f"append the entry that waits for its schema: HTTP {status} {answer!r}")
+    status, answer = relay_post(
+        args.relay, deferred_signer, a.db, a.key, "/relay/v5/log/append",
+        {"database_id": a.db, "entries": [bad_seq2]},
+    )
+    require(status == 400, f"a frame with a bad signature was not refused: HTTP {status} {answer!r}")
     applied(plain(b, "after-deferred-bad-sig", "honest B after deferred bad sig", b.db))
     converge((owner, a, b, reader, restored), "after-deferred-bad-sig",
              "honest B after deferred bad sig", b.key, b.key)
-    cli(owner, "backup", "reclaim", "--database", owner.db, "--wait")
+    cli(owner, "cloud", "sweep", "--database", owner.db, "--wait")
     status_doc = owner.node.call("/api/status")[0]["status"]
     db_sync = (status_doc.get("cloud_sync") or {}).get("databases", {}).get(owner.db, {})
     require(not db_sync.get("last_turn_error"), f"owner sync turn errored after reclaim: {db_sync!r}")
-    print("A deferred MissingSchema seq=1 + bad-sig seq=2 member stream did not block Owner sync or reclaim.",
-          flush=True)
+    print("A member stream whose first entry waits for its schema did not block Owner sync or reclaim; "
+          "the relay refused the entry after it, whose signature did not verify.", flush=True)
 
 
 def exercise(args, owner, a, b, reader, restored, joined_writer, expiring):
@@ -284,12 +266,12 @@ def exercise(args, owner, a, b, reader, restored, joined_writer, expiring):
     owner.node.stop()
     applied(plain(a, "first", "while the owner is offline", a.db))
     wait("the writer's first entry on the relay", lambda:
-         any(entry.get("node_key") == a.key and entry.get("stream") == "direct"
+         any(entry.get("signer") == a.key and entry.get("data_stream") == "direct"
              for entry in held_entries(args.relay, a, a.db)[0]))
     converge((reader,), "first", "while the owner is offline", a.key, a.key)
     status, reply = plain(reader, "refused", "read only", reader.db)
     require(status == 403, f"a reader could write: HTTP {status} {reply!r}")
-    status, reply = a.post("/v1/x/databases", {
+    status, reply = a.post("/app/x/databases", {
         "action": "declare_schema", "database": a.db, "schema": schema,
     })
     require(status == 403, f"a writer could declare a schema: HTTP {status} {reply!r}")
@@ -304,10 +286,10 @@ def exercise(args, owner, a, b, reader, restored, joined_writer, expiring):
     converge((reader,), "attachment", "file", b.key, b.key)
     owner.node.start()
     converge((owner,), "attachment", "file", b.key, b.key)
-    cli(owner, "backup", "snapshot", "--database", owner.db, "--wait")
+    cli(owner, "cloud", "snapshot", "--database", owner.db, "--wait")
     snapshot = known(owner)
     require(snapshot and snapshot.get("streams", 0) >= 3, "the snapshot missed member positions")
-    cli(owner, "backup", "reclaim", "--database", owner.db, "--wait")
+    cli(owner, "cloud", "sweep", "--database", owner.db, "--wait")
     join(owner, restored, "read")
     join(owner, joined_writer, "write")
     owner.node.stop()
@@ -339,7 +321,7 @@ def main():
         raise SystemExit("this product operation requires an isolated loopback CI runner")
     args.relay = SimpleNamespace(url=args.relay_url.rstrip("/"), deployed=False)
     nodes = [Member(name, args, Path(args.output)) for name in (
-        "publisher-org", "writer-a", "writer-b", "reader", "restored-reader",
+        "owner-org", "writer-a", "writer-b", "reader", "restored-reader",
         "joined-writer", "expiring-writer",
     )]
     try:

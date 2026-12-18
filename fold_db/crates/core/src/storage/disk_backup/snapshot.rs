@@ -7,7 +7,7 @@
 
 use super::{accepted, prearm};
 use crate::storage::disk_pack::{
-    admit, cas_delete, map, physical::V2Home, run_blocking, PackRuntime, CAS_DIR, NODE_MARKER,
+    admit, cas_delete, map, physical::V2Home, run_blocking, PackRuntime, CAS_DIR, LAYOUT_FILE,
     RUN_DIR,
 };
 use crate::storage::error::{StorageError, StorageResult};
@@ -45,7 +45,8 @@ pub struct DatabaseSnapshot {
 
 impl PackRuntime {
     /// Start a separate author stream on a newly restored device. The installed
-    /// files carry the author stream of the device that took the snapshot.
+    /// files carry the author stream of the device that took the snapshot. Its device-local
+    /// rows are removed first (`disk_format::snapshot::RowGroup::DeviceLocal`).
     ///
     /// `own` is the stream this device signed in the store that the installed files replace.
     /// The spool then holds its confirmed position and its unsent entries again, and the chain
@@ -56,6 +57,7 @@ impl PackRuntime {
         self: &Arc<Self>,
         own: Option<accepted::OwnStream>,
     ) -> StorageResult<()> {
+        Metadata::reset_device_local(self).await?;
         let runtime = Arc::clone(self);
         self.replay_accepted(async {
             crate::storage::disk_pack::transaction::scope(
@@ -317,7 +319,7 @@ impl DatabaseSnapshot {
             .path()
             .parent()
             .ok_or_else(|| StorageError::invalid("database snapshot root"))?;
-        let marker = admit::open_nofollow_read(&parent.join(NODE_MARKER))?;
+        let marker = admit::open_nofollow_read(&parent.join(LAYOUT_FILE))?;
         Ok(Self {
             native_frontier: physical.current_root().frontier(),
             heads,
@@ -349,7 +351,7 @@ impl DatabaseSnapshot {
 
     /// List the exact original file paths and sizes.
     pub fn files(&self) -> StorageResult<Vec<(PathBuf, u64)>> {
-        let mut files = vec![(NODE_MARKER.into(), self.marker.metadata()?.len())];
+        let mut files = vec![(LAYOUT_FILE.into(), self.marker.metadata()?.len())];
         for (name, root) in [(RUN_DIR, &self.main), (CAS_DIR, &self.files)] {
             files.extend(
                 root.files()
@@ -363,7 +365,7 @@ impl DatabaseSnapshot {
 
     /// Open a file held by this capture.
     pub fn open_file(&self, path: &Path) -> StorageResult<File> {
-        if path == Path::new(NODE_MARKER) {
+        if path == Path::new(LAYOUT_FILE) {
             Ok(self.marker.try_clone()?)
         } else if let Ok(relative) = path.strip_prefix(RUN_DIR) {
             self.main.open_file(relative).map_err(map)

@@ -1,4 +1,4 @@
-//! Link a local file or inline file into an owned `/v1/write` mutation.
+//! Link a local file or inline file into an owned `/app/v6/write` mutation.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use fold_db::record_value::{FileMarker, InlineFile, InlineWrite, MAX_INLINE_FILE_BYTES};

@@ -22,7 +22,7 @@ use fold_db::fold_db_core::FoldDB;
 use fold_db::security::Ed25519KeyPair;
 use fold_db::storage::config::DatabaseConfig;
 use fold_db::storage::disk_backup::accepted::{self, CaptureAuthor};
-use fold_db::storage::disk_pack::NODE_MARKER;
+use fold_db::storage::disk_pack::LAYOUT_FILE;
 use mutation_log::NodeKey;
 use zeroize::Zeroizing;
 
@@ -45,8 +45,7 @@ pub(crate) enum KeySource {
     },
 }
 
-/// Whether a store captures its writes for the signed log. A store that captures has an
-/// author.
+/// Whether a store captures its writes for the signed log (then it has an author).
 #[derive(Clone)]
 pub(crate) enum Captures {
     Always,
@@ -68,8 +67,8 @@ pub(crate) struct Entry {
     pub(crate) captures: Captures,
     /// The folder may hold no store yet: the open makes an empty one.
     pub(crate) may_be_new: bool,
-    /// The birth comes from the node seed itself, with no `birth.json` file on disk.
-    pub(crate) derived_birth: bool,
+    /// The creation comes from the node seed itself, with no `creation.json` file on disk.
+    pub(crate) derived_creation: bool,
 }
 
 impl Entry {
@@ -88,7 +87,7 @@ impl Entry {
                 keys: KeySource::SeedAndId,
                 captures: Captures::WhenSent { sent: cloud_sent },
                 may_be_new,
-                derived_birth: is_default,
+                derived_creation: is_default,
             }),
             owned::ReadKey::Given { key, owner, .. } => {
                 let decoded_key = fold_db::hex::hex_decode_array::<32>(key)
@@ -104,28 +103,27 @@ impl Entry {
                     },
                     captures: Captures::Always,
                     may_be_new,
-                    derived_birth: false,
+                    derived_creation: false,
                 })
             }
         }
     }
 }
 
-/// Why a database waits before this node asked the relay for its birth.
+/// Why a database waits before this node asked the relay for its creation.
 pub(crate) const NOT_ASKED: &str = "waiting for the relay: it was not asked for this database yet";
 
 impl Entry {
-    /// True when this node holds the birth of the database without the relay: the node seed
-    /// gives it, this device minted it, or the store was opened, which happens after the
-    /// birth is learned. A database whose birth is not held waits, and its store is not
-    /// opened ([`Table::wait`]).
-    pub(crate) fn holds_birth(&self, home: &Path) -> bool {
-        let made_here = self.derived_birth
+    /// True when this node holds the creation entry without the relay: the seed gives it, this
+    /// device minted it, or the store was opened (after the creation is learned). Otherwise the
+    /// database waits unopened ([`Table::wait`]).
+    pub(crate) fn holds_creation(&self, home: &Path) -> bool {
+        let made_here = self.derived_creation
             || (matches!(self.keys, KeySource::SeedAndId)
-                && matches!(crate::database_birth::load(home, &self.id), Ok(Some(_))));
+                && matches!(crate::database_creation::load(home, &self.id), Ok(Some(_))));
         // A folder that cannot be looked at is not taken for a missing store: the open says
         // why it cannot be read.
-        made_here || !matches!(self.folder.join(NODE_MARKER).try_exists(), Ok(false))
+        made_here || !matches!(self.folder.join(LAYOUT_FILE).try_exists(), Ok(false))
     }
 
     /// The node key of the owner of the database, in hex. `node`: the key of this node.
@@ -273,11 +271,11 @@ pub(crate) async fn open(
         keys,
         captures,
         may_be_new,
-        derived_birth: _,
+        derived_creation: _,
     } = entry;
     crate::snapshot_move::move_in(&folder).map_err(OpenError::Before)?;
     // A store that cannot be looked at is not taken for a missing one, or for a new one.
-    let marker = folder.join(NODE_MARKER);
+    let marker = folder.join(LAYOUT_FILE);
     let existing = match marker.try_exists() {
         Ok(found) => found && marker.is_file(),
         Err(error) => {
@@ -361,9 +359,11 @@ async fn finish_opened_store(
     let replacing = crate::snapshot_move::has_replacing_mark(home, id);
     if capture && !replacing {
         if let Some(author) = crate::database_author::of(home, id) {
-            if author.birth().is_none() {
-                if let Ok(Some(birth)) = crate::database_birth::persisted(store).await {
-                    author.bind_birth_entry(&birth).map_err(OpenError::Before)?;
+            if author.creation().is_none() {
+                if let Ok(Some(entry)) = crate::database_creation::persisted(store).await {
+                    author
+                        .bind_creation_entry(&entry)
+                        .map_err(OpenError::Before)?;
                 }
             }
         }

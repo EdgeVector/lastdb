@@ -1,88 +1,75 @@
-//! Signed registry rank documents (`v1/rank/{channel}/api/1/rank.signed.json`
-//! and `v1/rank/{channel}/api/1.json`).
+//! Signed registry rank documents (`/rank/v2/{channel}/api/{api_version}/rank.signed.json`).
+//!
+//! A rank is filed under one app API version. A reader asks for the version it
+//! serves and refuses a document that states another one.
 //!
 //! Ranking is computed only from signed app manifests. This module verifies the
-//! KMS envelope with the pinned registry list key (same as signed lists) and
+//! KMS envelope under the label `registry.rank` with the pinned registry list keys (same keys
+//! as signed lists), refuses a rank for another environment (the caller checks `expires_at`), and
 //! exposes per-schema score, link counts, and using apps for advice.
 
-use app_identity_crypto::{
-    verify_detached_index_signature_with_key, verify_index_envelope_with_key, VerifyingKey,
-    LIST_CHANNELS, MAX_LIST_BYTES,
-};
-use lastdb_cloud_api::registry::{RankDocumentDto, RANK_DOCUMENT_VERSION};
-use serde::{Deserialize, Serialize};
+use app_identity_crypto::{verify_index_envelope, VerifyingKey, LIST_CHANNELS, MAX_LIST_BYTES};
+use lastdb_cloud_api::registry::{RankDocumentDto, RANK_KIND};
+use serde::Serialize;
 use std::collections::BTreeMap;
+use std::ops::Deref;
 
 pub use lastdb_cloud_api::registry::{
     RankLinksDto as RankLinks, RankedAppDto as RankedApp, RankedSchemaDto as RankedSchema,
 };
 
-/// Verified `v1/rank/{channel}/api/1.json` document.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Verified rank document of one channel and one app API version.
+///
+/// Holds the wire [`RankDocumentDto`] directly plus a schema-name index.
+#[derive(Debug, Clone, Serialize)]
 pub struct RankDocument {
-    /// Rank grammar version. Only [`RANK_DOCUMENT_VERSION`] is accepted.
-    pub rank_version: u32,
-    /// Channel this document covers.
-    pub channel: String,
-    /// App API version this document covers. Must be `1`.
-    pub api_version: u32,
-    /// RFC 3339 UTC time the registry generated the document.
-    pub generated_at: String,
-    /// Sequence aligned with the channel's api/1 list projection.
-    pub seq: u64,
-    /// Ranked apps, highest score first.
-    pub apps: Vec<RankedApp>,
-    /// Ranked schemas, highest score first.
-    pub schemas: Vec<RankedSchema>,
+    /// Wire document from the registry.
+    #[serde(flatten)]
+    pub dto: RankDocumentDto,
     #[serde(skip)]
     by_schema: BTreeMap<String, usize>,
 }
 
-impl RankDocument {
-    /// Authenticate the exact bytes with the pinned registry list key, then parse.
-    pub fn load(
-        bytes: &[u8],
-        signature_bytes: &[u8],
-        trust: &VerifyingKey,
-        channel: &str,
-        api_version: u32,
-    ) -> Result<Self, String> {
-        verify_detached_index_signature_with_key(bytes, signature_bytes, trust, MAX_LIST_BYTES)?;
-        Self::parse_verified(bytes, channel, api_version)
-    }
+impl Deref for RankDocument {
+    type Target = RankDocumentDto;
 
+    fn deref(&self) -> &Self::Target {
+        &self.dto
+    }
+}
+
+impl RankDocument {
     /// Decode an atomic `{ payload, signature }` signed rank bundle, verify it
-    /// against the pinned registry list key, and parse the rank document.
+    /// against the pinned registry list keys, and parse the rank document. The
+    /// document must state `channel`, `environment` and `api_version`, the app API
+    /// version the caller serves. The caller refuses it once `expires_at` has passed.
     pub fn load_bundle(
         envelope_bytes: &[u8],
-        trust: &VerifyingKey,
+        trust: &[VerifyingKey],
         channel: &str,
+        environment: &str,
         api_version: u32,
     ) -> Result<Self, String> {
-        let bytes = verify_index_envelope_with_key(envelope_bytes, trust, MAX_LIST_BYTES)?;
-        Self::parse_verified(&bytes, channel, api_version)
+        let bytes = verify_index_envelope(envelope_bytes, trust, RANK_KIND, MAX_LIST_BYTES)?;
+        Self::parse_verified(&bytes, channel, environment, api_version)
     }
 
-    fn parse_verified(bytes: &[u8], channel: &str, api_version: u32) -> Result<Self, String> {
-        let wire: RankDocumentDto =
+    fn parse_verified(
+        bytes: &[u8],
+        channel: &str,
+        environment: &str,
+        api_version: u32,
+    ) -> Result<Self, String> {
+        let dto: RankDocumentDto =
             serde_json::from_slice(bytes).map_err(|e| format!("invalid registry rank: {e}"))?;
-        let by_schema = wire
+        let by_schema = dto
             .schemas
             .iter()
             .enumerate()
             .map(|(index, row)| (row.name.clone(), index))
             .collect();
-        let document = Self {
-            rank_version: wire.rank_version,
-            channel: wire.channel,
-            api_version: wire.api_version,
-            generated_at: wire.generated_at,
-            seq: wire.seq,
-            apps: wire.apps,
-            schemas: wire.schemas,
-            by_schema,
-        };
-        document.validate(channel, api_version)?;
+        let document = Self { dto, by_schema };
+        document.validate(channel, environment, api_version)?;
         Ok(document)
     }
 
@@ -91,37 +78,40 @@ impl RankDocument {
     pub fn schema(&self, name: &str) -> Option<&RankedSchema> {
         self.by_schema
             .get(name)
-            .and_then(|&index| self.schemas.get(index))
+            .and_then(|&index| self.dto.schemas.get(index))
     }
 
     /// Every schema row, keyed by name.
     #[must_use]
     pub fn schemas_by_name(&self) -> BTreeMap<&str, &RankedSchema> {
-        self.schemas
+        self.dto
+            .schemas
             .iter()
             .map(|row| (row.name.as_str(), row))
             .collect()
     }
 
-    fn validate(&self, channel: &str, api_version: u32) -> Result<(), String> {
-        if self.rank_version != RANK_DOCUMENT_VERSION
-            || self.channel != channel
-            || self.api_version != api_version
-            || api_version != 1
+    fn validate(&self, channel: &str, environment: &str, api_version: u32) -> Result<(), String> {
+        if self.dto.kind != RANK_KIND
+            || self.dto.channel != channel
+            || self.dto.environment != environment
+            || self.dto.api_version != api_version
             || !LIST_CHANNELS.contains(&channel)
         {
             return Err(
-                "registry rank does not match the requested channel and app API version".into(),
+                "registry rank does not match the requested channel, environment and app API version"
+                    .into(),
             );
         }
+
         let mut seen_apps = std::collections::HashSet::new();
-        for app in &self.apps {
+        for app in &self.dto.apps {
             if !app_identity_crypto::valid_app_id(&app.app_id) || !seen_apps.insert(&app.app_id) {
                 return Err("registry rank has an invalid or duplicate app row".into());
             }
         }
         let mut seen_schemas = std::collections::HashSet::new();
-        for schema in &self.schemas {
+        for schema in &self.dto.schemas {
             if schema.name.is_empty()
                 || schema.definition_hash.len() != 64
                 || !schema
@@ -141,14 +131,4 @@ impl RankDocument {
     }
 }
 
-/// Public S3 path for one channel's rank document.
-#[must_use]
-pub fn rank_document_path(channel: &str) -> String {
-    format!("{channel}/api/1.json")
-}
-
-/// Public S3 path for one channel's atomic `{ payload, signature }` rank bundle.
-#[must_use]
-pub fn rank_bundle_path(channel: &str, api_version: u32) -> String {
-    format!("{channel}/api/{api_version}/rank.signed.json")
-}
+pub use lastdb_cloud_api::registry::rank_bundle_path;

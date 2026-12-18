@@ -1,28 +1,30 @@
 //! `AcceptEntry(E, S) → accept | pending | reject`.
 //!
-//! # Birth proof
+//! A [`SignedEntry`] exists only as a frame whose signature verified over its bytes as
+//! received, so these checks start after the signature: the database, the chain, the cited
+//! entries, the order value and who may write.
 //!
-//! `database_id` is the database Ed25519 verifying key. The birth proof is
-//! `owner(32) ‖ db_salt(32)`, signed by that key (`birth_signature` on the
-//! wire). See [`birth_proof_bytes`] and [`verify_birth_signature`].
+//! # Creation
+//!
+//! A database is created by one `log.create` frame: signed by the owner, first on the creation
+//! stream, citing nothing, and the database id is the hash of the signer and the salt
+//! ([`crate::check_creation`]). There is no database key and no creation proof.
 
-use crate::auth::{authorize_bundle, authorize_data, check_grant};
-use crate::bundle::validate_bundle_body;
+use crate::auth::{authorize_data, check_grant};
 use crate::entry::SignedEntry;
+use crate::frame::{CREATION_STREAM, FIXED_STREAMS};
 use crate::grants::{AcceptedMeta, GrantState};
-use crate::ids::{DatabaseId, EntryHash, Hex32, NodeKey, StreamId};
+use crate::ids::{DatabaseId, EntryId, NodeKey, SignerStream};
 use crate::kinds::EntryKind;
 use crate::payload::RecordPosition;
-use crate::wire::{
-    decode_signature_b64url, entry_hash, verify_entry_signature, EncodeError, VerifyError,
-};
+use crate::unified::database_id;
 
 /// No entry may carry an order value at or past this. It is 2100-01-01 in
 /// milliseconds. An order value is a time in milliseconds, so a value that far
 /// ahead is a clock error or an attack, and it would win every conflict for
 /// the rest of the database's life. The limit is far below the point where the
 /// store's author clock would overflow, which is about the year 2540.
-pub const LAMPORT_LIMIT: u64 = 4_102_444_800_000;
+pub const TIME_LIMIT: u64 = 4_102_444_800_000;
 
 /// Outcome of [`evaluate`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,11 +32,11 @@ pub enum AcceptOutcome {
     /// Entry applied (or identical duplicate already held).
     Accept {
         /// Computed entry hash.
-        entry_hash: EntryHash,
+        entry_id: EntryId,
         /// True when this was an idempotent duplicate.
         duplicate: bool,
     },
-    /// Missing predecessor or unseen `seen_heads` hash — not applied.
+    /// Missing predecessor or unseen `seen` hash — not applied.
     Pending {
         /// Why the entry cannot be applied yet.
         reason: PendingReason,
@@ -52,85 +54,70 @@ pub enum PendingReason {
     /// Stream predecessor not yet accepted.
     MissingPredecessor {
         /// Expected prev hash.
-        prev_hash: EntryHash,
+        prev: EntryId,
     },
-    /// A `seen_heads` hash is not held+accepted.
+    /// A `seen` hash is not held+accepted.
     MissingSeenHead {
         /// Missing hash.
-        entry_hash: EntryHash,
-    },
-    /// Bundle metadata accepted; encrypted blob not yet verified/applied.
-    BundleBlob {
-        /// Entry hash if checks 1–6 pass.
-        entry_hash: EntryHash,
-        /// Expected blob digest.
-        blob_sha256: Hex32,
-        /// Claimed encrypted size.
-        blob_size: u64,
-        /// Claimed inner change count.
-        change_count: u32,
+        entry_id: EntryId,
     },
 }
 
 /// Reject causes (do not apply; keep evidence).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RejectReason {
-    /// Signature / encode failure.
-    Signature(VerifyError),
     /// `database_id` does not match S.
     DatabaseMismatch,
     /// Equivocation at this stream seq — stream frozen.
     Equivocation {
         /// Competing entry hash already held.
-        held_hash: EntryHash,
+        held_hash: EntryId,
         /// Incoming entry hash.
-        new_hash: EntryHash,
+        new_hash: EntryId,
     },
     /// Stream already frozen.
     StreamFrozen,
     /// The order value is not above the previous entry of the stream and every
-    /// cited entry, or it is at or past [`LAMPORT_LIMIT`].
+    /// cited entry, or it is at or past [`TIME_LIMIT`].
     Lamport {
         /// The lowest value the entry could carry.
         at_least: u64,
         /// The value the entry carries.
         got: u64,
     },
-    /// Writer not authorized (publisher kind / grant window).
+    /// Writer not authorized (owner kind / grant window).
     Unauthorized(&'static str),
-    /// Birth rules violated.
-    Birth(&'static str),
+    /// Creation rules violated.
+    Creation(&'static str),
     /// Malformed entry fields.
     Malformed(&'static str),
-    /// Encode failure while hashing.
-    Encode(EncodeError),
 }
 
 /// The head of one device stream: its last accepted entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamHead {
     /// Tip entry hash.
-    pub entry_hash: EntryHash,
-    /// Tip writer_seq.
-    pub writer_seq: u64,
-    /// Tip lamport.
-    pub lamport: u64,
+    pub entry_id: EntryId,
+    /// Tip seq.
+    pub seq: u64,
+    /// Tip time.
+    pub time: u64,
 }
 
 /// Inputs derived from S for the pure AcceptEntry checks (no mutation).
 pub struct AcceptContext<'a> {
     /// Database id of S.
     pub database_id: DatabaseId,
-    /// Owner from birth, if birth accepted.
+    /// Owner from creation, if creation accepted.
     pub owner: Option<NodeKey>,
     /// Stream head for the entry's stream, if any.
     pub stream_head: Option<StreamHead>,
     /// True when this stream is frozen.
-    pub stream_frozen: bool,
+    pub stream_paused: bool,
     /// Hash already stored at this exact seq (for duplicate / equivocation).
-    pub hash_at_seq: Option<EntryHash>,
+    pub hash_at_seq: Option<EntryId>,
     /// Lookup accepted entry meta by hash.
-    pub lookup: &'a dyn Fn(&EntryHash) -> Option<&'a AcceptedMeta>,
+    pub lookup: &'a dyn Fn(&EntryId) -> Option<&'a AcceptedMeta>,
     /// Global grant state (already folded into S).
     pub grants: &'a GrantState,
 }
@@ -140,58 +127,46 @@ pub struct AcceptContext<'a> {
 /// The owner and write-grant members sign direct entries that count. Submit
 /// members sign proposals the owner may incorporate.
 pub fn evaluate(entry: &SignedEntry, ctx: &AcceptContext<'_>) -> AcceptOutcome {
-    if let Err(err) = verify_entry_signature(entry) {
-        return reject(RejectReason::Signature(err));
-    }
-    let hash = match entry_hash(entry) {
-        Ok(h) => h,
-        Err(e) => return reject(RejectReason::Encode(e)),
-    };
+    let hash = entry.id();
     let h = entry.header();
     if h.database_id != ctx.database_id {
         return reject(RejectReason::DatabaseMismatch);
     }
-    if ctx.stream_frozen {
+    if ctx.stream_paused {
         return reject(RejectReason::StreamFrozen);
     }
-    if let Some(outcome) = check_chain(h.writer_seq, h.prev_hash, hash, ctx) {
+    // The fixed streams are the owner's alone. The label of a frame on them is closed
+    // (`crate::FIXED_STREAMS`); a creation proves its owner by the database id.
+    if FIXED_STREAMS.iter().any(|(fixed, _)| *fixed == h.stream)
+        && ctx.owner.is_some_and(|owner| owner != h.signer)
+    {
+        return reject(RejectReason::Unauthorized(
+            "only the owner signs on the creation and snapshot streams",
+        ));
+    }
+    if let Some(outcome) = check_chain(h.seq, h.prev, hash, ctx) {
         return outcome;
     }
-    if let Some(missing) = missing_seen_head(&h.seen_heads, ctx) {
+    if let Some(missing) = missing_seen_head(&h.seen, ctx) {
         return AcceptOutcome::Pending {
-            reason: PendingReason::MissingSeenHead {
-                entry_hash: missing,
-            },
+            reason: PendingReason::MissingSeenHead { entry_id: missing },
         };
     }
     // The order value is a time set when the write was made. It must be above
     // the previous entry of the stream and every cited entry, and below the
     // far-future limit. Nothing else ties it to the entries before it.
-    let at_least = lamport_floor(h.writer_seq, ctx.stream_head, &h.seen_heads, ctx);
-    if h.lamport < at_least || h.lamport >= LAMPORT_LIMIT {
+    let at_least = lamport_floor(h.seq, ctx.stream_head, &h.seen, ctx);
+    if h.time_ms < at_least || h.time_ms >= TIME_LIMIT {
         return reject(RejectReason::Lamport {
             at_least,
-            got: h.lamport,
+            got: h.time_ms,
         });
     }
     if let Some(reason) = check_auth(entry, ctx) {
         return reject(reason);
     }
-    if let SignedEntry::Bundle { body, .. } = entry {
-        if let Some(reason) = validate_bundle_body(body) {
-            return reject(reason);
-        }
-        return AcceptOutcome::Pending {
-            reason: PendingReason::BundleBlob {
-                entry_hash: hash,
-                blob_sha256: body.blob_sha256,
-                blob_size: body.blob_size,
-                change_count: body.change_count,
-            },
-        };
-    }
     AcceptOutcome::Accept {
-        entry_hash: hash,
+        entry_id: hash,
         duplicate: false,
     }
 }
@@ -201,18 +176,18 @@ fn reject(reason: RejectReason) -> AcceptOutcome {
 }
 
 fn check_chain(
-    writer_seq: u64,
-    prev_hash: EntryHash,
-    new_hash: EntryHash,
+    seq: u64,
+    prev: EntryId,
+    new_hash: EntryId,
     ctx: &AcceptContext<'_>,
 ) -> Option<AcceptOutcome> {
-    if writer_seq < 1 {
-        return Some(reject(RejectReason::Malformed("writer_seq must be ≥ 1")));
+    if seq < 1 {
+        return Some(reject(RejectReason::Malformed("seq must be ≥ 1")));
     }
     if let Some(held) = ctx.hash_at_seq {
         if held == new_hash {
             return Some(AcceptOutcome::Accept {
-                entry_hash: new_hash,
+                entry_id: new_hash,
                 duplicate: true,
             });
         }
@@ -223,21 +198,21 @@ fn check_chain(
     }
     match ctx.stream_head {
         None => {
-            if writer_seq != 1 || prev_hash != EntryHash::ZERO {
+            if seq != 1 || prev != EntryId::ZERO {
                 return Some(AcceptOutcome::Pending {
-                    reason: PendingReason::MissingPredecessor { prev_hash },
+                    reason: PendingReason::MissingPredecessor { prev },
                 });
             }
         }
         Some(head) => {
-            if writer_seq != head.writer_seq + 1 {
+            if seq != head.seq + 1 {
                 return Some(AcceptOutcome::Pending {
-                    reason: PendingReason::MissingPredecessor { prev_hash },
+                    reason: PendingReason::MissingPredecessor { prev },
                 });
             }
-            if prev_hash != head.entry_hash {
+            if prev != head.entry_id {
                 return Some(reject(RejectReason::Malformed(
-                    "prev_hash does not match stream head",
+                    "prev does not match stream head",
                 )));
             }
         }
@@ -245,27 +220,27 @@ fn check_chain(
     None
 }
 
-fn missing_seen_head(seen: &[EntryHash], ctx: &AcceptContext<'_>) -> Option<EntryHash> {
+fn missing_seen_head(seen: &[EntryId], ctx: &AcceptContext<'_>) -> Option<EntryId> {
     seen.iter().find(|h| (ctx.lookup)(h).is_none()).copied()
 }
 
 /// The lowest order value an entry may carry: one more than the previous entry
 /// of its stream and one more than every entry it cites.
 fn lamport_floor(
-    writer_seq: u64,
+    seq: u64,
     head: Option<StreamHead>,
-    seen: &[EntryHash],
+    seen: &[EntryId],
     ctx: &AcceptContext<'_>,
 ) -> u64 {
-    let l_prev = if writer_seq == 1 {
+    let l_prev = if seq == 1 {
         0
     } else {
-        head.map_or(0, |h| h.lamport)
+        head.map_or(0, |h| h.time)
     };
     let mut l_seen = 0u64;
     for h in seen {
         if let Some(meta) = (ctx.lookup)(h) {
-            l_seen = l_seen.max(meta.position.lamport);
+            l_seen = l_seen.max(meta.position.time);
         }
     }
     1 + l_prev.max(l_seen)
@@ -275,13 +250,13 @@ fn check_auth(entry: &SignedEntry, ctx: &AcceptContext<'_>) -> Option<RejectReas
     let _ = ctx.grants;
     let h = entry.header();
     let kind = entry.kind();
-    if kind != EntryKind::Birth && kind.is_publisher_kind() && ctx.owner != Some(h.node_key) {
+    if kind != EntryKind::Creation && kind.is_owner_kind() && ctx.owner != Some(h.signer) {
         return Some(RejectReason::Unauthorized(
-            "publisher kind requires birth owner",
+            "owner kind requires creation owner",
         ));
     }
     match kind {
-        EntryKind::Birth => check_birth(entry, ctx),
+        EntryKind::Creation => check_creation(entry, ctx),
         EntryKind::Grant => match entry {
             SignedEntry::Grant { body, .. } => check_grant(body),
             _ => Some(RejectReason::Malformed("grant kind mismatch")),
@@ -290,78 +265,41 @@ fn check_auth(entry: &SignedEntry, ctx: &AcceptContext<'_>) -> Option<RejectReas
             SignedEntry::Data { body, .. } => authorize_data(entry, body, ctx.owner, ctx.lookup),
             _ => Some(RejectReason::Malformed("data kind mismatch")),
         },
-        EntryKind::Bundle => match entry {
-            SignedEntry::Bundle { body, .. } => authorize_bundle(entry, body, ctx.owner),
-            _ => Some(RejectReason::Malformed("bundle kind mismatch")),
-        },
-        _ => None,
+        // Who may sign a label this build does not know is not known here. The signature
+        // verified and the chain and the order value were checked above; a holder keeps the
+        // frame and applies nothing of it.
+        EntryKind::Heads | EntryKind::Snapshot | EntryKind::NotUnderstood => None,
     }
 }
 
-fn check_birth(entry: &SignedEntry, ctx: &AcceptContext<'_>) -> Option<RejectReason> {
+fn check_creation(entry: &SignedEntry, ctx: &AcceptContext<'_>) -> Option<RejectReason> {
     let h = entry.header();
-    if h.writer_seq != 1 {
-        return Some(RejectReason::Birth("birth requires writer_seq=1"));
+    let SignedEntry::Creation { body, .. } = entry else {
+        return Some(RejectReason::Malformed("creation kind mismatch"));
+    };
+    if h.seq != 1 || h.stream != CREATION_STREAM || !h.seen.is_empty() {
+        return Some(RejectReason::Creation(
+            "a creation is the first entry of the creation stream and cites nothing",
+        ));
     }
     if ctx.owner.is_some() {
-        return Some(RejectReason::Birth("birth already accepted"));
+        return Some(RejectReason::Creation("creation already accepted"));
     }
-    match entry {
-        SignedEntry::Birth { body, .. } if body.owner == h.node_key => {
-            match verify_birth_signature(
-                h.database_id,
-                body.owner,
-                body.db_salt,
-                &body.birth_signature,
-            ) {
-                Ok(()) => None,
-                Err(_) => Some(RejectReason::Birth("birth_signature does not verify")),
-            }
-        }
-        SignedEntry::Birth { .. } => Some(RejectReason::Birth("owner must equal node_key")),
-        _ => Some(RejectReason::Malformed("birth kind mismatch")),
+    if h.database_id != database_id(&body.owner, &body.db_salt) {
+        return Some(RejectReason::Creation(
+            "the database id is not the id of this owner and salt",
+        ));
     }
-}
-
-/// Birth proof material: `owner(32) ‖ db_salt(32)`.
-#[must_use]
-pub fn birth_proof_bytes(owner: NodeKey, db_salt: Hex32) -> [u8; 64] {
-    let mut out = [0u8; 64];
-    out[..32].copy_from_slice(owner.as_bytes());
-    out[32..].copy_from_slice(db_salt.as_bytes());
-    out
-}
-
-/// Birth proof bytes as a `Vec` (same as [`birth_proof_bytes`]).
-#[must_use]
-pub fn birth_proof_for(owner: NodeKey, db_salt: Hex32) -> Vec<u8> {
-    birth_proof_bytes(owner, db_salt).to_vec()
-}
-
-/// Verify `birth_signature` under `database_id` (db Ed25519 verifying key).
-pub fn verify_birth_signature(
-    database_id: DatabaseId,
-    owner: NodeKey,
-    db_salt: Hex32,
-    sig_b64: &str,
-) -> Result<(), VerifyError> {
-    let proof = birth_proof_for(owner, db_salt);
-    let sig = decode_signature_b64url(sig_b64).map_err(VerifyError::Encode)?;
-    let vk = app_identity_crypto::VerifyingKey::from_bytes(database_id.as_bytes())
-        .map_err(|_| VerifyError::BadNodeKey)?;
-    if vk.is_weak() {
-        return Err(VerifyError::WeakNodeKey);
-    }
-    app_identity_crypto::verify(&vk, &sig, &proof).map_err(|_| VerifyError::BadSignature)
+    None
 }
 
 /// Build stream id from an entry header.
 #[must_use]
-pub fn stream_id_of(entry: &SignedEntry) -> StreamId {
+pub fn stream_id_of(entry: &SignedEntry) -> SignerStream {
     let h = entry.header();
-    StreamId {
-        node_key: h.node_key,
-        device_id: h.device_id,
+    SignerStream {
+        signer: h.signer,
+        stream: h.stream,
     }
 }
 
@@ -370,8 +308,8 @@ pub fn stream_id_of(entry: &SignedEntry) -> StreamId {
 pub fn position_of(entry: &SignedEntry) -> RecordPosition {
     let h = entry.header();
     RecordPosition {
-        lamport: h.lamport,
-        node_key: h.node_key,
-        device_id: h.device_id,
+        time: h.time_ms,
+        signer: h.signer,
+        stream: h.stream,
     }
 }

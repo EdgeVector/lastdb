@@ -20,7 +20,7 @@ pub(super) async fn members(ctx: &Ctx<'_>) -> Result<Vec<String>, String> {
         .proposers()
         .into_iter()
         .map(|key| key.to_hex())
-        .filter(|key| *key != ctx.publisher_hex)
+        .filter(|key| *key != ctx.owner_hex)
         .collect())
 }
 
@@ -39,8 +39,7 @@ fn active(ctx: &Ctx<'_>, streams: Vec<RelayStream>, members: &[String]) -> Vec<R
     streams
         .into_iter()
         .filter(|stream| {
-            stream.writer == ctx.publisher_hex
-                || members.iter().any(|member| member == &stream.writer)
+            stream.writer == ctx.owner_hex || members.iter().any(|member| member == &stream.writer)
         })
         .collect()
 }

@@ -46,8 +46,8 @@ from node_updater_proof import prove_refusal, sha256, step_install  # noqa: E402
 from upgrade_proof_sample_app import install_command, publish_sample_app  # noqa: E402
 
 # The stable release current when the strict contract landed (the alpha install's channel).
-# Its upgrader checks owner.sock, the one socket a strict-contract daemon serves; releases
-# before 2026-12-09 check folddb.sock and roll back. Keep the writer fixed after it ages out.
+# Its upgrader waits on owner.sock only (the one socket a strict-contract daemon serves).
+# Keep the writer fixed after it ages out.
 HOME_WRITER = "0.23.104"
 HOME_WRITER_SHA256 = "2a627f4a569b64f123de45681277455a9fdf989e0618ab5787ef5457d7de744b"
 APP = "upgrade-proof-app"
@@ -87,7 +87,7 @@ def version_of(host, folder):
 
 def app_state(host, base):
     done = host.lastdb(base, "app", "status", APP, "--check", "--json")
-    rows = json.loads(done.stdout)
+    rows = json.loads(done.stdout)["items"]
     require(len(rows) == 1 and rows[0]["app"] == APP, f"app status printed {done.stdout[:300]}")
     return rows[0]
 
@@ -145,7 +145,7 @@ def install_app(host, folder):
     require(current.resolve(strict=True).name.startswith(entry["sha"] + "-"),
             "the installed sample app source differs from its plan")
     receipt = json.loads((current / "lastdb-app-install.json").read_text())
-    require(str(receipt.get("trust", "")).startswith("pinned:"),
+    require(receipt.get("version") == 1 and receipt.get("trust") == "pinned" and receipt.get("trust_key"),
             f"the install receipt records trust {receipt.get('trust')!r}, not a pinned registry key")
     manifest = json.loads((current / "source/lastdb-app.json").read_text())
     require(manifest.get("app_id") == APP and manifest.get("version") == entry["app_version"]
@@ -153,8 +153,8 @@ def install_app(host, folder):
             "the installed sample app source or command links differ from the reserved plan")
     # The fields `lastdb upgrade` reads through: each one that the manifest marks as an
     # alternate key or as sorted.
-    keys = sum(1 for schema in manifest["schemas"] for mark in (schema.get("field_keys") or {}).values()
-               if mark.get("alternate_key") not in (None, False) or mark.get("sorted"))
+    marks = [field.get("key") or {} for schema in manifest["schemas"] for field in schema["fields"].values()]
+    keys = sum(1 for mark in marks if mark.get("alternate_key") not in (None, False) or mark.get("sorted"))
     require(keys > 0, f"the {APP} manifest marks no field as an alternate key")
     return keys
 
@@ -304,18 +304,24 @@ def step_published_home(candidate, results):
         host = new_host()
         try:
             version = version_of(host, candidate)
-            if proposed != published:
-                old = re.match(rb"format=(\d+)\n", published)
-                new = re.match(rb"format=(\d+)\n", proposed)
-                require(old and new and int(new[1]) > int(old[1]),
-                        "a changed home marker must raise the home format number")
-                prove_refusal(host, base, writer, {"version": version}, candidate, results)
-                return
+            old = re.match(rb"format=([1-9][0-9]*)\n", published)
+            new = re.match(rb"format=([1-9][0-9]*)\n(?:min_reader=[1-9][0-9]*\n)?", proposed)
+            require(old is not None and new is not None,
+                    f"accepted-home-format unreadable: published={published!r} proposed={proposed!r}")
+            old_n, new_n = int(old[1]), int(new[1])
+            if new_n != old_n:
+                require(new_n > old_n, "a changed home format must be a higher number")
+                # A stable of home format 32 or older compares the marker byte for byte and
+                # refuses; from format 33 a newer build opens the home when its minimum reader
+                # is at most the home's writer, so the upgrade below runs.
+                if old_n < 33:
+                    prove_refusal(host, base, writer, {"version": version}, candidate, results)
+                    return
             host.prepare()
             note = step_install(host, base, writer, False, "stable", results)
             done = host.lastdb(writer, "upgrade", "--pair", str(candidate), "--json")
             require(done.returncode == 0,
-                    f"{version} claims the same home format as {HOME_WRITER} but upgrade failed")
+                    f"{version} claims a home format that opens the {HOME_WRITER} home but upgrade failed")
             host.locate_socket(candidate)
             require(running_build(host.sock) == version, "the candidate did not take over the published home")
             require(read_record(host.sock)["note"] == note,
@@ -342,7 +348,7 @@ def cmd_run(args):
         host.prepare()
         note = step_current(host, args.base, results)
         if args.next_format is not None:
-            prove_format_guard(host, args.base, args.next_format, note, results)
+            prove_format_guard(host, args.base, args.good, args.next_format, note, results)
         step_bad(host, args.base, args.bad, note, results)
         step_good(host, args.base, args.good, note, results)
     except BaseException:

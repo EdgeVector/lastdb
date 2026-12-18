@@ -141,7 +141,7 @@ impl SchemaStore {
                     .finish_schema_drop(name, replay.id, replay.digest)
                     .await?;
             } else if existed {
-                self.capture_local_change(name, None, false).await?;
+                self.capture_local_change(name, None, None).await?;
             }
             publish()?;
             Ok(existed)
@@ -202,7 +202,7 @@ impl SchemaStore {
             if let Some((id, digest)) = intent {
                 self.metadata.finish_schema_drop(name, &id, &digest).await?;
             } else if existed {
-                self.capture_local_change(name, None, false).await?;
+                self.capture_local_change(name, None, None).await?;
             }
             publish()
         })
@@ -243,7 +243,7 @@ impl SchemaStore {
         &self,
         schema: &str,
         definition: Option<&Schema>,
-        was_absent: bool,
+        previous_schema: Option<&Schema>,
         stamp: &ReplayStamp,
     ) -> Result<(), SchemaError> {
         let Some(definition) = definition else {
@@ -253,7 +253,23 @@ impl SchemaStore {
             return self.metadata.clear_schema_field_winners(schema).await;
         };
         let fence = self.metadata.replay_schema_fence(schema).await?;
-        let next = if was_absent {
+        let drop_winner = self.metadata.replay_drop_winner(schema).await?;
+        if fence.is_some() != drop_winner.is_some() {
+            return Err(SchemaError::InvalidData(
+                "schema drop winner and schema fence rows are inconsistent".into(),
+            ));
+        }
+        let next = if previous_schema.is_none() {
+            if self
+                .metadata
+                .replay_schema_field_winners(schema)
+                .await?
+                .is_some()
+            {
+                return Err(SchemaError::InvalidData(
+                    "schema field provenance exists without a prior schema".into(),
+                ));
+            }
             self.metadata
                 .stage_replay_schema_epoch(schema, Some(stamp))
                 .await?;
@@ -267,7 +283,17 @@ impl SchemaStore {
                 .replay_winner(ReplayTarget::Schema(schema))
                 .await?;
             let prev_epoch = self.metadata.replay_schema_epoch(schema).await?;
-            let prev_fields = self.metadata.replay_schema_field_winners(schema).await?;
+            let prev_fields = self
+                .metadata
+                .replay_schema_field_winners(schema)
+                .await?
+                .ok_or_else(|| {
+                    SchemaError::InvalidData("missing schema field provenance row".into())
+                })?;
+            let previous_schema = previous_schema.ok_or_else(|| {
+                SchemaError::InvalidData("missing prior schema for provenance update".into())
+            })?;
+            prev_fields.validate_for_schema(previous_schema)?;
             let epoch = prev_epoch
                 .as_ref()
                 .or(stored_winner.as_ref())
@@ -278,10 +304,11 @@ impl SchemaStore {
                     .await?;
             }
             let zero = ReplayStamp {
-                ordering_ms: 0,
-                writer_key: String::new(),
-                writer_device: String::new(),
-                writer_seq: 0,
+                time_ms: 0,
+                signer: String::new(),
+                stream: String::new(),
+                seq: 0,
+                extra: disk_format::dto_store::UnknownMembers::new(),
             };
             let mut seeds = prev_fields.stamps_above(fence.as_ref().unwrap_or(&zero));
             seeds.insert(stamp.clone());
@@ -294,7 +321,7 @@ impl SchemaStore {
             self.metadata
                 .stage_replay_schema_declarations(schema, &seeds, fence.as_ref())
                 .await?;
-            prev_fields.advance_local(definition, stored_winner.as_ref(), stamp)
+            prev_fields.advance_local(definition, stamp)
         };
         self.metadata
             .stage_replay_schema_field_winners(schema, &next)

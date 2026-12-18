@@ -5,12 +5,13 @@ A node that syncs captures every write: the commit puts an entry in the spool be
 answered. The other benchmark lanes run a store that captures nothing, so they do not see that work.
 This lane does.
 
-Real processes only: each build's `lastdbd` and `lastdb`, and the `reference_relay` built from the
-driver source. For each build and each round a fresh home runs the same writes twice: once with no
+Real processes only: each build's `lastdbd` and `lastdb`, and a `reference_relay` for each build,
+built from that build's own source (`--baseline-relay-bin`; a node and a relay of different relay
+protocols do not speak). For each build and each round a fresh home runs the same writes twice: once with no
 relay (nothing is captured) and once with the relay set (every write is captured, and the daemon
 sends in the background). The order of the builds alternates between rounds.
 
-The time is the caller's wall time of one `/v1/write` request, answered after the commit:
+The time is the caller's wall time of one `/app/write` request, answered after the commit:
   single   one record with a 1,024-byte value
   batch    128 such records in one request
   file 1   one record with a 1 MiB file named by path
@@ -33,9 +34,10 @@ from types import SimpleNamespace
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from benchmarks.node import Node  # noqa: E402
+from benchmarks.seed import seed  # noqa: E402
 from harness import append_step_summary  # noqa: E402
 from personal_proof_nodes import ALPHA, FIELDS, MEBIBYTE, Device, Relay, wait  # noqa: E402
-from record_runs import definition, require, system_seed  # noqa: E402
+from record_runs import definition, require  # noqa: E402
 import v1_records as v1  # noqa: E402
 
 WARM, SINGLES, BATCHES, BATCH = 100, 1000, 30, 128
@@ -71,7 +73,7 @@ def make_files(folder):
 
 def workload(node, files, settle):
     """Run every class of write on one fresh home. `settle` runs between classes. Class -> times in ms."""
-    system_seed(node, definition(ALPHA, "Hash", FIELDS, description_prefix="Capture cost "))
+    seed(node, definition(ALPHA, "Hash", FIELDS, description_prefix="Capture cost "))
     for index in range(WARM):
         v1.write_items(node, [record(f"warm-{index}")])
     settle()
@@ -161,7 +163,7 @@ def table(rounds, builds):
     return "\n".join(lines) + "\n"
 
 
-def measure(args, builds, relay, files):
+def measure(args, builds, relays, files):
     rounds = []
     for index in range(args.rounds):
         order = LABELS if index % 2 == 0 else tuple(reversed(LABELS))
@@ -170,7 +172,7 @@ def measure(args, builds, relay, files):
             name = f"r{index + 1}-{label}"
             entry["plain"][label] = summarize(run_plain(builds[label], args.output / f"{name}-plain", files))
             entry["captured"][label] = summarize(
-                run_captured(builds[label], f"{name}-captured", args.output, relay, files))
+                run_captured(builds[label], f"{name}-captured", args.output, relays[label], files))
             print(f"round {index + 1} {label}: plain single p50 {entry['plain'][label]['single']['p50']:.2f} ms, "
                   f"captured single p50 {entry['captured'][label]['single']['p50']:.2f} ms", flush=True)
         rounds.append(entry)
@@ -179,7 +181,9 @@ def measure(args, builds, relay, files):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--relay-bin", required=True, type=Path)
+    parser.add_argument("--relay-bin", required=True, type=Path, help="the reference relay of the candidate")
+    parser.add_argument("--baseline-relay-bin", type=Path,
+                        help="the reference relay built from the baseline source (default: --relay-bin)")
     for label in LABELS:
         for part in ("daemon", "cli", "revision"):
             parser.add_argument(f"--{label}-{part}", required=True)
@@ -190,12 +194,18 @@ def main():
     builds = {label: {part: getattr(args, f"{label}_{part}") for part in ("daemon", "cli", "revision")}
               for label in LABELS}
     files = make_files(args.output / "files")
-    relay = Relay(args.relay_bin, args.output)
-    relay.start()
+    relays = {}
+    for label, binary in (("candidate", args.relay_bin), ("baseline", args.baseline_relay_bin or args.relay_bin)):
+        root = args.output / f"relay-{label}"
+        root.mkdir(parents=True, exist_ok=True)
+        relays[label] = Relay(binary, root)
     try:
-        rounds = measure(args, builds, relay, files)
+        for relay in relays.values():
+            relay.start()
+        rounds = measure(args, builds, relays, files)
     finally:
-        relay.stop()
+        for relay in relays.values():
+            relay.stop()
         for paths in files.values():
             for path in paths:
                 path.unlink(missing_ok=True)

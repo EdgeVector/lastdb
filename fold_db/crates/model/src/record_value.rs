@@ -6,16 +6,14 @@ use crate::portable_mutation::record_replacement::{
 };
 use crate::portable_mutation::{Position, Stamp};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use disk_format::dto_store::StoredRecordRow;
+use disk_format::dto_store::{StoredRecordRow, UnknownMembers};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub use crate::portable_mutation::record_replacement::RecordMetadata as RecordMeta;
 pub use crate::portable_mutation::Stamp as RecordStamp;
-pub use disk_format::dto_store::{
-    DroppedOnRead, FileMarkerRow as FileMarker, InlineFileRow as InlineFile,
-};
+pub use disk_format::dto_store::{FileMarkerRow as FileMarker, InlineFileRow as InlineFile};
 
 pub const RECORD_VALUE_VERSION: u8 = disk_format::versions::RECORD_VALUE_VERSION;
 pub const MAX_RECORD_BYTES: usize = disk_format::versions::MAX_RECORD_BYTES;
@@ -75,9 +73,9 @@ pub enum InlineWrite {
 pub fn stamp_revision(stamp: &Stamp) -> String {
     let mut hash = Sha256::new();
     hash.update(disk_format::crypto::RECORD_REVISION_DOMAIN);
-    hash.update(stamp.authored_at_ms.to_be_bytes());
+    hash.update(stamp.time_ms.to_be_bytes());
     hash.update(stamp.position.source_stream.as_str().as_bytes());
-    hash.update(stamp.position.sequence.to_be_bytes());
+    hash.update(stamp.position.seq.to_be_bytes());
     format!("{:x}", hash.finalize())
 }
 
@@ -112,6 +110,8 @@ pub struct StoredRecord {
     pub file_version: Option<Position>,
     pub inline_file: Option<FileMarker>,
     pub deleted: bool,
+    /// Members of the stored row this build does not know. A rewrite keeps them.
+    pub extra: UnknownMembers,
 }
 
 impl StoredRecord {
@@ -140,6 +140,7 @@ impl StoredRecord {
             file_version,
             inline_file: value.inline_file,
             deleted: false,
+            extra: before.map(|r| r.extra.clone()).unwrap_or_default(),
         }
     }
 
@@ -153,7 +154,7 @@ impl StoredRecord {
         name: &str,
     ) -> Option<KeyValue> {
         let keys = schema.record_keys.as_ref()?;
-        let fields = keys.alternates.get(name)?.fields.as_ref()?;
+        let fields = keys.marked.get(name)?.fields.as_ref()?;
         let primary = (self.key.hash.as_deref()?, self.key.range.as_deref());
         let (hash, range) = fields.address(schema, &self.fields, primary)?;
         Some(KeyValue::new(Some(hash), Some(range)))
@@ -167,7 +168,7 @@ impl StoredRecord {
     #[must_use]
     pub fn written_at(&self) -> Option<u64> {
         self.is_live()
-            .then(|| self.stamp.authored_at_ms.saturating_mul(1_000_000))
+            .then(|| self.stamp.time_ms.saturating_mul(1_000_000))
     }
 
     pub fn erased(stamp: RecordStamp) -> Self {
@@ -183,6 +184,7 @@ impl StoredRecord {
             file_version: None,
             inline_file: None,
             deleted: true,
+            extra: UnknownMembers::new(),
         }
     }
 
@@ -200,17 +202,18 @@ impl StoredRecord {
             file_version,
             inline_file,
             deleted: _,
+            extra,
         } = self.authors_in_meta();
         let row = StoredRecordRow {
             v,
             key,
             fields,
-            old_alternates: DroppedOnRead,
             stamp,
             meta,
             file,
             file_version,
             inline_file,
+            extra,
         };
         serde_json::to_vec(&row).map_err(|e| RecordValueError::Format(e.to_string()))
     }
@@ -220,12 +223,12 @@ impl StoredRecord {
             v,
             key,
             fields,
-            old_alternates: _,
             stamp,
             meta,
             file,
             file_version,
             inline_file,
+            extra,
         } = serde_json::from_slice(bytes).map_err(|e| RecordValueError::Format(e.to_string()))?;
         let mut record = Self {
             v,
@@ -239,6 +242,7 @@ impl StoredRecord {
             file_version,
             inline_file,
             deleted: false,
+            extra,
         };
         record.authors_from_meta();
         record.validate_structure()?;
@@ -303,7 +307,7 @@ impl StoredRecord {
             || self.file_version.as_ref().is_some_and(|ver| {
                 ver.validate().is_err()
                     || (ver.source_stream == self.stamp.position.source_stream
-                        && ver.sequence > self.stamp.position.sequence)
+                        && ver.seq > self.stamp.position.seq)
             })
         {
             return Err(RecordValueError::Format(

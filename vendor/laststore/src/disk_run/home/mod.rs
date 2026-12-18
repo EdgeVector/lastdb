@@ -38,6 +38,9 @@ const DESCRIPTOR_MAGIC: &[u8; 8] = disk_format::binary::RUN_HOME_MAGIC;
 /// File name of the exclusive owner lock (flock).
 pub const LOCK: &str = disk_format::layout::LOCK_FILE;
 const RUN_HOME_MARKER: &str = disk_format::binary::RUN_HOME_MARKER;
+const VERSION_AT: usize = disk_format::binary::DESCRIPTOR_VERSION_AT;
+const ID_AT: usize = disk_format::binary::DESCRIPTOR_ID_AT;
+const CRC_AT: usize = disk_format::binary::DESCRIPTOR_CRC_AT;
 
 fn invalid(msg: &str) -> Error {
     Error::Config(msg.into())
@@ -63,14 +66,24 @@ fn read_descriptor(path: &Path) -> Result<Uuid> {
         return Err(corrupt("home descriptor length"));
     }
     file.read_exact(&mut buf)?;
-    let crc = u32::from_le_bytes(buf[60..].try_into().unwrap());
-    if &buf[..8] != DESCRIPTOR_MAGIC
-        || buf[8..12] != disk_format::binary::RUN_HOME_VERSION.to_le_bytes()
-        || crc != crc32fast::hash(&buf[..60])
-    {
-        return Err(corrupt("unsupported home descriptor"));
+    let crc = u32::from_be_bytes(buf[CRC_AT..].try_into().unwrap());
+    if buf[..VERSION_AT] != DESCRIPTOR_MAGIC[..] || crc != crc32fast::hash(&buf[..CRC_AT]) {
+        return Err(corrupt("damaged store descriptor"));
     }
-    let id = Uuid::from_slice(&buf[16..32]).unwrap();
+    // S3: another descriptor version is a later layout, not damage.
+    let version = u32::from_be_bytes(buf[VERSION_AT..VERSION_AT + 4].try_into().unwrap());
+    if version != disk_format::binary::RUN_HOME_VERSION {
+        return Err(Error::NeedsNewer(format!(
+            "the store descriptor has version {version}"
+        )));
+    }
+    // Reserved bytes are zero; a reader requires it.
+    let zero = disk_format::binary::DESCRIPTOR_ZERO_AT..ID_AT;
+    let second = disk_format::binary::DESCRIPTOR_SECOND_ZERO_AT..CRC_AT;
+    if buf[zero].iter().chain(&buf[second]).any(|&b| b != 0) {
+        return Err(corrupt("reserved store descriptor bytes are not zero"));
+    }
+    let id = Uuid::from_slice(&buf[ID_AT..ID_AT + 16]).unwrap();
     (!id.is_nil())
         .then_some(id)
         .ok_or_else(|| corrupt("nil home identity"))
@@ -159,11 +172,12 @@ impl RunHome {
             mkdir(&dir.join(RUNS))?;
             write_private_file(&dir.join(LOCK), &[])?;
             let (id, mut desc) = (Uuid::new_v4(), [0u8; disk_format::binary::RUN_HOME_BYTES]);
-            desc[..8].copy_from_slice(DESCRIPTOR_MAGIC);
-            desc[8..12].copy_from_slice(&disk_format::binary::RUN_HOME_VERSION.to_le_bytes());
-            desc[16..32].copy_from_slice(id.as_bytes());
-            let crc = crc32fast::hash(&desc[..60]).to_le_bytes();
-            desc[60..].copy_from_slice(&crc);
+            desc[..VERSION_AT].copy_from_slice(DESCRIPTOR_MAGIC);
+            desc[VERSION_AT..VERSION_AT + 4]
+                .copy_from_slice(&disk_format::binary::RUN_HOME_VERSION.to_be_bytes());
+            desc[ID_AT..ID_AT + 16].copy_from_slice(id.as_bytes());
+            let crc = crc32fast::hash(&desc[..CRC_AT]).to_be_bytes();
+            desc[CRC_AT..].copy_from_slice(&crc);
             write_private_file(&dir.join(RUN_HOME_MARKER), &desc)?;
             let empty = Manifest {
                 home_id: id,

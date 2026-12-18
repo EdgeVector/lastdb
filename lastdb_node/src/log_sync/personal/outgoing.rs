@@ -24,13 +24,15 @@
 //!   the spool position. The next turn sends the entries once more, the relay
 //!   answers with duplicates, and the spool confirms.
 
+#[cfg(feature = "direct-r2-dev")]
+pub(in crate::log_sync::personal) mod direct;
 use std::sync::Arc;
 
 use fold_db::storage::disk_backup::accepted::{
     Entry, EntryFile, Error as SpoolError, UploadIdentity, UploadPosition,
 };
 use fold_db::storage::disk_pack::PackRuntime;
-use mutation_log::{entry_hash, SignedEntry};
+use mutation_log::SignedEntry;
 
 use super::{apply, normalize_error, Ctx};
 use crate::host::cloud_sync::BlockedUploadStatus;
@@ -92,8 +94,8 @@ pub(super) fn record_streams_error(ctx: &Ctx<'_>, error: &str) {
             status.acked,
             message.clone(),
             BlockedUploadStatus {
-                writer_seq: status.acked + 1,
-                authored_at_ms: None,
+                seq: status.acked + 1,
+                time_ms: None,
                 reason: message,
             },
             owned(ctx),
@@ -144,16 +146,16 @@ fn oldest_blocked(
     first: Option<(u64, Option<u64>)>,
     reason: &str,
 ) -> Option<BlockedUploadStatus> {
-    if let Some((writer_seq, authored_at_ms)) = first {
+    if let Some((seq, time)) = first {
         return Some(BlockedUploadStatus {
-            writer_seq,
-            authored_at_ms,
+            seq,
+            time_ms: time,
             reason: reason.to_owned(),
         });
     }
     (head > acked).then(|| BlockedUploadStatus {
-        writer_seq: acked + 1,
-        authored_at_ms: None,
+        seq: acked + 1,
+        time_ms: None,
         reason: reason.to_owned(),
     })
 }
@@ -169,21 +171,19 @@ async fn drain(
             None,
         ));
     }
-    let mut birth_known = streams
+    let mut creation_known = streams
         .iter()
-        .any(|stream| stream.is(&ctx.publisher_hex, &ctx.birth_device_hex));
+        .any(|stream| stream.is(&ctx.owner_hex, &ctx.creation_device_hex));
     let mut relay_head = streams
         .iter()
         .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex))
         .map_or(0, |stream| stream.head_seq);
     while let Some(batch) = next_batch(ctx, streams).await? {
-        let first = batch.entries.first().map(|entry| {
-            (
-                entry.header().writer_seq,
-                Some(entry.header().authored_at_ms),
-            )
-        });
-        finish(ctx, client, &batch, &mut birth_known, &mut relay_head)
+        let first = batch
+            .entries
+            .first()
+            .map(|entry| (entry.header().seq, Some(entry.header().time_ms)));
+        finish(ctx, client, &batch, &mut creation_known, &mut relay_head)
             .await
             .map_err(|err| (err, first))?;
     }
@@ -216,7 +216,7 @@ async fn position(ctx: &Ctx<'_>) -> Result<UploadPosition, String> {
     // earlier spool already sent (zero for a new home), so the stream continues from there.
     let start = ctx.runtime.accepted_status().acked;
     let first = UploadPosition {
-        writer_seq: start,
+        seq: start,
         spool_through: start,
     };
     confirm(ctx, start, first).await?;
@@ -237,7 +237,7 @@ async fn next_batch(
     streams: &[RelayStream],
 ) -> Result<Option<Batch>, (String, Option<(u64, Option<u64>)>)> {
     let position = position(ctx).await.map_err(|err| (err, None))?;
-    if position.writer_seq != position.spool_through {
+    if position.seq != position.spool_through {
         return Err((
             "the spool and the stream of this device number a write differently".into(),
             None,
@@ -272,7 +272,7 @@ async fn next_batch(
         .await
         .map_err(|err| (err, None))?
         .map_or(0, |head| head.seq);
-    if held < position.writer_seq {
+    if held < position.seq {
         return Err((
             "the own stream head is behind the spool position".into(),
             None,
@@ -304,17 +304,17 @@ async fn next_batch(
 /// this device signed at that position, and name the file the spool holds.
 fn signed_entry(ctx: &Ctx<'_>, item: Entry) -> Result<(SignedEntry, Option<EntryFile>), String> {
     const BAD: &str = "a spool entry is not a signed entry of this device";
-    let entry: SignedEntry = serde_json::from_slice(&item.signed).map_err(|_| BAD.to_owned())?;
+    let entry = mutation_log::SignedEntry::from_frame(&item.signed).map_err(|_| BAD.to_owned())?;
     let header = entry.header();
     if header.database_id != ctx.database
-        || header.writer_seq != item.sequence
-        || header.node_key != ctx.identity.node_key
-        || header.device_id != ctx.identity.device_id
+        || header.seq != item.sequence
+        || header.signer != ctx.identity.signer
+        || header.stream != ctx.identity.stream
     {
         return Err(BAD.into());
     }
     let named = match &entry {
-        SignedEntry::Data { body, .. } => body.file.as_ref().map(|file| file.sha256.to_hex()),
+        SignedEntry::Data { body, .. } => body.file.as_ref().map(mutation_log::Hex32::to_hex),
         _ => None,
     };
     if named != item.file.as_ref().map(|file| file.sha256.clone()) {
@@ -328,19 +328,20 @@ async fn finish(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     batch: &Batch,
-    birth_known: &mut bool,
+    creation_known: &mut bool,
     relay_head: &mut u64,
 ) -> Result<(), String> {
-    if !*birth_known {
-        // Only the key that signed the birth may deposit it.
-        if !ctx.may(mutation_log::Operation::Deposit(&ctx.birth_entry)) {
-            return Err("the relay has no verified publisher birth".into());
+    if !*creation_known {
+        // Only the key that signed the creation may deposit it.
+        if !ctx.may(mutation_log::Operation::Deposit(&ctx.creation_entry)) {
+            return Err("the relay has no verified owner creation".into());
         }
         let stored = client
-            .append(&ctx.database_id, std::slice::from_ref(&ctx.birth_entry))
+            .append(&ctx.database_id, std::slice::from_ref(&ctx.creation_entry))
             .await?;
         send::expect_all(stored, 1)?;
-        *birth_known = true;
+        super::account::label(ctx, client).await;
+        *creation_known = true;
     }
     let files: Vec<_> = batch
         .files
@@ -360,10 +361,10 @@ async fn finish(
     )
     .await?;
     let last = batch.entries.last().ok_or("a batch holds no entry")?;
-    *relay_head = (*relay_head).max(last.header().writer_seq);
+    *relay_head = (*relay_head).max(last.header().seq);
     commit_head(ctx, last).await?;
     let position = UploadPosition {
-        writer_seq: last.header().writer_seq,
+        seq: last.header().seq,
         spool_through: batch.through,
     };
     confirm(ctx, batch.after, position).await
@@ -375,11 +376,11 @@ async fn commit_head(ctx: &Ctx<'_>, last: &SignedEntry) -> Result<(), String> {
     if ctx
         .own_head()
         .await?
-        .is_some_and(|held| held.seq >= header.writer_seq)
+        .is_some_and(|held| held.seq >= header.seq)
     {
         return Ok(());
     }
-    let hash = entry_hash(last).map_err(|e| e.to_string())?;
+    let hash = last.id();
     ctx.store
         .mutation_manager()
         .set_replay_stream_head(&ctx.own_stream, &apply::head_of(header, &hash))

@@ -1,7 +1,8 @@
 name: SDK release
 
-# Releases @lastdb/app-sdk to npm, and the contract crate lastdb_api then lastdb_app_client to crates.io.
-# The client depends on lastdb_api, so lastdb_api is packaged and published first.
+# Releases @lastdb/app-sdk to npm, and lastdb_api then lastdb_app_client to crates.io.
+# openapi_emit is an unpublished generator and is not a crates.io dependency.
+# The client depends on lastdb_api; package and publish in that order.
 # Runbook: docs/runbooks/app-sdk-release.md.
 #
 # - pull_request (SDK or this file changed): check, pack one exact .tgz artifact, and package both crates.
@@ -31,6 +32,7 @@ on:
       - 'scripts/lints/sdk_interface.py'
       - 'scripts/release/sdk_package_check.py'
       - 'scripts/release/sdk_publish_gate.py'
+      - 'scripts/release/sdk_npm_download.py'
       - 'scripts/release/nightly_package.py'
       - 'scripts/release/nightly_probe.py'
       - 'scripts/release/packaged_sdks.py'
@@ -38,7 +40,10 @@ on:
       - 'contracts/snapshots/lastdb-app-api.openapi.json'
       - 'contracts/snapshots/lastdb-owner-api.openapi.json'
       - 'contracts/lastdb_api/**'
+      - 'contracts/lastdb_api_openapi/**'
+      - 'contracts/openapi_emit/**'
       - '.github/workflows/sdk-release.yml'
+      - 'docs/runbooks/app-sdk-release.md'
   push:
     branches: [main]
     paths:
@@ -53,6 +58,7 @@ on:
       - 'scripts/lints/sdk_interface.py'
       - 'scripts/release/sdk_package_check.py'
       - 'scripts/release/sdk_publish_gate.py'
+      - 'scripts/release/sdk_npm_download.py'
       - 'scripts/release/nightly_package.py'
       - 'scripts/release/nightly_probe.py'
       - 'scripts/release/packaged_sdks.py'
@@ -60,7 +66,10 @@ on:
       - 'contracts/snapshots/lastdb-app-api.openapi.json'
       - 'contracts/snapshots/lastdb-owner-api.openapi.json'
       - 'contracts/lastdb_api/**'
+      - 'contracts/lastdb_api_openapi/**'
+      - 'contracts/openapi_emit/**'
       - '.github/workflows/sdk-release.yml'
+      - 'docs/runbooks/app-sdk-release.md'
     tags: ['sdk-v*']
   workflow_dispatch:
     inputs:
@@ -84,6 +93,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The job token has no `workflows` permission. GitHub answers 403 to a ref it creates at a
+  # commit whose workflow files differ from the files of `main` at that moment. The release
+  # job runs after the wait for `ci-required`, and `main` can move in that time (run
+  # 49051882001: no `sdk-v3.0.0`). This job creates the tag in the first seconds of the run.
+  tag:
+    name: Create the sdk-v tag for a new version
+    if: >-
+      github.repository == 'EdgeVector/lastdb' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Create sdk-v<version> at this commit when missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="sdk-v$(jq -r .version lastdb_app_sdk/package.json)"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null 2>&1; then
+            echo "Tag $tag already exists"
+            exit 0
+          fi
+          # API create does not re-trigger workflows (unlike git push with a PAT).
+          if gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null; then
+            echo "Created tag $tag at $GITHUB_SHA"
+          else
+            # The release job tries once more and names the manual step when it also fails.
+            echo "::warning::could not create $tag at $GITHUB_SHA"
+          fi
+
   check:
     name: SDK build, checks, single tarball pack
     runs-on: ubuntu-24.04
@@ -184,10 +229,10 @@ jobs:
           PY
       - name: Copy the OpenAPI snapshots into lastdb_app_client
         run: scripts/release/sdk_contract_copy.sh
-      # One command packages both crates in dependency order: cargo verifies the client
-      # against the packaged lastdb_api before either is on crates.io. The client's build.rs
-      # generates the client from the copied snapshots. --allow-dirty: the copy is ignored by
-      # Git and Cargo counts an ignored file in the package as a change.
+      # One command packages the crates in dependency order: cargo verifies each against the
+      # packaged predecessor before any is on crates.io. The client's build.rs generates the
+      # client from the copied snapshots. --allow-dirty: the copy is ignored by Git and Cargo
+      # counts an ignored file in the package as a change.
       - name: Package and build lastdb_api, then lastdb_app_client
         run: cargo package --locked --allow-dirty --registry crates-io -p lastdb_api -p lastdb_app_client
 
@@ -200,7 +245,7 @@ jobs:
        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
        (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     permissions:
       contents: read
       checks: read
@@ -269,6 +314,17 @@ jobs:
           set -euo pipefail
           echo "Publishing with trusted publishing (GitHub OIDC)"
           npm publish "$RUNNER_TEMP/sdk-artifact/$TARBALL_NAME" --provenance --access public
+      - name: Verify public npm download
+        env:
+          ALREADY: ${{ steps.npm_state.outputs.present }}
+          DIGEST: ${{ needs.check.outputs.tarball_sha256 }}
+        run: |
+          set -euo pipefail
+          if [ "$ALREADY" = "true" ]; then
+            python3 scripts/release/sdk_npm_download.py
+          else
+            python3 scripts/release/sdk_npm_download.py --sha256 "$DIGEST"
+          fi
       - name: Summary
         working-directory: lastdb_app_sdk
         env:
@@ -318,7 +374,7 @@ jobs:
         if: steps.bootstrap.outputs.available != 'true'
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: crates
-      - name: Publish lastdb_api first and verify
+      - name: Publish lastdb_api and verify
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
           API_VERSION: ${{ needs.check-rust.outputs.api_version }}
@@ -422,8 +478,11 @@ jobs:
             tag="sdk-v${SDK_VERSION}"
             if ! git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null 2>&1; then
               # API create does not re-trigger workflows (unlike git push with a PAT).
-              gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
-                -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null
+              if ! gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+                -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null; then
+                echo "::error::could not create $tag at $GITHUB_SHA. The packages are published. The job token cannot create a ref at a commit whose workflow files differ from main. An owner pushes the tag: git push origin $GITHUB_SHA:refs/tags/$tag (see docs/runbooks/app-sdk-release.md)"
+                exit 1
+              fi
               echo "Created tag $tag at $GITHUB_SHA"
             else
               echo "Tag $tag already exists"

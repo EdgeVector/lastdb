@@ -34,7 +34,7 @@ def idle_turn_reads_nothing(relay, a):
     def fingerprint():
         store = a.store_dir()
         return sorted((str(path.relative_to(store)), path.stat().st_size, path.stat().st_mtime_ns)
-                      for path in (store / "disk-run").rglob("*") if path.is_file())
+                      for path in (store / "records").rglob("*") if path.is_file())
 
     first = fingerprint()
     turns = count_turns(relay, mark)
@@ -74,7 +74,7 @@ def wake_idle_replica(relay, a, b, name, *, foreground_feed):
         request = {"limit": 0}
         if refresh is not None:
             request["refresh"] = refresh
-        return v1.reply_body(b.node.call("/v1/x/changes", request))["head"]
+        return v1.reply_body(b.node.call("/app/x/changes", request))["head"]
 
     previous = head()
     a.start()
@@ -167,7 +167,7 @@ def kill_under_load(relay, a, b, rounds):
     floor = relay.stream_floor(a.database, a.device_id())
     require(sequences == list(range(floor + 1, head + 1)),
             f"the relay holds {len(sequences)} entries of A after floor {floor} for {head} writes")
-    require(a.checkpoint()["writer_seq"] == head, f"A confirmed {a.checkpoint()!r} for {head} writes")
+    require(a.checkpoint()["seq"] == head, f"A confirmed {a.checkpoint()!r} for {head} writes")
     require(a.spool_bytes()[1] == 0, "the spool of A still holds entries after the relay confirmed them")
     # A kill can cut an append off after the relay stored an entry and before it counted it. The head the
     # relay lists for A's stream must reach A's last entry, or no other device can read past the gap.
@@ -225,8 +225,8 @@ def scale(relay, a, b, writes):
         uploaded = time.monotonic()
         wait(f"B to hold {first + count} records", lambda: len(b.keys(DELTA)) == first + count, seconds=SCALE_WAIT_SECONDS)
         applied = time.monotonic()
-        report[label] = {"records": first + count, "write_seconds": round(written - started, 1),
-                         "upload_seconds": round(uploaded - written, 1), "apply_seconds": round(applied - uploaded, 1),
+        report[label] = {"records": first + count, "write_secs": round(written - started, 1),
+                         "upload_secs": round(uploaded - written, 1), "apply_secs": round(applied - uploaded, 1),
                          "peak_memory_bytes": memory_report((a, b))}
         print(f"   scale {label}: {first + count} records; written {written - started:.0f}s, uploaded "
               f"{uploaded - written:.0f}s, applied by B {applied - uploaded:.0f}s; peak memory "

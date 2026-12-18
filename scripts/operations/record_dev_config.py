@@ -21,19 +21,19 @@ def exercise(node, cli):
         env=env, capture_output=True, text=True, timeout=30, check=False)
     require(made.returncode == 0, "could not prepare synthetic configuration home: " + made.stderr[-500:])
     base = {"cloud_api": "https://runtime-dev-config.invalid",
-        "registry_list_key": prod["registry_list_key"]}
+        "registry_list_keys": [prod["registry_list_keys"][0]]}
     cases = [
-        (base, "registry_list_key equals_prod_key", False),
+        (base, "registry_list_keys[0] equals_prod_key", False),
         ({**base, "registry_list_key_shared_with_prod": True,
             "node_release_keys": [prod["node_release_keys"][0]]}, "node_release_keys[0] equals_prod_key", False),
         ({**base, "registry_list_key_shared_with_prod": True,
-            "registry_list_key": prod["node_release_keys"][0]}, "registry_list_key equals_prod_key", False),
+            "registry_list_keys": [prod["node_release_keys"][0]]}, "registry_list_keys[0] equals_prod_key", False),
         ({**base, "registry_list_key_shared_with_prod": True,
             "cloud_api": prod["cloud_api"]}, "cloud_api equals_prod_url", False),
         ({**base, "registry_list_key_shared_with_prod": True}, "", True),
     ]
     for config, reason, allowed in cases:
-        result = subprocess.run([str(cli), "--data-dir", str(home), "backup", "connect",
+        result = subprocess.run([str(cli), "--data-dir", str(home), "cloud", "connect",
             "--existing", "--env", "dev", "--api-key-stdin", "--json"],
             input="synthetic-ci-only-not-a-cloud-key\n", env={**env, "LASTDB_DEV_ENVIRONMENTS_JSON": json.dumps(config)},
             capture_output=True, text=True, timeout=30, check=False)

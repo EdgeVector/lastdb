@@ -1,7 +1,7 @@
 //! One read through every field an installed app's manifest marks as an
 //! alternate key or as sorted.
 //!
-//! The reads are what the app itself sends: `/v1/read` with `via`, on the app
+//! The reads are what the app itself sends: `/app/v6/read` with `via`, on the app
 //! socket, under the app's own id and grant. Each read has a limit of 1 and
 //! asks for keys only. An empty page is success. A refusal is the answer this
 //! exists for: on 2026-11-30 a build refused every one of these reads with
@@ -19,14 +19,14 @@ use lastdb_api::range::{Range, RangeAll, RangeSorted};
 use lastdb_api::read::{ReadByRange, ReadItem, ReadRequest, ReadResult};
 use lastdb_api::{SchemaFieldValueType, SchemaName};
 
-use super::managed::{self, ManagedAppReceiptFile};
+use super::managed::{self, InstallReceipt};
 use super::{valid_app_id, RECEIPT_FILE};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 /// A hash no app writes, for a text field. The read asks whether the key is
 /// served, not for a record. Another type gets the smallest valid value of it.
 const PROBE_HASH: &str = "lastdb-app-check";
-/// `/v1/read` takes at most 64 reads in one list.
+/// `/app/v6/read` takes at most 64 reads in one list.
 const MAX_READS: usize = 64;
 
 /// One marked field of one schema that an installed app may read through.
@@ -60,7 +60,7 @@ fn probe_hash(kind: &SchemaFieldValueType) -> &'static str {
 pub(crate) struct Installed {
     pub(crate) app: String,
     pub(crate) root: PathBuf,
-    pub(crate) receipt: ManagedAppReceiptFile,
+    pub(crate) receipt: InstallReceipt,
 }
 
 /// Every app with an install receipt under the apps root, in name order. A
@@ -94,7 +94,7 @@ pub(crate) fn installed() -> Vec<Installed> {
 /// LastDB access has none: it is not served on the app socket.
 pub(crate) fn declared(
     root: &Path,
-    receipt: &ManagedAppReceiptFile,
+    receipt: &InstallReceipt,
 ) -> Result<Vec<KeyRead>, String> {
     let Some(access) = receipt.entry().access else {
         return Ok(Vec::new());
@@ -117,8 +117,11 @@ pub(crate) fn declared(
         if !may_read {
             continue;
         }
-        // `field_keys` marks a field as an alternate key or as sorted.
-        for (field, mark) in &entry.field_keys {
+        // A field's `key` marks it as an alternate key or as sorted.
+        for (field, declared) in &entry.fields {
+            let Some(mark) = &declared.key else {
+                continue;
+            };
             if mark.alternate_key.is_none() && mark.sorted.is_none() {
                 continue;
             }
@@ -126,11 +129,7 @@ pub(crate) fn declared(
                 schema: schema.clone(),
                 key: field.clone(),
                 sorted: mark.sorted.is_some(),
-                hash: entry
-                    .field_types
-                    .get(field)
-                    .map_or(PROBE_HASH, probe_hash)
-                    .to_owned(),
+                hash: probe_hash(&declared.field_type).to_owned(),
             });
         }
     }
@@ -158,13 +157,17 @@ pub(crate) fn read_each(
             .iter()
             .map(|k| {
                 let range = if k.sorted {
-                    Range::Sorted(RangeSorted {})
+                    Range::Sorted(RangeSorted {
+ kind: lastdb_api::RangeKindSorted,
+ })
                 } else {
                     Range::All(RangeAll {
+ kind: lastdb_api::RangeKindAll,
                         hash: k.hash.clone(),
                     })
                 };
                 ReadItem::ByRange(ReadByRange {
+ kind: lastdb_api::ReadKindRange,
                     database: None,
                     schema: SchemaName(k.schema.clone()),
                     range,
@@ -228,7 +231,7 @@ pub(crate) fn describe(app: &str, refused: &[(KeyRead, String)]) -> String {
 pub(crate) fn check(
     root: &Path,
     home: &Path,
-    receipt: &ManagedAppReceiptFile,
+    receipt: &InstallReceipt,
 ) -> Result<(), String> {
     let keys = declared(root, receipt)?;
     if keys.is_empty() {

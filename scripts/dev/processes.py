@@ -1,13 +1,10 @@
-"""Process and socket primitives shared by developer sessions and product workflows.
+"""Process primitives shared by developer sessions and product workflows.
 
-This module is also embedded into `lastdb dev` (`python3 -I -c`), so it must stay
-stdlib-only: no `__file__`, no imports of `harness` or the generated contract.
-Proof scripts that need a contract-checked exchange call `harness.send_unix_request`
-themselves.
+The embedded session driver uses only the standard library. The signed CLI
+handles owner requests with its typed Rust client.
 """
 
 import ctypes
-import http.client
 import json
 import os
 from pathlib import Path
@@ -36,42 +33,6 @@ def owner_socket(home):
 def launch_process(argv, env, output, *, detached=False, stderr=None):
     return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=output,
                             stderr=output if stderr is None else stderr, start_new_session=detached)
-
-
-def socket_request(path, route, body=None, *, headers=None, timeout=4):
-    """One HTTP exchange on a node socket (stdlib only; not contract-checked)."""
-    connection = http.client.HTTPConnection("localhost", timeout=timeout)
-    try:
-        stream = socket.socket(socket.AF_UNIX)
-        connection.sock = stream
-        stream.settimeout(timeout)
-        stream.connect(str(path))
-        payload = None if body is None else json.dumps(body).encode()
-        sent = {"Content-Type": "application/json"}
-        if headers:
-            sent.update(headers)
-        connection.request("GET" if body is None else "POST", route, body=payload, headers=sent)
-        response = connection.getresponse()
-        data = response.read()
-        if response.status >= 300:
-            raise RuntimeError(f"{route} returned HTTP {response.status}")
-        return json.loads(data) if data else {}
-    finally:
-        connection.close()
-
-
-def socket_status(path, route, *, timeout=10):
-    """The HTTP status of one exchange (stdlib only; not contract-checked)."""
-    connection = http.client.HTTPConnection("localhost", timeout=timeout)
-    try:
-        stream = socket.socket(socket.AF_UNIX)
-        connection.sock = stream
-        stream.settimeout(timeout)
-        stream.connect(str(path))
-        connection.request("GET", route)
-        return connection.getresponse().status
-    finally:
-        connection.close()
 
 
 def write_state(path, data):

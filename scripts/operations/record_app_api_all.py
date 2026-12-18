@@ -28,18 +28,18 @@ def all_schemas(node):
         return status, json.loads(raw)
 
     app_id = register({"read": "*", "write": [], "extensions": []})
-    status, reply = call(app_id, "/v1/read", {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]})
+    status, reply = call(app_id, "/app/read", {"reads": [{"kind": "key", "schema": BY_ID, "key": {"hash": "dup"}}]})
     require(status == 200 and len(reply["results"][0].get("records") or []) == 1,
             f"all-schemas read could not read a schema it did not name: {status} {reply!r}")
     status, reply = call(
-        app_id, "/v1/write", {"mutations": [by_id("all-read-denied", "b1", "v")]})
+        app_id, "/app/write", {"mutations": [by_id("all-read-denied", "b1", "v")]})
     require(status == 403 and reply["error"]["code"] == "permission_denied",
             f"all-schemas read wrote a schema: {status} {reply!r}")
     require(value_of(node, "all-read-denied") is None, "all-schemas read wrote a record")
 
     app_id = register({"read": [], "write": "*", "extensions": []})
     status, reply = call(
-        app_id, "/v1/write", {"mutations": [by_id("all-write", "b1", "v")]})
+        app_id, "/app/write", {"mutations": [by_id("all-write", "b1", "v")]})
     require(status == 200 and reply.get("written") == 1,
             f"all-schemas write could not write a schema it did not name: {status} {reply!r}")
     require(value_of(node, "all-write") == "v", "all-schemas write did not store the record")

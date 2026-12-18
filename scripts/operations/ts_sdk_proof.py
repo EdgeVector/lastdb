@@ -7,6 +7,7 @@ the granted app socket (`apps.sock`, exercising `options.appId` -> `X-LastDB-App
 without `LASTDB_APP` set).
 """
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -22,12 +23,12 @@ import v1_records as v1  # noqa: E402
 APP = "tssdkproof"
 SCHEMA = f"{APP}/Item"
 DENIED_SCHEMA = f"{APP}/Secret"
-TYPES = {"id": "String", "state": "String", "n": "Integer"}
+TYPES = {"id": "string", "state": "string", "n": "integer"}
 
 
 def declare_schema(node, name, marked=False):
     schema = v1.contract.declared_schema(
-        name, "Hash", {"primary": {"kind": "hash"}}, TYPES,
+        name, {"primary": {"kind": "hash"}}, TYPES,
         {k: "TS SDK proof " + k for k in TYPES}, {"state": {"alternate_key": True}} if marked else None)
     return v1.reply_body(node.call("/api/apps/declare-schema", {"app_id": APP, "schema": schema}))
 
@@ -44,16 +45,16 @@ import http from 'node:http';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const { BusyError, LastDbClient, TooLargeError, connect } = await import(
+const { BusyError, ContractMismatchError, LastDbClient, TooLargeError, connectApp } = await import(
   pathToFileURL(process.env.TS_SDK_ENTRY).href
 );
 const parentApp = process.env.LASTDB_APP;
 const childApp = process.env.TS_SDK_CHILD_APP;
 const schema = process.env.TS_SDK_SCHEMA;
-const readA = (client) => client.read({ reads: [{ schema, key: { hash: 'child-k' } }] });
+const readA = (client) => client.read({ reads: [{ kind: 'key', schema, key: { hash: 'child-k' } }] });
 
 assert.equal(parentApp, process.env.TS_SDK_APP_ID);
-const parent = connect();
+const parent = connectApp();
 assert.equal(parent.appId, parentApp);
 await parent.write({
   mutations: [
@@ -64,10 +65,10 @@ const bound = await parent.appBind({ app: childApp });
 assert.ok(bound.socket.length > 0 && bound.data_dir.length > 0);
 console.log('ok: parent.appBind bound child capability socket');
 
-const child = connect({ appId: childApp, socketPath: bound.socket });
+const child = connectApp({ appId: childApp, socketPath: bound.socket });
 const { results: [childPage] } = await readA(child);
 assert.ok('records' in childPage && childPage.records.length === 1);
-console.log('ok: connect({ appId, socketPath: bound.socket }) prefers child appId over LASTDB_APP');
+console.log('ok: connectApp({ appId, socketPath: bound.socket }) prefers child appId over LASTDB_APP');
 
 const clearedBound = new LastDbClient({ appId: 'worker-label', socketPath: bound.socket }).withAppId('');
 assert.equal(clearedBound.appId, undefined);
@@ -89,27 +90,64 @@ const { results: [withAppPage] } = await readA(parent.withAppId(childApp));
 assert.ok('records' in withAppPage && withAppPage.records.length === 1);
 await assert.rejects(() => readA(parent.withAppId(null)), (err) => err.status === 403);
 const identity = await child.mailboxIdentityAction({ action: 'identity' });
-assert.equal(identity.ok, true);
 assert.equal(typeof identity.encryption_key, 'string');
-console.log('ok: withAppId overrides and clears LASTDB_APP, and mailboxIdentityAction returns ok');
+console.log('ok: withAppId overrides and clears LASTDB_APP, and mailboxIdentityAction returns the identity');
 
 const spySocket = join(process.env.TS_SDK_SCRATCH_DIR, 'spy.sock');
 let observedPid = '';
 let versionCalls = 0;
-// The shared app socket serves /api/version only to a bound socket; the child's is one.
-const version = await child.version();
+let largeRecord = false;
+let retryScenario = false;
+let malformedError = false;
+let readCalls = [];
+const pageFor = (hash) => ({
+  ...childPage, records: [{ ...childPage.records[0], key: { hash, range: null } }],
+});
+const refusal = (wait) => ({
+  kind: 'error', error: { code: 'key_filling', message: 'still filling', retryable: true, retry_after_ms: wait },
+});
+const permanent = { kind: 'error', error: { code: 'invalid_request', message: 'invalid read', retryable: false } };
+// Every app socket serves GET /app/version to a registered app.
+const version = await child.appVersion();
 const spyServer = http.createServer((req, res) => {
-  if (req.url === '/v1/x/app_bind') {
+  // The SDK sends the versioned path (/app/v<APP_API_VERSION>/...); the spy names the route.
+  const route = req.url.replace(/^\\/app\\/v[0-9]+\\//, '/app/');
+  if (retryScenario && route === '/app/read') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      readCalls.push({ at: process.hrtime.bigint(), hashes: JSON.parse(body).reads.map(read => read.key.hash) });
+      const results = readCalls.length === 1
+        ? [pageFor('a'), refusal(0), refusal(40), permanent]
+        : [pageFor('b'), pageFor('c')];
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ results }));
+    });
+    return;
+  }
+  if (malformedError && route === '/app/version') {
+    res.writeHead(413, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ kind: 'error', error: { code: { future: 'bad' }, message: 'malformed', retryable: false } }));
+    return;
+  }
+  if (largeRecord && route === '/app/read') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    const row = { ...childPage.records[0], record: { n: ['__large_id__'] } };
+    const page = { ...childPage, records: [row] };
+    res.end(JSON.stringify({ results: [page] }).replace('"__large_id__"', '9007199254740993'));
+    return;
+  }
+  if (route === '/app/x/app_bind') {
     observedPid = String(req.headers['x-lastdb-consumer-pid'] ?? '');
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ socket: '/tmp/spy-bound', data_dir: '/tmp/spy-data' }));
     return;
   }
-  if (req.url === '/api/version') {
+  if (route === '/app/version') {
     versionCalls += 1;
     if (versionCalls <= 2) {
       res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '0' });
-      res.end(JSON.stringify({ error: { code: 'busy', message: 'a busy refusal made by the proof spy' } }));
+      res.end(JSON.stringify({ kind: 'error', error: { code: 'busy', message: 'a busy refusal made by the proof spy', retryable: true, retry_after_ms: 0 } }));
       return;
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -117,7 +155,7 @@ const spyServer = http.createServer((req, res) => {
     return;
   }
   res.writeHead(413, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({ error: { code: 'too_large', message: 'request body exceeds 8388608 bytes' } }));
+  res.end(JSON.stringify({ kind: 'error', error: { code: 'too_large', message: 'request body exceeds 8388608 bytes', retryable: false } }));
 });
 await new Promise((resolve) => spyServer.listen(spySocket, resolve));
 try {
@@ -132,14 +170,37 @@ try {
       err.code === 'too_large' &&
       err.error.message === 'request body exceeds 8388608 bytes',
   );
-  assert.deepEqual(await spyClient.version(), version);
+  assert.deepEqual(await spyClient.appVersion(), version);
   assert.equal(versionCalls, 3);
   versionCalls = 0;
   await assert.rejects(
-    () => spyClient.version({ retry: { attempts: 2, firstDelayMs: 1, maxWaitSecs: 1 } }),
+    () => spyClient.appVersion({ retry: { attempts: 2, firstDelayMs: 1, maxWaitMs: 1000 } }),
     (err) => err instanceof BusyError && err.retryable,
   );
   assert.equal(versionCalls, 2);
+  if (process.env.TS_SDK_CHECK_RETRIES === '1') {
+    const reads = ['a', 'b', 'c', 'd'].map(hash => ({ kind: 'key', schema, key: { hash } }));
+    retryScenario = true;
+    const capped = await spyClient.read({ reads }, { retry: { attempts: 3, firstDelayMs: 1, maxWaitMs: 5 } });
+    assert.equal(readCalls.length, 1);
+    assert.deepEqual(capped.results, [pageFor('a'), refusal(0), refusal(40), permanent]);
+    readCalls = [];
+    const retried = await spyClient.read({ reads }, { retry: { attempts: 3, firstDelayMs: 1, maxWaitMs: 200 } });
+    assert.deepEqual(readCalls.map(call => call.hashes), [['a', 'b', 'c', 'd'], ['b', 'c']]);
+    assert.ok(readCalls[1].at - readCalls[0].at >= 35_000_000n);
+    assert.deepEqual(retried.results, [pageFor('a'), pageFor('b'), pageFor('c'), permanent]);
+    retryScenario = false;
+    malformedError = true;
+    await assert.rejects(() => spyClient.appVersion(),
+      err => err instanceof ContractMismatchError && err.status === 413);
+    malformedError = false;
+    console.log('ok: batch retries honor wait budgets and preserve completed slots, and malformed codes are refused');
+  }
+  if (typeof spyClient.update === 'function') {
+    largeRecord = true;
+    await assert.rejects(() => readA(spyClient),
+      err => err instanceof ContractMismatchError && err.status === 200 && err.message.includes('n[0]'));
+  }
 } finally {
   await new Promise((resolve) => spyServer.close(resolve));
 }
@@ -215,6 +276,8 @@ def main():
             TS_SDK_INLINE_PATH=str(inline_file),
             TS_SDK_SCRATCH_DIR=str(args.output.resolve()),
         )
+        sdk_version = json.loads((args.sdk / "package.json").read_text(encoding="utf-8"))["version"]
+        env["TS_SDK_CHECK_RETRIES"] = "1" if tuple(map(int, sdk_version.split("."))) >= (7, 11, 0) else "0"
         stdout1 = run_node_script(["node", str(_OPS / "ts_sdk_proof.mjs")], env, "ts_sdk_proof.mjs")
         stdout2 = run_node_script(
             ["node", "--input-type=module", "-e", CHILD_BIND_PROOF_JS],

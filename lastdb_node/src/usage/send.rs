@@ -9,19 +9,57 @@ use usage_events::PropValue;
 
 static PENDING: Mutex<Vec<(Instant, Receiver<()>)>> = Mutex::new(Vec::new());
 
-/// Loopback-only override for the proofs: `http://127.0.0.1:<port>` or
-/// `http://localhost:<port>`. Any other value is ignored.
-const LOOPBACK_ENV: &str = "LASTDB_USAGE_BASE_URL";
+/// Resolve the loopback-only capture once. Invalid overrides never fall
+/// back to the public endpoint, and setup and send use the same decision.
+enum Destination {
+    Cloud,
+    Local(String),
+    Disabled,
+}
+
+fn destination() -> &'static Destination {
+    static DEST: std::sync::OnceLock<Destination> = std::sync::OnceLock::new();
+    DEST.get_or_init(|| {
+        let Some(value) = std::env::var_os("LASTDB_USAGE_BASE_URL") else {
+            return Destination::Cloud;
+        };
+        let Some(url) = value.to_str().and_then(local_url) else {
+            return Destination::Disabled;
+        };
+        Destination::Local(url)
+    })
+}
+
+fn local_url(value: &str) -> Option<String> {
+    let mut url = reqwest::Url::parse(value.trim()).ok()?;
+    if url.scheme() != "http"
+        || !matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+    {
+        return None;
+    }
+    if url.host_str() == Some("localhost") {
+        url.set_host(Some("127.0.0.1")).ok()?;
+    }
+    Some(url.origin().ascii_serialization())
+}
+
+pub(super) fn local_capture() -> bool {
+    matches!(destination(), Destination::Local(_))
+}
+
+pub(super) fn disabled() -> bool {
+    matches!(destination(), Destination::Disabled)
+}
 
 fn base_url(env: Environment) -> Option<String> {
-    if let Ok(raw) = std::env::var(LOOPBACK_ENV) {
-        let url = reqwest::Url::parse(raw.trim()).ok()?;
-        let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
-        return (url.scheme() == "http" && local)
-            .then(|| raw.trim().trim_end_matches('/').to_owned());
+    match destination() {
+        Destination::Disabled => None,
+        Destination::Local(url) => Some(url.clone()),
+        Destination::Cloud => {
+            let url = cloud_api_url_for(env);
+            (!url.is_empty()).then(|| url.trim_end_matches('/').to_owned())
+        }
     }
-    let url = cloud_api_url_for(env);
-    (!url.is_empty()).then(|| url.trim_end_matches('/').to_owned())
 }
 
 fn arch() -> &'static str {
@@ -70,6 +108,10 @@ fn channel(version: &str) -> &'static str {
     }
 }
 
+pub(super) fn development_build() -> bool {
+    channel(crate::version::build_version()) == "dev"
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -111,14 +153,20 @@ fn post(base: &str, install_id: &str, event: &str, props: &[(String, PropValue)]
         .ok()?;
     rt.block_on(async {
         // trace-egress: public — anonymous usage event; no account, no node key, no trace headers.
-        let client = reqwest::Client::builder()
+        let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+        let builder = if local_capture() {
+            builder.no_proxy()
+        } else {
+            builder
+        };
+        let client = builder
             .timeout(SEND_TIMEOUT)
             .user_agent(concat!("lastdb/", env!("CARGO_PKG_VERSION")))
             .build()
             .ok()?;
         // The answer is ignored on purpose.
         let _ = client
-            .post(format!("{base}/v1/usage"))
+            .post(format!("{base}{}", lastdb_cloud_api::auth::USAGE_PATH))
             .json(&body)
             .send()
             .await;

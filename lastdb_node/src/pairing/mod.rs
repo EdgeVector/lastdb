@@ -1,22 +1,29 @@
 //! Device pairing: the only sanctioned way the node seed leaves a device.
 //!
-//! `lastdb pair export` seals `identity.key`, the node key, the database list,
-//! and the received read keys from the home registry into one mailbox object.
-//! The object is sealed to the new device's one-time X25519 key and bound to
-//! that device's mailbox address and expiry. The new device opens it in core,
-//! confirms the node fingerprint, writes a fresh stream device id, and deletes
-//! the one-time key and the mailbox object.
+//! The formats are contracts in `portable_formats`: the node's QR code
+//! (`pairing::PairOffer`, `LASTDB:PAIR1/…`), the new device's code
+//! (`pairing::JoinRequest`, `LASTDB:JOIN1/…`) and the sealed bundle
+//! (`pairing_bundle::PairingBundle`, with its own database rows and version). The
+//! private session file (`disk_format::dto_home::PairingSessionFile`) has its own
+//! version, [`SESSION_VERSION`].
 //!
-//! The phone-shown code path is off unless `LASTDB_PAIRING=1`. The shipping
-//! daemon does not call it. No app-facing API returns the seed:
-//! [`crate::exec`] mailbox open refuses [`NAMESPACE`] after decrypt.
+//! `lastdb pair export` seals `identity.key`, the node key, and the database rows
+//! with their received read keys into one mailbox object. The object is sealed
+//! to the new device's one-time X25519 key and bound to that device's mailbox
+//! address and the code's expiry. The new device opens it in core, confirms the
+//! node fingerprint, writes its registry in its own home format and a fresh
+//! stream device id, and deletes the one-time key and the mailbox object.
 //!
-//! `lastdb pair qr` is the one owner command that exports without that flag:
-//! the owner's node shows a QR code, and a phone scans it (see [`qr`]). The
-//! QR code is a secret for its 5 minutes, like the recovery phrase, and the
-//! pairing it makes ends at a fixed time (30 days unless the owner sets
-//! `--for`). The phone's embedded node refuses and wipes the paired home after
-//! that time. There is no revoke: the time limit is the end.
+//! `lastdb pair qr` is the shipping path: the owner's node shows a QR code, and
+//! a phone scans it (see [`qr`]); neither side needs a flag. The QR code is a
+//! secret for its 5 minutes, like the recovery phrase. The pairing it makes is
+//! a plain copy of this node's identity with no time limit, and LastDB never
+//! deletes the phone's copy. Only the transfer codes expire (5 and 10 minutes).
+//!
+//! The phone-shown code path (`show-code`, then `pair export` on the node) and
+//! the canary are off unless `LASTDB_PAIRING=1`; the shipping daemon does not
+//! call them. No app-facing API returns the seed: [`crate::exec`] mailbox open
+//! refuses [`NAMESPACE`] after decrypt.
 //!
 //! A paired device holds the node seed, so it is the owner, not a grantee.
 //! There is no per-device node-key revoke and no node-key rotation. Publisher,
@@ -52,16 +59,17 @@ pub const LOCAL_MAILBOX: &str = "LASTDB_DEV_LOCAL_MAILBOX";
 
 pub const OFF: &str = "device pairing is off; set LASTDB_PAIRING=1 to use it";
 
-/// The paired device's time is over. The host wipes the home and the seed.
-pub const EXPIRED: &str = "this phone's pairing has ended; scan a new code from your node";
-
 pub const SIZE_ERROR: &str = "pairing export exceeds the 64 KiB mailbox cap";
 
 pub(crate) const NOT_IN_MAILBOX: &str = "pairing object is not in the mailbox";
 
+/// The text of a code or bundle that cannot be used.
+pub(crate) const INVALID: &str = "pairing code is not valid";
+
 const SESSION_FILE: &str = disk_format::layout::LOG_SYNC_PAIRING_SESSION_FILE;
-const TTL_MS: u64 = 10 * 60 * 1000;
-const VERSION: u32 = 1;
+/// The version of the private session file. The codes and the bundle have their own versions
+/// in `portable_formats`.
+const SESSION_VERSION: u32 = 1;
 
 pub fn enabled() -> bool {
     std::env::var(FLAG).is_ok_and(|value| {

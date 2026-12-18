@@ -1,28 +1,100 @@
-//! Authoring of the publisher's device streams (birth, grants, data, heads and snapshots) with
-//! the product's own author functions.
+//! Authoring of the owner's streams (creation, grants, data, heads and snapshots) with the
+//! product's own author functions, and the frames a node never signs, which the contract crate
+//! makes ([`mutation_log::refused_frames`]).
 
 use app_identity_crypto::SigningKey;
 use mutation_log::{
-    author_birth, author_data, author_grant, author_heads, author_snapshot, entry_hash,
-    grant_renewing, grant_until, AuthorCtx, DataBody, DatabaseId, DeviceHead, DeviceId,
-    EncodeError, Grantee, NodeKey, Role, SignedEntry, SnapshotBody, StreamHead,
+    author_creation_entry, author_data, author_grant, author_heads, author_snapshot,
+    encode_record_payload, grant_renewing, grant_until, refused_frames, AuthorCtx, DataBody,
+    DatabaseId, DeviceHead, FrameError, Grantee, Hex32, NodeKey, Role, SignedEntry, SnapshotBody,
+    StreamHead, StreamId, StreamKind, CREATION_STREAM,
 };
+use serde_json::Value;
 
-use crate::identity::{now_ms, Actor, DbBirth};
+use crate::identity::{now_ms, random_32, Actor, DbCreation};
+
+/// The body of a data entry on `stream`. The probe seals nothing: the bytes a relay stores are
+/// opaque to it, so the sealed part is the record key and `bytes` as they are. A proposal starts
+/// with 32 bytes in the place of the one-time public key.
+pub fn data_body(stream: StreamKind, key: &str, bytes: &[u8], file: Option<Hex32>) -> DataBody {
+    let record = encode_record_payload(key, bytes);
+    let payload = match stream {
+        StreamKind::Direct => record,
+        StreamKind::Proposal => [random_32().as_slice(), record.as_slice()].concat(),
+    };
+    DataBody {
+        stream,
+        payload,
+        file,
+        incorporated_from: None,
+    }
+}
+
+/// A `log.append` item for bytes that are no valid entry: base64url without padding, as a
+/// signed entry is sent.
+fn raw_item(frame: &[u8]) -> Value {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut text = String::with_capacity(frame.len().div_ceil(3) * 4);
+    for chunk in frame.chunks(3) {
+        let group = chunk.iter().enumerate().fold(0u32, |group, (at, byte)| {
+            group | (u32::from(*byte) << (16 - 8 * at))
+        });
+        for at in 0..=chunk.len() {
+            text.push(char::from(
+                ALPHABET[((group >> (18 - 6 * at)) & 63) as usize],
+            ));
+        }
+    }
+    Value::String(text)
+}
+
+/// The frame of `entry` with one bit of its signature changed, so it no longer verifies.
+pub fn bad_signature_frame(entry: &SignedEntry) -> Vec<u8> {
+    refused_frames::with_changed_signature(entry.frame())
+}
+
+/// [`bad_signature_frame`] as a `log.append` item.
+pub fn bad_signature(entry: &SignedEntry) -> Value {
+    raw_item(&bad_signature_frame(entry))
+}
+
+/// A frame of [`refused_frames`] as a `log.append` item: a frame that verifies and says what a
+/// node never signs.
+pub fn refused_item(frame: Result<Vec<u8>, FrameError>) -> Result<Value, String> {
+    frame
+        .map(|frame| raw_item(&frame))
+        .map_err(|e| e.to_string())
+}
+
+/// The signed fields of `entry` signed again by `key` under `label`, a label that is no kind
+/// of entry this build knows: what a newer LastDB may sign. The frame verifies and reads as an
+/// entry that is not understood.
+pub fn of_unknown_label(
+    key: &SigningKey,
+    entry: &SignedEntry,
+    label: &str,
+) -> Result<SignedEntry, String> {
+    let frame = refused_frames::under_label(key, entry, label).map_err(|e| e.to_string())?;
+    SignedEntry::from_frame(&frame).map_err(|e| e.to_string())
+}
 
 /// Authoring state of one device stream.
 #[derive(Clone)]
 pub struct Chain {
-    pub device_id: DeviceId,
+    pub stream: StreamId,
     head: Option<StreamHead>,
 }
 
 impl Chain {
-    pub const fn new(device_id: DeviceId) -> Self {
-        Self {
-            device_id,
-            head: None,
-        }
+    pub const fn new(stream: StreamId) -> Self {
+        Self { stream, head: None }
+    }
+
+    /// The creation stream of a database, at its one entry `creation`.
+    pub fn creation(creation: &SignedEntry) -> Self {
+        let mut chain = Self::new(CREATION_STREAM);
+        chain.advance(creation);
+        chain
     }
 
     /// Current stream head, `None` before the first entry.
@@ -31,63 +103,54 @@ impl Chain {
     }
 
     /// Make `entry` the new tip after authoring it.
-    pub fn advance(&mut self, entry: &SignedEntry) -> Result<(), String> {
-        let hash = entry_hash(entry).map_err(|e| e.to_string())?;
+    pub fn advance(&mut self, entry: &SignedEntry) {
         let header = entry.header();
         self.head = Some(StreamHead {
-            entry_hash: hash,
-            writer_seq: header.writer_seq,
-            lamport: header.lamport,
+            entry_id: entry.id(),
+            seq: header.seq,
+            time: header.time_ms,
         });
-        Ok(())
     }
 
     /// Tip of the stream as cited by a `heads` entry; `None` before the first entry.
     pub fn tip(&self) -> Option<DeviceHead> {
         self.head.map(|head| DeviceHead {
-            device_id: self.device_id,
-            writer_seq: head.writer_seq,
-            entry_hash: head.entry_hash,
+            stream: self.stream,
+            seq: head.seq,
+            entry_id: head.entry_id,
         })
     }
 }
 
-/// The database publisher: one node key writing through several device streams.
-pub struct Publisher {
+/// The database owner: one node key writing through several device streams.
+pub struct Owner {
     pub actor: Actor,
     pub database_id: DatabaseId,
 }
 
-impl Publisher {
+impl Owner {
     fn author(
         &self,
         chain: &mut Chain,
-        sign: impl FnOnce(&AuthorCtx, &SigningKey) -> Result<SignedEntry, EncodeError>,
+        sign: impl FnOnce(&AuthorCtx, &SigningKey) -> Result<SignedEntry, FrameError>,
     ) -> Result<SignedEntry, String> {
         let ctx = AuthorCtx {
             database_id: self.database_id,
-            node_key: self.actor.node_key,
-            device_id: chain.device_id,
+            signer: self.actor.signer,
+            stream: chain.stream,
             stream_head: chain.head,
-            seen_heads: Vec::new(),
-            seen_lamports: Vec::new(),
-            authored_at_ms: now_ms(),
+            seen: Vec::new(),
+            seen_times: Vec::new(),
+            time: now_ms(),
         };
         let entry = sign(&ctx, &self.actor.signing_key).map_err(|e| e.to_string())?;
-        chain.advance(&entry)?;
+        chain.advance(&entry);
         Ok(entry)
     }
 
-    pub fn birth(&self, chain: &mut Chain, birth: &DbBirth) -> Result<SignedEntry, String> {
-        self.author(chain, |ctx, key| {
-            author_birth(
-                ctx,
-                key,
-                self.actor.node_key,
-                birth.db_salt,
-                birth.birth_signature.clone(),
-            )
-        })
+    /// The creation of the database: the one entry of its creation stream, on no device stream.
+    pub fn creation(&self, creation: &DbCreation) -> Result<SignedEntry, String> {
+        author_creation_entry(&self.actor.signing_key, creation.db_salt).map_err(|e| e.to_string())
     }
 
     /// A read grant that outlasts the probe. Every grant has a grant end.

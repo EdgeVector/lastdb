@@ -8,7 +8,6 @@ use crate::schema::types::{KeyValue, Schema, SchemaError};
 use crate::storage::format::records::{
     alternate_bounds, AlternateAddress, AlternateEntry, MAX_ALTERNATE_ENTRIES,
 };
-use lastdb_model::field_key_codec::FieldKeyCodec;
 use lastdb_model::field_key_id::alternate_field_key_id;
 use lastdb_model::record_space::{record_hash_prefix, record_space_uuid, RECORD_PREFIX};
 use lastdb_model::record_value::StoredRecord;
@@ -33,7 +32,7 @@ impl RecordStore {
         }
         let def = schema
             .require_record_keys()?
-            .alternates
+            .marked
             .get(name)
             .ok_or_else(|| invalid("alternate key is not declared"))?;
         let key = def
@@ -41,7 +40,7 @@ impl RecordStore {
             .as_ref()
             .ok_or_else(|| invalid("alternate key is not declared"))?;
         let id = alternate_field_key_id(&schema.name, name, key);
-        let codec = FieldKeyCodec::from_node_key(
+        let codec = crate::storage::format::field_key_codec(
             &self.node_key,
             &id,
             def.range_profile().map_err(invalid)?,

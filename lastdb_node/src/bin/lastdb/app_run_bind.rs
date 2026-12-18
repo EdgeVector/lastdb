@@ -1,4 +1,4 @@
-//! Launcher session directory, inherited bound sockets, and `/v1/x/app_bind` fallback.
+//! Launcher session directory, inherited bound sockets, and `/app/v6/x/app_bind` fallback.
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::DirBuilderExt as _;
@@ -11,8 +11,9 @@ use crate::app_sandbox;
 use crate::uds_client::Client;
 use lastdb_api::limits::headers::{X_LASTDB_APP, X_LASTDB_CONSUMER_PID};
 
-pub(super) const ENV_LAUNCHER_SOCKET_PATH: &str = "LASTDB_LAUNCHER_SOCKET_PATH";
-pub(super) const ENV_LAUNCHER_DIR: &str = "LASTDB_LAUNCHER_DIR";
+pub(super) const ENV_LAUNCHER_SOCKET_PATH: &str =
+    lastdb_api::LaunchEnvironment::LASTDB_LAUNCHER_SOCKET_PATH;
+pub(super) const ENV_LAUNCHER_DIR: &str = lastdb_api::LaunchEnvironment::LASTDB_LAUNCHER_DIR;
 
 static PENDING_LAUNCHER_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 static ATEXIT_REGISTERED: Once = Once::new();
@@ -71,8 +72,8 @@ fn register_launcher_dir_with_daemon(child: &Command, dir_name: &str) {
         return;
     }
     let (Some(home), Some(app_id)) = (
-        child_env_str(child, "LASTDB_HOME"),
-        child_env_str(child, "LASTDB_APP"),
+        child_env_str(child, lastdb_api::LaunchEnvironment::LASTDB_HOME),
+        child_env_str(child, lastdb_api::LaunchEnvironment::LASTDB_APP),
     ) else {
         return;
     };
@@ -88,28 +89,45 @@ fn register_launcher_dir_with_daemon(child: &Command, dir_name: &str) {
         });
 }
 
-pub(super) fn apply_launcher_env(
+/// A path as the text of an environment variable of the launch contract.
+pub(super) fn utf8(path: &Path) -> Result<String, String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{} is not UTF-8 text", path.display()))
+}
+
+/// Set on `child` exactly the variables `environment` holds.
+fn set_environment(child: &mut Command, environment: &lastdb_api::LaunchEnvironment) {
+    for (name, value) in environment.vars() {
+        child.env(name, value);
+    }
+}
+
+/// Set on `child` the variables of `environment`. For a launch with a launcher session,
+/// register its directory with the node first and add the two launcher variables. A child
+/// that does not get them does not inherit them from this process either.
+pub(super) fn apply_launch_environment(
     child: &mut Command,
+    mut environment: lastdb_api::LaunchEnvironment,
     declares_app_bind: bool,
-    launcher_session: Option<&(String, PathBuf)>,
-    socket: &Path,
-    bound_or_unsandboxed: bool,
-) {
+    launcher: Option<(&str, &Path)>,
+) -> Result<(), String> {
+    set_environment(child, &environment);
     child
+        .env_remove("LASTDB_SOCKET")
         .env_remove("XDG_STATE_HOME")
         .env_remove("XDG_CONFIG_HOME");
-    if let Some((dir_name, _)) = launcher_session {
-        if bound_or_unsandboxed {
-            register_launcher_dir_with_daemon(child, dir_name);
-            child
-                .env(ENV_LAUNCHER_SOCKET_PATH, socket)
-                .env(ENV_LAUNCHER_DIR, dir_name);
-        }
+    if let Some((dir_name, socket)) = launcher {
+        register_launcher_dir_with_daemon(child, dir_name);
+        environment.lastdb_launcher_socket_path = Some(utf8(socket)?);
+        environment.lastdb_launcher_dir = Some(dir_name.to_owned());
+        set_environment(child, &environment);
     } else if !declares_app_bind {
         child
             .env_remove(ENV_LAUNCHER_SOCKET_PATH)
             .env_remove(ENV_LAUNCHER_DIR);
     }
+    Ok(())
 }
 
 pub(super) fn has_launcher_socket() -> bool {
@@ -161,7 +179,7 @@ fn inherited_external_socket(home: &Path, app_id: &str) -> Option<PathBuf> {
     if !same_app {
         return None;
     }
-    let socket = PathBuf::from(std::env::var_os("LASTDB_SOCKET_PATH")?);
+    let socket = PathBuf::from(std::env::var_os(lastdb_api::limits::sockets::SOCKET_RULE.path_env)?);
     (app_sandbox::is_external_socket(home, &socket) && socket.exists()).then_some(socket)
 }
 

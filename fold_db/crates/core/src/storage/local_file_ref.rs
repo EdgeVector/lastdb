@@ -89,7 +89,7 @@ pub(super) fn snapshot_budget(
     main_frontier: u64,
 ) -> StorageResult<Option<u64>> {
     let key = run_node::local_refs_key(content_key);
-    let (catalog, _) = load_catalog(node, &key)?;
+    let catalog = load_catalog(node, &key)?;
     let mut bytes = 1u64 << 20;
     let mut found = false;
     for entry in catalog
@@ -116,7 +116,7 @@ pub(super) fn snapshot_rows(
     mut accept: impl FnMut(String, Vec<u8>) -> StorageResult<()>,
 ) -> StorageResult<()> {
     let key = run_node::local_refs_key(content_key);
-    for (path, entry) in load_catalog(node, &key)?.0.files {
+    for (path, entry) in load_catalog(node, &key)?.files {
         if !entry.is_live_at(main_frontier) {
             continue;
         }
@@ -126,7 +126,7 @@ pub(super) fn snapshot_rows(
         let bytes = Zeroizing::new(read_verified_local_file(&entry)?);
         let (sha256, row) = crate::storage::format::metadata::seal_row(content_key, &bytes)
             .map_err(|error| invalid(format!("snapshot file encryption: {error}")))?;
-        if sha256 != entry.sha256 {
+        if sha256 != entry.blob_id {
             return Err(invalid("snapshot file differs from its reference marker"));
         }
         accept(path, row)?;
@@ -218,19 +218,17 @@ pub(crate) fn reconcile_on_open(runtime: &PackRuntime, main_frontier: u64) -> St
     let _guard = catalog_lock(runtime)?;
     let node = node_dir(runtime)?;
     sweep_temp_files(&node);
-    let (mut catalog, had_legacy) = load_catalog(&node, runtime.local_file_refs.key())?;
-    if reconcile_entries(&mut catalog, main_frontier, main_frontier) || had_legacy {
-        runtime
-            .local_file_refs
-            .write_and_cache(&node, catalog, had_legacy)?;
+    let mut catalog = load_catalog(&node, runtime.local_file_refs.key())?;
+    if reconcile_entries(&mut catalog, main_frontier, main_frontier) {
+        runtime.local_file_refs.write_and_cache(&node, catalog)?;
     } else {
-        runtime.local_file_refs.store_cache(catalog, false);
+        runtime.local_file_refs.store_cache(catalog);
     }
     Ok(())
 }
 
 /// Persist additions and removals bound to `before_main_frontier` before the main run commit.
-/// Entries only take effect once `disk-run`'s frontier advances past `before_main_frontier`.
+/// Entries only take effect once `records`'s frontier advances past `before_main_frontier`.
 pub(crate) fn stage_for_commit(
     runtime: &PackRuntime,
     before_main_frontier: u64,
@@ -241,17 +239,15 @@ pub(crate) fn stage_for_commit(
     }
     let _guard = catalog_lock(runtime)?;
     let node = node_dir(runtime)?;
-    let (mut catalog, had_legacy) = runtime.local_file_refs.load_for_write(&node)?;
-    if catalog.files.is_empty() && !had_legacy && !plan.has_additions() {
+    let mut catalog = runtime.local_file_refs.load_for_write(&node)?;
+    if catalog.files.is_empty() && !plan.has_additions() {
         return Ok(false);
     }
     let min_active = runtime.min_active_main_frontier(before_main_frontier);
-    let reconciled = had_legacy | reconcile_entries(&mut catalog, before_main_frontier, min_active);
+    let reconciled = reconcile_entries(&mut catalog, before_main_frontier, min_active);
     let (applied, has_removals) = apply_plan_ops(&mut catalog, before_main_frontier, plan)?;
     if reconciled || applied {
-        runtime
-            .local_file_refs
-            .write_and_cache(&node, catalog, had_legacy)?;
+        runtime.local_file_refs.write_and_cache(&node, catalog)?;
     }
     Ok(has_removals)
 }
@@ -265,7 +261,7 @@ pub(crate) fn prune_if_empty(runtime: &PackRuntime, main_frontier: u64) {
     let Ok(node) = node_dir(runtime) else {
         return;
     };
-    let Ok((catalog, had_legacy)) = runtime.local_file_refs.load_for_write(&node) else {
+    let Ok(catalog) = runtime.local_file_refs.load_for_write(&node) else {
         return;
     };
     let min_active = runtime.min_active_main_frontier(main_frontier);
@@ -278,7 +274,7 @@ pub(crate) fn prune_if_empty(runtime: &PackRuntime, main_frontier: u64) {
     }
     if let Err(error) = runtime
         .local_file_refs
-        .write_and_cache(&node, empty_catalog(), had_legacy)
+        .write_and_cache(&node, empty_catalog())
     {
         tracing::warn!(%error, "could not prune empty local file reference catalog");
     }
@@ -325,7 +321,7 @@ pub(crate) fn referenced_path(
         .filter(|entry| entry.is_live_at(frontier))
         .cloned();
     let Some(entry) = entry else { return Ok(None) };
-    if entry.sha256 != marker.sha256 || entry.size_bytes != marker.size_bytes {
+    if entry.blob_id != marker.sha256 || entry.size_bytes != marker.size_bytes {
         return Err(invalid(
             "local file reference does not match its record marker",
         ));
@@ -360,7 +356,7 @@ fn read_verified_local_file(entry: &Entry) -> StorageResult<Vec<u8>> {
         .map_err(|_| StorageError::write_limit("alloc refused"))?;
     file.take(entry.size_bytes.saturating_add(1))
         .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 == held.len() && sha256_hex(&bytes) == entry.sha256 {
+    if bytes.len() as u64 == held.len() && sha256_hex(&bytes) == entry.blob_id {
         Ok(bytes)
     } else {
         bytes.zeroize();

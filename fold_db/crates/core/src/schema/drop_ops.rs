@@ -84,7 +84,7 @@ impl SchemaCore {
         receipt_id: &[u8; 32],
         digest: &[u8; 32],
         stamp: &ReplayStamp,
-        fence_stamp: Option<&ReplayStamp>,
+        fence_stamp: &ReplayStamp,
     ) -> Result<bool, SchemaError> {
         let drop_op = SchemaReplayDrop {
             id: receipt_id,

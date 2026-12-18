@@ -5,14 +5,15 @@ use std::path::Path;
 use lastdb_api::route::BackupSnapshotRequestRoute;
 use lastdb_api::BackupSnapshotRequest;
 
-use super::catalog::{self, keys_of, split_databases, READ_OUTER};
+use super::catalog::{self, keys_of, split_databases, Endpoint, READ_OUTER};
 use super::flow::Unit;
-use super::records::{has_file, inline_matches, read_records};
+use super::records::{file_digests, has_file, inline_matches, read_records};
 use super::report::{ErasedDatabase, KeptDatabase, Report};
 use super::{Args, Mode};
 use crate::uds_client::describe;
 
-pub(super) fn precheck(src: &Path) -> Result<i32, String> {
+pub(super) fn precheck(path: &Path) -> Result<i32, String> {
+    let src = &Endpoint::connect(path)?;
     let mut total = PrecheckTotal::default();
     let rows = catalog::database_rows(src)?;
     let (_default, owned, _joined) = split_databases(&rows);
@@ -61,8 +62,8 @@ struct FileCounts {
 }
 
 pub(super) fn verify_records(
-    src: &Path,
-    dst: &Path,
+    src: &Endpoint,
+    dst: &Endpoint,
     schema: &str,
     keys: &[(String, Option<String>)],
     sdb: Option<&str>,
@@ -73,13 +74,15 @@ pub(super) fn verify_records(
     for chunk in keys.chunks(READ_OUTER) {
         let a = read_records(src, schema, chunk, None, sdb)?;
         let b = read_records(dst, schema, chunk, None, ddb)?;
+        let source_files = file_digests(src, schema, sdb, &a)?;
+        let target_files = file_digests(dst, schema, ddb, &b)?;
         for key in chunk {
             let left = a.get(key);
             let right = b.get(key);
             let differ = match (left, right) {
                 (Some(left), Some(right)) => {
                     left.record != right.record
-                        || has_file(left) != has_file(right)
+                        || source_files.get(key) != target_files.get(key)
                         || !inline_matches(left.inline.as_ref(), right.inline.as_ref())
                 }
                 _ => true,
@@ -94,8 +97,8 @@ pub(super) fn verify_records(
 
 pub(super) fn erase_old_copies(
     args: &Args,
-    src: &Path,
-    dst: &Path,
+    src: &Endpoint,
+    dst: &Endpoint,
     units: &[Unit],
     report: &mut Report,
 ) -> Result<Vec<String>, String> {
@@ -162,10 +165,10 @@ pub(super) fn erase_old_copies(
     Ok(problems)
 }
 
-fn erase_relay_copy(src: &Path, database_id: &str) -> Result<(), String> {
+fn erase_relay_copy(src: &Endpoint, database_id: &str) -> Result<(), String> {
     let body = BackupSnapshotRequest {
         database: Some(database_id.to_owned()),
-        reclaim: false,
+        sweep: false,
         erase_old_backup: false,
         erase_relay_copy: true,
     };

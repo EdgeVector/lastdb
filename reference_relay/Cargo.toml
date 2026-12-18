@@ -4,7 +4,7 @@ name = "reference_relay"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "In-repo grant-gating reference relay (publisher-signed birth/grant index) for CI signed-log scenarios."
+description = "In-repo grant-gating reference relay (owner-signed creation/grant index) for CI signed-log scenarios."
 
 [lints]
 workspace = true
@@ -24,7 +24,7 @@ path = "src/main.rs"
 bench = false
 test = false
 name = "entry_audit"
-path = "src/bin/entry_audit.rs"
+path = "src/bin/entry_audit/main.rs"
 
 # Local-only ceiling: `reference_relay` is strictly a single-process,
 # local-filesystem harness for `lastdb dev` and isolated CI proofs. Never add

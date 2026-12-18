@@ -1,0 +1,11 @@
+# The first main commit containing this file is the compatibility baseline.
+# This parent anchors the one allowed transition into the freeze.
+previous = "ca90561803e6b9cf7e3015eeaf739a789dc03ca6"
+# Already released clients that speak the selected wire shape. Keep these
+# independent of workspace and starter package bumps.
+published_sdk = "7.8.0"
+app = 6
+owner = 2
+cloud = 5
+relay = 5
+min_reader = 40

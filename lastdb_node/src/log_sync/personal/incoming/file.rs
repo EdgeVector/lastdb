@@ -72,7 +72,7 @@ pub(super) async fn pre_fetch(
     if schema_present(ctx, schema).await? {
         return Ok(PreFetch::Proceed);
     }
-    if header.node_key == ctx.owner_key() && !earlier_paused {
+    if header.signer == ctx.owner_key() && !earlier_paused {
         Err(apply::failed(
             "a record of another device could not be applied",
             &SchemaError::InvalidData(format!("Schema '{schema}' not found")),
@@ -133,7 +133,7 @@ pub(super) fn invalid_file_reason(data: &DataBody, change: &Change) -> Option<&'
 /// Fetch the sealed blob of the file a record write sets, into a file.
 pub(super) async fn fetch(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
+    client: Option<&RelayClient>,
     cursor: &Cursor,
     header: &EntryHeader,
     data: &DataBody,
@@ -149,7 +149,7 @@ pub(super) async fn fetch(
         .file
         .as_ref()
         .ok_or("a record sets a file that its entry does not name")?;
-    let sha256 = file.sha256.to_hex();
+    let sha256 = file.to_hex();
     let dest = ctx
         .host
         .home
@@ -165,6 +165,7 @@ pub(super) async fn fetch(
             .map_err(|error| format!("cannot copy the file of a spool entry: {error}"))?;
         return Ok(FetchedFile::Ready(Some(dest)));
     }
+    let client = client.ok_or("direct R2 apply has no relay for external record files")?;
     match client
         .blob_get(
             &ctx.database_id,
@@ -186,7 +187,7 @@ async fn classify_fetch_error(
     header: &EntryHeader,
     error: String,
 ) -> Result<FetchedFile, String> {
-    if header.node_key == ctx.owner_key() {
+    if header.signer == ctx.owner_key() {
         return Err(error);
     }
     if error.starts_with("blob.get size differs from its entry") {
@@ -206,7 +207,7 @@ async fn classify_fetch_error(
             &ctx.database_id,
             &cursor.reader.writer,
             Some(&cursor.reader.device),
-            header.writer_seq,
+            header.seq,
             None,
             1,
         )

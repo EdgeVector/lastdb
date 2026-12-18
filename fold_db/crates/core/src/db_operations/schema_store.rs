@@ -7,6 +7,7 @@ use crate::storage::disk_pack::transaction;
 use crate::storage::format::metadata::{Metadata, ReplayTarget, DROP_SLOT};
 use crate::storage::format::read::ReadStore;
 use crate::storage::format::schemas::*;
+use disk_format::dto_schema::SchemaRow;
 use lastdb_model::record_space::record_space_uuid;
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
@@ -60,8 +61,10 @@ impl SchemaStore {
         let Some(bytes) = self.schemas_store.get(schema_name.as_bytes()).await? else {
             return Ok(None);
         };
-        let schema =
-            serde_json::from_slice::<Schema>(&bytes).map_err(|e| SchemaError::StorageRead {
+        let schema = serde_json::from_slice::<SchemaRow>(&bytes)
+            .map_err(|e| e.to_string())
+            .and_then(Schema::from_row)
+            .map_err(|e| SchemaError::StorageRead {
                 detail: format!("schema catalog row {schema_name} is unreadable: {e}"),
             })?;
         schema.validate()?;
@@ -93,7 +96,7 @@ impl SchemaStore {
     }
 
     pub(crate) async fn get_all_schemas(&self) -> Result<HashMap<String, Schema>, SchemaError> {
-        let rows = read_catalog_range::<Schema>(
+        let rows = read_catalog_range::<SchemaRow>(
             &self.schemas_store,
             crate::storage::format::SCHEMAS_NAMESPACE,
             b"",
@@ -101,7 +104,10 @@ impl SchemaStore {
         )
         .await?;
         let mut schemas = HashMap::with_capacity(rows.len());
-        for (key, schema) in rows {
+        for (key, row) in rows {
+            let schema = Schema::from_row(row).map_err(|e| {
+                SchemaError::InvalidData(format!("schema catalog row {key} is unreadable: {e}"))
+            })?;
             if schema.name != key {
                 return Err(SchemaError::InvalidData(format!(
                     "schema catalog row {key} names another schema: {}",
@@ -147,11 +153,10 @@ impl SchemaStore {
                 let next = schema_field_key_profiles(schema)?;
                 let input = schema_input(schema_name, schema)?;
                 let existing = self.get_schema(schema_name).await?;
-                let was_absent = existing.is_none();
-                if let Some(existing) = existing {
-                    require_compatible_schema_update(&existing, schema)?;
+                if let Some(previous) = existing.as_ref() {
+                    require_compatible_schema_update(previous, schema)?;
                     let prev: HashMap<_, _> =
-                        schema_field_key_profiles(&existing)?.into_iter().collect();
+                        schema_field_key_profiles(previous)?.into_iter().collect();
                     if next
                         .iter()
                         .any(|(k, p)| prev.get(k).is_some_and(|s| s != p))
@@ -161,12 +166,12 @@ impl SchemaStore {
                                 .into(),
                         ));
                     }
-                    if existing == *schema {
+                    if previous == schema {
                         return Ok(());
                     }
                 }
                 self.format.put_schema(input).await?;
-                self.capture_local_change(schema_name, Some(schema), was_absent)
+                self.capture_local_change(schema_name, Some(schema), existing.as_ref())
                     .await
             }),
         )
@@ -209,7 +214,7 @@ impl SchemaStore {
         &self,
         schema: &str,
         definition: Option<&Schema>,
-        was_absent: bool,
+        previous_schema: Option<&Schema>,
     ) -> Result<(), SchemaError> {
         if accepted::is_replaying(&self.runtime) {
             return Ok(());
@@ -222,7 +227,7 @@ impl SchemaStore {
         };
         let order = self
             .metadata
-            .stage_local_author_ms(&self.writer_id, previous.as_ref().map(|p| p.order))
+            .stage_local_author_ms(&self.writer_id, previous.as_ref().map(|p| p.time))
             .await?;
         let head = if captured {
             let staged = match definition {
@@ -244,28 +249,17 @@ impl SchemaStore {
         } else {
             None
         };
-        let (seq, stamp_order) = head.as_ref().map_or((0, order), |h| (h.seq, h.order));
+        let (seq, stamp_order) = head.as_ref().map_or((0, order), |h| (h.seq, h.time));
         let stamp = self
             .metadata
             .local_replay_stamp(&self.writer_id, seq, stamp_order)?;
-        let prior_drop = if was_absent && definition.is_some() {
-            self.metadata.replay_drop_winner(schema).await?
-        } else {
-            None
-        };
         let fences_prior = definition.is_none();
-        self.stage_local_field_winners(schema, definition, was_absent, &stamp)
+        self.stage_local_field_winners(schema, definition, previous_schema, &stamp)
             .await?;
         if definition.is_none() {
             self.metadata
                 .accept_replay_schema_fence(schema, &stamp)
                 .await?;
-        } else if let Some(prev_drop) = &prior_drop {
-            if self.metadata.replay_schema_fence(schema).await?.is_none() {
-                self.metadata
-                    .accept_replay_schema_fence(schema, prev_drop)
-                    .await?;
-            }
         }
         let target = ReplayTarget::Schema(schema);
         let mut rows = vec![(target, None, &stamp)];
@@ -289,8 +283,8 @@ pub(super) fn schema_field_key_profiles(
             .ok_or_else(|| SchemaError::InvalidData(msg.into()))
     };
     let defs = schema.require_record_keys()?;
-    let mut out = Vec::with_capacity(defs.alternates.len() + 1);
-    for (name, key) in &defs.alternates {
+    let mut out = Vec::with_capacity(defs.marked.len() + 1);
+    for (name, key) in &defs.marked {
         let computed = key.fields.as_ref().ok_or_else(|| {
             SchemaError::InvalidData(schema_types::record_keys::NAMED_KEYS_REMOVED.into())
         })?;

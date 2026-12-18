@@ -5,15 +5,22 @@ use base64::Engine as _;
 
 use crate::decode_hex32;
 
-/// Lowest protocol version served under `/relay/v1/`.
-pub const MINIMUM_PROTOCOL_VERSION: u32 = 1;
+/// The protocol version a 426 `upgrade_required` answer names as the minimum.
+pub const MINIMUM_PROTOCOL_VERSION: u32 = crate::relay_protocol_version!();
 
 /// Maximum clock skew accepted on `X-LastDB-Issued-At`, in seconds.
 pub const SKEW_SECS: u64 = 60;
 
-/// Maximum future clock skew accepted on a member `data` entry's `lamport` order value, in
-/// milliseconds (5 minutes).
+/// Maximum future skew of any member entry's signed `time_ms` (five minutes).
 pub const MAX_MEMBER_FUTURE_SKEW_MS: u64 = 300_000;
+
+/// Check a non-owner's entry after grant admission. The signed header is available
+/// even for a label or feature level that the relay does not yet understand.
+/// The caller supplies the same timestamp for every entry in a batch.
+#[must_use]
+pub fn member_time_allowed(entry: &mutation_log::SignedEntry, now_ms: u64) -> bool {
+    entry.header().time_ms <= now_ms.saturating_add(MAX_MEMBER_FUTURE_SKEW_MS)
+}
 
 /// Minimum retention window for seen request nonces (`2 * SKEW_SECS`), in seconds.
 pub const NONCE_RETENTION_SECS: u64 = SKEW_SECS * 2;
@@ -27,7 +34,7 @@ pub const MAX_BATCH_U32: u32 = 90;
 /// Maximum committed blobs returned by one `blob.list` page.
 pub const LIST_PAGE: usize = 1_000;
 
-/// Platform payload cap for any `/relay/v1/*` JSON request or response body (6 MiB).
+/// Platform payload cap for any relay JSON request or response body (6 MiB).
 pub const PLATFORM_PAYLOAD_MAX_BYTES: usize = 6 * 1024 * 1024;
 
 /// Maximum uncompressed byte budget for one outgoing log-segment batch (2 MiB).
@@ -36,8 +43,16 @@ pub const BATCH_BYTES: u64 = 2 * 1024 * 1024;
 /// Maximum byte length of a `log.read` cursor token.
 pub const CURSOR_MAX_LEN: usize = 256;
 
-/// Maximum byte length of a single log segment blob accepted on read (16 MiB).
+/// Maximum byte length of a single log segment blob, written and read (16 MiB).
 pub const MAX_SEGMENT_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Segments may carry previously signed frames up to 1 MiB. The lower limit on
+/// signing new frames does not restrict packaging or reading existing entries.
+pub const MAX_SEGMENT_FRAME_BYTES: usize = mutation_log::MAX_FRAME_BYTES;
+
+/// Maximum byte length of a relay JSON answer a client reads (8 MiB): the 6 MiB
+/// [`PLATFORM_PAYLOAD_MAX_BYTES`] wire cap and room for a gateway's headers.
+pub const MAX_ANSWER_BYTES: usize = 8 * 1024 * 1024;
 
 /// The most stream heads one `blob.drop` may name, the snapshot stream not counted.
 pub const MAX_DROP_HEADS: usize = 1024;

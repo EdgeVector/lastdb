@@ -8,16 +8,15 @@
 
 use std::process::ExitCode;
 
-use lastdb_app_client::lastdb_api::write::{OpCreate, OpDelete, OpReplace};
 use lastdb_app_client::lastdb_api::{
-    FieldValues, FilePatch, KeyInput, OnlyTrue, Range, RangeAll, ReadByKey, ReadByRange,
-    ReadKeyList, ReadKeysPage, ReadRecordsPage, SchemaName, WriteCreate, WriteDelete, WriteReplace,
+    FieldValues, KeyInput, Range, RangeAll, ReadByKey, ReadByRange, ReadKeyList, ReadKeysPage,
+    ReadRecordsPage, SchemaName, WriteCreate, WriteDelete, WriteReplace,
 };
 use lastdb_app_client::{
     ApiError, CallOptions, ChangesRequest, Client, Error, ErrorReason, ReadItem, ReadRequest,
     ReadResult, WriteItem, WriteReply, WriteRequest,
 };
-use serde_json::{json, Map};
+use serde_json::{Map, Number, Value};
 
 #[path = "live_proof/extras.rs"]
 mod extras;
@@ -40,42 +39,26 @@ fn text(error: &Error) -> String {
 }
 
 fn key(hash: &str) -> KeyInput {
-    KeyInput {
-        hash: hash.to_owned(),
-        range: None,
-    }
+    KeyInput::new(hash.to_owned())
 }
 
 fn item(id: &str, state: &str, n: u32) -> FieldValues {
     let mut fields = Map::new();
-    fields.insert("id".into(), json!(id));
-    fields.insert("state".into(), json!(state));
-    fields.insert("n".into(), json!(n));
+    fields.insert("id".into(), Value::String(id.to_owned()));
+    fields.insert("state".into(), Value::String(state.to_owned()));
+    fields.insert("n".into(), Value::Number(Number::from(n)));
     FieldValues(fields)
 }
 
 fn by_key(schema: &str, id: &str) -> ReadItem {
-    ReadItem::ByKey(ReadByKey {
-        database: None,
-        schema: SchemaName(schema.to_owned()),
-        key: key(id),
-        via: None,
-        limit: None,
-        cursor: None,
-        keys_only: None,
-        file: None,
-        file_dir: None,
-    })
+    ReadItem::ByKey(ReadByKey::new(SchemaName(schema.to_owned()), key(id)))
 }
 
 fn key_list(schema: &str, limit: Option<usize>, cursor: Option<String>) -> ReadItem {
-    ReadItem::KeyList(ReadKeyList {
-        database: None,
-        schema: SchemaName(schema.to_owned()),
-        keys_only: OnlyTrue,
-        limit,
-        cursor,
-    })
+    let mut list = ReadKeyList::new(SchemaName(schema.to_owned()));
+    list.limit = limit;
+    list.cursor = cursor;
+    ReadItem::KeyList(list)
 }
 
 /// The record of `SCHEMA` at the hash `id`.
@@ -84,15 +67,7 @@ fn get(id: &str) -> ReadItem {
 }
 
 fn new_record(id: &str, state: &str, n: u32) -> WriteCreate {
-    WriteCreate {
-        database: None,
-        schema: SchemaName(SCHEMA.to_owned()),
-        op: OpCreate,
-        key: key(id),
-        record: item(id, state, n),
-        file: None,
-        inline_file: None,
-    }
+    WriteCreate::new(SchemaName(SCHEMA.to_owned()), key(id), item(id, state, n))
 }
 
 fn create(id: &str, state: &str, n: u32) -> WriteItem {
@@ -100,16 +75,12 @@ fn create(id: &str, state: &str, n: u32) -> WriteItem {
 }
 
 fn replacement(id: &str, state: &str, n: u32, revision: &str) -> WriteReplace {
-    WriteReplace {
-        database: None,
-        schema: SchemaName(SCHEMA.to_owned()),
-        op: OpReplace,
-        key: key(id),
-        record: item(id, state, n),
-        revision: revision.to_owned(),
-        file: FilePatch::Absent,
-        inline_file: FilePatch::Absent,
-    }
+    WriteReplace::new(
+        SchemaName(SCHEMA.to_owned()),
+        key(id),
+        item(id, state, n),
+        revision.to_owned(),
+    )
 }
 
 fn replace(id: &str, state: &str, n: u32, revision: &str) -> WriteItem {
@@ -117,31 +88,30 @@ fn replace(id: &str, state: &str, n: u32, revision: &str) -> WriteItem {
 }
 
 fn delete(id: &str, revision: &str) -> WriteItem {
-    WriteItem::Delete(WriteDelete {
-        database: None,
-        schema: SchemaName(SCHEMA.to_owned()),
-        op: OpDelete,
-        key: key(id),
-        revision: revision.to_owned(),
-    })
+    WriteItem::Delete(WriteDelete::new(
+        SchemaName(SCHEMA.to_owned()),
+        key(id),
+        revision.to_owned(),
+    ))
 }
 
 /// One read list through the generated `read`.
 fn read(client: &Client, reads: Vec<ReadItem>) -> Result<Vec<ReadResult>, Error> {
     Ok(client
-        .read(&ReadRequest { reads }, &CallOptions::NONE)?
+        .read(&ReadRequest::new(reads), &CallOptions::NONE)?
         .results)
 }
 
 /// One write list through the generated `write`.
 fn write(client: &Client, mutations: Vec<WriteItem>) -> Result<WriteReply, Error> {
-    client.write(&WriteRequest { mutations }, &CallOptions::NONE)
+    client.write(&WriteRequest::new(mutations), &CallOptions::NONE)
 }
 
 fn applied(written: WriteReply) -> Result<Vec<String>, String> {
     match written {
         WriteReply::Applied(applied) => Ok(applied.revisions),
         WriteReply::Pending(_) => Err("the write became a proposal".into()),
+        _ => Err("a write reply this build does not know".into()),
     }
 }
 
@@ -153,6 +123,9 @@ fn records(answer: ReadResult) -> Result<ReadRecordsPage, Error> {
             "a key page answered a record read".into(),
         )),
         ReadResult::Error(envelope) => Err(Error::Api(Box::new(ApiError::item(&envelope)))),
+        _ => Err(Error::Unexpected(
+            "a read result this build does not know".into(),
+        )),
     }
 }
 
@@ -163,6 +136,9 @@ fn keys(answer: ReadResult) -> Result<ReadKeysPage, Error> {
             "a record page answered a key list".into(),
         )),
         ReadResult::Error(envelope) => Err(Error::Api(Box::new(ApiError::item(&envelope)))),
+        _ => Err(Error::Unexpected(
+            "a read result this build does not know".into(),
+        )),
     }
 }
 
@@ -198,8 +174,8 @@ fn run(mode: &str) -> Result<(), String> {
     println!("socket: {}", client.socket().display());
     let version = client.check_version().map_err(|e| text(&e))?;
     println!(
-        "node api_version {} build {}",
-        version.api_version, version.build
+        "node app_api_version {} build {}",
+        version.app_api_version, version.build
     );
     if mode == "discover" {
         return Ok(());
@@ -250,8 +226,18 @@ fn writes_and_reads(client: &Client) -> Result<Vec<String>, String> {
 }
 
 fn conflicts(client: &Client, revisions: &[String]) -> Result<(), String> {
-    let replaced =
-        write(client, vec![replace("a", "open", 10, &revisions[0])]).map_err(|e| text(&e))?;
+    let before = records(first(client, vec![get("a")])?).map_err(|e| text(&e))?;
+    let schema = SchemaName(SCHEMA.to_owned());
+    let mut edit = lastdb_app_client::RecordUpdate::new(schema, &before.records[0]);
+    edit.set.0.insert("n".into(), Value::from(10));
+    let replaced = client
+        .update(edit, &CallOptions::NONE)
+        .map_err(|e| text(&e))?;
+    let after = records(first(client, vec![get("a")])?).map_err(|e| text(&e))?;
+    check(
+        after.records[0].record == item("a", "open", 10),
+        "update keeps the id and marked state when only n changes",
+    )?;
     let fresh = applied(replaced)?;
     check(
         fresh[0] != revisions[0],
@@ -284,19 +270,12 @@ fn conflicts(client: &Client, revisions: &[String]) -> Result<(), String> {
 /// The node answers `key_filling` while it fills the marked field; the generated client sends
 /// the read again after `Retry-After`, so one call returns the page.
 fn marked_field(client: &Client) -> Result<(), String> {
-    let read_by_state = ReadItem::ByRange(ReadByRange {
-        database: None,
-        schema: SchemaName(SCHEMA.to_owned()),
-        range: Range::All(RangeAll {
-            hash: "open".into(),
-        }),
-        via: Some("state".into()),
-        limit: None,
-        cursor: None,
-        keys_only: None,
-        file: None,
-        file_dir: None,
-    });
+    let mut by_state = ReadByRange::new(
+        SchemaName(SCHEMA.to_owned()),
+        Range::All(RangeAll::new("open".into())),
+    );
+    by_state.via = Some("state".into());
+    let read_by_state = ReadItem::ByRange(by_state);
     let page = records(first(client, vec![read_by_state])?).map_err(|e| text(&e))?;
     let mut found: Vec<String> = page
         .records
@@ -332,16 +311,16 @@ fn key_list_pages(client: &Client) -> Result<(), String> {
     )
 }
 
+fn changes_after(after: u64) -> ChangesRequest {
+    let mut request = ChangesRequest::new();
+    request.after = Some(after);
+    request.schemas = Some(vec![SCHEMA.into()]);
+    request
+}
+
 fn changes_and_delete(client: &Client, revisions: &[String]) -> Result<(), String> {
     let all = client
-        .changes(
-            &ChangesRequest {
-                after: Some(0),
-                schemas: Some(vec![SCHEMA.into()]),
-                ..ChangesRequest::default()
-            },
-            &CallOptions::NONE,
-        )
+        .changes(&changes_after(0), &CallOptions::NONE)
         .map_err(|e| text(&e))?;
     check(
         !all.gap
@@ -354,14 +333,7 @@ fn changes_and_delete(client: &Client, revisions: &[String]) -> Result<(), Strin
     )?;
     applied(write(client, vec![delete("c", &revisions[2])]).map_err(|e| text(&e))?)?;
     let next = client
-        .changes(
-            &ChangesRequest {
-                after: Some(all.through),
-                schemas: Some(vec![SCHEMA.into()]),
-                ..ChangesRequest::default()
-            },
-            &CallOptions::NONE,
-        )
+        .changes(&changes_after(all.through), &CallOptions::NONE)
         .map_err(|e| text(&e))?;
     check(
         next.changes

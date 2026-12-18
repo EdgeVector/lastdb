@@ -78,7 +78,6 @@ pub(super) async fn commit_put(
             field_winners,
             epoch,
             decls,
-            preserve_fence,
             fence_cutoff,
             lowered_window,
         } => {
@@ -92,7 +91,6 @@ pub(super) async fn commit_put(
                     field_winners: &field_winners,
                     epoch: &epoch,
                     decls: &decls,
-                    preserve_fence: preserve_fence.as_ref(),
                     fence_cutoff: fence_cutoff.as_ref(),
                     window_rec,
                 },
@@ -229,7 +227,6 @@ struct LoadCommit<'a> {
     field_winners: &'a SchemaReplayFieldWinners,
     epoch: &'a ReplayStamp,
     decls: &'a BTreeSet<ReplayStamp>,
-    preserve_fence: Option<&'a ReplayStamp>,
     fence_cutoff: Option<&'a ReplayStamp>,
     window_rec: WindowMatch<'a>,
 }
@@ -255,9 +252,6 @@ async fn commit_load(
     manager
         .stage_replay_schema_declarations(name, load.decls, load.fence_cutoff)
         .await?;
-    if let Some(fence) = load.preserve_fence {
-        manager.accept_replay_schema_fence(name, fence).await?;
-    }
     manager.lower_replay_drop_schema(name, load.epoch).await?;
     if let Some((new_drop, old_drop, win_rec)) = load.window_rec {
         apply_window(manager, name, new_drop, old_drop, win_rec).await?;

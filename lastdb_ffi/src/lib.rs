@@ -3,7 +3,8 @@
 //! Swift (and other UniFFI targets) call [`Node`]. The shipping macOS and
 //! Linux daemon is a different binary and does not link this crate.
 //!
-//! Phone pairing is compiled with the `embedded` feature and still requires
+//! Phone pairing is compiled with the `embedded` feature. Scanning the node's QR
+//! code needs no flag; a phone-shown code (`pairing_start`) still requires
 //! `LASTDB_PAIRING=1`. It calls `lastdb_node::pairing` and returns the node
 //! seed to the host instead of writing `identity.key`.
 
@@ -158,30 +159,6 @@ impl Node {
         let inner = lastdb_node::embedded::Node::open_with_seed(data_dir, relay_url, seed)
             .map_err(FfiError::node)?;
         Ok(Arc::new(Self { inner }))
-    }
-
-    /// Open a paired home, unless its pairing has ended.
-    ///
-    /// `expires_ms` is the value [`pairing_commit`] returned, stored with the
-    /// seed. At or after that time this deletes the paired home and returns
-    /// the "pairing has ended" error; the host then deletes the seed and asks
-    /// the person to scan a new code. There is no revoke: this time is the end.
-    ///
-    /// # Errors
-    ///
-    /// The pairing has ended, or as [`Node::open_with_seed`].
-    #[uniffi::constructor]
-    pub fn open_paired(
-        data_dir: String,
-        relay_url: Option<String>,
-        seed: Vec<u8>,
-        expires_ms: u64,
-    ) -> Result<Arc<Self>, FfiError> {
-        if pairing::now_ms()? >= expires_ms {
-            pairing::wipe_paired_home(&data_dir)?;
-            return Err(FfiError::node(lastdb_node::pairing::EXPIRED));
-        }
-        Self::open_with_seed(data_dir, relay_url, seed)
     }
 }
 

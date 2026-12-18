@@ -15,6 +15,7 @@ import time
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from benchmarks.node import Node  # noqa: E402
+from frame_tool import as_bytes, entries_in  # noqa: E402
 from record_runs import held, require  # noqa: E402
 import v1_records as v1  # noqa: E402
 from personal_proof_segments import stored_entries  # noqa: E402
@@ -83,10 +84,9 @@ class Relay:
 
     def __init__(self, binary, root, max_blob_bytes=None, extra=()):
         self.binary, self.data, self.port = binary, root / "relay-data", free_port()
-        self.max_blob_bytes = max_blob_bytes
+        self.max_blob_bytes, self.extra = max_blob_bytes, list(extra)
         # `ROUTE=FIELD` for each route whose first request after the next start gets a 429.
         self.refuse_first = []
-        self.extra = list(extra)
         self.stderr = root / "relay.stderr"
         self.url = f"http://127.0.0.1:{self.port}"
         self.process = None
@@ -136,7 +136,7 @@ class Relay:
 
 
 class Device:
-    """One real node. `home` is made by `backup init` or by `backup restore`, then the daemon starts on it."""
+    """One real node. `home` is made by `backup init` or by `cloud restore`, then the daemon starts on it."""
 
     def __init__(self, name, args, out, relay, node_class=Node):  # PreviousBuildNode for an older build
         self.name, self.args, self.relay = name, args, relay
@@ -164,15 +164,16 @@ class Device:
                   str(home / "recovery-phrase.txt"), "--env", "dev", "--json"])
         return (home / "recovery-phrase.txt").read_text().strip()
 
-    def restore(self, phrase, databases=()):
-        """A fresh home from the phrase and the relay alone. The report is the first database's, plus `databases`."""
+    def restore(self, phrase, databases=(), *, id_field="database"):
+        """Restore a fresh home. Older builds call the database id `database_id`."""
         report = self.run(self.restore_arguments(databases), text=phrase)
         found = report.get("databases") or [{}]
-        require(report.get("ok") is True and all(len(one.get("database_id", "")) == 64 for one in found), f"{self.name}: restore reported {report!r}")
+        require(all(isinstance(one.get(id_field), str) and len(one[id_field]) == 64 for one in found),
+                f"{self.name}: restore did not report a valid {id_field}")
         return {**found[0], "databases": found, "peak_memory_bytes": report.get("peak_memory_bytes")}
 
     def restore_arguments(self, databases=()):
-        return ["backup", "restore", "--recovery-phrase-stdin", "--relay-url", self.relay.url, "--into",
+        return ["cloud", "restore", "--recovery-phrase-stdin", "--relay-url", self.relay.url, "--into",
                 str(self.node.home), "--json", *(a for database in databases for a in ("--database", database))]
 
     def restore_killed(self, phrase, delay):
@@ -191,7 +192,7 @@ class Device:
 
     def snapshot_now(self):
         """Ask the running daemon for a snapshot and wait until its entry is on the relay. Returns the report."""
-        return self.run(["backup", "snapshot", "--wait"],
+        return self.run(["cloud", "snapshot", "--wait"],
                         env={"LASTDB_SOCKET_PATH": str(self.node.socket), "LASTDB_HOME": str(self.node.home)})
 
     def start(self):
@@ -227,7 +228,7 @@ class Device:
 
     def old_spool_dir(self):
         """The spool folder of a build from before the spool moved into the store."""
-        return self.store_dir() / "disk-run" / "accepted-v1"
+        return self.store_dir() / "records" / "accepted-v1"
 
     def spool_state(self):
         """The spool (`head`, `acked`) from the daemon's status or an older build's folder; None if it is down."""
@@ -243,9 +244,9 @@ class Device:
     def checkpoint(self):
         """The confirmed upload position: the last sequence number of this device's stream."""
         report = self.spool_state()
-        if report is None or report.get("uploaded_writer_seq") is None:
+        if report is None or report.get("uploaded_seq") is None:
             return None
-        return {"writer_seq": report["uploaded_writer_seq"]}
+        return {"seq": report["uploaded_seq"]}
 
     def spool_bytes(self):
         """Bytes still to send, returned twice as (total, pending). The spool has no other files."""
@@ -386,15 +387,14 @@ def prove_hidden(relay, state, signed):
     secrets = [ALPHA, BETA, f"{MARK}-key-", f"{MARK}-value-"]
     for (_schema, key), fields in state.items():
         secrets += [key, fields["note"]]
-    kinds, sealed = dict.fromkeys(("birth", "schema", "data", "bundle"), 0), 0
+    kinds, sealed = dict.fromkeys(("creation", "data", "grant", "heads", "snapshot"), 0), 0
     for path in files:
-        data = path.read_bytes()
-        for secret in secrets:
-            require(secret.encode() not in data, f"the relay file {path.name} holds {secret!r}")
-        sealed += data.count(b'"namespace":"sealed"')
-        for kind in kinds:
-            kinds[kind] += data.count(f'"kind":"{kind}"'.encode())
-    require(sealed > 0, "the relay holds no sealed entry: the search read nothing")
-    require(kinds["birth"] == 1 and kinds["data"] >= signed and kinds["schema"] == 0 and kinds["bundle"] == 0,
-            f"every write is one data entry and only the birth has another kind: {kinds!r}")
+        data, held = path.read_bytes(), entries_in(path.read_bytes())  # a stored row holds a frame as text
+        for raw in (data, *(as_bytes(entry["frame"]) for entry in held)):
+            require(not any(secret.encode() in raw for secret in secrets), f"the relay file {path.name} holds plain content")
+        for entry in held:
+            kinds[entry["kind"]] += 1
+            sealed += entry["kind"] == "data" and entry["sealed_bytes"] > 0
+    require(sealed > 0 and kinds["creation"] == 1 and kinds["data"] >= signed and sealed == kinds["data"],
+            f"every write is one sealed data entry and there is one birth: {kinds!r}")
     return {"relay_files": len(files), "entries": kinds, "sealed_entries": sealed}

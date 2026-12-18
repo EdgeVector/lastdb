@@ -31,6 +31,10 @@ pub(super) enum Path {
 /// What `admit` lets this node do with a record write in `database`.
 pub(super) async fn path(host: &Host, database: &str, store: &FoldDB) -> Result<Path, String> {
     let id = id_of(host, database)?;
+    // A database that waits for a newer LastDB refuses every local write on this device.
+    if let Some(unknown) = crate::log_sync::write_refusal(host, &id).await? {
+        return Err(crate::database_author::paused_refusal(&unknown));
+    }
     match crate::log_sync::write_path(host, &id, store).await? {
         WritePath::Direct => Ok(Path::Commit(None)),
         WritePath::MemberDirect(grant) => grant

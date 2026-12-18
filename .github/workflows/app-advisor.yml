@@ -1,7 +1,7 @@
 name: Schema advisor CLI proof
 
-# Builds lastdb and runs the end-to-end advisor CLI proof against the signed
-# PROD rank file. Synthetic examples only. No primary data.
+# Sign the sample app, release lists and ranks in a temporary directory.
+# The built CLI verifies them with a fresh DEV key. No live registry or primary data.
 on:
   workflow_call:
 
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   advisor:
-    name: lastdb app review / plan / recommend / rank / new
+    name: lastdb app review / search / new
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -20,6 +20,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install --quiet cryptography==46.0.3
       - uses: ./.github/actions/setup-rust
         with:
           profile: minimal
@@ -32,6 +36,8 @@ jobs:
         run: cargo build --locked -p lastdb_node --bin lastdb
       - name: Schema advisor CLI proof
         run: |
+          # Without pipefail the step takes the exit status of tee and a failed proof passes.
+          set -o pipefail
           python3 scripts/operations/app_advisor_proof.py \
             --bin "$PWD/target/debug/lastdb" \
             --output "$RUNNER_TEMP/app-advisor-proof.json" |

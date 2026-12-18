@@ -1,10 +1,14 @@
 //! Pseudonymous Stripe payment commands and shared cloud session client for a LastDB home.
 use super::{dev_keys, print_pretty_json, CloudAccountCommand, CloudPaymentCommand};
-use cloud_backup_protocol::AccountId;
 use lastdb_api::cli::cloud::{CloudPaymentStatusJson, CloudPaymentUrlJson};
-use lastdb_cloud_api::auth::CloudApiError;
+use lastdb_cloud_api::route::{
+    PaymentsCheckoutRoute, PaymentsPortalRoute, PaymentsStatusRoute, Route,
+};
+use lastdb_cloud_api::scalar::AccountId;
 use lastdb_node::cloud::load_verified_cloud_credentials;
-use lastdb_node::cloud_backup_client::{build_shared_http_client, read_bounded_bytes};
+use lastdb_node::cloud_backup_client::{
+    build_shared_http_client, read_bounded_bytes, BackupTransportError,
+};
 use lastdb_node::profile::endpoints::Environment;
 use reqwest::{Method, Url};
 use std::path::{Path, PathBuf};
@@ -26,11 +30,13 @@ pub(crate) fn cloud_account_command(
 ) -> Result<(), String> {
     let data_dir_explicit = data_dir.is_some();
     let home = lastdb_node::host::resolve_home(data_dir)?;
-    let session = load_cloud_session(&home)?;
     match action {
-        CloudAccountCommand::Payment(cmd) => run_payment(&home, data_dir_explicit, &session, &cmd),
+        CloudAccountCommand::Databases(args) => super::databases::run(&home, &args),
+        CloudAccountCommand::Payment(cmd) => {
+            run_payment(&home, data_dir_explicit, &load_cloud_session(&home)?, &cmd)
+        }
         CloudAccountCommand::DeveloperKey(cmd) => {
-            dev_keys::run_developer_key(&home, &session, &cmd)
+            dev_keys::run_developer_key(&home, &load_cloud_session(&home)?, &cmd)
         }
     }
 }
@@ -81,7 +87,7 @@ fn run_payment(
         } => payment_checkout(home, session, origin_app.as_deref(), *no_origin_app, *json),
         CloudPaymentCommand::Portal { json } => {
             let empty = lastdb_cloud_api::auth::EmptyRequest {};
-            payment_hosted_url(
+            payment_hosted_url::<PaymentsPortalRoute, _>(
                 session,
                 &HostedUrlSpec {
                     path: lastdb_cloud_api::auth::PAYMENTS_PORTAL_PATH,
@@ -151,7 +157,7 @@ fn payment_checkout(
         origin_app: origin_app.clone(),
         usage: lastdb_node::usage::checkout_link(home),
     };
-    payment_hosted_url(
+    payment_hosted_url::<PaymentsCheckoutRoute, _>(
         session,
         &HostedUrlSpec {
             path: lastdb_cloud_api::auth::PAYMENTS_CHECKOUT_PATH,
@@ -180,30 +186,29 @@ fn payment_status(
         ),
     )?;
     let parsed: lastdb_cloud_api::auth::PaymentStatusResponse =
-        decode_ok(status, &body, "payment status")?;
-    let user_hash = clean_str(&parsed.user_hash, "user_hash", "payment status")?;
-    AccountId::try_from(user_hash.clone())
+        decode_ok::<PaymentsStatusRoute>(status, &body, "payment status")?;
+    let account_id = clean_str(&parsed.account_id, "account_id", "payment status")?;
+    AccountId::try_from(account_id.clone())
         .map_err(|_| "payment status returned an invalid account identifier".to_owned())?;
     if session
         .expected_account_id
         .as_deref()
-        .is_some_and(|exp| exp != user_hash)
+        .is_some_and(|exp| exp != account_id)
     {
         return Err("payment status returned a different account than this home's identity".into());
     }
     let configured = parsed.configured;
-    let sub_status = clean_str(&parsed.status, "status", "payment status")?;
+    let sub_status = parsed.status.as_str().to_owned();
     let can_checkout = parsed.can_checkout;
     let can_manage = parsed.can_manage;
     let review_required = parsed.review_required;
-    if !configured || sub_status == lastdb_cloud_api::auth::PAYMENT_ACTIVE_STATUS {
+    if !configured || parsed.status == lastdb_cloud_api::auth::SubscriptionStatus::Active {
         lastdb_node::log_sync::request_wake(home);
         super::setup::poke_running_daemon(data_dir_explicit, home);
     }
     if json {
         print_pretty_json(&CloudPaymentStatusJson {
-            ok: true,
-            account_id: user_hash,
+            account_id,
             environment: session.env.as_str().to_owned(),
             configured,
             status: sub_status,
@@ -213,17 +218,23 @@ fn payment_status(
         });
         return Ok(());
     }
-    println!("Account:         {user_hash}");
+    println!("Account:         {account_id}");
     println!("Environment:     {}", session.env.as_str());
     println!("Configured:      {configured}");
     println!("Status:          {sub_status}");
+    if configured && super::setup::failed_payment(Some(&sub_status)) {
+        println!("{}", lastdb_node::cloud::PAYMENT_FAILED_MESSAGE);
+    }
     println!("Can checkout:    {can_checkout}");
     println!("Can manage:      {can_manage}");
     println!("Review required: {review_required}");
     Ok(())
 }
 
-fn payment_hosted_url<B: serde::Serialize>(
+fn payment_hosted_url<
+    R: Route<Reply = lastdb_cloud_api::auth::PaymentHostedUrlResponse>,
+    B: serde::Serialize,
+>(
     session: &CloudSession,
     spec: &HostedUrlSpec<'_, B>,
     json: bool,
@@ -233,12 +244,11 @@ fn payment_hosted_url<B: serde::Serialize>(
         exchange(session, Method::POST, spec.path, Some(spec.payload)),
     )?;
     let parsed: lastdb_cloud_api::auth::PaymentHostedUrlResponse =
-        decode_ok(status, &body, spec.label)?;
+        decode_ok::<R>(status, &body, spec.label)?;
     let url = clean_str(&parsed.url, "url", spec.label)?;
     validate_stripe_url(&url, spec.expected_host)?;
     if json {
         print_pretty_json(&CloudPaymentUrlJson {
-            ok: true,
             account_id: session.expected_account_id.clone(),
             environment: session.env.as_str().to_owned(),
             url,
@@ -274,6 +284,54 @@ pub(super) async fn exchange<B: serde::Serialize + ?Sized>(
     path: &str,
     body: Option<&B>,
 ) -> Result<(u16, Vec<u8>), String> {
+    exchange_keyed(session, method, path, body, None).await
+}
+
+/// As [`exchange`], with an `Idempotency-Key` for an operation that must not apply twice (a
+/// create or a credit). The same key goes with every retry of the one operation.
+pub(super) async fn exchange_idempotent<B: serde::Serialize + ?Sized>(
+    session: &CloudSession,
+    method: Method,
+    path: &str,
+    body: Option<&B>,
+) -> Result<(u16, Vec<u8>), String> {
+    let key = lastdb_node::cloud::new_idempotency_key();
+    exchange_keyed(session, method, path, body, Some(&key)).await
+}
+
+/// Send the request, and send it again while LastDB Cloud answers with a retryable refusal
+/// (by `retryable`, or by status 429 or 503 for a code this build does not know), at most
+/// `RETRY_ATTEMPTS` runs in all, after the wait the refusal names.
+async fn exchange_keyed<B: serde::Serialize + ?Sized>(
+    session: &CloudSession,
+    method: Method,
+    path: &str,
+    body: Option<&B>,
+    idempotency_key: Option<&str>,
+) -> Result<(u16, Vec<u8>), String> {
+    let mut attempt = 1;
+    loop {
+        let (status, bytes) =
+            exchange_one(session, method.clone(), path, body, idempotency_key).await?;
+        match lastdb_node::cloud::retry_wait(status, &bytes) {
+            Some(wait) if attempt < lastdb_cloud_api::error::RETRY_ATTEMPTS => {
+                attempt += 1;
+                tokio::time::sleep(wait).await;
+            }
+            _ => return Ok((status, bytes)),
+        }
+    }
+}
+
+async fn exchange_one<B: serde::Serialize + ?Sized>(
+    session: &CloudSession,
+    method: Method,
+    path: &str,
+    body: Option<&B>,
+    idempotency_key: Option<&str>,
+) -> Result<(u16, Vec<u8>), String> {
+    let is_inventory =
+        method == Method::GET && path == lastdb_cloud_api::auth::DEVELOPER_API_KEYS_PATH;
     let full = format!("{}{path}", session.api_url.trim_end_matches('/'));
     let url = Url::parse(&full).map_err(|_| "invalid LastDB Cloud API URL")?;
     if url.scheme() != "https" || url.host_str().is_none() {
@@ -284,6 +342,9 @@ pub(super) async fn exchange<B: serde::Serialize + ?Sized>(
         .request(method, url.clone())
         .timeout(Duration::from_secs(30))
         .bearer_auth(session.api_key.as_str());
+    if let Some(key) = idempotency_key {
+        req = req.header(lastdb_cloud_api::auth::IDEMPOTENCY_KEY_HEADER, key);
+    }
     if let Some(payload) = body {
         req = req.json(payload);
     }
@@ -297,43 +358,36 @@ pub(super) async fn exchange<B: serde::Serialize + ?Sized>(
         return Err("cloud API request redirected unexpectedly".into());
     }
     let status = resp.status().as_u16();
-    let bytes = read_bounded_bytes(resp, MAX_JSON_BYTES)
-        .await
-        .map_err(|_| "cloud API response exceeded limit or failed")?;
+    let limit = if is_inventory && status == 200 {
+        lastdb_cloud_api::auth::MAX_DEVELOPER_KEY_LIST_JSON_BYTES as u64
+    } else {
+        MAX_JSON_BYTES
+    };
+    let bytes = read_bounded_bytes(resp, limit).await.map_err(|error| {
+        let reason = match error {
+            BackupTransportError::InvalidResponse("response bytes") => {
+                format!("response exceeds {limit} bytes")
+            }
+            BackupTransportError::Transport => "response stream failed".to_owned(),
+            BackupTransportError::InvalidResponse(_) => "invalid response body".to_owned(),
+            BackupTransportError::Configuration(_) => "client configuration error".to_owned(),
+        };
+        format!("cloud API HTTP {status}: {reason}")
+    })?;
     Ok((status, bytes))
 }
 
-/// The refusal envelope of a reply, when the reply is one.
-pub(super) fn api_error(bytes: &[u8]) -> Option<CloudApiError> {
-    serde_json::from_slice(bytes).ok()
-}
-
-/// Decode a successful reply as its contract type. A non-2xx status, or a reply without
-/// `ok: true`, is an error that carries the server's message.
-pub(super) fn decode_ok<R: serde::de::DeserializeOwned>(
+/// Decode one declared JSON response by route and HTTP status.
+pub(super) fn decode_ok<R: Route>(
     status: u16,
     bytes: &[u8],
     label: &str,
-) -> Result<R, String> {
-    let envelope = api_error(bytes).unwrap_or_default();
-    if (200..300).contains(&status) && envelope.ok == Some(true) {
-        return serde_json::from_slice(bytes)
-            .map_err(|_| format!("{label} response had unexpected shape"));
-    }
-    if status == 401 {
-        return Err(
-            "cloud API key was rejected (HTTP 401) — reconnect this home with 'lastdb cloud connect'".into(),
-        );
-    }
-    let msg = envelope
-        .error
-        .or(envelope.message)
-        .map(|m| m.trim().to_owned())
-        .filter(|m| !m.is_empty() && m.len() <= 256 && !m.chars().any(char::is_control));
-    Err(msg.map_or_else(
-        || format!("{label} failed with HTTP status {status}"),
-        |detail| format!("{label} failed (HTTP {status}): {detail}"),
-    ))
+) -> Result<R::Reply, String>
+where
+    R::Reply: serde::de::DeserializeOwned,
+{
+    lastdb_cloud_api::decode::decode_json_reply::<R>(status, bytes)
+        .map_err(|refusal| lastdb_node::cloud::describe_cloud_refusal(label, &refusal))
 }
 
 pub(super) fn clean_str(raw: &str, key: &str, label: &str) -> Result<String, String> {

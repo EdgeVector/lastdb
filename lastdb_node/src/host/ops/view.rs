@@ -1,4 +1,4 @@
-//! Typed rows for `GET /api/ops`. Built from a copy of the rows, then sorted.
+//! Typed rows for `GET /api/v2/ops`. Built from a copy of the rows, then sorted.
 
 use std::collections::BTreeMap;
 

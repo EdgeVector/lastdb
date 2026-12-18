@@ -1,19 +1,22 @@
-//! Author helpers: assign chain fields, sign, and return a `SignedEntry`.
+//! Author helpers: assign chain fields, sign one frame, and return its typed entry.
 
 use app_identity_crypto::SigningKey;
 
-use crate::accept::StreamHead;
-use crate::entry::{
-    BirthBody, BundleBody, DataBody, DeviceHead, EntryHeader, GrantBody, HeadsBody, SchemaBody,
-    SignedEntry, SnapshotBody,
-};
-use crate::ids::{DatabaseId, DeviceId, EntryHash, Hex32, NodeKey};
-use crate::kinds::{Grantee, Role, StreamKind};
-use crate::wire::{encode_signature_b64url, EncodeError};
-use crate::{encode, wire};
+use std::sync::Arc;
 
-/// Maximum causal heads [`AuthorCtx::cite`] attaches to an authored entry.
-pub const MAX_AUTHOR_SEEN_HEADS: usize = 64;
+use crate::accept::StreamHead;
+use crate::creation::author_creation;
+use crate::entry::{DataBody, DeviceHead, GrantBody, SignedEntry, SnapshotBody};
+use crate::frame::{author_frame, Frame, FrameHeader, MAX_SEEN};
+use crate::frame_body::FrameBody;
+use crate::ids::{DatabaseId, EntryId, Hex32, NodeKey, StreamId};
+use crate::kinds::{Grantee, Role, StreamKind};
+use crate::unified::{entry_id, FrameError};
+use crate::versions::{needs_of, FeatureLevel};
+
+/// Maximum causal heads [`AuthorCtx::cite`] attaches to an authored entry: the most a frame may
+/// cite ([`MAX_SEEN`]), read and written.
+pub const MAX_AUTHOR_SEEN: usize = MAX_SEEN;
 
 /// Inputs shared by every author helper.
 #[derive(Clone, Debug)]
@@ -21,131 +24,170 @@ pub struct AuthorCtx {
     /// Database id.
     pub database_id: DatabaseId,
     /// Writer public key (must match `signing_key`).
-    pub node_key: NodeKey,
+    pub signer: NodeKey,
     /// Device stream id.
-    pub device_id: DeviceId,
+    pub stream: StreamId,
     /// Current stream head (`None` for seq 1).
     pub stream_head: Option<StreamHead>,
     /// Seen head hashes (will be sorted in signed bytes).
-    pub seen_heads: Vec<EntryHash>,
-    /// Lamports of those seen heads (same order as `seen_heads`).
-    pub seen_lamports: Vec<u64>,
+    pub seen: Vec<EntryId>,
+    /// Lamports of those seen heads (same order as `seen`).
+    pub seen_times: Vec<u64>,
     /// The time the write was made, in milliseconds (caller-supplied; no clock
     /// in this crate). It is the entry's order value unless the stream or a
     /// cited entry is already above it.
-    pub authored_at_ms: u64,
+    pub time: u64,
 }
 
 impl AuthorCtx {
     /// Sequence number the next author helper assigns.
     #[must_use]
-    pub fn next_writer_seq(&self) -> u64 {
-        self.stream_head.map_or(1, |head| head.writer_seq + 1)
+    pub fn next_seq(&self) -> u64 {
+        self.stream_head.map_or(1, |head| head.seq + 1)
     }
 
-    /// Record a causal dependency `(hash, lamport)`, deduplicating `hash` and
-    /// keeping `seen_heads.len() <= MAX_AUTHOR_SEEN_HEADS`.
-    pub fn cite(&mut self, hash: EntryHash, lamport: u64) {
-        if let Some(idx) = self.seen_heads.iter().position(|h| *h == hash) {
-            if let Some(slot) = self.seen_lamports.get_mut(idx) {
-                *slot = (*slot).max(lamport);
+    /// Record a causal dependency `(hash, time)`, deduplicating `hash` and
+    /// keeping `seen.len() <= MAX_AUTHOR_SEEN`.
+    pub fn cite(&mut self, hash: EntryId, time: u64) {
+        if let Some(idx) = self.seen.iter().position(|h| *h == hash) {
+            if let Some(slot) = self.seen_times.get_mut(idx) {
+                *slot = (*slot).max(time);
             }
             return;
         }
-        if self.seen_heads.len() < MAX_AUTHOR_SEEN_HEADS {
-            self.seen_heads.push(hash);
-            self.seen_lamports.push(lamport);
-        } else if let Some(slot) = self.seen_lamports.first_mut() {
-            *slot = (*slot).max(lamport);
+        if self.seen.len() < MAX_AUTHOR_SEEN {
+            self.seen.push(hash);
+            self.seen_times.push(time);
+        } else if let Some(slot) = self.seen_times.first_mut() {
+            *slot = (*slot).max(time);
         }
     }
 
-    fn header_unsigned(&self) -> EntryHeader {
-        let (writer_seq, prev_hash, prev_lamport) = match self.stream_head {
-            None => (1, EntryHash::ZERO, 0),
-            Some(h) => (h.writer_seq + 1, h.entry_hash, h.lamport),
+    /// The header of the next change of the stream, for a change that needs `needs`.
+    fn header(&self, needs: FeatureLevel) -> FrameHeader {
+        let (seq, prev, prev_time) = match self.stream_head {
+            None => (1, EntryId::ZERO, 0),
+            Some(h) => (h.seq + 1, h.entry_id, h.time),
         };
         // The larger of the clock and one more than the highest value seen, so
         // an entry made after another is always above it, and a value stays a
         // time in milliseconds.
-        let lamport =
-            next_lamport(prev_lamport, self.seen_lamports.iter().copied()).max(self.authored_at_ms);
-        EntryHeader {
-            database_id: self.database_id,
-            node_key: self.node_key,
-            device_id: self.device_id,
-            writer_seq,
-            prev_hash,
-            authored_at_ms: self.authored_at_ms,
-            lamport,
-            seen_heads: self.seen_heads.clone(),
-            signature: String::new(),
+        let time = next_time(prev_time, self.seen_times.iter().copied()).max(self.time);
+        let mut seen = self.seen.clone();
+        seen.sort();
+        FrameHeader {
+            signer: self.signer,
+            database: self.database_id,
+            stream: self.stream,
+            seq,
+            prev,
+            time_ms: time,
+            needs,
+            seen,
         }
     }
+
+    /// Sign one change at the next position of the stream and return its typed entry. Its
+    /// `needs` comes from the table of the contract, by the features its body uses: no caller
+    /// passes one.
+    fn sign(&self, signing_key: &SigningKey, body: FrameBody) -> Result<SignedEntry, FrameError> {
+        let needs = needs_of(&body.features());
+        self.sign_with(signing_key, needs, body)
+    }
+
+    fn sign_with(
+        &self,
+        signing_key: &SigningKey,
+        needs: FeatureLevel,
+        body: FrameBody,
+    ) -> Result<SignedEntry, FrameError> {
+        let header = self.header(needs);
+        let bytes = author_frame(signing_key, &header, &body)?;
+        typed(header, body, bytes)
+    }
+}
+
+/// The typed entry of a frame this process just signed. The frame is not verified again.
+fn typed(header: FrameHeader, body: FrameBody, bytes: Vec<u8>) -> Result<SignedEntry, FrameError> {
+    let signature = bytes
+        .get(33..97)
+        .and_then(|raw| <[u8; 64]>::try_from(raw).ok())
+        .ok_or(FrameError::Short)?;
+    let frame = Frame {
+        id: entry_id(&bytes),
+        header,
+        signature,
+        body,
+    };
+    Ok(SignedEntry::of_frame(frame, Arc::from(bytes)))
 }
 
 /// One more than the highest order value among the previous entry of the stream and the cited
 /// entries.
-fn next_lamport(prev_lamport: u64, seen_lamports: impl Iterator<Item = u64>) -> u64 {
-    1 + seen_lamports.fold(prev_lamport, u64::max)
+fn next_time(prev_time: u64, seen_times: impl Iterator<Item = u64>) -> u64 {
+    1 + seen_times.fold(prev_time, u64::max)
 }
 
-/// Sign `entry` in place with `signing_key` (fills `signature`).
-pub fn sign_entry(entry: &mut SignedEntry, signing_key: &SigningKey) -> Result<(), EncodeError> {
-    let bytes = encode::signed_bytes(entry)?;
-    let sig = app_identity_crypto::sign(signing_key, &bytes);
-    entry.header_mut().signature = encode_signature_b64url(&sig);
-    Ok(())
+/// Author the creation of the database of `owner` with `salt`: one `log.create` frame on the
+/// creation stream. The database id is in the header of the entry. The frame is the same bytes
+/// on every run.
+pub fn author_creation_entry(owner: &SigningKey, salt: Hex32) -> Result<SignedEntry, FrameError> {
+    let (_, bytes) = author_creation(owner, salt)?;
+    SignedEntry::from_frame(&bytes).map_err(|_| FrameError::BadLabel)
 }
 
-/// Author a birth entry (`writer_seq=1`).
-pub fn author_birth(
-    ctx: &AuthorCtx,
-    signing_key: &SigningKey,
-    owner: NodeKey,
-    db_salt: Hex32,
-    birth_signature: String,
-) -> Result<SignedEntry, EncodeError> {
-    let mut entry = SignedEntry::Birth {
-        header: ctx.header_unsigned(),
-        namespace: "birth".into(),
-        body: BirthBody {
-            owner,
-            db_salt,
-            birth_signature,
-        },
-    };
-    sign_entry(&mut entry, signing_key)?;
-    Ok(entry)
-}
-
-/// Author a signed bundle entry (blob must already be on the relay).
-pub fn author_bundle(
-    ctx: &AuthorCtx,
-    signing_key: &SigningKey,
-    body: BundleBody,
-) -> Result<SignedEntry, EncodeError> {
-    let mut entry = SignedEntry::Bundle {
-        header: ctx.header_unsigned(),
-        namespace: "bundle".into(),
-        body,
-    };
-    sign_entry(&mut entry, signing_key)?;
-    Ok(entry)
-}
-
-/// Author a direct or proposal data entry.
+/// Author a direct or proposal data entry. The payload of a proposal is
+/// `one_time_public(32) ‖ sealed`; a proposal names no file and accepts no proposal.
 pub fn author_data(
     ctx: &AuthorCtx,
     signing_key: &SigningKey,
     body: DataBody,
-) -> Result<SignedEntry, EncodeError> {
-    let mut entry = SignedEntry::Data {
-        header: ctx.header_unsigned(),
-        body,
+) -> Result<SignedEntry, FrameError> {
+    ctx.sign(signing_key, data_frame_body(body)?)
+}
+
+/// Proof builds only: author a data entry as a newer LastDB would that puts a later addition
+/// in it. The label and the body are those of [`author_data`]; `needs` is the level of the
+/// proof feature ([`crate::Feature::ProofFuture`]), above every release level, so a release
+/// keeps the entry and waits at it.
+#[cfg(feature = "proof-future-label")]
+pub fn author_data_as_newer(
+    ctx: &AuthorCtx,
+    signing_key: &SigningKey,
+    body: DataBody,
+) -> Result<SignedEntry, FrameError> {
+    let needs = crate::versions::level_of(crate::versions::Feature::ProofFuture);
+    ctx.sign_with(signing_key, needs, data_frame_body(body)?)
+}
+
+/// The frame body of a direct or proposal data entry.
+fn data_frame_body(body: DataBody) -> Result<FrameBody, FrameError> {
+    let malformed = |what: &'static str| FrameError::Malformed {
+        label: crate::labels::label::LOG_PROPOSAL.to_owned(),
+        what,
     };
-    sign_entry(&mut entry, signing_key)?;
-    Ok(entry)
+    Ok(match body.stream {
+        StreamKind::Direct => FrameBody::Data {
+            file: body.file,
+            proposal: body.incorporated_from,
+            sealed: body.payload,
+        },
+        StreamKind::Proposal => {
+            if body.file.is_some() || body.incorporated_from.is_some() {
+                return Err(malformed(
+                    "a proposal names no file and accepts no proposal",
+                ));
+            }
+            let (one_time_public, sealed) = body
+                .payload
+                .split_first_chunk::<32>()
+                .ok_or_else(|| malformed("the body is not complete"))?;
+            FrameBody::Proposal {
+                one_time_public: Hex32::from_bytes(*one_time_public),
+                sealed: sealed.to_vec(),
+            }
+        }
+    })
 }
 
 /// Author a grant entry.
@@ -153,43 +195,19 @@ pub fn author_grant(
     ctx: &AuthorCtx,
     signing_key: &SigningKey,
     body: GrantBody,
-) -> Result<SignedEntry, EncodeError> {
-    let mut entry = SignedEntry::Grant {
-        header: ctx.header_unsigned(),
-        namespace: "grant".into(),
-        body,
-    };
-    sign_entry(&mut entry, signing_key)?;
-    Ok(entry)
+) -> Result<SignedEntry, FrameError> {
+    ctx.sign(signing_key, FrameBody::Grant(body))
 }
 
-/// Author a schema declaration entry.
-pub fn author_schema(
-    ctx: &AuthorCtx,
-    signing_key: &SigningKey,
-    body: SchemaBody,
-) -> Result<SignedEntry, EncodeError> {
-    let mut entry = SignedEntry::Schema {
-        header: ctx.header_unsigned(),
-        body,
-    };
-    sign_entry(&mut entry, signing_key)?;
-    Ok(entry)
-}
-
-/// Author a heads attestation.
+/// Author a heads attestation. The heads are written ascending by stream; two heads of one
+/// stream are refused.
 pub fn author_heads(
     ctx: &AuthorCtx,
     signing_key: &SigningKey,
-    publisher_heads: Vec<DeviceHead>,
-) -> Result<SignedEntry, EncodeError> {
-    let mut entry = SignedEntry::Heads {
-        header: ctx.header_unsigned(),
-        namespace: "heads".into(),
-        body: HeadsBody { publisher_heads },
-    };
-    sign_entry(&mut entry, signing_key)?;
-    Ok(entry)
+    mut heads: Vec<DeviceHead>,
+) -> Result<SignedEntry, FrameError> {
+    heads.sort_by_key(|head| head.stream);
+    ctx.sign(signing_key, FrameBody::Heads(heads))
 }
 
 /// Author a snapshot entry. The positions are sorted by signer and device.
@@ -197,16 +215,22 @@ pub fn author_snapshot(
     ctx: &AuthorCtx,
     signing_key: &SigningKey,
     mut body: SnapshotBody,
-) -> Result<SignedEntry, EncodeError> {
+) -> Result<SignedEntry, FrameError> {
     body.through
-        .sort_by_key(|position| position.stream_id(ctx.node_key));
-    let mut entry = SignedEntry::Snapshot {
-        header: ctx.header_unsigned(),
-        namespace: "snapshot".into(),
-        body,
-    };
-    sign_entry(&mut entry, signing_key)?;
-    Ok(entry)
+        .sort_by_key(|position| position.stream_id(ctx.signer));
+    ctx.sign(signing_key, FrameBody::Snapshot(body))
+}
+
+/// Author an entry of the label that only a proof build knows
+/// ([`crate::label::LOG_PROOF_FUTURE`]), with `body` as its opaque bytes.
+#[cfg(feature = "proof-future-label")]
+pub fn author_proof_future(
+    ctx: &AuthorCtx,
+    signing_key: &SigningKey,
+    body: Vec<u8>,
+) -> Result<SignedEntry, FrameError> {
+    let label = crate::labels::label::LOG_PROOF_FUTURE.to_owned();
+    ctx.sign(signing_key, FrameBody::NotUnderstood { label, body })
 }
 
 /// Convenience: a grant that ends at `until_ms` (exclusive). Every grant has an end.
@@ -233,40 +257,4 @@ pub fn grant_renewing(
         renew_until_ms: Some(renew_until_ms),
         ..grant_until(grantee, role, until_ms)
     }
-}
-
-/// Build a data body for a whole-record put/tombstone.
-#[must_use]
-pub fn data_record(
-    stream: StreamKind,
-    namespace: impl Into<String>,
-    record_key: &str,
-    value: &[u8],
-) -> DataBody {
-    data_record_with_file(stream, namespace, record_key, value, None)
-}
-
-/// Build a data body that may name a sealed file blob on the relay.
-#[must_use]
-pub fn data_record_with_file(
-    stream: StreamKind,
-    namespace: impl Into<String>,
-    record_key: &str,
-    value: &[u8],
-    file: Option<crate::entry::MutationFileRef>,
-) -> DataBody {
-    DataBody {
-        stream,
-        namespace: namespace.into(),
-        payload: crate::payload::encode_record_payload(record_key, value),
-        file,
-        incorporated_from: None,
-        grant_at_device: None,
-        grant_at_seq: None,
-    }
-}
-
-/// Hash of an entry (after signature is filled).
-pub fn hash_of(entry: &SignedEntry) -> Result<EntryHash, EncodeError> {
-    wire::entry_hash(entry)
 }

@@ -19,6 +19,7 @@ pub(crate) mod uds_router;
 use uds_router::{bind_socket_listener, record_fd_exhaustion};
 pub use uds_router::{
     preflight_data_dir, socket_path, valid_selector, APP_SOCKET_FILE_NAME, SOCKET_FILE_NAME,
+    UNKNOWN_ROUTE,
 };
 
 pub const DEFAULT_CLI_UDS_TIMEOUT_SECS: u64 = 30;
@@ -167,7 +168,6 @@ pub struct UdsWorkerPool {
 struct PoolInner {
     workers: usize,
     queue_capacity: usize,
-    queue_full_body: &'static [u8],
     submitted: AtomicU64,
     queue_full_rejects: AtomicU64,
     state: Mutex<PoolState>,
@@ -273,7 +273,7 @@ impl PoolInner {
 }
 
 impl UdsWorkerPool {
-    /// Worker-name prefix of the app-socket pool. That pool's full queue uses the app API body.
+    /// Worker-name prefix of the app-socket pool.
     const APP_POOL_NAME: &str = "lastdb-uds-app";
 
     #[must_use]
@@ -294,15 +294,9 @@ impl UdsWorkerPool {
     }
 
     fn start(workers: usize, queue_capacity: usize, name: &str) -> Self {
-        let queue_full_body = if name == Self::APP_POOL_NAME {
-            uds_http::APP_QUEUE_FULL_BODY
-        } else {
-            uds_http::OWNER_QUEUE_FULL_BODY
-        };
         let inner = Arc::new(PoolInner {
             workers,
             queue_capacity,
-            queue_full_body,
             submitted: AtomicU64::new(0),
             queue_full_rejects: AtomicU64::new(0),
             state: Mutex::new(PoolState::default()),
@@ -359,7 +353,7 @@ impl UdsWorkerPool {
                 .queue_full_rejects
                 .fetch_add(1, Ordering::Relaxed);
         }
-        let _ = uds_http::write_busy_and_close(&mut stream, self.inner.queue_full_body);
+        let _ = uds_http::write_busy_and_close(&mut stream, uds_http::QUEUE_FULL_BODY);
         Err(err)
     }
 

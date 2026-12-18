@@ -5,25 +5,40 @@
 //! submodule) all send and parse only these types, so a route or field that is not here cannot be
 //! sent or answered. `contracts/snapshots/lastdb-cloud-relay.openapi.json` is generated from them
 //! (`cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`), and CI refuses a
-//! committed file that differs and any breaking change under `/relay/v1/`. The behavior behind the
+//! committed file that differs. The behavior behind the
 //! shapes (what a relay stores, trims, drops and charges) is in `docs/designs/relay-protocol.md`.
 //! The cleanup rules of that behavior, what a `log.trim` and a `blob.drop` may delete, are the
-//! functions of [`trim_permits`], [`trim_stop`], [`trim_keeps_birth`] and
+//! functions of [`trim_permits`], [`trim_stop`], [`trim_keeps_creation`] and
 //! [`BlobDropRequest::check`]: every relay calls them, so no relay keeps a copy of the rules.
 //!
 //! # The rule
 //!
-//! Within protocol 1 a change may only add: a route, an optional request field, or an answer field.
-//! It may not remove or rename a route or field, change a type, make an optional request field
-//! required, narrow the values a field accepts, or change what an existing field means. Every
-//! request and answer object refuses unknown fields. Each change raises [`REVISION`], which a
-//! relay announces on every answer. A node speaks only the current revision and keeps no path for
-//! an older relay. A breaking change is protocol 2, under `/relay/v2/`.
+//! [`PROTOCOL`] is the one version of this contract, and it names the path prefix
+//! (`/relay/v5/`). A request object refuses unknown fields; an answer, a stored row and a
+//! segment reference read tolerantly: a reader ignores a field it does not know, and skips a
+//! `log.read` item of a kind it does not know. So the contract only grows: a later relay may add
+//! a field to an answer, and an older node reads on (decision
+//! `decision-2026-12-14-lastdb-freeze-once-additive-only-tolerant-readers`). A relay answers a
+//! request that names another protocol with 426 `upgrade_required`. The protocols before the
+//! unified protocol (1 to 4) are gone from this crate.
 //!
-//! Signed log entries are defined in `contracts/mutation_log` (`mutation_log::SignedEntry`) and
-//! included in the generated OpenAPI document under feature `schema`. There is no `lease` kind:
-//! `mutation_log` does not decode one, so a relay that decodes entries refuses it.
+//! # Frames
+//!
+//! A signed change travels and is stored as its exact frame (`contracts/mutation_log`). In a
+//! JSON request or answer an entry is one string, the frame in base64url without padding
+//! (`mutation_log::SignedEntry`); reading it verifies the signature over the bytes as received.
+//! A log segment is a blob of frames, each after its length ([`encode_segment`]). A relay never
+//! rebuilds the bytes of an entry.
+//!
+//! # The request signature
+//!
+//! A request is signed by the Unified signing rule under the label [`REQUEST_LABEL`]:
+//! `Ed25519(signer, "cloud.request" ‖ 0x00 ‖ message)`, with the message of
+//! [`signed_message`]. The message names the host the request is sent to ([`request_host`]),
+//! so a request signed for one relay (DEV) does not verify at another (PROD). The protocol
+//! number is not in the signed bytes. Nothing stored is signed with this label.
 
+mod account;
 mod auth;
 mod blob;
 mod caps;
@@ -36,10 +51,14 @@ mod manifest;
 pub mod openapi;
 #[cfg(feature = "presigned")]
 pub mod presigned;
+#[cfg(feature = "direct-r2-write")]
+pub mod r2_sync;
 mod reset;
 mod segment;
+mod stored;
 mod validate;
 
+pub use account::*;
 pub use auth::*;
 pub use blob::*;
 pub use caps::*;
@@ -50,59 +69,58 @@ pub use log::*;
 pub use manifest::*;
 pub use reset::*;
 pub use segment::*;
+pub use stored::*;
 
-/// The protocol version every request names in [`headers::PROTOCOL`].
-pub const PROTOCOL: &str = "1";
-
-/// The contract revision within [`PROTOCOL`]. CI refuses a change to the generated contract
-/// that does not raise it. A relay names the revision it serves on every answer in
-/// [`answer_headers::REVISION`] as [`revision`]. A node speaks only this revision and does not
-/// negotiate: every route and field of the contract is used against every relay.
-pub const REVISION: u32 = 12;
-
-/// The revision as a relay announces it and the OpenAPI document names it:
-/// `<PROTOCOL>.<REVISION>`, for example `1.1`.
-#[must_use]
-pub fn revision() -> String {
-    format!("{PROTOCOL}.{REVISION}")
+/// The relay protocol version, written once. [`PROTOCOL`], [`PROTOCOL_VERSION`], [`PREFIX`] and
+/// every route path expand it, so the path version and the contract version cannot differ
+/// (`scripts/ci/route_versions.py`).
+#[doc(hidden)]
+#[macro_export]
+macro_rules! relay_protocol_version {
+    () => {
+        5
+    };
 }
 
-/// The revision a relay announced, from the value of [`answer_headers::REVISION`]. `None` when the
-/// value is not `<PROTOCOL>.<n>`: another protocol, or not a revision at all.
-#[must_use]
-pub fn parse_revision(value: &str) -> Option<u32> {
-    let (protocol, revision) = value.trim().split_once('.')?;
-    if protocol != PROTOCOL || revision.is_empty() || !revision.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    revision.parse().ok()
+/// The relay path of `$rest` under the protocol prefix, as a literal: `relay_path!("log/read")`
+/// is `"/relay/v5/log/read"` while the protocol is 5.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! relay_path {
+    ($rest:literal) => {
+        concat!("/relay/v", $crate::relay_protocol_version!(), "/", $rest)
+    };
 }
 
-/// The answer headers. A relay sends them on every answer of a route, a refusal included.
-pub mod answer_headers {
-    /// The contract revision the relay serves, as [`crate::revision`] writes it.
-    pub const REVISION: &str = "X-LastDB-Relay-Revision";
-}
+/// The protocol version every request names in [`headers::PROTOCOL`]. It is the one version of
+/// this contract: there is no revision within a protocol, and a relay announces none.
+pub const PROTOCOL: &str = concat!(relay_protocol_version!());
+
+/// [`PROTOCOL`] as a number.
+pub const PROTOCOL_VERSION: u32 = relay_protocol_version!();
+
+/// The path prefix of every route of this protocol, `/relay/v<PROTOCOL>/`.
+pub const PREFIX: &str = concat!("/relay/v", relay_protocol_version!(), "/");
+
+/// HTTP status of a successful relay JSON call across the supported protocols.
+pub const SUCCESS_STATUS: u16 = 200;
 
 /// The request headers. Every request carries all of them: the relay checks the signature over
 /// [`signed_message`] before it reads the body.
 pub mod headers {
     /// The protocol version, [`crate::PROTOCOL`]. Another value is answered 426.
     pub const PROTOCOL: &str = "X-LastDB-Relay-Protocol";
-    /// The caller's Ed25519 public key, 64 lowercase hex.
-    pub const NODE_KEY: &str = "X-LastDB-Node-Key";
+    /// The signer: the caller's Ed25519 public key, 64 lowercase hex.
+    pub const SIGNER: &str = "X-LastDB-Signer";
     /// The database the request is about, 64 lowercase hex. It must equal the body's
     /// `database_id`.
     pub const DATABASE_ID: &str = "X-LastDB-Database-Id";
-    /// The caller's device stream, 64 lowercase hex. Not part of the signature or the grant gate.
-    pub const DEVICE_ID: &str = "X-LastDB-Device-Id";
     /// Unix seconds when the request was signed (the relay allows 60 seconds either way).
-    pub const ISSUED_AT: &str = "X-LastDB-Issued-At";
+    pub const ISSUED_AT_SECS: &str = "X-LastDB-Issued-At";
     /// 32 random bytes, 64 lowercase hex. The relay refuses a nonce it has seen, and consumes the
     /// nonce of a request it refuses, so a retry is signed again.
     pub const NONCE: &str = "X-LastDB-Nonce";
-    /// Ed25519 signature of [`crate::signed_message`] by the node key, base64url without padding.
+    /// Ed25519 signature of [`crate::signed_message`] by the signer, base64url without padding.
     pub const SIGNATURE: &str = "X-LastDB-Signature";
 }
 
@@ -115,30 +133,39 @@ pub fn user_agent(build_version: &str) -> String {
     format!("lastdb/{build_version}")
 }
 
-/// The bytes a request signature covers:
-/// `POST\n<path>\n<protocol>\n<node_key>\n<database_id>\n<body_sha256 hex>\n<issued_at>\n<nonce>`.
+/// The label a request signature is made under, by the Unified signing rule.
+pub const REQUEST_LABEL: &str = "cloud.request";
+/// The message of a request. Its signature covers `"cloud.request" ‖ 0x00 ‖ message`:
+/// `POST\n<host>\n<path>\n<signer>\n<database_id>\n<body_sha256 hex>\n<issued_at_secs>\n<nonce>`.
+/// `host` is lowercase ([`request_host`]).
 #[must_use]
 pub fn signed_message(
+    host: &str,
     path: &str,
-    node_key: &str,
+    signer: &str,
     database_id: &str,
     body_sha256_hex: &str,
-    issued_at: &str,
+    issued_at_secs: &str,
     nonce: &str,
 ) -> String {
-    format!("POST\n{path}\n{PROTOCOL}\n{node_key}\n{database_id}\n{body_sha256_hex}\n{issued_at}\n{nonce}")
+    auth::message_for(
+        &host.to_ascii_lowercase(),
+        path,
+        [signer, database_id, body_sha256_hex, issued_at_secs, nonce],
+    )
 }
 
 /// Every relay route. Each is `POST` with a JSON body and a JSON answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Route {
+    AccountDatabases,
     /// Store signed entries, or one log segment, on the caller's stream.
     LogAppend,
-    /// Read one writer's entries.
+    /// Read one signer's entries.
     LogRead,
-    /// List one writer's device streams and how far each reaches.
+    /// List one signer's streams and how far each reaches.
     LogStreams,
-    /// Drop what a snapshot entry covers (publisher only).
+    /// Drop what a snapshot entry covers (owner only).
     LogTrim,
     /// Begin or commit the upload of one blob.
     BlobPut,
@@ -146,9 +173,9 @@ pub enum Route {
     BlobGet,
     /// List the committed blobs of a database.
     BlobList,
-    /// Drop named blobs (publisher only).
+    /// Drop named blobs (owner only).
     BlobDrop,
-    /// Erase a personal database with no tombstone (publisher only).
+    /// Erase a personal database with no tombstone (owner only).
     DatabaseReset,
     /// One version for each of up to 64 databases the caller reads.
     LogChanged,
@@ -156,7 +183,8 @@ pub enum Route {
 
 impl Route {
     /// Every route, in the order the OpenAPI document lists them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
+        Self::AccountDatabases,
         Self::LogAppend,
         Self::LogRead,
         Self::LogStreams,
@@ -173,16 +201,17 @@ impl Route {
     #[must_use]
     pub const fn path(self) -> &'static str {
         match self {
-            Self::LogAppend => "/relay/v1/log/append",
-            Self::LogRead => "/relay/v1/log/read",
-            Self::LogStreams => "/relay/v1/log/streams",
-            Self::LogTrim => "/relay/v1/log/trim",
-            Self::BlobPut => "/relay/v1/blob/put",
-            Self::BlobGet => "/relay/v1/blob/get",
-            Self::BlobList => "/relay/v1/blob/list",
-            Self::BlobDrop => "/relay/v1/blob/drop",
-            Self::DatabaseReset => "/relay/v1/database/reset",
-            Self::LogChanged => "/relay/v1/log/changed",
+            Self::AccountDatabases => relay_path!("account/databases"),
+            Self::LogAppend => relay_path!("log/append"),
+            Self::LogRead => relay_path!("log/read"),
+            Self::LogStreams => relay_path!("log/streams"),
+            Self::LogTrim => relay_path!("log/trim"),
+            Self::BlobPut => relay_path!("blob/put"),
+            Self::BlobGet => relay_path!("blob/get"),
+            Self::BlobList => relay_path!("blob/list"),
+            Self::BlobDrop => relay_path!("blob/drop"),
+            Self::DatabaseReset => relay_path!("database/reset"),
+            Self::LogChanged => relay_path!("log/changed"),
         }
     }
 
@@ -202,7 +231,7 @@ impl Route {
             Self::LogRead => &[400, 401, 403, 404, 410, 426, 429, 500],
             Self::LogStreams | Self::BlobList | Self::LogChanged => &[400, 401, 403, 426, 429, 500],
             Self::LogTrim | Self::BlobGet => &[400, 401, 403, 404, 426, 429, 500],
-            Self::DatabaseReset => &[400, 401, 403, 409, 426, 429, 500],
+            Self::AccountDatabases | Self::DatabaseReset => &[400, 401, 403, 409, 426, 429, 500],
         }
     }
 }
@@ -235,6 +264,8 @@ pub trait Endpoint {
 }
 
 macro_rules! endpoint {
+    (@database_id LogAppend, $req:ident) => { $req.database_id() };
+    (@database_id $route:ident, $req:ident) => { &$req.database_id };
     ($(#[$doc:meta])* $name:ident, $route:ident, $id:literal, $summary:literal, $request:ty, $answer:ty) => {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug)]
@@ -252,7 +283,7 @@ macro_rules! endpoint {
             type Request = $request;
             type Answer = $answer;
             fn database_id(request: &Self::Request) -> &str {
-                &request.database_id
+                endpoint!(@database_id $route, request)
             }
         }
     };
@@ -266,12 +297,12 @@ endpoint!(
 );
 endpoint!(
     /// `log.read`.
-    LogRead, LogRead, "logRead", "Read one writer's entries.",
+    LogRead, LogRead, "logRead", "Read one signer's entries.",
     LogReadRequest, LogReadAnswer
 );
 endpoint!(
     /// `log.streams`.
-    LogStreams, LogStreams, "logStreams", "List stream heads by writer and device.",
+    LogStreams, LogStreams, "logStreams", "List stream heads by signer and stream.",
     LogStreamsRequest, LogStreamsAnswer
 );
 endpoint!(
@@ -283,7 +314,7 @@ endpoint!(
 endpoint!(
     /// `log.trim`.
     LogTrim, LogTrim, "logTrim",
-    "Drop what a snapshot entry covers (publisher only).",
+    "Drop what a snapshot entry covers (owner only).",
     LogTrimRequest, LogTrimAnswer
 );
 endpoint!(
@@ -303,18 +334,26 @@ endpoint!(
 );
 endpoint!(
     /// `blob.drop`.
-    BlobDrop, BlobDrop, "blobDrop", "Drop named blobs (publisher only).",
+    BlobDrop, BlobDrop, "blobDrop", "Drop named blobs (owner only).",
     BlobDropRequest, BlobDropAnswer
 );
 endpoint!(
     /// `database.reset`.
     DatabaseReset, DatabaseReset, "databaseReset",
-    "Erase a personal database with no tombstone (publisher only).",
+    "Erase a personal database with no tombstone (owner only).",
     DatabaseResetRequest, DatabaseResetAnswer
+);
+
+endpoint!(
+    /// Signed owner directory and retirement requests.
+    AccountDatabases, AccountDatabases, "accountDatabases",
+    "List or manage the signing account's cloud databases.",
+    AccountDatabasesRequest, AccountDatabasesAnswer
 );
 
 /// Every relay route, in the order the OpenAPI document lists them.
 pub const ROUTES: &[RouteInfo] = &[
+    AccountDatabases::INFO,
     LogAppend::INFO,
     LogRead::INFO,
     LogStreams::INFO,

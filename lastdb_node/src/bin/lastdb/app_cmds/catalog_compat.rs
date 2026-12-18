@@ -1,11 +1,14 @@
-//! Compatibility tracking for quarantined v2 catalogue entries and resolution failure details.
+//! Compatibility tracking for catalogue resolution failure details.
+//!
+//! A list member this build cannot read is skipped. An app that is missing from a list that
+//! skipped members is recorded as possibly needing a newer LastDB.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use app_identity_crypto::DependencyRequirements;
 use lastdb_node::profile::endpoints::Environment;
 
-use super::{Catalog, ManagedAppReceiptFile, Resolution};
+use super::{Catalog, InstallReceipt, Resolution};
 use crate::app_registry_index::{managed::ReceiptExt, ListEntry};
 
 #[derive(Default)]
@@ -35,20 +38,6 @@ impl CompatibilityTracker {
                 channel.clone(),
                 entry.app_version.clone(),
             ));
-        }
-        for inc in &catalog.incompatible {
-            self.incompatible_any.insert(inc.app_id.clone());
-            if inc.in_apps {
-                self.incompatible_current
-                    .insert((inc.app_id.clone(), channel.clone()));
-            }
-            let versions = self
-                .incompatible_versions
-                .entry((inc.app_id.clone(), channel.clone()))
-                .or_default();
-            if !versions.contains(&inc.app_version) {
-                versions.push(inc.app_version.clone());
-            }
         }
     }
 
@@ -90,7 +79,7 @@ impl CompatibilityTracker {
     pub(in super::super::super) fn incompatible_selected(
         &self,
         selected: &[Resolution],
-        installed: &BTreeMap<String, ManagedAppReceiptFile>,
+        installed: &BTreeMap<String, InstallReceipt>,
     ) -> Result<Option<String>, String> {
         let selected_ids: BTreeSet<&str> = selected
             .iter()
@@ -114,8 +103,8 @@ impl CompatibilityTracker {
         for row in selected {
             let unchanged_installed = installed.get(&row.entry.app_id).is_some_and(|prior| {
                 prior.sha == row.entry.sha
-                    && prior.version == row.entry.app_version
-                    && prior.channel == row.entry.channel
+                    && prior.app_version == row.entry.app_version
+                    && prior.channel.name() == row.entry.channel
                     && prior.publisher == row.entry.publisher_key
             });
             if unchanged_installed {

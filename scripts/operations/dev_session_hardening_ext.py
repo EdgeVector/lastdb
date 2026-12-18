@@ -1,16 +1,16 @@
 """Round-10 live proofs: tarball delegate revocation, manifest access parity, app_bind eviction, and Seatbelt status."""
 
-import http.client
 import json
 import os
 from pathlib import Path
-import socket
 import subprocess
 import sys
 import uuid
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from harness import send_unix_request  # noqa: E402
 from v1_records import contract  # noqa: E402
 from dev_session_hardening import _dry_run_listing, _init_repo, _uds_post
 from dev_session_security import (
@@ -45,7 +45,7 @@ st = subprocess.run(
     capture_output=True, text=True, timeout=30, check=False,
 )
 assert st.returncode == 0, f"sandbox status --check failed: {st.returncode} {st.stdout} {st.stderr}"
-rows = json.loads(st.stdout)
+rows = json.loads(st.stdout)["items"]
 assert rows[0]["state"] == "current" and rows[0]["probe"] is None, f"unexpected status: {rows}"
 assert (app_data / "tmp/last-steps.log").is_file(), "sandbox step_log did not write under app_data/tmp"
 
@@ -62,16 +62,9 @@ print("SELF_STATUS_SEATBELT_OK")
 
 
 def _uds_get(sock_path, route):
-    conn = http.client.HTTPConnection("localhost", timeout=10)
-    conn.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    conn.sock.settimeout(10)
-    conn.sock.connect(str(sock_path))
-    try:
-        conn.request("GET", route)
-        resp = conn.getresponse()
-        return resp.status, resp.read()
-    finally:
-        conn.close()
+    """One contract-checked GET on a node socket."""
+    status, raw, _, _, _ = send_unix_request(sock_path, "GET", route, timeout=10)
+    return status, raw
 
 
 def _sign_delegated_tarball_meta(root_pub, delegate_key, sha, gz_bytes, app_id):
@@ -233,11 +226,11 @@ def _verify_app_bind_eviction_and_launcher_prune(
 
         # Non-PID SDK app_bind request: must NOT be treated as immediately exited!
         st, sdk_bind = _uds_post(
-            launcher_sock, "/v1/x/app_bind", {"app": t_app}, headers={"X-LastDB-App": l_app}
+            launcher_sock, "/app/x/app_bind", {"app": t_app}, headers={"X-LastDB-App": l_app}
         )
         require(st == 200, f"SDK non-PID app_bind failed: {st} {sdk_bind}")
         sdk_sock = Path(sdk_bind["socket"])
-        require(_uds_get(sdk_sock, "/api/version")[0] == 200, "initial SDK non-PID socket unreachable")
+        require(_uds_get(sdk_sock, "/app/version")[0] == 200, "initial SDK non-PID socket unreachable")
 
         dummy = subprocess.Popen([sys.executable, "-c", "pass"])
         dummy.wait(timeout=10)
@@ -253,7 +246,7 @@ def _verify_app_bind_eviction_and_launcher_prune(
             pid_hdr = str(eperm_pid if idx == 0 else dead_pid)
             st, rep = _uds_post(
                 launcher_sock,
-                "/v1/x/app_bind",
+                "/app/x/app_bind",
                 {"app": t_app, "launcher_dir": ldir_name},
                 headers={"X-LastDB-App": l_app, "X-LastDB-Consumer-Pid": pid_hdr},
             )
@@ -261,7 +254,7 @@ def _verify_app_bind_eviction_and_launcher_prune(
             if idx == 0:
                 first_dead_sock = Path(rep["socket"])
 
-        require(_uds_get(sdk_sock, "/api/version")[0] == 200,
+        require(_uds_get(sdk_sock, "/app/version")[0] == 200,
                 "non-PID SDK app_bind socket was prematurely evicted ahead of dead/EPERM PID sockets")
         require(first_dead_sock is not None and not first_dead_sock.exists(),
                 f"EPERM/dead PID socket {first_dead_sock} was not evicted first")
@@ -303,12 +296,11 @@ def _verify_seatbelt_status_and_cache(source, directory, prefix, exec_node, r10_
     schema = {
         "name": "Item",
         "purpose_statement": "Synthetic item with alternate key for sandboxed status --check proof.",
-        "schema_type": "Hash",
         "record_keys": {"primary": {"kind": "hash"}},
-        "fields": ["item_id", "tag"],
-        "field_types": {"item_id": "String", "tag": "String"},
-        "field_descriptions": {"item_id": "Primary item identifier.", "tag": "Tag alternate key."},
-        "field_keys": {"tag": {"alternate_key": True}},
+        "fields": {
+            "item_id": {"type": "string", "description": "Primary item identifier."},
+            "tag": {"type": "string", "description": "Tag alternate key.", "key": {"alternate_key": True}},
+        },
     }
     fq = f"{SELF_STATUS_APP}/Item"
     _init_repo(repo, origin, SELF_STATUS_APP, "0.1.0",

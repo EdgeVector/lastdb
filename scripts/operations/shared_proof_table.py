@@ -3,7 +3,7 @@
 A database whose store does not open does not stop the node. The rule is the same for every
 database: the node starts, the database is in its table with the cause, a request to it gets that
 cause as a refusal that can be tried again (HTTP 503 on an owner route, the item error `busy` on
-`/v1/read`), `/api/status` and `lastdb status` name it, the other databases serve, and the
+`/app/read`), `/api/status` and `lastdb status` name it, the other databases serve, and the
 next start opens it again. `prove_unavailable` runs the same case for a database the node received,
 a shared database it owns and its default database, and prints them side by side.
 """
@@ -28,10 +28,10 @@ UNAVAILABLE = "is unavailable on this node"
 def read(member, database):
     """What a read of the seed record in `database` (None: the default one) answers, and the reply text.
 
-    200: the record. 503: the refusal of a database that is not open, which `/v1/read` gives for the item
+    200: the record. 503: the refusal of a database that is not open, which `/app/read` gives for the item
     (code `busy`) in a reply of HTTP 200. Anything else: the HTTP status, or 0 for another item error.
     """
-    status, reply = member.post("/v1/read", {"reads": [v1.point(SCHEMA, {"hash": "seed"}, database=database)]})
+    status, reply = member.post("/app/read", {"reads": [v1.point(SCHEMA, {"hash": "seed"}, database=database)]})
     text = json.dumps(reply)
     if status != 200:
         return status, text
@@ -44,7 +44,7 @@ def read(member, database):
 
 def native_status(member):
     """HTTP status and reply text of the owner route that reads the store of the default database."""
-    status, raw, _, _, _ = send_unix_request(member.node.socket, "GET", "/api/db/native-status", None, {})
+    status, raw, _, _, _ = send_unix_request(member.node.socket, "GET", "/api/db/storage", None, {})
     return status, raw.decode("utf-8", "replace")
 
 
@@ -111,7 +111,7 @@ def prove_unavailable(pub2, member, wait):
         "received": one_case(member, "a received database", member.db, received, wait),
         "owned, shared": one_case(pub2, "a shared database the node owns", pub2.db, owned, wait),
         "default": one_case(member, "the default database", default_id(member),
-                            member.node.home / "databases" / default_id(member) / "data" / "disk-run", wait),
+                            member.node.home / "databases" / default_id(member) / "data" / "records", wait),
     }
     print("11. a database whose store does not open (expected for each: the node starts, /api/status and "
           "lastdb status name it, a request to it is HTTP 503 with the cause, the others serve, the next "

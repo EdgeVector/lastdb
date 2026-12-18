@@ -1,9 +1,7 @@
 //! App subcommands for the `lastdb` CLI.
 
-use super::{
-    AppInfoArgs, AppNewArgs, AppPlanArgs, AppRankArgs, AppRecommendArgs, AppReviewArgs,
-    AppSearchArgs,
-};
+use super::relations::LinkedArg as _;
+use super::{AppNewArgs, AppReviewArgs, AppSearchArgs};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
@@ -52,7 +50,8 @@ pub(crate) struct PublishArgs {
     pub registry_url: Option<String>,
     #[arg(long)]
     pub channel: Option<String>,
-    #[arg(long, conflicts_with_all = ["key_file", "api_key", "publish_key", "registry_url"])]
+    /// Write the unsigned declaration to FILE without publishing. With --json also print it.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["key_file", "api_key", "publish_key", "registry_url"])]
     pub prepare: Option<PathBuf>,
     /// Validate the checkout declaration and registry install plan locally.
     #[arg(long, conflicts_with_all = ["prepare", "key_file", "api_key", "publish_key", "registry_url"])]
@@ -98,7 +97,7 @@ pub(crate) struct WithdrawAppArgs {
     #[arg(long)]
     pub channel: String,
     /// Exact app API interface. Without `--version`, every version on this interface is withdrawn.
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, alias = "app-api-version", value_parser = clap::value_parser!(u32).range(1..))]
     pub api_version: u32,
     /// Optional single app version to yank without withdrawing other versions on this interface.
     #[arg(long, value_name = "VERSION")]
@@ -132,7 +131,7 @@ pub(crate) struct RevokeAppArgs {
     #[arg(long)]
     pub channel: Option<String>,
     /// Exact app API interface (defaults to 1).
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..), default_value_t = 1)]
+    #[arg(long, alias = "app-api-version", value_parser = clap::value_parser!(u32).range(1..), default_value_t = 1)]
     pub api_version: u32,
     #[command(flatten)]
     pub target: RevokeTargetArgs,
@@ -180,7 +179,7 @@ pub(crate) enum PublishKeyCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Revoke a CI publish key by its `ldc_...` prefix (older keys: `em_...`).
+    /// Revoke a CI publish key by its prefix, as `lastdb app publish-key list` prints it.
     Revoke {
         prefix: String,
         #[arg(long)]
@@ -195,7 +194,7 @@ pub(crate) enum AppCommand {
         app_id: Option<String>,
         #[arg(long)]
         check: bool,
-        /// Print the full JSON array, whatever the output is.
+        /// Print the full JSON object (`{"items": [...]}`), whatever the output is.
         #[arg(long, conflicts_with = "table")]
         json: bool,
         /// Print the table, even when the output is not a terminal.
@@ -239,8 +238,6 @@ pub(crate) enum AppCommand {
     DevInstall(super::super::dev::InstallArgs),
     /// Show an app you own in the registry, including its private list location.
     Show(OwnerAppArgs),
-    /// Inspect a public app's signed registry listing and optional rank score.
-    Info(AppInfoArgs),
     /// Search public apps in the signed registry catalog.
     Search(AppSearchArgs),
     /// Discover and read an app's versioned agent instructions.
@@ -258,7 +255,7 @@ pub(crate) enum AppCommand {
     List {
         #[arg(value_name = "APP")]
         app_id: Option<String>,
-        #[arg(long, requires = "app_id")]
+        #[arg(long, contract_requires = "app_id")]
         catalog_entry: bool,
         #[command(flatten)]
         source: CatalogSource,
@@ -267,7 +264,7 @@ pub(crate) enum AppCommand {
     },
     /// Install apps from the signed registry (or from a local checkout) and their dependencies.
     Install {
-        #[arg(required_unless_present = "from_checkout")]
+        #[arg(contract_required_unless = "from_checkout")]
         app_ids: Vec<String>,
         /// Install an unlisted app directly from a local checkout directory.
         #[arg(
@@ -304,7 +301,7 @@ pub(crate) enum AppCommand {
     },
     /// Upgrade installed apps to their newest registry release.
     Upgrade {
-        #[arg(required_unless_present = "all")]
+        #[arg(contract_required_unless = "all")]
         app_ids: Vec<String>,
         #[arg(long, conflicts_with = "app_ids")]
         all: bool,
@@ -342,12 +339,6 @@ pub(crate) enum AppCommand {
     },
     /// Review a LastDB app manifest or a standalone schema draft.
     Review(AppReviewArgs),
-    /// Plan keys for a draft and print the declaration and app-side key mapping.
-    Plan(AppPlanArgs),
-    /// Recommend a key layout for the queries a new schema needs.
-    Recommend(AppRecommendArgs),
-    /// Print the verified signed registry ranking for a channel.
-    Rank(AppRankArgs),
     /// Inspect Origin App developer earnings or apply cleared balances as LastDB Cloud billing credits.
     Earnings(AppEarningsArgs),
     /// Scaffold a minimal LastDB app checkout.

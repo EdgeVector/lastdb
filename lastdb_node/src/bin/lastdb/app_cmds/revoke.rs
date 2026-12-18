@@ -3,11 +3,11 @@
 use super::publish_credentials::{self, RegistryAuth};
 use crate::app_registry_index as registry;
 use crate::cli_defs::{RevokeAppArgs, RevokeTargetArgs};
-use lastdb_api::cli::app::{AppRevokeJson, AppRevokeTargetJson};
 use app_identity_crypto::{
     sign_revocation, AppRevocationTarget, AppRevocationTargetType, SignedAppRevocation,
     MAX_REVOCATION_REASON_LEN,
 };
+use lastdb_api::cli::app::{AppRevokeJson, AppRevokeTargetJson};
 use lastdb_cloud_api::registry::{RevokeAppResponse, REGISTRY_APP_REVOKE_PATH_TEMPLATE};
 use lastdb_node::cloud_backup_client::build_shared_http_client;
 use lastdb_node::net_error;
@@ -68,6 +68,7 @@ fn target_channels<'a>(
             Ok(vec!["stable", "next"])
         }
         AppRevocationTargetType::Version | AppRevocationTargetType::Sha => Ok(vec!["next"]),
+        AppRevocationTargetType::Unknown(_) => Err("unsupported revocation target type".into()),
     }
 }
 
@@ -158,6 +159,7 @@ pub(super) fn run(home: &Path, args: &RevokeAppArgs) -> Result<(), String> {
     if args.json {
         super::print_pretty_json(&AppRevokeJson {
             api_version: args.api_version,
+            app_api_version: Some(args.api_version),
             app_id: args.app_id.clone(),
             channel: channels[0].to_owned(),
             channels: channels.iter().map(|&ch| ch.to_owned()).collect(),
@@ -207,7 +209,7 @@ async fn post(
         .send()
         .await
         .map_err(net_error::context("registry revocation request", &endpoint))?;
-    publish_credentials::read_registry_json(
+    publish_credentials::read_registry_json::<lastdb_cloud_api::route::RegistryRevokeRoute>(
         "registry revocation",
         response,
         &endpoint,

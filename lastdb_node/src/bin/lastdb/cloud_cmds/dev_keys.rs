@@ -1,9 +1,14 @@
 //! Developer API keys on LastDB Cloud: issue, list, revoke, and the publishing credential.
-use super::account::{api_error, clean_str, decode_ok, exchange, load_cloud_session, CloudSession};
+use super::account::{
+    clean_str, decode_ok, exchange, exchange_idempotent, load_cloud_session, CloudSession,
+};
 use lastdb_api::cli::developer::DevKeyRowJson;
+use lastdb_cloud_api::auth::key_has_prefix;
+use lastdb_cloud_api::route::{
+    DeveloperKeysCreateRoute, DeveloperKeysListRoute, DeveloperKeysRevokeRoute,
+};
 use lastdb_node::cloud::{
-    developer_key_prefix, is_valid_developer_key, is_valid_key_prefix,
-    remove_saved_developer_key_if_prefix, split_api_key_tag,
+    is_valid_developer_key, is_valid_key_prefix, remove_saved_developer_key_if_prefix,
 };
 use lastdb_node::profile::endpoints::Environment;
 use reqwest::Method;
@@ -15,7 +20,8 @@ pub(super) use super::dev_key_cmds::run_developer_key;
 pub(crate) struct IssuedDeveloperKey {
     pub raw: Zeroizing<String>,
     pub prefix: String,
-    pub created_at: i64,
+    /// When LastDB Cloud created the key, in milliseconds since the Unix epoch.
+    pub created_at_ms: u64,
     pub env: Environment,
 }
 
@@ -30,29 +36,36 @@ pub(super) fn issue_developer_key(
     };
     let (status, body) = crate::block_on(
         "developer key create",
-        exchange(
+        exchange_idempotent(
             session,
             Method::POST,
             lastdb_cloud_api::auth::DEVELOPER_API_KEYS_PATH,
             Some(&payload),
         ),
     )?;
-    if status == 403
-        && api_error(&body).and_then(|e| e.code).as_deref()
-            == Some(lastdb_cloud_api::auth::PAID_ACCOUNT_REQUIRED_CODE)
-    {
-        return Err(
-            "this Cloud account cannot issue a developer API key. For the App Registry alpha, confirm the enrollment for this account. For paid publishing, run 'lastdb cloud payment checkout'".into(),
-        );
-    }
-    let parsed: lastdb_cloud_api::auth::DeveloperKeyCreateResponse =
-        decode_ok(status, &body, "developer key create")?;
+    let parsed = match lastdb_cloud_api::decode::decode_json_reply::<DeveloperKeysCreateRoute>(
+        status, &body,
+    ) {
+        Ok(parsed) => parsed,
+        Err(refusal)
+            if refusal.code()
+                == Some(lastdb_cloud_api::error::CloudErrorCode::PaidAccountRequired) =>
+        {
+            return Err(
+                "this Cloud account cannot issue a developer API key. For the App Registry alpha, confirm the enrollment for this account. For paid publishing, run 'lastdb cloud payment checkout'".into(),
+            );
+        }
+        Err(refusal) => {
+            return Err(lastdb_node::cloud::describe_cloud_refusal(
+                "developer key create",
+                &refusal,
+            ));
+        }
+    };
     let raw_key = Zeroizing::new(clean_str(&parsed.key, "key", "developer key create")?);
     let prefix = clean_str(&parsed.prefix, "prefix", "developer key create")?;
-    let created_at = parsed.created_at;
-    if !is_valid_developer_key(&raw_key)
-        || developer_key_prefix(&raw_key).as_deref() != Some(prefix.as_str())
-    {
+    let created_at_ms = epoch_secs_to_ms(parsed.created_at);
+    if !is_valid_developer_key(&raw_key) || !key_has_prefix(&raw_key, &prefix) {
         return Err("developer key create returned an invalid API key or mismatched prefix".into());
     }
     if delegate_key.is_some() && parsed.delegate_key.as_deref() != delegate_key {
@@ -72,13 +85,13 @@ pub(super) fn issue_developer_key(
     Ok(IssuedDeveloperKey {
         raw: raw_key,
         prefix,
-        created_at,
+        created_at_ms,
         env: session.env,
     })
 }
 
 fn revoke_unbound_key(session: &CloudSession, prefix: &str, reason: &str) -> String {
-    if developer_key_prefix(&session.api_key).as_deref() == Some(prefix) {
+    if key_has_prefix(&session.api_key, prefix) {
         return format!("{reason} (unbound key {prefix} matches active session key)");
     }
     match revoke_developer_key(session, prefix) {
@@ -87,6 +100,12 @@ fn revoke_unbound_key(session: &CloudSession, prefix: &str, reason: &str) -> Str
             "{reason}; best-effort revocation of unbound key {prefix} failed ({revoke_err}); revoke it manually with 'lastdb cloud developer-key revoke {prefix}'"
         ),
     }
+}
+
+/// A LastDB Cloud time in Unix seconds as milliseconds since the Unix epoch. A time before the
+/// epoch is 0.
+fn epoch_secs_to_ms(secs: i64) -> u64 {
+    u64::try_from(secs).unwrap_or(0).saturating_mul(1000)
 }
 
 pub(crate) fn issue_bound_developer_key(
@@ -111,15 +130,18 @@ pub(crate) fn normalize_developer_key_prefix(
     list_cmd: &str,
 ) -> Result<String, String> {
     let trimmed = raw_prefix.trim();
-    let (tag, hex) = split_api_key_tag(trimmed)
-        .map(|(tag, rest)| (tag, rest.strip_suffix("...").unwrap_or(rest)))
-        .filter(|(_, hex)| hex.len() == 10 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or_else(|| {
-            format!(
-                "invalid developer key prefix — expected 'ldc_<10 hex>' or 'ldc_<10 hex>...' (older keys: 'em_<10 hex>') from '{list_cmd}'"
-            )
-        })?;
-    Ok(format!("{tag}{hex}..."))
+    let prefix = if trimmed.ends_with("...") {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed}...")
+    };
+    if is_valid_key_prefix(&prefix) {
+        Ok(prefix)
+    } else {
+        Err(format!(
+            "invalid developer key prefix — use a prefix as '{list_cmd}' prints it"
+        ))
+    }
 }
 
 pub(crate) fn revoke_developer_key_for_home(
@@ -172,7 +194,9 @@ pub(crate) fn with_publishing_credential<T>(
     result
 }
 
-pub(super) fn fetch_developer_key_rows(session: &CloudSession) -> Result<Vec<DevKeyRowJson>, String> {
+pub(super) fn fetch_developer_key_rows(
+    session: &CloudSession,
+) -> Result<Vec<DevKeyRowJson>, String> {
     let (status, body) = crate::block_on(
         "developer key list",
         exchange(
@@ -183,9 +207,9 @@ pub(super) fn fetch_developer_key_rows(session: &CloudSession) -> Result<Vec<Dev
         ),
     )?;
     let parsed: lastdb_cloud_api::auth::DeveloperKeyListResponse =
-        decode_ok(status, &body, "developer key list")?;
-    let mut keys = Vec::with_capacity(parsed.keys.len());
-    for row in parsed.keys {
+        decode_ok::<DeveloperKeysListRoute>(status, &body, "developer key list")?;
+    let mut keys = Vec::with_capacity(parsed.items.len());
+    for row in parsed.items {
         let prefix = clean_str(&row.prefix, "prefix", "developer key list")?;
         if !is_valid_key_prefix(&prefix) {
             return Err("developer key list returned an invalid key prefix".into());
@@ -202,8 +226,8 @@ pub(super) fn fetch_developer_key_rows(session: &CloudSession) -> Result<Vec<Dev
             .transpose()?;
         keys.push(DevKeyRowJson {
             prefix,
-            created_at: row.created_at,
-            last_used_at: row.last_used_at,
+            created_at_ms: epoch_secs_to_ms(row.created_at),
+            last_used_at_ms: row.last_used_at.map(epoch_secs_to_ms),
             is_active: row.is_active,
             delegate_key,
             app_id,
@@ -217,7 +241,7 @@ pub(super) fn revoke_normalized_developer_key(
     session: &CloudSession,
     prefix: &str,
 ) -> Result<bool, String> {
-    if developer_key_prefix(&session.api_key).as_deref() == Some(prefix) {
+    if key_has_prefix(&session.api_key, prefix) {
         return Err("refusing to revoke this home's active cloud backup credential".into());
     }
     revoke_developer_key(session, prefix)?;
@@ -232,19 +256,13 @@ pub(super) fn revoke_normalized_developer_key(
 }
 
 fn revoke_developer_key(session: &CloudSession, prefix: &str) -> Result<(), String> {
-    let payload = lastdb_cloud_api::auth::DeveloperKeyRevokeRequest {
-        prefix: prefix.to_owned(),
-    };
+    let path = lastdb_cloud_api::auth::developer_api_key_path(prefix)
+        .ok_or("developer key revoke needs a key prefix as the key list prints it")?;
     let (status, body) = crate::block_on(
         "developer key revoke",
-        exchange(
-            session,
-            Method::DELETE,
-            lastdb_cloud_api::auth::DEVELOPER_API_KEYS_PATH,
-            Some(&payload),
-        ),
+        exchange(session, Method::DELETE, &path, None::<&()>),
     )?;
-    let _: lastdb_cloud_api::auth::DeveloperKeyRevokeResponse =
-        decode_ok(status, &body, "developer key revoke")?;
-    Ok(())
+    lastdb_cloud_api::decode::decode_empty_reply::<DeveloperKeysRevokeRoute>(status, &body).map_err(
+        |refusal| lastdb_node::cloud::describe_cloud_refusal("developer key revoke", &refusal),
+    )
 }

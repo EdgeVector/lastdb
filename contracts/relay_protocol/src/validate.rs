@@ -38,25 +38,25 @@ impl LogReadRequest {
             if cursor.is_empty() || cursor.len() > CURSOR_MAX_LEN || self.from_seq.is_some() {
                 return Err(Refusal::invalid(error_fields::CURSOR));
             }
-            if self.writer_key.as_deref().is_some_and(|k| !is_hex64(k)) {
-                return Err(Refusal::invalid(error_fields::WRITER_KEY));
+            if self.signer.as_deref().is_some_and(|k| !is_hex64(k)) {
+                return Err(Refusal::invalid(error_fields::SIGNER));
             }
-            if self.device_id.as_deref().is_some_and(|d| !is_hex64(d)) {
-                return Err(Refusal::invalid(error_fields::DEVICE_ID));
+            if self.stream.as_deref().is_some_and(|d| !is_hex64(d)) {
+                return Err(Refusal::invalid(error_fields::STREAM));
             }
             return Ok(());
         }
         if self.from_seq == Some(0) {
             return Err(Refusal::invalid(error_fields::FROM_SEQ));
         }
-        let Some(writer_key) = self.writer_key.as_deref() else {
-            return Err(Refusal::invalid(error_fields::WRITER_KEY));
+        let Some(signer) = self.signer.as_deref() else {
+            return Err(Refusal::invalid(error_fields::SIGNER));
         };
-        if !is_hex64(writer_key) {
-            return Err(Refusal::invalid(error_fields::WRITER_KEY));
+        if !is_hex64(signer) {
+            return Err(Refusal::invalid(error_fields::SIGNER));
         }
-        if self.device_id.as_deref().is_some_and(|d| !is_hex64(d)) {
-            return Err(Refusal::invalid(error_fields::DEVICE_ID));
+        if self.stream.as_deref().is_some_and(|d| !is_hex64(d)) {
+            return Err(Refusal::invalid(error_fields::STREAM));
         }
         Ok(())
     }
@@ -73,17 +73,17 @@ impl LogReadRequest {
 }
 
 impl LogStreamsRequest {
-    /// Validate `database_id` and optional `writer_key`.
+    /// Validate `database_id` and optional `signer`.
     ///
     /// # Errors
     ///
-    /// Returns 400 `invalid_request` naming `database_id` or `writer_key`.
+    /// Returns 400 `invalid_request` naming `database_id` or `signer`.
     pub fn check(&self) -> Result<(), Refusal> {
         if !is_hex64(&self.database_id) {
             return Err(Refusal::invalid(error_fields::DATABASE_ID));
         }
-        if self.writer_key.as_deref().is_some_and(|k| !is_hex64(k)) {
-            return Err(Refusal::invalid(error_fields::WRITER_KEY));
+        if self.signer.as_deref().is_some_and(|k| !is_hex64(k)) {
+            return Err(Refusal::invalid(error_fields::SIGNER));
         }
         Ok(())
     }
@@ -115,20 +115,20 @@ impl LogChangedRequest {
 }
 
 impl LogTrimRequest {
-    /// Validate `database_id`, `device_id`, and `writer_seq >= 1`.
+    /// Validate `database_id`, `stream`, and `seq >= 1`.
     ///
     /// # Errors
     ///
-    /// Returns 400 `invalid_request` naming `database_id`, `device_id`, or `writer_seq`.
+    /// Returns 400 `invalid_request` naming `database_id`, `stream`, or `seq`.
     pub fn check(&self) -> Result<(), Refusal> {
         if !is_hex64(&self.database_id) {
             return Err(Refusal::invalid(error_fields::DATABASE_ID));
         }
-        if !is_hex64(&self.device_id) {
-            return Err(Refusal::invalid(error_fields::DEVICE_ID));
+        if !is_hex64(&self.stream) {
+            return Err(Refusal::invalid(error_fields::STREAM));
         }
-        if self.writer_seq == 0 {
-            return Err(Refusal::invalid(error_fields::WRITER_SEQ));
+        if self.seq == 0 {
+            return Err(Refusal::invalid(error_fields::SEQ));
         }
         Ok(())
     }
@@ -144,8 +144,8 @@ impl BlobPutRequest {
         if !is_hex64(&self.database_id) {
             return Err(Refusal::invalid(error_fields::DATABASE_ID));
         }
-        if !is_hex64(&self.sha256) {
-            return Err(Refusal::invalid(error_fields::SHA256));
+        if !is_hex64(&self.blob_id) {
+            return Err(Refusal::invalid(error_fields::BLOB_ID));
         }
         if self.bytes == 0
             || (self.stage == BlobPutStage::Begin
@@ -167,8 +167,8 @@ impl BlobGetRequest {
         if !is_hex64(&self.database_id) {
             return Err(Refusal::invalid(error_fields::DATABASE_ID));
         }
-        if !is_hex64(&self.sha256) {
-            return Err(Refusal::invalid(error_fields::SHA256));
+        if !is_hex64(&self.blob_id) {
+            return Err(Refusal::invalid(error_fields::BLOB_ID));
         }
         Ok(())
     }

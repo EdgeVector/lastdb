@@ -19,7 +19,7 @@ const SOCKET_KEYS: [&str; 6] = [
     "app_socket",
     "app_env",
 ];
-const RETRY_KEYS: [&str; 4] = ["attempts", "first_delay_ms", "max_wait_secs", "timeout_ms"];
+const RETRY_KEYS: [&str; 4] = ["attempts", "first_delay_ms", "max_wait_ms", "timeout_ms"];
 const METHODS: [&str; 2] = ["get", "post"];
 
 pub type Fallible<T> = Result<T, String>;
@@ -54,6 +54,8 @@ pub struct Batch {
     pub field: String,
     pub reply_field: String,
     pub limit: u64,
+    /// A longer list is sent in parts (true) or refused before anything is sent (false).
+    pub split: bool,
     pub sum_field: Option<String>,
     pub status: String,
     pub schema: String,
@@ -67,6 +69,7 @@ pub struct Action {
 }
 
 pub struct Operation {
+    pub owner_only: bool,
     pub id: String,
     pub rust_name: String,
     pub const_name: String,
@@ -80,6 +83,7 @@ pub struct Operation {
     pub reply: String,
     /// Success status to reply schema, in status order.
     pub responses: BTreeMap<String, String>,
+    pub errors: Vec<String>,
     pub headers: Vec<Header>,
     pub path_params: Vec<String>,
     pub batch: Option<Batch>,
@@ -89,8 +93,8 @@ pub struct Operation {
 }
 
 pub struct Model {
-    pub api_version: u64,
     pub app_api_version: u64,
+    pub owner_version: u64,
     pub socket: Vec<(&'static str, String)>,
     pub codes: Vec<String>,
     pub retryable: Vec<String>,
@@ -288,15 +292,19 @@ fn version(doc: &Value) -> Option<u64> {
 
 /// The whole SDK model of the two documents.
 pub fn build(app: &Value, owner: &Value) -> Fallible<Model> {
-    let api_version = version(app)
-        .filter(|v| Some(*v) == version(owner))
-        .ok_or("info.version: the app and owner documents must carry one decimal api version")?;
     let app_api_version = app
         .get("x-lastdb-app-api-version")
         .and_then(Value::as_u64)
         .ok_or("x-lastdb-app-api-version: missing or not an integer")?;
+    if version(app) != Some(app_api_version) {
+        return Err(
+            "info.version: the app document must carry x-lastdb-app-api-version as its decimal version"
+                .into(),
+        );
+    }
+    let owner_version = version(owner).ok_or("missing numeric owner API version")?;
     let mut model = Model {
-        api_version,
+        owner_version,
         app_api_version,
         socket: socket_rule(app, owner)?,
         codes: Vec::new(),
@@ -307,14 +315,15 @@ pub fn build(app: &Value, owner: &Value) -> Fallible<Model> {
         caller_headers: Vec::new(),
     };
     error_model(&mut model)?;
-    for doc in [app, owner] {
+    for (doc, owner_only) in [(app, false), (owner, true)] {
         let Some(paths) = doc.get("paths").and_then(Value::as_object) else {
             continue;
         };
         for (path, item) in paths {
             for method in METHODS {
                 if let Some(op) = item.get(method) {
-                    let operation = crate::operation::operation(method, path, op, &model.schemas)?;
+                    let operation =
+                        crate::operation::operation(method, path, op, &model.schemas, owner_only)?;
                     model.operations.push(operation);
                 }
             }
@@ -345,4 +354,18 @@ pub fn build(app: &Value, owner: &Value) -> Fallible<Model> {
         }
     }
     Ok(model)
+}
+
+pub fn properties<'a>(
+    schemas: &'a Map<String, Value>,
+    name: &str,
+) -> Option<&'a Map<String, Value>> {
+    schemas.get(name)?.get("properties")?.as_object()
+}
+
+pub fn is_list(schemas: &Map<String, Value>, name: &str, field: &str) -> bool {
+    properties(schemas, name)
+        .and_then(|props| props.get(field))
+        .and_then(|prop| text(prop, "type"))
+        == Some("array")
 }

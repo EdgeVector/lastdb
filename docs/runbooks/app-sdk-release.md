@@ -2,13 +2,25 @@
 
 The TypeScript SDK `@lastdb/app-sdk` (`lastdb_app_sdk/`) goes to the public npm registry.
 The Rust SDK `lastdb_app_client` (`lastdb_app_client/`) goes to crates.io, after the contract crate
-`lastdb_api` (`contracts/lastdb_api/`) that it depends on. Both SDKs use the same SDK version (1.0.0 today);
-`lastdb_api` has its own version in `contracts/lastdb_api/Cargo.toml`.
+`lastdb_api` (`contracts/lastdb_api/`) that it depends on. `openapi_emit` and `lastdb_api_openapi`
+are unpublished generators. On a contract change both SDKs and `lastdb_api`
+ship together at one fresh version.
 Workflow: `.github/workflows/sdk-release.yml`. Package check: `scripts/release/sdk_package_check.py`.
 
-The SDKs speak exactly one LastDB `api_version` and carry no supported range, so
-there is no older-node compatibility proof. The app contract check of
-`ci-required` proves the contract on the node of the same commit.
+The SDKs speak exactly one `app_api_version` and carry no supported range.
+`Client.checkVersion` /
+`check_version` refuses a node whose `app_api_version` differs; administrative methods
+separately require the matching owner `api_version` except for health and
+version discovery. The SDKs have their own semver, apart from `APP_API_VERSION`
+(decision-2026-12-15-pre-freeze-contract-fixes-all-approved, D4): a rise of the app or the
+owner API version is a new major, any other contract change is a new minor, and a breaking
+change of the Rust types alone (6.0.0 made every contract type `#[non_exhaustive]`) is chosen
+by hand as a new major. Both clients use
+the app and owner OpenAPI documents. A change to either document or the shared
+Rust contract source requires a release, even for a new error code within the
+same API version. CI exercises both the generated clients and a fixed pair of
+published clients against the candidate node. Apps can keep their existing pin
+when they use only the operations covered by the frozen contract.
 
 ## One time, by the owner
 
@@ -25,9 +37,9 @@ The workflow cannot create accounts, scopes or tokens. Someone with the owner's 
    environment, and allow `npm publish`. Later releases need no secret. Do not rely on repository
    secret `NPM_TOKEN` for publish: when that secret is present in an `.npmrc`, npm uses it instead of
    OIDC, and an unauthorized token fails the registry PUT with a masked `E404`.
-3. For crates.io, use Trusted Publishing. In the crate settings for `lastdb_api` and for
-   `lastdb_app_client`, add a GitHub publisher for `EdgeVector/lastdb`, workflow `sdk-release.yml`,
-   with no environment.
+3. For crates.io, use Trusted Publishing. In the crate settings for `lastdb_api`
+   and `lastdb_app_client`, add a GitHub publisher for `EdgeVector/lastdb`, workflow
+   `sdk-release.yml`, with no environment.
 
 ### Bootstrap a brand-new crates.io crate (for example `lastdb_api` 1.0.0)
 
@@ -37,26 +49,34 @@ empty in this repo today, so CI cannot bootstrap with `publish-new` either.
 
 Minimal owner step (preferred):
 
-1. Check out `main` at a commit that holds `contracts/lastdb_api` version `1.0.0` (for example
-   `8e223462b147ea0edeb804db2aba07c146c24033`, the merge of #2470).
-2. With your own crates.io API token (not a trusted-publishing token):
-   `cargo publish --locked --registry crates-io -p lastdb_api`
+1. Check out a commit that holds `contracts/lastdb_api` at the version to publish.
+2. With your own crates.io API token (not a trusted-publishing token), publish:
+   `cargo publish --locked --registry crates-io -p lastdb_api`.
 3. On https://crates.io/crates/lastdb_api/settings → Trusted Publishing, add GitHub
    `EdgeVector/lastdb`, workflow `sdk-release.yml`, no environment.
-4. Let the next **SDK release** run on `main` finish. It skips `lastdb_api@1.0.0` (already present),
+4. Let the next **SDK release** run on `main` finish. It skips crates already on the registry,
    publishes `lastdb_app_client@1.0.0` through the existing trusted publisher for that crate, and
    publishes `@lastdb/app-sdk@1.0.0` through npm OIDC once the trusted publisher on the npm package
    is configured.
 
-Alternatives to step 2 only: configure a pending trusted publisher for the name `lastdb_api` before
-CI runs, or temporarily set repository secret `CARGO_REGISTRY_TOKEN` with `publish-new` and remove
-it after the first publish. Do not leave a long-lived publish token after the crate exists.
+Alternatives to the manual publish: configure a pending trusted publisher for the new crate name
+before CI runs, or temporarily set repository secret `CARGO_REGISTRY_TOKEN` with `publish-new` and
+remove it after the first publish. Do not leave a long-lived publish token after the crate exists.
 
 ## Release the SDK
 
-1. Raise `version` in `lastdb_app_sdk/package.json` and `package-lock.json` (`npm version <v> --no-git-tag-version` in `lastdb_app_sdk`). Set the same version in `lastdb_app_client/Cargo.toml` and its entry in `Cargo.lock`. When the contract changed, raise `version` in `contracts/lastdb_api/Cargo.toml` and the client's `lastdb_api` dependency with it.
-   Merge that to `main`. The version is its own number; it does not follow the node version.
-2. A push to `main` that touches the SDK paths runs **SDK release**. The publish jobs wait until the aggregator check `ci-required` appears and passes on that commit (it does not exist until the other CI jobs finish). Then the workflow publishes any version that is not yet on the registry: `@lastdb/app-sdk` to npm, then `lastdb_api` and `lastdb_app_client` to crates.io (dependency order). It creates the `sdk-v<version>` tag when missing and attaches `lastdb-app-sdk-<version>.tgz` and `SHA256SUMS` to a GitHub release of that name (consumed by `scripts/release/stable_plan.py`). A version a registry already holds is skipped.
+1. Run `python3 scripts/ci/sync_contracts.py --from-run <ci_required_run_id>` with
+   Python 3.11 or newer. If the snapshots are already current, use `--sdk-only`
+   instead of `--from-run <ci_required_run_id>`. The helper compares the checkout
+   with `origin/main` (override with `--base <commit>`). A contract change selects
+   the next minor release, or the next major at `.0.0` when the app or the owner API version
+   rose. An explicitly
+   chosen newer version takes precedence. Repeating sync keeps that version.
+   Commit the three manifests, the exact Rust dependency pin and both lockfiles
+   with the contract change. For client-only releases, advance both client
+   manifests and their lock entries together. Merge the PR to `main`.
+2. A push to `main` that touches the SDK paths runs **SDK release**. The publish jobs wait until the aggregator check `ci-required` appears and passes on that commit (it does not exist until the other CI jobs finish). If `ci-required` fails, both publish jobs refuse and publish nothing. A later push to `main` that touches the same paths runs **SDK release** again. Then the workflow publishes any version that is not yet on the registry: `@lastdb/app-sdk` to npm, then `lastdb_api` and `lastdb_app_client` to crates.io (dependency order). It creates the `sdk-v<version>` tag when missing and attaches `lastdb-app-sdk-<version>.tgz` and `SHA256SUMS` to a GitHub release of that name (consumed by `scripts/release/stable_plan.py`). The workflow skips publishing existing versions. It downloads the public npm archive and checks its integrity, allowing 15 minutes for distribution. For a new publication it also compares the downloaded bytes with the archive built in that run.
+   The run creates the tag in its first job, before the wait for `ci-required`. The job token has no `workflows` permission, and GitHub refuses (HTTP 403) a ref that it creates at a commit whose workflow files differ from those of `main` at that moment. When `main` moved first and the release job reports that it could not create the tag, the packages are published and only the tag and the GitHub release are missing: an owner pushes the tag (`git push origin <sha>:refs/tags/sdk-v<version>`), and that tag push runs the workflow again, skips the published packages and creates the release.
 3. Manual `sdk-v<version>` tag pushes still run the same publish path. Prefer the automatic main push; use a tag only when you need to re-run against an already-merged commit without another main push.
 4. For a manual retry of one registry after a partial failure, select **SDK release** in Actions and run on `main`. Select `publish` for npm, `publish_rust` for crates.io, or neither for a dry run (`workflow_dispatch` does not create the GitHub release; a later main push that touches the SDK paths, or a tag push, creates the release when missing).
 5. Verify `npm view @lastdb/app-sdk@<version> version`, `cargo info --registry crates-io lastdb_api@<api crate version>` and `cargo info --registry crates-io lastdb_app_client@<version>`. Check the npm package page for provenance.
@@ -67,17 +87,19 @@ Only after step 5 confirms `<version>` is live on both npm and crates.io, open a
 
 1. Update `STARTER_SDK_VERSION` in `scripts/dev/scaffold.py` and `SDK_VERSION` in `lastdb_node/src/bin/lastdb/app_cmds/advisor/new_app.rs` to `<version>` (`scripts/lints/sdk_interface.py` requires them to match and stay `<=` the workspace SDK version).
 2. Update the pinned install examples in `docs/runbooks/app-sdk-release.md`, `lastdb_app_sdk/README.md`, `lastdb_app_client/src/lib.rs`, and `docs/develop-app.md`.
-3. Verify `ci-required` and `SDK release` pass before merging.
+3. Advance each example's exact dependency and regenerate its `bun.lock`.
+   Leave the independent compatibility pin in `contracts/freeze.toml` unchanged.
+4. Verify `ci-required` and `SDK release` pass before merging.
 
 Changes to either SDK run the packaging checks on pull requests.
 
 ## Pin and update the SDK in an app
 
 Pin the published npm package exactly in `package.json`. This command adds
-version 1.0.0 and updates `bun.lock`.
+version 7.9.0 and updates `bun.lock`.
 
 ```sh
-bun add --exact @lastdb/app-sdk@1.0.0
+bun add --exact @lastdb/app-sdk@7.9.0
 ```
 
 Commit `package.json` and `bun.lock` together. The app registry installs with
@@ -87,7 +109,7 @@ For Rust, pin the published crates.io release under `[dependencies]` in
 `Cargo.toml`.
 
 ```toml
-lastdb_app_client = "=1.0.0"
+lastdb_app_client = "=7.9.0"
 ```
 
 Commit `Cargo.toml` and `Cargo.lock` together. Use the same exact pin format

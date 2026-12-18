@@ -20,7 +20,7 @@ impl Log {
             Some(_) if inner.head > 0 => return Ok(()),
             Some(state) => State {
                 snapshot_required: false,
-                opened_frontier: frontiers.total,
+                opened_head: frontiers.total,
                 ..state
             },
             None => fresh(frontiers.total, false),
@@ -52,7 +52,7 @@ impl Log {
         }
         let opened = inner.state.as_ref().map_or_else(
             || physical.current_root().frontiers().total,
-            |state| state.opened_frontier,
+            |state| state.opened_head,
         );
         let Some(seq) = store::chain_seq(physical, chain_key)?.filter(|&seq| seq > 0) else {
             if inner.state.is_none()
@@ -68,7 +68,7 @@ impl Log {
         };
         inner.state = Some(State {
             version: STATE_VERSION,
-            opened_frontier: opened,
+            opened_head: opened,
             acked: seq,
             snapshot_required: false,
             upload: None,
@@ -87,7 +87,7 @@ impl Log {
         let inner = self.lock()?;
         inner.refuse_gap()?;
         let state = match inner.state.clone() {
-            Some(state) if covered < state.opened_frontier => return Err(Error::Snapshot),
+            Some(state) if covered < state.opened_head => return Err(Error::Snapshot),
             Some(state) => State {
                 snapshot_required: false,
                 ..state
@@ -104,7 +104,7 @@ impl Log {
         inner.refuse_gap()?;
         let state = match &inner.state {
             Some(state) if inner.head == 0 && state.snapshot_required => State {
-                opened_frontier: covered,
+                opened_head: covered,
                 ..state.clone()
             },
             None if inner.history => fresh(covered, true),
@@ -191,7 +191,7 @@ impl Log {
                     return Err(Error::Gap);
                 }
                 let meta = Meta {
-                    sequence: through,
+                    seq: through,
                     file_sha256: entry.file.as_ref().map(|file| file.sha256.clone()),
                     file_bytes: entry.file.as_ref().map_or(0, |file| file.bytes),
                 };
@@ -255,7 +255,7 @@ impl Log {
         if after != view.acked || position.spool_through < after {
             return Err(Error::Behind);
         }
-        if position.spool_through > view.head || position.writer_seq == u64::MAX {
+        if position.spool_through > view.head || position.seq == u64::MAX {
             return Err(Error::Ahead);
         }
         if view.snapshot_required && position.spool_through > after {
@@ -264,7 +264,7 @@ impl Log {
         let mut state = inner.state.clone().ok_or(Error::Gap)?;
         if let Some(previous) = &state.upload {
             let previous = checkpoint_position(previous, identity)?;
-            if previous.spool_through > after || previous.writer_seq > position.writer_seq {
+            if previous.spool_through > after || previous.seq > position.seq {
                 return Err(Error::Conflict);
             }
         }
@@ -275,9 +275,9 @@ impl Log {
         for (meta, signed, encoded_bytes) in store::read_entries(physical, after + 1, through)? {
             released = released.saturating_add(meta.weight(signed.len()));
             if meta.file_sha256.is_some() {
-                remove.push(files::path(&self.files, meta.sequence));
+                remove.push(files::path(&self.files, meta.seq));
             }
-            ops.push(store::delete_entry_op(meta.sequence, encoded_bytes));
+            ops.push(store::delete_entry_op(meta.seq, encoded_bytes));
         }
         state.acked = through;
         state.upload = Some(checkpoint_new(identity, position));

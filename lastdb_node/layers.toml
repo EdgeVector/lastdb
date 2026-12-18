@@ -12,7 +12,7 @@ name = "foundation"
 doc = "Pure node types, endpoints, paths, private files, and identities."
 modules = [
   "author_identity",
-  "database_birth",
+  "database_creation",
   "device_identity",
   "net_error",
   "offline_home",
@@ -45,13 +45,6 @@ name = "cloud"
 doc = "Cloud account configuration, registration, saved cloud and developer credentials, and backup access."
 modules = [
   "cloud",
-]
-
-[[layer]]
-name = "share_primitives"
-doc = "Recipient contact identity for open-link registrations."
-modules = [
-  "share_invitation",
 ]
 
 [[layer]]

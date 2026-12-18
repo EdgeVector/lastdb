@@ -306,6 +306,19 @@ pub mod types {
                 })
             }
 
+            /// The row a node stores for this schema.
+            #[must_use]
+            pub fn to_row(&self) -> disk_format::dto_schema::SchemaRow {
+                self.wire.to_row()
+            }
+
+            /// The schema a stored row holds, with the keys of its marked fields in place.
+            pub fn from_row(row: disk_format::dto_schema::SchemaRow) -> Result<Self, String> {
+                let mut wire = schema_types::DeclarativeSchemaDefinition::from_row(row)?;
+                wire.apply_field_keys()?;
+                Ok(Self::from(wire))
+            }
+
             #[must_use]
             pub fn to_wire(&self) -> schema_types::DeclarativeSchemaDefinition {
                 let mut wire = self.wire.clone();
@@ -334,11 +347,6 @@ pub mod types {
             fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                 // The derived reader of the wire struct: it does not apply the marks.
                 let mut wire = schema_types::DeclarativeSchemaDefinition::deserialize(d)?;
-                // Bytes written before named keys were removed (a stored
-                // schema, a log entry, a snapshot) can name some: dropped here.
-                if let Some(keys) = wire.record_keys.as_mut() {
-                    keys.drop_named();
-                }
                 wire.apply_field_keys().map_err(serde::de::Error::custom)?;
                 Ok(Self::from(wire))
             }

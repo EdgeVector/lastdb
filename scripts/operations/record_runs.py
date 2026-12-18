@@ -75,14 +75,21 @@ def refused(call, words):
     raise RuntimeError("the call did not fail: " + repr(words))
 
 
-def definition(name, schema_type, fields, description_prefix="Record home example ", field_keys=None):
-    """A schema of String fields. `field_keys` marks fields as alternate keys or as sorted."""
-    return ({"field_keys": field_keys} if field_keys else {}) | {
-        "name": name, "descriptive_name": name, "schema_type": schema_type,
-        "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"} if schema_type == "HashRange" else {"kind": "hash"}},
-        "fields": fields, "field_types": {f: "String" for f in fields},
-        "field_descriptions": {f: description_prefix + f for f in fields}, "field_versions": {f: 1 for f in fields},
-    }
+def definition(name, layout, fields, description_prefix="Record home example ", field_keys=None):
+    """A declared schema of String fields. `layout` is "Hash" or "HashRange" (a String range key);
+    `field_keys` marks fields as alternate keys or as sorted. A `description_prefix` of None
+    declares the fields without descriptions."""
+    primary = {"kind": "hash_range", "range_type": "string"} if layout == "HashRange" else {"kind": "hash"}
+    unknown = set(field_keys or {}) - set(fields)
+    if unknown:
+        raise ValueError(f"{name}: key marks name undeclared fields {sorted(unknown)}")
+    declared = {}
+    for f in fields:
+        described = {} if description_prefix is None else {"description": description_prefix + f}
+        declared[f] = {"type": "string", **described, "version": 1}
+        if field_keys and f in field_keys:
+            declared[f]["key"] = field_keys[f]
+    return {"name": name, "descriptive_name": name, "record_keys": {"primary": primary}, "fields": declared}
 
 
 # The records of one bucket, in the order of their ids: the field `bucket` is marked as an alternate key.
@@ -94,8 +101,13 @@ RACED = definition("RecordRace", "Hash", FIELDS, field_keys=BY_BUCKET)
 
 
 def system_seed(node, schema, database_id=None):
-    path = "/api/schemas/seed-system" if database_id is None else f"/api/databases/{database_id}/schemas/seed-system"
-    node.call(path, v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema=schema))
+    """Use only the selected previous build's declaration form, with no retry on refusal."""
+    from previous_build import database_route, old_list_form, pascal_map, schema_form
+    request = v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema=schema)
+    convert = {"list": old_list_form, "pascal_map": pascal_map}.get(schema_form(node))
+    if convert:
+        request = {**request, "schema": convert(schema)}
+    node.call(*database_route(node, "POST", "/api/schemas/seed-system", database_id, request))
 
 
 def install(node):
@@ -199,8 +211,8 @@ def ttl_resume(node):
                           {"id": key, "bucket": "aged", "value": key}, "create") for key in run])
     write(node, [mutation("RecordAged", {"hash": "aged", "range": key}, {}, "delete") for key in run])
     reply = node.call("/api/db/schema-retention",
-                      {"action": "set", "schema": "RecordAged", "ttl_seconds": TTL_SECONDS})[0]
-    require(reply["retention_policy"]["ttl_seconds"] == TTL_SECONDS, "the retention policy differs")
+                      {"action": "set", "schema": "RecordAged", "ttl_ms": TTL_SECONDS * 1000})[0]
+    require(reply["retention_policy"]["ttl_ms"] == TTL_SECONDS * 1000, "the retention policy differs")
     # A write after the policy registers the hash. The second group comes after the first is
     # erased, so a later pass that starts after the floor of the hash must find it too.
     erased = []

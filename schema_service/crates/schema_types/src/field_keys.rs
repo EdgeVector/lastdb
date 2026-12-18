@@ -36,6 +36,22 @@ pub const MAX_KEYS: usize = 16;
 
 /// The key `mark` defines on `field`. `None` for `"alternate_key": false` alone.
 fn mark_key(mark: &FieldKey, field: &str) -> Result<Option<ComputedKey>, String> {
+    let orders = mark.sorted.into_iter().chain(match &mark.alternate_key {
+        Some(AlternateKeyMark::Ordered(by)) => by
+            .order_by
+            .iter()
+            .filter_map(|part| match part {
+                OrderPart::Ordered(ordered) => Some(ordered.order),
+                OrderPart::Field(_) => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    });
+    for order in orders {
+        if order == FieldOrder::Unknown {
+            return Err(format!("field {field}: an order this LastDB does not know"));
+        }
+    }
     let part = |part: &OrderPart| match part {
         OrderPart::Field(field) => KeyPart::new(field, FieldOrder::Ascending),
         OrderPart::Ordered(ordered) => KeyPart::new(&ordered.field, ordered.order),
@@ -65,7 +81,7 @@ fn mark_key(mark: &FieldKey, field: &str) -> Result<Option<ComputedKey>, String>
 
 impl DeclarativeSchemaDefinition {
     /// Check every mark in `field_keys` and put the key each one defines in
-    /// `record_keys.alternates` under the field's name, which is what the
+    /// `record_keys.marked` under the field's name, which is what the
     /// store reads. Entries made here are never written out: `field_keys` is
     /// the declaration.
     pub fn apply_field_keys(&mut self) -> Result<(), String> {
@@ -85,17 +101,17 @@ impl DeclarativeSchemaDefinition {
                 Err("a field marked as an alternate key or sorted needs record_keys".into())
             };
         };
-        keys.alternates.clear();
+        keys.marked.clear();
         check_names(keys, &computed)?;
         for (field, key) in computed {
-            keys.alternates.insert(field, definition(key));
+            keys.marked.insert(field, definition(key));
         }
         Ok(())
     }
 }
 
 impl DeclarativeSchemaDefinition {
-    /// Every mark is valid and its key is in `record_keys.alternates`.
+    /// Every mark is valid and its key is in `record_keys.marked`.
     pub fn check_field_keys(&self) -> Result<(), String> {
         let mut applied = self.clone();
         applied.apply_field_keys()?;
@@ -106,7 +122,7 @@ impl DeclarativeSchemaDefinition {
 }
 
 fn check_names(keys: &RecordKeys, computed: &BTreeMap<String, ComputedKey>) -> Result<(), String> {
-    if keys.alternates.len() + computed.len() > MAX_KEYS {
+    if keys.marked.len() + computed.len() > MAX_KEYS {
         return Err(format!("a schema has at most {MAX_KEYS} alternate keys"));
     }
     Ok(())

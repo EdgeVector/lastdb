@@ -7,9 +7,7 @@ use std::sync::Arc;
 
 use fold_db::access::AccessContext;
 use lastdb_api::limits::headers::X_LASTDB_APP;
-use lastdb_api::route::{
-    AppBindRoute, ChangesRoute, DatabasesRoute, MailboxRoute, ReadRoute, VersionRoute, WriteRoute,
-};
+use lastdb_api::route::{AppBindRoute, Surface};
 use lastdb_api::{
     AppRegisterAccess, AppRegisterNameList, AppRegisterReply, AppRegisterRequest,
     AppUnregisterReply, AppUnregisterRequest, Error, ErrorCode,
@@ -53,7 +51,7 @@ fn into_grant(list: AppRegisterNameList) -> Result<SchemaGrant, HostError> {
     }
 }
 
-/// `POST /api/apps/register` on the owner socket: register one app with the app API version
+/// `POST /api/v2/apps/register` on the owner socket: register one app with the app API version
 /// its manifest declares. The reply's `app` is the app id. There is no expiry.
 pub(in crate::exec) fn register(
     body: AppRegisterRequest,
@@ -88,11 +86,7 @@ pub(in crate::exec) fn register(
             data_dir,
         ))
         .map_err(|error| register_error(&error))?;
-    Ok(AppRegisterReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
-        app,
-    })
+    Ok(AppRegisterReply { app })
 }
 
 fn register_error(error: &RegisterError) -> HostError {
@@ -103,7 +97,7 @@ fn register_error(error: &RegisterError) -> HostError {
     }
 }
 
-/// `POST /api/apps/unregister` on the owner socket: drop one app's grant.
+/// `POST /api/v2/apps/unregister` on the owner socket: drop one app's grant.
 ///
 /// The route is `unregister` because it undoes `register` and nothing else.
 /// The node does not delete the app's files or its records. No stored grant
@@ -127,8 +121,6 @@ pub(in crate::exec) fn unregister(
         .unregister(&body.app)
         .map_err(|error| register_error(&error))?;
     Ok(AppUnregisterReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         app: body.app,
         removed,
     })
@@ -149,11 +141,6 @@ pub(in crate::exec) fn serve(
             return error_reply(refusal);
         }
     }
-    if matches!(&routed, Routed::Route(m) if m.is::<VersionRoute>())
-        && binding.is_some_and(|b| b.has_active_grant(&host.app_grants))
-    {
-        return uds_router::version_response();
-    }
     let grant = match (req.header(HEADER), binding) {
         (Some(app_id), _) => host.app_grants.get(app_id),
         (None, Some(bound)) => host.app_grants.get(bound.app_id()),
@@ -166,16 +153,7 @@ pub(in crate::exec) fn serve(
         ));
     };
     let matched = match routed {
-        Routed::Route(m)
-            if m.is::<ReadRoute>()
-                || m.is::<WriteRoute>()
-                || m.is::<AppBindRoute>()
-                || m.is::<ChangesRoute>()
-                || m.is::<DatabasesRoute>()
-                || m.is::<MailboxRoute>() =>
-        {
-            m
-        }
+        Routed::Route(m) if m.info.surface == Surface::App => m,
         Routed::MethodNotAllowed { allow } => {
             return uds_router::method_not_allowed_response(&allow);
         }

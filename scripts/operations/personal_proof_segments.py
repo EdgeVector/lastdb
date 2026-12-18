@@ -1,6 +1,7 @@
 """Log segments for the personal database proof: a relay stores the signed entries of a batch as
 one blob, and names it with one item keyed at the last seq (`docs/designs/relay-protocol.md`,
-"Log segments"). These read stored and returned segment items as the entries they hold.
+"Log segments"). These read stored and returned segment items as the entries they hold. An entry
+is read as the view of its frame (`frame_tool.view`); its frame is `entry["frame"]`.
 """
 import hashlib
 import json
@@ -8,6 +9,7 @@ import time
 import urllib.error
 import urllib.request
 
+from frame_tool import segment_views, view, views
 from record_runs import require
 
 # Presigned store GETs (segment blobs, manifests, named files) can answer a bare 5xx; relay_post
@@ -32,13 +34,16 @@ def store_download(url, headers, label, timeout=120):
 
 
 def segment_lines(blob):
-    """The signed entries a log segment's bytes hold: one JSON entry and a newline each."""
-    return [json.loads(line) for line in blob.split(b"\n") if line]
+    """The signed entries a log segment's bytes hold: the frames, each after its length."""
+    found = segment_views(blob)
+    if found is None:
+        raise ValueError("a log segment holds bytes that are no list of signed frames")
+    return found
 
 
 def segment_blob(segment):
     """The bytes of a segment item's blob, fetched from its `url` with its `headers`."""
-    digest = segment["sha256"]
+    digest = segment["blob_id"]
     return store_download(segment["url"], segment.get("headers") or {},
                           f"segment blob {digest[:12]}", timeout=60)
 
@@ -47,13 +52,23 @@ def stored_items(directory):
     """The items a reference relay stream directory holds, ascending by key: `(key, value)`. An
     item is a signed entry stored at its seq, or a segment item stored at its last seq."""
     found = [(int(path.stem), path) for path in directory.glob("*.json") if path.stem.isdigit()]
-    items = []
+    rows = []
     for key, path in sorted(found):
         try:
-            items.append((key, json.loads(path.read_text())))
+            rows.append((key, json.loads(path.read_text())))
         except FileNotFoundError:
             continue
-    return items
+    views([row["entry"] for _key, row in rows if isinstance(row.get("entry"), str)])  # one read for all of them
+    return [(key, stored_row(row)) for key, row in rows]
+
+
+def stored_row(row):
+    """The item of one stored row (`relay_protocol::StoredRow`): the view of the signed entry,
+    or `{"segment": {...}}` for a log segment."""
+    require(row.get("row") == 3, f"a stored row names version {row.get('row')!r}, not 3")
+    held = [name for name in ("entry", "segment") if name in row]
+    require(len(held) == 1 and set(row) == {"row", held[0]}, f"a stored row holds {sorted(row)}")
+    return view(row["entry"]) if held == ["entry"] else {"segment": row["segment"]}
 
 
 def stored_entries(directory):
@@ -62,35 +77,39 @@ def stored_entries(directory):
     blobs = directory.parents[3] / "blobs"
     entries = {}
     for key, value in stored_items(directory):
-        segment = value.get("segment")
+        segment = None if "kind" in value else value.get("segment")
         if segment is None:
             entries[key] = value
             continue
         try:
-            raw = (blobs / segment["sha256"]).read_bytes()
+            raw = (blobs / segment["blob_id"]).read_bytes()
         except FileNotFoundError:
             if not (directory / f"{key}.json").exists():
                 continue
             raise
         held = segment_lines(raw)
-        seqs = [entry["writer_seq"] for entry in held]
+        seqs = [entry["seq"] for entry in held]
         require(seqs == list(range(segment["first_seq"], segment["last_seq"] + 1)),
                 f"the segment at {key} holds entries {seqs[:1]}..{seqs[-1:]}, not {segment['first_seq']}..{key}")
-        entries.update((entry["writer_seq"], entry) for entry in held)
+        entries.update((entry["seq"], entry) for entry in held)
     return entries
 
 
 def expand_read(entries):
-    """The entries of a `log/read` answer, with each segment item replaced by the entries its blob
-    holds, fetched from the item's `url` with its `headers`."""
+    """The entries of a `log/read` answer as views, with each segment item replaced by the entries
+    its blob holds, fetched from the item's `url` with its `headers`. An item is tagged by `kind`
+    (`entry` or `segment`); an item of another kind is skipped, as the node skips it."""
     found = []
+    views([item["entry"] for item in entries if item.get("kind") == "entry"])  # one read for all of them
     for item in entries:
-        segment = item.get("segment") if isinstance(item, dict) else None
-        if segment is None:
-            found.append(item)
+        if item.get("kind") == "entry":
+            found.append(view(item["entry"]))
             continue
+        if item.get("kind") != "segment":
+            continue
+        segment = item["segment"]
         blob = segment_blob(segment)
-        require(hashlib.sha256(blob).hexdigest() == segment["sha256"] and len(blob) == segment["bytes"],
-                f"the segment blob {segment['sha256'][:12]} came back with other bytes")
+        require(hashlib.sha256(blob).hexdigest() == segment["blob_id"] and len(blob) == segment["bytes"],
+                f"the segment blob {segment['blob_id'][:12]} came back with other bytes")
         found += segment_lines(blob)
     return found

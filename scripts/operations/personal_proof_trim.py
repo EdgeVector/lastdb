@@ -21,8 +21,6 @@ it, and takes a third snapshot:
 
 Every blob the relay holds afterwards is accounted for in step 21 (`personal_proof_reconcile.py`).
 """
-import base64
-import hashlib
 import http.client
 import json
 import os
@@ -34,17 +32,14 @@ import time
 import urllib.error
 import urllib.request
 
+from frame_tool import sign_request
 from personal_proof_catch_up import stopped_and_behind
+from personal_proof_segments import stored_row
 from personal_proof_nodes import ALPHA, BETA, converged, create, expect, wait
 from personal_proof_snapshot import (
     last_record, snapshot_stream, stored_seqs, stream_dirs, stream_kind, views)
 from personal_proof_status import swept
 from record_runs import require
-
-try:
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-except ImportError:  # pragma: no cover - the runner image has it
-    Ed25519PrivateKey = None
 
 BEHIND = "behind history that the relay dropped after a snapshot"
 _RELAY_METRICS_LOCK = threading.Lock()
@@ -90,12 +85,12 @@ def told_behind(device):
 
 
 def entry_of(directory, seq):
-    return json.loads((directory / f"{seq}.json").read_text())
+    return stored_row(json.loads((directory / f"{seq}.json").read_text()))
 
 
 def positions(entry):
-    """The stream positions a snapshot entry names: device id -> last seq it holds."""
-    return {position["device_id"]: position["writer_seq"] for position in entry["through"]}
+    """The stream positions a snapshot entry names: stream -> last seq it holds."""
+    return {position["stream"]: position["seq"] for position in entry["through"]}
 
 
 def blob_names(relay):
@@ -104,9 +99,9 @@ def blob_names(relay):
 
 def manifest_files(relay, entry):
     """(manifest digest, digests of the files it lists) of a snapshot entry, read from the relay's blobs."""
-    digest = entry["manifest_sha256"]
+    digest = entry["manifest_blob_id"]
     listed = json.loads((relay.data / "blobs" / digest).read_text())["files"]
-    return digest, {file["sha256"] for file in listed}
+    return digest, {file["blob_id"] for file in listed}
 
 
 def check_dropped(relay, database, entry):
@@ -115,13 +110,13 @@ def check_dropped(relay, database, entry):
     A stream with nothing after its position holds no entry at all, and its floor is the position.
     Returns the number of entries after the positions, which is what a restore from `entry` replays.
     """
-    through, tail, streams = positions(entry), 0, {"birth": 0, "snapshot": 0}
+    through, tail, streams = positions(entry), 0, {"creation": 0, "snapshot": 0}
     for directory in stream_dirs(relay, database):
         kind = stream_kind(directory)
         seqs = stored_seqs(directory)
         require(not seqs or seqs == list(range(seqs[0], seqs[-1] + 1)), f"the stream {directory.name} has a gap: {seqs[:5]}")
         if kind in streams:
-            require(seqs and (kind != "birth" or seqs == [1]), f"the {kind} stream holds {seqs[:5]}")
+            require(seqs and (kind != "creation" or seqs == [1]), f"the {kind} stream holds {seqs[:5]}")
             streams[kind] += 1
             continue
         position = through.get(directory.name, 0)
@@ -133,7 +128,7 @@ def check_dropped(relay, database, entry):
             require(position and relay.stream_floor(database, directory.name) == position,
                     f"the stream {directory.name} holds no entry and its floor is not {position}")
         tail += (seqs[-1] if seqs else position) - position
-    require(streams == {"birth": 1, "snapshot": 1}, f"the relay holds streams {streams!r}")
+    require(streams == {"creation": 1, "snapshot": 1}, f"the relay holds streams {streams!r}")
     return tail
 
 
@@ -148,20 +143,19 @@ def transient(status, answer):
             or (status == 429 and str(answer.get("field", "")).startswith("provider.")))
 
 
+
 def relay_post(relay, device, database, node_hex, path, body):
     """One signed request of A to the relay, as the node signs it. Returns (HTTP status, JSON answer).
 
     Each try is signed again, with a new nonce and time.
     """
-    key = Ed25519PrivateKey.from_private_bytes((device.node.home / "identity.key").read_bytes())
-    raw = json.dumps(body, separators=(",", ":")).encode()
+    key = (device.node.home / "identity.key").read_bytes()
+    text = json.dumps(body, separators=(",", ":"))
+    raw = text.encode()
     for tried in range(TRANSIENT_RETRIES + 1):
-        issued, nonce = str(int(time.time())), secrets.token_hex(32)
-        message = f"POST\n{path}\n1\n{node_hex}\n{database}\n{hashlib.sha256(raw).hexdigest()}\n{issued}\n{nonce}"
-        signature = base64.urlsafe_b64encode(key.sign(message.encode())).rstrip(b"=").decode()
-        headers = {"X-LastDB-Relay-Protocol": "1", "X-LastDB-Node-Key": node_hex, "X-LastDB-Database-Id": database,
-                   "X-LastDB-Device-Id": device.device_id(), "X-LastDB-Issued-At": issued, "X-LastDB-Nonce": nonce,
-                   "X-LastDB-Signature": signature, "content-type": "application/json"}
+        # The product signs: the message, the label and the header names are the contract crate's.
+        headers = sign_request(key, relay.url, database, path, text, int(time.time()), secrets.token_hex(32))
+        require(headers.get("X-LastDB-Signer") == node_hex, "the request is signed by another signer")
         request = urllib.request.Request(relay.url + path, data=raw, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(request, timeout=60) as answer:
@@ -201,12 +195,12 @@ def late_repeat(relay, a, database, newest, kept):
     before = stored_seqs(directory)
     for repeated in (seq, seq - 3):
         require(repeated in kept, f"the proof kept no entry {repeated} of A from before the trim")
-        status, answer = relay_post(relay, a, database, node_hex, "/relay/v1/log/append",
-                                    {"database_id": database, "entries": [kept[repeated]]})
+        status, answer = relay_post(relay, a, database, node_hex, "/relay/v5/log/append",
+                                    {"database_id": database, "entries": [kept[repeated]["frame"]]})
         require(status == 200 and answer.get("duplicate") is True, f"a repeat of entry {repeated}: {status} {answer!r}")
         require(not (directory / f"{repeated}.json").exists(), f"the relay stored entry {repeated} again below the floor")
-        status, answer = relay_post(relay, a, database, node_hex, "/relay/v1/log/read",
-                                    {"database_id": database, "writer_key": node_hex, "device_id": a.device_id(),
+        status, answer = relay_post(relay, a, database, node_hex, "/relay/v5/log/read",
+                                    {"database_id": database, "signer": node_hex, "stream": a.device_id(),
                                      "from_seq": repeated, "limit": 1})
         require(status == 410 and answer.get("code") == "trimmed", f"a read at entry {repeated}: {status} {answer!r}")
     require(stored_seqs(directory) == before, "the repeats changed the entries of A's stream")
@@ -220,7 +214,7 @@ def restore_equals(relay, device, phrase, state, folders, expected, snapshot_seq
     if device.node.home.exists():
         shutil.rmtree(device.node.home)
     restored = device.restore(phrase)
-    require(restored["snapshot"] and restored["snapshot"]["snapshot_seq"] == snapshot_seq,
+    require(restored["snapshot"] and restored["snapshot"]["seq"] == snapshot_seq,
             f"{device.name} restore: {restored!r}")
     require(restored["replayed"] == tail, f"{device.name} replayed {restored['replayed']} entries, the tail is {tail}")
     device.start()
@@ -279,16 +273,16 @@ def trimmed_relay_restores(relay, a, b, c, f, g, phrase, state, folders, expecte
     # Every running device reads up to the cut: the snapshot drops what it covers.
     wait("B, F, G and C to hold what A wrote", lambda: views((b, f, g, c), state, folders, expected))
     third = a.snapshot_now()
-    require(third["snapshot_seq"] == 3, f"third snapshot: {third!r}")
+    require(third["seq"] == 3, f"third snapshot: {third!r}")
     swept(a, 3)
     directory = snapshot_stream(relay, database)
     require(stored_seqs(directory) == [3], f"the snapshot entries after the third trim: {stored_seqs(directory)}")
     require(relay.stream_floor(database, directory.name) == 2, "the floor of the snapshot stream is not entry 2")
     newest = entry_of(directory, 3)
     held = blob_names(relay)
-    third_files = {file["sha256"] for file in last_record(a)["manifest"]["files"]}
-    require((third_files | {newest["manifest_sha256"]}) <= held, "the relay lacks a file of the newest snapshot")
-    only_second = (second_files | {second_manifest}) - (third_files | {newest["manifest_sha256"]})
+    third_files = {file["blob_id"] for file in last_record(a)["manifest"]["files"]}
+    require((third_files | {newest["manifest_blob_id"]}) <= held, "the relay lacks a file of the newest snapshot")
+    only_second = (second_files | {second_manifest}) - (third_files | {newest["manifest_blob_id"]})
     require(len(only_second) > 1, "snapshot 2 names no file that snapshot 3 does not: the proof cannot see a file go")
     require(not only_second & held, f"the relay kept {len(only_second & held)} blobs that only snapshot 2 named")
     check_dropped(relay, database, newest)
@@ -311,7 +305,7 @@ def tail_after(relay, database, entry):
     """Entries the relay holds after the positions of the snapshot entry, on every data stream."""
     through, tail = positions(entry), 0
     for directory in stream_dirs(relay, database):
-        if stream_kind(directory) in ("birth", "snapshot"):
+        if stream_kind(directory) in ("creation", "snapshot"):
             continue
         seqs = stored_seqs(directory)
         position = through.get(directory.name, 0)

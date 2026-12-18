@@ -2,12 +2,12 @@
   "_comment": "Single source of truth for PROD URLs and pinned registry public keys. Edit prod ONLY here; DEV endpoints load at runtime from LASTDB_DEV_ENVIRONMENTS_JSON, LASTDB_DEV_ENVIRONMENTS_FILE, or ~/.config/lastdb/dev-environments.json. lastdb_node/build.rs reads this at compile time and emits Rust constants in OUT_DIR. DO NOT hardcode any gateway hostnames anywhere else; scripts/lints/source_lints.py enforces this in CI.",
   "environments": {
     "prod": {
-      "registry_index": "https://lastdb-app-registry-prod-152335099025.s3.us-east-1.amazonaws.com/v1/lists",
-      "registry_api": "https://t37yopm41e.execute-api.us-east-1.amazonaws.com",
-      "registry_list_key": "3xySKyIR6nD2GjBXq15Jp6UtkasK2+OAhCUEvBd60sw=",
-      "node_index": "https://lastdb-app-registry-prod-152335099025.s3.us-east-1.amazonaws.com/v1/node",
-      "node_release_keys": ["A6jEd/3SMNHhHSFFhDmSR9l9b1sKag9/Xqf7VMbacQE="],
-      "cloud_api": "https://jdsx4ixk2i.execute-api.us-east-1.amazonaws.com",
+      "registry_index": "https://index.lastdb.com/lists/v3",
+      "registry_api": "https://registry.lastdb.com",
+      "registry_list_keys": ["3xySKyIR6nD2GjBXq15Jp6UtkasK2+OAhCUEvBd60sw=", "Aq5Vuc7hp+XjgHxDxqaB2CpC72/8mclG90QrG9NUMkA="],
+      "node_index": "https://index.lastdb.com/node/v2",
+      "node_release_keys": ["A6jEd/3SMNHhHSFFhDmSR9l9b1sKag9/Xqf7VMbacQE=", "d3Zm2cGMCnks9/id+f6BDtBVqlEyqN0KyhFg7vg1cx4="],
+      "cloud_api": "https://api.lastdb.com",
       "mailbox_origin": "https://mailbox.lastdb.com"
     }
   }

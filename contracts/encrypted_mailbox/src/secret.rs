@@ -118,7 +118,7 @@ macro_rules! redacted_key {
 }
 
 redacted_key!(
-    /// Opaque contact-link or deliver secret. 32 raw bytes, lowercase hex on the wire.
+    /// Opaque deliver secret. 32 raw bytes, lowercase hex on the wire.
     Secret,
     "secret"
 );

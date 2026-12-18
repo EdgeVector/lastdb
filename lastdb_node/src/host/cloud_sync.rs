@@ -1,4 +1,4 @@
-//! Thread-safe cloud sync status snapshot exposed via `GET /api/status`.
+//! Thread-safe cloud sync status snapshot exposed via `GET /api/v2/status`.
 //!
 //! Upload, download, snapshot, cleanup, and turn-wide errors are tracked independently so a
 //! successful pull never overwrites or clears an unresolved upload failure or blocked queue.
@@ -8,10 +8,10 @@ mod tracker;
 pub(crate) mod types;
 
 use tracker::TrackerState;
-use types::{cloud_sync_status, relay_of, CloudSyncFacts, RelayStatus};
+use types::{cloud_sync_status, CloudSyncFacts};
 pub(crate) use types::{
-    BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, ReclaimStatus, SnapshotState,
-    SnapshotStatus,
+    BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, SnapshotState, SnapshotStatus,
+    SweepStatus,
 };
 
 use std::collections::BTreeMap;
@@ -41,7 +41,6 @@ impl CloudSyncTracker {
                 personal_database_id,
                 databases: BTreeMap::new(),
                 maintenance: BTreeMap::new(),
-                relay: RelayStatus::default(),
             }),
         }
     }
@@ -180,6 +179,40 @@ impl CloudSyncTracker {
         }
     }
 
+    /// The entry of one database that this build keeps and does not understand, as the turn
+    /// just recomputed it: `None` when no stream waits at one. A database with nothing to
+    /// report gets no entry here.
+    pub(crate) fn record_needs_upgrade(
+        &self,
+        database_id: &str,
+        needs_upgrade: Option<lastdb_api::StatusNeedsUpgrade>,
+        owned: bool,
+    ) {
+        let mut guard = self.lock();
+        if needs_upgrade.is_some() || guard.databases.contains_key(database_id) {
+            let entry = guard.databases.entry(database_id.to_owned()).or_default();
+            entry.owned = owned;
+            entry.needs_upgrade = needs_upgrade;
+        }
+    }
+
+    /// The LastDB versions this node saw on the streams of one database, with its own, as the
+    /// turn just read them. A database with no stream read and nothing else to report gets no
+    /// entry here.
+    pub(crate) fn record_versions(
+        &self,
+        database_id: &str,
+        versions: lastdb_api::StatusVersions,
+        owned: bool,
+    ) {
+        let mut guard = self.lock();
+        if !versions.streams.is_empty() || guard.databases.contains_key(database_id) {
+            let entry = guard.databases.entry(database_id.to_owned()).or_default();
+            entry.owned = owned;
+            entry.versions = Some(versions);
+        }
+    }
+
     /// The snapshot of the database `database_id` that this node just published or installed.
     pub(crate) fn record_snapshot(&self, database_id: &str, snapshot: SnapshotStatus) {
         self.lock().maintenance(database_id).snapshot = snapshot;
@@ -201,23 +234,14 @@ impl CloudSyncTracker {
 
     /// What the relay held of the database after the sweep that just finished, or that the node
     /// kept on disk.
-    pub(crate) fn record_reclaim(&self, database_id: &str, reclaim: ReclaimStatus) {
-        self.lock().maintenance(database_id).reclaim = reclaim;
+    pub(crate) fn record_sweep(&self, database_id: &str, sweep: SweepStatus) {
+        self.lock().maintenance(database_id).sweep = sweep;
     }
 
     /// Say why the sweep of the database that is due waits, or that it waits no longer, keeping
     /// the facts of the last sweep that finished.
-    pub(crate) fn mark_reclaim(&self, database_id: &str, message: Option<String>) {
-        self.lock().maintenance(database_id).reclaim.message = message;
-    }
-
-    /// The contract revision the relay named on its last answer of a sync turn.
-    pub(crate) fn record_relay_revision(&self, revision: u32) {
-        let mut guard = self.lock();
-        let revision = u64::from(revision);
-        if guard.relay.revision != Some(revision) {
-            guard.relay = relay_of(revision as u32);
-        }
+    pub(crate) fn mark_sweep(&self, database_id: &str, message: Option<String>) {
+        self.lock().maintenance(database_id).sweep.message = message;
     }
 
     /// Attach the snapshot and cleanup status of each database to its entry, once the entry
@@ -247,8 +271,7 @@ impl CloudSyncTracker {
             last_error: guard.effective_last_error(),
             databases,
             snapshot: default.snapshot,
-            reclaim: default.reclaim,
-            relay: guard.relay.clone(),
+            sweep: default.sweep,
         })
     }
 
@@ -260,7 +283,8 @@ impl CloudSyncTracker {
 }
 
 pub(crate) fn is_payment_refusal(error: &str) -> bool {
-    if error.contains(crate::cloud::PAYMENT_REQUIRED_MESSAGE)
+    if error.contains(crate::cloud::PAYMENT_FAILED_MESSAGE)
+        || error.contains(crate::cloud::PAYMENT_REQUIRED_MESSAGE)
         || error.contains("payment.subscription")
     {
         return true;
@@ -268,14 +292,10 @@ pub(crate) fn is_payment_refusal(error: &str) -> bool {
     if !error.contains("HTTP 403") && !error.contains("HTTP 402") {
         return false;
     }
-    let relay_payment = error
+    error
         .find('{')
         .and_then(|at| serde_json::from_str::<relay_protocol::ErrorAnswer>(&error[at..]).ok())
-        .is_some_and(|answer| answer.code == relay_protocol::ErrorCode::PaymentRequired);
-    let body = error
-        .split_once(": ")
-        .map_or(error.as_bytes(), |(_, text)| text.as_bytes());
-    relay_payment || crate::cloud::is_payment_subscription_error(403, body)
+        .is_some_and(|answer| answer.code == relay_protocol::ErrorCode::PaymentRequired)
 }
 
 fn read_home_connection(home: &Path) -> (bool, Option<String>, Option<String>) {

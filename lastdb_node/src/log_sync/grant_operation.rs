@@ -1,9 +1,9 @@
-//! Durable retry identities for ordinary publisher grants, committed with their entry.
+//! Durable retry identities for ordinary owner grants, committed with their entry.
 
+use disk_format::dto_share::{GrantOperationGrantRow, GrantOperationRow, GrantRoleRow};
 use fold_db::fold_db_core::mutation_manager::LogRow;
 use lastdb_api::DatabasesGrantReply;
-use mutation_log::{entry_hash, SignedEntry};
-use serde::{Deserialize, Serialize};
+use mutation_log::SignedEntry;
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -13,7 +13,7 @@ use super::{
 };
 use crate::host::Host;
 
-pub(super) const PREFIX: &str = "operation/grant/";
+pub(super) const PREFIX: &str = disk_format::kv::SIGNED_LOG_GRANT_OPERATION_PREFIX;
 
 pub(super) struct Marker {
     key: String,
@@ -22,10 +22,35 @@ pub(super) struct Marker {
     user_hash: String,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Stored {
-    request_hash: String,
-    reply: DatabasesGrantReply,
+const fn role_to_row(role: mutation_log::Role) -> GrantRoleRow {
+    match role {
+        mutation_log::Role::Read => GrantRoleRow::Read,
+        mutation_log::Role::Submit => GrantRoleRow::Submit,
+        mutation_log::Role::Write => GrantRoleRow::Write,
+    }
+}
+
+/// The reply a retry of the request gets: the one the first call got.
+fn reply_from_row(grant: GrantOperationGrantRow) -> Result<DatabasesGrantReply, ChainError> {
+    Ok(DatabasesGrantReply {
+        database: grant.database_id,
+        entry_id: grant.entry_id,
+        seq: grant.seq,
+        role: match grant.role {
+            GrantRoleRow::Read => lastdb_api::Role::Read,
+            GrantRoleRow::Submit => lastdb_api::Role::Submit,
+            GrantRoleRow::Write => lastdb_api::Role::Write,
+            GrantRoleRow::Unknown => {
+                return Err(ChainError::NeedsUpgrade(
+                    "stored grant role needs a newer LastDB".into(),
+                ))
+            }
+        },
+        until_ms: grant.until_ms,
+        period_ms: grant.period_ms,
+        renew_until_ms: grant.renew_until_ms,
+        status: None,
+    })
 }
 
 impl Marker {
@@ -34,23 +59,19 @@ impl Marker {
             return Err(ChainError::Unconfirmed);
         };
         let head = entry.header();
-        let reply = DatabasesGrantReply {
-            ok: true,
+        let grant = GrantOperationGrantRow {
             user_hash: self.user_hash.clone(),
             database_id: self.database.clone(),
-            entry_hash: entry_hash(entry)
-                .map_err(|_| ChainError::Unconfirmed)?
-                .to_hex(),
-            writer_seq: head.writer_seq,
-            role: chain_read::api_role(body.role),
+            entry_id: entry.id().to_hex(),
+            seq: head.seq,
+            role: role_to_row(body.role),
             until_ms: body.until_ms,
-            period_ms: body.until_ms.saturating_sub(head.authored_at_ms),
+            period_ms: body.until_ms.saturating_sub(head.time_ms),
             renew_until_ms: body.renew_until_ms,
-            status: None,
         };
-        let value = serde_json::to_vec(&Stored {
+        let value = serde_json::to_vec(&GrantOperationRow {
             request_hash: self.request_hash.clone(),
-            reply,
+            grant,
         })
         .map_err(|_| ChainError::Unconfirmed)?;
         Ok(vec![LogRow {
@@ -68,7 +89,7 @@ fn operation_key(scope: &str) -> String {
 async fn lookup_stored(
     target: &chain_author::OwnedTarget,
     key: &str,
-) -> Result<Option<Stored>, ChainError> {
+) -> Result<Option<GrantOperationRow>, ChainError> {
     let Some(bytes) = target
         .store
         .mutation_manager()
@@ -114,8 +135,9 @@ pub(crate) async fn grant(
                 "Idempotency-Key was used with different grant parameters",
             ));
         }
+        let reply = reply_from_row(stored.grant)?;
         super::wake::wake_retry_database(&id);
-        return Ok(stored.reply);
+        return Ok(reply);
     }
     require_enrolled(host, &id)?;
     let now = chain_grant::now_ms();
@@ -132,7 +154,7 @@ pub(crate) async fn grant(
         key,
         request_hash,
         database: id,
-        user_hash: user_hash.clone(),
+        user_hash,
     };
-    chain_grant::grant_locked(host, selector, request, user_hash, Some(marker), &signing).await
+    chain_grant::grant_locked(host, selector, request, Some(marker), &signing).await
 }

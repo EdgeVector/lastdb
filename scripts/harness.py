@@ -33,10 +33,77 @@ def source_constant(path, name):
 
 
 HOME_FORMAT = source_constant(FORMAT, "HOME_FORMAT")
-NODE_MARKER = source_constant(FORMAT, "RECORD_NODE_BYTES")
+HOME_MIN_READER = source_constant(FORMAT, "HOME_MIN_READER")
+HOME_FORMAT_BYTES = source_constant(FORMAT, "HOME_FORMAT_BYTES")
+ACCEPTED_HOME_FORMAT_BYTES = source_constant(FORMAT, "ACCEPTED_HOME_FORMAT_BYTES")
+HOME_FORMAT_FILE = source_constant(LAYOUT, "HOME_FORMAT_FILE")
 CREDENTIALS_FILE = source_constant(LAYOUT, "CLOUD_CREDENTIALS_FILE")
-if not NODE_MARKER.startswith(f"format={HOME_FORMAT}\n".encode()):
-    raise ValueError("the authoritative home version and node marker disagree")
+
+
+def read_home_marker(data):
+    """`(writer, min_reader)` of a home marker (`disk_format::versions::read_home_marker`), or None.
+
+    The marker is `writer=<n>` and `min_reader=<n>`, one line each, then `name=value` lines that a
+    reader ignores. A build of home format F opens the home when F >= min_reader.
+    """
+    match = re.fullmatch(rb"writer=(0|[1-9][0-9]*)\nmin_reader=(0|[1-9][0-9]*)\n((?:[^\n=]+=[^\n]*\n)*)", data)
+    if match is None:
+        return None
+    writer, min_reader = int(match.group(1)), int(match.group(2))
+    if min_reader > writer or writer > 0xFFFFFFFF:
+        return None
+    return writer, min_reader
+
+
+def parse_accepted_home(stdout: bytes):
+    """`(format, min_reader)` from `lastdbd --accepted-home-format` stdout, or None.
+
+    Current builds print `format=<n>` then `min_reader=<n>`. Builds that print only the
+    format line treat `min_reader` as `format`. Pre-33 builds print `format=<n>` plus
+    `home=` / `cas=` lines; those are format-only (`min_reader` equals `format`).
+    """
+    try:
+        text = stdout.decode("ascii").rstrip("\n")
+    except UnicodeDecodeError:
+        return None
+    lines = text.split("\n")
+    if not lines:
+        return None
+
+    def keyed(line: str, key: str):
+        if not line.startswith(f"{key}="):
+            return None
+        digits = line[len(key) + 1 :]
+        if not digits or digits.startswith("0") or not digits.isdigit():
+            return None
+        return int(digits)
+
+    fmt = keyed(lines[0], "format")
+    if fmt is None:
+        return None
+    rest = lines[1:]
+    if not rest:
+        return fmt, fmt
+    if rest[0].startswith("min_reader="):
+        min_reader = keyed(rest[0], "min_reader")
+        if min_reader is None or min_reader == 0 or min_reader > fmt or len(rest) != 1:
+            return None
+        return fmt, min_reader
+    # Legacy multi-line marker (format 16 and earlier): name=value lines after format=.
+    if all("=" in line and not line.startswith("min_reader=") for line in rest):
+        return fmt, fmt
+    return None
+
+
+if read_home_marker(HOME_FORMAT_BYTES) != (HOME_FORMAT, HOME_MIN_READER):
+    raise ValueError("the authoritative home format and the home marker disagree")
+if ACCEPTED_HOME_FORMAT_BYTES != f"format={HOME_FORMAT}\n".encode():
+    raise ValueError("the authoritative home format and --accepted-home-format disagree")
+if parse_accepted_home(ACCEPTED_HOME_FORMAT_BYTES + f"min_reader={HOME_MIN_READER}\n".encode()) != (
+    HOME_FORMAT,
+    HOME_MIN_READER,
+):
+    raise ValueError("the authoritative home format and published min_reader disagree")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -69,7 +136,7 @@ def send_unix_request(socket_path, method, path, body=None, headers=None, *, tim
     """One HTTP exchange over a node socket: (status, raw, headers, elapsed_ms, request_bytes).
 
     Every exchange is checked against scripts/lib/lastdb_contract.py: the
-    request and the reply. unchecked=True is the one path for a body that
+    request and the reply. unchecked=True is the one path for a request that
     breaks the contract on purpose (a proof that the node refuses it): the
     request is not checked, and the reply must be an error status with a
     contract ErrorEnvelope. A caller that checks the exchange itself passes
@@ -78,6 +145,9 @@ def send_unix_request(socket_path, method, path, body=None, headers=None, *, tim
     payload = body
     if payload is not None and not isinstance(payload, (bytes, bytearray)):
         payload = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    checked = None
+    if contract_check and not unchecked:
+        checked = _contract().check_outgoing(method, path, payload, headers)
     connection = UnixConnection(socket_path, timeout=timeout)
     started = time.perf_counter_ns()
     try:
@@ -90,9 +160,22 @@ def send_unix_request(socket_path, method, path, body=None, headers=None, *, tim
         connection.close()
     if unchecked:
         _contract().check_refusal(method, path, response.status, raw)
-    elif contract_check and (max_bytes is None or len(raw) <= max_bytes):
-        _contract().check_exchange(method, path, payload, response.status, raw)
+    elif checked is not None:
+        if max_bytes is not None and len(raw) > max_bytes:
+            raise _contract().ContractError(f"{method} {path}: reply exceeds {max_bytes} bytes")
+        operation_id, decoded = checked
+        _contract().decode_reply(operation_id, decoded, response.status, raw)
     return response.status, raw, reply_headers, elapsed_ms, len(payload or b"")
+
+
+def node_key(owner_socket):
+    """This node's public key: `signer` of the mailbox identity, read on the owner socket."""
+    status, raw, *_ = send_unix_request(owner_socket, "POST", "/app/x/mailbox", {"action": "identity"},
+                                        {"Content-Type": "application/json"})
+    key = (json.loads(raw) if raw else {}).get("signer")
+    if status != 200 or not isinstance(key, str) or len(key) != 64 or set(key) - set("0123456789abcdef"):
+        raise RuntimeError(f"mailbox identity gave no node key: HTTP {status} {raw[:200]!r}")
+    return key
 
 
 def _contract():
@@ -105,10 +188,11 @@ def _contract():
 
 
 def marker_format(marker):
+    """The writer format of a home marker read as text, or None."""
     if marker is None:
         return None
-    first = marker.split("\n", 1)[0]
-    return int(first[len("format=") :]) if first.startswith("format=") else None
+    read = read_home_marker(marker.encode())
+    return None if read is None else read[0]
 
 
 def read_shutdown_receipt(home):
@@ -252,7 +336,8 @@ def _main():
 
 
 __all__ = [
-    "CREDENTIALS_FILE", "FORMAT", "HOME_FORMAT", "LAYOUT", "NODE_MARKER", "NoRedirect",
+    "ACCEPTED_HOME_FORMAT_BYTES", "CREDENTIALS_FILE", "FORMAT", "HOME_FORMAT", "HOME_FORMAT_BYTES", "HOME_FORMAT_FILE",
+    "HOME_MIN_READER", "parse_accepted_home", "read_home_marker", "LAYOUT", "NoRedirect",
     "UnixConnection", "append_step_summary",
     "clean_local_cargo_packages", "file_sha256",
     "marker_format", "poll_until", "read_shutdown_receipt",

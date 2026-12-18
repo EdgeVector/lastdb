@@ -1,4 +1,4 @@
-//! `POST /v1/write` request, file attachment, and reply types.
+//! `POST /app/v6/write` request, file attachment, and reply types.
 
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +33,7 @@ impl schemars::JsonSchema for PositiveU64 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct FileLink {
     pub path: String,
     #[serde(default, deserialize_with = "crate::some")]
@@ -104,24 +105,12 @@ impl schemars::JsonSchema for FilePatch {
     }
 }
 
-/// Operation kind of a `/v1/write` mutation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WriteOp {
-    Create,
-    Replace,
-    Delete,
-}
-
 /// A create. It carries a record and no revision. A revision on a create is HTTP 400. A create may also link a file and an inline file by path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct WriteCreate {
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
-    pub database: Option<DatabaseName>,
     pub schema: SchemaName,
     pub op: OpCreate,
     pub key: KeyInput,
@@ -140,11 +129,8 @@ pub struct WriteCreate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct WriteReplace {
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
-    pub database: Option<DatabaseName>,
     pub schema: SchemaName,
     pub op: OpReplace,
     pub key: KeyInput,
@@ -170,11 +156,8 @@ pub struct WriteReplace {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct WriteDelete {
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
-    pub database: Option<DatabaseName>,
     pub schema: SchemaName,
     pub op: OpDelete,
     pub key: KeyInput,
@@ -191,11 +174,17 @@ crate::unions::tagged_union! {
     }
 }
 
-/// Every mutation names the same database. The list commits all or nothing. An empty list is HTTP 400.
+/// One database, named once. The list commits all or nothing. An empty list is HTTP 400.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct WriteRequest {
+    /// The database every mutation writes in. Omitted: the database the call runs in.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
+    pub database: Option<DatabaseName>,
     #[cfg_attr(feature = "schema", schemars(extend("minItems" = 1, "maxItems" = 1024)))]
     pub mutations: Vec<WriteItem>,
 }
@@ -203,19 +192,19 @@ pub struct WriteRequest {
 /// A write that became a proposal. The record changes when a node that may decide the proposal publishes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct WritePending {
     pub status: StatusPending,
     /// The id of the proposal: the Idempotency-Key of the request, or the id the node made.
     pub mutation_id: String,
     #[cfg_attr(feature = "schema", schemars(with = "PositiveU64"))]
-    pub submission_sequence: u64,
+    pub submission_seq: u64,
 }
 
-/// `POST /v1/write` 200 applied reply body.
+/// `POST /app/v6/write` 200 applied reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct WriteResult {
     pub status: StatusApplied,
     /// The number of mutations committed. Equal to the length of revisions.
@@ -226,11 +215,24 @@ pub struct WriteResult {
     pub revisions: Vec<String>,
 }
 
-/// `POST /v1/write` success reply: 200 applied or 202 pending.
+/// `POST /app/v6/write` success reply: 200 applied or 202 pending.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum WriteReply {
     Applied(WriteResult),
     Pending(WritePending),
+}
+
+impl From<WriteResult> for WriteReply {
+    fn from(result: WriteResult) -> Self {
+        Self::Applied(result)
+    }
+}
+
+impl From<WritePending> for WriteReply {
+    fn from(pending: WritePending) -> Self {
+        Self::Pending(pending)
+    }
 }

@@ -19,17 +19,21 @@ members = [
     # workspace crate. Published on crates.io.
     "lastdb_app_client",
 
-    # Canonical cloud backup wire primitives shared with LastDB Cloud.
-    "cloud_backup_protocol",
     # Canonical contracts under contracts/ (no I/O).
     # The LastDB Disk Format contract: versions, binary layouts, crypto domains, layout, snapshot whitelist, and KV prefixes. No I/O.
     "contracts/disk_format",
     # Encrypted mailbox and Deliver addresses, links, envelopes, and signing. No I/O.
     "contracts/encrypted_mailbox",
+    # Shared wire size limits used by the encrypted envelope and Cloud upload contract.
+    "contracts/mailbox_limits",
     # Non-relay LastDB Cloud HTTP API contracts: auth/payments/dev-keys, app registry, signed index/rank, and node release lists. No I/O.
     "contracts/lastdb_cloud_api",
     # The LastDB Unix-socket API contract: versions, capabilities, extensions, limits, and DTOs. No I/O.
     "contracts/lastdb_api",
+    # Dev-only OpenAPI generator for the lastdb_api snapshots. Not published.
+    "contracts/lastdb_api_openapi",
+    # Shared OpenAPI route-table helpers and schemars normalizer for the contract snapshot emitters. No I/O.
+    "contracts/openapi_emit",
     # The one allowlist of anonymous usage events: names, property keys, allowed values, validation. No I/O.
     "contracts/usage_events",
     # The relay protocol: the one definition of every relay route, request, answer and error. No I/O.
@@ -38,6 +42,11 @@ members = [
     "relay_transfer",
     # The signed log: entry wire format, signing, AcceptEntry and the grant book. No state, no I/O.
     "contracts/mutation_log",
+    # The key rule and the encryption wrapper of the unified protocol. No I/O, no randomness.
+    "contracts/unified_crypto",
+    # The formats people keep and pass around: pairing codes and bundle, share link, install
+    # receipt, recovery phrase. No I/O.
+    "contracts/portable_formats",
     # In-repo grant-gating reference relay for the CI proofs.
     "reference_relay",
     # Shared record values and keys against the store (proposals and incorporation).
@@ -74,13 +83,18 @@ default-members = [
     "schema_service/crates/core",
     "app_identity_crypto",
     "lastdb_app_client",
-    "cloud_backup_protocol",
     "contracts/disk_format",
     "contracts/encrypted_mailbox",
+    "contracts/mailbox_limits",
     "contracts/lastdb_cloud_api",
     "contracts/lastdb_api",
+    "contracts/lastdb_api_openapi",
+    "contracts/openapi_emit",
+    "contracts/usage_events",
     "contracts/relay_protocol",
     "contracts/mutation_log",
+    "contracts/unified_crypto",
+    "contracts/portable_formats",
     "reference_relay",
     "shared_record",
     "relay_probe",
@@ -88,7 +102,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.24.0"
 edition = "2021"
 publish = false
 

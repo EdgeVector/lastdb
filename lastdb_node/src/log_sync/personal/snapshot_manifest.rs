@@ -1,4 +1,4 @@
-//! The manifest of a snapshot: the native files of the frozen database, by digest.
+//! The manifest of a snapshot: the native files of the paused database, by digest.
 //!
 //! The files are the files of the store as they are on disk. They are already
 //! encrypted at rest (AES-256-GCM, with keys derived from the node seed), so
@@ -18,7 +18,7 @@ pub(super) use relay_protocol::{
 };
 use sha2::{Digest, Sha256};
 
-/// Hash every file of the frozen database, one at a time and in chunks.
+/// Hash every file of the paused database, one at a time and in chunks.
 pub(super) fn inventory(cut: &DatabaseSnapshot) -> Result<Vec<FileEntry>, String> {
     let listed = cut.files().map_err(|error| error.to_string())?;
     let mut entries = Vec::with_capacity(listed.len());
@@ -35,7 +35,7 @@ pub(super) fn inventory(cut: &DatabaseSnapshot) -> Result<Vec<FileEntry>, String
         entries.push(FileEntry {
             path: name.to_owned(),
             bytes,
-            sha256: app_identity_crypto::hex_lower(&hash.finalize()),
+            blob_id: app_identity_crypto::hex_lower(&hash.finalize()),
         });
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
@@ -49,17 +49,31 @@ pub(super) fn validate_native(manifest: &Manifest) -> Result<(), String> {
     validate_native_paths(&manifest.files)
 }
 
-/// Refuse a file list that is not structurally valid or not exactly the native files of a store.
+/// Refuse a file list this build would write that is not structurally valid, not exactly the
+/// native files of a store, or over the writer's file cap.
 fn validate_files(files: &[FileEntry]) -> Result<(), String> {
+    if files.len() > relay_protocol::MAX_MANIFEST_FILES {
+        return Err("a snapshot lists too many files".into());
+    }
     relay_protocol::validate_entries_structure(files)?;
+    if !files.iter().all(|entry| is_native(&entry.path)) {
+        return Err("a snapshot of this build lists a file that is not native".into());
+    }
     validate_native_paths(files)
 }
 
-/// Refuse a file list that is not exactly the native files of a store.
+/// Whether this build installs the file: one of the native files of a store.
+pub(super) fn is_native(path: &str) -> bool {
+    disk_format::layout::is_snapshot_native_path(path)
+}
+
+/// Refuse a file list that lacks a native file of a store, repeats a path, or names a path that
+/// does not fit (S4). A path this build does not know that fits is skipped: not installed.
 fn validate_native_paths(files: &[FileEntry]) -> Result<(), String> {
     let mut paths = BTreeSet::new();
     for entry in files {
-        if !disk_format::layout::is_snapshot_native_path(&entry.path)
+        let known = is_native(&entry.path);
+        if !(known || disk_format::layout::snapshot_path_fits(&entry.path))
             || !paths.insert(entry.path.as_str())
         {
             return Err("a snapshot lists an unexpected or repeated file".into());
@@ -89,8 +103,16 @@ pub(super) fn reserve_destination(destination: &Path) -> std::io::Result<()> {
         .create(destination)
 }
 
-/// Make the store layout inside the reserved directory.
+/// Make the store layout inside the reserved directory, with the home format file of this
+/// build: a snapshot holds no home format, and the restoring build reads the files.
 pub(super) fn create_layout(destination: &Path) -> std::io::Result<()> {
+    let mut home_format = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(disk_format::layout::PRIVATE_FILE_MODE)
+        .open(destination.join(disk_format::layout::HOME_FORMAT_FILE))?;
+    std::io::Write::write_all(&mut home_format, disk_format::versions::HOME_FORMAT_BYTES)?;
+    home_format.sync_all()?;
     for name in disk_format::layout::SNAPSHOT_RUN_ROOTS {
         let home = destination.join(name);
         DirBuilder::new()

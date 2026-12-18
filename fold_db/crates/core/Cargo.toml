@@ -14,7 +14,8 @@ embedded = []
 base64.workspace = true
 ed25519-dalek = { version = "2.0", features = ["rand_core"] }
 aes-gcm = { version = "0.10", features = ["zeroize"] }
-hkdf = "0.12"
+# The random one-time secret of a seal to a key (`crypto::unified`; the rule is `unified_crypto`).
+x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
 sha2 = { workspace = true }
 zeroize = { workspace = true }
 
@@ -24,8 +25,10 @@ serde_json = { workspace = true }
 
 # Storage
 disk_format = { workspace = true }
+unified_crypto = { path = "../../../contracts/unified_crypto" }
 laststore = { workspace = true }
-cloud_backup_protocol = { path = "../../../cloud_backup_protocol" }
+json-canon = { workspace = true }
+lastdb_cloud_api = { workspace = true }
 
 # Core utilities
 uuid = { workspace = true, features = ["v4", "serde"] }

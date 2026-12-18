@@ -21,9 +21,21 @@ thiserror = { workspace = true }
 [features]
 # JSON Schema derives for contract snapshot generation only.
 schema = ["dep:schemars"]
+# One extra log label, `log.proof-future`, for the proof that a build without it pauses and a
+# build with it resumes (`log-sync-proofs.yml`, job `pause_resume`). No release build turns
+# this on.
+proof-future-label = []
 
 [lib]
 path = "src/lib.rs"
 test = false
 doctest = false
+bench = false
+
+# Prints the byte vectors of the unified protocol (`vectors/protocol.json`). The Contract
+# documents job of ci-required compares the output with the committed file.
+[[bin]]
+name = "protocol-vectors"
+path = "src/bin/protocol_vectors/main.rs"
+test = false
 bench = false

@@ -1,12 +1,14 @@
 """Generate an SDK app that uses the same manifest in development and in the registry."""
 
 
-STARTER_SDK_VERSION = "1.0.0"
+STARTER_SDK_VERSION = "7.9.0"
+# The app API version a scaffolded app declares. The SDK has its own SemVer, so its major is not this.
+STARTER_APP_API_VERSION = 6
 STARTER_SKILL_DIR = "skills/notes-usage"
 
 STARTER_APP = """\
 import { randomUUID } from 'node:crypto';
-import { connect } from '@lastdb/app-sdk';
+import { connectApp } from '@lastdb/app-sdk';
 import manifest from './lastdb-app.json';
 
 const appId = manifest.app_id;
@@ -21,7 +23,7 @@ if (command === '--version') {
     throw new Error(`Run as ${appId} through lastdb dev exec or install it from the registry.`);
   }
 
-  const db = connect({ appId, socketPath });
+  const db = connectApp({ appId, socketPath });
   const id = randomUUID();
   const key = { hash: id };
   const write = await db.write({
@@ -31,7 +33,7 @@ if (command === '--version') {
     throw new Error(`Expected a local write to apply, received ${write.status}.`);
   }
 
-  const { results: [result] } = await db.read({ reads: [{ schema, key }] });
+  const { results: [result] } = await db.read({ reads: [{ kind: 'key', schema, key }] });
   if (result && 'error' in result) {
     throw new Error(`${result.error.code}: ${result.error.message}`);
   }
@@ -60,7 +62,7 @@ def starter_manifest(app_id):
     return {
         "app_id": app_id,
         "version": "0.1.0",
-        "app_api_version": 2,
+        "app_api_version": STARTER_APP_API_VERSION,
         "audience": "public",
         "metadata": {
             "display_name": app_id,
@@ -77,19 +79,16 @@ def starter_manifest(app_id):
         "schemas": [{
             "name": "Note",
             "purpose_statement": "A short note owned by this app.",
-            "schema_type": "Hash",
             "record_keys": {"primary": {"kind": "hash"}},
-            "fields": ["note_id", "note_text"],
-            "field_types": {"note_id": "String", "note_text": "String"},
-            "field_descriptions": {
-                "note_id": "Stable opaque identifier of this note.",
-                "note_text": "Body of the note.",
+            "fields": {
+                "note_id": {"type": "string", "description": "Stable opaque identifier of this note."},
+                "note_text": {"type": "string", "description": "Body of the note."},
             },
         }],
         "install": {
-            "prepare": [{"argv": ["bun", "install", "--frozen-lockfile"], "timeout_s": 300}],
+            "prepare": [{"argv": ["bun", "install", "--frozen-lockfile"], "timeout_ms": 300_000}],
             "links": [{"source": launcher, "command": app_id}],
-            "probe": [{"argv": [f"./{launcher}", "--version"], "timeout_s": 10}],
+            "probe": [{"argv": [f"./{launcher}", "--version"], "timeout_ms": 10_000}],
         },
     }
 
@@ -98,6 +97,7 @@ def starter_workflow(app_id):
     return f"""\
 name: ci-required
 
+# Source checks here. LastDB product gates call the shared EdgeVector/.github workflow.
 on:
   pull_request:
     branches: [main]
@@ -125,16 +125,92 @@ jobs:
       - name: Probe starter command
         run: ./bin/{app_id} --version
 
+  lastdb-gates:
+    name: LastDB product gates
+    uses: EdgeVector/.github/.github/workflows/app-lastdb-gates.yml@d449647f04e8ff727484074a7ec23053bc2d6d7e
+    with:
+      command: bash scripts/product-gate.sh
+      bun-version: "1.3.14"
+      required-job-name: lastdb-gates-required
+
   ci-required:
     name: ci-required
     if: ${{{{ always() }}}}
-    needs: [qualify]
+    needs: [qualify, lastdb-gates]
     runs-on: ubuntu-24.04
     steps:
-      - name: Require qualify to succeed
+      - name: Require source and development gates
         env:
-          RESULT: ${{{{ needs.qualify.result }}}}
-        run: test "$RESULT" = success
+          QUALIFY: ${{{{ needs.qualify.result }}}}
+          GATES: ${{{{ needs.lastdb-gates.result }}}}
+        run: |
+          test "$QUALIFY" = success
+          test "$GATES" = success
+"""
+
+
+def starter_publish_workflow():
+    return """\
+name: Publish app
+
+on:
+  workflow_run:
+    workflows: [ci-required]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Target track: auto (next then Homebrew-qualified stable), next, or stable"
+        required: true
+        type: choice
+        options: [auto, next, stable]
+        default: auto
+      skip_if_unchanged:
+        description: "Skip a channel when the manifest version is already listed on it"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  checks: read
+  actions: read
+
+concurrency:
+  group: publish-app-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish and promote
+    # app-ci-rules-ok: registry publish runs only from protected main after compatibility CI passes
+    if: ${{ (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
+    uses: EdgeVector/.github/.github/workflows/app-publish.yml@d449647f04e8ff727484074a7ec23053bc2d6d7e
+    with:
+      checkout-ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      skip-if-unchanged: ${{ github.event_name != 'workflow_dispatch' || inputs.skip_if_unchanged }}
+      require-main-tip: ${{ github.event_name == 'workflow_run' }}
+      require-check-name: ci-required
+      publish-next: ${{ github.event_name == 'workflow_run' || inputs.channel == 'auto' || inputs.channel == 'next' }}
+      promote-stable: ${{ github.event_name == 'workflow_run' || inputs.channel == 'auto' || inputs.channel == 'stable' }}
+    secrets:
+      publish-key: ${{ secrets.LASTDB_PUBLISH_KEY }}
+"""
+
+
+STARTER_PRODUCT_GATE = """\
+#!/usr/bin/env bash
+# Product proof for the starter app on the LastDB channel under test.
+set -euo pipefail
+test -n "${LASTDB_BIN:-}"
+export PATH="$LASTDB_BIN:$PATH"
+app_id="$(python3 -c 'import json; print(json.load(open("lastdb-app.json"))["app_id"])')"
+bun install --frozen-lockfile
+lastdb dev up --json >/dev/null
+trap 'lastdb dev down --delete >/dev/null 2>&1 || true' EXIT
+lastdb dev install owner .
+lastdb dev exec --as-app "$app_id" owner -- "./bin/$app_id" roundtrip 'starter gate'
 """
 
 
@@ -166,6 +242,13 @@ def init_app(app_id):
         (source / ".github" / "workflows" / "ci-required.yml").write_text(
             starter_workflow(app_id), encoding="utf-8"
         )
+        (source / ".github" / "workflows" / "publish-app.yml").write_text(
+            starter_publish_workflow(), encoding="utf-8"
+        )
+        (source / "scripts").mkdir(parents=True)
+        gate = source / "scripts" / "product-gate.sh"
+        gate.write_text(STARTER_PRODUCT_GATE, encoding="utf-8")
+        gate.chmod(0o755)
         launcher = source / "bin" / app_id
         launcher.write_text(STARTER_LAUNCHER, encoding="utf-8")
         launcher.chmod(0o755)

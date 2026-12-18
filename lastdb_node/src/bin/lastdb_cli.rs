@@ -32,6 +32,8 @@ mod home;
 mod identity_cmds;
 #[path = "lastdb/launchd_labels.rs"]
 mod launchd_labels;
+#[path = "lastdb/mcp/mod.rs"]
+mod mcp;
 #[path = "lastdb/ops_cmds.rs"]
 mod ops_cmds;
 #[path = "lastdb/origin_app.rs"]
@@ -42,8 +44,6 @@ mod pair_cmds;
 mod record_cmds;
 #[path = "lastdb/setup.rs"]
 mod setup;
-#[path = "lastdb/share_cmds.rs"]
-mod share_cmds;
 #[path = "lastdb/snapshot_line.rs"]
 mod snapshot_line;
 #[path = "lastdb/status_lines.rs"]
@@ -59,7 +59,6 @@ mod usage_line;
 #[path = "lastdb/usage_ping.rs"]
 mod usage_ping;
 
-pub(crate) use admin_cmds::DatabaseTarget;
 use admin_cmds::*;
 use alternate_index_cmd::alternate_index;
 use cli_defs::*;
@@ -124,7 +123,26 @@ fn telemetry_home_from_args() -> Option<std::path::PathBuf> {
     lastdb_node::host::resolve_home(data_dir).ok()
 }
 
+/// `--json` on the command line: a failure prints the one error envelope on stdout.
+fn json_requested() -> bool {
+    std::env::args_os().skip(1).any(|arg| arg == "--json")
+}
+
 fn main() {
+    // The contracts job of CI reads the frozen command list from the program that ships.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == cli_defs::frozen::EMIT_ARGUMENT)
+    {
+        match cli_defs::frozen::frozen_list_json() {
+            Ok(list) => println!("{list}"),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     // Before any event. The daemon installs the same resolver when it pins the home.
     lastdb_node::cloud::install_usage_credentials_resolver();
     observability::set_service_name("lastdb");
@@ -159,7 +177,11 @@ fn main() {
     let result = run(cli_errors::parse_cli());
     lastdb_node::usage::finish();
     if let Err(error) = result {
+        // The message goes to stderr either way; under --json stdout also carries the envelope.
         eprintln!("error: {error}");
+        if json_requested() {
+            app_cmds::print_json_failure(&error);
+        }
         std::process::exit(app_cmds::exit_status_for(&error));
     }
 }
@@ -170,17 +192,18 @@ fn run(cli: Cli) -> Result<(), String> {
     let usage_home = lastdb_node::host::resolve_home(cli.data_dir.clone()).ok();
     // The update job and the service run in the background, and `dev` and `home` replace this
     // process before a send could finish. None of them is a counted foreground command.
-    let counted = !matches!(
-        cli.command,
-        Some(
-            Command::Telemetry(_)
-                | Command::Upgrade(_)
-                | Command::Service(_)
-                | Command::Setup(_)
-                | Command::Dev { .. }
-                | Command::Home { .. }
-        )
-    );
+    let counted = usage_ping::counted_target(cli.command.as_ref())
+        && !matches!(
+            cli.command,
+            Some(
+                Command::Telemetry(_)
+                    | Command::Upgrade(_)
+                    | Command::Service(_)
+                    | Command::Setup(_)
+                    | Command::Dev { .. }
+                    | Command::Home { .. }
+            )
+        );
     if let Some(home) = usage_home
         .as_deref()
         .filter(|_| !matches!(cli.command, Some(Command::Telemetry(_))))
@@ -240,19 +263,20 @@ fn run_command(cli: Cli) -> Result<(), String> {
     match cmd {
         Command::Status { json, timeout } => {
             if !status(cli.data_dir, json, timeout)? {
-                std::process::exit(1);
+                std::process::exit(app_cmds::NOT_RUNNING_EXIT);
             }
             Ok(())
         }
+        Command::Mcp {
+            read_only,
+            allow_sharing,
+        } => mcp::run(cli.data_dir, read_only, allow_sharing),
         Command::Setup(args) => setup::run(cli.data_dir, &args),
-        Command::Backup(b) | Command::Cloud(CloudCommand::Backup(b)) => {
-            backup_command(cli.data_dir, b)
-        }
+        Command::Cloud(CloudCommand::Backup(b)) => backup_command(cli.data_dir, b),
         Command::Cloud(CloudCommand::Account(c)) => cloud_account_command(cli.data_dir, c),
         Command::Identity(c) => identity_cmds::run(cli.data_dir, &c),
         Command::Pair(c) => pair_cmds::run(cli.data_dir, c),
         Command::Telemetry(c) => telemetry_cmds::run(cli.data_dir, &c),
-        Command::Share(a) => share_cmds::run(cli.data_dir, a),
         Command::Db(DatabaseCommand::List { json }) => list_databases(cli.data_dir, json),
         Command::Db(DatabaseCommand::Create { name, json }) => {
             create_database(cli.data_dir, &name, json)
@@ -271,7 +295,12 @@ fn run_command(cli: Cli) -> Result<(), String> {
             json,
             since,
         } => ops_cmds::ops(cli.data_dir, by_count, json, since.as_deref()),
-        Command::Read { request } => record_cmds::read(cli.data_dir, request.as_deref()),
+        #[cfg(feature = "direct-r2-dev")]
+        Command::Read {
+            request,
+            restored: true,
+        } => record_cmds::restored(cli.data_dir, request.as_deref()),
+        Command::Read { request, .. } => record_cmds::read(cli.data_dir, request.as_deref()),
         Command::Write { request } => record_cmds::write(cli.data_dir, request.as_deref()),
     }
 }

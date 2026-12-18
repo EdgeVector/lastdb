@@ -2,7 +2,9 @@
 use super::app_registry_index::{key_reads, managed};
 use super::cli_defs::CatalogSource;
 use clap::Args;
-use lastdb_api::cli::node::{SetupAppJson, SetupAppState, SetupDatabaseJson, SetupErrorJson, SetupJson};
+use lastdb_api::cli::node::{
+    SetupAppJson, SetupAppState, SetupDatabaseJson, SetupErrorJson, SetupJson,
+};
 use std::path::{Path, PathBuf};
 
 #[derive(Args, Debug)]
@@ -59,7 +61,7 @@ fn setup_app(
         std::slice::from_ref(&receipt),
     );
     Ok(SetupAppJson {
-        channel: Some(receipt.channel),
+        channel: Some(receipt.channel.name().to_owned()),
         id: id.to_owned(),
         revision: Some(receipt.sha),
         state: SetupAppState::Ready,
@@ -132,7 +134,8 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), Str
         && std::io::IsTerminal::is_terminal(&std::io::stdin())
         && std::io::IsTerminal::is_terminal(&std::io::stdout());
     if args.json {
-        println!("{}", serde_json::to_string(&result).unwrap_or_default());
+        // One document: print_pretty_json sets JSON_PRINTED so Err skips the envelope.
+        crate::print_pretty_json(&result);
         if installed_db && outcome.is_ok() {
             eprintln!("{PHRASE_WARNING}");
         }

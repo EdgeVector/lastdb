@@ -20,29 +20,22 @@ MAILBOX_OTHER = "contract-mailbox"
 ITEM, ENTRY, LISTED, ABSENT = (f"{APP}/{name}" for name in ("Item", "Entry", "Listed", "Absent"))
 THING = f"{OTHER}/Thing"
 HASH = {"primary": {"kind": "hash"}}
-HASH_RANGE = {"primary": {"kind": "hash_range", "range_type": "String"}}
+HASH_RANGE = {"primary": {"kind": "hash_range", "range_type": "string"}}
 LISTED_PER_ROUND = 25
 CASES = {}
 
 
-def field(name, description, kind="String", key=None):
+def field(name, description, kind="string", key=None):
     """One declared field: its name, type, description and optional key mark."""
     return name, kind, description, key
 
 
 def schema(name, record_keys, *fields):
-    """A declared schema in the stored list form."""
-    keys = {field_name: mark for field_name, _, _, mark in fields if mark}
-    declared = {
-        "name": name,
-        "schema_type": "HashRange" if record_keys["primary"]["kind"] == "hash_range" else "Hash",
-        "record_keys": record_keys,
-        "fields": [field_name for field_name, *_ in fields],
-        "field_types": {field_name: kind for field_name, kind, _, _ in fields},
-        "field_descriptions": {field_name: description for field_name, _, description, _ in fields},
-    }
-    if keys:
-        declared["field_keys"] = keys
+    """A declared schema: `fields` maps each name to its type, description and optional key mark."""
+    declared_fields = {}
+    for field_name, kind, description, mark in fields:
+        declared_fields[field_name] = {"type": kind, "description": description, **({"key": mark} if mark else {})}
+    declared = {"name": name, "record_keys": record_keys, "fields": declared_fields}
     return contract.validate("DatabasesSchema", declared)
 
 
@@ -109,31 +102,31 @@ class App:
         """Each read's own result. A key that the node still fills after a start is read again."""
         deadline = time.monotonic() + 60
         while True:
-            status, reply = self.post("/v1/read", {"reads": list(items)})
+            status, reply = self.post("/app/read", {"reads": list(items)})
             results = reply.get("results")
             require(status == 200 and isinstance(results, list) and len(results) == len(items),
-                    f"/v1/read did not answer each read: {status} {reply!r}")
+                    f"/app/read did not answer each read: {status} {reply!r}")
             filling = any((row.get("error") or {}).get("code") == "key_filling" for row in results)
             if not filling or time.monotonic() > deadline:
                 return results
             time.sleep(0.2)
 
     def write(self, *mutations):
-        status, reply = self.post("/v1/write", {"mutations": list(mutations)})
+        status, reply = self.post("/app/write", {"mutations": list(mutations)})
         revisions = reply.get("revisions")
         require(status == 200 and reply.get("status") == "applied" and reply.get("written") == len(mutations)
                 and isinstance(revisions, list) and len(revisions) == len(mutations)
                 and all(isinstance(value, str) and value for value in revisions),
-                f"/v1/write did not report one revision for each mutation: {status} {reply!r}")
+                f"/app/write did not report one revision for each mutation: {status} {reply!r}")
         return revisions
 
     def one(self, schema, key):
-        records = self.read({"schema": schema, "key": key})[0].get("records")
+        records = self.read({"kind": "key", "schema": schema, "key": key})[0].get("records")
         require(isinstance(records, list) and len(records) <= 1, f"{schema} {key!r} returned {records!r}")
         return records[0] if records else None
 
     def via(self, value):
-        page = self.read({"schema": ITEM, "via": "tag", "range": {"hash": value}})[0]
+        page = self.read({"kind": "range", "schema": ITEM, "via": "tag", "range": {"kind": "all", "hash": value}})[0]
         require("records" in page, f"a read through the marked field failed: {page!r}")
         return sorted(row["key"]["hash"] for row in page["records"])
 
@@ -144,9 +137,12 @@ class App:
         """
         got, reply = self.post(path, body, app_id, unchecked)
         error = reply.get("error") if isinstance(reply, dict) else None
-        require(got == status and isinstance(error, dict) and set(reply) == {"error"} and error.get("code") == code
+        require(got == status and isinstance(error, dict) and set(reply) == {"kind", "error"} and reply["kind"] == "error"
+                and error.get("code") == code
                 and isinstance(error.get("message"), str) and error["message"]
-                and set(error) <= {"code", "message", "index", "reason", "detail"},
+                and isinstance(error.get("retryable"), bool)
+                and set(error) <= {"code", "message", "retryable", "retry_after_ms", "request_id",
+                                   "index", "reason", "detail"},
                 f"{path} was not refused with {status} {code} in the one error shape: {got} {reply!r}")
         return error
 
@@ -175,8 +171,17 @@ def write_read(app, tag, kept=False):
         require(row and row["revision"] == first and row["key"] == {"hash": name, "range": None}
                 and held(row["record"]) == {"item_id": name, "tag": f"wr-{tag}", "body": "v1"},
                 f"a read did not return the acknowledged create: {row!r}")
-        second = app.write({**item(name, f"wr-{tag}", "v2"), "op": "replace", "revision": first})[0]
-        require(second != first, "a replace kept the revision")
+        sdk = python_sdk()
+        client = sdk["connect_app"](socket_path=str(app.sock), app_id=app.app_id)
+        try:
+            client.update(schema=ITEM, current=row, set={"body": [1 << 64]})
+        except sdk["ContractError"] as error:
+            require("body[0]" in str(error), f"missing field path in {error}")
+        else:
+            raise RuntimeError("an oversized Python integer reached the node")
+        changed = client.update(schema=ITEM, current=row, set={"body": "v2"})
+        require(changed["status"] == "applied" and changed["revisions"][0] != first,
+                "a replace kept the revision")
         revision = app.write(item(gone, None))[0]
         app.write({"schema": ITEM, "op": "delete", "key": {"hash": gone}, "revision": revision})
     row = app.one(ITEM, {"hash": name})
@@ -193,11 +198,11 @@ def range_order(app, tag, kept=False):
                            {"list": here, "position": position, "body": position.upper()})
                     for position in "caebd"],
                   create(ENTRY, {"hash": there, "range": "b"}, {"list": there, "position": "b", "body": "B"}))
-    pages = app.read({"schema": ENTRY, "range": {"hash": here}},
-                     {"schema": ENTRY, "range": {"hash": here, "start": "b", "end": "d"}},
-                     {"schema": ENTRY, "range": {"hash": here, "prefix": "c"}},
-                     {"schema": ENTRY, "range": {"hash": here}, "keys_only": True},
-                     {"schema": ENTRY, "key": {"hash": here, "range": "e"}})
+    pages = app.read({"kind": "range", "schema": ENTRY, "range": {"kind": "all", "hash": here}},
+                     {"kind": "range", "schema": ENTRY, "range": {"kind": "bounds", "hash": here, "start": "b", "end": "d"}},
+                     {"kind": "range", "schema": ENTRY, "range": {"kind": "prefix", "hash": here, "prefix": "c"}},
+                     {"kind": "range", "schema": ENTRY, "range": {"kind": "all", "hash": here}, "keys_only": True},
+                     {"kind": "key", "schema": ENTRY, "key": {"hash": here, "range": "e"}})
     got = [[row["key"]["range"] for row in page["records"]] for page in pages[:3] + pages[4:]]
     require(got == [list("abcde"), ["b", "c"], ["c"], ["e"]], f"the range reads differ: {got!r}")
     require(all(row["key"]["hash"] == here and held(row["record"])["body"] == row["key"]["range"].upper()
@@ -206,7 +211,7 @@ def range_order(app, tag, kept=False):
             f"the keys under one hash differ: {pages[3]!r}")
     found, cursor = [], None
     for _ in range(5):
-        read = {"schema": ENTRY, "range": {"hash": here}, "limit": 2}
+        read = {"kind": "range", "schema": ENTRY, "range": {"kind": "all", "hash": here}, "limit": 2}
         page = app.read({**read, "cursor": cursor} if cursor else read)[0]
         require(len(page["records"]) <= 2, "a page held more records than its limit")
         found += [row["key"]["range"] for row in page["records"]]
@@ -228,7 +233,7 @@ def alternate_key(app, tag, kept=False):
                   {"schema": ITEM, "op": "delete", "key": {"hash": names[0]}, "revision": revisions[0]})
     require(app.via(red) == [] and app.via(blue) == names[1:3] and app.via(f"none-{tag}") == [],
             f"a read through the marked field does not follow the records: {app.via(red)!r} {app.via(blue)!r}")
-    page = app.read({"schema": ITEM, "via": "tag", "range": {"hash": blue}})[0]
+    page = app.read({"kind": "range", "schema": ITEM, "via": "tag", "range": {"kind": "all", "hash": blue}})[0]
     require(all(held(row["record"])["tag"] == blue for row in page["records"]),
             "a read through the marked field returned a record with another value")
 
@@ -240,18 +245,25 @@ def batch(app, tag, kept=False):
         revisions = app.write(*[item(name, None, name) for name in names])
         require(len(set(revisions)) == 3, "three creates in one list did not each get a revision")
         extra = f"batch-{tag}-extra"
-        error = app.refused("/v1/write", {"mutations": [item(extra, None), item(names[0], None, "again")]},
+        error = app.refused("/app/write", {"mutations": [item(extra, None), item(names[0], None, "again")]},
                             409, "conflict")
         require(error.get("index") == 1 and error.get("reason") == "exists",
                 f"a refused list did not name its mutation and why: {error!r}")
         require(app.one(ITEM, {"hash": extra}) is None, "a refused list wrote one of its records")
-    reads = [{"schema": ITEM, "key": {"hash": name}} for name in names]
-    results = app.read(*reads, {"schema": ITEM, "key": {"hash": f"batch-{tag}-missing"}})
+    reads = [{"kind": "key", "schema": ITEM, "key": {"hash": name}} for name in names]
+    results = app.read(*reads, {"kind": "key", "schema": ITEM, "key": {"hash": f"batch-{tag}-missing"}})
     require([held(page["records"][0]["record"])["body"] for page in results[:3]] == names
             and results[3]["records"] == [],
             f"a list of reads did not answer each read in order: {results!r}")
-    # A read with no key and no range matches no read form: the whole list is refused.
-    app.refused("/v1/read", {"reads": [*reads, {"schema": ITEM}]}, 400, "invalid_request", unchecked=True)
+    for invalid, code in [({"schema": ITEM}, "invalid_request"),
+                          ({"kind": "unknown", "schema": ITEM}, "invalid_request"),
+                          ({**reads[0], "nope": 1}, "unknown_fields")]:
+        error = app.refused("/app/read", {"reads": [reads[0], invalid]}, 400, code, unchecked=True)
+        require(error.get("index") == 1, f"a malformed read did not name its position: {error!r}")
+    error = app.refused("/app/write", {"mutations": [item(f"batch-{tag}-unused", None),
+                        {"schema": ITEM, "op": "create", "key": {"hash": "x"}}]},
+                        400, "invalid_request", unchecked=True)
+    require(error.get("index") == 1, f"a malformed write did not name its position: {error!r}")
 
 
 @case("keys-listing")
@@ -264,7 +276,7 @@ def keys_listing(app, tag, kept=False):
     expected = sorted(name for of in app.rounds for name in names(of)[1:])
     found, cursor = [], None
     for _ in range(len(expected) // 10 + 2):
-        read = {"schema": LISTED, "keys_only": True, "limit": 10}
+        read = {"kind": "key_list", "schema": LISTED, "limit": 10}
         page = app.read({**read, "cursor": cursor} if cursor else read)[0]
         require("keys" in page and "records" not in page and len(page["keys"]) <= 10, f"a key page differs: {page!r}")
         found += [key["hash"] for key in page["keys"]]
@@ -281,18 +293,18 @@ def grant(app, tag, kept=False):
         return
     other, name = App(app.node, OTHER), f"thing-{tag}"
     other.write(create(THING, {"hash": name}, {"thing_id": name}))
-    page = app.read({"schema": THING, "key": {"hash": name}}, {"schema": ITEM, "key": {"hash": name}})
+    page = app.read({"kind": "key", "schema": THING, "key": {"hash": name}}, {"kind": "key", "schema": ITEM, "key": {"hash": name}})
     require(page[0].get("error", {}).get("code") == "permission_denied" and page[1].get("records") == [],
             f"a read outside the grant was not refused beside a read inside it: {page!r}")
     stray = f"thing-stray-{tag}"
-    app.refused("/v1/write", {"mutations": [create(THING, {"hash": stray}, {"thing_id": stray})]},
+    app.refused("/app/write", {"mutations": [create(THING, {"hash": stray}, {"thing_id": stray})]},
                 403, "permission_denied")
     require(other.one(THING, {"hash": stray}) is None, "a write outside the grant wrote a record")
     require(other.one(THING, {"hash": name}) is not None, "the granted app did not read its own record")
-    app.refused("/v1/x/changes", {"limit": 0}, 403, "permission_denied")
-    reads = {"reads": [{"schema": ITEM, "key": {"hash": name}}]}
-    app.refused("/v1/read", reads, 403, "permission_denied", app_id=None)
-    app.refused("/v1/read", reads, 403, "permission_denied", app_id="contract-unregistered")
+    app.refused("/app/x/changes", {"limit": 0}, 403, "permission_denied")
+    reads = {"reads": [{"kind": "key", "schema": ITEM, "key": {"hash": name}}]}
+    app.refused("/app/read", reads, 403, "permission_denied", app_id=None)
+    app.refused("/app/read", reads, 403, "permission_denied", app_id="contract-unregistered")
 
 
 @case("declare")
@@ -321,7 +333,7 @@ def mailbox(app, tag, kept=False):
     previous = objects[tag] if kept else None
 
     def call(app_id, body, unchecked=False):
-        return app.post("/v1/x/mailbox", body, app_id, unchecked)
+        return app.post("/app/x/mailbox", body, app_id, unchecked)
 
     current = exercise_mailbox_api(call, (APP, MAILBOX_OTHER, OTHER), previous)
     if not kept:
@@ -350,28 +362,32 @@ def errors(app, tag, kept=False):
                          ({**item(f"err-absent-{tag}", None), "op": "replace", "revision": revision}, "absent"),
                          ({**item(name, None, "v2"), "op": "replace", "revision": stale}, "revision"),
                          ({"schema": ITEM, "op": "delete", "key": {"hash": name}, "revision": stale}, "revision")]:
-        error = app.refused("/v1/write", {"mutations": [body]}, 409, "conflict")
+        error = app.refused("/app/write", {"mutations": [body]}, 409, "conflict")
         require(error.get("index") == 0 and error.get("reason") == reason,
                 f"a write whose condition does not hold did not name why ({reason}): {error!r}")
     row = app.one(ITEM, {"hash": name})
     require(row and row["revision"] == revision, "a refused write changed the record")
-    for path, body in [("/v1/read", {"reads": []}), ("/v1/write", {"mutations": []}),
-                       ("/v1/write", {"mutations": [{**item(f"err-op-{tag}", None), "op": "put"}]}),
-                       ("/v1/write", {"mutations": [{"schema": ITEM, "op": "create", "key": {"hash": "x"}}]})]:
+    for path, body in [("/app/read", {"reads": []}), ("/app/write", {"mutations": []}),
+                       ("/app/write", {"mutations": [{"schema": ITEM, "op": "create", "key": {"hash": "x"}}]})]:
         # Each body breaks the contract on purpose.
         app.refused(path, body, 400, "invalid_request", unchecked=True)
+    # A name the contract does not have, a field or an operation, is unknown_fields on both sockets.
+    for path, body in [("/app/write", {"mutations": [{**item(f"err-op-{tag}", None), "op": "put"}]}),
+                       ("/app/read", {"reads": [{"kind": "key", "schema": ITEM, "key": {"hash": "x"}, "nope": 1}]})]:
+        app.refused(path, body, 400, "unknown_fields", unchecked=True)
     # A well formed write that names a field the schema does not have.
-    app.refused("/v1/write", {"mutations": [create(ITEM, {"hash": f"err-field-{tag}"}, {"nope": "x"})]},
+    app.refused("/app/write", {"mutations": [create(ITEM, {"hash": f"err-field-{tag}"}, {"nope": "x"})]},
                 400, "unknown_fields")
-    app.refused("/v1/write", {"mutations": [create(ABSENT, {"hash": "x"}, {})]}, 404, "schema_absent")
+    app.refused("/app/write", {"mutations": [create(ABSENT, {"hash": "x"}, {})]}, 404, "schema_absent")
     oversized = b'{"reads":[]}' + b" " * (8 * 1024 * 1024)
-    app.refused("/v1/read", oversized, 413, "too_large", unchecked=True)
-    pages = app.read({"schema": ABSENT, "key": {"hash": "x"}}, {"schema": ITEM, "via": "body", "range": {"hash": "x"}},
-                     {"schema": ITEM, "key": {"hash": name}})
+    app.refused("/app/read", oversized, 413, "too_large", unchecked=True)
+    pages = app.read({"kind": "key", "schema": ABSENT, "key": {"hash": "x"}}, {"kind": "range", "schema": ITEM, "via": "body", "range": {"kind": "all", "hash": "x"}},
+                     {"kind": "key", "schema": ITEM, "key": {"hash": name}})
     codes = [(page.get("error") or {}).get("code") for page in pages]
     require(codes == ["schema_absent", "invalid_request", None]
-            and all(set(page["error"]) == {"code", "message"} and page["error"]["message"] for page in pages[:2]),
+            and all(set(page["error"]) == {"code", "message", "retryable"} and page["error"]["message"]
+                    and page["error"]["retryable"] is False for page in pages[:2]),
             f"a refused read did not carry its own error in the one shape: {pages!r}")
 
 
-from app_contract_cases_ext import cleanup_launcher_dirs, ext_manifests  # noqa: E402, F401
+from app_contract_cases_ext import cleanup_launcher_dirs, ext_manifests, python_sdk  # noqa: E402, F401

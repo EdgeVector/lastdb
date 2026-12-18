@@ -24,7 +24,7 @@ pub(super) async fn member(
         return outgoing::run(ctx, client, streams).await;
     }
     let book = cited::grant_book(&ctx.store).await?;
-    let tip = format!("{:?}", book.latest().map(|tip| tip.entry_hash.to_hex()));
+    let tip = format!("{:?}", book.latest().map(|tip| tip.entry_id.to_hex()));
     if publish_state::uploads_held(id, Some(tip.as_str())) {
         // The refusal stays this database's status; only the queue positions move.
         ctx.host
@@ -43,8 +43,8 @@ pub(super) async fn member(
             status.acked,
             Some(message.clone()),
             Some(BlockedUploadStatus {
-                writer_seq: status.acked + 1,
-                authored_at_ms: None,
+                seq: status.acked + 1,
+                time_ms: None,
                 reason: message,
             }),
             false,
@@ -89,6 +89,6 @@ fn cannot_deposit(count: u64, seq: u64, singular: &str, plural: &str, roles: &st
     format!(
         "{what}, from entry {seq}: this node's role is read or removed, and the relay takes \
          entries only from a member that holds {roles}. Reading and other databases are \
-         not affected. They are uploaded when the publisher grants this node {roles} again."
+         not affected. They are uploaded when the owner grants this node {roles} again."
     )
 }

@@ -1,77 +1,52 @@
-//! The sealed identity. The seed field is not logged and has no `Debug`.
+//! The sealed identity: [`portable_formats::pairing_bundle::PairingBundle`] in one mailbox
+//! object. The seed is not logged and the bundle has no `Debug`.
+//!
+//! The bundle carries its own database rows, not this home's registry file. The sender writes
+//! the rows from its registry; the receiver writes its registry from the rows in its own home
+//! format.
 
 use std::path::Path;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use disk_format::dto_home::{DatabaseRegistryFile, RegistryReadKeyFile};
+use disk_format::dto_home::{DatabaseRegistryFile, RegistryEntryFile, RegistryReadKeyFile};
 use encrypted_mailbox::{
     AppEnvelope, Millis, NodeKey, ObjectAddress, ObjectHeader, ObjectKind, OBJECT_VERSION,
 };
 use fold_db::security::Ed25519KeyPair;
-use serde::{Deserialize, Serialize};
-use zeroize::{Zeroize, Zeroizing};
+use portable_formats::pairing_bundle::{
+    BundleError, PairingBundle, PairingDatabase, PairingReadKey, BUNDLE_VERSION,
+};
+use zeroize::Zeroizing;
 
-use super::code::now_ms;
-use super::{map_mailbox, NAMESPACE, SIZE_ERROR, VERSION};
+use super::code::{lowercase_hex32, now_ms};
+use super::{map_mailbox, INVALID, NAMESPACE, SIZE_ERROR};
 
-#[derive(Serialize, Deserialize)]
-pub(crate) struct Bundle {
-    v: u32,
-    session: String,
-    exp_ms: u64,
-    recipient: String,
-    name: String,
-    fingerprint: String,
-    account: String,
-    node_key: String,
-    seed: String,
-    databases: DatabaseRegistryFile,
-    /// When the paired device must stop using this identity, in Unix ms.
-    /// Set by `lastdb pair qr`. A bundle from `lastdb pair export` has none.
-    /// Old readers ignore the field; old bundles read as `None`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    device_expires_ms: Option<u64>,
-}
-
-impl Drop for Bundle {
-    fn drop(&mut self) {
-        self.seed.zeroize();
-        for row in &mut self.databases.databases {
-            if let RegistryReadKeyFile::Given { key, link, .. } = &mut row.read_key {
-                key.zeroize();
-                link.zeroize();
-            }
-        }
-    }
-}
+/// An opened bundle, checked against the code that asked for it.
+pub(crate) struct Bundle(PairingBundle);
 
 impl Bundle {
     pub(crate) fn name(&self) -> &str {
-        &self.name
+        &self.0.name
     }
 
     pub(crate) fn fingerprint(&self) -> &str {
-        &self.fingerprint
+        &self.0.fingerprint
     }
 
     pub(crate) fn account(&self) -> &str {
-        &self.account
+        &self.0.account
     }
 
-    pub(crate) fn node_key(&self) -> &str {
-        &self.node_key
-    }
-
-    pub(crate) fn device_expires_ms(&self) -> Option<u64> {
-        self.device_expires_ms
+    pub(crate) fn owner(&self) -> &str {
+        &self.0.owner
     }
 
     pub(crate) fn database_count(&self) -> usize {
-        self.databases.databases.len()
+        self.0.databases.len()
     }
 
     pub(crate) fn database_names(&self) -> Vec<String> {
-        self.databases
+        self.0
             .databases
             .iter()
             .filter_map(|row| row.name.clone())
@@ -79,53 +54,57 @@ impl Bundle {
             .collect()
     }
 
-    pub(crate) fn into_registry(self) -> DatabaseRegistryFile {
-        self.databases.clone()
+    /// The registry this home writes, in this build's registry format.
+    pub(crate) fn registry(&self) -> DatabaseRegistryFile {
+        registry_of(&self.0)
     }
 
     pub(crate) fn seed_bytes(&self) -> Result<Zeroizing<[u8; 32]>, String> {
-        let bytes = lowercase_hex32(&self.seed)?;
+        let bytes = Zeroizing::new(lowercase_hex32(&self.0.seed)?);
         let pair = Ed25519KeyPair::from_secret_key(bytes.as_slice())
             .map_err(|_| "pairing bundle does not match its node key".to_string())?;
-        if app_identity_crypto::hex_lower(&pair.public_key_bytes()) != self.node_key {
+        if app_identity_crypto::hex_lower(&pair.public_key_bytes()) != self.0.owner {
             return Err("pairing bundle does not match its node key".into());
         }
-        Ok(Zeroizing::new(bytes))
+        Ok(bytes)
     }
 }
 
+/// Seal this node's identity for the code `address` / `recipient`, which expires at
+/// `expires_at_ms`.
 pub(crate) fn seal_export(
     home: &Path,
     seed: &[u8; 32],
     address: ObjectAddress,
     recipient: [u8; 32],
-    exp_ms: u64,
-    device_expires_ms: Option<u64>,
+    expires_at_ms: u64,
 ) -> Result<Vec<u8>, String> {
     let pair = Ed25519KeyPair::from_secret_key(seed)
         .map_err(|_| "home identity.key is not a node seed".to_string())?;
-    let node_key = app_identity_crypto::hex_lower(&pair.public_key_bytes());
+    let owner = app_identity_crypto::hex_lower(&pair.public_key_bytes());
     let registry = crate::host::owned::wire_for_pairing(home, seed)?;
-    let name = default_name(&registry)?;
+    let databases = rows_of(&registry);
+    let name = default_name(&registry.default_id, &databases)?;
     let account = crate::profile::user_hash_from_pubkey(&pair.public_key_base64())?;
-    let bundle = Bundle {
-        v: VERSION,
+    let bundle = PairingBundle {
+        version: BUNDLE_VERSION,
         session: address.hex(),
-        exp_ms,
         recipient: app_identity_crypto::hex_lower(&recipient),
+        expires_at_ms,
         name,
         fingerprint: short_fingerprint(&pair.public_key_bytes()),
         account,
-        node_key,
+        owner,
         seed: app_identity_crypto::hex_lower(seed),
-        databases: registry,
-        device_expires_ms,
+        default_database: registry.default_id,
+        databases,
     };
+    // The header states when the object was issued; the expiry is the code's, in the bundle.
     let header = ObjectHeader {
         version: OBJECT_VERSION,
         kind: ObjectKind::Mailbox,
         address,
-        issued_at_ms: Millis::from_u64(exp_ms),
+        issued_at_ms: Millis::from_u64(now_ms()?),
     };
     seal_bundle(&header, &bundle, &recipient)
 }
@@ -135,34 +114,33 @@ pub(crate) fn open_sealed(
     secret: &[u8; 32],
     address: ObjectAddress,
     recipient: [u8; 32],
-    exp_ms: u64,
+    expires_at_ms: u64,
 ) -> Result<Bundle, String> {
-    if now_ms()? >= exp_ms {
+    if now_ms()? >= expires_at_ms {
         return Err("pairing code expired".into());
     }
     let header = encrypted_mailbox::split_object(object)
-        .map_err(|_| "pairing code is not valid".to_string())?
+        .map_err(|_| INVALID.to_string())?
         .header;
-    if header.kind != ObjectKind::Mailbox
-        || header.address != address
-        || header.issued_at_ms.get() != exp_ms
-    {
-        return Err("pairing code is not valid".into());
+    if header.kind != ObjectKind::Mailbox || header.address != address {
+        return Err(INVALID.into());
     }
     let plain = crate::mailbox::open_mailbox(object, secret).map_err(map_mailbox)?;
-    let wrapped: AppEnvelope =
-        serde_json::from_slice(&plain).map_err(|_| "pairing code is not valid".to_string())?;
+    let wrapped: AppEnvelope = serde_json::from_slice(&plain).map_err(|_| INVALID.to_string())?;
     if wrapped.app != NAMESPACE {
-        return Err("pairing code is not valid".into());
+        return Err(INVALID.into());
     }
     let bytes = Zeroizing::new(
         STANDARD
             .decode(&wrapped.plaintext)
-            .map_err(|_| "pairing code is not valid".to_string())?,
+            .map_err(|_| INVALID.to_string())?,
     );
-    let bundle: Bundle =
-        serde_json::from_slice(&bytes).map_err(|_| "pairing code is not valid".to_string())?;
-    check_bound(&bundle, address, recipient, exp_ms)?;
+    let bundle = PairingBundle::from_json(&bytes).map_err(|error| match error {
+        BundleError::TooNew(too_new) => too_new.to_string(),
+        BundleError::Invalid => INVALID.to_string(),
+    })?;
+    let bundle = Bundle(bundle);
+    check_bound(&bundle, address, recipient, expires_at_ms)?;
     Ok(bundle)
 }
 
@@ -171,9 +149,58 @@ pub(crate) fn short_fingerprint(public_key: &[u8; 32]) -> String {
     hex.get(..16).unwrap_or(&hex).to_owned()
 }
 
+fn rows_of(registry: &DatabaseRegistryFile) -> Vec<PairingDatabase> {
+    registry
+        .databases
+        .iter()
+        .map(|row| PairingDatabase {
+            id: row.id.clone(),
+            name: row.name.clone(),
+            read_key: match &row.read_key {
+                RegistryReadKeyFile::Derived => PairingReadKey::Derived,
+                RegistryReadKeyFile::Given { key, owner, link } => PairingReadKey::Given {
+                    key: key.clone(),
+                    owner: owner.clone(),
+                    link: link.clone(),
+                },
+            },
+            relay: row.relay.clone(),
+        })
+        .collect()
+}
+
+fn registry_of(bundle: &PairingBundle) -> DatabaseRegistryFile {
+    DatabaseRegistryFile {
+        format: disk_format::versions::REGISTRY_FORMAT,
+        default_id: bundle.default_database.clone(),
+        databases: bundle
+            .databases
+            .iter()
+            .filter_map(|row| {
+                let read_key = match &row.read_key {
+                    PairingReadKey::Derived => RegistryReadKeyFile::Derived,
+                    PairingReadKey::Given { key, owner, link } => RegistryReadKeyFile::Given {
+                        key: key.clone(),
+                        owner: owner.clone(),
+                        link: link.clone(),
+                    },
+                    // `PairingBundle::from_json` refuses a bundle with an unknown source.
+                    PairingReadKey::Unknown => return None,
+                };
+                Some(RegistryEntryFile {
+                    id: row.id.clone(),
+                    name: row.name.clone(),
+                    read_key,
+                    relay: row.relay.clone(),
+                })
+            })
+            .collect(),
+    }
+}
+
 fn seal_bundle(
     header: &ObjectHeader,
-    bundle: &Bundle,
+    bundle: &PairingBundle,
     recipient: &[u8; 32],
 ) -> Result<Vec<u8>, String> {
     let inner = Zeroizing::new(
@@ -208,56 +235,36 @@ fn check_bound(
     bundle: &Bundle,
     address: ObjectAddress,
     recipient: [u8; 32],
-    exp_ms: u64,
+    expires_at_ms: u64,
 ) -> Result<(), String> {
-    let recipient_hex = app_identity_crypto::hex_lower(&recipient);
-    if bundle.v != VERSION
-        || bundle.session != address.hex()
-        || bundle.exp_ms != exp_ms
-        || bundle.recipient != recipient_hex
+    let wire = &bundle.0;
+    if wire.session != address.hex()
+        || wire.expires_at_ms != expires_at_ms
+        || wire.recipient != app_identity_crypto::hex_lower(&recipient)
     {
-        return Err("pairing code is not valid".into());
+        return Err(INVALID.into());
     }
     let seed = bundle.seed_bytes()?;
     let pair = Ed25519KeyPair::from_secret_key(seed.as_slice())
         .map_err(|_| "pairing bundle does not match its node key".to_string())?;
-    if short_fingerprint(&pair.public_key_bytes()) != bundle.fingerprint {
-        return Err("pairing code is not valid".into());
+    if short_fingerprint(&pair.public_key_bytes()) != wire.fingerprint {
+        return Err(INVALID.into());
     }
-    if bundle
-        .device_expires_ms
-        .is_some_and(|expires| expires <= bundle.exp_ms)
-    {
-        return Err("pairing bundle expires before its code".into());
-    }
-    if default_name(&bundle.databases)? != bundle.name {
+    if default_name(&wire.default_database, &wire.databases)? != wire.name {
         return Err("pairing bundle name does not match its registry".into());
     }
-    crate::host::owned::validate_pairing_registry(&seed, &bundle.databases)?;
+    crate::host::owned::validate_pairing_registry(&seed, &bundle.registry())?;
     let account = crate::profile::user_hash_from_pubkey(&pair.public_key_base64())?;
-    if account != bundle.account {
-        return Err("pairing code is not valid".into());
+    if account != wire.account {
+        return Err(INVALID.into());
     }
     Ok(())
 }
 
-fn default_name(registry: &DatabaseRegistryFile) -> Result<String, String> {
-    registry
-        .databases
-        .iter()
-        .find(|row| row.id == registry.default_id)
+fn default_name(default_id: &str, rows: &[PairingDatabase]) -> Result<String, String> {
+    rows.iter()
+        .find(|row| row.id == default_id)
         .and_then(|row| row.name.clone())
         .filter(|name| !name.is_empty())
         .ok_or_else(|| "pairing bundle name does not match its registry".to_string())
-}
-
-fn lowercase_hex32(text: &str) -> Result<[u8; 32], String> {
-    if text.len() != 64
-        || !text
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return Err("pairing code is not valid".into());
-    }
-    fold_db::hex::hex_decode_array(text).ok_or_else(|| "pairing code is not valid".to_string())
 }

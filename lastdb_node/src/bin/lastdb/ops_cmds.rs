@@ -83,7 +83,7 @@ fn print_tables(
     }
 }
 
-/// One line for each phase of `/v1/write`: committed writes, mean, total, and the slowest
+/// One line for each phase of `/app/v6/write`: committed writes, mean, total, and the slowest
 /// single value of that phase.
 fn print_write_phases(value: &OpsWritePhases) {
     let writes = value.writes;

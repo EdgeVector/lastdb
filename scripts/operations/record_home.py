@@ -12,7 +12,7 @@ _OPS = Path(__file__).resolve().parent
 _SCRIPTS = _OPS.parent
 sys.path[:0] = [str(_OPS), str(_SCRIPTS)]
 from benchmarks.node import Node  # noqa: E402
-from harness import HOME_FORMAT, marker_format, poll_until  # noqa: E402
+from harness import HOME_FORMAT, marker_format, node_key, poll_until  # noqa: E402
 import v1_records as v1  # noqa: E402
 import record_app_api, record_inline_files, record_named_databases, record_runs  # noqa: E401,E402
 import record_app_api_databases, record_app_binding, record_commit_log  # noqa: E401,E402
@@ -37,7 +37,7 @@ HASH_RANGE_SCHEMAS = {"RecordByBucket"}
 
 
 def mutate(node, schema, key, values, operation="replace", revision=None):
-    """Return the revision /v1/write reported. Create does not read first.
+    """Return the revision /app/write reported. Create does not read first.
 
     A replace or delete without a revision reads the current one first.
     """
@@ -70,21 +70,6 @@ def one(node, key):
     return held(rows[0]["record"])
 
 
-def node_key(node, cli):
-    """Lowercase hex of this node's public key. The contact command reads the key file."""
-    out = node.root / "node-contact.txt"
-    result = subprocess.run(
-        [str(cli), "--data-dir", str(node.home), "share", "contact", "--out", str(out)],
-        capture_output=True, text=True, timeout=60, check=False,
-        env={**os.environ, "LASTDB_HOME": str(node.home)},
-    )
-    require(result.returncode == 0, "lastdb share contact failed: " + result.stderr)
-    key = json.loads(result.stdout)["recipient_public_key"]
-    require(isinstance(key, str) and len(key) == 64 and set(key) <= set("0123456789abcdef"),
-            "the node key is not lowercase hex")
-    return key
-
-
 def authorship(node, key, created_by, updated_by):
     # A fresh home cannot omit the keys. A create sets both, and a replace keeps
     # created_by. A record that omits them was written by an older build.
@@ -94,7 +79,7 @@ def authorship(node, key, created_by, updated_by):
 
 
 def hash_records(node, cli):
-    author = node_key(node, cli)
+    author = node_key(node.socket)
     mutate(node, "RecordById", {"hash": "one"}, {"id": "one", "bucket": "b1", "value": "v1"}, "create")
     require(one(node, "one") == {"id": "one", "bucket": "b1", "value": "v1"}, "the created record differs")
     authorship(node, "one", author, author)
@@ -204,7 +189,7 @@ def deletes(node):
 
 
 def native_status(node):
-    reply = node.call("/api/db/native-status")[0]
+    reply = node.call("/api/db/storage")[0]
     require("retry_cache" not in reply, "native status still exposes a retry cache")
     return reply["native_disk"]
 
@@ -230,8 +215,8 @@ def warm_records(node):
 
 def retention(node):
     reply = node.call("/api/db/schema-retention",
-                      {"action": "set", "schema": "RecordTtl", "ttl_seconds": TTL_SECONDS})[0]
-    require(reply["retention_policy"]["ttl_seconds"] == TTL_SECONDS, "the retention policy differs")
+                      {"action": "set", "schema": "RecordTtl", "ttl_ms": TTL_SECONDS * 1000})[0]
+    require(reply["retention_policy"]["ttl_ms"] == TTL_SECONDS * 1000, "the retention policy differs")
     for key in ["old", "kept"]:
         mutate(node, "RecordTtl", {"hash": key}, {"id": key, "bucket": "bt", "value": key}, "create")
     time.sleep(TTL_SECONDS * 3 / 4)
@@ -277,7 +262,7 @@ def main():
     node = Node(args.daemon.resolve(), args.revision, output, temporary_directory=root, environment=env)
     try:
         node.start()
-        marker = (node.store_dir() / "laststore-pack-node-v1").read_text()
+        marker = (node.store_dir() / "home-format").read_text()
         require(marker_format(marker) == HOME_FORMAT, f"the new home is not format {HOME_FORMAT}: " + repr(marker))
         install(node)
         hash_records(node, args.cli.resolve(strict=True))

@@ -7,8 +7,8 @@ use std::path::PathBuf;
 /// Switch this host to a newer LastDB program pair, safely.
 ///
 /// With no verb it installs the newest release this install may take. Exit codes:
-/// 0 upgraded or already current, 2 refused before any change, 3 rolled back,
-/// 4 needs a human, 5 busy (another upgrade holds the lock).
+/// 0 upgraded or already current, 3 rolled back, 4 needs a human, 5 busy (another upgrade
+/// holds the lock), 6 refused before any change. 2 is only a command line the parser refuses.
 #[derive(Args, Debug)]
 pub(crate) struct UpgradeArgs {
     /// Say what would happen. Change nothing.
@@ -119,19 +119,6 @@ pub(crate) enum ServiceCommand {
         json: bool,
         #[command(flatten)]
         replace: crate::launchd_labels::ReplaceArgs,
-    },
-    /// Take over an existing job once: it runs `<home>/current/lastdbd` afterwards.
-    /// This drains, stops the old daemon strictly, starts the new one and verifies it.
-    /// Nothing inside the home moves.
-    Adopt {
-        /// The label of the existing LaunchAgent, or the name of the systemd user unit.
-        #[arg(long)]
-        label: String,
-        /// Continue although the cloud backup is behind.
-        #[arg(long)]
-        accept_backup_behind: bool,
-        #[arg(long)]
-        json: bool,
     },
     /// Cleanly stop and start the installed LastDB service for this home.
     Restart {

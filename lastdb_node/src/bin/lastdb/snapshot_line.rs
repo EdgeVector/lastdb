@@ -1,5 +1,5 @@
-//! The snapshot lines of `lastdb status`, from `cloud_sync.snapshot` of `/api/status`, and the
-//! cloud storage line, from `cloud_sync.reclaim`.
+//! The snapshot lines of `lastdb status`, from `cloud_sync.snapshot` of `/api/v2/status`, and the
+//! cloud storage line, from `cloud_sync.sweep`.
 
 use lastdb_api::{StatusCloudSync, StatusSnapshot, StatusSnapshotState};
 
@@ -38,13 +38,13 @@ pub(crate) fn snapshot_lines(sync: &StatusCloudSync) -> Vec<String> {
 /// entries after it do not name. No line before the first sweep. A second line says why a sweep
 /// that is due waits, when the relay refused its drops.
 pub(crate) fn storage_lines(sync: &StatusCloudSync) -> Vec<String> {
-    let reclaim = &sync.reclaim;
+    let sweep = &sync.sweep;
     let mut lines = Vec::new();
     if let (Some(files), Some(bytes), Some(snapshot_files), Some(snapshot_bytes)) = (
-        reclaim.cloud_files,
-        reclaim.cloud_bytes,
-        reclaim.snapshot_files,
-        reclaim.snapshot_bytes,
+        sweep.cloud_files,
+        sweep.cloud_bytes,
+        sweep.snapshot_files,
+        sweep.snapshot_bytes,
     ) {
         lines.push(format!(
             "Cloud storage: {files} files, {} on the relay after the last sweep (the snapshot it kept: {snapshot_files} files, {})",
@@ -52,7 +52,7 @@ pub(crate) fn storage_lines(sync: &StatusCloudSync) -> Vec<String> {
             size(snapshot_bytes),
         ));
     }
-    if let Some(message) = &reclaim.message {
+    if let Some(message) = &sweep.message {
         lines.push(format!("Cloud storage sweep waits: {message}"));
     }
     lines
@@ -69,7 +69,7 @@ fn facts(snapshot: &StatusSnapshot) -> Option<String> {
         snapshot.files?,
         size(snapshot.bytes?),
         snapshot.relay.as_deref()?,
-        snapshot.through_seq?,
+        snapshot.last_seq?,
     ))
 }
 

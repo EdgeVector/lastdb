@@ -29,11 +29,16 @@ mod database_owned;
 mod database_routes;
 mod database_share;
 mod database_write_status;
+mod declared_members;
+#[cfg(feature = "direct-r2-dev")]
+pub mod ephemeral_r2;
 mod key_states;
 mod mutation;
 mod prepare_stop_routes;
 mod query;
 mod reply;
+#[cfg(feature = "direct-r2-dev")]
+pub mod restored_read;
 mod route_body;
 mod schema_declare;
 mod schema_names;
@@ -45,6 +50,7 @@ mod uds_conn;
 mod uds_server;
 mod wire;
 
+use database_routes::scoped;
 use reply::{error_reply, reply};
 
 pub use schema_declare::normalize_app_manifest_schema;
@@ -128,6 +134,16 @@ async fn dispatch(
     if matched.is::<MailboxRoute>() {
         return app_api::mailbox_route(req, ctx, host).await;
     }
+    if matched.is::<AppFeaturesRoute>() {
+        return call!(AppFeaturesRoute, no_body, req, |_request| Ok::<_, Error>(
+            app_api::app_features()
+        ));
+    }
+    if matched.is::<AppVersionRoute>() {
+        return call!(AppVersionRoute, no_body, req, |_request| Ok::<_, Error>(
+            app_api::app_version(host)
+        ));
+    }
     if matched.is::<AppBindRoute>() {
         // The servers answer this route with their app bindings before they dispatch.
         return error_reply(Error::new(
@@ -156,33 +172,31 @@ pub(in crate::exec) async fn node_route(
     }
     if matched.is::<StatusRoute>() {
         return call!(StatusRoute, no_body, req, |_request| status_reply::status(
-            ctx, host
+            host
         ));
     }
     if matched.is::<OpsRoute>() {
         return call!(OpsRoute, no_body, req, |_request| {
-            let up = fold_db::clock::unix_secs().saturating_sub(host.process_start_ts);
-            Ok::<_, Error>(host.ops.snapshot(up, ctx.user_id.clone()))
+            let up = fold_db::clock::unix_millis()
+                .saturating_sub(host.process_start_ts.saturating_mul(1000));
+            Ok::<_, Error>(host.ops.snapshot(up))
         });
     }
-    if matched.is::<SystemAutoIdentityRoute>() {
-        return call!(SystemAutoIdentityRoute, no_body, req, |_request| {
+    if matched.is::<SystemIdentityRoute>() {
+        return call!(SystemIdentityRoute, no_body, req, |_request| {
             let pk = host.public_key();
-            Ok::<_, Error>(lastdb_api::AutoIdentityReply {
+            Ok::<_, Error>(lastdb_api::IdentityReply {
                 user_id: pk.clone(),
                 user_hash: host.user_hash.clone(),
                 public_key: pk,
             })
         });
     }
-    if matched.is::<SystemBootIdentityRoute>() {
-        return call!(SystemBootIdentityRoute, no_body, req, |_request| Ok::<
-            _,
-            Error,
-        >(
-            lastdb_api::BootIdentityReply {
+    if matched.is::<SystemBootRoute>() {
+        return call!(SystemBootRoute, no_body, req, |_request| Ok::<_, Error>(
+            lastdb_api::BootReply {
                 pid: std::process::id(),
-                process_start_ts: host.process_start_ts,
+                process_start_ms: host.process_start_ts.saturating_mul(1000),
                 build: crate::version::build_version().to_owned(),
                 restart_cause: lastdb_api::owner::RestartCauseClean,
             }
@@ -230,157 +244,156 @@ pub(in crate::exec) async fn node_route(
     // Databases.
     let databases_route = matched.is::<DatabasesListRoute>()
         || matched.is::<DatabasesCreateRoute>()
-        || matched.is::<DatabasesAcceptRoute>()
-        || matched.database.is_some();
+        || matched.is::<DatabasesAcceptRoute>();
     if databases_route && !ctx.is_owner {
         return crate::lastdb_uds::uds_router::not_found_response();
     }
     if matched.is::<DatabasesListRoute>() {
         return call!(DatabasesListRoute, no_body, req, async |_request| {
-            database_owned::list(ctx, host)
+            database_owned::list(host)
         });
     }
     if matched.is::<DatabasesCreateRoute>() {
         let idempotency_key = req.header(IDEMPOTENCY_KEY);
         return call!(DatabasesCreateRoute, json, req, async |request| {
-            database_owned::create(request, idempotency_key, ctx, host)
+            database_owned::create(request, idempotency_key, host)
         });
     }
     if matched.is::<DatabasesAcceptRoute>() {
         return call!(DatabasesAcceptRoute, json, req, async |request| {
-            database_owned::accept(request, ctx, host)
+            database_owned::accept(request, host)
         });
-    }
-    if let Some(selector) = matched.database.as_deref() {
-        if matched.is::<DatabaseWriteStatusRoute>() {
-            return call!(DatabaseWriteStatusRoute, json, req, async |request| {
-                database_write_status::write_status(request, selector, host)
-            });
-        }
-        if matched.is::<DatabaseShareLinkRoute>() {
-            return call!(DatabaseShareLinkRoute, no_body, req, |_request| {
-                database_share::share_link(selector, ctx, host)
-            });
-        }
-        return database_routes::in_database(selector, matched, req, ctx, host).await;
     }
     store_route(matched, req, ctx, host).await
 }
 
-/// The schema and store routes. They act on the database the request runs in: the one
-/// `/api/databases/{database}/...` names, or the default database.
+/// The schema and store routes. Each acts on the database its request names (the `database`
+/// member of the body, or the `database` query parameter of a GET), or on the default
+/// database when it names none.
 pub(in crate::exec) async fn store_route(
     matched: &Matched,
     req: &UdsRequest,
     ctx: &AccessContext,
     host: &Host,
 ) -> UdsResponse {
-    if matched.is::<ListSchemasRoute>() || matched.is::<DatabaseListSchemasRoute>() {
-        return call!(DatabaseListSchemasRoute, query_params, req, |request| {
-            schema_routes::list_schemas(&request, ctx, host)
+    if matched.is::<ListSchemasRoute>() {
+        return call!(ListSchemasRoute, query_params, req, async |request| {
+            let database = request.database.clone();
+            scoped(database, false, ctx, host, async {
+                schema_routes::list_schemas(&request, host)
+            })
         });
     }
-    if matched.is::<GetSchemaRoute>() || matched.is::<DatabaseGetSchemaRoute>() {
+    if matched.is::<GetSchemaRoute>() {
         let name = matched.name.as_deref().map(wire::percent_decode);
-        return call!(DatabaseGetSchemaRoute, no_body, req, |_request| {
-            schema_routes::get_schema(name.as_deref().unwrap_or_default(), ctx, host)
+        return call!(GetSchemaRoute, query_params, req, async |request| {
+            scoped(request.database, false, ctx, host, async {
+                schema_routes::get_schema(name.as_deref().unwrap_or_default(), host)
+            })
         });
     }
-    if matched.is::<AppsDeclareSchemaRoute>() || matched.is::<DatabaseAppsDeclareSchemaRoute>() {
+    if matched.is::<AppsDeclareSchemaRoute>() {
         let caller = req.header(X_LASTDB_APP);
-        return call!(DatabaseAppsDeclareSchemaRoute, json, req, async |request| {
-            schema_declare::declare(request, caller, ctx, host)
+        return call!(AppsDeclareSchemaRoute, strict, req, async |body| {
+            let database = named(body.database.as_ref());
+            scoped(
+                database,
+                true,
+                ctx,
+                host,
+                schema_declare::declare(body, caller, host),
+            )
         });
     }
-    if matched.is::<SeedSystemSchemaRoute>() || matched.is::<DatabaseSeedSystemSchemaRoute>() {
-        return call!(DatabaseSeedSystemSchemaRoute, json, req, async |request| {
-            admin_routes::seed_system(request, ctx, host)
+    if matched.is::<SeedSystemSchemaRoute>() {
+        return call!(SeedSystemSchemaRoute, strict, req, async |body| {
+            let database = named(body.database.as_ref());
+            scoped(
+                database,
+                true,
+                ctx,
+                host,
+                admin_routes::seed_system(body, host),
+            )
         });
     }
-    if matched.is::<DropSchemaRoute>() || matched.is::<DatabaseDropSchemaRoute>() {
-        return call!(DatabaseDropSchemaRoute, json, req, async |request| {
-            schema_routes::drop_schema(request, ctx, host)
+    if matched.is::<DropSchemaRoute>() {
+        return call!(DropSchemaRoute, json, req, async |request| {
+            let database = named(request.database());
+            scoped(
+                database,
+                true,
+                ctx,
+                host,
+                schema_routes::drop_schema(request, host),
+            )
         });
     }
     db_maintenance_route(matched, req, ctx, host).await
 }
 
-/// Shed, flush, cleanup, native status, the delete ledger, retention, and the
-/// alternate-key index. They act on the database the request runs in.
-async fn db_maintenance_route(
-    matched: &Matched,
-    req: &UdsRequest,
-    ctx: &AccessContext,
-    host: &Host,
-) -> UdsResponse {
-    if matched.is::<AdminShedRoute>() || matched.is::<DatabaseAdminShedRoute>() {
-        return call!(DatabaseAdminShedRoute, no_body, req, async |_request| {
-            admin_routes::admin_shed(ctx, host)
-        });
-    }
-    if matched.is::<DbSchemasRoute>() || matched.is::<DatabaseDbSchemasRoute>() {
-        return call!(DatabaseDbSchemasRoute, no_body, req, async |_request| {
-            admin_routes::db_schemas(ctx, host)
-        });
-    }
-    if matched.is::<DbFlushRoute>() || matched.is::<DatabaseDbFlushRoute>() {
-        return call!(DatabaseDbFlushRoute, no_body, req, async |_request| {
-            admin_routes::db_flush(ctx, host)
-        });
-    }
-    if matched.is::<DbCleanupStatusRoute>() || matched.is::<DatabaseDbCleanupStatusRoute>() {
-        return call!(DatabaseDbCleanupStatusRoute, no_body, req, |_request| {
-            admin_routes::db_cleanup_status(ctx, host)
-        });
-    }
-    if matched.is::<DbCleanupRequestRoute>() || matched.is::<DatabaseDbCleanupRequestRoute>() {
-        return call!(
-            DatabaseDbCleanupRequestRoute,
-            optional_json,
-            req,
-            async |request| admin_routes::db_cleanup_request(request, ctx, host)
-        );
-    }
-    if matched.is::<DbNativeStatusGetRoute>() || matched.is::<DatabaseDbNativeStatusGetRoute>() {
-        return call!(
-            DatabaseDbNativeStatusGetRoute,
-            no_body,
-            req,
-            async |_request| {
-                admin_routes::db_native_status(
-                    lastdb_api::DbNativeStatusRequest::default(),
-                    ctx,
-                    host,
-                )
-            }
-        );
-    }
-    if matched.is::<DbNativeStatusPostRoute>() || matched.is::<DatabaseDbNativeStatusPostRoute>() {
-        return call!(
-            DatabaseDbNativeStatusPostRoute,
-            optional_json,
-            req,
-            async |request| admin_routes::db_native_status(request, ctx, host)
-        );
-    }
-    if matched.is::<DbDeleteLedgerRoute>() || matched.is::<DatabaseDbDeleteLedgerRoute>() {
-        return call!(
-            DatabaseDbDeleteLedgerRoute,
-            query_params,
-            req,
-            async |request| admin_routes::db_delete_ledger(request, ctx, host)
-        );
-    }
-    if matched.is::<DbSchemaRetentionRoute>() || matched.is::<DatabaseDbSchemaRetentionRoute>() {
-        return call!(DatabaseDbSchemaRetentionRoute, json, req, async |request| {
-            admin_routes::db_retention(request, ctx, host)
-        });
-    }
-    if matched.is::<DbAlternateIndexRoute>() || matched.is::<DatabaseDbAlternateIndexRoute>() {
-        return call!(DatabaseDbAlternateIndexRoute, json, req, async |request| {
-            alternate_index_route::db_alternate_index(request, ctx, host)
-        });
-    }
-    // Health, the binds, the app API and the schema routes are answered before a request reaches here.
-    crate::lastdb_uds::uds_router::not_found_response()
+/// The database a request body names, as the selector [`scoped`] takes.
+fn named(database: Option<&lastdb_api::DatabaseName>) -> Option<String> {
+    database.map(|name| name.0.clone())
+}
+
+// Declared after `call!` so that the module sees the macro.
+mod db_routes;
+use db_routes::db_maintenance_route;
+
+/// Exercise the regular owner schema and app record paths inside an isolated fixture host.
+#[cfg(feature = "direct-r2-dev")]
+async fn write_direct_r2_fixture_record(host: &Host) -> Result<(), String> {
+    use lastdb_api::{
+        DatabasesSchema, DeclaredField, SchemaFieldValueType, SchemaRecordKeyDefinition,
+        SchemaRecordKeyKind, SchemaRecordKeys, SeedSystemSchemaRequest,
+    };
+    let keys = SchemaRecordKeys::new(SchemaRecordKeyDefinition::new(SchemaRecordKeyKind::Hash));
+    let mut schema = DatabasesSchema::new("R2FixtureRecord".into(), keys);
+    schema.descriptive_name = Some(schema.name.clone());
+    let mut field = DeclaredField::new(SchemaFieldValueType::String);
+    field.version = Some(1);
+    schema.fields.insert("value".into(), field);
+    let mut request = SeedSystemSchemaRequest::new(schema);
+    request.isolated_copy = true;
+    admin_routes::seed_system(request, host)
+        .await
+        .map_err(|error| format!("offline fixture schema failed: {error:?}"))?;
+    app_api::write_direct_r2_fixture_record(host, None, "offline direct R2").await
+}
+
+/// Stage the offline owner snapshot, then submit one record through the app API.
+///
+/// # Errors
+/// Refuses a non-fresh home or a failed snapshot, record or bundle operation.
+#[cfg(feature = "direct-r2-dev")]
+pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String, String> {
+    crate::log_sync::direct_r2::stage_dev_genesis_fixture(root, write_direct_r2_fixture_record)
+        .await
+        .map(|(id, _lock)| id)
+}
+
+#[cfg(feature = "direct-r2-dev")]
+async fn verify_local_r2_record(host: &Host) -> Result<(), String> {
+    app_api::edit_dev_fixture(host, "offline direct R2", None).await
+}
+
+/// Exercise a single generated record on two writers and a fresh recovery device.
+///
+/// # Errors
+/// Refuses a non-disposable scope, partial publication, divergent edit or incomplete restore.
+#[cfg(feature = "direct-r2-dev")]
+pub async fn exchange_dev_fixture(root: &std::path::Path) -> Result<u64, String> {
+    run_dev_exchange(root, false).await
+}
+
+/// Run the protected exchange with an optional checkpoint after both first files.
+///
+/// # Errors
+/// Requires a fresh disposable exchange and the exact requested restore path.
+#[cfg(feature = "direct-r2-dev")]
+pub async fn run_dev_exchange(root: &std::path::Path, checkpoint: bool) -> Result<u64, String> {
+    use crate::log_sync::direct_r2::DevGenesisJournal;
+
+    DevGenesisJournal::exchange_fixture(root, checkpoint, app_api::edit_dev_fixture).await
 }

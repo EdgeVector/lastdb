@@ -1,11 +1,12 @@
-//! Explicit conversions between HTTP status types (`GET /api/status`) and
+//! Explicit conversions between HTTP status types (`GET /api/v2/status`) and
 //! versioned on-disk DTOs (`contracts/disk_format::dto_sync`).
 
 use disk_format::dto_sync::{
-    CloudUsageCountsFile, ReclaimLastFile, SnapshotKnownFile, SnapshotKnownState,
+    AsyncOpResultFile, CloudUsageCountsFile, SnapshotKnownFile, SnapshotKnownState,
+    SnapshotReportFile, SweepLastFile,
 };
 
-use super::types::{CloudUsage, ReclaimStatus, SnapshotState, SnapshotStatus};
+use super::types::{CloudUsage, SnapshotState, SnapshotStatus, SweepStatus};
 
 pub(crate) fn snapshot_state_from_disk(state: SnapshotKnownState) -> SnapshotState {
     match state {
@@ -19,7 +20,8 @@ pub(crate) fn snapshot_state_from_disk(state: SnapshotKnownState) -> SnapshotSta
 
 pub(crate) fn snapshot_state_to_disk(state: SnapshotState) -> SnapshotKnownState {
     match state {
-        SnapshotState::None => SnapshotKnownState::None,
+        // This node writes only the states it knows; it never holds Unknown.
+        SnapshotState::None | SnapshotState::Unknown => SnapshotKnownState::None,
         SnapshotState::InProgress => SnapshotKnownState::InProgress,
         SnapshotState::Published => SnapshotKnownState::Published,
         SnapshotState::Installed => SnapshotKnownState::Installed,
@@ -34,9 +36,9 @@ pub(crate) fn snapshot_from_disk(file: SnapshotKnownFile) -> SnapshotStatus {
         files: file.files,
         bytes: file.bytes,
         relay: file.relay,
-        manifest_sha256: file.manifest_sha256,
-        through_seq: file.through_seq,
-        snapshot_seq: file.snapshot_seq,
+        manifest_blob_id: file.manifest_blob_id,
+        last_seq: file.last_seq,
+        seq: file.seq,
         streams: file.streams,
         message: file.message,
     }
@@ -49,18 +51,18 @@ pub(crate) fn snapshot_to_disk(status: &SnapshotStatus) -> SnapshotKnownFile {
         files: status.files,
         bytes: status.bytes,
         relay: status.relay.clone(),
-        manifest_sha256: status.manifest_sha256.clone(),
-        through_seq: status.through_seq,
-        snapshot_seq: status.snapshot_seq,
+        manifest_blob_id: status.manifest_blob_id.clone(),
+        last_seq: status.last_seq,
+        seq: status.seq,
         streams: status.streams,
         message: status.message.clone(),
     }
 }
 
-pub(crate) fn reclaim_from_disk(file: ReclaimLastFile) -> ReclaimStatus {
-    ReclaimStatus {
+pub(crate) fn sweep_from_disk(file: SweepLastFile) -> SweepStatus {
+    SweepStatus {
         swept_at_ms: file.swept_at_ms,
-        snapshot_seq: file.snapshot_seq,
+        seq: file.seq,
         snapshot_files: file.snapshot_files,
         snapshot_bytes: file.snapshot_bytes,
         snapshot_blobs: file.snapshot_blobs,
@@ -79,10 +81,10 @@ pub(crate) fn reclaim_from_disk(file: ReclaimLastFile) -> ReclaimStatus {
     }
 }
 
-pub(crate) fn reclaim_to_disk(status: &ReclaimStatus) -> ReclaimLastFile {
-    ReclaimLastFile {
+pub(crate) fn sweep_to_disk(status: &SweepStatus) -> SweepLastFile {
+    SweepLastFile {
         swept_at_ms: status.swept_at_ms,
-        snapshot_seq: status.snapshot_seq,
+        seq: status.seq,
         snapshot_files: status.snapshot_files,
         snapshot_bytes: status.snapshot_bytes,
         snapshot_blobs: status.snapshot_blobs,
@@ -115,5 +117,70 @@ pub(crate) fn usage_from_disk(file: &CloudUsageCountsFile) -> CloudUsage {
         unconfirmed_blob_bytes: file.unconfirmed_blob_bytes,
         since_ms: file.since_ms,
         complete: file.complete,
+    }
+}
+
+/// A report the result file of a snapshot or sweep request can hold.
+pub(crate) trait AsyncReport {
+    /// The result file of the request `request` that this report answers.
+    fn result(&self, request: &str) -> AsyncOpResultFile;
+}
+
+impl AsyncReport for SnapshotReportFile {
+    fn result(&self, request: &str) -> AsyncOpResultFile {
+        AsyncOpResultFile::Snapshot {
+            request: request.to_owned(),
+            report: self.clone(),
+        }
+    }
+}
+
+impl AsyncReport for SweepLastFile {
+    fn result(&self, request: &str) -> AsyncOpResultFile {
+        AsyncOpResultFile::Sweep {
+            request: request.to_owned(),
+            report: Box::new(self.clone()),
+        }
+    }
+}
+
+/// The report a `GET /api/v2/backup/snapshot` reply carries for a stored result file.
+pub(crate) fn report_from_disk(file: AsyncOpResultFile) -> lastdb_api::BackupReport {
+    match file {
+        AsyncOpResultFile::Snapshot { request, report } => {
+            lastdb_api::BackupReport::Snapshot(lastdb_api::BackupSnapshotReport {
+                request,
+                seq: report.seq,
+                files: report.files as u64,
+                snapshot_bytes: report.snapshot_bytes,
+                uploaded_files: report.uploaded_files as u64,
+                uploaded_bytes: report.uploaded_bytes,
+                streams: report.streams as u64,
+                capture_ms: report.capture_ms,
+                upload_ms: report.upload_ms,
+            })
+        }
+        AsyncOpResultFile::Sweep { request, report } => {
+            lastdb_api::BackupReport::Sweep(lastdb_api::BackupSweepReport {
+                request,
+                swept_at_ms: report.swept_at_ms,
+                seq: report.seq,
+                snapshot_files: report.snapshot_files,
+                snapshot_bytes: report.snapshot_bytes,
+                snapshot_blobs: report.snapshot_blobs,
+                snapshot_blob_bytes: report.snapshot_blob_bytes,
+                manifest_bytes: report.manifest_bytes,
+                named_files: report.named_files,
+                named_bytes: report.named_bytes,
+                missing_files: report.missing_files,
+                entries: report.entries,
+                entry_bytes: report.entry_bytes,
+                cloud_files: report.cloud_files,
+                cloud_bytes: report.cloud_bytes,
+                dropped_files: report.dropped_files,
+                released_bytes: report.released_bytes,
+                message: report.message,
+            })
+        }
     }
 }

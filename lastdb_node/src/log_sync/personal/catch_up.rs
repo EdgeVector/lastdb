@@ -34,7 +34,7 @@
 //!    the relay confirmed, each unsent entry with its sealed file, and a member's rows of its
 //!    own proposals. Then the mark says `replacing`.
 //! 3. Mark the move as begun. The start opens the stores again, and the open moves the marker,
-//!    `disk-run` and `disk-cas` of the installed files into the store's folder first.
+//!    `records` and `blobs` of the installed files into the store's folder first.
 //! 4. Adopt: the store takes an author stream of its own, must hold exactly the snapshot's
 //!    positions, and holds the kept stream again (`adopt_restored_snapshot`). Then the mark
 //!    says `applying`.
@@ -42,7 +42,7 @@
 //!    entries of any stream, and apply the unsent entries from the spool the same way. Then the
 //!    mark goes. The normal sender sends the spool in the next turn.
 //!    The start does not serve the database before this ends while the relay answers. When
-//!    the relay cannot be reached the node serves the store as it is, `/api/status` says so,
+//!    the relay cannot be reached the node serves the store as it is, `/api/v2/status` says so,
 //!    and a turn reads on (`replace::finish`).
 //!
 //! A stop at any point leaves the mark, and the next start goes on: from `behind` it starts
@@ -68,7 +68,7 @@ mod mark;
 mod replace;
 pub(in crate::log_sync) use join::{abandon as abandon_join, prepare as prepare_join, Asked};
 use keep::keep;
-pub(super) use mark::{has_mark, is_replacing, replacing_birth};
+pub(super) use mark::{has_mark, is_replacing, replacing_creation};
 use mark::{now_ms, read_mark, show, write_mark, Mark};
 pub(super) use replace::pull_tail;
 use replace::{adopt_and_apply, finish, hand_over};
@@ -133,7 +133,7 @@ fn retry_ms() -> u64 {
     u64::try_from(RETRY.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// The publisher erased what the relay held of the database (`database.reset`, for a copied
+/// The owner erased what the relay held of the database (`database.reset`, for a copied
 /// home): nothing on the relay is ahead of this store any more, so a `behind` mark has nothing
 /// to catch up to and goes. A mark in `replacing` or `applying` stays: those steps already
 /// changed the store, and only their own end clears them.
@@ -227,7 +227,7 @@ pub(super) async fn start(
         Some(Mark::Replacing { .. })
             if place
                 .staging()
-                .join(fold_db::storage::disk_pack::NODE_MARKER)
+                .join(fold_db::storage::disk_pack::LAYOUT_FILE)
                 .exists() =>
         {
             Some(Mark::Behind {
@@ -237,7 +237,7 @@ pub(super) async fn start(
         }
         found => found,
     };
-    // A mark that an earlier run of the node left is in `/api/status` from here on.
+    // A mark that an earlier run of the node left is in `/api/v2/status` from here on.
     if let Some(mark) = &found {
         show(host, &id, mark);
     }
@@ -307,6 +307,59 @@ pub(super) async fn start(
     hand_over(host, &id, place)
 }
 
+/// The start of the refusal of a snapshot that would move a database back.
+const ROLLBACK: &str = "the snapshot would move this database back";
+
+/// The rollback check of a restore: a snapshot never moves a database back. It is refused when
+/// its snapshot sequence is below the one this device already installed or published (the
+/// `snapshot-known.json` record of the same relay), or when it holds any stream other than the
+/// creation stream and this device's own behind the head row this store applied. The own stream is
+/// kept apart (`keep`) and its check follows. A device with no store and no record (a fresh
+/// device) has nothing to compare: the check passes.
+async fn refuse_rollback(
+    ctx: &Ctx<'_>,
+    base: &super::snapshot_restore::SnapshotBase,
+) -> Result<(), String> {
+    let origin = super::snapshot_known::origin(&base.relay);
+    let floor = super::snapshot_known::known_checked(&ctx.host.home, &ctx.database_id)?
+        .filter(|status| status.relay.as_deref() == Some(origin.as_str()))
+        .and_then(|status| status.seq)
+        .unwrap_or(0);
+    // A proof build stands in for a device that holds a newer snapshot than the relay serves.
+    #[cfg(feature = "proof-future-label")]
+    let floor = floor.max(crate::log_sync::proof_future::known_snapshot(
+        ctx.host,
+        &ctx.database_id,
+    ));
+    if base.seq < floor {
+        return Err(format!(
+            "{ROLLBACK}: the relay's newest snapshot is {}, and this device already holds \
+             snapshot {floor}",
+            base.seq
+        ));
+    }
+    let heads = ctx
+        .runtime
+        .stream_head_rows()
+        .await
+        .map_err(|error| format!("the stream heads could not be read: {error}"))?;
+    let creation = format!("{}:{}", ctx.owner_hex, ctx.creation_device_hex);
+    for (stream, head) in &heads {
+        if head.seq == 0 || *stream == creation || *stream == ctx.own_stream {
+            continue;
+        }
+        let held = base.through_of(stream).unwrap_or(0);
+        if held < head.seq {
+            return Err(format!(
+                "{ROLLBACK}: the snapshot holds stream {stream} through {held}, and this store \
+                 applied it through {}",
+                head.seq
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Steps 1 and 2: install the newest snapshot beside the store, and keep the own stream. Then
 /// the mark says `replacing`.
 async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(), String> {
@@ -323,6 +376,7 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
             "{BEHIND_THE_TRIM}: the relay holds no snapshot of this database"
         ));
     };
+    refuse_rollback(ctx, &base).await?;
     let relay = streams
         .iter()
         .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex));
@@ -340,7 +394,7 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
     let mark = Mark::Replacing {
         own,
         base: Some(Box::new(base)),
-        birth: None,
+        creation: None,
     };
     write_mark(ctx.host, id, &mark)
 }

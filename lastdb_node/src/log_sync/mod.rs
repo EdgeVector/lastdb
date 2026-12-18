@@ -21,8 +21,8 @@
 //! Every payload is sealed before it is signed, so the relay cannot read it. The
 //! relay is a mailbox that checks grants but never decides what counts.
 
-pub(crate) mod birth {
-    pub(crate) use crate::database_birth::mint;
+pub(crate) mod creation {
+    pub(crate) use crate::database_creation::mint;
 }
 mod blob_transfer;
 mod chain_author;
@@ -30,6 +30,8 @@ pub(crate) mod chain_error;
 pub(crate) mod chain_grant;
 pub(crate) mod chain_read;
 mod chain_renewal;
+#[cfg(feature = "direct-r2-dev")]
+pub mod direct_r2;
 pub(crate) mod grant_operation;
 pub(crate) mod publication;
 mod device {
@@ -38,6 +40,8 @@ mod device {
 mod incorporate;
 mod incorporate_publish;
 mod personal;
+#[cfg(feature = "proof-future-label")]
+mod proof_future;
 mod proposal;
 mod publish_state;
 mod record_files;
@@ -51,19 +55,25 @@ mod wake;
 
 use std::sync::Arc;
 
-use cloud_backup_protocol::Digest;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::Schema;
+use lastdb_cloud_api::scalar::Digest;
 
 pub use crate::cloud::{explicit_relay_url, relay_base_url};
+pub(crate) use personal::hold::write_refusal;
+#[cfg(feature = "embedded")]
+pub(crate) use personal::snapshot_uploading;
 #[cfg(feature = "embedded")]
 pub(crate) use personal::stop_snapshot_lanes_for_home;
 pub(crate) use personal::{
-    erase_database_copy, held, holds_birth, known_snapshot, last_reclaim, reclaim_status,
-    request_reclaim, request_snapshot, request_snapshot_erasing, snapshot_status, write_path,
-    WritePath, SNAPSHOT_NOT_ADMITTED,
+    erase_database_copy, held, holds_creation, known_snapshot, last_sweep, request_snapshot,
+    request_snapshot_erasing, request_sweep, snapshot_status, sweep_status, write_path, WritePath,
+    SNAPSHOT_NOT_ADMITTED,
 };
-pub use personal::{restore_databases, RestoreReport, SnapshotBase};
+// publish_and_sweep is the only caller. The shipping lib has no embedded feature.
+#[cfg(feature = "embedded")]
+pub(crate) use personal::pending;
+pub use personal::{account_databases, restore_databases, RestoreReport, SnapshotBase};
 // A member's proposal: the owner socket's write call, and the embedded node's record write.
 pub(crate) use proposal::submit as submit_share_write;
 // The owner socket is the only caller. An embedded or iOS build has no socket.
@@ -98,17 +108,10 @@ pub(crate) fn database_relay_url(
                 return Some(url.to_owned());
             }
             let opened = crate::share_link::open(link).ok()?;
-            if opened.database_id() != entry.id || opened.publisher_hex() != owner {
+            if opened.database_id() != entry.id || opened.owner_hex() != owner {
                 return None;
             }
-            let env = opened.environment();
-            let configured = crate::profile::endpoints::cloud_api_url_for(env)
-                .trim()
-                .trim_end_matches('/');
-            if !configured.is_empty() {
-                return Some(configured.to_owned());
-            }
-            crate::cloud::saved_relay_url_for_environment(&host.home, env)
+            Some(opened.relay().to_owned())
         }
     }
 }
@@ -137,6 +140,10 @@ pub(crate) fn has_any_relay(host: &crate::host::Host) -> bool {
 /// not finish: the error of the default database as it is, and the error of any other database
 /// after its id.
 pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
+    #[cfg(feature = "direct-r2-dev")]
+    if host.direct_r2 {
+        return direct_r2::flush(host).await;
+    }
     let mut clients: std::collections::BTreeMap<String, relay::RelayClient> =
         std::collections::BTreeMap::new();
     let mut any_connected = has_any_relay(host);
@@ -187,8 +194,13 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
 /// the host boots and before it serves. Any database still holding `Mark::Replacing` after
 /// this step — including on an offline start without a relay — is kept closed.
 pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {
+    if host.direct_r2 {
+        return;
+    }
     let failures = personal::catch_up_at_start(host).await;
     personal::settle_replacing_at_start(host, &failures).await;
+    // A database that waits for a newer LastDB refuses local writes from the first request.
+    personal::hold::derive_at_start(host).await;
 }
 pub use spawn::{note_write, spawn, sync_changed, sync_once, Versions};
 
@@ -199,6 +211,8 @@ pub(crate) fn note_database_behind(host: &crate::host::Host, database_id: &str) 
     personal::note_behind(host, database_id);
 }
 pub(crate) use waiting::{open_waiting, Waited};
+#[cfg(feature = "embedded")]
+pub(crate) use wake::await_until;
 pub use wake::request_wake;
 pub(crate) use wake::{wake_for_read, wake_loop, wake_retry_now};
 

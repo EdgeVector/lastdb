@@ -25,7 +25,7 @@
 //!
 //! The file is the one record. It is written whole with a rename after each relay answer:
 //!
-//! - an entry is counted at most once, by the highest `writer_seq` counted on its stream
+//! - an entry is counted at most once, by the highest `seq` counted on its stream
 //!   (`streams`). The sender keeps a signed batch until the spool confirms it, so after a kill -9 the
 //!   same bytes are sent again, the relay answers `duplicate`, and the entry is counted then if it was
 //!   not before;
@@ -182,20 +182,15 @@ impl Ledger {
         for entry in entries {
             let entry = entry.borrow();
             let header = entry.header();
-            let counted = saved
-                .streams
-                .entry(header.device_id.to_string())
-                .or_insert(0);
-            if header.writer_seq <= *counted {
+            let counted = saved.streams.entry(header.stream.to_string()).or_insert(0);
+            if header.seq <= *counted {
                 continue;
             }
-            *counted = header.writer_seq;
+            *counted = header.seq;
             let entry_len = if in_segment {
                 0
             } else {
-                serde_json::to_vec(entry)
-                    .map_err(|_| "cannot measure an entry")?
-                    .len() as u64
+                entry.frame().len() as u64
             };
             saved.usage.entries = saved.usage.entries.saturating_add(1);
             saved.usage.entry_bytes = saved.usage.entry_bytes.saturating_add(entry_len);
@@ -212,7 +207,7 @@ impl Ledger {
     pub(super) fn complete_pending_blob(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
         bytes: u64,
     ) -> Result<(), String> {
         let _guard = lock();
@@ -220,7 +215,7 @@ impl Ledger {
         else {
             return Ok(());
         };
-        if saved.pending.remove(sha256).is_none() {
+        if saved.pending.remove(blob_id).is_none() {
             return Ok(());
         }
         saved.usage.blobs = saved.usage.blobs.saturating_add(1);
@@ -232,13 +227,13 @@ impl Ledger {
     pub(super) fn blob_begins(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
         bytes: u64,
     ) -> Result<(), String> {
         let _guard = lock();
         let mut saved = load(&self.home, database_id, self.acked(database_id))?;
-        if !saved.pending.contains_key(sha256) {
-            saved.pending.insert(sha256.to_owned(), bytes);
+        if !saved.pending.contains_key(blob_id) {
+            saved.pending.insert(blob_id.to_owned(), bytes);
             store(&self.home, database_id, &mut saved)?;
         }
         Ok(())
@@ -248,13 +243,13 @@ impl Ledger {
     pub(super) fn blob_ends(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
         bytes: u64,
         counted: bool,
     ) -> Result<(), String> {
         let _guard = lock();
         let mut saved = load(&self.home, database_id, self.acked(database_id))?;
-        if saved.pending.remove(sha256).is_none() {
+        if saved.pending.remove(blob_id).is_none() {
             // A listing confirmed it already, or another commit of the same blob ended first.
             return Ok(());
         }

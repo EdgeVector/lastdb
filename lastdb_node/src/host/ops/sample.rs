@@ -23,12 +23,12 @@ pub(super) struct CallMark {
     count: u64,
     items: u64,
     total_ns: u64,
-    refused: [u64; 8],
+    refused: [u64; 7],
     pub(super) recent_slowest_ns: u64,
 }
 
 impl Ops {
-    /// The requests completed since the previous call, in the shape of `GET /api/ops`. Only
+    /// The requests completed since the previous call, in the shape of `GET /api/v2/ops`. Only
     /// rows with a new request appear. `slowest_ns` of a call row and of a write phase is the
     /// slowest single value since the previous call. `write_phases` is `None` when no write
     /// committed since then.

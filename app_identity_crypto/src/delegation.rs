@@ -6,26 +6,25 @@ use crate::{
 };
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-pub use lastdb_cloud_api::registry::{PublisherDelegation, PUBLISHER_DELEGATION_KIND};
-use serde_json::{json, Value};
+pub use lastdb_cloud_api::registry::{
+    PublisherDelegation, PublisherDelegationStatement, PUBLISHER_DELEGATION_KIND,
+};
+use serde::Serialize;
 
-/// Build the canonical JSON statement signed by the root publisher key to delegate
+fn canonicalize_typed<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
+    let as_value = serde_json::to_value(value).map_err(|e| e.to_string())?;
+    canonicalize(&as_value).map_err(|e| e.to_string())
+}
+
+/// Build the canonical statement signed by the root publisher key to delegate
 /// listing signatures to `delegate_key` (optionally scoped to `app_id`).
 #[must_use]
 pub fn delegation_statement(
     publisher_key: &str,
     delegate_key: &str,
     app_id: Option<&str>,
-) -> Value {
-    let mut statement = json!({
-        "kind": PUBLISHER_DELEGATION_KIND,
-        "publisher_key": publisher_key,
-        "delegate_key": delegate_key,
-    });
-    if let Some(app_id) = app_id {
-        statement["app_id"] = json!(app_id);
-    }
-    statement
+) -> PublisherDelegationStatement {
+    PublisherDelegationStatement::v1(publisher_key, delegate_key, app_id)
 }
 
 /// Sign a [`PublisherDelegation`] under `root_key` authorizing `delegate_key` to sign
@@ -47,7 +46,7 @@ pub fn sign_delegation(
     let root_b64 = BASE64.encode(root_vk.as_bytes());
     let delegate_b64 = BASE64.encode(delegate_key.as_bytes());
     let statement = delegation_statement(&root_b64, &delegate_b64, app_id);
-    let bytes = canonicalize(&statement).map_err(|e| e.to_string())?;
+    let bytes = canonicalize_typed(&statement)?;
     let sig = sign(root_key, &bytes);
     Ok(PublisherDelegation {
         delegate_key: delegate_b64,
@@ -99,7 +98,7 @@ pub fn verify_delegation(
         &delegation.delegate_key,
         delegation.app_id.as_deref(),
     );
-    let bytes = canonicalize(&statement).map_err(|e| e.to_string())?;
+    let bytes = canonicalize_typed(&statement)?;
     verify(&root_vk, &sig, &bytes)
         .map_err(|_| "publisher delegation signature does not verify".to_owned())?;
     Ok(delegate_vk)

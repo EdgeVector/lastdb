@@ -123,8 +123,6 @@ pub fn valid_selector(selector: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Matched {
     pub info: &'static RouteInfo,
-    /// The `{database}` path segment.
-    pub database: Option<String>,
     /// The `{name}` path segment, as sent (percent-encoded).
     pub name: Option<String>,
 }
@@ -154,16 +152,11 @@ fn match_path(info: &'static RouteInfo, segments: &[&str]) -> Option<Matched> {
     if template.len() != segments.len() {
         return None;
     }
-    let mut matched = Matched {
-        info,
-        database: None,
-        name: None,
-    };
+    let mut matched = Matched { info, name: None };
     for (want, got) in template.iter().zip(segments) {
         match *want {
-            "{database}" if valid_selector(got) => matched.database = Some((*got).to_owned()),
             "{name}" if !got.is_empty() => matched.name = Some((*got).to_owned()),
-            "{database}" | "{name}" => return None,
+            "{name}" => return None,
             literal if literal == *got => {}
             _ => return None,
         }
@@ -171,16 +164,31 @@ fn match_path(info: &'static RouteInfo, segments: &[&str]) -> Option<Matched> {
     Some(matched)
 }
 
-/// Route one request through the contract's route list.
+/// Route one request through the contract's route list. A path in an old alias form
+/// (`lastdb_api::route::ROUTE_ALIASES`) is routed as its current path.
 pub fn route(req: &UdsRequest) -> Routed {
     let path = req.target.split(['?', '#']).next().unwrap_or(&req.target);
+    match route_path(path, &req.method) {
+        Routed::NotFound => lastdb_api::route::resolve_alias(path)
+            .map_or(Routed::NotFound, |current| {
+                route_path(&current, &req.method)
+            }),
+        routed => routed,
+    }
+}
+
+/// The message of the 404 for a path that is no route. Clients that talk to daemons of other
+/// builds (the home copy and the upgrade steps) read it to try the alias form of a path.
+pub const UNKNOWN_ROUTE: &str = "no route has this path";
+
+fn route_path(path: &str, method: &str) -> Routed {
     let segments: Vec<&str> = path.split('/').collect();
     let mut allow: Vec<&'static str> = Vec::new();
     for info in ROUTES {
         let Some(matched) = match_path(info, &segments) else {
             continue;
         };
-        if info.method.as_str() == req.method {
+        if info.method.as_str() == method {
             return Routed::Route(matched);
         }
         if !allow.contains(&info.method.as_str()) {
@@ -207,20 +215,6 @@ fn instance_id() -> &'static str {
     })
 }
 
-fn capabilities_map() -> std::collections::BTreeMap<String, bool> {
-    lastdb_api::version::CAPABILITIES
-        .iter()
-        .map(|&name| (name.to_owned(), true))
-        .collect()
-}
-
-fn extensions_vec() -> Vec<String> {
-    lastdb_api::version::EXTENSIONS
-        .iter()
-        .map(|&name| name.to_owned())
-        .collect()
-}
-
 fn json_200<T: serde::Serialize>(body: &T) -> UdsResponse {
     let bytes = serde_json::to_vec(body).unwrap_or_default();
     UdsResponse::new(200, "OK", bytes).with_header("Content-Type", "application/json")
@@ -236,19 +230,16 @@ pub fn health_response(requires_recovery: bool) -> UdsResponse {
     json_200(&lastdb_api::HealthOkReply {
         status: lastdb_api::owner::HealthStatusOk,
         api_version: API_VERSION,
-        capabilities: capabilities_map(),
-        extensions: extensions_vec(),
+        extensions: lastdb_api::Extension::ALL.to_vec(),
         instance_id: instance_id().to_owned(),
     })
 }
 
 pub fn version_response() -> UdsResponse {
     json_200(&lastdb_api::VersionReply {
-        ok: true,
         api_version: API_VERSION,
         build: crate::version::build_version().to_owned(),
-        capabilities: capabilities_map(),
-        extensions: extensions_vec(),
+        extensions: lastdb_api::Extension::ALL.to_vec(),
         instance_id: instance_id().to_owned(),
         app_api_version: crate::version::APP_API_VERSION,
     })
@@ -256,18 +247,14 @@ pub fn version_response() -> UdsResponse {
 
 pub fn method_not_allowed_response(allow: &str) -> UdsResponse {
     envelope_response(
-        405,
+        400,
         Error::new(
             ErrorCode::InvalidRequest,
             format!("method not allowed; this path takes {allow}"),
         ),
     )
-    .with_header("Allow", allow.to_owned())
 }
 
 pub fn not_found_response() -> UdsResponse {
-    envelope_response(
-        404,
-        Error::new(ErrorCode::NotFound, "no route has this path"),
-    )
+    envelope_response(404, Error::new(ErrorCode::NotFound, UNKNOWN_ROUTE))
 }

@@ -9,11 +9,11 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::Value;
+use mutation_log::{label, SignedEntry};
 
 use crate::{
-    BlobDropRequest, ErrorAnswer, ErrorCode, StreamPosition, MAX_DROP_DIGESTS, MAX_DROP_HEADS,
-    MINIMUM_PROTOCOL_VERSION,
+    BlobDropRequest, ErrorAnswer, ErrorCode, StoredItem, StreamPosition, MAX_DROP_DIGESTS,
+    MAX_DROP_HEADS, MINIMUM_PROTOCOL_VERSION,
 };
 
 /// A refusal by a protocol rule: the code and the field of the error answer.
@@ -85,59 +85,66 @@ pub fn is_hex64(s: &str) -> bool {
 pub enum TrimItem<'a> {
     /// A log segment: a run of sealed entries of a device stream, held in one blob.
     Segment,
-    /// An inline signed entry: the JSON of `mutation_log::SignedEntry`.
-    Entry(&'a Value),
+    /// An inline signed entry.
+    Entry(&'a SignedEntry),
 }
 
 impl<'a> TrimItem<'a> {
-    /// The item of a stored JSON value. A segment item is `{"segment": {...}}`; a signed entry
-    /// never has a top-level `segment` field.
+    /// The item of a stored row.
     #[must_use]
-    pub fn of(stored: &'a Value) -> Self {
-        if stored.get("segment").is_some() {
-            Self::Segment
-        } else {
-            Self::Entry(stored)
+    pub fn of(stored: &'a StoredItem) -> Self {
+        match stored {
+            StoredItem::Segment(_) => Self::Segment,
+            StoredItem::Entry(entry) => Self::Entry(entry),
         }
     }
 
-    fn kind(self) -> Option<&'a str> {
-        match self {
-            Self::Segment => None,
-            Self::Entry(entry) => entry.get("kind").and_then(Value::as_str),
-        }
-    }
-
-    /// Whether the item is the `birth` entry of a database.
+    /// Whether the item is the creation of a database.
     #[must_use]
-    pub fn is_birth(self) -> bool {
-        self.kind() == Some("birth")
+    pub const fn is_creation(self) -> bool {
+        matches!(self, Self::Entry(SignedEntry::Creation { .. }))
     }
 }
 
 /// May a trim drop this stored item?
 ///
-/// On a device stream that a snapshot covers (`snapshot_stream` false): a `data` or `schema`
-/// entry with the namespace `sealed` (a member's proposal is sealed `data`), a segment, and the
-/// owner's `grant`, `heads`, `relays` and `blob_delete` entries, which the snapshot carries as
-/// signed-log rows. On the snapshot stream: only `snapshot` entries. Never a `birth` or a
-/// `bundle`. A relay refuses the call for an item this function does not permit (403
+/// On a device stream that a snapshot covers (`snapshot_stream` false): a data entry or a
+/// proposal (both are sealed), a segment, the owner's grant and heads entries, which the
+/// snapshot carries as signed-log rows, and an entry of a kind this build does not know. On the
+/// snapshot stream: only snapshot entries, whether the relay reads them or not (below). Never
+/// the creation. A relay refuses the call for an item this function does not permit (403
 /// `forbidden`, field `namespace`).
+///
+/// An entry of a kind the relay does not know goes by the same rule as the entries it knows:
+/// only the owner trims, only with a snapshot entry the relay accepts, and only up to the
+/// position of the stream that the snapshot names. So it is dropped only by a trim whose
+/// position is at or after it. The relay cannot check more of it, and does not try.
+///
+/// On the snapshot stream that rule covers a snapshot entry the relay cannot read: a frame
+/// labelled `log.snapshot` whose `needs` is above the relay's build. The label is in the clear
+/// header, and a trim of the snapshot stream drops only the entries before the snapshot entry it
+/// names, which the relay accepts. So such an entry goes only when a later snapshot the relay
+/// reads supersedes it. A frame of any other label on the snapshot stream still stays.
 #[must_use]
 pub fn trim_permits(snapshot_stream: bool, item: TrimItem<'_>) -> bool {
     let TrimItem::Entry(entry) = item else {
         // A segment holds sealed entries of a device stream.
         return !snapshot_stream;
     };
-    let kind = item.kind();
     if snapshot_stream {
-        return kind == Some("snapshot");
+        return match entry {
+            SignedEntry::Snapshot { .. } => true,
+            SignedEntry::NotUnderstood { label: name, .. } => name.as_str() == label::LOG_SNAPSHOT,
+            _ => false,
+        };
     }
-    match kind {
-        Some("data" | "schema") => entry.get("namespace").and_then(Value::as_str) == Some("sealed"),
-        Some("grant" | "heads" | "relays" | "blob_delete") => true,
-        _ => false,
-    }
+    matches!(
+        entry,
+        SignedEntry::Data { .. }
+            | SignedEntry::Grant { .. }
+            | SignedEntry::Heads { .. }
+            | SignedEntry::NotUnderstood { .. }
+    )
 }
 
 /// The refusal for a stored item that [`trim_permits`] does not permit.
@@ -154,9 +161,9 @@ pub struct Holder<'a> {
     pub first_seq: u64,
     /// The last sequence number the item covers: its own for an entry.
     pub last_seq: u64,
-    /// The entry hash of the last entry the item covers: computed for an entry, the publisher's
+    /// The entry id of the last entry the item covers: computed for an entry, the owner's
     /// statement for a segment. `None` when the relay cannot say it.
-    pub last_hash: Option<&'a str>,
+    pub last_entry_id: Option<&'a str>,
 }
 
 /// Where the trim of one stream to a position ends.
@@ -171,10 +178,10 @@ pub enum TrimStop {
 }
 
 /// Where the trim of a stream to `through` ends. `holder` is the first item stored at or above
-/// `through`, and `expect` the entry hash the snapshot names for `through` (none on the snapshot
+/// `through`, and `expect` the entry id the snapshot names for `through` (none on the snapshot
 /// stream, whose positions the caller takes from the named entry itself).
 ///
-/// - The holder ends at `through`: it must be the entry the snapshot names, so its hash must be
+/// - The holder ends at `through`: it must be the entry the snapshot names, so its id must be
 ///   `expect`.
 /// - The holder is a segment that holds `through` and ends above it: the segment stays and
 ///   nothing is checked against it.
@@ -191,7 +198,7 @@ pub fn trim_stop(
         return Err(refused);
     };
     if holder.last_seq == through {
-        if expect.is_some_and(|want| holder.last_hash != Some(want)) {
+        if expect.is_some_and(|want| holder.last_entry_id != Some(want)) {
             return Err(refused);
         }
         return Ok(TrimStop::At);
@@ -202,17 +209,17 @@ pub fn trim_stop(
     Err(refused)
 }
 
-/// The birth never goes. `first` is the item stored at sequence number 1 of a stream that no trim
+/// The creation never goes. `first` is the item stored at sequence number 1 of a stream that no trim
 /// has dropped anything from (`None` when there is none, or the stream has a floor), and `stop`
 /// the sequence number the trim of the stream would end at.
 ///
-/// `Ok(true)`: the stream starts with the birth and the trim would drop nothing else, so the
-/// stream is left exactly as it is: no floor, and a read from 1 still returns the birth.
-/// `Ok(false)`: the stream does not start with the birth. A trim that would drop the birth
+/// `Ok(true)`: the stream starts with the creation and the trim would drop nothing else, so the
+/// stream is left exactly as it is: no floor, and a read from 1 still returns the creation.
+/// `Ok(false)`: the stream does not start with the creation. A trim that would drop the creation
 /// together with later entries is refused (403 `forbidden`, field `namespace`), because a floor
-/// would hide the birth.
-pub fn trim_keeps_birth(first: Option<TrimItem<'_>>, stop: u64) -> Result<bool, Refusal> {
-    if !first.is_some_and(TrimItem::is_birth) {
+/// would hide the creation.
+pub fn trim_keeps_creation(first: Option<TrimItem<'_>>, stop: u64) -> Result<bool, Refusal> {
+    if !first.is_some_and(TrimItem::is_creation) {
         return Ok(false);
     }
     if stop > 1 {
@@ -222,64 +229,64 @@ pub fn trim_keeps_birth(first: Option<TrimItem<'_>>, stop: u64) -> Result<bool, 
 }
 
 impl BlobDropRequest {
-    /// The form of a `blob.drop` of the publisher `publisher` (its node key, 64 hex), before a
+    /// The form of a `blob.drop` of the owner `owner` (its signer key, 64 hex), before a
     /// relay reads anything. A refusal is 400 `invalid_request` with the field named here:
     ///
     /// - `database_id`: not 64 hex;
-    /// - `snapshot`: a stream of another writer or with the publisher named (the snapshot stream
-    ///   is the publisher's, and the publisher is implicit), a `device_id` that is not 64 hex, or
-    ///   no entry (`writer_seq` 0);
+    /// - `snapshot`: a stream of another signer or with the owner named (the snapshot stream
+    ///   is the owner's, and the owner is implicit), a `stream` that is not 64 hex, or
+    ///   no entry (`seq` 0);
     /// - `heads`: more than [`MAX_DROP_HEADS`], a head with no entry, an id that is not 64 hex,
-    ///   the publisher named as `writer_key`, the snapshot stream, or a stream named twice;
+    ///   the owner named as `signer`, the snapshot stream, or a stream named twice;
     /// - `sha256`: none, more than [`MAX_DROP_DIGESTS`], not 64 hex, or a digest named twice.
-    pub fn check(&self, publisher: &str) -> Result<(), Refusal> {
+    pub fn check(&self, owner: &str) -> Result<(), Refusal> {
         if !is_hex64(&self.database_id) {
             return Err(Refusal::invalid("database_id"));
         }
-        if !is_hex64(&self.snapshot.device_id)
-            || self.snapshot.writer_key.is_some()
-            || self.snapshot.writer_seq == 0
+        if !is_hex64(&self.snapshot.stream)
+            || self.snapshot.signer.is_some()
+            || self.snapshot.seq == 0
         {
             return Err(Refusal::invalid("snapshot"));
         }
         let mut streams = BTreeSet::new();
         let heads_fit = self.heads.len() <= MAX_DROP_HEADS
             && self.heads.iter().all(|head| {
-                is_hex64(&head.device_id)
-                    && head.writer_seq > 0
+                is_hex64(&head.stream)
+                    && head.seq > 0
                     && head
-                        .writer_key
+                        .signer
                         .as_deref()
-                        .is_none_or(|key| is_hex64(key) && key != publisher)
-                    && (head.writer_key.is_some() || head.device_id != self.snapshot.device_id)
-                    && streams.insert((head.writer_or(publisher), head.device_id.as_str()))
+                        .is_none_or(|key| is_hex64(key) && key != owner)
+                    && (head.signer.is_some() || head.stream != self.snapshot.stream)
+                    && streams.insert((head.signer_or(owner), head.stream.as_str()))
             });
         if !heads_fit {
             return Err(Refusal::invalid("heads"));
         }
         let mut digests = BTreeSet::new();
-        let digests_fit = !self.sha256.is_empty()
-            && self.sha256.len() <= MAX_DROP_DIGESTS
+        let digests_fit = !self.blob_id.is_empty()
+            && self.blob_id.len() <= MAX_DROP_DIGESTS
             && self
-                .sha256
+                .blob_id
                 .iter()
                 .all(|digest| is_hex64(digest) && digests.insert(digest.as_str()));
         if !digests_fit {
-            return Err(Refusal::invalid("sha256"));
+            return Err(Refusal::invalid("blob_id"));
         }
         Ok(())
     }
 
     /// The streams a `blob.drop` is conditional on, each with the field of its 409 `heads`: the
-    /// snapshot stream first (`snapshot`), then each listed stream of the publisher (`heads`).
+    /// snapshot stream first (`snapshot`), then each listed stream of the owner (`heads`).
     ///
-    /// Only the publisher's own streams are a condition. A head on another writer's stream (a
+    /// Only the owner's own streams are a condition. A head on another signer's stream (a
     /// member of a shared database) is checked for form by [`Self::check`] and is no condition:
     /// the relay does not ask whether a member still needs a file, and a file goes with the
     /// snapshot or log entry that owns it.
     #[must_use]
-    pub fn fenced(&self, publisher: &str) -> Vec<(&StreamPosition, &'static str)> {
-        self.fenced_for(publisher, false)
+    pub fn fenced(&self, owner: &str) -> Vec<(&StreamPosition, &'static str)> {
+        self.fenced_for(owner, false)
     }
 
     /// Include member streams in the fence when write-grant members can publish
@@ -287,13 +294,13 @@ impl BlobDropRequest {
     #[must_use]
     pub fn fenced_for(
         &self,
-        publisher: &str,
+        owner: &str,
         fence_members: bool,
     ) -> Vec<(&StreamPosition, &'static str)> {
         let mut streams = Vec::with_capacity(self.heads.len() + 1);
         streams.push((&self.snapshot, "snapshot"));
         for head in &self.heads {
-            if fence_members || head.writer_or(publisher) == publisher {
+            if fence_members || head.signer_or(owner) == owner {
                 streams.push((head, "heads"));
             }
         }

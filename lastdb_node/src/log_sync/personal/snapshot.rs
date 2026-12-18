@@ -2,13 +2,13 @@
 //! name it on the relay. A shared database has one snapshot, on its own snapshot stream.
 //!
 //! A snapshot is the checkpoint of the signed log. It is the native files of the
-//! store, frozen at one write boundary, and the stream positions that the store
+//! store, paused at one write boundary, and the stream positions that the store
 //! holds at that boundary. A new device installs the files and reads each stream
 //! after its position, so it does not replay the history.
 //!
 //! The steps, in the order that a crash leaves nothing half named:
 //!
-//! 1. Freeze. The store holds its write gate, checks that every accepted write is
+//! 1. Pause. The store holds its write gate, checks that every accepted write is
 //!    acknowledged by the relay and settled, pins the files, and reads the head
 //!    rows of the streams. No commit runs in between, so the cut is exact. This is the
 //!    only step that needs a quiet instant, and it runs inside a sync turn. The pinned
@@ -16,7 +16,7 @@
 //!
 //! Steps 2 to 5 are slow and run in the snapshot lane (`snapshot_lane`), so entries are still
 //! sent and acknowledged and the other devices are still read while they run. Steps 6 and 7 run
-//! in later sync turns through the persisted reclaim mark. The first
+//! in later sync turns through the persisted sweep mark. The first
 //! snapshot of a home that held data before it began to capture runs them inside the turn,
 //! because the spool is not sent until that snapshot is named.
 //!
@@ -33,7 +33,7 @@
 //!    them, because the relay drops nothing once the head of the snapshot stream moved. From the
 //!    append to the record a mark is on disk (`snapshot-unverified`): if the check does not end,
 //!    the next clean turn takes a snapshot again, so an incomplete one does not stay the newest.
-//! 6. Mark a trim and sweep as due for this snapshot (`reclaim`). Later sync turns first ask the
+//! 6. Mark a trim and sweep as due for this snapshot (`sweep`). Later sync turns first ask the
 //!    relay to drop the entries this snapshot covers, then drop every stored
 //!    file that this snapshot and the entries after it do not name: the files of the snapshot
 //!    before, and the sealed files of the entries the trim dropped. While a new snapshot
@@ -44,7 +44,7 @@
 //! and digests in the manifest, and stream positions in the entry. It sees no
 //! key, value or schema name.
 //!
-//! When a snapshot is taken: on request (`lastdb backup snapshot`), and
+//! When a snapshot is taken: on request (`lastdb cloud snapshot`), and
 //! automatically once [`AUTO_SNAPSHOT_ENTRIES`] entries have been applied
 //! across all streams of this database since the last snapshot it took.
 
@@ -55,7 +55,6 @@ use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
 use fold_db::storage::disk_pack::NativeCloudWorkGuard;
 use mutation_log::SnapshotThrough;
 
-use super::reclaim;
 use super::snapshot_entry::{require_covers_latest, require_empty_for_first, through_of};
 use super::snapshot_erase as erase_copy;
 use super::snapshot_known as known;
@@ -65,9 +64,10 @@ use super::snapshot_state::{
     clear_unverified, load_last, record_published, unverified, PublishedCut, Report, SNAPSHOT,
 };
 use super::snapshot_upload::{
-    check_unchanged, elapsed_ms, ensure_birth, upload_and_name, UnchangedCheck, UploadOpts,
+    check_unchanged, elapsed_ms, ensure_creation, upload_and_name, UnchangedCheck, UploadOpts,
     TOO_LARGE,
 };
+use super::sweep;
 use super::{list_streams, Ctx};
 use crate::host::cloud_sync::SnapshotState;
 use crate::host::Host;
@@ -77,9 +77,9 @@ use crate::log_sync::relay::RelayClient;
 /// all streams of this database since its last snapshot. This is the one place the number is set.
 pub(super) const AUTO_SNAPSHOT_ENTRIES: u64 = 25_000;
 
-/// The files and positions of one frozen cut, and what the upload needs to finish and to
+/// The files and positions of one paused cut, and what the upload needs to finish and to
 /// leave the status as it found it.
-struct Frozen {
+struct Paused {
     cut: DatabaseSnapshot,
     through: Vec<SnapshotThrough>,
     started: Instant,
@@ -87,7 +87,7 @@ struct Frozen {
     _work: NativeCloudWorkGuard,
 }
 
-/// Take a snapshot if one was requested or the policy says one is due. The freeze happens
+/// Take a snapshot if one was requested or the policy says one is due. The pause happens
 /// here, inside the turn. The upload goes on in the lane, and the turn returns at once.
 ///
 /// While the lane runs, a new request is not joined to it: its cut is older than the request.
@@ -112,8 +112,8 @@ pub(super) async fn run(
     {
         return Ok(());
     }
-    let frozen = match freeze(ctx, false).await {
-        Ok(Some(frozen)) => frozen,
+    let paused = match pause(ctx, false).await {
+        Ok(Some(paused)) => paused,
         // A write is not yet on the relay or not yet settled. Try again next turn.
         Ok(None) => return Ok(()),
         Err(error) => return failed(ctx, request.as_deref(), error),
@@ -125,25 +125,22 @@ pub(super) async fn run(
     );
     let (host, base) = (Arc::clone(host), client.base.clone());
     let target = Arc::clone(&ctx.target);
-    let done_key = lane_key.clone();
-    lane::start_for(&lane_key, move |lane_id| {
+    lane::start_for(&lane_key, &ctx.database_id, move |_lane_id| {
         Box::pin(async move {
             let ctx = Ctx {
                 host: &host,
                 target,
             };
-            upload(&ctx, base, frozen, request).await;
-            lane::finish_for(&done_key, lane_id);
-            crate::log_sync::wake::wake_loop(&ctx.database_id);
+            upload(&ctx, base, paused, request).await;
         })
     });
     Ok(())
 }
 
-/// The lane hashes, uploads, names and verifies one frozen snapshot, then persists the work that
+/// The lane hashes, uploads, names and verifies one paused snapshot, then persists the work that
 /// remains for later sync turns. It returns nothing, because no turn waits for it.
-async fn upload(ctx: &Ctx<'_>, base: String, frozen: Frozen, request: Option<String>) {
-    let prior = frozen.prior.clone();
+async fn upload(ctx: &Ctx<'_>, base: String, paused: Paused, request: Option<String>) {
+    let prior = paused.prior.clone();
     let host = ctx.host;
     let client = match RelayClient::for_host(host, &base) {
         Ok(client) => client,
@@ -156,9 +153,9 @@ async fn upload(ctx: &Ctx<'_>, base: String, frozen: Frozen, request: Option<Str
             return;
         }
     };
-    match publish_cut(ctx, &client, frozen, false).await {
+    match publish_cut(ctx, &client, paused, false).await {
         Ok((report, fresh)) => {
-            tracing::info!(target: "lastdbd::log_sync", seq = report.snapshot_seq, files = report.files, uploaded = report.uploaded_files, "snapshot published");
+            tracing::info!(target: "lastdbd::log_sync", seq = report.seq, files = report.files, uploaded = report.uploaded_files, "snapshot published");
             if !fresh {
                 known::clear_refusal(&ctx.host.home, &ctx.database_id);
                 known::mark(ctx, prior.0, prior.1);
@@ -185,8 +182,8 @@ async fn upload(ctx: &Ctx<'_>, base: String, frozen: Frozen, request: Option<Str
 /// ends. A relay limit is not a failed turn: entries and writes go on, and the status names
 /// the problem. No new automatic attempt starts for a while.
 ///
-/// The status is recorded before the error file exists. `lastdb backup snapshot --wait`
-/// returns as soon as that file is there, and a reader of `/api/status` in that moment
+/// The status is recorded before the error file exists. `lastdb cloud snapshot --wait`
+/// returns as soon as that file is there, and a reader of `/api/v2/status` in that moment
 /// must already see `blocked` rather than the state from before the attempt.
 fn failed(ctx: &Ctx<'_>, request: Option<&str>, error: String) -> Result<(), String> {
     if error.starts_with(TOO_LARGE) {
@@ -204,10 +201,10 @@ fn failed(ctx: &Ctx<'_>, request: Option<&str>, error: String) -> Result<(), Str
 async fn auto_due(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool, String> {
     let last = load_last(&ctx.host.home, &ctx.database_id)?
         .filter(|last| known::same_relay(ctx, &client.base, last.relay.as_deref()));
-    let (through, own_seq) = last
+    let (through, seq) = last
         .as_ref()
-        .map_or((&[][..], 0), |last| (last.through.as_slice(), last.own_seq));
-    Ok(super::snapshot_entry::entries_since(ctx, through, own_seq).await? >= AUTO_SNAPSHOT_ENTRIES)
+        .map_or((&[][..], 0), |last| (last.through.as_slice(), last.seq));
+    Ok(super::snapshot_entry::entries_since(ctx, through, seq).await? >= AUTO_SNAPSHOT_ENTRIES)
 }
 
 /// Publish the first snapshot of a home that held data before it began to capture writes.
@@ -264,10 +261,10 @@ async fn run_first_inner(
             .await
             .map_err(|error| format!("cannot recut initial snapshot: {error}"))?;
     }
-    let Some(frozen) = freeze(ctx, true).await? else {
+    let Some(paused) = pause(ctx, true).await? else {
         return Err("the preserved files of the first snapshot are missing".into());
     };
-    let (report, _) = publish_cut(ctx, client, frozen, true).await?;
+    let (report, _) = publish_cut(ctx, client, paused, true).await?;
     let opened = ctx.runtime.accepted_status().opened_frontier;
     ctx.runtime
         .note_accepted_snapshot(opened)
@@ -276,13 +273,13 @@ async fn run_first_inner(
     ctx.runtime
         .release_initial_snapshot()
         .map_err(|error| format!("the preserved files could not be removed: {error}"))?;
-    tracing::info!(target: "lastdbd::log_sync", seq = report.snapshot_seq, files = report.files, "first snapshot published");
+    tracing::info!(target: "lastdbd::log_sync", seq = report.seq, files = report.files, "first snapshot published");
     Ok(report)
 }
 
-/// Freeze the files at one write boundary. `None` when a write is not yet on the relay or not
+/// Pause the files at one write boundary. `None` when a write is not yet on the relay or not
 /// yet settled, or when the preserved files of a first snapshot are gone.
-async fn freeze(ctx: &Ctx<'_>, first: bool) -> Result<Option<Frozen>, String> {
+async fn pause(ctx: &Ctx<'_>, first: bool) -> Result<Option<Paused>, String> {
     let work = NativeCloudWorkGuard::acquire().map_err(|error| error.to_string())?;
     let started = Instant::now();
     let prior = known::resting_state(&ctx.host.home, &ctx.database_id);
@@ -293,11 +290,11 @@ async fn freeze(ctx: &Ctx<'_>, first: bool) -> Result<Option<Frozen>, String> {
         db.capture_synced_snapshot().await
     };
     let Some(cut) =
-        captured.map_err(|error| format!("cannot freeze the database files: {error}"))?
+        captured.map_err(|error| format!("cannot pause the database files: {error}"))?
     else {
         return Ok(None);
     };
-    Ok(Some(Frozen {
+    Ok(Some(Paused {
         through: through_of(ctx, &cut.heads)?,
         cut,
         started,
@@ -306,21 +303,21 @@ async fn freeze(ctx: &Ctx<'_>, first: bool) -> Result<Option<Frozen>, String> {
     }))
 }
 
-/// Hash, upload, name and verify a frozen snapshot. Returns its report, and whether it is a new
+/// Hash, upload, name and verify a paused snapshot. Returns its report, and whether it is a new
 /// snapshot (false when nothing changed since the last one, which still names the state).
 async fn publish_cut(
     ctx: &Ctx<'_>,
     client: &RelayClient,
-    frozen: Frozen,
+    paused: Paused,
     first: bool,
 ) -> Result<(Report, bool), String> {
-    let Frozen {
+    let Paused {
         cut,
         through,
         started,
         ..
-    } = frozen;
-    let (cut, files) = tokio::task::spawn_blocking(move || {
+    } = paused;
+    let (cut, mut files) = tokio::task::spawn_blocking(move || {
         let files = manifest::inventory(&cut)?;
         Ok::<_, String>((cut, files))
     })
@@ -329,6 +326,14 @@ async fn publish_cut(
     let capture_ms = elapsed_ms(started);
     let uploading = Instant::now();
     let streams = list_streams(ctx, client).await?.unwrap_or_default();
+    let previous = require_covers_latest(ctx, client, &streams, &through).await?;
+    let recovery = super::recovery_inventory::include(
+        ctx,
+        client,
+        previous.as_ref().map(|(_, body)| body),
+        &mut files,
+    )
+    .await?;
     let mut cached_held = None;
     if let Some(last) = load_last(&ctx.host.home, &ctx.database_id)?
         .filter(|last| known::same_relay(ctx, &client.base, last.relay.as_deref()))
@@ -336,7 +341,7 @@ async fn publish_cut(
     {
         match check_unchanged(ctx, client, &streams, &last).await? {
             UnchangedCheck::Verified => {
-                reclaim::ensure_due_unless_swept(ctx, &client.base, last.report.snapshot_seq);
+                sweep::ensure_due_unless_swept(ctx, &client.base, last.report.seq);
                 clear_unverified(ctx);
                 return Ok((
                     Report {
@@ -352,21 +357,13 @@ async fn publish_cut(
             UnchangedCheck::NeedsPublish(held) => cached_held = held,
         }
     }
-    let existing_snap_seq = streams
-        .iter()
-        .find(|s| s.is(&ctx.publisher_hex, &ctx.snapshot_device_hex))
-        .map_or(0, |s| s.head_seq);
+    let existing_snap_seq = previous.map_or(0, |(head, _)| head.seq);
     if first {
         require_empty_for_first(ctx, client, &streams).await?;
     }
-    require_covers_latest(ctx, client, &streams, &through).await?;
-    ensure_birth(ctx, client, &streams).await?;
-    let list = Manifest {
-        version: Some(relay_protocol::MANIFEST_VERSION),
-        upload_id: uuid::Uuid::new_v4().to_string(),
-        files,
-    };
-    let (entry, sha256, uploaded_files, uploaded_bytes) = upload_and_name(
+    ensure_creation(ctx, client, &streams).await?;
+    let list = Manifest::new(uuid::Uuid::new_v4().to_string(), files);
+    let (entry, blob_id, uploaded_files, uploaded_bytes) = upload_and_name(
         ctx,
         client,
         &cut,
@@ -376,6 +373,7 @@ async fn publish_cut(
             first,
             cached_held: cached_held.as_ref(),
             existing_snap_seq,
+            recovery: &recovery,
         },
     )
     .await?;
@@ -385,7 +383,7 @@ async fn publish_cut(
         &client.base,
         PublishedCut {
             entry,
-            sha256,
+            blob_id,
             list,
             through,
             uploaded_files,
@@ -394,7 +392,7 @@ async fn publish_cut(
             upload_ms: elapsed_ms(uploading),
         },
     )?;
-    reclaim::mark_due(ctx, &client.base, report.snapshot_seq);
+    sweep::mark_due(ctx, &client.base, report.seq);
     clear_unverified(ctx);
     Ok((report, true))
 }

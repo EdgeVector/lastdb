@@ -5,7 +5,6 @@
 //! the relay cannot be reached.
 
 use fold_db::fold_db_core::mutation_manager::LogRow;
-use mutation_log::entry_hash;
 
 use super::super::snapshot_manifest as manifest;
 use super::super::snapshot_restore::{adopt, SnapshotBase};
@@ -28,10 +27,10 @@ pub(super) async fn adopt_and_apply(
 ) -> Result<(), String> {
     let (host, id) = (ctx.host, ctx.database_id.as_str());
     let home = &host.home;
-    // The files are the owner's signed snapshot of this database: a birth they hold is its birth.
-    if let Some(held) = cited::birth(&ctx.store).await? {
-        if entry_hash(&held).ok() != entry_hash(&ctx.birth_entry).ok() {
-            return Err("the snapshot of this database holds another birth".into());
+    // The files are the owner's signed snapshot of this database: a creation they hold is its creation.
+    if let Some(held) = cited::creation(&ctx.store).await? {
+        if held.id() != ctx.creation_entry.id() {
+            return Err("the snapshot of this database holds another creation".into());
         }
     }
     let stream = own
@@ -39,11 +38,11 @@ pub(super) async fn adopt_and_apply(
         .map(|own| super::mark::own_stream(own, &file_of(home, id, KEPT)))
         .transpose()?;
     adopt(ctx, base, stream).await?;
-    cited::keep_birth(&ctx.store, &ctx.birth_entry).await?;
+    cited::keep_creation(&ctx.store, &ctx.creation_entry).await?;
     tracing::info!(
         target: "lastdbd::log_sync",
         database = %id,
-        snapshot_seq = base.snapshot_seq,
+        seq = base.seq,
         files = base.files,
         own_head = own.as_ref().map_or(0, |own| own.head.seq),
         unsent = own.as_ref().map_or(0, |own| own.unsent.len()),
@@ -133,7 +132,7 @@ pub(in crate::log_sync::personal) async fn pull_tail(
 /// that this device made and the relay holds is in the store when the first request reads
 /// it. On `Err` the mark stays and the node serves the store as it is: the relay could not be
 /// reached, or it refused the read, or an entry of this device waits for one the relay does
-/// not hold. `/api/status` then says `applying`, the cause and whether the relay was reached
+/// not hold. `/api/v2/status` then says `applying`, the cause and whether the relay was reached
 /// ([`waits`]), and the next turn that reaches the relay reads on. An error that says the
 /// store is behind again is the caller's to act on.
 pub(super) async fn finish(
@@ -194,7 +193,7 @@ async fn apply_own(
         .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex))
         .map_or(0, |stream| stream.head_seq);
     let held = ctx.own_head().await?;
-    if held.as_ref().is_some_and(|head| head.frozen) {
+    if held.as_ref().is_some_and(|head| head.paused) {
         // The stream carried an entry that is not valid. It is not read again, here or anywhere.
         return Ok(None);
     }

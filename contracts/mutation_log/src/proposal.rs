@@ -2,7 +2,7 @@
 //!
 //! A node that may only propose submits a [`ProposalDocument`]: one mutation of one record,
 //! without a file. The node checks it against its replica and seals a [`ProposalIntent`] into
-//! the signed proposal entry; the publisher reads that intent when it decides the proposal.
+//! the signed proposal entry; the owner reads that intent when it decides the proposal.
 //!
 //! Both are stored bytes: the document's SHA-256 identifies a retried submission, and the
 //! intent is sealed and signed. serde_json writes struct fields in declaration order, so the
@@ -137,19 +137,18 @@ pub enum IntentMutation {
     Delete,
 }
 
-/// The stamp of the write that won a record, as an intent names it. The fields are in name
-/// order, the order the intent has always carried them in.
+/// The stamp of the write that won a record, in the order used by the signed intent.
+/// Additional metadata does not participate in comparing the four stamp fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct IntentStamp {
     /// The order of the write, in milliseconds.
-    pub ordering_ms: u64,
-    /// The device of the writer.
-    pub writer_device: String,
+    pub time_ms: u64,
+    /// The stream of the writer.
+    pub stream: String,
     /// The node key of the writer.
-    pub writer_key: String,
+    pub signer: String,
     /// The writer's sequence number.
-    pub writer_seq: u64,
+    pub seq: u64,
 }
 
 /// The `type` tag of [`IntentExpected::Absent`].
@@ -169,9 +168,10 @@ pub enum StampTag {
 }
 
 /// The record state an intent expects. `{"type":"absent"}`, or `{"stamp":…,"type":"stamp"}`
-/// where a null stamp names no write and never matches.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
+/// where a null stamp names no write and never matches. A change to the meaning of a
+/// precondition requires a higher frame feature level. Readers ignore extra metadata.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
 pub enum IntentExpected {
     /// No record holds the key.
     Absent {
@@ -182,7 +182,6 @@ pub enum IntentExpected {
     /// The record is at the write with this stamp.
     Stamp {
         /// The stamp of the write that won the record, or `null`.
-        #[serde(deserialize_with = "required_nullable")]
         stamp: Option<IntentStamp>,
         /// Always `stamp`.
         #[serde(rename = "type")]
@@ -190,10 +189,44 @@ pub enum IntentExpected {
     },
 }
 
-/// The publisher decision envelope sealed into a signed proposal: `expected`,
-/// `mutation_type`, and `record` for a create or a replace.
+impl<'de> Deserialize<'de> for IntentExpected {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Tag {
+            Absent(AbsentTag),
+            Stamp(StampTag),
+        }
+
+        #[derive(Deserialize)]
+        struct Expected {
+            #[serde(rename = "type")]
+            kind: Tag,
+            // Missing is valid only for `absent`. An explicit null belongs only to `stamp`.
+            #[serde(default, deserialize_with = "present_stamp")]
+            stamp: Option<Option<IntentStamp>>,
+        }
+
+        let expected = Expected::deserialize(deserializer)?;
+        match (expected.kind, expected.stamp) {
+            (Tag::Absent(kind), None) => Ok(Self::Absent { kind }),
+            (Tag::Stamp(kind), Some(stamp)) => Ok(Self::Stamp { stamp, kind }),
+            (Tag::Absent(_), Some(_)) => Err(serde::de::Error::custom("absent cannot carry stamp")),
+            (Tag::Stamp(_), None) => Err(serde::de::Error::missing_field("stamp")),
+        }
+    }
+}
+
+fn present_stamp<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<IntentStamp>>, D::Error> {
+    Option::<IntentStamp>::deserialize(deserializer).map(Some)
+}
+
+/// The owner decision envelope sealed into a signed proposal: `expected`,
+/// `mutation_type`, and `record` for a create or a replace. The form is open: a member this
+/// build does not know is read past, and it stays in the signed frame.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProposalIntent {
     /// The record state the proposal expects.
     pub expected: IntentExpected,

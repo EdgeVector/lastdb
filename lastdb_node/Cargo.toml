@@ -28,6 +28,13 @@ test = false
 name = "log_sync_relay_timeout_probe"
 path = "src/bin/log_sync_relay_timeout_probe.rs"
 
+[[bin]]
+bench = false
+test = false
+name = "direct_r2_restore_proof"
+path = "src/bin/direct_r2_restore_proof.rs"
+required-features = ["direct-r2-dev"]
+
 [features]
 # Sentry fault reporting is compiled in by default, but runtime reporting is
 # strictly opt-in (off by default). Enable via LASTDB_TELEMETRY=1 or
@@ -37,15 +44,22 @@ sentry-telemetry = ["observability/sentry"]
 # In-process node for an app (the iOS shard client). Compiles out the Unix
 # socket server and peer credentials. Default features stay the shipping daemon.
 embedded = ["fold_db/embedded"]
+# DEV owner-device transport, gated to protected proof builds and signed DEV nightlies.
+direct-r2-dev = ["relay_protocol/direct-r2"]
+# Proof builds only: the node knows and can sign one extra log label, `log.proof-future`, for
+# the proof that a build without it pauses and a build with it resumes (`log-sync-proofs.yml`,
+# job `pause_resume`). No release build turns this on.
+proof-future-label = ["mutation_log/proof-future-label"]
 
 [dependencies]
-cloud_backup_protocol = { path = "../cloud_backup_protocol" }
+httparse = "1.10"
 disk_format = { workspace = true }
+portable_formats = { path = "../contracts/portable_formats" }
 lastdb_cloud_api = { workspace = true }
 encrypted_mailbox = { path = "../contracts/encrypted_mailbox" }
 # Terminal QR code for `lastdb pair qr`. No image or SVG renderers.
 qrcode = { version = "0.14", default-features = false }
-lastdb_api = { path = "../contracts/lastdb_api" }
+lastdb_api = { path = "../contracts/lastdb_api", features = ["exhaustive"] }
 usage_events = { path = "../contracts/usage_events" }
 mutation_log = { path = "../contracts/mutation_log" }
 reference_relay = { path = "../reference_relay" }
@@ -59,8 +73,8 @@ observability = { workspace = true }
 schema_types = { workspace = true }
 schema_service_core = { workspace = true }
 semver = { workspace = true }
-app_identity_crypto = { workspace = true }
-clap = { workspace = true }
+app_identity_crypto = { workspace = true, features = ["registry"] }
+clap = { workspace = true, features = ["unstable-ext"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_urlencoded = "0.7"
@@ -86,3 +100,10 @@ uuid = { workspace = true, features = ["v4"] }
 test = false
 doctest = false
 bench = false
+
+[[bin]]
+bench = false
+test = false
+name = "direct_r2_genesis_proof"
+path = "src/bin/direct_r2_genesis_proof.rs"
+required-features = ["direct-r2-dev"]

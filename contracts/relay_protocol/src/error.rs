@@ -13,9 +13,9 @@ pub enum ErrorCode {
     BatchTooLarge,
     /// 401: a bad or missing request signature.
     Unauthorized,
-    /// 403: billing refuses the publisher.
+    /// 403: billing refuses the owner.
     PaymentRequired,
-    /// 403: no current grant for this node key and role, or not the publisher.
+    /// 403: no current grant for this node key and role, or not the owner.
     Forbidden,
     /// 404: a missing entry or blob.
     NotFound,
@@ -80,11 +80,10 @@ impl ErrorCode {
 /// The body of every answer other than 200.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct ErrorAnswer {
     /// The class of the refusal.
     pub code: ErrorCode,
-    /// What it is about: a request field (`segment.first_seq`), a gate (`publisher`, `grant`), or
+    /// What it is about: a request field (`segment.first_seq`), a gate (`owner`, `grant`), or
     /// a provider (`provider.dynamo`).
     #[serde(default)]
     pub field: String,
@@ -99,6 +98,22 @@ pub struct ErrorAnswer {
 }
 
 impl ErrorAnswer {
+    /// A failed payment on an existing subscription, distinct from missing enrollment.
+    #[must_use]
+    pub fn is_payment_failed(&self) -> bool {
+        self.code == ErrorCode::PaymentRequired && self.field == crate::error_fields::PAYMENT_FAILED
+    }
+
+    /// Decode a refusal only if the route, HTTP status and wire code agree.
+    #[must_use]
+    pub fn decode_for(route: crate::Route, status: u16, text: &str) -> Option<Self> {
+        if !route.error_statuses().contains(&status) {
+            return None;
+        }
+        let answer: Self = serde_json::from_str(text).ok()?;
+        (answer.code != ErrorCode::Unknown && answer.code.status() == status).then_some(answer)
+    }
+
     /// An answer with `code` and `field`.
     #[must_use]
     pub fn new(code: ErrorCode, field: impl Into<String>) -> Self {
@@ -137,17 +152,16 @@ impl ErrorAnswer {
 /// The grant index a relay consulted for a 403 with field `grant`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct GrantDenial {
     /// The database whose index was read.
     pub database_id: String,
     /// The caller's node key.
     pub caller: String,
-    /// Whether the index has a publisher.
-    pub has_publisher: bool,
-    /// The publisher's node key, when known.
+    /// Whether the index has a owner.
+    pub has_owner: bool,
+    /// The owner's node key, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub publisher_node_key: Option<String>,
+    pub owner_key: Option<String>,
     /// Whether `grant#any` gives read.
     pub any_read: bool,
     /// The role `grant#any` gives, when there is one.
@@ -156,8 +170,8 @@ pub struct GrantDenial {
     /// The caller's role, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub member_role: Option<String>,
-    /// Whether the caller is the publisher.
-    pub publisher: bool,
+    /// Whether the caller is the owner.
+    pub owner: bool,
     /// The grant records consulted.
     #[serde(default)]
     pub subjects: Vec<GrantSubject>,
@@ -166,7 +180,6 @@ pub struct GrantDenial {
 /// One grant record a relay consulted.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct GrantSubject {
     /// The record's id.
     pub record_id: String,

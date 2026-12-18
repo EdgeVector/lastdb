@@ -13,10 +13,10 @@ use serde_json::Value;
 use crate::versions::{MAX_INLINE_FILE_BYTES, MAX_INLINE_LABEL_BYTES};
 
 pub use crate::dto_store_spool::{
-    AcceptedBodyRow, AcceptedFileSectionRow, AcceptedInlineSectionRow, AuthorClockRow,
-    ChangeFeedRow, CloudScopeRow, LocalAuthorRow, ReplayStreamHeadRow, RetentionSourceRow,
-    SchemaRetentionPolicyRow, SpoolEntryMetaRow, SpoolStateRow, SpoolUploadCheckpointRow,
-    StreamProgressRow,
+    accepted_kind, accepted_member, AcceptedBodyRow, AcceptedFileSectionRow,
+    AcceptedInlineSectionRow, AuthorClockRow, ChangeFeedRow, CloudScopeRow, LocalAuthorRow,
+    ReplayStreamHeadRow, RetentionSourceRow, SchemaRetentionPolicyRow, SpoolEntryMetaRow,
+    SpoolStateRow, SpoolUploadCheckpointRow, StreamProgressRow,
 };
 
 /// Validation error for [`StreamId`], [`PositionRow`], and [`StreamProgressRow`].
@@ -78,24 +78,11 @@ impl TryFrom<String> for StreamId {
     }
 }
 
-/// Legacy field value accepted on read and never written back to disk.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DroppedOnRead;
-
-impl<'de> Deserialize<'de> for DroppedOnRead {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        serde::de::IgnoredAny::deserialize(d).map(|_| Self)
-    }
-}
-
 /// Primary or alternate record key (`hash` / `range`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct KeyValueRow {
-    #[serde(default)]
     pub hash: Option<String>,
-    #[serde(default)]
     pub range: Option<String>,
 }
 
@@ -142,20 +129,19 @@ impl fmt::Display for KeyValueRow {
     }
 }
 
-/// Logical stream position (`source_stream`, `sequence`).
+/// Logical stream position (`source_stream`, `seq`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct PositionRow {
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub source_stream: StreamId,
-    pub sequence: u64,
+    pub seq: u64,
 }
 
 impl PositionRow {
     /// Validate that the mutation sequence number starts at one.
     pub fn validate(&self) -> Result<(), PortableMutationError> {
-        if self.sequence == 0 {
+        if self.seq == 0 {
             return Err(PortableMutationError::Invalid(
                 "mutation sequence starts at one",
             ));
@@ -164,12 +150,11 @@ impl PositionRow {
     }
 }
 
-/// Last-writer-wins record stamp (`authored_at_ms`, `position`).
+/// Last-writer-wins record stamp (`time_ms`, `position`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct StampRow {
-    pub authored_at_ms: u64,
+    pub time_ms: u64,
     pub position: PositionRow,
 }
 
@@ -181,8 +166,10 @@ pub const UPDATED_BY_META_KEY: &str = "updated_by";
 /// Optional metadata stored inside [`StoredRecordRow`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct RecordMetadataRow {
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub source_file_name: Option<String>,
     pub metadata: BTreeMap<String, String>,
 }
@@ -206,7 +193,6 @@ impl RecordMetadataRow {
 /// File attachment marker inside [`StoredRecordRow`] and [`InlineFileRow`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct FileMarkerRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -241,7 +227,6 @@ impl FileMarkerRow {
 /// Inline file payload row stored under `records/fi:<schema>:<key>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct InlineFileRow {
     pub marker: FileMarkerRow,
     pub data: String,
@@ -257,43 +242,51 @@ impl InlineFileRow {
     }
 }
 
+/// Members of a stored row that this build does not know. A row type that carries them keeps
+/// them through every rewrite (`snapshot::LEVELS`); a new row has none.
+pub type UnknownMembers = BTreeMap<String, Value>;
+
 /// Record value row stored under `records/rk:<schema>:<key>` (version `v = 3`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct StoredRecordRow {
     pub v: u8,
     pub key: KeyValueRow,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<String, Value>,
-    /// Legacy pre-marked-field alternate map accepted on read and omitted on write.
-    #[serde(default, rename = "alternates", skip_serializing)]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<Value>"))]
-    pub old_alternates: DroppedOnRead,
     pub stamp: StampRow,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "RecordMetadataRow"))]
     pub meta: Option<RecordMetadataRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "FileMarkerRow"))]
     pub file: Option<FileMarkerRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "PositionRow"))]
     pub file_version: Option<PositionRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "FileMarkerRow"))]
     pub inline_file: Option<FileMarkerRow>,
+    /// Members this build does not know, kept through every rewrite of the row.
+    #[serde(flatten)]
+    pub extra: UnknownMembers,
 }
 
 /// Applied delete tombstone stored under `records/ad:<schema>:<key>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct AppliedDeleteRow {
-    pub authored_at_ms: u64,
+    pub time_ms: u64,
     pub delete_position: PositionRow,
 }
 
 impl From<StampRow> for AppliedDeleteRow {
     fn from(stamp: StampRow) -> Self {
         Self {
-            authored_at_ms: stamp.authored_at_ms,
+            time_ms: stamp.time_ms,
             delete_position: stamp.position,
         }
     }
@@ -302,7 +295,7 @@ impl From<StampRow> for AppliedDeleteRow {
 impl From<AppliedDeleteRow> for StampRow {
     fn from(delete: AppliedDeleteRow) -> Self {
         Self {
-            authored_at_ms: delete.authored_at_ms,
+            time_ms: delete.time_ms,
             position: delete.delete_position,
         }
     }
@@ -324,7 +317,6 @@ pub struct RecordDeleteLedgerRow {
 /// Alternate-key index row stored under `records/ak:<key_id>:<value>:<primary>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct AlternateEntryRow {
     pub primary: KeyValueRow,
     pub matched: KeyValueRow,

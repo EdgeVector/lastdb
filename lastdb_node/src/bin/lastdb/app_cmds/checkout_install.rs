@@ -5,7 +5,7 @@ use super::publish_links::{manifest_dependencies, relationships};
 use super::*;
 use crate::app_registry_index::managed::ReceiptExt;
 use crate::app_registry_index::{self as registry, local_checkout};
-use lastdb_api::local::{AppAudience, AppManifest};
+use lastdb_api::local::AppManifest;
 use std::path::Path;
 
 pub(super) fn install(
@@ -58,11 +58,11 @@ fn build_resolution(
     let dependencies = Some(manifest_dependencies(manifest)?);
     let (indexers, indexer) = relationships(manifest)?;
     let audience = Some(
-        match manifest.audience {
-            AppAudience::Public => "public",
-            AppAudience::Private => "private",
-        }
-        .to_owned(),
+        manifest
+            .audience
+            .listing_name()
+            .ok_or("unsupported app audience")?
+            .to_owned(),
     );
     let registry::RunningNode {
         build,
@@ -89,6 +89,7 @@ fn build_resolution(
         dependencies,
         indexers,
         indexer,
+        description: None,
     };
     let resolution = registry::Resolution {
         entry,

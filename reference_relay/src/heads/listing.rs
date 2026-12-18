@@ -34,10 +34,10 @@ impl Heads {
                     .iter()
                     .filter(|(_, h)| h.seq > 0)
                     .map(|(device, h)| relay_protocol::StreamHead {
-                        writer_key: writer.is_none().then(|| key.to_owned()),
-                        device_id: device.clone(),
+                        signer: writer.is_none().then(|| key.to_owned()),
+                        stream: device.clone(),
                         head_seq: h.seq,
-                        head_hash: h.hash.clone(),
+                        head_entry_id: h.hash.clone(),
                     }),
             );
         };

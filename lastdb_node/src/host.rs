@@ -21,10 +21,13 @@ pub(crate) mod ops;
 pub(crate) mod owned;
 pub(crate) mod recovery;
 mod select;
+mod stop;
 
 pub use logging::init_daemon_logging;
 pub use recovery::{lock_home, resolve_home, HomeLock};
 pub(crate) use select::NoDatabase;
+pub use stop::close_before_serving;
+pub const R2_MODE: &str = "direct-r2-home.json";
 
 const SHUTDOWN_FLUSH_READY_FILE: &str = disk_format::layout::SHUTDOWN_FLUSH_READY_FILE;
 /// What a store says when another process holds its folder (`laststore`, the run home).
@@ -84,7 +87,7 @@ pub struct Host {
     pub user_hash: String,
     #[cfg(not(any(feature = "embedded", target_os = "ios")))]
     pub uds_workers: OnceLock<crate::lastdb_uds::UdsWorkerPool>,
-    /// The app socket's pool. `/api/status` reports it beside [`Self::uds_workers`].
+    /// The app socket's pool. `/api/v2/status` reports it beside [`Self::uds_workers`].
     #[cfg(not(any(feature = "embedded", target_os = "ios")))]
     pub app_uds_workers: OnceLock<crate::lastdb_uds::UdsWorkerPool>,
     pub(crate) cloud_sync: cloud_sync::CloudSyncTracker,
@@ -92,6 +95,15 @@ pub struct Host {
     pub(crate) app_grants: app_grants::AppGrants,
     pub(crate) ops: ops::Ops,
     pub(crate) relay_url_override: Option<String>,
+    pub(crate) direct_r2: bool,
+}
+
+fn direct_mode(home: &Path, signed_restore: bool, has_override: bool) -> Result<bool, String> {
+    let selected = !matches!(home.join(R2_MODE).symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound);
+    if selected && (!cfg!(feature = "direct-r2-dev") || has_override || signed_restore) {
+        return Err("this home requires direct R2 sync".into());
+    }
+    Ok(selected)
 }
 
 impl Host {
@@ -131,6 +143,7 @@ impl Host {
         relay_url_override: Option<String>,
     ) -> Result<Self, String> {
         owned::preflight_home(home)?;
+        let direct_r2 = direct_mode(home, signed_restore, relay_url_override.is_some())?;
         recovery::ensure_node_home(home)
             .map_err(|e| format!("failed to create node home {}: {e}", home.display()))?;
         clear_prior_shutdown_proof(home)?;
@@ -154,7 +167,7 @@ impl Host {
         // is a restore, which syncs from its first turn.
         let has_relay =
             relay_url_override.is_some() || crate::cloud::relay_base_url(home).is_some();
-        let sent = signed_restore || has_relay;
+        let sent = signed_restore || has_relay || direct_r2;
         let owned = owned::Tables::open(home, &seed)?;
         // Every database the registry names opens here, with the one open, before anything
         // is served. One that does not open stays in the table with its cause: the node
@@ -166,7 +179,7 @@ impl Host {
             let opened = match entry {
                 // This node did not learn the birth of the database yet: its store opens in
                 // the turn that learns it.
-                Ok(entry) if !entry.holds_birth(home) => {
+                Ok(entry) if !entry.holds_creation(home) => {
                     databases.wait(entry, databases::NOT_ASKED);
                     continue;
                 }
@@ -217,6 +230,7 @@ impl Host {
             app_grants: app_grants::AppGrants::open(home),
             ops: ops::Ops::default(),
             relay_url_override,
+            direct_r2,
         })
     }
 
@@ -293,7 +307,7 @@ impl Host {
                     snapshot_required: report.snapshot_required,
                     gap: report.gap,
                     retained_bytes: report.retained_bytes,
-                    uploaded_writer_seq: report.uploaded_writer_seq,
+                    uploaded_seq: report.uploaded_writer_seq,
                 }),
                 commit_log: runtime.commit_log_stats().map(|stats| StatusCommitLog {
                     flushes: stats.flushes,

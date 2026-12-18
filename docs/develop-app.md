@@ -5,6 +5,12 @@ manifest, and launches the app with the same identity and access it gets from
 the App Registry. The SDK is the library the app uses to read and write data
 over that connection.
 
+This guide targets App API 6. Use the guide, starter and SDK pins for the
+release you installed. Check the exact revision when evaluating a pre-release
+node. Earlier development builds can report the same API number and use a
+different manifest. Local development works before the registry accepts a new
+manifest version. Check registry support before planning a release.
+
 ## Create an app and write a record
 
 Install a [LastDB release](../README.md#install-on-an-apple-silicon-mac)
@@ -48,21 +54,11 @@ exercises the actual app API and the manifest's grants on that build.
 
 ### Add a title field
 
-In `lastdb-app.json`, add `note_title` to the `Note` schema's `fields` list
-after `note_id` and `note_text`, and give it a type and a description.
+In `lastdb-app.json`, add a `note_title` entry to the `Note` schema's `fields`
+map, next to `note_id` and `note_text`, with a type and a description.
 
 ```json
-"fields": ["note_id", "note_text", "note_title"],
-"field_types": {
-  "note_id": "String",
-  "note_text": "String",
-  "note_title": "String"
-},
-"field_descriptions": {
-  "note_id": "Stable opaque identifier of this note.",
-  "note_text": "Body of the note.",
-  "note_title": "Title of the note."
-}
+"note_title": {"type": "string", "description": "Title of the note."}
 ```
 
 In `app.ts`, replace the `db.write` call with a write that includes `note_id`,
@@ -105,20 +101,27 @@ disposable node is removed afterward.
 
 ### Add the SDK to an existing app
 
-Keep the dependency pin and lockfile in the app checkout. These are the
-install paths for SDK version 1.0.0. The SDK speaks exactly one LastDB
-`api_version`; pin the SDK release that matches the LastDB you target.
+The published pins below speak App API 6 and Owner API 2.
+
+If you are moving from 7.9.0 to 7.10.0, read the [SDK upgrade notes](sdk-changes.md).
+They show how to edit a note without losing fields a newer app added, and
+which record numbers can now cause a read or write to fail.
+
+Keep the dependency pin and lockfile in the app checkout. SDKs have independent
+semantic versions. Build Rust's non-exhaustive types with `new`. Read the
+error code before inspecting optional detail. A refusal with `needs_upgrade`
+means the database needs a newer LastDB before the app can write again.
 
 **TypeScript** uses the published npm package.
 
 ```sh
-bun add --exact @lastdb/app-sdk@1.0.0
+bun add --exact @lastdb/app-sdk@7.9.0
 ```
 
 **Rust** uses this entry under `[dependencies]` in `Cargo.toml`.
 
 ```toml
-lastdb_app_client = "=1.0.0"
+lastdb_app_client = "=7.9.0"
 ```
 
 Commit `Cargo.lock` for a Rust app. Run `lastdb dev check` from the app
@@ -128,7 +131,7 @@ manifest probe against an isolated node before publishing. See the
 [Rust client](../lastdb_app_client/src/lib.rs). Neither defines a wire type:
 every request, reply and error is a type of the `lastdb_api` contract crate
 (the Rust client re-exports it). Both speak the [same app API](app-api.md).
-The manifest declares `"app_api_version": 2`; a node registers no app that
+The manifest declares `"app_api_version": 6`; a node registers no app that
 declares another version. To exercise sharing, see
 the [multi-node Org recipe](../lastdb_app_sdk/README.md#run-a-local-org).
 
@@ -227,7 +230,11 @@ preserves existing skill files at these paths.
    launcher. The dry run uses local validation and requires no registry
    credential. The registry verifies publisher ownership when you publish.
 
-   If `lastdb app publish --help` lists `--check`, you can also check signing
+   To save the unsigned declaration, replace `--dry-run` with
+   `--prepare ../declaration.json`. Choose a new file outside the checkout.
+   With `--json`, the command also prints the declaration to standard output.
+
+   Use `--check` to check signing
    and publication prerequisites without submitting a release.
 
    ```sh
@@ -252,8 +259,8 @@ preserves existing skill files at these paths.
    computes `tarball_sha256` and `size`, signs
    `{kind: "lastdb:app-tarball:v1", app_id, sha, tarball_sha256, size}` with your
    publisher or delegated CI Ed25519 key, and uploads the archive via
-   `POST /v1/apps/{app_id}/tarballs` (where the Registry validates archive
-   safety and stores it in S3) before submitting the listing to `POST /v1/apps`.
+   `POST /v5/apps/{app_id}/tarballs` (where the Registry validates archive
+   safety and stores it in S3) before submitting the listing to `POST /v5/apps/{app_id}/releases`.
    The first publish of an `app_id` claims it for your LastDB Cloud account and
    pins your root `publisher_key`; every `(app_id, app_version)` pair is
    unconditionally immutable once published.
@@ -298,9 +305,13 @@ preserves existing skill files at these paths.
    first install never asks for it. See
    [Troubleshooting](troubleshooting.md#what---accept-publisher-means).
    Verify the installed revision matches `git rev-parse HEAD`. Publishers can
-   also use the [app-promote-stable](https://github.com/EdgeVector/.github/tree/main/app-promote-stable)
-   GitHub Action to qualify a `next`-listed release against released Homebrew
-   stable LastDB and promote it to `stable`.
+   also call the shared
+   [app-publish](https://github.com/EdgeVector/.github/blob/main/.github/workflows/app-publish.yml)
+   reusable workflow (and the
+   [app-lastdb-gates](https://github.com/EdgeVector/.github/blob/main/.github/workflows/app-lastdb-gates.yml)
+   development/release gates). Promotion qualifies against Homebrew stable and
+   waits neutrally when stable’s app API is behind the manifest’s
+   `app_api_version`.
 5. Publish that same commit to `stable` when the registry install passes.
 
    ```sh
@@ -321,8 +332,8 @@ preserves existing skill files at these paths.
 - **Automatic signed S3 tarball:** `lastdb app publish` creates
   `git archive --format=tar.gz <HEAD>` (`<= 5 MiB`), signs
   `{kind: "lastdb:app-tarball:v1", app_id, sha, tarball_sha256, size}`, and
-  uploads it via `POST /v1/apps/{app_id}/tarballs` before listing on
-  `POST /v1/apps`; `lastdb app install` and `lastdb app upgrade` fetch and
+  uploads it via `POST /v5/apps/{app_id}/tarballs` before listing on
+  `POST /v5/apps/{app_id}/releases`; `lastdb app install` and `lastdb app upgrade` fetch and
   verify this S3 archive directly instead of `git clone`.
 - **Optional daemon-free CI publishing:** run
   `lastdb app publish-key create --app <app_id>` once on your connected node and

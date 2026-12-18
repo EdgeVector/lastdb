@@ -21,24 +21,30 @@
 //! cites one this node does not hold yet stops its stream for the pass, and the
 //! streams are listed again, a bounded number of times, so a grant read in one
 //! pass names the member streams of the next.
+//!
+//! An entry that verifies and that this build does not understand (a label, a seal wrapper or
+//! a content kind a newer LastDB wrote) is not damage. It is kept and its stream waits at it
+//! (`hold`); on a stream of the owner the read of the whole database stops there. A stream is
+//! paused only for damage: an entry of a known label that is not valid.
 
 use std::path::PathBuf;
 
 use crate::log_sync::stream_reader::StreamReader;
 
-use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
-use mutation_log::{DataBody, EntryHeader, SealOpener, SignedEntry, StreamKind};
+use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
+use mutation_log::{SignedEntry, StreamKind};
 
-use super::body::{self, Change};
 use super::verify::{self, Verdict};
-use super::{apply, cited, incoming_kinds, member_streams, Ctx};
+use super::{apply, cited, hold, incoming_kinds, member_streams, versions, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
-use crate::profile::private_fs as disk;
 
+mod data;
+#[cfg(feature = "direct-r2-dev")]
+pub(in crate::log_sync::personal) mod direct;
 mod file;
 mod merge;
 mod own;
-use file::invalid_file_reason;
+use data::{apply_data, DataStep};
 pub(super) use own::{apply_spooled, reads_behind};
 
 /// What one run applied.
@@ -48,7 +54,7 @@ pub(super) struct Applied {
     pub(super) entries: u64,
     /// The highest sequence number among them.
     pub(super) through: u64,
-    /// Highest applied sequence number across non-frozen remote streams.
+    /// Highest applied sequence number across non-paused remote streams.
     pub(super) tip: u64,
     /// Device streams of other devices that the relay lists.
     pub(super) streams: usize,
@@ -56,6 +62,18 @@ pub(super) struct Applied {
     waited: bool,
     /// True when an owner stream paused earlier in this pass (`Wait` or `MissingBlob`).
     paused_earlier: bool,
+    /// The streams that wait at an entry this build does not understand.
+    pub(super) held: Vec<hold::Held>,
+    /// The LastDB versions the entries read carried, by stream (`versions`).
+    pub(super) seen: versions::Seen,
+}
+
+impl Applied {
+    /// True when a stream of the owner waits at an entry this build does not understand:
+    /// nothing later of any stream of the database is applied.
+    pub(super) fn database_held(&self) -> bool {
+        hold::pauses_writes(&self.held).is_some()
+    }
 }
 
 /// The most listings of one turn.
@@ -88,8 +106,8 @@ async fn run(
         .iter()
         .filter(|stream| {
             let skipped = (!own && stream.is(&ctx.node_hex, &ctx.device_hex))
-                || stream.is(&ctx.publisher_hex, &ctx.birth_device_hex)
-                || stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex);
+                || stream.is(&ctx.owner_hex, &ctx.creation_device_hex)
+                || stream.is(&ctx.owner_hex, &ctx.snapshot_device_hex);
             !skipped
         })
         .collect();
@@ -107,10 +125,10 @@ async fn run(
     let mut cursors = Vec::new();
     for ((stream, name), head) in others.iter().zip(names).zip(heads) {
         if let Some(held) = &head {
-            if held.frozen {
+            if held.paused {
                 continue;
             }
-            if held.seq == stream.head_seq && held.hash != stream.head_hash {
+            if held.seq == stream.head_seq && held.hash != stream.head_entry_id {
                 return Err(format!(
                     "the relay's entry {} of a stream differs from the applied one",
                     held.seq
@@ -123,7 +141,7 @@ async fn run(
             cursors.push(Cursor {
                 reader: StreamReader::new(
                     &stream.writer,
-                    &stream.device_id,
+                    &stream.stream,
                     held + 1,
                     Some(stream.head_seq),
                 ),
@@ -174,6 +192,15 @@ async fn receive_inner(ctx: &Ctx<'_>, client: &RelayClient, own: bool) -> Receiv
         total.through = total.through.max(pass.through);
         total.tip = total.tip.max(pass.tip);
         total.streams = pass.streams;
+        for one in pass.held {
+            if !total.held.iter().any(|held| held.stream == one.stream) {
+                total.held.push(one);
+            }
+        }
+        versions::merge(&mut total.seen, pass.seen);
+        if total.database_held() {
+            break;
+        }
         // Another pass helps only when this pass made progress (applied an entry or learned a
         // new member from a grant) and either an entry waited or new members need listing.
         let new_members = member_streams::members(ctx).await? != listed.members;
@@ -184,44 +211,45 @@ async fn receive_inner(ctx: &Ctx<'_>, client: &RelayClient, own: bool) -> Receiv
     Ok((streams.unwrap_or_default(), Ok(total)))
 }
 
-/// Outcome of opening and applying a direct data entry.
-enum DataStep {
-    Applied,
-    /// The stream was frozen.
-    Stopped,
-    /// The stream was deferred until the next turn (e.g. `MissingBlob`).
-    Deferred,
-    /// The entry waits on state not held yet (such as an owner schema); stop this
-    /// cursor and allow another listing pass in this turn.
-    Wait,
-}
-
 /// Verify and apply one entry. `false` when it waits for an entry or schema not held yet.
 async fn apply_entry(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
+    client: Option<&RelayClient>,
     cursor: &mut Cursor,
     entry: &SignedEntry,
     applied: &mut Applied,
 ) -> Result<bool, String> {
     let head = cursor.head.as_ref().map(super::chain_head).transpose()?;
     let (writer, device) = (&cursor.reader.writer, &cursor.reader.device);
-    let cites = cited::load(ctx, &entry.header().seen_heads).await?;
+    let cites = cited::load(ctx, &entry.header().seen).await?;
     let hash = match verify::check(ctx, writer, device, head, entry, &cites)? {
         Verdict::Next { hash } => hash,
-        Verdict::Refused(reason) => return freeze(ctx, cursor, &reason).await.map(|()| true),
+        Verdict::Refused(reason) => return pause(ctx, cursor, &reason).await.map(|()| true),
         Verdict::Wait => return Ok(false),
+        Verdict::NotUnderstood(label) => {
+            return wait_at(ctx, cursor, entry, label, applied)
+                .await
+                .map(|()| true)
+        }
     };
+    if let Some(wrapper) = hold::unknown_wrapper(entry) {
+        return wait_at(ctx, cursor, entry, wrapper, applied)
+            .await
+            .map(|()| true);
+    }
     let header = entry.header();
     let next = apply::head_of(header, &hash);
     let rows = incoming_kinds::rows(ctx, entry, &hash, &cites)?;
     match entry {
         SignedEntry::Data { body: data, .. } if data.stream == StreamKind::Direct => {
+            // An accepted proposal is named by its entry id; the cited proposal names its signer.
+            let accepted = data.incorporated_from.and_then(|id| cites.get(&id));
+            let proposer = accepted.filter(|m| m.proposal).map(|m| m.position.signer);
             match apply_data(
                 ctx,
                 client,
                 cursor,
-                (header, data),
+                (header, data, proposer),
                 &next,
                 (&rows, applied.paused_earlier),
             )
@@ -230,166 +258,88 @@ async fn apply_entry(
                 DataStep::Applied => {}
                 DataStep::Stopped => return Ok(true),
                 DataStep::Deferred => {
-                    if cursor.reader.writer == ctx.publisher_hex {
+                    if cursor.reader.writer == ctx.owner_hex {
                         applied.paused_earlier = true;
                     }
                     return Ok(true);
                 }
                 DataStep::Wait => return Ok(false),
+                DataStep::NotUnderstood(kind) => {
+                    return wait_at(ctx, cursor, entry, kind, applied)
+                        .await
+                        .map(|()| true)
+                }
             }
         }
         _ => apply::at_head(ctx, &cursor.name, &next, header, &rows).await?,
     }
+    versions::see(&mut applied.seen, &cursor.name, entry);
     applied.entries += 1;
-    applied.through = applied.through.max(header.writer_seq);
-    applied.tip = applied.tip.max(header.writer_seq);
+    applied.through = applied.through.max(header.seq);
+    applied.tip = applied.tip.max(header.seq);
     cursor.head = Some(next);
     Ok(true)
 }
 
-/// Open, parse, and validate a direct data entry's sealed payload. Returns `None` if the stream
-/// was frozen for an invalid payload.
-async fn open_direct_change(
+/// Keep an entry that verifies and that this build does not understand, and stop its stream at
+/// it for this turn. No mark is written: the next turn reads the stream from the same head row
+/// and decides again, so a build that understands the entry applies it and reads on.
+async fn wait_at(
     ctx: &Ctx<'_>,
     cursor: &mut Cursor,
-    header: &EntryHeader,
-    data: &DataBody,
-) -> Result<Option<Change>, String> {
-    let Some(plain) = ctx.sealer.open(header, &data.payload) else {
-        freeze(ctx, cursor, "a payload does not open").await?;
-        return Ok(None);
-    };
-    let Ok(accepted) = body::parse(&plain) else {
-        freeze(ctx, cursor, "a payload is not an accepted write").await?;
-        return Ok(None);
-    };
-    let Ok(mut change) = body::classify(&accepted) else {
-        freeze(ctx, cursor, "a payload is not a valid change").await?;
-        return Ok(None);
-    };
-    if header.node_key != ctx.owner_key() && !matches!(&change, Change::Record(_)) {
-        freeze(ctx, cursor, "a member may publish only record changes").await?;
-        return Ok(None);
+    entry: &SignedEntry,
+    unknown: String,
+    applied: &mut Applied,
+) -> Result<(), String> {
+    let database = cursor.reader.writer == ctx.owner_hex;
+    tracing::info!(
+        target: "lastdbd::log_sync",
+        stream = %cursor.name,
+        seq = entry.header().seq,
+        %unknown,
+        database,
+        "a stream waits at an entry this LastDB does not understand; upgrade LastDB"
+    );
+    cursor.reader.stop();
+    versions::see(&mut applied.seen, &cursor.name, entry);
+    applied.held.push(hold::Held {
+        unknown,
+        stream: cursor.name.clone(),
+        seq: entry.header().seq,
+        database,
+        needs: entry.needs_newer(),
+    });
+    // Stop signing as soon as we see an owner frame, even if saving it fails.
+    if database {
+        hold::note(ctx, &applied.held, false);
     }
-    if let Some(reason) = invalid_file_reason(data, &change) {
-        freeze(ctx, cursor, reason).await?;
-        return Ok(None);
-    }
-    // An owner write that accepts a proposal names the proposer as the writer of
-    // the record, as it does in the store of the owner device that signed it.
-    if let Change::Record(record) = &mut change {
-        if header.node_key != ctx.owner_key() {
-            record.mutation.writer = Some(header.node_key.to_hex());
-        } else if let Some(from) = &data.incorporated_from {
-            record.mutation.writer = Some(from.node_key.to_hex());
-        }
-    }
-    Ok(Some(change))
+    hold::keep(ctx, &cursor.name, entry).await
 }
 
-/// Open and apply a direct data entry.
-async fn apply_data(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    cursor: &mut Cursor,
-    (header, data): (&EntryHeader, &DataBody),
-    next: &ReplayStreamHead,
-    (rows, earlier_paused): (&[LogRow], bool),
-) -> Result<DataStep, String> {
-    let Some(change) = open_direct_change(ctx, cursor, header, data).await? else {
-        return Ok(DataStep::Stopped);
-    };
-    match file::pre_fetch(ctx, header, &change, earlier_paused).await? {
-        file::PreFetch::Proceed => {}
-        file::PreFetch::Skip => {
-            apply::at_head(ctx, &cursor.name, next, header, rows).await?;
-            return Ok(DataStep::Applied);
-        }
-        file::PreFetch::MissingSchema => {
-            tracing::warn!(
-                target: "lastdbd::log_sync",
-                stream = %cursor.name,
-                seq = header.writer_seq,
-                "deferring stream whose schema is not yet present locally"
-            );
-            return Ok(DataStep::Wait);
-        }
-    }
-    let blob = match file::fetch(ctx, client, cursor, header, data, &change).await? {
-        file::FetchedFile::Ready(blob) => blob,
-        file::FetchedFile::InvalidEntry(reason) => {
-            return freeze(ctx, cursor, reason)
-                .await
-                .map(|()| DataStep::Stopped);
-        }
-        file::FetchedFile::MissingBlob => {
-            tracing::warn!(
-                target: "lastdbd::log_sync",
-                stream = %cursor.name,
-                seq = header.writer_seq,
-                "deferring member stream whose record file is not yet available on the relay"
-            );
-            cursor.reader.stop();
-            return Ok(DataStep::Deferred);
-        }
-    };
-    let outcome = apply::remote(
-        ctx,
-        apply::RemoteEntry {
-            client,
-            stream: &cursor.name,
-            next,
-            header,
-            change,
-            blob: blob.as_deref(),
-            rows,
-            earlier_paused,
-        },
-    )
-    .await;
-    if let Some(path) = &blob {
-        let _ = disk::remove_private(path);
-    }
-    match outcome? {
-        apply::ApplyOutcome::Applied => Ok(DataStep::Applied),
-        apply::ApplyOutcome::InvalidEntry(reason) => freeze(ctx, cursor, reason)
-            .await
-            .map(|()| DataStep::Stopped),
-        apply::ApplyOutcome::MissingSchema => {
-            tracing::warn!(
-                target: "lastdbd::log_sync",
-                stream = %cursor.name,
-                seq = header.writer_seq,
-                "deferring stream whose schema is not yet present locally"
-            );
-            Ok(DataStep::Wait)
-        }
-    }
-}
-
-/// Mark a stream that carried an entry that is not valid. It is never read again.
-async fn freeze(ctx: &Ctx<'_>, cursor: &mut Cursor, reason: &str) -> Result<(), String> {
+/// Mark a stream that carried an entry that is damage: one of a known label that is not valid.
+/// It is never read again. An entry this build does not understand is not damage (`wait_at`).
+async fn pause(ctx: &Ctx<'_>, cursor: &mut Cursor, reason: &str) -> Result<(), String> {
     tracing::warn!(
         target: "lastdbd::log_sync",
         stream = %cursor.name,
         reason,
-        "a device stream carried an invalid entry and is frozen"
+        "a device stream carried an invalid entry and is paused"
     );
-    let frozen = ReplayStreamHead {
-        frozen: true,
+    let paused = ReplayStreamHead {
+        paused: true,
         ..cursor.head.clone().unwrap_or(ReplayStreamHead {
             seq: 0,
             hash: mutation_log::Hex32::ZERO.to_hex(),
-            order: 0,
-            frozen: false,
+            time_ms: 0,
+            paused: false,
         })
     };
     ctx.store
         .mutation_manager()
-        .set_replay_stream_head(&cursor.name, &frozen)
+        .set_replay_stream_head(&cursor.name, &paused)
         .await
-        .map_err(|error| format!("a frozen stream could not be recorded: {error}"))?;
-    cursor.head = Some(frozen);
+        .map_err(|error| format!("a paused stream could not be recorded: {error}"))?;
+    cursor.head = Some(paused);
     cursor.reader.stop();
     Ok(())
 }

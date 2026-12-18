@@ -2,16 +2,16 @@
 mod enrollment;
 
 pub use enrollment::{
-    account_from_phrase, app_publisher_signing_key, install_usage_credentials_resolver,
+    account_from_phrase, app_publisher_signing_key, canonical_backup_endpoint,
+    encode_connected_credentials, install_usage_credentials_resolver,
     load_verified_cloud_credentials, pin_environment_from_home, recovery_device_id,
     register_native_device, seed_from_phrase, VerifiedHomeCredentials,
 };
 
 use crate::offline_home::read_private_named;
 use crate::profile::endpoints::{environment_for_cloud_api_url, Environment};
-use cloud_backup_protocol::v2::limits::CONTROL_JSON_MAX_BYTES;
-use cloud_backup_protocol::{AccountId, Id, ProtocolError};
 use disk_format::dto_home::{SavedCloudConnectionFile, SavedCloudCredentialsFile};
+use lastdb_cloud_api::scalar::{AccountId, Id};
 use rustix::fs::{self as rfs, AtFlags, Mode, OFlags};
 use std::fs::File;
 use std::io::Write;
@@ -21,14 +21,41 @@ use zeroize::{Zeroize as _, Zeroizing};
 
 pub const CLOUD_CREDENTIALS_FILE: &str = disk_format::layout::CLOUD_CREDENTIALS_FILE;
 pub const DEVELOPER_API_KEY_FILE: &str = disk_format::layout::DEVELOPER_API_KEY_FILE;
+/// Largest saved credential file this home reads.
+const CONTROL_JSON_MAX_BYTES: u64 = 256 * 1024;
+pub const PAYMENT_FAILED_MESSAGE: &str =
+    "Payment failed. Cloud uploads are paused. Local changes stay queued. The owner can run 'lastdb cloud payment portal' to update billing.";
 pub const PAYMENT_REQUIRED_MESSAGE: &str =
     "active paid cloud subscription required — run 'lastdb cloud payment checkout' first";
 
+/// What a person reads for a LastDB Cloud API reply that is not the route's success type.
+///
+/// The decision is the closed refusal code. The refusal's own text is shown, never matched.
 #[must_use]
-pub fn is_payment_subscription_error(status: u16, body: &[u8]) -> bool {
-    status == 403
-        && serde_json::from_slice::<ProtocolError>(body)
-            .is_ok_and(|err| err.is_payment_subscription())
+pub fn describe_cloud_refusal(
+    label: &str,
+    refusal: &lastdb_cloud_api::decode::CloudReplyError,
+) -> String {
+    use lastdb_cloud_api::decode::CloudReplyError;
+    use lastdb_cloud_api::error::CloudErrorCode;
+    match refusal {
+        CloudReplyError::Shape => format!("{label} response had unexpected shape"),
+        CloudReplyError::Undeclared { status } => {
+            format!("{label} failed with HTTP status {status}")
+        }
+        CloudReplyError::Refused { status, error } => match error.code {
+            CloudErrorCode::AuthFailed => format!(
+                "cloud API key was rejected (HTTP {status}) — reconnect this home with 'lastdb cloud connect'"
+            ),
+            CloudErrorCode::PaidAccountRequired => {
+                format!("{label} failed (HTTP {status}): {PAYMENT_REQUIRED_MESSAGE}")
+            }
+            code => error.text().map_or_else(
+                || format!("{label} failed ({code}, HTTP {status})"),
+                |text| format!("{label} failed ({code}, HTTP {status}): {text}"),
+            ),
+        },
+    }
 }
 
 /// The relay that `LASTDB_RELAY_URL` names, if it names one.
@@ -100,7 +127,7 @@ pub(crate) fn local_development_relay() -> bool {
 ///
 /// `LASTDB_RELAY_URL` names a relay explicitly, for a reference relay or a
 /// deploy under test. Otherwise a node with saved cloud credentials uses the
-/// LastDB Cloud API it is connected to, which serves `/relay/v1`. A node with
+/// LastDB Cloud API it is connected to, which serves the relay protocol. A node with
 /// neither has no relay, and the sync loop idles without erroring.
 ///
 /// A home that has a relay captures every write of its personal database into
@@ -118,19 +145,6 @@ pub fn relay_base_url(home: &Path) -> Option<String> {
         }
         _ => None,
     }
-}
-
-/// Saved relay base URL when `home` holds cloud credentials matching `env`.
-#[must_use]
-pub(crate) fn saved_relay_url_for_environment(home: &Path, env: Environment) -> Option<String> {
-    load_saved_credentials(home)
-        .ok()
-        .flatten()
-        .filter(|saved| saved.environment() == Some(env))
-        .and_then(|saved| {
-            let url = saved.api_url.trim().trim_end_matches('/');
-            (!url.is_empty()).then(|| url.to_owned())
-        })
 }
 
 pub struct SavedCredentials {
@@ -265,39 +279,50 @@ pub fn load_saved_credentials(home: &Path) -> Result<Option<SavedCredentials>, S
         .ok_or_else(|| "native backup credential is empty".into())
 }
 
-/// Tags a LastDB Cloud API key can start with. LastDB Cloud mints `ldc_`;
-/// keys minted before the switch keep the older `em_` tag and stay valid.
-pub const API_KEY_TAGS: [&str; 2] = ["ldc_", "em_"];
-
-/// Split a key or key prefix into its tag and the rest.
-#[must_use]
-pub fn split_api_key_tag(value: &str) -> Option<(&'static str, &str)> {
-    API_KEY_TAGS
-        .iter()
-        .find_map(|tag| value.strip_prefix(tag).map(|rest| (*tag, rest)))
-}
-
+/// True when `key` is a developer API key this home may store. A key is opaque: the node
+/// checks only its length and characters (`lastdb_cloud_api::auth::is_api_key`).
 #[must_use]
 pub fn is_valid_developer_key(key: &str) -> bool {
-    split_api_key_tag(key)
-        .is_some_and(|(_, h)| h.len() == 48 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+    lastdb_cloud_api::auth::is_api_key(key)
 }
 
-#[must_use]
-pub fn developer_key_prefix(key: &str) -> Option<String> {
-    let (tag, hex_part) = split_api_key_tag(key)?;
-    if hex_part.len() < 10 || !hex_part.bytes().take(10).all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let short: String = hex_part.chars().take(10).collect();
-    Some(format!("{tag}{short}..."))
-}
-
+/// True when `prefix` is a developer key prefix as LastDB Cloud lists it.
 #[must_use]
 pub fn is_valid_key_prefix(prefix: &str) -> bool {
-    split_api_key_tag(prefix)
-        .and_then(|(_, s)| s.strip_suffix("..."))
-        .is_some_and(|h| h.len() == 10 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+    lastdb_cloud_api::auth::is_key_prefix(prefix)
+}
+
+/// A fresh `Idempotency-Key`: 32 random hex characters, for one create or credit and its
+/// retries.
+#[must_use]
+pub fn new_idempotency_key() -> String {
+    let mut bytes = [0_u8; 16];
+    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
+    fold_db::hex::hex_lower(bytes)
+}
+
+/// The wait before sending a LastDB Cloud request again, when the reply of `status` with
+/// `body` is a retryable refusal: `retryable` on a declared refusal, or status 429 or 503
+/// when the code is one this build does not know or the body is not a refusal. `None` when
+/// the request is not sent again.
+#[must_use]
+pub fn retry_wait(status: u16, body: &[u8]) -> Option<std::time::Duration> {
+    use lastdb_cloud_api::error::{
+        retry_by_status, CloudApiError, RETRY_DEFAULT_DELAY_MS, RETRY_MAX_WAIT_MS,
+    };
+    if (200..400).contains(&status) {
+        return None;
+    }
+    let wait_ms = match serde_json::from_slice::<CloudApiError>(body) {
+        Ok(error) if error.should_retry(status) => error.retry_after_ms,
+        Err(_) if retry_by_status(status) => None,
+        Ok(_) | Err(_) => return None,
+    };
+    Some(std::time::Duration::from_millis(
+        wait_ms
+            .unwrap_or(RETRY_DEFAULT_DELAY_MS)
+            .min(RETRY_MAX_WAIT_MS),
+    ))
 }
 
 pub fn load_saved_developer_key(home: &Path) -> Result<Option<Zeroizing<String>>, String> {
@@ -360,7 +385,7 @@ pub fn remove_saved_developer_key_if_prefix(home: &Path, prefix: &str) -> Result
     let Some(saved) = load_saved_developer_key(home)? else {
         return Ok(false);
     };
-    if developer_key_prefix(&saved).as_deref() != Some(prefix) {
+    if !lastdb_cloud_api::auth::key_has_prefix(&saved, prefix) {
         return Ok(false);
     }
     let dir = open_owned_home_dir(home)?;

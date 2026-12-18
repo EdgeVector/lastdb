@@ -3,8 +3,8 @@
 use app_identity_crypto::SigningKey;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use lastdb_api::{
-    ConstTrue, MailboxHeader, MailboxIdentityReply, MailboxOpenReply, MailboxOpenRequest,
-    MailboxSealReply, MailboxSealRequest, MailboxSignReply, MailboxSignRequest, MailboxVerifyReply,
+    MailboxHeader, MailboxIdentityReply, MailboxOpenReply, MailboxOpenRequest, MailboxSealReply,
+    MailboxSealRequest, MailboxSignReply, MailboxSignRequest, MailboxVerifyReply,
     MailboxVerifyRequest,
 };
 use zeroize::Zeroizing;
@@ -36,17 +36,21 @@ fn key(host: &Host) -> SigningKey {
     statement::signing_key(&seed)
 }
 
+/// This node's signing key (Ed25519) as 64 lowercase hex characters.
+pub(super) fn node_key(host: &Host) -> String {
+    app_identity_crypto::hex_lower(key(host).verifying_key().as_bytes())
+}
+
 pub(super) fn identity(host: &Host) -> Result<MailboxIdentityReply, HostError> {
     let key = key(host);
     let device = crate::device_identity::device_id(&host.home)
         .map_err(|_| HostError::internal("mailbox identity unavailable"))?;
     Ok(MailboxIdentityReply {
-        ok: ConstTrue,
-        node_key: app_identity_crypto::hex_lower(key.verifying_key().as_bytes()),
+        signer: app_identity_crypto::hex_lower(key.verifying_key().as_bytes()),
         encryption_key: app_identity_crypto::hex_lower(
             &key.verifying_key().to_montgomery().to_bytes(),
         ),
-        device_id: device.to_hex(),
+        stream: device.to_hex(),
         environment: super::mailbox::wire_environment(super::mailbox::environment(host)?),
     })
 }
@@ -59,7 +63,6 @@ pub(super) fn sign(
     let purpose = text(&request.purpose, "purpose")?;
     let bytes = statement::sign(&key(host), app, purpose, &request.payload).map_err(refused)?;
     Ok(MailboxSignReply {
-        ok: ConstTrue,
         statement: STANDARD.encode(&*bytes),
     })
 }
@@ -71,11 +74,7 @@ pub(super) fn verify(
     let bytes = decode(&request.statement, "statement")?;
     let (signer, payload) =
         statement::verify(&bytes, app, text(&request.purpose, "purpose")?).map_err(refused)?;
-    Ok(MailboxVerifyReply {
-        ok: ConstTrue,
-        signer,
-        payload,
-    })
+    Ok(MailboxVerifyReply { signer, payload })
 }
 
 /// The contract header as the mailbox object header. Both write the same JSON object.
@@ -115,7 +114,6 @@ pub(super) fn seal(request: &MailboxSealRequest, app: &str) -> Result<MailboxSea
     let plain = decode(raw_plain, "plaintext")?;
     let object = statement::seal(app, &header, &plain, &recipient).map_err(refused)?;
     Ok(MailboxSealReply {
-        ok: ConstTrue,
         object: STANDARD.encode(object),
     })
 }
@@ -130,7 +128,6 @@ pub(super) fn open(
     let secret = Zeroizing::new(key(host).to_scalar_bytes());
     let (header, plaintext) = statement::open(app, &object, &secret).map_err(refused)?;
     Ok(MailboxOpenReply {
-        ok: ConstTrue,
         header: wire_header(&header)?,
         plaintext,
     })

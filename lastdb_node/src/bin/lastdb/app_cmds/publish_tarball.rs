@@ -2,40 +2,38 @@
 
 use super::interface_publish::git;
 use super::publish_credentials::{self, RegistryTarget};
-use app_identity_crypto::{canonicalize, sign, sign_tarball, PublisherDelegation, SigningKey};
+use app_identity_crypto::{sign_release, sign_tarball, PublisherDelegation, SigningKey};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use lastdb_cloud_api::registry::PublishAppRequest;
+use lastdb_cloud_api::registry::{AppReleaseStatement, PublishAppRequest};
 use lastdb_node::cloud_backup_client::build_shared_http_client;
 use lastdb_node::net_error;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-/// The canonical bytes of the listing statement the publisher signs: the payload
-/// without `description` and without the publisher key and signature.
-pub(super) fn publish_statement(payload: &PublishAppRequest) -> Result<Vec<u8>, String> {
-    let value = serde_json::to_value(payload).map_err(|e| e.to_string())?;
-    let serde_json::Value::Object(mut stmt) = value else {
-        return Err("invalid publish payload".into());
-    };
-    stmt.remove("description");
-    stmt.remove("publisher_key");
-    stmt.remove("publisher_sig");
-    canonicalize(&serde_json::Value::Object(stmt)).map_err(|e| e.to_string())
+/// A release statement, signed, with the publish request that carries its exact bytes.
+pub(super) struct PublishPayload {
+    pub(super) statement: AppReleaseStatement,
+    pub(super) request: PublishAppRequest,
 }
 
-/// Sign the listing and add the publisher key and signature to the payload.
-/// Returns the exact bytes that were signed.
+impl std::ops::Deref for PublishPayload {
+    type Target = AppReleaseStatement;
+
+    fn deref(&self) -> &AppReleaseStatement {
+        &self.statement
+    }
+}
+
+/// Sign the release statement under `app.release` and build the publish request.
+/// Returns the payload and the exact bytes that were signed.
 pub(super) fn sign_publish_payload(
-    payload: &mut PublishAppRequest,
+    statement: AppReleaseStatement,
     publisher_key: &str,
     signing_key: &SigningKey,
-) -> Result<Vec<u8>, String> {
-    let statement = publish_statement(payload)?;
-    let sig = sign(signing_key, &statement);
-    payload.publisher_key = publisher_key.to_owned();
-    payload.publisher_sig = BASE64.encode(sig);
-    Ok(statement)
+) -> Result<(PublishPayload, Vec<u8>), String> {
+    let (request, bytes) = sign_release(&statement, publisher_key, signing_key)?;
+    Ok((PublishPayload { statement, request }, bytes))
 }
 
 pub(super) struct TarballSigner<'a> {
@@ -74,7 +72,9 @@ async fn post_tarball(
         return Err("registry tarball upload request redirected unexpectedly".into());
     }
     let _: lastdb_cloud_api::registry::UploadTarballResponse =
-        publish_credentials::read_registry_json(
+        publish_credentials::read_registry_json::<
+            lastdb_cloud_api::route::RegistryUploadTarballRoute,
+        >(
             "registry tarball upload",
             resp,
             &endpoint,
@@ -136,7 +136,7 @@ impl PreparedTarball {
 
 pub(super) fn prepare_tarball(
     manifest: &Path,
-    payload: &PublishAppRequest,
+    payload: &AppReleaseStatement,
 ) -> Result<PreparedTarball, String> {
     let (app_id, sha, version) = (&payload.app_id, &payload.sha, &payload.app_version);
     let (bytes, sha256) = create_source_tarball(manifest, sha)?;
@@ -156,7 +156,7 @@ pub(super) fn upload_source_tarball(
     target: &RegistryTarget,
     api_key: &str,
     key_source: &str,
-    payload: &PublishAppRequest,
+    payload: &AppReleaseStatement,
     signer: &TarballSigner<'_>,
 ) -> Result<(), String> {
     let (app_id, sha) = (&payload.app_id, &payload.sha);
@@ -167,7 +167,11 @@ pub(super) fn upload_source_tarball(
         tarball_b64: BASE64.encode(&tarball.bytes),
         tarball_sha256: tarball.sha256.clone(),
         size: tarball.size,
-        audience: payload.audience.clone(),
+        audience: payload
+            .audience
+            .as_deref()
+            .map(lastdb_cloud_api::registry_tarball::TarballAudience::try_from)
+            .transpose()?,
         publisher_key: signer.publisher_key.to_owned(),
         publisher_delegation: signer.delegation.cloned(),
         publisher_sig,

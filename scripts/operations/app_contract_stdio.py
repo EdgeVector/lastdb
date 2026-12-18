@@ -78,7 +78,7 @@ def exercise(app):
         launcher = source / "bin" / APP
         launcher.write_text("#!" + sys.executable + "\n" + STEP)
         launcher.chmod(0o755)
-        step = {"argv": ["./bin/" + APP, str(log), str(sibling)], "timeout_s": 15}
+        step = {"argv": ["./bin/" + APP, str(log), str(sibling)], "timeout_ms": 15_000}
         schema = APP + "/Output"
         extensions = node.call("/api/version").get("extensions")
         if not isinstance(extensions, list) or not extensions or "mailbox" not in extensions:
@@ -87,10 +87,8 @@ def exercise(app):
             "app_id": APP, "version": "0.0.1", "app_api_version": contract.APP_API_VERSION,
             "metadata": {"display_name": "Contract stdio", "description": "Managed stdio conformance app."},
             "access": {"read": [schema], "write": [schema], "extensions": extensions},
-            "schemas": [{"name": schema, "schema_type": "Hash",
-                         "record_keys": {"primary": {"kind": "hash"}},
-                         "fields": ["output_id"], "field_types": {"output_id": "String"},
-                         "field_descriptions": {"output_id": "Identifier of sample output."}}],
+            "schemas": [{"name": schema, "record_keys": {"primary": {"kind": "hash"}},
+                         "fields": {"output_id": {"type": "string", "description": "Identifier of sample output."}}}],
             "install": {"links": [{"source": "bin/" + APP, "command": APP}], "probe": [step]},
         }
         contract.validate("AppManifest", manifest)
@@ -98,7 +96,7 @@ def exercise(app):
         command(node, environment, "app", "install", "--from-checkout", str(source),
                 "--accept-install", "--json")
         app.managed_stdio_installed = True
-    status = command(node, environment, "app", "status", APP, "--check", "--json")
+    status = command(node, environment, "app", "status", APP, "--check", "--json")["items"]
     if not isinstance(status, list) or len(status) != 1 or status[0].get("state") != "current":
         raise RuntimeError(f"the managed sample did not pass its lifecycle probe: {status!r}")
     contents = log.read_text()

@@ -3,21 +3,20 @@
 //! `snapshot-request` holds the nonce of a request that waits, `snapshot-result`
 //! the answer to the last request, `snapshot-error` why it failed, and
 //! `snapshot-last.json` the manifest and positions of the last snapshot this
-//! device published. A request for a sweep (`lastdb backup reclaim`) has the
-//! same three files under the name `reclaim`. `snapshot-unverified` exists from
+//! device published. A request for a sweep (`lastdb cloud sweep`) has the
+//! same three files under the name `sweep`. `snapshot-unverified` exists from
 //! the append of a `snapshot` entry until the snapshot is recorded as published.
 //! None of them is part of the store, so a restored device starts with none.
 
 use std::path::Path;
 
 use mutation_log::{GrantState, Operation, SignedEntry, SnapshotThrough};
-use serde::Serialize;
 
 use super::snapshot_disk_codec::{last_from_disk, last_to_disk};
 use super::snapshot_known::{self as known, Taken};
 use super::snapshot_manifest::Manifest;
 use super::Ctx;
-use crate::host::cloud_sync::SnapshotState;
+use crate::host::cloud_sync::{disk_convert, SnapshotState};
 use crate::host::Host;
 use crate::profile::private_fs as disk;
 
@@ -30,7 +29,7 @@ pub(super) use disk_format::dto_sync::SnapshotReportFile as Report;
 /// not part of the store, so a restored device starts with none.
 pub(super) struct Last {
     /// The sequence number of this device's own stream at the cut.
-    pub(super) own_seq: u64,
+    pub(super) seq: u64,
     /// Relay origin (`scheme://host[:port]`) where `manifest` was uploaded.
     pub(super) relay: Option<String>,
     pub(super) through: Vec<SnapshotThrough>,
@@ -60,7 +59,7 @@ pub(super) struct RequestFiles {
     operation: Operation<'static>,
 }
 
-/// A request for a snapshot now (`lastdb backup snapshot`).
+/// A request for a snapshot now (`lastdb cloud snapshot`).
 pub(super) const SNAPSHOT: RequestFiles = RequestFiles {
     request: disk_format::layout::LOG_SYNC_SNAPSHOT_REQUEST_FILE,
     result: disk_format::layout::LOG_SYNC_SNAPSHOT_RESULT_FILE,
@@ -69,12 +68,12 @@ pub(super) const SNAPSHOT: RequestFiles = RequestFiles {
     operation: Operation::DepositSegment,
 };
 
-/// A request for a sweep now (`lastdb backup reclaim`).
-pub(super) const RECLAIM: RequestFiles = RequestFiles {
-    request: disk_format::layout::LOG_SYNC_RECLAIM_REQUEST_FILE,
-    result: disk_format::layout::LOG_SYNC_RECLAIM_RESULT_FILE,
-    error: disk_format::layout::LOG_SYNC_RECLAIM_ERROR_FILE,
-    what: "reclaim",
+/// A request for a sweep now (`lastdb cloud sweep`).
+pub(super) const SWEEP: RequestFiles = RequestFiles {
+    request: disk_format::layout::LOG_SYNC_SWEEP_REQUEST_FILE,
+    result: disk_format::layout::LOG_SYNC_SWEEP_RESULT_FILE,
+    error: disk_format::layout::LOG_SYNC_SWEEP_ERROR_FILE,
+    what: "sweep",
     operation: Operation::Trim,
 };
 
@@ -93,6 +92,18 @@ impl RequestFiles {
             .flatten()
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .filter(|nonce| is_valid_nonce(nonce))
+    }
+
+    fn check_previous(&self, home: &Path, database_id: &str) -> Result<(), String> {
+        let path = file_of(home, database_id, self.result);
+        if let Some(bytes) = disk::read_limited(&path, LAST_LIMIT)
+            .map_err(|_| format!("cannot read the existing {} result", self.what))?
+        {
+            serde_json::from_slice::<disk_format::dto_sync::AsyncOpResultFile>(&bytes).map_err(
+                |_| format!("unreadable {} result may require a newer LastDB", self.what),
+            )?;
+        }
+        Ok(())
     }
 
     /// Ask now. Returns the database id and the nonce that names the request.
@@ -116,6 +127,7 @@ impl RequestFiles {
         if host.relay_base_url().is_none() {
             return Err("no relay is configured for this home".into());
         }
+        self.check_previous(&host.home, &database_id)?;
         let nonce = uuid::Uuid::new_v4().simple().to_string();
         let _ = disk::remove_private(&file_of(&host.home, &database_id, self.result));
         let _ = disk::remove_private(&file_of(&host.home, &database_id, self.error));
@@ -134,7 +146,6 @@ impl RequestFiles {
         host: &Host,
         selector: Option<&str>,
         nonce: &str,
-        user_hash: String,
     ) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
         let database_id = selected(host, selector)?;
         let read = |name: &str| {
@@ -143,55 +154,45 @@ impl RequestFiles {
                 .flatten()
         };
         if let Some(result) = read(self.result) {
-            // The result file is the report the reply carries: its request nonce and the
-            // report of the snapshot or the sweep.
-            let report: lastdb_api::BackupReport =
+            // The result file holds the request nonce and the report of the snapshot or the
+            // sweep; the reply carries them as the API's report type.
+            let answer: disk_format::dto_sync::AsyncOpResultFile =
                 serde_json::from_slice(&result).map_err(|_| format!("bad {} result", self.what))?;
-            let request = match &report {
-                lastdb_api::BackupReport::Snapshot(report) => &report.request,
-                lastdb_api::BackupReport::Reclaim(report) => &report.request,
-            };
-            if request == nonce {
+            if answer.request() == nonce {
                 return Ok(lastdb_api::BackupSnapshotGetReply {
-                    ok: true,
-                    user_hash,
                     ready: true,
-                    database_id: Some(database_id),
-                    report: Some(report),
+                    database: Some(database_id),
+                    report: Some(disk_convert::report_from_disk(answer)),
                     error: None,
                 });
             }
         }
-        let error = read(self.error).and_then(|bytes| {
-            match serde_json::from_slice::<disk_format::dto_sync::AsyncOpErrorFile>(&bytes) {
-                Ok(entry) => (entry.request == nonce).then_some(entry.error),
-                Err(_) => String::from_utf8(bytes).ok(),
-            }
-        });
+        let error = read(self.error)
+            .and_then(|bytes| {
+                serde_json::from_slice::<disk_format::dto_sync::AsyncOpErrorFile>(&bytes).ok()
+            })
+            .and_then(|entry| (entry.request == nonce).then_some(entry.error));
         Ok(lastdb_api::BackupSnapshotGetReply {
-            ok: true,
-            user_hash,
             ready: false,
-            database_id: None,
+            database: None,
             report: None,
             error,
         })
     }
 
     /// Record the answer of a request, then retire the request if it is still the same one.
-    pub(super) fn finish<T: Serialize>(
+    pub(super) fn finish<T: disk_convert::AsyncReport>(
         &self,
         home: &Path,
         database_id: &str,
         nonce: &str,
         report: &T,
     ) -> Result<(), String> {
-        let answer = disk_format::dto_sync::AsyncOpResultFile {
-            request: nonce.to_owned(),
-            report,
-        };
+        let path = file_of(home, database_id, self.result);
+        self.check_previous(home, database_id)?;
+        let answer = report.result(nonce);
         let bytes = serde_json::to_vec(&answer).map_err(|_| "cannot encode the report")?;
-        disk::write_private(&file_of(home, database_id, self.result), &bytes)
+        disk::write_private(&path, &bytes)
             .map_err(|_| format!("cannot record the {} result", self.what))?;
         self.retire(home, database_id, nonce)
             .map_err(|_| format!("cannot retire the {} request", self.what))
@@ -248,11 +249,11 @@ pub(crate) fn request(host: &Host, selector: Option<&str>) -> Result<(String, St
 }
 
 /// Ask for a sweep now. Returns the database id and the nonce that names the request.
-pub(crate) fn request_reclaim(
+pub(crate) fn request_sweep(
     host: &Host,
     selector: Option<&str>,
 ) -> Result<(String, String), String> {
-    RECLAIM.ask(host, selector)
+    SWEEP.ask(host, selector)
 }
 
 /// True while a request waits for its snapshot.
@@ -266,20 +267,18 @@ pub(crate) fn status(
     host: &Host,
     selector: Option<&str>,
     nonce: &str,
-    user_hash: String,
 ) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
-    SNAPSHOT.state(host, selector, nonce, user_hash)
+    SNAPSHOT.state(host, selector, nonce)
 }
 
 /// The state of the sweep request `nonce` of the database `selector` names (the personal
 /// database by default): ready with its report, failed, or neither yet.
-pub(crate) fn reclaim_status(
+pub(crate) fn sweep_status(
     host: &Host,
     selector: Option<&str>,
     nonce: &str,
-    user_hash: String,
 ) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
-    RECLAIM.state(host, selector, nonce, user_hash)
+    SWEEP.state(host, selector, nonce)
 }
 
 /// The mark that a `snapshot` entry of this device is on the relay and the check of its files
@@ -331,7 +330,7 @@ pub(super) fn load_last(home: &Path, database_id: &str) -> Result<Option<Last>, 
 
 pub(super) struct PublishedCut {
     pub(super) entry: SignedEntry,
-    pub(super) sha256: String,
+    pub(super) blob_id: String,
     pub(super) list: Manifest,
     pub(super) through: Vec<SnapshotThrough>,
     pub(super) uploaded_files: usize,
@@ -346,13 +345,13 @@ pub(super) fn record_published(
     relay_base: &str,
     published: PublishedCut,
 ) -> Result<Report, String> {
-    let own_seq = published
+    let seq = published
         .through
         .iter()
-        .find(|position| position.publisher_device() == Some(ctx.identity.device_id))
-        .map_or(0, |position| position.writer_seq);
+        .find(|position| position.owner_stream() == Some(ctx.identity.stream))
+        .map_or(0, |position| position.seq);
     let report = Report {
-        snapshot_seq: published.entry.header().writer_seq,
+        seq: published.entry.header().seq,
         files: published.list.files.len(),
         snapshot_bytes: published.list.bytes(),
         uploaded_files: published.uploaded_files,
@@ -362,7 +361,7 @@ pub(super) fn record_published(
         upload_ms: published.upload_ms,
     };
     let last = Last {
-        own_seq,
+        seq,
         relay: Some(known::origin(relay_base)),
         through: published.through,
         manifest: published.list,
@@ -384,13 +383,13 @@ pub(super) fn record_published(
         &Taken {
             state: SnapshotState::Published,
             relay_base,
-            taken_at_ms: published.entry.header().authored_at_ms,
+            taken_at_ms: published.entry.header().time_ms,
             files: last.manifest.files.len(),
             bytes: last.manifest.bytes(),
-            manifest_sha256: &published.sha256,
-            snapshot_seq: report.snapshot_seq,
+            manifest_blob_id: &published.blob_id,
+            seq: report.seq,
             through: &last.through,
-            device: ctx.identity.device_id,
+            device: ctx.identity.stream,
         },
     );
     Ok(report)

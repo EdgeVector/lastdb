@@ -14,8 +14,8 @@ use app_identity_crypto::hex_lower;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 
-use crate::chain::{Chain, Publisher};
-use crate::identity::{new_device_id, Actor};
+use crate::chain::Owner;
+use crate::identity::{new_stream, Actor};
 use crate::ledger::Ledger;
 use crate::relay::RelayClient;
 
@@ -24,9 +24,9 @@ const GENERATE_CHUNK: usize = 1024 * 1024;
 /// What the step measured.
 pub struct BlobStreamReport {
     pub bytes: u64,
-    pub sha256: String,
-    pub put_seconds: f64,
-    pub get_seconds: f64,
+    pub blob_id: String,
+    pub put_secs: f64,
+    pub get_secs: f64,
     /// Wrong uploads of a small blob that the store or relay refused (see `prove_upload_verified`).
     pub refused_uploads: u32,
 }
@@ -39,21 +39,26 @@ pub async fn prove(
     ledger: &Ledger,
 ) -> Result<BlobStreamReport, String> {
     let owner = Actor::generate();
-    let birth = ledger.mint(&owner);
-    let publisher = Publisher {
+    let creation = ledger.mint(&owner);
+    let owner_role = Owner {
         actor: owner,
-        database_id: birth.database_id,
+        database_id: creation.database_id,
     };
-    let device = new_device_id();
-    let client = RelayClient::new(relay_url, http, &publisher.actor, birth.database_id, device);
-    let mut chain = Chain::new(device);
-    let opening = publisher.birth(&mut chain, &birth)?;
+    let device = new_stream();
+    let client = RelayClient::new(
+        relay_url,
+        http,
+        &owner_role.actor,
+        creation.database_id,
+        device,
+    );
+    let opening = owner_role.creation(&creation)?;
     client.append(std::slice::from_ref(&opening)).await?;
 
     let source = work.join("blob-source");
     let dest = work.join("blob-download");
     let (src, size) = (source.clone(), bytes);
-    let sha256 = tokio::task::spawn_blocking(move || generate(&src, size))
+    let blob_id = tokio::task::spawn_blocking(move || generate(&src, size))
         .await
         .map_err(|e| format!("generate worker: {e}"))??;
 
@@ -62,15 +67,15 @@ pub async fn prove(
     let refused_uploads = client.prove_upload_verified(&small, ledger).await?;
 
     let started = Instant::now();
-    client.blob_put_file(&sha256, &source, ledger).await?;
-    let put_seconds = started.elapsed().as_secs_f64();
+    client.blob_put_file(&blob_id, &source, ledger).await?;
+    let put_secs = started.elapsed().as_secs_f64();
     let started = Instant::now();
-    let fetched = client.blob_get(&sha256, bytes, &dest).await?;
-    let get_seconds = started.elapsed().as_secs_f64();
+    let fetched = client.blob_get(&blob_id, bytes, &dest).await?;
+    let get_secs = started.elapsed().as_secs_f64();
     eprintln!(
         "large file: blob.get {:.3}s, download {:.3}s in {} connections",
-        fetched.get_seconds,
-        fetched.download_seconds,
+        fetched.get_secs,
+        fetched.download_secs,
         fetched.attempts.len()
     );
     // The downloader checked the digest as the bytes passed. Read the file back from disk too.
@@ -87,16 +92,16 @@ pub async fn prove(
     if downloaded != bytes {
         return Err(format!("downloaded {downloaded} bytes, uploaded {bytes}"));
     }
-    if got != sha256 {
+    if got != blob_id {
         return Err(format!(
-            "downloaded digest {got} differs from uploaded {sha256}"
+            "downloaded digest {got} differs from uploaded {blob_id}"
         ));
     }
     Ok(BlobStreamReport {
         bytes,
-        sha256,
-        put_seconds,
-        get_seconds,
+        blob_id,
+        put_secs,
+        get_secs,
         refused_uploads,
     })
 }

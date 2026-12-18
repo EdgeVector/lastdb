@@ -72,7 +72,7 @@ Cases where traffic to LastDB Cloud can happen without your own account:
 ## Anonymous usage counts
 
 On by default. Each event is one small JSON request to the LastDB Cloud API
-(`POST /v1/usage`). It tells us that a step happened, so we can see where new
+(`POST /v5/usage`). It tells us that a step happened, so we can see where new
 developers get stuck. It never holds your data.
 
 - **What one event holds:** a random install id, the event name, the time, the
@@ -106,7 +106,7 @@ developers get stuck. It never holds your data.
     below), `backup_snapshot_done`, `restore_done`.
   - Apps: `app_publish_dry_run`, `app_publish`, `app_install`, `app_upgrade`,
     `app_uninstall`.
-  - Sharing: `share_link_created`, `share_joined`, `device_paired`.
+  - Pairing: `device_paired`.
   - Upgrades: `upgrade_rolled_back` (only when you run `lastdb upgrade --rollback`).
   - Health: `command_failed` (the command name and a coarse class such as
     `network` or `auth`, never the error text).
@@ -130,7 +130,18 @@ developers get stuck. It never holds your data.
   - `lastdb telemetry usage off` (and `lastdb telemetry usage on` to undo it).
   - `LASTDB_TELEMETRY=off` (also turns off crash reports).
   - `DO_NOT_TRACK=1` (also turns off crash reports).
-  - It is always off in the throwaway nodes of `lastdb dev` and in commands run inside them. `lastdb dev` itself reports from your own home, with your install id and your settings.
+  - Throwaway `lastdb dev` nodes, isolated copies and their commands do not
+    count as installations. Developer tool events use your existing install
+    id and settings. Starting a dev session alone does not create an id.
+  - LastDB excludes system and runner temporary directories, local relays,
+    GitHub Actions and development builds from production counts. A regular
+    home can still count when it is offline or in a custom directory. For a
+    disposable home elsewhere, set `LASTDB_TELEMETRY=off` before first use.
+  - A fresh DEV setup remembers that scope when a background service starts
+    without the original settings. To opt in after moving the home to
+    production, run `lastdb telemetry usage on`.
+  - DEV traffic stays in DEV. If the command, environment and saved Cloud
+    credentials disagree, LastDB skips the event.
   - It is always off when the `CI` variable is set. The first `lastdb` command
     that runs in a home with `CI`, `DO_NOT_TRACK=1` or `LASTDB_TELEMETRY=off` set
     also records the off switch in that home, so the service and the daemon

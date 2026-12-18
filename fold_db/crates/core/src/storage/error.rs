@@ -41,6 +41,9 @@ pub enum StorageError {
     EncryptionError(String),
     #[error("retired format: {0}")]
     RetiredFormat(&'static str),
+    /// Bytes of a later version than this build reads. Not damage: a newer LastDB reads them.
+    #[error("{0}")]
+    NeedsNewer(String),
 }
 
 impl StorageError {
@@ -87,6 +90,7 @@ impl StorageError {
             E::ReadBudgetExceeded => Self::read_limit(detail),
             E::WriteCapacity(detail) => Self::write_limit(detail),
             E::AeadAuthFail => Self::EncryptionError(detail),
+            E::NeedsNewer(_) => Self::NeedsNewer(detail),
             E::Corrupt(_) | E::Config(_) | E::HomeBusy(_) => Self::backend(detail),
         }
     }

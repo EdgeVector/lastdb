@@ -2,7 +2,7 @@
 //!
 //! Every database of the table runs [`turn`]: the database the recovery phrase names, a
 //! database this node made or joined as an owner, and one a link gave. The steps are the
-//! same. What this node may do in the turn comes from the birth and the grants of the
+//! same. What this node may do in the turn comes from the creation and the grants of the
 //! database (`permission`): an owner device decides proposals, sweeps and publishes the
 //! snapshot; any other device sends its proposals.
 
@@ -10,21 +10,21 @@ use std::sync::Arc;
 
 use mutation_log::NodeKey;
 
-use super::database::held_birth;
-use super::{catch_up, cited, engine, is_unborn_403, member_birth, normalize_error};
+use super::database::held_creation;
+use super::{catch_up, cited, engine, is_unborn_403, member_creation, normalize_error};
 use super::{Ctx, SyncDatabase};
 use crate::host::databases::Database;
 use crate::host::Host;
 use crate::log_sync::relay::RelayClient;
 
-/// The birth of `database`: the one this node holds, or the one the relay gives the first
-/// time. `None` while the relay holds no birth this node may read.
-pub(super) async fn birth_of(
+/// The creation of `database`: the one this node holds, or the one the relay gives the first
+/// time. `None` while the relay holds no creation this node may read.
+pub(super) async fn creation_of(
     host: &Host,
     client: &RelayClient,
     database: &Database,
 ) -> Result<Option<mutation_log::SignedEntry>, String> {
-    if let Some(held) = held_birth(host, database).await? {
+    if let Some(held) = held_creation(host, database).await? {
         return Ok(Some(held));
     }
     let node = NodeKey::from_bytes(host.keypair.public_key_bytes());
@@ -32,17 +32,17 @@ pub(super) async fn birth_of(
         crate::host::databases::KeySource::Link { owner, .. } => owner.to_hex(),
         _ => node.to_hex(),
     };
-    match member_birth::learn(&database.store, client, &database.id, &owner).await {
+    match member_creation::learn(&database.store, client, &database.id, &owner).await {
         Err(error) if is_unborn_403(&error) => Ok(None),
         learned => learned,
     }
 }
 
-/// The database `database` with the birth this node holds, for a step that does not ask
-/// the relay for it. `None` while this node did not learn the birth.
+/// The database `database` with the creation this node holds, for a step that does not ask
+/// the relay for it. `None` while this node did not learn the creation.
 async fn target_of(host: &Host, database: &Database) -> Result<Option<Arc<SyncDatabase>>, String> {
-    match held_birth(host, database).await? {
-        Some(birth) => Ok(Some(Arc::new(SyncDatabase::of(host, database, birth)?))),
+    match held_creation(host, database).await? {
+        Some(creation) => Ok(Some(Arc::new(SyncDatabase::of(host, database, creation)?))),
         None => Ok(None),
     }
 }
@@ -57,10 +57,10 @@ pub(in crate::log_sync) struct TurnOutcome {
     pub(in crate::log_sync) has_pending_proposals: bool,
 }
 
-/// One sync turn of `database`: learn its birth when this node does not hold it, keep the
-/// birth in the store, then run the engine's turn (`engine::turn_of`): read the other
+/// One sync turn of `database`: learn its creation when this node does not hold it, keep the
+/// creation in the store, then run the engine's turn (`engine::turn_of`): read the other
 /// streams, decide and renew on an owner device, send the spool, sweep, and publish a
-/// snapshot when one is due. Nothing runs, and nothing fails, while the relay holds no birth
+/// snapshot when one is due. Nothing runs, and nothing fails, while the relay holds no creation
 /// this node may read. A device behind what the relay kept leaves a mark, and its store
 /// catches up when the node starts (`catch_up`).
 pub(in crate::log_sync) async fn turn(
@@ -76,8 +76,8 @@ pub(in crate::log_sync) async fn turn(
             ..TurnOutcome::default()
         });
     }
-    let birth = match birth_of(host, client, database).await {
-        Ok(Some(birth)) => birth,
+    let creation = match creation_of(host, client, database).await {
+        Ok(Some(creation)) => creation,
         Ok(None) => {
             host.cloud_sync
                 .record_download(&database.id, None, None, false);
@@ -93,9 +93,9 @@ pub(in crate::log_sync) async fn turn(
             return Err(error);
         }
     };
-    // Every store keeps its birth: its row and the head row of the birth stream.
-    cited::keep_birth(&database.store, &birth).await?;
-    let target = Arc::new(SyncDatabase::of(host, database, birth)?);
+    // Every store keeps its creation: its row and the head row of the creation stream.
+    cited::keep_creation(&database.store, &creation).await?;
+    let target = Arc::new(SyncDatabase::of(host, database, creation)?);
     // A database with a catch-up mark runs no turn, but for the last step of the catch-up.
     let ctx = Ctx {
         host,
@@ -114,8 +114,8 @@ pub(in crate::log_sync) async fn turn(
 }
 
 /// Only the send step of a turn of `database`: list the streams and send what the spool
-/// holds. It does not read the other streams, sweep the relay or freeze a snapshot. A drain
-/// before a stop calls it, and it waits for a turn that is running. A database whose birth
+/// holds. It does not read the other streams, sweep the relay or pause a snapshot. A drain
+/// before a stop calls it, and it waits for a turn that is running. A database whose creation
 /// this node does not hold has nothing to send.
 pub(in crate::log_sync) async fn send_spool(
     host: &Host,
@@ -135,7 +135,7 @@ pub(in crate::log_sync) async fn send_spool(
 
 /// True while the spool of `database`, a snapshot request, or a sweep holds work for the
 /// sync loop.
-pub(in crate::log_sync) fn pending(host: &Host, database: &Database) -> bool {
+pub(crate) fn pending(host: &Host, database: &Database) -> bool {
     let runtime = database.store.db_ops().native_runtime();
     engine::pending_of(&host.home, &runtime, &database.id)
 }

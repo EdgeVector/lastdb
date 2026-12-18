@@ -26,7 +26,11 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sdk_replies  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 APP_API = "contracts/snapshots/lastdb-app-api.openapi.json"
@@ -35,7 +39,7 @@ REF_PREFIX = "#/components/schemas/"
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 HEADER_SOURCES = ("client_name", "app_id", "process_id", "caller")
 SOCKET_KEYS = ("path_env", "home_env", "default_home", "owner_socket", "app_socket", "app_env")
-RETRY_KEYS = ("attempts", "first_delay_ms", "max_wait_secs", "timeout_ms")
+RETRY_KEYS = ("attempts", "first_delay_ms", "max_wait_ms", "timeout_ms")
 METHODS = ("get", "post")
 
 
@@ -97,6 +101,21 @@ def load(snapshots=None):
     return docs["app"], docs["owner"]
 
 
+def check_object_fields(schema, where):
+    """Every record must say how to handle unknown fields, including inline variants."""
+    if not isinstance(schema, dict):
+        return
+    if "properties" in schema and "additionalProperties" not in schema:
+        fail(where, "declare additionalProperties explicitly so SDK validators agree on unknown fields")
+    for name, field in schema.get("properties", {}).items():
+        check_object_fields(field, f"{where}.{name}")
+    for key in ("items", "additionalProperties"):
+        check_object_fields(schema.get(key), f"{where}.{key}")
+    for key in ("oneOf", "anyOf", "allOf", "prefixItems"):
+        for i, variant in enumerate(schema.get(key, [])):
+            check_object_fields(variant, f"{where}.{key}[{i}]")
+
+
 def merged_schemas(app, owner):
     merged = {}
     for doc, label in ((app, APP_API), (owner, OWNER_API)):
@@ -106,6 +125,7 @@ def merged_schemas(app, owner):
         for name, schema in schemas.items():
             if name in merged and merged[name] != schema:
                 fail(name, "the app and owner documents define this schema differently")
+            check_object_fields(schema, name)
             merged[name] = schema
     return merged
 
@@ -228,6 +248,7 @@ def operation(doc, surface, method, path, op, schemas):
         "query": query,
         "reply": reply,
         "responses": responses,
+        "errors": [code for code in op["responses"] if not code.startswith("2")],
         "headers": headers,
         "path_params": path_params,
         "batch": batch,
@@ -255,7 +276,11 @@ def batch_model(batch, request, responses, schemas, where):
     sum_field = batch.get("sum_field")
     if sum_field is not None and sum_field not in ((schemas.get(name) or {}).get("properties") or {}):
         fail(where, f"the reply {name} has no field {sum_field}")
+    split = batch.get("split")
+    if not isinstance(split, bool):
+        fail(where, "x-lastdb-batch-limit needs split true or false")
     return {
+        "split": split,
         "sum_field": sum_field,
         "field": field,
         "reply_field": reply_field,
@@ -312,8 +337,13 @@ def action_model(op, where, schemas, op_id):
 def build(app, owner):
     """The whole SDK model of the two documents."""
     version = (app.get("info") or {}).get("version")
-    if version != (owner.get("info") or {}).get("version") or not str(version).isdigit():
-        fail("info.version", "the app and owner documents must carry one decimal api version")
+    if not str(version).isdigit() or int(version) != app.get("x-lastdb-app-api-version"):
+        fail("info.version", "the app document must carry x-lastdb-app-api-version as its decimal version")
+    owner_version = (owner.get("info") or {}).get("version")
+    if not str(owner_version).isdigit():
+        fail("info.version", "missing numeric owner API version")
+    sdk_replies.check_tolerant_replies(app, APP_API, fail)
+    sdk_replies.check_tolerant_replies(owner, OWNER_API, fail)
     schemas = merged_schemas(app, owner)
     operations = []
     for doc, surface in ((app, "app"), (owner, "owner")):
@@ -334,13 +364,13 @@ def build(app, owner):
             if header["source"] == "caller":
                 caller.setdefault(header["name"], (header["ts_option"], header["rust_option"]))
     return {
-        "api_version": int(version),
+        "owner_version": int(owner_version),
         "app_api_version": app.get("x-lastdb-app-api-version"),
         "limits": app.get("x-lastdb-limits") or {},
         "max_body_bytes": app.get("x-lastdb-app-socket-max-body-bytes"),
         "launch_environment": list((app.get("x-lastdb-launcher-environment") or {}).keys()),
         "socket": socket_rule(app, owner),
-        "errors": error_model(schemas),
+        "errors": {**error_model(schemas), "statuses": app["x-lastdb-error-http-status"]},
         "schemas": schemas,
         "operations": operations,
         "caller_headers": [

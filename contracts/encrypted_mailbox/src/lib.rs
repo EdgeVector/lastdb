@@ -9,7 +9,6 @@
 mod accept;
 mod address;
 mod app_envelope;
-mod contact;
 mod deliver;
 mod millis;
 mod object;
@@ -20,15 +19,13 @@ mod x25519;
 pub use accept::{accept_deliver, AcceptedDeliver, DeliverRead};
 pub use address::{deliver_address, ObjectAddress};
 pub use app_envelope::AppEnvelope;
-pub use contact::{
-    encode_contact_link, parse_contact_link, NodeContact, CONTACT_DOMAIN, CONTACT_LINK_PREFIX,
-};
 pub use deliver::{
     parse_deliver_link, DeliverBody, DeliverLink, DELIVER_DOMAIN, DELIVER_LINK_VERSION,
     REVOKED_CONTENT_TYPE,
 };
+pub use mailbox_limits::{MAX_DELIVER_OBJECT_BYTES, MAX_MAILBOX_OBJECT_BYTES};
 pub use millis::Millis;
-pub use mutation_log::{DatabaseId, DeviceId, EntryHash, Hex32, NodeKey, Role};
+pub use mutation_log::{DatabaseId, EntryId, Hex32, NodeKey, Role, StreamId};
 pub use object::{
     associated_data, join_object, mailbox_seal_hkdf_info, split_object, ObjectHeader, ObjectKind,
     SealedObject, MAILBOX_SEAL_HKDF_INFO, MAILBOX_SEAL_HKDF_SALT, MIN_DELIVER_CIPHERTEXT_BYTES,
@@ -49,10 +46,6 @@ pub const ADDRESS_SEPARATOR: u8 = 0;
 pub const MAILBOX_KEY_PREFIX: &str = "m/";
 /// Object key prefix for one deliver object.
 pub const DELIVER_KEY_PREFIX: &str = "d/";
-/// Largest sealed mailbox object, in bytes.
-pub const MAX_MAILBOX_OBJECT_BYTES: usize = 64 * 1024;
-/// Largest sealed deliver object, in bytes.
-pub const MAX_DELIVER_OBJECT_BYTES: usize = 10 * 1024 * 1024;
 /// Object header `version`.
 pub const OBJECT_VERSION: u16 = 1;
 /// Header `kind` for a mailbox object.

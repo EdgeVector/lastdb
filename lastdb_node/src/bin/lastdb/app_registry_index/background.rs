@@ -25,7 +25,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::managed;
-use super::managed_manifest::InstallPlan;
+use super::managed_manifest::{InstallPlan, InstallPlanExt as _};
 
 /// How often the supervisor reads the installed receipts.
 const SCAN: Duration = Duration::from_secs(5);

@@ -304,7 +304,7 @@ def late_loser_preserves_evolved_records(merge, a, b, c):
         time.sleep(1.5)
         system_seed(b.node, definition(nu, "Hash", ["id", "note", "extra"], description_prefix="Personal proof "))
         b.write([v1.create_item(nu, {"hash": "n-after"}, {"id": "n-after", "note": "after-t4", "extra": "v2"})])
-        system_seed(c.node, definition(om, "Hash", FIELDS) | {"field_descriptions": {}})
+        system_seed(c.node, definition(om, "Hash", FIELDS, description_prefix=None))
         other.stop()
         merge.relay.start()
         first_key = "n-lose" if uploads_first is a else "n-after"
@@ -355,7 +355,7 @@ def epoch_declarations_and_lowered_floor_converge(merge, a, b, c):
     for idx, (held_back, pair) in enumerate(((c, (a, b)), (a, (b, c)))):
         pi, _ = f"{PI}{idx}", merge.relay.stop()
         e1 = definition(pi, "Hash", ["id", "legacy"], description_prefix="Personal proof ")
-        e1["field_descriptions"]["legacy"] = "Legacy pi "
+        e1["fields"]["legacy"]["description"] = "Legacy pi "
         system_seed(a.node, e1)
         a.write([v1.create_item(pi, {"hash": "p-e1"}, {"id": "p-e1", "legacy": "fenced"})])
         for step in (lambda p=pi: (seed(b, p, FIELDS), b.write([v1.create_item(p, {"hash": "p-mid"}, {"id": "p-mid", "note": "between-e2-e3"})])),
@@ -369,7 +369,7 @@ def epoch_declarations_and_lowered_floor_converge(merge, a, b, c):
         wait(f"converge {pi}", lambda p=pi: _converged((a, b, c), p, {"p-mid": {"id": "p-mid", "note": "between-e2-e3"}}))
     merge.relay.stop()
     r1 = definition(RHO, "Hash", FIELDS, description_prefix="Personal proof ")
-    r1["field_descriptions"]["note"] = "Legacy rho "
+    r1["fields"]["note"]["description"] = "Legacy rho "
     system_seed(a.node, r1)
     a.write([v1.create_item(RHO, {"hash": "r-pre"}, {"id": "r-pre"})])
     for step in (lambda: seed(b, RHO, ["id", "extra"]), lambda: a.write([v1.create_item(RHO, {"hash": "r-win"}, {"id": "r-win"})]),

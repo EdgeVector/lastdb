@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Run the packaged SDKs on the packaged daemon of one owned, generated, offline home.
 
-`npm pack` of `@lastdb/app-sdk` and `cargo package` of `lastdb_api` and `lastdb_app_client`, each
-used by a tiny consumer built from the packaged artifacts alone, which registers nothing itself but
-writes one record and reads it back as a registered app.
+`npm pack` of `@lastdb/app-sdk` and `cargo package` of `lastdb_api` and
+`lastdb_app_client`, each used by a tiny consumer built from the packaged artifacts alone, which
+registers nothing itself but writes one record and reads it back as a registered app.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from harness import poll_until  # noqa: E402  (nightly_probe puts scripts/ on sy
 import v1_records as v1  # noqa: E402
 
 SDK_APP = "packagedsdk"
-SDK_FIELDS = {"id": "String", "text": "String"}
+SDK_FIELDS = {"id": "string", "text": "string"}
 
 
 TS_CONSUMER = """\
@@ -37,15 +37,14 @@ const written = await db.write({
   mutations: [{ schema, op: 'create', key: { hash: 'ts' }, record: { id: 'ts', text: 'from the npm package' } }],
 });
 if (written.status !== 'applied') throw new Error(`the write is ${written.status}`);
-const { results: [page] } = await db.read({ reads: [{ schema, key: { hash: 'ts' } }] });
-if (page === undefined || !('records' in page) || page.records[0]?.record['text'] !== 'from the npm package') {
+const { results: [page] } = await db.read({ reads: [{ kind: 'key', schema, key: { hash: 'ts' } }] });
+if (page === undefined || page.kind !== 'records' || page.records[0]?.record['text'] !== 'from the npm package') {
   throw new Error(`the read answered ${JSON.stringify(page)}`);
 }
 console.log(`ok: the npm package wrote and read a record on build ${version.build}`);
 """
 
 RUST_CONSUMER = """\
-use lastdb_app_client::lastdb_api::write::OpCreate;
 use lastdb_app_client::lastdb_api::{FieldValues, KeyInput, ReadByKey, SchemaName, WriteCreate};
 use lastdb_app_client::{
     CallOptions, Client, ReadItem, ReadRequest, ReadResult, WriteItem, WriteReply, WriteRequest,
@@ -53,38 +52,21 @@ use lastdb_app_client::{
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let schema = SchemaName(std::env::var("SDK_SCHEMA")?);
-    let key = KeyInput { hash: "rust".into(), range: None };
+    let key = KeyInput::new("rust".into());
     let client = Client::connect("packaged-sdk-rust")?;
     let version = client.check_version()?;
     let record = FieldValues(serde_json::from_str(r#"{"id":"rust","text":"from the crates"}"#)?);
-    let create = WriteCreate {
-        database: None,
-        schema: schema.clone(),
-        op: OpCreate,
-        key: key.clone(),
-        record,
-        file: None,
-        inline_file: None,
-    };
+    // The contract types are #[non_exhaustive]: a consumer builds them with `new`.
+    let create = WriteCreate::new(schema.clone(), key.clone(), record);
     let written = client.write(
-        &WriteRequest { mutations: vec![WriteItem::Create(create)] },
+        &WriteRequest::new(vec![WriteItem::Create(create)]),
         &CallOptions::NONE,
     )?;
     if !matches!(written, WriteReply::Applied(_)) {
         return Err("the write became a proposal".into());
     }
-    let read = ReadItem::ByKey(ReadByKey {
-        database: None,
-        schema,
-        key,
-        via: None,
-        limit: None,
-        cursor: None,
-        keys_only: None,
-        file: None,
-        file_dir: None,
-    });
-    let reply = client.read(&ReadRequest { reads: vec![read] }, &CallOptions::NONE)?;
+    let read = ReadItem::ByKey(ReadByKey::new(schema, key));
+    let reply = client.read(&ReadRequest::new(vec![read]), &CallOptions::NONE)?;
     let found = match reply.results.first() {
         Some(ReadResult::Records(page)) => page.records.first().map(|r| r.record.0["text"].clone()),
         _ => None,
@@ -128,14 +110,15 @@ def packaged_sdks(node, work, log):
         raise RuntimeError(f"npm pack made {len(tarballs)} tarballs")
 
     target = work / "cargo-target"
-    # One invocation packages lastdb_api, then lastdb_app_client, which depends on it by version:
-    # cargo resolves that version to the package it just made, not to crates.io. The consumer
-    # build below compiles both packages, so the packaging itself skips verification. The client
-    # crate's build.rs generates the client from the snapshot copy in lastdb_app_client/contract/;
-    # the copy is ignored by Git, which Cargo counts as a change, hence --allow-dirty.
+    # One invocation packages lastdb_api, then lastdb_app_client, which depends on
+    # lastdb_api by version: cargo resolves that version to the package it just made,
+    # not to crates.io. The consumer build below compiles the packages, so the packaging
+    # itself skips verification. The client crate's build.rs generates the client from
+    # the snapshot copy in lastdb_app_client/contract/; the copy is ignored by Git,
+    # which Cargo counts as a change, hence --allow-dirty.
     _run([REPO / "scripts" / "release" / "sdk_contract_copy.sh"], REPO, log)
-    _run(["cargo", "package", "-p", "lastdb_api", "-p", "lastdb_app_client", "--no-verify",
-          "--allow-dirty", "--target-dir", target], REPO, log)
+    _run(["cargo", "package", "-p", "lastdb_api", "-p", "lastdb_app_client",
+          "--no-verify", "--allow-dirty", "--target-dir", target], REPO, log)
     packages = target / "package"
     crates = work / "crates"
     crates.mkdir()
@@ -165,7 +148,7 @@ def packaged_sdks(node, work, log):
 
     node.start()
     node.call("/api/apps/declare-schema", {"app_id": SDK_APP, "schema": v1.contract.declared_schema(
-        "Item", "Hash", {"primary": {"kind": "hash"}}, SDK_FIELDS,
+        "Item", {"primary": {"kind": "hash"}}, SDK_FIELDS,
         {field: f"packaged SDK check {field}" for field in SDK_FIELDS})})
     # The node takes only a folder named `<app>/data` outside its home as an app's data folder.
     data = work / "app-data" / SDK_APP / "data"
@@ -174,8 +157,7 @@ def packaged_sdks(node, work, log):
     node.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION, "app": SDK_APP,
                                      "access": {"read": [schema], "write": [schema], "extensions": []},
                                      "data": str(data)})
-    # Unbound apps.sock does not serve GET /api/version (Owner-only on the shared socket).
-    # A per-app capability socket from /api/apps/bind does, which is what checkVersion needs.
+    # The consumers run on a per-app capability socket from /api/apps/bind, as a launched app does.
     bound = node.call("/api/apps/bind", {"app": SDK_APP})
     app_socket = Path(bound["socket"])
     poll_until(30, lambda: app_socket.exists() or None, interval=0.05,

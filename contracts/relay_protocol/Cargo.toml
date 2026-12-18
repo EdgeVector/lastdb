@@ -10,18 +10,27 @@ description = "The LastDB relay protocol: the one definition of every relay rout
 app_identity_crypto = { path = "../../app_identity_crypto" }
 base64 = { workspace = true }
 mutation_log = { path = "../mutation_log" }
+openapi_emit = { path = "../openapi_emit", version = "0.1.0", optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 url = { version = "2", optional = true }
 schemars = { version = "1.0", optional = true }
+unified_crypto = { path = "../unified_crypto", optional = true }
 
 [features]
 # Pure presigned URL/header validator used only by blob transfer clients (`relay_transfer`).
 presigned = ["dep:url"]
+# The program of the proofs, `frame-tool`: it seals with the wrapper of the protocol. The
+# programs that speak the protocol leave it off.
+frame-tool = ["dep:unified_crypto"]
+# Write-admission wire types and object keys; cloud does not consume crypto helpers.
+direct-r2-write = []
+# Node-side direct sync, including sealing and recovery locator derivation.
+direct-r2 = ["direct-r2-write", "dep:unified_crypto"]
 # The JSON Schema derives and the OpenAPI document, for the generator only. The programs that
 # speak the protocol leave it off.
-schema = ["dep:schemars", "mutation_log/schema"]
+schema = ["dep:schemars", "dep:openapi_emit", "mutation_log/schema"]
 
 [lints]
 workspace = true
@@ -37,6 +46,15 @@ bench = false
 name = "relay-protocol-openapi"
 path = "src/bin/relay_protocol_openapi.rs"
 required-features = ["schema"]
+test = false
+doctest = false
+bench = false
+
+# Reads, signs and changes frames for the proof scripts, which hold no definition of a frame.
+[[bin]]
+name = "frame-tool"
+path = "src/bin/frame_tool/main.rs"
+required-features = ["frame-tool"]
 test = false
 doctest = false
 bench = false

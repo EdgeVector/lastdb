@@ -48,7 +48,7 @@ pure domain model, and telemetry), `schema_service/crates/{schema_types,core}`
 `lastdb_node` (the `lastdb`/`lastdbd` Mini daemon — the shipped product,
 including the `host`, `lastdb_uds`, `profile`, `personal_identity`,
 `author_identity`, and `device_identity` modules), plus shared `app_identity_crypto`,
-`cloud_backup_protocol`, `mutation_log`, and `vendor/laststore`. (The `fold_db_node`
+`mutation_log`, and `vendor/laststore`. (The `fold_db_node`
 desktop node, Tauri app, and `file_to_markdown` were deleted in the Mini-only
 cutover 2026-07-12; restore point: branch `archive/desktop-dmg-pre-removal`.)
 
@@ -84,8 +84,9 @@ The required gate (`ci-required`, `.github/workflows/ci-required.yml`) runs fmt,
 clippy, the source lints, a tracked-text secret scan, builds and the mandatory
 fresh-home record/Share/Files product operation. The source lints discover
 workspace crates from `Cargo.toml`. The required checks for a merge are
-`ci-required`, `generated-evidence`, `benchmark-complete`, and
-`log-sync-proofs-complete`.
+`ci-required`, `generated-evidence`, and `benchmark-complete`.
+`log-sync-proofs-complete` is not a merge gate since 2026-12-14 (clean-slate
+protocol); it gates the nightly and the stable release.
 
 Benchmarks:
 
@@ -171,7 +172,10 @@ their clean core memory publication before the ack. No collection timer delays t
   No storage opt-in or `LASTDB_RESIDENT_MODE` choice selects the serving path.
 - Empty homes initialize in the current format: `HOME_FORMAT`, `RECORD_NODE_BYTES` and `RECORD_PROFILE` in
   `fold_db/crates/core/src/storage/format.rs` (scripts read `scripts/harness.py`).
-  This program opens only that format. A format change copies records from the old home into a fresh home.
+  The home marker states a writer format and a minimum reader format (`HOME_MIN_READER`); this program
+  opens a home whose minimum reader format is at most its `HOME_FORMAT`. A stored addition raises only
+  `HOME_FORMAT`. A change an older build would misread raises `HOME_MIN_READER` (with a declared reason)
+  and means a copy of the records from the old home into a fresh home.
   Startup refuses a stored schema that does not own its values. Startup does not convert data.
 - Dead-code passes use a compiler cascade and a zero-reference scan. Nothing
   else counts as proof.
@@ -192,7 +196,7 @@ their clean core memory publication before the ack. No collection timer delays t
   (`MAX_RECORD_BYTES`). A growing list is one record per entry in a HashRange
   schema; large bytes go in a file blob.
 - **Docs.** `docs/app-api.md` explains the app API contract (`contracts/lastdb_api`). `docs/home-format.md`
-  describes the format 16 home on disk as built: the files, the rows, and what
+  describes the format 20 home on disk as built: the files, the rows, and what
   travels in a snapshot. Update it in the same PR as a change to the home.
   `docs/designs/` keeps designs for work in progress. Read a removed page with
   `git show 13a2cf188:<path>`.

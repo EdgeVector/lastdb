@@ -1,7 +1,7 @@
 //! The admission table: every kind of caller tries every operation, and the relay must answer
 //! as `mutation_log::admit` does.
 //!
-//! `admit` is the one rule of who may do what in a database, given its birth and its grants.
+//! `admit` is the one rule of who may do what in a database, given its creation and its grants.
 //! Both relays call it. This step holds no copy of the rule: for each case it asks `admit` with
 //! the grants it signed, and then makes the call on the relay it was pointed at. A relay that
 //! admits a call `admit` refuses, or refuses with HTTP 403 a call `admit` admits, fails the run.
@@ -11,22 +11,22 @@
 //! `any` read grant. Operations: read, deposit a proposal, deposit a direct entry, `blob.put`,
 //! `log.trim` and `blob.drop`.
 //!
-//! The owner's `log.trim` and `blob.drop` name the birth entry where a snapshot belongs, so a
+//! The owner's `log.trim` and `blob.drop` name a grant entry where a snapshot belongs, so a
 //! relay that admits them refuses the request for its content (HTTP 400 or 409, not 403) and
 //! deletes nothing. The cleanup step and the shared trim step make the owner's real calls.
 
 use bytes::Bytes;
 use mutation_log::{
-    admit, author_data, data_record, entry_hash, AuthorCtx, DatabaseId, DeviceId, GrantState,
-    Hex32, NodeKey, Operation, Role, SignedEntry, StreamKind,
+    admit, author_data, AuthorCtx, DatabaseId, GrantState, Hex32, NodeKey, Operation, Role,
+    SignedEntry, StreamId, StreamKind,
 };
 use relay_protocol::{BlobDrop, BlobDropRequest, StreamPosition};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::chain::{Chain, Publisher};
+use crate::chain::{data_body, Chain, Owner};
 use crate::grants::{http_status, CLOCK_MARGIN_MS};
-use crate::identity::{new_device_id, now_ms, random_32, Actor};
+use crate::identity::{new_stream, now_ms, random_32, Actor};
 use crate::ledger::Ledger;
 use crate::relay::RelayClient;
 
@@ -73,11 +73,12 @@ impl Tried {
     }
 }
 
-/// One database of the table: its owner's first stream and the grants the owner signed.
+/// One database of the table: its owner's first device stream, which holds the grants, and the
+/// grants the owner signed.
 struct Database {
     database_id: DatabaseId,
     owner: NodeKey,
-    root_device: DeviceId,
+    root_device: StreamId,
     grants: GrantState,
 }
 
@@ -118,11 +119,11 @@ pub async fn prove(
         ("no_grant", None),
     ];
     let ending = Actor::generate();
-    let (mut database, mut callers, publisher, mut chain) = probe.open(&owner, &members).await?;
+    let (mut database, mut callers, owner_role, mut chain) = probe.open(&owner, &members).await?;
     let until_ms = now_ms() + ENDING_GRANT_MS;
-    let ended_grant = publisher.grant_until(&mut chain, ending.node_key, Role::Write, until_ms)?;
+    let ended_grant = owner_role.grant_until(&mut chain, ending.signer, Role::Write, until_ms)?;
     probe
-        .client(&owner, &database, chain.device_id)
+        .client(&owner, &database, chain.stream)
         .append(std::slice::from_ref(&ended_grant))
         .await?;
     note(&mut database.grants, &ended_grant);
@@ -151,10 +152,10 @@ pub async fn prove(
         .await?;
 
     let public_owner = Actor::generate();
-    let (mut public, _, publisher, mut chain) = probe.open(&public_owner, &[]).await?;
-    let any = publisher.grant_any_read(&mut chain)?;
+    let (mut public, _, owner_role, mut chain) = probe.open(&public_owner, &[]).await?;
+    let any = owner_role.grant_any_read(&mut chain)?;
     probe
-        .client(&public_owner, &public, chain.device_id)
+        .client(&public_owner, &public, chain.stream)
         .append(std::slice::from_ref(&any))
         .await?;
     note(&mut public.grants, &any);
@@ -183,7 +184,7 @@ fn note(grants: &mut GrantState, entry: &SignedEntry) {
 }
 
 impl Probe<'_> {
-    fn client(&self, actor: &Actor, database: &Database, device: DeviceId) -> RelayClient {
+    fn client(&self, actor: &Actor, database: &Database, device: StreamId) -> RelayClient {
         RelayClient::new(
             self.relay_url,
             self.http,
@@ -193,19 +194,19 @@ impl Probe<'_> {
         )
     }
 
-    /// Mint a database for `owner` and store its birth and one grant per member that has a role.
+    /// Mint a database for `owner` and store its creation and one grant per member that has a role.
     async fn open(
         &self,
         owner: &Actor,
         members: &[(&'static str, Option<Role>)],
-    ) -> Result<(Database, Vec<Caller>, Publisher, Chain), String> {
-        let birth = self.ledger.mint(owner);
-        let publisher = Publisher {
+    ) -> Result<(Database, Vec<Caller>, Owner, Chain), String> {
+        let creation = self.ledger.mint(owner);
+        let owner_role = Owner {
             actor: owner.clone(),
-            database_id: birth.database_id,
+            database_id: creation.database_id,
         };
-        let mut chain = Chain::new(new_device_id());
-        let mut entries = vec![publisher.birth(&mut chain, &birth)?];
+        let mut chain = Chain::new(new_stream());
+        let mut entries = vec![owner_role.creation(&creation)?];
         let mut grants = GrantState::empty();
         let mut callers = Vec::new();
         let end = now_ms() + 3_600_000;
@@ -213,7 +214,7 @@ impl Probe<'_> {
             let actor = Actor::generate();
             let grant = match role {
                 Some(role) => {
-                    let grant = publisher.grant_until(&mut chain, actor.node_key, role, end)?;
+                    let grant = owner_role.grant_until(&mut chain, actor.signer, role, end)?;
                     note(&mut grants, &grant);
                     entries.push(grant.clone());
                     Some(grant)
@@ -223,15 +224,15 @@ impl Probe<'_> {
             callers.push(Caller { name, actor, grant });
         }
         let database = Database {
-            database_id: birth.database_id,
-            owner: owner.node_key,
-            root_device: chain.device_id,
+            database_id: creation.database_id,
+            owner: owner.signer,
+            root_device: chain.stream,
             grants,
         };
-        self.client(owner, &database, chain.device_id)
+        self.client(owner, &database, chain.stream)
             .append(&entries)
             .await?;
-        Ok((database, callers, publisher, chain))
+        Ok((database, callers, owner_role, chain))
     }
 
     /// Every operation as `caller`, each compared with what `admit` says at that moment.
@@ -243,7 +244,7 @@ impl Probe<'_> {
         stored: &mut (u64, u64),
     ) -> Result<(), String> {
         for tried in TRIED {
-            let device = new_device_id();
+            let device = new_stream();
             let client = self.client(&caller.actor, database, device);
             let entry = match tried {
                 Tried::Proposal => Some(data(database, caller, device, StreamKind::Proposal)?),
@@ -258,7 +259,7 @@ impl Probe<'_> {
                 _ => Operation::Read,
             };
             let admitted = admit(
-                &caller.actor.node_key,
+                &caller.actor.signer,
                 Some(&database.owner),
                 &database.grants,
                 now_ms(),
@@ -323,9 +324,9 @@ impl Probe<'_> {
             Tried::BlobPut => {
                 let bytes = Bytes::copy_from_slice(&random_32());
                 let digest: [u8; 32] = Sha256::digest(&bytes).into();
-                let sha256 = Hex32::from_bytes(digest).to_hex();
-                client.blob_put(&sha256, bytes).await?;
-                self.ledger.blob(&client.database_hex, &sha256, BLOB_BYTES);
+                let blob_id = Hex32::from_bytes(digest).to_hex();
+                client.blob_put(&blob_id, bytes).await?;
+                self.ledger.blob(&client.database_hex, &blob_id, BLOB_BYTES);
                 stored.0 += 1;
                 stored.1 += BLOB_BYTES;
                 Ok(())
@@ -335,12 +336,12 @@ impl Probe<'_> {
                 let request = BlobDropRequest {
                     database_id: client.database_hex.clone(),
                     snapshot: StreamPosition {
-                        writer_key: None,
-                        device_id: root,
-                        writer_seq: 1,
+                        signer: None,
+                        stream: root,
+                        seq: 1,
                     },
                     heads: Vec::new(),
-                    sha256: vec![Hex32::from_bytes(random_32()).to_hex()],
+                    blob_id: vec![Hex32::from_bytes(random_32()).to_hex()],
                 };
                 client.call::<BlobDrop>(&request).await.map(|_| ())
             }
@@ -353,25 +354,22 @@ impl Probe<'_> {
 fn data(
     database: &Database,
     caller: &Caller,
-    device: DeviceId,
+    device: StreamId,
     stream: StreamKind,
 ) -> Result<SignedEntry, String> {
-    let (seen_heads, seen_lamports) = match &caller.grant {
-        Some(grant) => (
-            vec![entry_hash(grant).map_err(|e| e.to_string())?],
-            vec![grant.header().lamport],
-        ),
+    let (seen, seen_times) = match &caller.grant {
+        Some(grant) => (vec![grant.id()], vec![grant.header().time_ms]),
         None => (Vec::new(), Vec::new()),
     };
     let ctx = AuthorCtx {
         database_id: database.database_id,
-        node_key: caller.actor.node_key,
-        device_id: device,
+        signer: caller.actor.signer,
+        stream: device,
         stream_head: None,
-        seen_heads,
-        seen_lamports,
-        authored_at_ms: now_ms(),
+        seen,
+        seen_times,
+        time: now_ms(),
     };
-    let body = data_record(stream, "relay_probe_admission", caller.name, b"admission");
+    let body = data_body(stream, caller.name, b"admission", None);
     author_data(&ctx, &caller.actor.signing_key, body).map_err(|e| e.to_string())
 }

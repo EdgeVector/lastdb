@@ -2,31 +2,25 @@
 
 use super::*;
 use lastdb_api::route::{
-    DatabaseDbCleanupRequestRoute, DatabaseDbCleanupStatusRoute, DatabasesCreateRoute,
-    DatabasesListRoute, DbCleanupRequestRoute, DbCleanupStatusRoute, StatusRoute,
+    DatabasesCreateRoute, DatabasesListRoute, DbCleanupRequestRoute, DbCleanupStatusRoute,
+    StatusRoute,
 };
 use lastdb_api::{
-    CreateDatabaseRequest, DatabaseRowState, DatabasesListItem, DatabasesListReply, DbCleanupPhase,
+    CreateDatabaseRequest, DatabaseName, DatabaseRowState, DatabaseScopeQuery, DatabasesListItem, DatabasesListReply, DbCleanupPhase,
     DbCleanupReply, DbCleanupRequest, DbCleanupStatus, NodeStatusBody, StatusCloudSync,
 };
-use lastdb_node::lastdb_uds::{
-    admin_handler_timeout_override, valid_selector, DEFAULT_CLI_UDS_TIMEOUT_SECS,
-};
+use lastdb_node::lastdb_uds::{admin_handler_timeout_override, DEFAULT_CLI_UDS_TIMEOUT_SECS};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub(crate) struct DatabaseTarget {
     pub(crate) socket: PathBuf,
-    pub(crate) selector: Option<String>,
 }
 
 impl DatabaseTarget {
-    pub(crate) fn open(data_dir: Option<PathBuf>, selector: Option<&str>) -> Result<Self, String> {
+    pub(crate) fn open(data_dir: Option<PathBuf>) -> Result<Self, String> {
         let (_, socket) = resolve_client_home_and_socket(data_dir)?;
-        let selector = selector
-            .map(|value| resolve_database(&socket, value))
-            .transpose()?;
-        Ok(Self { socket, selector })
+        Ok(Self { socket })
     }
 
     /// A typed client of this target's owner socket.
@@ -42,43 +36,8 @@ fn fetch_databases(socket: &Path) -> Result<DatabasesListReply, String> {
         .map_err(|error| format!("database list: {}", describe(&error)))
 }
 
-fn resolve_database(socket: &Path, selector: &str) -> Result<String, String> {
-    if !valid_selector(selector) {
-        return Err("invalid database ID or name".into());
-    }
-    if selector == "personal" {
-        return Ok(selector.to_owned());
-    }
-    let rows = fetch_databases(socket)?.databases;
-    if let Some(db) = rows
-        .iter()
-        .find(|db| db.id == selector || db.name.as_deref() == Some(selector))
-    {
-        return resolved_row(selector, db);
-    }
-    if is_database_id(selector) {
-        return Ok(selector.to_owned());
-    }
-    Err("database is not registered on this node".into())
-}
-
-fn resolved_row(selector: &str, db: &DatabasesListItem) -> Result<String, String> {
-    if is_database_id(selector) {
-        return Ok(selector.to_owned());
-    }
-    if !is_database_id(&db.id) {
-        return Err("database is not registered on this node".into());
-    }
-    Ok(db.id.clone())
-}
-
-/// Local owned database ids are Hex32 (db verifying key).
-fn is_database_id(value: &str) -> bool {
-    mutation_log::DatabaseId::from_hex(value).is_ok()
-}
-
 pub(super) fn list_databases(data_dir: Option<PathBuf>, json_only: bool) -> Result<(), String> {
-    let target = DatabaseTarget::open(data_dir, None)?;
+    let target = DatabaseTarget::open(data_dir)?;
     let resp = fetch_databases(&target.socket)?;
     if json_only {
         println!(
@@ -101,10 +60,10 @@ pub(super) fn create_database(
     if !lastdb_node::profile::valid_database_name(name) {
         return Err("invalid database name".into());
     }
-    let target = DatabaseTarget::open(data_dir, None)?;
+    let target = DatabaseTarget::open(data_dir)?;
     let body = CreateDatabaseRequest {
         name: name.to_owned(),
-        database_id: None,
+        database: None,
     };
     let database = target
         .client()
@@ -124,6 +83,7 @@ fn database_state_word(state: DatabaseRowState) -> &'static str {
     match state {
         DatabaseRowState::Ready => "ready",
         DatabaseRowState::Restoring => "restoring",
+        DatabaseRowState::Unknown => "unknown",
     }
 }
 
@@ -148,21 +108,27 @@ pub(super) fn status(
     let (home, socket) = resolve_client_home_and_socket(data_dir)?;
     let health = probe_health(&socket);
     let running = health.is_ok();
-    let status_val: Option<NodeStatusBody> = running
-        .then(|| {
-            Client::at(&socket)
-                .timeout(budget)
-                .get::<StatusRoute>()
-                .ok()
-        })
-        .flatten()
-        .map(|reply| reply.status);
+    let reply = running.then(|| Client::at(&socket).timeout(budget).get::<StatusRoute>());
+    // The daemon answers, but it is another build: say so, with both builds.
+    let other_build = match &reply {
+        Some(Err(error)) if matches!(error.code, lastdb_api::ErrorCode::VersionMismatch) => {
+            Some(error.message.clone())
+        }
+        _ => None,
+    };
+    let status_val: Option<NodeStatusBody> =
+        reply.and_then(Result::ok).map(|reply| reply.status);
     let daemon_build = status_val.as_ref().map(|s| s.build.version.as_str());
     let cloud_sync = status_val.as_ref().map(|s| s.cloud_sync.clone());
     let warm = super::status_lines::warm_set(running, &socket, budget);
     let daemon_status = health.as_ref().map_or_else(
         |e| format!("lastdbd: not reachable — {e}"),
-        |()| String::from("serving"),
+        |()| {
+            other_build.map_or_else(
+                || String::from("serving"),
+                |message| format!("serving, but not for this lastdb (version_mismatch): {message}"),
+            )
+        },
     );
     if json {
         let payload = super::status_lines::status_json(super::status_lines::StatusJsonInput {
@@ -181,9 +147,9 @@ pub(super) fn status(
         println!(
             "{}\nHome: {}\nSocket: {}",
             if running {
-                "lastdbd: serving"
+                format!("lastdbd: {daemon_status}")
             } else {
-                &daemon_status
+                daemon_status
             },
             home.display(),
             socket.display()
@@ -192,7 +158,7 @@ pub(super) fn status(
             println!("Build: {ver}");
         }
         if let Some(status) = status_val.as_ref() {
-            println!("Uptime: {}s", status.uptime_secs);
+            println!("Uptime: {}s", status.uptime_ms / 1000);
         }
         if let Some(log) = status_val.as_ref().and_then(|s| s.commit_log.as_ref()) {
             println!("{}", super::status_lines::commit_log_line(log));
@@ -265,10 +231,10 @@ pub(super) fn run_admin(data_dir: Option<PathBuf>, action: AdminCommand) -> Resu
         }
         AdminCommand::Backup(b) => admin_backup_command(data_dir, b),
         AdminCommand::AlternateKeys(AdminAlternateKeysCommand::Check(args)) => {
-            alternate_index(data_dir, lastdb_api::DbAlternateIndexAction::Check, &args)
+            alternate_index(data_dir, lastdb_api::DbAlternateKeysAction::Check, &args)
         }
         AdminCommand::AlternateKeys(AdminAlternateKeysCommand::Rebuild(args)) => {
-            alternate_index(data_dir, lastdb_api::DbAlternateIndexAction::Rebuild, &args)
+            alternate_index(data_dir, lastdb_api::DbAlternateKeysAction::Rebuild, &args)
         }
     }
 }
@@ -281,16 +247,15 @@ fn cleanup_call(
     timeout: Duration,
 ) -> Result<DbCleanupStatus, String> {
     let client = Client::at(socket).timeout(timeout);
-    let body = DbCleanupRequest::default();
-    let reply: Result<DbCleanupReply, lastdb_api::Error> = match (database, request) {
-        (None, false) => client.get::<DbCleanupStatusRoute>(),
-        (None, true) => client.call::<DbCleanupRequestRoute>(&body),
-        (Some(id), false) => client
-            .param("database", id)
-            .get::<DatabaseDbCleanupStatusRoute>(),
-        (Some(id), true) => client
-            .param("database", id)
-            .call::<DatabaseDbCleanupRequestRoute>(&body),
+    let reply: Result<DbCleanupReply, lastdb_api::Error> = if request {
+        client.call::<DbCleanupRequestRoute>(&DbCleanupRequest {
+            database: database.map(|id| DatabaseName(id.to_owned())),
+            request_id: None,
+        })
+    } else {
+        client.call::<DbCleanupStatusRoute>(&DatabaseScopeQuery {
+            database: database.map(str::to_owned),
+        })
     };
     let s = reply
         .map_err(|error| format!("cleanup: {}", describe(&error)))?
@@ -358,7 +323,7 @@ fn print_cleanup_status(s: &DbCleanupStatus, json: bool) {
     if let Some(b) = &s.completed_through {
         println!(
             "  completed through: main {}, file blobs {}",
-            b.main_frontier, b.cas_frontier
+            b.main_head, b.cas_head
         );
     }
     if let Some(err) = &s.last_error {

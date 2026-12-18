@@ -9,6 +9,8 @@ mod catch_up;
 #[cfg(feature = "embedded")]
 mod databases;
 #[cfg(feature = "embedded")]
+mod enrollment;
+#[cfg(feature = "embedded")]
 mod mailbox;
 #[cfg(feature = "embedded")]
 mod member_write;

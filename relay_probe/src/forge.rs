@@ -4,37 +4,38 @@
 //! real node never puts a forged entry there and no node proof can show one refused. This step
 //! hands such entries to `mutation_log::evaluate`, the function the node calls for every entry it
 //! reads (`lastdb_node/src/log_sync/personal/verify.rs`), with the context the node builds: the
-//! owner from the birth, the stream head, and no grant table. It keeps no state and no rule.
+//! owner from the creation, the stream head, and no grant table. It keeps no state and no rule.
 //!
-//! 1. The publisher's direct entry, as the relay returned it, is accepted (the control).
-//! 2. The same entry with one character of its signature changed is refused: signature.
-//! 3. The same entry with a made-up signature is refused: signature.
+//! 1. The owner's direct entry, as the relay returned it, is accepted (the control).
+//! 2. The same frame with one bit of its signature changed is no entry: the node's read of a
+//!    frame (`SignedEntry::from_frame`) refuses it for its signature.
+//! 3. The same frame with a made-up signature is refused the same way.
 //! 4. A direct entry signed by another node key is refused: it needs a cited write grant.
 //! 5. A proposal that cites no grant is refused: it needs a submit grant.
 
 use mutation_log::{
-    author_data, data_record, entry_hash, evaluate, AcceptContext, AcceptOutcome, AcceptedMeta,
-    AuthorCtx, EntryHash, GrantState, RejectReason, SignedEntry, StreamKind,
+    author_data, evaluate, AcceptContext, AcceptOutcome, AcceptedMeta, AuthorCtx, EntryId,
+    EntryReadError, FrameError, GrantState, RejectReason, SignedEntry, StreamKind,
 };
 
-use crate::grants::tamper_signature;
-use crate::identity::{new_device_id, now_ms, Actor};
+use crate::chain::{bad_signature_frame, data_body};
+use crate::identity::{new_stream, now_ms, Actor};
 
-/// `birth` is the database's birth entry and `first` the first entry of another publisher stream,
+/// `creation` is the database's creation entry and `first` the first entry of another owner stream,
 /// both as a reader got them from the relay.
-pub fn prove(birth: &SignedEntry, first: &SignedEntry) -> Result<(), String> {
-    let birth_hash = entry_hash(birth).map_err(|e| e.to_string())?;
-    let birth_meta = AcceptedMeta::of(birth.clone(), true);
-    let lookup = |hash: &EntryHash| (*hash == birth_hash).then_some(&birth_meta);
+pub fn prove(creation: &SignedEntry, first: &SignedEntry) -> Result<(), String> {
+    let creation_hash = creation.id();
+    let creation_meta = AcceptedMeta::of(creation.clone(), true);
+    let lookup = |hash: &EntryId| (*hash == creation_hash).then_some(&creation_meta);
     let grants = GrantState::empty();
     let judge = |entry: &SignedEntry| {
         evaluate(
             entry,
             &AcceptContext {
-                database_id: birth.header().database_id,
-                owner: Some(birth.header().node_key),
+                database_id: creation.header().database_id,
+                owner: Some(creation.header().signer),
                 stream_head: None,
-                stream_frozen: false,
+                stream_paused: false,
                 hash_at_seq: None,
                 lookup: &lookup,
                 grants: &grants,
@@ -46,18 +47,14 @@ pub fn prove(birth: &SignedEntry, first: &SignedEntry) -> Result<(), String> {
         AcceptOutcome::Accept {
             duplicate: false, ..
         } => {}
-        other => return Err(format!("the publisher's entry was not accepted: {other:?}")),
+        other => return Err(format!("the owner's entry was not accepted: {other:?}")),
     }
 
-    let mut tampered = first.clone();
-    tamper_signature(&mut tampered);
-    let mut forged = first.clone();
-    forged.header_mut().signature = "A".repeat(86);
-    for (what, entry) in [("changed", &tampered), ("made-up", &forged)] {
-        match judge(entry) {
-            AcceptOutcome::Reject {
-                reason: RejectReason::Signature(_),
-            } => {}
+    let tampered = bad_signature_frame(first);
+    let forged = mutation_log::refused_frames::with_made_up_signature(first.frame(), 0x41);
+    for (what, frame) in [("changed", &tampered), ("made-up", &forged)] {
+        match SignedEntry::from_frame(frame) {
+            Err(EntryReadError::Invalid(FrameError::BadSignature)) => {}
             other => {
                 return Err(format!(
                     "an entry with a {what} signature was not refused for its signature: {other:?}"
@@ -75,15 +72,15 @@ pub fn prove(birth: &SignedEntry, first: &SignedEntry) -> Result<(), String> {
     ] {
         let stranger = Actor::generate();
         let ctx = AuthorCtx {
-            database_id: birth.header().database_id,
-            node_key: stranger.node_key,
-            device_id: new_device_id(),
+            database_id: creation.header().database_id,
+            signer: stranger.signer,
+            stream: new_stream(),
             stream_head: None,
-            seen_heads: Vec::new(),
-            seen_lamports: Vec::new(),
-            authored_at_ms: now_ms(),
+            seen: Vec::new(),
+            seen_times: Vec::new(),
+            time: now_ms(),
         };
-        let body = data_record(stream, "relay_probe_forge", "k", b"not the publisher's");
+        let body = data_body(stream, "k", b"not the owner's", None);
         let entry = author_data(&ctx, &stranger.signing_key, body).map_err(|e| e.to_string())?;
         match judge(&entry) {
             AcceptOutcome::Reject {

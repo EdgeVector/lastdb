@@ -5,7 +5,6 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
 
 use super::managed_tarball_symlinks::{validate_symlink_target_syntax, verify_archive_symlinks};
 use super::str_err;
@@ -15,25 +14,10 @@ pub(super) const MAX_TAR_UNCOMPRESSED_BYTES: usize =
     lastdb_cloud_api::registry::MAX_APP_TARBALL_UNCOMPRESSED_BYTES;
 const TAR_BLOCK: usize = 512;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum EntryKind {
-    File,
-    Dir,
-    Symlink,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct TarballManifestEntry {
-    pub path: String,
-    pub kind: EntryKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sha256: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target: Option<String>,
-    #[serde(default)]
-    pub executable: bool,
-}
+/// The entry types of the tarball manifest file (`disk_format`).
+pub(super) use disk_format::dto_home::{
+    TarballEntryKindFile as EntryKind, TarballManifestEntryFile as TarballManifestEntry,
+};
 
 #[derive(Default)]
 struct PaxOverrides {
@@ -172,7 +156,7 @@ fn unpack_tar_member(
         state.entries.push(TarballManifestEntry {
             path: rel_path,
             kind: EntryKind::Dir,
-            sha256: None,
+            blob_id: None,
             target: None,
             executable: false,
         });
@@ -190,7 +174,7 @@ fn unpack_tar_member(
         state.entries.push(TarballManifestEntry {
             path: rel_path,
             kind: EntryKind::Symlink,
-            sha256: None,
+            blob_id: None,
             target: Some(link_target),
             executable: false,
         });
@@ -217,7 +201,7 @@ fn unpack_tar_member(
     state.entries.push(TarballManifestEntry {
         path: rel_path,
         kind: EntryKind::File,
-        sha256: Some(fold_db::hex::sha256_hex(payload)),
+        blob_id: Some(fold_db::hex::sha256_hex(payload)),
         target: None,
         executable,
     });

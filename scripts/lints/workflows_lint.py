@@ -1,4 +1,4 @@
-"""Workflow hygiene lints: SHA-pinned Actions, notify registration, run-block expressions, rust-cache setup, and log-sync scope."""
+"""Workflow hygiene lints: SHA-pinned Actions, notify registration, run-block expressions, rust-cache setup, log-sync scope, and stable receiver job names."""
 from __future__ import annotations
 
 import ast
@@ -17,6 +17,13 @@ WORKFLOW_FILE_RE = re.compile(r"^\s*workflow_file:\s*([^\s#]+)")
 PROOFS_RE = re.compile(r"^\s*proofs='([^']+)'\s*$", re.M)
 STEPS_RE = re.compile(r"^(\s*)steps:\s*$")
 RUN_KEY_RE = re.compile(r"^(\s*(?:-\s*)?)run:\s*(.*)$")
+STABLE_RECEIVE = "scripts/release/stable_receive.py"
+STABLE_RELEASE = ".github/workflows/stable-release.yml"
+JOB_ID_RE = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
+JOB_NAME_RE = re.compile(r"^    name:\s*(.+?)\s*$")
+JOB_STEPS_RE = re.compile(r"^    steps:\s*$")
+MATRIX_TARGET_RE = re.compile(r"^            target:\s*['\"]?([^'\"#\s]+)['\"]?\s*$")
+MATRIX_TARGET_EXPR = "${{ matrix.target }}"
 
 
 def _registered_notify_workflows(repo: Path) -> set[str]:
@@ -59,10 +66,7 @@ def _check_log_sync_proofs_scope(repo: Path) -> list[str]:
         scope_re = re.compile(match.group(1))
     except re.error as error:
         return [f".github/workflows/log-sync-proofs.yml: invalid proofs regex: {error}"]
-    # `lastdb_ffi/` is proved unconditionally on every PR by `embedded_node` and `pairing_proof`
-    # in `.github/workflows/ci-required.yml`, so FFI-only edits do not need to trigger the
-    # daemon-only `log-sync-proofs.yml` suite.
-    member_dirs = [d for d in _workspace_member_dirs(repo) if d != "lastdb_ffi/"]
+    member_dirs = _workspace_member_dirs(repo)
     if not member_dirs:
         return ["Cargo.toml: no workspace members found for log-sync-proofs scope check"]
     proc = subprocess.run(
@@ -79,6 +83,89 @@ def _check_log_sync_proofs_scope(repo: Path) -> list[str]:
         for path in tracked_rs
         if not scope_re.search(path)
     ]
+
+
+def _native_run_required_jobs(repo: Path) -> set[str]:
+    script = repo / STABLE_RECEIVE
+    tree = ast.parse(script.read_text(encoding="utf-8"), filename=str(script))
+    for node in tree.body:
+        if not isinstance(node, ast.FunctionDef) or node.name != "native_run":
+            continue
+        for child in node.body:
+            if not isinstance(child, ast.Assign):
+                continue
+            for target in child.targets:
+                if isinstance(target, ast.Name) and target.id == "required":
+                    value = ast.literal_eval(child.value)
+                    if isinstance(value, (set, frozenset)):
+                        return {str(item) for item in value}
+    raise RuntimeError(f"native_run required set not found in {script}")
+
+
+def _flush_stable_job(
+    names: set[str], job_id: str | None, job_name: str | None, targets: list[str]
+) -> None:
+    if job_id is None:
+        return
+    template = job_name if job_name is not None else job_id
+    if MATRIX_TARGET_EXPR in template:
+        for target in targets:
+            names.add(template.replace(MATRIX_TARGET_EXPR, target))
+        return
+    names.add(template)
+
+
+def _stable_release_job_names(repo: Path) -> set[str]:
+    path = repo / STABLE_RELEASE
+    names: set[str] = set()
+    in_jobs = False
+    job_id: str | None = None
+    job_name: str | None = None
+    targets: list[str] = []
+    in_steps = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("jobs:"):
+            in_jobs = True
+            continue
+        if not in_jobs:
+            continue
+        if line and not line[0].isspace() and not line.startswith("#"):
+            break
+        job = JOB_ID_RE.match(line)
+        if job:
+            _flush_stable_job(names, job_id, job_name, targets)
+            job_id, job_name, targets, in_steps = job.group(1), None, [], False
+            continue
+        if job_id is None or in_steps:
+            continue
+        if JOB_STEPS_RE.match(line):
+            in_steps = True
+            continue
+        named = JOB_NAME_RE.match(line)
+        if named and job_name is None:
+            job_name = named.group(1).strip().strip("'\"")
+            continue
+        target = MATRIX_TARGET_RE.match(line)
+        if target:
+            targets.append(target.group(1))
+    _flush_stable_job(names, job_id, job_name, targets)
+    return names
+
+
+def _check_stable_receive_jobs(repo: Path) -> list[str]:
+    if not (repo / STABLE_RECEIVE).is_file():
+        return [f"{STABLE_RECEIVE} is missing"]
+    if not (repo / STABLE_RELEASE).is_file():
+        return [f"{STABLE_RELEASE} is missing"]
+    required = _native_run_required_jobs(repo)
+    present = _stable_release_job_names(repo)
+    missing = sorted(required - present)
+    if missing:
+        return [
+            f"{STABLE_RECEIVE}: native_run requires job name {name!r} missing from {STABLE_RELEASE}"
+            for name in missing
+        ]
+    return []
 
 
 def _scan_workflow_file(
@@ -178,13 +265,18 @@ def check_workflows(repo: Path) -> bool:
         run_exprs.extend(r)
         cache_order.extend(c)
     unscoped = _check_log_sync_proofs_scope(repo)
-    if unpinned or unregistered or run_exprs or cache_order or unscoped:
+    stable_jobs = _check_stable_receive_jobs(repo)
+    if unpinned or unregistered or run_exprs or cache_order or unscoped or stable_jobs:
         print("FAIL: workflow lint violations:", file=sys.stderr)
-        print("\n".join([*unpinned, *unregistered, *run_exprs, *cache_order, *unscoped]), file=sys.stderr)
+        print(
+            "\n".join([*unpinned, *unregistered, *run_exprs, *cache_order, *unscoped, *stable_jobs]),
+            file=sys.stderr,
+        )
         return False
     print(
         f"OK: {len(files)} workflow(s) SHA-pinned, no ${{{{ }}}} in run:, setup-rust before rust-cache, "
-        "notify callers registered, and log-sync-proofs scope covers all workspace crates"
+        "notify callers registered, log-sync-proofs scope covers all workspace crates, "
+        "and stable_receive native_run job names match stable-release.yml"
     )
     return True
 

@@ -2,7 +2,7 @@
 //!
 //! One call restores the default database and the databases it names. Each goes through the same
 //! steps, the default one included: the newest snapshot of the database is installed
-//! (`snapshot_restore`, birth read from the relay and verified), the registry of the staged home gets a row for it, the one open opens
+//! (`snapshot_restore`, creation read from the relay and verified), the registry of the staged home gets a row for it, the one open opens
 //! its store, the store takes its own author stream and reads every stream after the snapshot
 //! (all of them when the relay holds no snapshot). The recovery phrase is the only input. It
 //! gives the node key, and from the node key and the id it gives the read key of each database
@@ -16,7 +16,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use mutation_log::{entry_hash, DatabaseId};
+use mutation_log::DatabaseId;
 
 use super::snapshot_restore::{adopt, install_newest_snapshot, SnapshotBase};
 use super::{cited, incoming, is_unborn_403, turn, Ctx, SyncDatabase};
@@ -32,7 +32,7 @@ pub struct RestoreReport {
     pub replayed: u64,
     /// The highest sequence number among them.
     pub through: u64,
-    /// Device streams that were read, not counting the stream of the birth.
+    /// Device streams that were read, not counting the stream of the creation.
     pub devices: usize,
     /// The snapshot that was installed, when the relay held one.
     pub snapshot: Option<SnapshotBase>,
@@ -61,7 +61,7 @@ fn named(ids: &[String], default_id: &str) -> Result<Vec<String>, String> {
 
 /// Refuse a home that holds a registry or a store: a restore goes into a home that holds only
 /// the identity key.
-fn require_fresh(home: &Path) -> Result<(), String> {
+pub(super) fn require_fresh(home: &Path) -> Result<(), String> {
     let databases = home.join(disk_format::layout::DATABASES_DIR);
     let held = match std::fs::read_dir(&databases) {
         Ok(entries) => {
@@ -101,14 +101,50 @@ pub async fn restore_databases(
     ids: &[String],
 ) -> Result<Vec<RestoreReport>, String> {
     require_fresh(home)?;
-    let ids = named(ids, &crate::personal_identity::database_id(seed))?;
-    let mut bases = Vec::with_capacity(ids.len());
-    for id in &ids {
-        bases.push(install_newest_snapshot(home, seed, relay_url, id).await?);
+    let default = crate::personal_identity::database_id(seed);
+    let mut inventory = super::recovery_inventory::Inventory::new();
+    // Explicit IDs retain their selective restore semantics, including recovery
+    // from a legacy manifest or a partially unavailable set of backups.
+    let directory = if ids.is_empty() {
+        super::account::discover(relay_url, seed).await?
+    } else {
+        None
+    };
+    let selection = ids.is_empty().then_some(&mut inventory);
+    let absent = directory.as_ref().is_some_and(|listed| !listed.personal);
+    // A permanent refusal must never trigger a new birth. An explicitly
+    // requested sibling is still recoverable after retiring Personal.
+    let allow_retired = if let Some(listed) = &directory {
+        absent && !listed.siblings.is_empty()
+    } else {
+        !ids.is_empty() && !ids.contains(&default)
+    };
+    let (first, retired) =
+        match install_newest_snapshot(home, seed, relay_url, &default, selection).await {
+            Err(e) if allow_retired && super::is_retired(&e) => (None, true),
+            result => (result?, false),
+        };
+    if let Some(listed) = directory {
+        let mut rows = listed.siblings;
+        // Legacy names survive the transition. A deleted id in an old personal
+        // snapshot must never resurrect a retired database.
+        for (id, label) in &mut rows {
+            if let Some(old) = inventory.get(id) {
+                label.clone_from(old);
+            }
+        }
+        super::recovery_inventory::disambiguate(&mut rows, &default);
+        inventory = rows;
     }
-    crate::host::owned::register_for_restore(home, seed, &ids)?;
+    let mut ids = named(ids, &default)?;
+    ids.extend(inventory.keys().cloned());
+    let mut bases = vec![first];
+    for id in ids.iter().skip(1) {
+        bases.push(install_newest_snapshot(home, seed, relay_url, id, None).await?);
+    }
+    crate::host::owned::register_for_restore(home, seed, &ids, &inventory)?;
     let host = Host::boot_for_restore(home).await?;
-    let restored = restore_each(&host, relay_url, &ids, bases).await;
+    let restored = restore_each(&host, relay_url, &ids, bases, absent, retired).await;
     let closed = host.shutdown_databases().await;
     let reports = restored?;
     closed?;
@@ -120,18 +156,32 @@ async fn restore_each(
     relay_url: &str,
     ids: &[String],
     bases: Vec<Option<SnapshotBase>>,
+    personal_absent: bool,
+    personal_retired: bool,
 ) -> Result<Vec<RestoreReport>, String> {
     let mut reports = Vec::with_capacity(ids.len());
     for (id, base) in ids.iter().zip(bases) {
+        if personal_retired && id == host.owned.default_id() {
+            continue;
+        }
         let database = opened(host, id).await?;
-        reports.push(restore_one(host, relay_url, &database, base).await?);
+        // The owner may have retired the personal cloud copy while keeping
+        // siblings. Leave the local default empty and report only recovered IDs.
+        let default =
+            personal_absent && id == host.owned.default_id() && ids.len() > 1 && base.is_none();
+        match restore_one(host, relay_url, &database, base).await {
+            Err(error) if default && error == none_held(id) => {
+                tracing::warn!("personal backup absent, restoring owned databases without it");
+            }
+            result => reports.push(result?),
+        }
     }
     Ok(reports)
 }
 
 /// The open database `id`. A store that was installed from a snapshot opened with the node.
 /// One with no snapshot opens here, empty.
-async fn opened(host: &Host, id: &str) -> Result<Arc<Database>, String> {
+pub(super) async fn opened(host: &Host, id: &str) -> Result<Arc<Database>, String> {
     if let Some(database) = host.databases.get(id) {
         return Ok(database);
     }
@@ -147,7 +197,7 @@ async fn opened(host: &Host, id: &str) -> Result<Arc<Database>, String> {
         .ok_or_else(|| format!("database {id} did not open"))
 }
 
-/// The steps of an ordinary sync turn that read, for one open database: learn its birth, keep
+/// The steps of an ordinary sync turn that read, for one open database: learn its creation, keep
 /// it in the store, adopt the installed snapshot, read every stream.
 async fn restore_one(
     host: &Host,
@@ -156,28 +206,26 @@ async fn restore_one(
     base: Option<SnapshotBase>,
 ) -> Result<RestoreReport, String> {
     let client = RelayClient::for_host(host, relay_url)?;
-    let birth = turn::birth_of(host, &client, database)
+    let creation = turn::creation_of(host, &client, database)
         .await?
         .ok_or_else(|| none_held(&database.id))?;
-    // The snapshot was verified and installed under the birth the relay gave. The database runs
-    // with the birth `birth_of` found. They must be one birth, or the sync would read other streams.
+    // The snapshot was verified and installed under the creation the relay gave. The database runs
+    // with the creation `creation_of` found. They must be one creation, or the sync would read other streams.
     if let Some(base) = &base {
-        let running = entry_hash(&birth)
-            .map_err(|error| error.to_string())?
-            .to_hex();
-        if running != base.birth_hash() {
+        let running = creation.id().to_hex();
+        if running != base.creation_entry_id() {
             return Err(format!(
-                "the snapshot of database {} was installed under a birth that is not the one this node runs the database with",
+                "the snapshot of database {} was installed under a creation that is not the one this node runs the database with",
                 database.id
             ));
         }
     }
-    let target = Arc::new(SyncDatabase::of(host, database, birth.clone())?);
+    let target = Arc::new(SyncDatabase::of(host, database, creation.clone())?);
     let ctx = Ctx { host, target };
     if let Some(base) = &base {
         adopt(&ctx, base, None).await?;
     }
-    cited::keep_birth(&database.store, &birth).await?;
+    cited::keep_creation(&database.store, &creation).await?;
     let (_, applied) = match incoming::receive(&ctx, &client, false).await {
         Ok(received) => received,
         Err(error) if unpublished_default(host, database, base.is_none(), &error) => {

@@ -3,13 +3,13 @@
 
 use std::path::PathBuf;
 
-use super::managed::{self, ManagedAppReceiptFile};
-use super::managed_manifest::InstallPlan;
+use super::managed::{self, InstallReceipt};
+use super::managed_manifest::{InstallPlan, InstallPlanExt as _};
 use super::{str_err, valid_app_id};
 
 /// One command of one installed app.
 pub struct Launch {
-    pub receipt: ManagedAppReceiptFile,
+    pub receipt: InstallReceipt,
     /// The program the command runs, inside the active version.
     pub program: PathBuf,
 }
@@ -17,9 +17,17 @@ pub struct Launch {
 /// The installed app `app` and the program behind its command `command`.
 pub fn resolve(app: &str, command: &str) -> Result<Launch, String> {
     let root = managed::app_root(app)?;
-    let current = root.join("current");
+    let current = std::fs::canonicalize(root.join("current")).map_err(str_err)?;
     let receipt = managed::receipt(&current)
         .map_err(|error| format!("app '{app}' is not installed: {error}"))?;
+    // The MCP parent authorized a specific release. Recheck in the
+    // launcher after resolving current, before binding the app socket.
+    if let Some(expected) = std::env::var_os("LASTDB_MCP_EXPECTED_APP") {
+        let pin = format!("{}@{}", receipt.app_id, receipt.sha);
+        if expected != std::ffi::OsStr::new(&pin) || receipt.app_id != app || !receipt.is_pinned() {
+            return Err("App changed during MCP launch".into());
+        }
+    }
     let source = current.join("source");
     let plan = InstallPlan::load(&source, app)?;
     let link = plan

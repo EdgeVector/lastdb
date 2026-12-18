@@ -1,0 +1,137 @@
+name: Direct R2 DEV CLI and daemon
+
+# Build only. PR artifacts are offline. The product checks the protected
+# manual main build context before it allows DEV enrollment or recovery.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/direct-r2-mac.yml
+      - .github/workflows/ci-required.yml
+      - .github/actions/setup-rust/**
+      - .cargo/config.toml
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - contracts/relay_protocol/**
+      - lastdb_node/Cargo.toml
+      - lastdb_node/build.rs
+      - lastdb_node/environments.json
+      - lastdb_node/src/bin/lastdbd_main.rs
+      - lastdb_node/src/bin/lastdbd_sync.rs
+      - lastdb_node/src/bin/lastdb.rs
+      - lastdb_node/src/bin/lastdb_cli.rs
+      - lastdb_node/src/bin/lastdb/cli_defs.rs
+      - lastdb_node/src/bin/lastdb/record_cmds.rs
+      - lastdb_node/src/bin/lastdb/cli_defs/cloud.rs
+      - lastdb_node/src/bin/lastdb/cloud_cmds.rs
+      - lastdb_node/src/bin/lastdb/cloud_cmds/**
+      - lastdb_node/src/cloud.rs
+      - lastdb_node/src/cloud/**
+      - lastdb_node/src/host.rs
+      - lastdb_node/src/main.rs
+      - lastdb_node/src/exec/ephemeral_r2.rs
+      - lastdb_node/src/exec/restored_read.rs
+      - lastdb_node/src/exec/app_api/read.rs
+      - lastdb_node/src/log_sync/**
+      - lastdb_node/src/**/direct_r2*.rs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: direct-r2-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'EdgeVector/lastdb' &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository) ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main' && github.ref_protected))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+            target: aarch64-apple-darwin
+            artifact: mac
+          - os: ubuntu-24.04
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
+            artifact: linux-x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+            target: aarch64-unknown-linux-gnu
+            artifact: linux-aarch64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      NATIVE_ARCH: ${{ matrix.arch }}
+      NATIVE_TARGET: ${{ matrix.target }}
+      CARGO_BUILD_JOBS: "3"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      LASTDB_TELEMETRY: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Verify source and native architecture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(uname -m)" = "$NATIVE_ARCH"
+      - uses: ./.github/actions/setup-rust
+      - name: Build and verify the native DEV CLI and daemon
+        env:
+          FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ env.SOURCE_SHA }}-direct-r2-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "$NATIVE_TARGET"
+          cargo build --locked -p lastdb_node --features direct-r2-dev --bin lastdb --bin lastdbd
+          mkdir "$RUNNER_TEMP/direct-r2-dev"
+          cp target/debug/lastdb target/debug/lastdbd "$RUNNER_TEMP/direct-r2-dev/"
+          cd "$RUNNER_TEMP/direct-r2-dev"
+          for binary in lastdb lastdbd; do
+            if [ "$RUNNER_OS" = macOS ]; then
+              test "$(lipo -archs "$binary")" = arm64
+              codesign --force --sign - "$binary"
+              codesign --verify --strict "$binary"
+            fi
+            "./$binary" --version | grep -F -- "$FOLDDB_BUILD_VERSION_OVERRIDE"
+          done
+          digest=$(shasum -a 256 lastdbd | awk '{print $1}')
+          cli_digest=$(shasum -a 256 lastdb | awk '{print $1}')
+          [[ "$digest" =~ ^[0-9a-f]{64}$ && "$cli_digest" =~ ^[0-9a-f]{64}$ ]]
+          jq -n --arg target "$NATIVE_TARGET" --arg sha "$SOURCE_SHA" --arg hash "$digest" --arg cli "$cli_digest" \
+            --arg version "$FOLDDB_BUILD_VERSION_OVERRIDE" \
+            --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            '{source_sha: $sha, run_id: $run, run_attempt: $attempt,
+              binary_sha256: $hash, cli_sha256: $cli, target: $target,
+              build_version: $version}' > manifest.json
+          sed 's/^/    /' manifest.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload
+        with:
+          name: direct-r2-${{ matrix.artifact }}-${{ env.SOURCE_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/direct-r2-dev/lastdb
+            ${{ runner.temp }}/direct-r2-dev/lastdbd
+            ${{ runner.temp }}/direct-r2-dev/manifest.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Record the download and archive checksum
+        env:
+          URL: ${{ steps.upload.outputs.artifact-url }}
+          DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          printf '\n[Download DEV CLI and daemon](%s) (expires after one day)\n\nArchive SHA-256 %s\n' \
+            "$URL" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"

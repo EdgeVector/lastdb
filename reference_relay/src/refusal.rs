@@ -11,7 +11,7 @@ use axum::http::Method;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use mutation_log::NodeKey;
-use relay_protocol::{error_fields, Route, NONCE_RETENTION_SECS};
+use relay_protocol::{error_fields, NONCE_RETENTION_SECS};
 
 use crate::auth;
 use crate::error::ApiError;
@@ -85,14 +85,17 @@ pub(crate) async fn auth_and_refuse(
     request: Request,
     next: Next,
 ) -> Response {
-    if request.method() != Method::POST || Route::from_path(request.uri().path()).is_none() {
+    if relay_protocol::Route::from_path(request.uri().path()).is_none() {
+        return next.run(request).await;
+    }
+    if request.method() != Method::POST {
         return next.run(request).await;
     }
     let (mut parts, body) = request.into_parts();
     let Ok(bytes) = to_bytes(body, crate::PLATFORM_PAYLOAD_MAX_BYTES).await else {
         return ApiError::invalid(error_fields::BODY).into_response();
     };
-    let caller = match auth::verify_request(&parts.headers, parts.uri.path(), &bytes) {
+    let caller = match auth::verify_request(&parts.headers, &parts.uri, parts.uri.path(), &bytes) {
         Ok(caller) => caller,
         Err(err) => return err.into_response(),
     };
@@ -103,7 +106,7 @@ pub(crate) async fn auth_and_refuse(
         .nonces
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert((caller.node_key, caller.nonce.clone()), now_secs);
+        .insert((caller.signer, caller.nonce.clone()), now_secs);
     if !fresh {
         return ApiError::unauthorized(error_fields::NONCE).into_response();
     }

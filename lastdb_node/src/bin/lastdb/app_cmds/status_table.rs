@@ -16,10 +16,10 @@ pub(super) struct StatusListings {
 impl StatusListings {
     pub(super) fn current_key(
         &mut self,
-        r: &host::ManagedAppReceiptFile,
+        r: &host::InstallReceipt,
     ) -> Result<Option<String>, String> {
         use super::super::advisor::registry::{resolve_environment, RegistryClient};
-        if r.trust == "local-checkout" {
+        if r.is_local_checkout() {
             return Ok(None);
         }
         let env = resolve_environment(None)?;
@@ -27,11 +27,11 @@ impl StatusListings {
         if r.index.trim().trim_end_matches('/') != default_index.trim_end_matches('/') {
             return Ok(None);
         }
-        let slot = format!("{}/{}", env.as_str(), r.channel);
+        let slot = format!("{}/{}", env.as_str(), r.channel.name());
         let list = self
             .lists
             .entry(slot)
-            .or_insert_with(|| RegistryClient::new(env, &r.channel)?.load_list())
+            .or_insert_with(|| RegistryClient::new(env, r.channel.name())?.load_list())
             .as_ref()
             .map_err(Clone::clone)?;
         Ok(list
@@ -50,7 +50,7 @@ pub(super) struct StatusLine {
 impl StatusLine {
     pub(super) fn installed(
         app: &str,
-        r: &host::ManagedAppReceiptFile,
+        r: &host::InstallReceipt,
         state: &str,
         probe: Option<&str>,
         key: Option<Result<Option<String>, String>>,
@@ -76,13 +76,17 @@ impl StatusLine {
             Some(Err(_)) => problems.push("registry unreachable".to_owned()),
             _ => {}
         }
-        let installed: String = r.installed_at.chars().take(16).collect();
+        let installed = i64::try_from(r.installed_at_ms)
+            .ok()
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|at| at.format("%Y-%m-%dT%H:%M").to_string())
+            .unwrap_or_default();
         Self {
             cells: [
                 app.to_owned(),
-                r.version.clone(),
+                r.app_version.clone(),
                 short_sha(&r.sha),
-                r.channel.clone(),
+                r.channel.name().to_owned(),
                 r.publisher.chars().take(8).collect(),
                 r.listing.lastdb_build.clone(),
                 installed,

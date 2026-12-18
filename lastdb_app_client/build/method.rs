@@ -1,51 +1,12 @@
 //! One client method of an operation or of one of its actions, and the route table entry of
 //! an operation.
 
+use crate::batch::batch_block;
 use crate::model::{fail, pascal, Body, Fallible, Header, Operation};
 
 const RUST_KEYWORDS: [&str; 12] = [
     "type", "match", "ref", "move", "self", "fn", "mod", "use", "loop", "where", "async", "await",
 ];
-
-/// A list over its limit is sent in parts and the replies are joined.
-const BATCH: &str = "        if request.@@FIELD@@.len() > @@LIMIT@@ {
-            let mut template = request.clone();
-            template.@@FIELD@@ = Vec::new();
-            let mut joined: Option<@@JOINED@@> = None;
-            let mut completed = 0usize;
-            for chunk in request.@@FIELD@@.chunks(@@LIMIT@@) {
-                let mut part = template.clone();
-                part.@@FIELD@@ = chunk.to_vec();
-                let answer: @@JOINED@@ = body(&part)
-                    .and_then(|body| self.exchange(&@@ROUTE@@, @@PATH@@, Some(body.as_slice()), options))
-                    .and_then(|reply| {
-                        if reply.status == @@STATUS@@ {
-                            parse(&@@ROUTE@@, &reply)
-                        } else {
-                            Err(Error::Unexpected(format!(
-                                \"@@ID@@ answered {} to one part of a split list; expected @@STATUS@@\",
-                                reply.status
-                            )))
-                        }
-                    })
-                    .map_err(|error| split_error(completed, error))?;
-                if let Some(joined) = joined.as_mut() {
-                    joined.@@REPLY_FIELD@@.extend(answer.@@REPLY_FIELD@@);@@SUM@@
-                } else {
-                    joined = Some(answer);
-                }
-                completed += chunk.len();
-            }
-            let joined = joined
-                .filter(|joined| joined.@@REPLY_FIELD@@.len() == request.@@FIELD@@.len())
-                .ok_or_else(|| {
-                    Error::Unexpected(format!(
-                        \"@@ID@@: the joined reply does not answer {} items\",
-                        request.@@FIELD@@.len()
-                    ))
-                })?;
-            return @@FINISH@@;
-        }";
 
 /// `x-lastdb-item-retry`: the items whose result is a retryable refusal are sent again on their
 /// own, in order, with the call's retry policy, and each new result takes the item's place.
@@ -59,14 +20,20 @@ const ITEM_RETRY: &str = "        let mut merged = send(request)?;
                 .enumerate()
                 .filter_map(|(index, item)| {
                     lastdb_api::route::ItemResult::item_error(item)
-                        .is_some_and(|envelope| RETRYABLE_CODES.contains(&envelope.error.code))
+                        .is_some_and(|envelope| envelope.error.retryable)
                         .then_some(index)
                 })
                 .collect();
             if failed.is_empty() {
                 break;
             }
-            sleep(retry.wait(run, None));
+            let wait = failed.iter().filter_map(|&index| {
+                lastdb_api::route::ItemResult::item_error(&merged.@@REPLY_FIELD@@[index])
+            }).map(|envelope| retry.wait_error(run, &envelope.error, None)).max().unwrap_or_default();
+            if wait > retry.max_wait {
+                break;
+            }
+            sleep(wait);
             let mut again = request.clone();
             again.@@FIELD@@ = failed
                 .iter()
@@ -144,6 +111,7 @@ fn header_line(header: &Header) -> String {
 
 pub fn route_const(op: &Operation) -> String {
     let statuses: Vec<&str> = op.responses.keys().map(String::as_str).collect();
+    let errors: Vec<String> = op.errors.iter().map(|code| rs_str(code)).collect();
     let mut lines = vec![
         format!("    /// `{} {}`.", op.method, op.path),
         format!(
@@ -152,7 +120,9 @@ pub fn route_const(op: &Operation) -> String {
         ),
         format!("        id: {},", rs_str(&op.id)),
         format!("        method: {},", rs_str(&op.method)),
+        format!("        owner_only: {},", op.owner_only),
         format!("        statuses: &[{}],", statuses.join(", ")),
+        format!("        errors: &[{}],", errors.join(", ")),
         "        headers: &[".to_owned(),
     ];
     lines.extend(op.headers.iter().map(header_line));
@@ -178,7 +148,7 @@ fn path_expr(op: &Operation) -> Fallible<String> {
     ))
 }
 
-fn path_arg(op: &Operation) -> &'static str {
+pub fn path_arg(op: &Operation) -> &'static str {
     if op.path_params.is_empty() {
         "path"
     } else {
@@ -186,30 +156,35 @@ fn path_arg(op: &Operation) -> &'static str {
     }
 }
 
-fn batch_block(op: &Operation) -> String {
-    let Some(batch) = &op.batch else {
-        return String::new();
-    };
-    let route = format!("routes::{}", op.const_name);
-    let sum = batch.sum_field.as_ref().map_or_else(String::new, |sum| {
-        format!("\n                    joined.{sum} += answer.{sum};")
-    });
-    let finish = if batch.schema == op.reply {
-        "Ok(joined)".to_owned()
-    } else {
-        format!("retype(&{route}, &joined)")
-    };
-    BATCH
-        .replace("@@FIELD@@", &batch.field)
-        .replace("@@REPLY_FIELD@@", &batch.reply_field)
-        .replace("@@LIMIT@@", &batch.limit.to_string())
-        .replace("@@JOINED@@", &batch.schema)
-        .replace("@@ROUTE@@", &route)
-        .replace("@@PATH@@", path_arg(op))
-        .replace("@@STATUS@@", &batch.status)
-        .replace("@@ID@@", &op.id)
-        .replace("@@SUM@@", &sum)
-        .replace("@@FINISH@@", &finish)
+fn route_type(op: &Operation) -> String {
+    format!("lastdb_api::route::{}Route", pascal(&op.id))
+}
+
+fn success_parse(op: &Operation, route: &str, call: &Method<'_>) -> String {
+    let generic_action = call.action.is_none() && !op.actions.is_empty();
+    if op.body == Body::Json && (op.batch.is_some() || generic_action) {
+        let route_type = route_type(op);
+        return format!(
+            "        <{route_type} as lastdb_api::route::Route>::decode_for(request, reply.status, &reply.body)\n            .ok_or_else(|| Error::Unexpected(format!(\"{{}} answered undeclared success status {{}}\", {route}.id, reply.status)))?\n            .map_err(|error| Error::Unexpected(format!(\"{{}} (HTTP {{}}): reply does not match the request: {{error}}\", {route}.id, reply.status)))"
+        );
+    }
+    if op.responses.len() == 1 {
+        return format!("        parse(&{route}, &reply)");
+    }
+    let arms = op
+        .responses
+        .iter()
+        .map(|(status, schema)| {
+            format!(
+                "            {status} => parse::<{schema}>(&{route}, &reply).map({}::from),",
+                op.reply
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "        match reply.status {{\n{arms}\n            _ => parse(&{route}, &reply),\n        }}"
+    )
 }
 
 fn query_lines(op: &Operation) -> Fallible<String> {
@@ -243,6 +218,18 @@ pub struct Method<'a> {
     pub action: Option<&'a str>,
 }
 
+fn method_summary(op: &Operation, call: &Method<'_>) -> String {
+    call.action.map_or_else(
+        || format!("`{} {}`. {}", op.method, op.path, op.summary),
+        |action| {
+            format!(
+                "`{} {}` action `{action}`. {}",
+                op.method, op.path, op.summary
+            )
+        },
+    )
+}
+
 pub fn method(op: &Operation, call: &Method<'_>) -> Fallible<String> {
     let mut args = vec!["&self".to_owned()];
     for param in &op.path_params {
@@ -251,6 +238,9 @@ pub fn method(op: &Operation, call: &Method<'_>) -> Fallible<String> {
     let request = call.request.unwrap_or_default();
     let route = format!("routes::{}", op.const_name);
     let mut body = Vec::new();
+    if op.owner_only && !matches!(op.id.as_str(), "version" | "health") {
+        body.push("        self.check_owner_version(options)?;".to_owned());
+    }
     let send_body = match op.body {
         Body::Query => {
             args.push(format!("request: &{request}"));
@@ -290,17 +280,8 @@ pub fn method(op: &Operation, call: &Method<'_>) -> Fallible<String> {
         path_arg(op)
     };
     args.push("options: &CallOptions".to_owned());
-    let summary = call.action.map_or_else(
-        || format!("`{} {}`. {}", op.method, op.path, op.summary),
-        |action| {
-            format!(
-                "`{} {}` action `{action}`. {}",
-                op.method, op.path, op.summary
-            )
-        },
-    );
     let mut lines = vec![
-        doc(&summary, "    "),
+        doc(&method_summary(op, call), "    "),
         "    ///".to_owned(),
         "    /// # Errors".to_owned(),
         "    /// A transport failure, the node's refusal, or a reply that is not the contract type."
@@ -310,7 +291,7 @@ pub fn method(op: &Operation, call: &Method<'_>) -> Fallible<String> {
     body.push(format!(
         "        let reply = self.exchange(&{route}, {path}, {send_body}, options)?;"
     ));
-    body.push(format!("        parse(&{route}, &reply)"));
+    body.push(success_parse(op, &route, call));
     let item_retry = op
         .batch
         .as_ref()

@@ -4,7 +4,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
-use crate::signed::require_node_key;
+use crate::signed::require_signer_key;
 use crate::{
     deliver_address, ContractError, LinkKey, NodeKey, ObjectAddress, ObjectBody, ObjectKind,
     Secret, StatementBody, MAX_DELIVER_OBJECT_BYTES,
@@ -93,12 +93,12 @@ impl DeliverBody {
     }
 }
 
-/// `d1.<publisher hex>.<secret hex>.<link key hex>`.
+/// `d1.<signer hex>.<secret hex>.<link key hex>`.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeliverLink {
-    /// Publisher node key named by the link and required on the signature.
-    pub publisher: NodeKey,
+    /// Node key named by the link and required on the signature.
+    pub signer: NodeKey,
     /// Secret mixed into the fixed deliver address.
     pub secret: Secret,
     /// AES-256-GCM key for the object.
@@ -109,7 +109,7 @@ impl std::fmt::Debug for DeliverLink {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("DeliverLink")
-            .field("publisher", &self.publisher)
+            .field("signer", &self.signer)
             .field("secret", &self.secret)
             .field("link_key", &self.link_key)
             .finish()
@@ -124,7 +124,7 @@ impl DeliverLink {
         let link_key = self.link_key.to_hex();
         format!(
             "{DELIVER_LINK_VERSION}.{}.{}.{}",
-            self.publisher.to_hex(),
+            self.signer.to_hex(),
             secret.as_str(),
             link_key.as_str()
         )
@@ -140,12 +140,12 @@ impl DeliverLink {
     pub fn address(&self) -> Result<ObjectAddress, ContractError> {
         self.secret.check()?;
         self.link_key.check()?;
-        require_node_key(self.publisher)?;
-        Ok(deliver_address(&self.publisher, self.secret.as_bytes()))
+        require_signer_key(self.signer)?;
+        Ok(deliver_address(&self.signer, self.secret.as_bytes()))
     }
 }
 
-/// Parse the deliver link fragment `d1.<publisher>.<secret>.<link_key>`.
+/// Parse the deliver link fragment `d1.<signer>.<secret>.<link_key>`.
 pub fn parse_deliver_link(text: &str) -> Result<DeliverLink, ContractError> {
     DeliverLink::parse(text)
 }
@@ -153,22 +153,21 @@ pub fn parse_deliver_link(text: &str) -> Result<DeliverLink, ContractError> {
 fn parse_fragment(fragment: &str) -> Result<DeliverLink, ContractError> {
     let mut parts = fragment.split('.');
     let version = parts.next();
-    let publisher = parts.next();
+    let signer = parts.next();
     let secret = parts.next();
     let link_key = parts.next();
     if version != Some(DELIVER_LINK_VERSION) || parts.next().is_some() {
         return Err(ContractError::Invalid("deliver_link"));
     }
-    let publisher = publisher.ok_or(ContractError::Invalid("deliver_link"))?;
+    let signer = signer.ok_or(ContractError::Invalid("deliver_link"))?;
     let secret = secret.ok_or(ContractError::Invalid("deliver_link"))?;
     let link_key = link_key.ok_or(ContractError::Invalid("deliver_link"))?;
     let link = DeliverLink {
-        publisher: NodeKey::from_hex(publisher)
-            .map_err(|_| ContractError::Invalid("deliver_link"))?,
+        signer: NodeKey::from_hex(signer).map_err(|_| ContractError::Invalid("deliver_link"))?,
         secret: Secret::from_hex(secret)?,
         link_key: LinkKey::from_hex(link_key)?,
     };
-    require_node_key(link.publisher)?;
+    require_signer_key(link.signer)?;
     Ok(link)
 }
 

@@ -40,7 +40,7 @@ struct FormatHeader {
 pub(crate) fn preflight_home(home: &Path) -> Result<(), String> {
     if home
         .join(disk_format::layout::DATABASE_DATA_DIR)
-        .join(fold_db::storage::disk_pack::NODE_MARKER)
+        .join(fold_db::storage::disk_pack::RETIRED_NODE_MARKER)
         .exists()
         || home
             .join(disk_format::layout::RETIRED_RECEIVED_DATABASES_DIR)
@@ -163,7 +163,6 @@ pub(crate) fn write(home: &Path, registry: &RegistryFile) -> Result<(), WriteErr
                 id: row.id.clone(),
                 name: row.name.clone(),
                 read_key: row.read_key.clone(),
-                spec: None,
                 relay: row.relay.clone(),
             })
             .collect(),
@@ -216,18 +215,16 @@ impl WriteError {
     }
 }
 
-/// A fresh database id and the seed of the key whose verifying key is that id.
-/// Only a database that signs its own birth keeps the seed, and only until then.
-pub(super) fn fresh_db_key(
+/// A fresh creation salt and the id of the database of `owner` with that salt.
+pub(super) fn fresh_db_salt(
+    owner: [u8; 32],
     used: &HashSet<String>,
-) -> Result<(String, zeroize::Zeroizing<[u8; 32]>), OwnedError> {
+) -> Result<(String, [u8; 32]), OwnedError> {
     for _ in 0..8 {
-        let mut seed = zeroize::Zeroizing::new([0u8; 32]);
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), seed.as_mut());
-        let key = app_identity_crypto::SigningKey::from_bytes(&seed);
-        let id = app_identity_crypto::hex_lower(&key.verifying_key().to_bytes());
+        let salt: [u8; 32] = rand::random();
+        let id = crate::database_creation::id_of(owner, salt);
         if require_id(&id).is_ok() && !used.contains(&id) {
-            return Ok((id, seed));
+            return Ok((id, salt));
         }
     }
     Err(OwnedError::Unavailable)
@@ -326,7 +323,7 @@ fn check_given(id: &str, key: &str, owner: &str, link: &str) -> Result<(), Strin
     let opened =
         crate::share_link::open(link).map_err(|_| format!("database {id} has an invalid link"))?;
     if opened.database_id() != id
-        || opened.publisher_hex() != owner
+        || opened.owner_hex() != owner
         || opened.content_key() != &key_bytes
     {
         return Err(format!("database {id} link does not match its entry"));

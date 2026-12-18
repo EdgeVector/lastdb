@@ -7,14 +7,14 @@ proof follows the People "direct" recipe:
 
 1. The publisher creates a whole-database share, declares a schema, writes a
    seed record, and grants A submit, B submit, and C read. B signs nothing yet.
-2. /v1/write applies, proposes (pending) or refuses by what the node's key may do.
+2. /app/write applies, proposes (pending) or refuses by what the node's key may do.
 3. A proposes a create: `published`, on every node, created and updated by A.
 4. A and B both create one new key: one `published`, the other `not_accepted`
    (the publisher's decline path). C restarts and still holds what it held.
 5. At `submit`, B's own device refuses its replace of A's record, and A's a stale
    change; A's own is `published`. A short `write` grant then lets B apply one
    direct replace; that grant ends before later proposal steps (`shared_proof_rule.py`).
-6. A second publisher device joins by `databaseId`. A keyed create is born and retries to one id.
+6. A second publisher device joins by `database`. A keyed create is born and retries to one id.
    Both publisher devices then create one key at the same time, before either sees the
    other's write. Every node ends with one record and the same creator, whatever the order
    in which the two entries reached it. The two devices share the publisher key, so the
@@ -50,7 +50,7 @@ import uuid
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from benchmarks.node import Node  # noqa: E402
-from harness import send_unix_request  # noqa: E402
+from harness import node_key, send_unix_request  # noqa: E402
 from record_runs import definition, held, require  # noqa: E402
 import v1_records as v1  # noqa: E402
 from shared_proof_steps import iter_entries, prove_concurrent_create, prove_sealed  # noqa: E402
@@ -92,7 +92,7 @@ class Member:
         out.mkdir(parents=True)
         self.out = out
         environment = {"LASTDB_RELAY_URL": args.relay_url,
-                       "LASTDB_DEV_LOCAL_RELAY": "1" if name.startswith("publisher") else "0",
+                       "LASTDB_DEV_LOCAL_RELAY": "1" if name.startswith("owner") else "0",
                        "LASTDB_TTL_SWEEP_INTERVAL_SECS": "2"}
         metrics_file = os.environ.get("LASTDB_RELAY_HTTP_METRICS_FILE")
         if metrics_file:
@@ -106,14 +106,7 @@ class Member:
         names = [SCHEMA]
         self.node.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION, "app": APP, "access": {
             "read": names, "write": names, "extensions": ["databases"]}})
-        result = subprocess.run(
-            [str(self.cli), "--data-dir", str(self.node.home), "share", "contact",
-             "--out", str(self.node.root / "contact.txt")],
-            capture_output=True, text=True, timeout=60, check=False,
-            env={**os.environ, "LASTDB_HOME": str(self.node.home)})
-        require(result.returncode == 0, f"{self.name}: share contact failed: {result.stderr}")
-        self.key = json.loads(result.stdout)["recipient_public_key"]
-        require(len(self.key) == 64, f"{self.name}: the node key is not 64 hex characters")
+        self.key = node_key(self.node.socket)
 
     def post(self, path, body, extra_headers=None, method="POST", unchecked=False):
         """One app-socket call. unchecked=True sends a body that breaks the contract on purpose."""
@@ -127,12 +120,12 @@ class Member:
             return status, {"raw": raw[:300].decode("utf-8", "replace")}
 
     def act(self, expect=200, headers=None, **body):
-        status, reply = self.post("/v1/x/databases", body, extra_headers=headers)
+        status, reply = self.post("/app/x/databases", body, extra_headers=headers)
         require(status == expect, f"{self.name} {body.get('action')}: HTTP {status} {reply!r}")
         return reply
 
     def row(self, key):
-        status, reply = self.post("/v1/read", {"reads": [v1.point(SCHEMA, {"hash": key}, database=self.db)]})
+        status, reply = self.post("/app/read", {"reads": [v1.point(SCHEMA, {"hash": key}, database=self.db)]})
         if status != 200:
             return None
         records = (reply.get("results") or [{}])[0].get("records") or []
@@ -140,12 +133,13 @@ class Member:
 
     def write(self, op, key, record, expected, mid):
         """The plain write call for one record, under the id `mid`. `expected` names the revision."""
-        item = {"database": self.db, "schema": SCHEMA, "op": op, "key": {"hash": key}}
+        item = {"schema": SCHEMA, "op": op, "key": {"hash": key}}
         if record is not None:
             item["record"] = record
         if expected.get("type") == "revision":
             item["revision"] = expected["revision"]
-        return self.post("/v1/write", {"mutations": [item]}, extra_headers={"Idempotency-Key": mid})
+        return self.post("/app/write", {"database": self.db, "mutations": [item]},
+                         extra_headers={"Idempotency-Key": mid})
 
     def propose(self, op, key, record, expected):
         """A write by a node that may only propose: it waits (`pending`). The id of the proposal."""
@@ -156,13 +150,13 @@ class Member:
         return mid
 
     def status(self, mid):
-        status, reply = self.post("/v1/x/databases", {
+        status, reply = self.post("/app/x/databases", {
             "action": "write_status", "database": self.db, "mutation_id": mid})
         return reply.get("status") if status == 200 else f"HTTP {status}"
 
     def spool_files_dir(self):
         """The spool's sealed files in this node's store of the database."""
-        return self.node.home / "databases" / str(self.db) / "data" / "disk-run" / "accepted-files"
+        return self.node.home / "databases" / str(self.db) / "data" / "records" / "accepted-files"
 
 
 def relay_entries(relay_data, database_id):
@@ -172,9 +166,9 @@ def relay_entries(relay_data, database_id):
     paths = sorted(Path(relay_data).rglob("*")) if relay_data and database_id else []
     entries = [entry for path in paths if path.is_file() and database_id in str(path)
                for entry in iter_entries(path.read_bytes())]
-    return ["  {} seq={} node={:.8} device={:.8} lamport={}".format(
-        entry.get("kind"), head.get("writer_seq"), str(head.get("node_key")), str(head.get("device_id")),
-        head.get("lamport")) for entry in entries for head in [entry.get("header", entry)]] or ["  (none)"]
+    return ["  {} seq={} signer={:.8} stream={:.8} time_ms={}".format(
+        entry.get("kind"), entry.get("seq"), str(entry.get("signer")), str(entry.get("stream")),
+        entry.get("time_ms")) for entry in entries] or ["  (none)"]
 
 
 def dump(members, proposals, relay_data=None):
@@ -236,10 +230,10 @@ def prove_keyed_create(pub, schema):
     key = f"proof-retry-{secrets.token_hex(8)}"
     keyed, again = (pub.act(headers={"Idempotency-Key": key}, action="create", name="keyed")["database"]["id"] for _ in range(2))
     require(again == keyed, f"a retried keyed create made another database: {keyed} {again}")
-    require((pub.node.home / "log-sync" / keyed / "birth.json").is_file(), "a keyed create must mint a birth")
+    require((pub.node.home / "log-sync" / keyed / "creation.json").is_file(), "a keyed create must mint a creation")
     pub.act(action="declare_schema", database=keyed, schema=schema)
     item = v1.create_item(SCHEMA, {"hash": "keyed"}, {"id": "keyed", "note": "keyed"}, database=keyed)
-    status, reply = pub.post("/v1/write", {"mutations": [item]})
+    status, reply = pub.post("/app/write", v1.contract.write_request([item]))
     require(status == 200, f"keyed database write: HTTP {status} {reply!r}")
     print(f"keyed create: retry returned {keyed[:12]}..., born, declared and written", flush=True)
     return keyed
@@ -254,7 +248,7 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     pub.act(action="declare_schema", database=pub.db, schema=schema)
     keyed = prove_keyed_create(pub, schema)
     seed = v1.create_item(SCHEMA, {"hash": "seed"}, {"id": "seed", "note": "seed"}, database=pub.db)
-    status, reply = pub.post("/v1/write", {"mutations": [seed]})
+    status, reply = pub.post("/app/write", v1.contract.write_request([seed]))
     require(status == 200, f"seed write: HTTP {status} {reply!r}")
     enroll_publisher(pub)
     link = pub.act(action="share_link", database=pub.db)["link"]
@@ -309,21 +303,21 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     require(pub2.key == pub.key, "second publisher device must share the publisher node key")
     enroll_publisher(pub2)
     pub2.db = pub.db
-    pub2.act(action="create", name="circles", databaseId=pub.db)
-    require(not (pub2.node.home / "log-sync" / pub.db / "birth.json").exists(),
-            "second publisher device must not mint a local birth.json")
+    pub2.act(action="create", name="circles", database=pub.db)
+    require(not (pub2.node.home / "log-sync" / pub.db / "creation.json").exists(),
+            "second publisher device must not mint a local creation.json")
     converge((pub2,), "seed", "seed", pub.key, pub.key)
     converge((pub2,), "k1", "a2", a.key, a.key)
     converge((pub2,), "k2", note, winner.key, winner.key)
     p1 = v1.create_item(SCHEMA, {"hash": "p1"}, {"id": "p1", "note": "from-pub1"}, database=pub.db)
-    status, reply = pub.post("/v1/write", {"mutations": [p1]})
+    status, reply = pub.post("/app/write", v1.contract.write_request([p1]))
     require(status == 200, f"pub1 write: HTTP {status} {reply!r}")
     converge((pub2,), "p1", "from-pub1", pub.key, pub.key)
     p1_row = pub2.row("p1")
     p1_rep = v1.replace_item(SCHEMA, {"hash": "p1"}, {"id": "p1", "note": "from-pub2-replace"},
                              p1_row["revision"], database=pub.db)
     p2_new = v1.create_item(SCHEMA, {"hash": "p2"}, {"id": "p2", "note": "from-pub2"}, database=pub.db)
-    status, reply = pub2.post("/v1/write", {"mutations": [p1_rep, p2_new]})
+    status, reply = pub2.post("/app/write", v1.contract.write_request([p1_rep, p2_new]))
     require(status == 200, f"pub2 write: HTTP {status} {reply!r}")
     converge(all_nodes, "p2", "from-pub2", pub.key, pub.key)
     converge(all_nodes, "p1", "from-pub2-replace", pub.key, pub.key)
@@ -364,7 +358,7 @@ def main():
                              "omit for a deployed relay")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    names = ("publisher", "publisher-2", "member-a", "member-b", "member-c", "publisher-3", "member-d")
+    names = ("owner", "owner-2", "member-a", "member-b", "member-c", "owner-3", "member-d")
     members = [Member(name, args, args.output) for name in names]
     proposals, failure = {}, None
     try:

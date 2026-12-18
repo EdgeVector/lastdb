@@ -1,9 +1,14 @@
 //! The typed client of the `lastdb` CLI.
+// lint:file-size-ok one typed client: the call path, the error envelope and its CLI rendering stay together
 //!
 //! Every call names one contract route (`lastdb_api::route::*Route`), sends that route's
 //! request type and returns that route's reply type. A non-2xx status is the contract
 //! `ErrorEnvelope`; its `Error` is the `Err` value. A socket failure is an `Error` too:
-//! `busy` for a client timeout, `internal` for anything else.
+//! `busy` for a client timeout, `internal` for anything else. An owner route on a daemon of
+//! another build is `version_mismatch` (`build_check`).
+
+#[path = "../../../../lastdb_app_client/src/framing.rs"]
+mod framing;
 
 use lastdb_api::limits::headers::X_LASTDB_CLIENT;
 use lastdb_api::limits::sockets::OWNER_SOCKET_FILE_NAME;
@@ -17,14 +22,24 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// How the message of a 2xx reply that is not the route's reply type reads.
+const NOT_THE_CONTRACT: &str = "does not match the contract";
+
 /// One Unix socket of a node, with the deadline, extra headers and path parameters of the
 /// calls made through it.
 #[derive(Debug, Clone)]
 pub(crate) struct Client {
     socket: PathBuf,
+    client_name: &'static str,
     timeout: Duration,
     headers: Vec<(&'static str, String)>,
-    params: Vec<(&'static str, String)>,
+    /// Skip the one-build check (`build_check`).
+    any_build: bool,
+    /// Use the app-route namespace of pre-v5 daemons for the explicit home migration client.
+    legacy_app_routes: Option<(String, String)>,
+    /// Name this database in the path of an owner route, for a daemon whose owner API
+    /// predates the `database` member (`previous_database_path`).
+    previous_database: Option<String>,
 }
 
 impl Client {
@@ -37,9 +52,12 @@ impl Client {
     pub(crate) fn at(socket: impl Into<PathBuf>) -> Self {
         Self {
             socket: socket.into(),
+            client_name: "lastdb",
             timeout: lastdb_node::lastdb_uds::admin_handler_timeout(),
             headers: Vec::new(),
-            params: Vec::new(),
+            any_build: false,
+            legacy_app_routes: None,
+            previous_database: None,
         }
     }
 
@@ -59,13 +77,6 @@ impl Client {
     #[must_use]
     pub(crate) fn header(mut self, name: &'static str, value: impl Into<String>) -> Self {
         self.headers.push((name, value.into()));
-        self
-    }
-
-    /// The value of the path parameter `{name}` of the route, for example `database`.
-    #[must_use]
-    pub(crate) fn param(mut self, name: &'static str, value: impl Into<String>) -> Self {
-        self.params.push((name, value.into()));
         self
     }
 
@@ -89,10 +100,10 @@ impl Client {
                         format!("cannot encode the {} request: {error}", R::PATH),
                     )
                 })?;
-                self.send::<R>("", Some(&body))
+                self.send::<R>(request, "", Some(&body))
             }
-            Body::Query => self.send::<R>(&query_string(request)?, None),
-            Body::None => self.send::<R>("", None),
+            Body::Query => self.send::<R>(request, &query_string(request)?, None),
+            Body::None => self.send::<R>(request, "", None),
         }
     }
 
@@ -102,52 +113,105 @@ impl Client {
         R: Route<Request = NoRequest>,
         R::Reply: DeserializeOwned,
     {
-        self.send::<R>("", None)
+        self.send::<R>(&NoRequest, "", None)
     }
 
-    fn send<R>(&self, query: &str, body: Option<&[u8]>) -> Result<R::Reply, Error>
+    fn send<R>(
+        &self,
+        original: &R::Request,
+        query: &str,
+        body: Option<&[u8]>,
+    ) -> Result<R::Reply, Error>
     where
         R: Route,
         R::Reply: DeserializeOwned,
     {
-        let target = format!("{}{query}", self.path(R::PATH)?);
+        build_check::check::<R>(self)?;
+        let path = self.previous_database_route::<R>(self.path(R::PATH)?);
+        if self.legacy_app_routes.is_some() {
+            // A daemon from before versioned route paths: send the alias form at once.
+            let old = lastdb_api::route::alias_form(&path).unwrap_or(path);
+            return self.send_to::<R>(original, &self.legacy_path::<R>(old), query, body);
+        }
+        match self.send_to::<R>(original, &path, query, body) {
+            // A daemon of another build that predates versioned route paths answers the
+            // current path with 404. The home copy and the upgrade steps talk to such
+            // daemons; they send the alias form once more. Nothing ran for the first request.
+            Err(error)
+                if self.any_build
+                    && error.code == ErrorCode::NotFound
+                    && error.message == lastdb_node::lastdb_uds::UNKNOWN_ROUTE =>
+            {
+                match lastdb_api::route::alias_form(&path) {
+                    Some(old) => self.send_to::<R>(original, &old, query, body),
+                    None => Err(error),
+                }
+            }
+            reply => reply,
+        }
+    }
+
+    fn send_to<R>(
+        &self,
+        original: &R::Request,
+        path: &str,
+        query: &str,
+        body: Option<&[u8]>,
+    ) -> Result<R::Reply, Error>
+    where
+        R: Route,
+        R::Reply: DeserializeOwned,
+    {
+        let target = format!("{path}{query}");
         let request = self.request_bytes(R::METHOD, &target, body)?;
         let response = self.exchange(&request, R::METHOD == Method::Get)?;
-        let (status, payload) = split_response(&response, R::PATH)?;
-        if (200..300).contains(&status) {
-            return serde_json::from_slice(payload).map_err(|error| {
+        let mut fields = [httparse::EMPTY_HEADER; framing::MAX_HEADERS];
+        let reply = framing::parse(&response, &mut fields).map_err(|err| {
+            Error::new(
+                ErrorCode::Internal,
+                format!("invalid {} response: {err}", R::PATH),
+            )
+        })?;
+        let status = reply.status;
+        drop(reply.headers);
+        let payload = reply.body.as_ref();
+        if let Some(reply) = R::decode_for(original, status, payload) {
+            return reply.map_err(|error| {
                 Error::new(
                     ErrorCode::Internal,
-                    format!("the {} reply does not match the contract: {error}", R::PATH),
+                    format!("the {} reply {NOT_THE_CONTRACT}: {error}", R::PATH),
                 )
             });
         }
         Err(match serde_json::from_slice::<ErrorEnvelope>(payload) {
-            Ok(envelope) => envelope.error,
-            Err(_) => Error::new(
+            Ok(envelope)
+                if envelope.error.code.http_status() == status
+                    && R::INFO.surface.allows_error(envelope.error.code) =>
+            {
+                envelope.error
+            }
+            // A daemon of an older build answers an unknown route in its own envelope, which
+            // may lack members this build requires; the message alone says the route is unknown.
+            Ok(_) | Err(_) if status == 404 && older_unknown_route(payload) => Error::new(
+                ErrorCode::NotFound,
+                lastdb_node::lastdb_uds::UNKNOWN_ROUTE,
+            ),
+            Ok(_) | Err(_) => Error::new(
                 ErrorCode::Internal,
-                format!(
-                    "{} returned HTTP {status} without an error envelope: {}",
-                    R::PATH,
-                    String::from_utf8_lossy(payload).trim()
-                ),
+                format!("the {} reply {NOT_THE_CONTRACT} at HTTP {status}", R::PATH),
             ),
         })
     }
 
-    /// The route path with each `{name}` replaced by its percent-encoded parameter.
+    /// Route paths with a placeholder need a dedicated method such as `get_schema`.
     fn path(&self, template: &str) -> Result<String, Error> {
-        let mut path = template.to_owned();
-        for (name, value) in &self.params {
-            path = path.replace(&format!("{{{name}}}"), &percent_encode(value));
-        }
-        if path.contains('{') {
+        if template.contains('{') {
             return Err(Error::new(
                 ErrorCode::InvalidRequest,
-                format!("route {template} needs a path parameter the call did not give"),
+                format!("route {template} has a path parameter the CLI does not fill"),
             ));
         }
-        Ok(path)
+        Ok(template.to_owned())
     }
 
     fn request_bytes(
@@ -157,8 +221,9 @@ impl Client {
         body: Option<&[u8]>,
     ) -> Result<Vec<u8>, Error> {
         let mut head = format!(
-            "{} {target} HTTP/1.1\r\nHost: localhost\r\n{X_LASTDB_CLIENT}: lastdb\r\n",
+            "{} {target} HTTP/1.1\r\nHost: localhost\r\n{X_LASTDB_CLIENT}: {}\r\n",
             method.as_str(),
+            self.client_name,
         );
         for (name, value) in &self.headers {
             if value.contains(['\r', '\n']) {
@@ -212,7 +277,7 @@ impl Client {
     }
 }
 
-/// One `/v1/read` item. An item error is the `Err` value; the `Ok` value is a records page or
+/// One `/app/v6/read` item. An item error is the `Err` value; the `Ok` value is a records page or
 /// a keys page.
 pub(crate) fn read_one(client: &Client, item: ReadItem) -> Result<ReadResult, Error> {
     let mut reply = client.call::<ReadRoute>(&ReadRequest { reads: vec![item] })?;
@@ -221,7 +286,10 @@ pub(crate) fn read_one(client: &Client, item: ReadItem) -> Result<ReadResult, Er
         (Some(page), true) => Ok(page),
         _ => Err(Error::new(
             ErrorCode::Internal,
-            "the /v1/read reply does not hold exactly one result",
+            format!(
+                "the {} reply does not hold exactly one result",
+                <ReadRoute as Route>::PATH
+            ),
         )),
     }
 }
@@ -238,13 +306,28 @@ pub(crate) fn describe(error: &Error) -> String {
     text
 }
 
+/// Set once a command printed its JSON document. A failure after that (a plan that waits for
+/// consent) keeps that one document on stdout and does not add the error envelope.
+pub(crate) static JSON_PRINTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 pub(crate) fn print_pretty_json<T: Serialize + ?Sized>(value: &T) {
+    JSON_PRINTED.store(true, std::sync::atomic::Ordering::Relaxed);
     println!(
         "{}",
         serde_json::to_string_pretty(value).unwrap_or_default()
     );
 }
 
+/// A list output: one object whose `items` holds the list, never a top-level array.
+pub(crate) fn print_items<T: Serialize>(items: &[T]) {
+    print_pretty_json(&lastdb_api::cli::CliItems { items });
+}
+
+#[path = "uds_client/build_check.rs"]
+mod build_check;
+#[path = "uds_client/mcp.rs"]
+mod mcp;
 #[path = "uds_client/probe.rs"]
 mod probe;
 pub(crate) use probe::{
@@ -282,23 +365,6 @@ fn socket_error(socket: &Path, op: &str, err: &std::io::Error, timeout: Duration
         ErrorCode::Internal,
         format!("failed to {op} at {}: {err}", socket.display()),
     )
-}
-
-/// The status code and the body of one HTTP response.
-fn split_response<'a>(response: &'a [u8], route: &str) -> Result<(u16, &'a [u8]), Error> {
-    let bad = |what: &str| Error::new(ErrorCode::Internal, format!("the {route} response {what}"));
-    let end = response
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| bad("has no body"))?;
-    let head = std::str::from_utf8(&response[..end]).map_err(|_| bad("headers are not UTF-8"))?;
-    let status = head
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|code| code.parse::<u16>().ok())
-        .ok_or_else(|| bad("has no status line"))?;
-    Ok((status, &response[end + 4..]))
 }
 
 /// The query string of a `Body::Query` request: each present scalar member as `name=value`.
@@ -342,4 +408,21 @@ fn percent_encode(value: &str) -> String {
         }
     }
     out
+}
+
+/// The 404 refusal of a daemon of another build, read only for its message.
+#[derive(serde::Deserialize)]
+struct OlderRefusal {
+    error: OlderRefusalError,
+}
+
+#[derive(serde::Deserialize)]
+struct OlderRefusalError {
+    message: String,
+}
+
+/// True when `payload` is an older daemon's refusal of an unknown route.
+fn older_unknown_route(payload: &[u8]) -> bool {
+    serde_json::from_slice::<OlderRefusal>(payload)
+        .is_ok_and(|refusal| refusal.error.message == lastdb_node::lastdb_uds::UNKNOWN_ROUTE)
 }

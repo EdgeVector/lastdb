@@ -107,7 +107,7 @@ pub(crate) fn release_families(schema: &Schema) -> Result<Vec<ReleaseFamily>, Sc
             kind: ReleaseKind::InlineFiles,
         },
     ];
-    let keys = schema.require_record_keys()?.alternates.iter();
+    let keys = schema.require_record_keys()?.marked.iter();
     for (name, key) in keys.filter_map(|(name, def)| Some((name, def.fields.as_ref()?))) {
         let field_key = alternate_field_key_id(&schema.name, name, key);
         out.push(alternate_release_family(&field_key));
@@ -177,7 +177,7 @@ impl SchemaFormat {
     }
 
     pub(crate) async fn put_schema(&self, input: SchemaInput<'_>) -> StorageResult<()> {
-        let ops = vec![put_json(input.schema.name.clone(), input.schema)?];
+        let ops = vec![put_json(input.schema.name.clone(), &input.schema.to_row())?];
         self.stage(true, ops, &[]).await
     }
 

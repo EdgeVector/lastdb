@@ -7,13 +7,12 @@ as its own stream and applies the other streams through the store's last-writer 
 
 1. A writes records in two schemas: singles and batches. The relay then holds one signed entry
    for each write, and the spool of A is empty.
-2. B starts from the recovery phrase alone (`lastdb backup restore`) and holds every record.
+2. B starts from the recovery phrase alone (`lastdb cloud restore`) and holds every record.
 3. Order by edit time. With the relay stopped, A makes more writes than B and edits a record,
    and B edits the same record later. Both hold the value of B afterwards, whichever of the two
    syncs first. A record that A deleted does not come back when an older edit of B arrives after.
 4. A third home restored from the phrase equals A and B, key by key.
 5. The bytes the relay stored hold no record key, no record value and no schema name.
-5r. A reports the contract revision its relay names (`personal_proof_revision.py`).
 6. Alternate keys and files: B, C and a fourth home D read the records of A by their alternate
    key, after a move and a delete, and read the file of a record with the relay stopped.
 7. A restarts with the relay stopped, and signs the next entry on the right sequence. The relay
@@ -69,11 +68,11 @@ as its own stream and applies the other streams through the store's last-writer 
 22. A record and its file written on several devices at once (`personal_proof_merge.py`). The newest
     text wins, and the file is the one of the newest write that set a file or deleted the record, on
     every device and whichever device syncs first.
-23. The cloud does not grow beyond the local store (`personal_proof_reclaim.py`). Rounds of overwrites, deletes
+23. The cloud does not grow beyond the local store (`personal_proof_sweep.py`). Rounds of overwrites, deletes
     and new files with a snapshot each, with data of the same size: after every sweep the relay holds exactly
     the files of the newest snapshot, its manifest and the files that entries after it name; files and entries
     together are not above the local store's files plus the manifest and the entries; and the relay does not
-    grow from the first round to the last. `lastdb backup reclaim`, `/api/status` and `lastdb status` say what
+    grow from the first round to the last. `lastdb cloud sweep`, `/api/status` and `lastdb status` say what
     the relay says.
 24. A lost home is rebuilt by database id (`personal_proof_by_id.py`). One restore call names the default database
     and a shared database this node made, with the recovery phrase and the relay alone. Both come back with their
@@ -111,7 +110,7 @@ from personal_proof_load import idle_turn_reads_nothing, kill_under_load, scale,
 from personal_proof_deployed import prove_deployed, render  # noqa: E402
 from personal_proof_cleanup import cleanup_owned  # noqa: E402
 from personal_proof_nodes import DELTA, DeployedRelay, Relay, converged, prove_hidden, require, wait  # noqa: E402
-from personal_proof_reclaim import prove_cloud  # noqa: E402
+from personal_proof_sweep import prove_cloud  # noqa: E402
 from personal_proof_reconcile import reconcile_reference  # noqa: E402
 from personal_proof_catch_up import running_and_behind  # noqa: E402
 from personal_proof_cut_off import cut_off_while_applying  # noqa: E402
@@ -119,7 +118,6 @@ from personal_proof_trim import trimmed_relay_restores  # noqa: E402
 from personal_proof_usage import AccountedDevice as Device  # noqa: E402
 from personal_proof_status import prove_none_yet, refused_snapshot, RELAY_LIMIT_BYTES  # noqa: E402
 from personal_proof_retries import prove_retries  # noqa: E402
-from personal_proof_revision import prove_revision  # noqa: E402
 from personal_proof_by_id import prove_restore_by_id  # noqa: E402
 from personal_proof_keys import prove_keys  # noqa: E402
 from personal_proof_lane import prove_lane  # noqa: E402
@@ -181,7 +179,6 @@ def prove_devices(relay, relay2, relay3, a, b, c, d, e, f, g, h, j, k, out):
     wait("A and B to upload", lambda: a.synced_up() and b.synced_up())
     report["relay"] = prove_hidden(relay, state, signed)
     print(f"5. no key, value or schema name in {report['relay']['relay_files']} relay files", flush=True)
-    report["relay_revision"] = prove_revision(relay, a)
 
     report["alternates_and_files"] = alternates_and_files(relay, a, b, c, d, phrase, out)
     report["merge"] = prove_merge(relay, a, b, c, out)

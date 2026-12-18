@@ -5,14 +5,13 @@ use std::fs;
 use std::time::Duration;
 
 use app_identity_crypto::{key_id, verifying_key_from_base64, VerifyingKey};
-use base64::Engine as _;
 use lastdb_cloud_api::registry::IndexSignatureEnvelope as Envelope;
 use lastdb_node::profile::endpoints::{node_index_url_for, node_release_keys_for, Environment};
 
 use super::list::{host_target, NodeList};
 use super::state::Paths;
 
-/// A reader takes at most 256 KiB per object.
+/// A reader takes at most `MAX_NODE_LIST_BYTES` (1 MiB) per object.
 const MAX_OBJECT_BYTES: u64 = lastdb_cloud_api::node_release::MAX_NODE_LIST_BYTES;
 
 /// How a verification can fail. A mismatch of the two objects is the writer's gap
@@ -63,7 +62,7 @@ fn verify_list_inner(
     check_expiry: bool,
 ) -> Result<NodeList, VerifyError> {
     if bytes.len() as u64 > MAX_OBJECT_BYTES || signature.len() as u64 > MAX_OBJECT_BYTES {
-        return Err(VerifyError::Bad("the list is larger than 256 KiB".into()));
+        return Err(VerifyError::Bad("the list is larger than 1 MiB".into()));
     }
     let envelope: Envelope = serde_json::from_slice(signature)
         .map_err(|e| VerifyError::Bad(format!("invalid list signature: {e}")))?;
@@ -85,14 +84,13 @@ fn verify_list_inner(
             "the list and its signature do not describe the same bytes".into(),
         ));
     }
-    let raw = base64::engine::general_purpose::STANDARD
-        .decode(envelope.sig.trim())
-        .map_err(|_| VerifyError::Bad("the list signature is not base64".into()))?;
-    let sig: [u8; 64] = raw
-        .try_into()
-        .map_err(|_| VerifyError::Bad("the list signature is not 64 bytes".into()))?;
-    app_identity_crypto::verify(key, &sig, digest.as_bytes())
-        .map_err(|_| VerifyError::Bad("the list signature does not verify".into()))?;
+    app_identity_crypto::verify_labeled(
+        key,
+        &envelope.sig,
+        lastdb_cloud_api::node_release::NODE_LIST_KIND,
+        bytes,
+    )
+    .map_err(VerifyError::Bad)?;
     let list: NodeList = serde_json::from_slice(bytes)
         .map_err(|e| VerifyError::Bad(format!("invalid release list: {e}")))?;
     let valid = if check_expiry {
@@ -200,8 +198,9 @@ pub(super) fn load_channel_list(
 ) -> Result<NodeList, ListError> {
     let keys = pinned_keys(env).map_err(ListError::Refused)?;
     let base = node_index_url_for(env).trim_end_matches('/').to_owned();
-    if !base.starts_with("https://") {
-        let message = "the release list URL must use HTTPS";
+    // HTTPS for the published tree; file:// for a CI-pinned local tree (same shape).
+    if !(base.starts_with("https://") || base.starts_with("file://")) {
+        let message = "the release list URL must use HTTPS or file://";
         let message = if base.is_empty() {
             lastdb_node::profile::endpoints::note_rejected_dev_config(env, message)
         } else {
@@ -245,9 +244,13 @@ pub(super) fn load_channel_list(
 }
 
 async fn fetch_pair(base: &str, channel: &str, target: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let client = crate::app_registry_index::registry_http_client()?;
-    let url = format!("{base}/{channel}/{target}.json");
+    let (list, signature) = lastdb_cloud_api::node_release::list_object_paths(channel, target);
     let shown = format!("node list {channel}/{target}");
+    if let Some(root) = base.strip_prefix("file://") {
+        return read_local_pair(root, &list, &signature, &shown);
+    }
+    let client = crate::app_registry_index::registry_http_client()?;
+    let url = format!("{base}/{list}");
     let bytes = crate::app_registry_index::fetch_url_capped(client, &url, &shown, MAX_OBJECT_BYTES)
         .await
         .map_err(|e| {
@@ -259,10 +262,37 @@ async fn fetch_pair(base: &str, channel: &str, target: &str) -> Result<(Vec<u8>,
         })?;
     let sig = crate::app_registry_index::fetch_url_capped(
         client,
-        &format!("{url}.sig"),
+        &format!("{base}/{signature}"),
         &format!("{shown} signature"),
         MAX_OBJECT_BYTES,
     )
     .await?;
     Ok((bytes, sig))
+}
+
+fn read_local_pair(
+    root: &str,
+    list: &str,
+    signature: &str,
+    shown: &str,
+) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let root = std::path::Path::new(root);
+    let read = |name: &str, label: &str| {
+        let path = root.join(name);
+        let bytes = fs::read(&path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                format!("the release list is absent: {label} is missing")
+            } else {
+                format!("cannot read {label}: {e}")
+            }
+        })?;
+        if bytes.len() as u64 > MAX_OBJECT_BYTES {
+            return Err(format!("{label} is larger than 1 MiB"));
+        }
+        Ok(bytes)
+    };
+    Ok((
+        read(list, shown)?,
+        read(signature, &format!("{shown} signature"))?,
+    ))
 }

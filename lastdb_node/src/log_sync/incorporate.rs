@@ -35,13 +35,13 @@ use fold_db::record_replacement::RecordTarget;
 use fold_db::schema::types::{CasExpectation, Mutation, MutationType};
 use fold_db::schema::SchemaError;
 use mutation_log::{
-    entry_hash, stream_id_of, DeviceHead, DeviceId, EntryHash, GrantBook, IntentMutation, NodeKey,
-    ProposalIntent, SignedEntry,
+    stream_id_of, DeviceHead, EntryId, GrantBook, IntentMutation, NodeKey, ProposalIntent,
+    SignedEntry, StreamId,
 };
 use serde_json::Value;
 
 use super::chain_author;
-use super::incorporate_publish::{citation, decline};
+use super::incorporate_publish::decline;
 use super::personal::{cited, Ctx};
 use super::proposal::rule::{self, Expect};
 use super::relay::StreamHead as RelayStream;
@@ -61,6 +61,13 @@ pub(super) async fn moderate(
     ctx: &Ctx<'_>,
     streams: &[RelayStream],
 ) -> Result<ModerateOutcome, String> {
+    // A database that waits for a newer LastDB signs nothing on this device: no decision
+    // and no renewal. Both are due again in the first turn of a build that reads on.
+    let paused = crate::database_author::of(&ctx.host.home, &ctx.database_id)
+        .is_some_and(|author| author.refuse_paused().is_err());
+    if paused {
+        return Ok(ModerateOutcome::default());
+    }
     let renewed = Box::pin(super::chain_renewal::renew_owned(
         ctx.host,
         &ctx.store,
@@ -77,42 +84,48 @@ pub(super) async fn moderate(
 }
 
 async fn decide_inbox(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Option<u64>, String> {
-    let pending = cited::inbox(&ctx.store).await?;
+    let (mut pending, mut after) = cited::inbox(&ctx.store, None).await?;
     if pending.is_empty() {
         return Ok(None);
     }
     let target = chain_author::owned_target(ctx.host, &ctx.database_id)
-        .map_err(|error| error.reply().message.to_owned())?;
+        .map_err(|error| error.reply().message.into_owned())?;
     let opener = OwnerOpener::new(&ctx.identity.signing_key, &ctx.database_id)?;
-    let owner = ctx.birth_entry.header().node_key;
+    let owner = ctx.creation_entry.header().signer;
     let book = cited::grant_book(&ctx.store).await?;
     let now_ms = fold_db::clock::unix_millis();
     let mut waiting = HashSet::new();
     let mut next_due_ms: Option<u64> = None;
-    for entry in pending {
-        let stream = stream_id_of(&entry);
-        // The entry that accepts a proposal orders after it, and the store
-        // stamps it with this node's clock. A proposal at or past that clock
-        // waits for a later turn with the rest of its stream, so a member clock
-        // ahead of the owner's delays only that member.
-        if waiting.contains(&stream) {
-            continue;
+    loop {
+        for entry in pending {
+            let stream = stream_id_of(&entry);
+            // The entry that accepts a proposal orders after it, and the store
+            // stamps it with this node's clock. A proposal at or past that clock
+            // waits for a later turn with the rest of its stream, so a member clock
+            // ahead of the owner's delays only that member.
+            if waiting.contains(&stream) {
+                continue;
+            }
+            if entry.header().time_ms >= now_ms {
+                waiting.insert(stream);
+                let due = entry.header().time_ms.saturating_add(1);
+                next_due_ms = Some(next_due_ms.map_or(due, |prev| prev.min(due)));
+                continue;
+            }
+            let planned = plan(&ctx.store, &book, &owner, &opener, &entry).await?;
+            let accepted = match planned {
+                Some(mutation) => Box::pin(accept(&ctx.store, mutation)).await?,
+                None => false,
+            };
+            if !accepted {
+                let others = owner_tips(ctx, streams).await?;
+                Box::pin(decline(&target, &entry, others)).await?;
+            }
         }
-        if entry.header().lamport >= now_ms {
-            waiting.insert(stream);
-            let due = entry.header().lamport.saturating_add(1);
-            next_due_ms = Some(next_due_ms.map_or(due, |prev| prev.min(due)));
-            continue;
-        }
-        let planned = plan(&ctx.store, &book, &owner, &opener, &entry).await?;
-        let accepted = match planned {
-            Some(mutation) => Box::pin(accept(&ctx.store, mutation)).await?,
-            None => false,
+        let Some(key) = after else {
+            break;
         };
-        if !accepted {
-            let others = owner_tips(ctx, streams).await?;
-            Box::pin(decline(&target, &entry, others)).await?;
-        }
+        (pending, after) = cited::inbox(&ctx.store, Some(&key)).await?;
     }
     Ok(next_due_ms)
 }
@@ -123,18 +136,18 @@ async fn owner_tips(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Vec<Device
     let mut devices: Vec<String> = streams
         .iter()
         .filter(|stream| {
-            stream.writer == ctx.publisher_hex
-                && stream.device_id != ctx.device_hex
-                && stream.device_id != ctx.snapshot_device_hex
+            stream.writer == ctx.owner_hex
+                && stream.stream != ctx.device_hex
+                && stream.stream != ctx.snapshot_device_hex
         })
-        .map(|stream| stream.device_id.clone())
+        .map(|stream| stream.stream.clone())
         .collect();
-    if !devices.contains(&ctx.birth_device_hex) {
-        devices.push(ctx.birth_device_hex.clone());
+    if !devices.contains(&ctx.creation_device_hex) {
+        devices.push(ctx.creation_device_hex.clone());
     }
     let names: Vec<String> = devices
         .iter()
-        .map(|device| format!("{}:{device}", ctx.publisher_hex))
+        .map(|device| format!("{}:{device}", ctx.owner_hex))
         .collect();
     let heads = ctx
         .store
@@ -146,10 +159,10 @@ async fn owner_tips(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Vec<Device
     for (device, head) in devices.iter().zip(heads) {
         let Some(head) = head else { continue };
         tips.push(DeviceHead {
-            device_id: DeviceId::from_hex(device)
+            stream: StreamId::from_hex(device)
                 .map_err(|_| "a stream of this database names a bad device id".to_owned())?,
-            writer_seq: head.seq,
-            entry_hash: EntryHash::from_hex(&head.hash)
+            seq: head.seq,
+            entry_id: EntryId::from_hex(&head.hash)
                 .map_err(|_| "a stream head row holds a bad hash".to_owned())?,
         });
     }
@@ -179,7 +192,7 @@ async fn plan(
     let Ok(intent) = parse_intent(&payload.value) else {
         return Ok(None);
     };
-    let proposer = entry.header().node_key;
+    let proposer = entry.header().signer;
     let Ok(record_key) =
         shared_record::canonical_record_key_from_joined(store, &namespace, &payload.record_key)
     else {
@@ -190,7 +203,7 @@ async fn plan(
     };
     let live = rule::live(store, &namespace, &record_key, &at, owner).await?;
     // The role in force when the member signed the proposal.
-    let signed_at = entry.header().lamport;
+    let signed_at = entry.header().time_ms;
     if !rule::may_write(book, &proposer, signed_at, &intent.expected, live.as_ref()) {
         return Ok(None);
     }
@@ -210,7 +223,7 @@ async fn plan(
     {
         return Ok(None);
     }
-    let proposal = entry_hash(entry).map_err(|error| error.to_string())?;
+    let proposal = entry.id();
     // Every owner device names the acceptance of a proposal the same way.
     let mut mutation = Mutation::with_uuid(
         format!("accept-{}", proposal.to_hex()),
@@ -222,8 +235,7 @@ async fn plan(
     mutation.writer = Some(proposer.to_hex());
     let acceptance = Acceptance {
         proposal,
-        lamport: entry.header().lamport,
-        from: citation(entry)?,
+        time: entry.header().time_ms,
     };
     mutation.log_note = Some(acceptance.encode()?);
     // The proposal's cited row and decided row `published` commit with the

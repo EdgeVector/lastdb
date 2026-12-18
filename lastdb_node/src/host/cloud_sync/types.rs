@@ -1,22 +1,20 @@
 //! Host tracking of cloud sync status. Wire fields are the contract types; `owned` is
-//! host-only and never appears on `/api/status`.
+//! host-only and never appears on `/api/v2/status`.
 
 use std::collections::BTreeMap;
 
 use lastdb_api::{
     StatusBlockedUpload, StatusCatchUp, StatusCloudSync, StatusCloudSyncDatabase, StatusCloudUsage,
-    StatusDownloadSync, StatusReclaim, StatusRelay, StatusSnapshot, StatusSnapshotState,
-    StatusUploadSync,
+    StatusDownloadSync, StatusSnapshot, StatusSnapshotState, StatusSweep, StatusUploadSync,
 };
 
 pub(crate) type BlockedUploadStatus = StatusBlockedUpload;
 pub(crate) type CatchUpStatus = StatusCatchUp;
 pub(crate) type CloudSyncStatus = StatusCloudSync;
 pub(crate) type CloudUsage = StatusCloudUsage;
-pub(crate) type ReclaimStatus = StatusReclaim;
+pub(crate) type SweepStatus = StatusSweep;
 pub(crate) type SnapshotState = StatusSnapshotState;
 pub(crate) type SnapshotStatus = StatusSnapshot;
-pub(crate) type RelayStatus = StatusRelay;
 
 /// Per-database sync progress plus whether the database is owned by this node.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -24,15 +22,17 @@ pub(crate) struct DatabaseSyncStatus {
     pub(crate) upload: StatusUploadSync,
     pub(crate) download: StatusDownloadSync,
     pub(crate) snapshot: Option<StatusSnapshot>,
-    pub(crate) cleanup: Option<StatusReclaim>,
+    pub(crate) cleanup: Option<StatusSweep>,
     pub(crate) usage: Option<StatusCloudUsage>,
     pub(crate) catch_up: Option<StatusCatchUp>,
     pub(crate) last_turn_error: Option<String>,
+    pub(crate) needs_upgrade: Option<lastdb_api::StatusNeedsUpgrade>,
+    pub(crate) versions: Option<lastdb_api::StatusVersions>,
     pub(super) owned: bool,
 }
 
 impl DatabaseSyncStatus {
-    /// The contract row for `/api/status` (no `owned`).
+    /// The contract row for `/api/v2/status` (no `owned`).
     pub(crate) fn into_row(self) -> StatusCloudSyncDatabase {
         StatusCloudSyncDatabase {
             upload: self.upload,
@@ -42,14 +42,9 @@ impl DatabaseSyncStatus {
             usage: self.usage,
             catch_up: self.catch_up,
             last_turn_error: self.last_turn_error,
+            needs_upgrade: self.needs_upgrade,
+            versions: self.versions,
         }
-    }
-}
-
-/// The status of a relay that named `revision`.
-pub(super) fn relay_of(revision: u32) -> RelayStatus {
-    RelayStatus {
-        revision: Some(u64::from(revision)),
     }
 }
 
@@ -61,9 +56,9 @@ pub(crate) fn empty_snapshot() -> SnapshotStatus {
         files: None,
         bytes: None,
         relay: None,
-        manifest_sha256: None,
-        through_seq: None,
-        snapshot_seq: None,
+        manifest_blob_id: None,
+        last_seq: None,
+        seq: None,
         streams: None,
         message: None,
     }
@@ -78,8 +73,7 @@ pub(super) struct CloudSyncFacts {
     pub(super) last_error: Option<String>,
     pub(super) databases: BTreeMap<String, DatabaseSyncStatus>,
     pub(super) snapshot: SnapshotStatus,
-    pub(super) reclaim: ReclaimStatus,
-    pub(super) relay: RelayStatus,
+    pub(super) sweep: SweepStatus,
 }
 
 /// Build the contract `cloud_sync` object from tracked rows.
@@ -96,7 +90,6 @@ pub(super) fn cloud_sync_status(facts: CloudSyncFacts) -> CloudSyncStatus {
             .map(|(id, database)| (id, database.into_row()))
             .collect(),
         snapshot: facts.snapshot,
-        reclaim: facts.reclaim,
-        relay: facts.relay,
+        sweep: facts.sweep,
     }
 }

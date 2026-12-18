@@ -5,11 +5,13 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use mutation_log::{EntryHeader, SignedEntry};
 use serde_json::Value;
 use tokio::fs;
 
 use crate::error::{ApiError, ApiResult};
 use crate::heads::{self, Heads};
+use crate::segment::StoredLogItem;
 
 pub(crate) use relay_protocol::{error_fields, is_hex64, MAX_BATCH};
 
@@ -37,21 +39,21 @@ impl Store {
     pub(crate) fn list_streams(
         &self,
         database_id: &str,
-        writer_key: &str,
+        signer: &str,
     ) -> Vec<relay_protocol::StreamHead> {
-        self.heads.list(database_id, Some(writer_key))
+        self.heads.list(database_id, Some(signer))
     }
 
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }
 
-    /// Append opaque entries. Pre-validates and checks conflicts across the whole batch before
+    /// Append signed entries. Pre-validates and checks conflicts across the whole batch before
     /// writing any file so a partial batch never lands on disk.
     pub(crate) async fn append_entries(
         &self,
         database_id: &str,
-        entries: &[Value],
+        entries: &[SignedEntry],
     ) -> ApiResult<(u32, bool)> {
         if entries.is_empty() {
             return Err(ApiError::invalid(error_fields::ENTRIES));
@@ -77,25 +79,21 @@ impl Store {
     async fn prepare_batch(
         &self,
         database_id: &str,
-        entries: &[Value],
+        entries: &[SignedEntry],
     ) -> ApiResult<Vec<PreparedEntry>> {
-        let mut seen: HashMap<(String, String, u64), &Value> =
+        let mut seen: HashMap<(String, String, u64), &SignedEntry> =
             HashMap::with_capacity(entries.len());
         let mut out = Vec::with_capacity(entries.len());
         for entry in entries {
-            let meta = EntryKey::from_value(entry)?;
+            let meta = EntryKey::from_header(entry.header())?;
             if meta.database_id != database_id {
                 return Err(ApiError::invalid(error_fields::ENTRIES_DATABASE_ID));
             }
-            let hash = heads::hash_of(entry)?;
-            let stream_key = (
-                meta.node_key.clone(),
-                meta.device_id.clone(),
-                meta.writer_seq,
-            );
+            let hash = heads::hash_of(entry);
+            let stream_key = (meta.signer.clone(), meta.stream.clone(), meta.seq);
             if let Some(prev) = seen.get(&stream_key) {
                 if *prev != entry {
-                    return Err(ApiError::conflict(error_fields::ENTRIES_WRITER_SEQ));
+                    return Err(ApiError::conflict(error_fields::ENTRIES_SEQ));
                 }
                 out.push(PreparedEntry::BatchDuplicate);
                 continue;
@@ -110,25 +108,25 @@ impl Store {
     async fn check_existing(
         &self,
         meta: &EntryKey,
-        entry: &Value,
+        entry: &SignedEntry,
         hash: &str,
     ) -> ApiResult<PreparedEntry> {
         let path = self.entry_path(meta);
         match fs::read(&path).await {
             Ok(raw) => {
-                let existing: Value = serde_json::from_slice(&raw)
+                let existing: StoredLogItem = serde_json::from_slice(&raw)
                     .map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
                 // A segment that ends here holds the entry: a repeat, as on the LastDB Cloud relay.
-                if existing.get("segment").is_some() {
-                    return Ok(PreparedEntry::BatchDuplicate);
+                match existing {
+                    StoredLogItem::Segment { .. } => Ok(PreparedEntry::BatchDuplicate),
+                    StoredLogItem::Entry(existing) if existing.as_ref() == entry => {
+                        Ok(PreparedEntry::DiskDuplicate {
+                            meta: meta.clone(),
+                            hash: hash.to_owned(),
+                        })
+                    }
+                    StoredLogItem::Entry(_) => Err(ApiError::conflict(error_fields::ENTRIES_SEQ)),
                 }
-                if &existing != entry {
-                    return Err(ApiError::conflict(error_fields::ENTRIES_WRITER_SEQ));
-                }
-                Ok(PreparedEntry::DiskDuplicate {
-                    meta: meta.clone(),
-                    hash: hash.to_owned(),
-                })
             }
             Err(err) if err.kind() == ErrorKind::NotFound => {
                 if self.check_floor_admission(meta, hash)? {
@@ -137,12 +135,12 @@ impl Store {
                 // Absent at or below the contiguous head: a segment holds it. A repeat.
                 let head = self
                     .heads
-                    .head_seq(&meta.database_id, &meta.node_key, &meta.device_id);
-                if head.is_some_and(|head| head >= meta.writer_seq) {
+                    .head_seq(&meta.database_id, &meta.signer, &meta.stream);
+                if head.is_some_and(|head| head >= meta.seq) {
                     return Ok(PreparedEntry::BatchDuplicate);
                 }
-                let bytes = serde_json::to_vec(entry)
-                    .map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
+                let bytes = crate::segment::entry_row(entry)
+                    .ok_or_else(|| ApiError::invalid(error_fields::ENTRIES))?;
                 Ok(PreparedEntry::Write {
                     meta: meta.clone(),
                     hash: hash.to_owned(),
@@ -159,12 +157,12 @@ impl Store {
     fn check_floor_admission(&self, meta: &EntryKey, hash: &str) -> ApiResult<bool> {
         let (floor, floor_hash) =
             self.heads
-                .floor_info(&meta.database_id, &meta.node_key, &meta.device_id);
-        if meta.writer_seq > floor {
+                .floor_info(&meta.database_id, &meta.signer, &meta.stream);
+        if meta.seq > floor {
             return Ok(false);
         }
-        if meta.writer_seq == floor && floor_hash.as_deref().is_some_and(|fh| fh != hash) {
-            return Err(ApiError::conflict(error_fields::ENTRIES_WRITER_SEQ));
+        if meta.seq == floor && floor_hash.as_deref().is_some_and(|fh| fh != hash) {
+            return Err(ApiError::conflict(error_fields::ENTRIES_SEQ));
         }
         Ok(true)
     }
@@ -175,9 +173,9 @@ impl Store {
             PreparedEntry::DiskDuplicate { meta, hash } => {
                 self.heads.record(
                     &meta.database_id,
-                    &meta.node_key,
-                    &meta.device_id,
-                    meta.writer_seq,
+                    &meta.signer,
+                    &meta.stream,
+                    meta.seq,
                     hash,
                 );
                 Ok(AppendOutcome::Duplicate)
@@ -200,9 +198,9 @@ impl Store {
                 }
                 self.heads.record(
                     &meta.database_id,
-                    &meta.node_key,
-                    &meta.device_id,
-                    meta.writer_seq,
+                    &meta.signer,
+                    &meta.stream,
+                    meta.seq,
                     hash,
                 );
                 Ok(AppendOutcome::Stored)
@@ -213,7 +211,7 @@ impl Store {
     pub(crate) fn entry_path(&self, meta: &EntryKey) -> PathBuf {
         self.root.join(format!(
             "logs/{}/{}/{}/{}.json",
-            meta.database_id, meta.node_key, meta.device_id, meta.writer_seq
+            meta.database_id, meta.signer, meta.stream, meta.seq
         ))
     }
 }
@@ -240,39 +238,23 @@ enum PreparedEntry {
 #[derive(Clone)]
 pub(crate) struct EntryKey {
     pub(crate) database_id: String,
-    pub(crate) node_key: String,
-    pub(crate) device_id: String,
-    pub(crate) writer_seq: u64,
+    pub(crate) signer: String,
+    pub(crate) stream: String,
+    pub(crate) seq: u64,
 }
 
 impl EntryKey {
-    fn from_value(entry: &Value) -> ApiResult<Self> {
-        let database_id = str_field(entry, "database_id")?;
-        let node_key = str_field(entry, "node_key")?;
-        let device_id = str_field(entry, "device_id")?;
-        require_hex64(&database_id, error_fields::ENTRIES_DATABASE_ID)?;
-        require_hex64(&node_key, error_fields::ENTRIES_NODE_KEY)?;
-        require_hex64(&device_id, error_fields::ENTRIES_DEVICE_ID)?;
-        let writer_seq = entry
-            .get("writer_seq")
-            .and_then(Value::as_u64)
-            .filter(|&s| s >= 1)
-            .ok_or_else(|| ApiError::invalid(error_fields::ENTRIES_WRITER_SEQ))?;
+    fn from_header(header: &EntryHeader) -> ApiResult<Self> {
+        if header.seq < 1 {
+            return Err(ApiError::invalid(error_fields::ENTRIES_SEQ));
+        }
         Ok(Self {
-            database_id,
-            node_key,
-            device_id,
-            writer_seq,
+            database_id: header.database_id.to_hex(),
+            signer: header.signer.to_hex(),
+            stream: header.stream.to_hex(),
+            seq: header.seq,
         })
     }
-}
-
-fn str_field(entry: &Value, field: &str) -> ApiResult<String> {
-    entry
-        .get(field)
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| ApiError::invalid(format!("entries.{field}")))
 }
 
 pub(crate) fn require_hex64(s: &str, field: &str) -> ApiResult<()> {
@@ -283,7 +265,16 @@ pub(crate) fn require_hex64(s: &str, field: &str) -> ApiResult<()> {
     }
 }
 
+/// Read a non-log JSON file (blob meta, floors). Log stream items use [`StoredLogItem`].
 pub(crate) async fn read_json(path: &Path) -> ApiResult<Value> {
+    let bytes = fs::read(path)
+        .await
+        .map_err(|_| ApiError::not_found(error_fields::ENTRIES))?;
+    serde_json::from_slice(&bytes).map_err(|_| ApiError::invalid(error_fields::ENTRIES))
+}
+
+/// Read one on-disk log item (signed entry or segment marker).
+pub(crate) async fn read_log_item(path: &Path) -> ApiResult<StoredLogItem> {
     let bytes = fs::read(path)
         .await
         .map_err(|_| ApiError::not_found(error_fields::ENTRIES))?;

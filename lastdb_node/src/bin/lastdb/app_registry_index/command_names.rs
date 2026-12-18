@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use super::managed;
-use super::managed_manifest::{self, InstallPlan};
+use super::managed_manifest::{self, InstallPlan, InstallPlanExt as _};
 use super::{str_err, valid_app_id};
 
 /// Commands the active install and the retained previous install already list.

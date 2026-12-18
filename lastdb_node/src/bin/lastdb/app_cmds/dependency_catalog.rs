@@ -6,7 +6,7 @@ use std::path::Path;
 use lastdb_node::profile::endpoints::Environment;
 
 use super::{load_catalog, Catalog, CatalogSource, Scope};
-use crate::app_registry_index::{self as registry, managed::ManagedAppReceiptFile, Resolution};
+use crate::app_registry_index::{self as registry, managed::InstallReceipt, Resolution};
 
 #[path = "catalog_compat.rs"]
 mod compat;
@@ -55,13 +55,13 @@ pub fn revalidate(
 
 fn is_unchanged_local_checkout(
     row: &Resolution,
-    installed: &std::collections::BTreeMap<String, ManagedAppReceiptFile>,
+    installed: &std::collections::BTreeMap<String, InstallReceipt>,
 ) -> bool {
     row.trust == "local-checkout"
         && installed.get(&row.entry.app_id).is_some_and(|prior| {
-            prior.trust == "local-checkout"
+            prior.is_local_checkout()
                 && prior.sha == row.entry.sha
-                && prior.version == row.entry.app_version
+                && prior.app_version == row.entry.app_version
                 && prior.index == row.index
                 && prior.entry() == row.entry
         })
@@ -240,12 +240,12 @@ fn collect_entry_trust_links(
 /// replacements at its source. Admit only the freshly eligible exact declaration.
 pub(super) fn retain_installed(
     scope: &mut Scope<'_>,
-    receipt: &ManagedAppReceiptFile,
+    receipt: &InstallReceipt,
 ) -> Result<Option<&'static str>, String> {
     if receipt.app_id != receipt.listing.app_id
         || receipt.sha != receipt.listing.sha
-        || receipt.version != receipt.listing.app_version
-        || receipt.channel != receipt.listing.channel
+        || receipt.app_version != receipt.listing.app_version
+        || receipt.channel.name() != receipt.listing.channel
         || receipt.publisher != receipt.listing.publisher_key
     {
         return Err("the installed dependency receipt has inconsistent release identity".into());
@@ -267,7 +267,7 @@ pub(super) fn retain_installed(
     }
     let Ok(mut catalog) = load_catalog(
         scope.home,
-        Some(&receipt.channel),
+        Some(receipt.channel.name()),
         Some(&receipt.index),
         scope.env,
         None,
@@ -277,7 +277,7 @@ pub(super) fn retain_installed(
             "the installed dependency source could not be freshly read or verified",
         ));
     };
-    if catalog.trust != receipt.trust || !catalog.trust.starts_with("pinned:") {
+    if catalog.trust != receipt.trust_label() || !receipt.is_pinned() {
         return Ok(Some(
             "the installed dependency source no longer has the recorded pinned trust",
         ));
@@ -299,14 +299,11 @@ pub(super) fn retain_installed(
     }
     catalog.list.apps.retain(|entry| entry == &listing);
     catalog.list.releases.retain(|entry| entry == &listing);
-    catalog
-        .incompatible
-        .retain(|inc| inc.app_id == receipt.app_id);
     if catalog.list.apps.is_empty() && catalog.list.releases.is_empty() {
         if catalog.has_incompatible_app(&receipt.app_id) {
             scope
                 .compat
-                .record_incompatible_app(&receipt.app_id, &receipt.channel);
+                .record_incompatible_app(&receipt.app_id, receipt.channel.name());
         }
         return Ok(Some(
             "the exact installed dependency is no longer eligible at its recorded source",
@@ -324,11 +321,10 @@ pub(super) fn retain_installed(
 }
 
 pub(super) fn is_private_receipt(
-    receipt: &crate::app_registry_index::managed::ManagedAppReceiptFile,
+    receipt: &crate::app_registry_index::managed::InstallReceipt,
 ) -> bool {
     let idx = receipt.index.trim();
-    idx.starts_with("lastsecrets://")
-        || idx == "private"
+    idx == "private"
         || idx.starts_with("private:")
         || lastdb_node::profile::endpoints::private_list_prefix_for(idx).is_some()
         || receipt.listing.audience.as_deref() == Some("private")

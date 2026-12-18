@@ -108,7 +108,7 @@ fn read_markdown(source: &Path, relative: &str) -> Result<String, String> {
 }
 
 struct InstalledSource {
-    receipt: managed::ManagedAppReceiptFile,
+    receipt: managed::InstallReceipt,
     version: PathBuf,
     source: PathBuf,
     manifest: AppManifest,
@@ -140,7 +140,7 @@ fn installed_source(app: &str) -> Result<InstalledSource, String> {
 
 pub(crate) fn installed(
     app: &str,
-) -> Result<(managed::ManagedAppReceiptFile, PathBuf, Vec<Skill>), String> {
+) -> Result<(managed::InstallReceipt, PathBuf, Vec<Skill>), String> {
     let InstalledSource {
         receipt,
         version,
@@ -201,7 +201,7 @@ fn discover_app(app: &str) -> Result<Option<AppSkillsJson>, String> {
             && archive.entries.iter().any(|entry| {
                 entry.path == "lastdb-app.json"
                     && entry.kind == EntryKind::File
-                    && entry.sha256.as_deref() == Some(digest.as_str())
+                    && entry.blob_id.as_deref() == Some(digest.as_str())
             })
     } else {
         git_file_matches(
@@ -216,7 +216,7 @@ fn discover_app(app: &str) -> Result<Option<AppSkillsJson>, String> {
     }
     Ok(Some(AppSkillsJson {
         app_id: installed.receipt.app_id,
-        app_version: installed.receipt.version,
+        app_version: installed.receipt.app_version,
         sha: installed.receipt.sha,
         skills,
     }))
@@ -247,7 +247,7 @@ fn verify_tracked(version: &Path, source: &Path, skills: &[Skill]) -> Result<(),
             if !archive.entries.iter().any(|entry| {
                 entry.kind == EntryKind::File
                     && entry.path == skill.details.path
-                    && entry.sha256.as_deref() == Some(digest.as_str())
+                    && entry.blob_id.as_deref() == Some(digest.as_str())
             }) {
                 return Err(format!(
                     "skill '{}' differs from the installed archive",

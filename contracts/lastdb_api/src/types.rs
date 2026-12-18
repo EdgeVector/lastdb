@@ -49,7 +49,7 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
-/// 1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is "database is not registered on this node". Every database can be read where this node's key may read. /v1/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /v1/x/changes serves every database of the node.
+/// 1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is "database is not registered on this node". Every database can be read where this node's key may read. /app/v6/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /app/v6/x/changes serves every database of the node.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct DatabaseName(pub String);
@@ -67,7 +67,10 @@ impl schemars::JsonSchema for DatabaseName {
     fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "string",
-            "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is \"database is not registered on this node\". Every database can be read where this node's key may read. /v1/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /v1/x/changes serves every database of the node."
+            "minLength": 1,
+            "maxLength": crate::limits::MAX_DATABASE_SELECTOR_BYTES,
+            "pattern": crate::limits::DATABASE_SELECTOR_PATTERN,
+            "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is \"database is not registered on this node\". Every database can be read where this node's key may read. /app/v6/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /app/v6/x/changes serves every database of the node."
         })
     }
 }
@@ -113,6 +116,9 @@ impl schemars::JsonSchema for DatabaseSelector {
     fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "string",
+            "minLength": 1,
+            "maxLength": crate::limits::MAX_DATABASE_SELECTOR_BYTES,
+            "pattern": crate::limits::DATABASE_SELECTOR_PATTERN,
             "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field, or send JSON null, to use the personal database. A bad value is invalid_request and its message is invalid database identifier. An unknown identifier is not_found and its message is database is not registered on this node. list, create, and accept do not take this field."
         })
     }
@@ -122,6 +128,7 @@ impl schemars::JsonSchema for DatabaseSelector {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct KeyInput {
     #[cfg_attr(feature = "schema", schemars(extend("minLength" = 1)))]
     pub hash: String,
@@ -134,13 +141,16 @@ pub struct KeyInput {
 /// Key on a reply. Both fields are present. Each is a string or null. A key-list hash is a string, possibly empty. A key-list range is null when the record has no range.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct Key {
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub hash: Option<String>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub range: Option<String>,
 }
+
+/// App-chosen mailbox JSON. LastDB carries it without reading it (`AnyJson` in OpenAPI).
+pub type AnyJson = Value;
 
 /// Field names and JSON values defined by the schema. This file cannot list them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,9 +176,10 @@ impl schemars::JsonSchema for FieldValues {
     }
 }
 
-/// One typed value of an order_by part of a marked field: text, an integer, or a boolean. A Date or a DateTime is text in its usual form.
+/// One typed value of an order_by part of a marked field: text, an integer, or a boolean. A `date` or a `date_time` is text in its usual form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum OrderValue {
     String(String),
     Integer(i64),
@@ -187,7 +198,7 @@ impl schemars::JsonSchema for OrderValue {
 
     fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
-            "description": "One typed value of an order_by part of a marked field: text, an integer, or a boolean. A Date or a DateTime is text in its usual form.",
+            "description": "One typed value of an order_by part of a marked field: text, an integer, or a boolean. A `date` or a `date_time` is text in its usual form.",
             "type": ["string", "integer", "boolean"]
         })
     }

@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use crate::model::{
-    fail, header_option, is_ident, ref_name, snake, template_params, text, Action, Batch, Body,
-    Fallible, Header, Operation, Query, HEADER_SOURCES, REF_PREFIX,
+    fail, header_option, is_ident, is_list, properties, ref_name, snake, template_params, text,
+    Action, Batch, Body, Fallible, Header, Operation, Query, HEADER_SOURCES, REF_PREFIX,
 };
 
 fn success_responses(op: &Value, location: &str) -> Fallible<BTreeMap<String, String>> {
@@ -29,17 +29,6 @@ fn success_responses(op: &Value, location: &str) -> Fallible<BTreeMap<String, St
         return fail(location, "no success response");
     }
     Ok(out)
-}
-
-fn properties<'a>(schemas: &'a Map<String, Value>, name: &str) -> Option<&'a Map<String, Value>> {
-    schemas.get(name)?.get("properties")?.as_object()
-}
-
-fn is_list(schemas: &Map<String, Value>, name: &str, field: &str) -> bool {
-    properties(schemas, name)
-        .and_then(|props| props.get(field))
-        .and_then(|prop| text(prop, "type"))
-        == Some("array")
 }
 
 fn batch_model(
@@ -78,6 +67,9 @@ fn batch_model(
             &format!("exactly one success response must hold the list {reply_field}"),
         );
     };
+    let Some(split) = batch.get("split").and_then(Value::as_bool) else {
+        return fail(location, "x-lastdb-batch-limit needs split true or false");
+    };
     let sum_field = text(batch, "sum_field").map(str::to_owned);
     if let Some(sum) = &sum_field {
         if !properties(schemas, schema).is_some_and(|props| props.contains_key(sum)) {
@@ -88,6 +80,7 @@ fn batch_model(
         field: field.to_owned(),
         reply_field: reply_field.to_owned(),
         limit,
+        split,
         sum_field,
         status: (*status).clone(),
         schema: (*schema).clone(),
@@ -276,11 +269,40 @@ fn request_body(op: &Value, location: &str, has_query: bool) -> Fallible<(Body, 
     ))
 }
 
+fn validate_success_mapping(
+    reply: &str,
+    responses: &BTreeMap<String, String>,
+    schemas: &Map<String, Value>,
+    location: &str,
+) -> Fallible<()> {
+    if responses.len() <= 1 {
+        return Ok(());
+    }
+    let variants = schemas
+        .get(reply)
+        .and_then(|schema| schema.get("oneOf"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{location}: multi-success reply {reply} must be a oneOf"))?
+        .iter()
+        .map(|variant| ref_name(variant.get("$ref"), &format!("{location} {reply}")))
+        .collect::<Fallible<Vec<_>>>()?;
+    for (status, schema) in responses {
+        if !variants.contains(schema) {
+            return fail(
+                location,
+                &format!("success response {status} schema {schema} is not a variant of {reply}"),
+            );
+        }
+    }
+    Ok(())
+}
+
 pub fn operation(
     method: &str,
     path: &str,
     op: &Value,
     schemas: &Map<String, Value>,
+    owner_only: bool,
 ) -> Fallible<Operation> {
     let location = format!("{} {path}", method.to_uppercase());
     let location = location.as_str();
@@ -327,6 +349,7 @@ pub fn operation(
             return fail(location, &format!("{name} is not a schema"));
         }
     }
+    validate_success_mapping(&reply, &responses, schemas, location)?;
     let batch = op
         .get("x-lastdb-batch-limit")
         .map(|batch| batch_model(batch, request.as_deref(), &responses, schemas, location))
@@ -335,6 +358,7 @@ pub fn operation(
     let actions = action_model(op, location, schemas, op_id)?;
     let rust_name = snake(op_id);
     Ok(Operation {
+        owner_only,
         id: op_id.to_owned(),
         const_name: rust_name.to_uppercase(),
         rust_name,
@@ -350,6 +374,13 @@ pub fn operation(
         rust_request,
         query: params.query,
         reply,
+        errors: op["responses"]
+            .as_object()
+            .into_iter()
+            .flat_map(|map| map.keys())
+            .filter(|code| !code.starts_with('2'))
+            .cloned()
+            .collect(),
         responses,
         headers: params.headers,
         path_params: params.path_params,

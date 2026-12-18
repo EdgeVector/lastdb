@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
 
-use super::managed::{self, ManagedAppReceiptFile, ReceiptExt};
+use super::managed::{self, InstallReceipt, ReceiptExt};
 use super::{str_err, ListEntry, RECEIPT_FILE};
 use app_identity_crypto::DependencyRequirements;
 
@@ -22,15 +22,15 @@ pub(crate) fn lock() -> Result<File, String> {
     Ok(file)
 }
 
-pub(crate) fn installed() -> Result<BTreeMap<String, ManagedAppReceiptFile>, String> {
+pub(crate) fn installed() -> Result<BTreeMap<String, InstallReceipt>, String> {
     load_installed(true)
 }
 
-pub(crate) fn installed_quiet() -> Result<BTreeMap<String, ManagedAppReceiptFile>, String> {
+pub(crate) fn installed_quiet() -> Result<BTreeMap<String, InstallReceipt>, String> {
     load_installed(false)
 }
 
-fn load_installed(warn: bool) -> Result<BTreeMap<String, ManagedAppReceiptFile>, String> {
+fn load_installed(warn: bool) -> Result<BTreeMap<String, InstallReceipt>, String> {
     let root = managed::apps_root()?;
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,

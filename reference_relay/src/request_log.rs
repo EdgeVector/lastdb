@@ -39,8 +39,10 @@ pub(crate) async fn log_request(request: Request, next: Next) -> Response {
     response
 }
 
-/// The first two segments after `/relay/v1/`, so a token or digest is not logged.
+/// The first two segments after the protocol prefix, so a token or digest is not logged.
 pub(crate) fn route_of(path: &str) -> String {
-    let rest = path.strip_prefix("/relay/v1/").unwrap_or(path);
+    // The protocol routes and the object-store stand-in behind the presigned URLs
+    // (`presign.rs`) share the protocol prefix.
+    let rest = path.strip_prefix(relay_protocol::PREFIX).unwrap_or(path);
     rest.split('/').take(2).collect::<Vec<_>>().join("/")
 }

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The home copy of step 8.6, rehearsed on two real nodes with synthetic data.
+"""The one-time home copy across a home format change, rehearsed on two real nodes with synthetic data.
 
-The source is the owner's build, the published nightly `nightly-20261201-b2d0bf971` (home format 15,
-API 50). The target is the build under test. Both run at once on separate homes. `lastdb home` of the build under test (the
-user command) reads the source and writes the target through the `lastdb_api` contract
-types. The data has the size of the owner's home:
+The source is the owner's build, the pinned nightly of `pinned_home_proof.py` (`nightly-20261211-f42f42d8d`,
+home format 16, API 55). The target is the build under test. Both run at once on separate homes. `lastdb home` of the build under test (the
+user command, `scripts/home/copy.py` inside the signed CLI) reads the source and writes the target
+through the normal calls. The data has the size of the owner's home:
 108 schemas, about 20,000 records, the largest schema 6,200 records with long text, some files.
 Then `verify` compares the nodes, a second `copy` writes nothing, and the target restarts and reads equal.
 When that nightly speaks an API below this contract, those old-client writes are skipped: the strict
@@ -34,25 +34,27 @@ import upgrade_proof  # noqa: E402
 import home_copy_members_proof  # noqa: E402
 import home_copy_strict  # noqa: E402
 import lastdb_contract  # noqa: E402
-from previous_build import PreviousBuildNode  # noqa: E402
+from previous_build import PreviousBuildNode, database_route  # noqa: E402
 import v1_records as v1  # noqa: E402
 
-# The pinned source build (TAG below) reads the cloud API URL only under its older key name.
-# The build under test reads `cloud_api` and ignores the older key.
-SYNTHETIC_DEV_ENDPOINTS = {"cloud_api": "https://dev-proof.invalid", "exemem_api": "https://dev-proof.invalid"}
+from pinned_home_proof import PIN  # noqa: E402
 
-TAG = "nightly-20261201-b2d0bf971"
+SYNTHETIC_DEV_ENDPOINTS = {"cloud_api": "https://dev-proof.invalid"}
+
+# The source build: the pinned format-16 nightly, the build the owner's home runs.
+TAG = PIN["tag"]
+SOURCE_API = 55
 SMALL, PER_SMALL, BIG = 106, 130, 6200
 WORDS = "alpha record note design decision papercut sync relay snapshot key schema owner device cloud".split()
 
 
 def declare(node, app, name, fields, marks=None, hash_range=False, database=None):
-    primary = {"kind": "hash_range", "range_type": "String"} if hash_range else {"kind": "hash"}
+    primary = {"kind": "hash_range", "range_type": "string"} if hash_range else {"kind": "hash"}
     schema = v1.contract.declared_schema(
-        name, "HashRange" if hash_range else "Hash", {"primary": primary},
-        dict.fromkeys(fields, "String"), {f: f"home copy {f}" for f in fields}, marks)
-    path = "/api/apps/declare-schema" if database is None else f"/api/databases/{database}/apps/declare-schema"
-    node.call(path, {"app_id": app, "schema": schema})
+        name, {"primary": primary},
+        dict.fromkeys(fields, "string"), {f: f"home copy {f}" for f in fields}, marks)
+    node.call(*database_route(node, "POST", "/api/apps/declare-schema", database,
+                              {"app_id": app, "schema": home_copy_strict.old_declare_form(node, schema)}))
 
 
 def text(rng, size):
@@ -129,7 +131,8 @@ def database_by_name(node, name):
 
 
 def schemas_in(node, database):
-    path = f"/api/databases/{database}/schemas?include_full=true&include_definitions=true&include_definition_ids=true"
+    path, _ = database_route(node, "GET", "/api/schemas?include_full=true&include_definitions=true"
+                             "&include_definition_ids=true", database)
     return {r["name"]: r.get("field_keys") for r in node.call(path)[0]["schemas"] if r["name"].startswith("copyextra/")}
 
 
@@ -174,6 +177,8 @@ def main():
     args = parser.parse_args()
     work = Path(tempfile.mkdtemp(prefix="home-copy-"))
     previous = upgrade_proof.fetch_release(work, TAG)
+    require(previous["version"] == PIN["version"] and previous["source_git_oid"] == PIN["source"],
+            f"{TAG} is {previous['version']} at {previous['source_git_oid']}, not the pin")
     print(f"source build {previous['version']} at {previous['source_git_oid']}", flush=True)
     for name in ("source", "target"):
         (args.output / name).mkdir(parents=True)
@@ -186,7 +191,7 @@ def main():
     media.mkdir(mode=0o700)
     try:
         source.start()
-        require(source.api_version == 50, f"the source is API {source.api_version}, not the owner's 50")
+        require(source.api_version == SOURCE_API, f"the source is API {source.api_version}, not the owner's {SOURCE_API}")
         line, run_cloud = home_copy_strict.seed_and_copy(source, target, args, previous, media, files, work)
     finally:
         try:
@@ -195,7 +200,7 @@ def main():
             source.close()
     cloud = cloud_first_start(args, previous, work) if run_cloud else ""
     members = home_copy_members_proof.prove(args)
-    append_step_summary("## Home copy of step 8.6 on two real nodes\n" + line + cloud + "\n" + members + "\n")
+    append_step_summary("## One-time home copy from the pinned format-16 build on two real nodes\n" + line + cloud + "\n" + members + "\n")
 
 
 PLACEHOLDER_KEY = "em_" + "ab" * 24
@@ -214,7 +219,7 @@ def relay_streams(relay, database):
 def wait_for_device_trim(relay, database, device_id, seconds=90):
     """Wait until the old device stream's post-snapshot trim stops changing.
 
-    `backup snapshot --wait` returns once the snapshot entry is on the relay. A later sync
+    `cloud snapshot --wait` returns once the snapshot entry is on the relay. A later sync
     turn of the still-running node calls `log/trim` and drops the entries that snapshot
     covers. The floor moves, then the stored count falls (to zero when nothing was written
     after the snapshot). Two matching reads after the floor has moved means that call has
@@ -269,7 +274,7 @@ def cloud_first_start(args, previous, work):
         device.node.environment.update(synthetic_dev_env)
     try:
         phrase = old.init()
-        old.run(["--data-dir", str(old.node.home), "backup", "connect", "--existing", "--env", "dev",
+        old.run(["--data-dir", str(old.node.home), "cloud", "connect", "--existing", "--env", "dev",
                  "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY, env=synthetic_dev_env)
         old.start()
         media = work / "cloud-media"
@@ -297,7 +302,7 @@ def cloud_first_start(args, previous, work):
         new.stop()
         print(f"C2. copied {copied['records_copied']} records to a new home with the same identity, "
               f"database {new.database[:12]}, no relay", flush=True)
-        new.run(["--data-dir", str(new.node.home), "backup", "connect", "--existing", "--env", "dev",
+        new.run(["--data-dir", str(new.node.home), "cloud", "connect", "--existing", "--env", "dev",
                  "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY, env=synthetic_dev_env)
         started = time.monotonic()
         new.point_at(relay.url)
@@ -338,7 +343,7 @@ def cloud_first_start(args, previous, work):
             # The supported path: the old home is stopped, and the new home erases the old relay
             # copy (`database.reset`, relay protocol 9) and publishes its own first snapshot.
             old.stop()
-            report = new.run(["backup", "snapshot", "--wait", "--erase-old-backup"],
+            report = new.run(["cloud", "snapshot", "--wait", "--erase-old-backup"],
                              env={"LASTDB_SOCKET_PATH": str(new.node.socket), "LASTDB_HOME": str(new.node.home)})
             # The copy wrote nothing new, so the spool is empty: the proof is the first snapshot
             # this home published and what the relay holds now.
@@ -357,7 +362,7 @@ def cloud_first_start(args, previous, work):
             catch_up = (sync.get("databases") or {}).get(new.database, {}).get("catch_up")
             require(catch_up is None and not (new.log_dir() / "restore-pending").exists(),
                     f"the erase left a catch-up mark on the copied home: {catch_up!r}")
-            erased = f"erased; relay now holds {replaced}; snapshot seq {report.get('snapshot_seq')}"
+            erased = f"erased; relay now holds {replaced}; snapshot seq {report.get('seq')}"
         require(published, "the new home did not publish its first snapshot")
         try:
             third.restore(phrase)

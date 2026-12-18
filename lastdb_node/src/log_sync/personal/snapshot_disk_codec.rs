@@ -5,7 +5,7 @@ use disk_format::dto_sync::{
     SnapshotBaseFile, SnapshotFileEntryFile, SnapshotLastFile, SnapshotManifestFile,
     SnapshotThroughFile,
 };
-use mutation_log::{DeviceId, EntryHash, NodeKey, SnapshotThrough};
+use mutation_log::{EntryId, NodeKey, SnapshotThrough, StreamId};
 
 use super::snapshot_manifest::{FileEntry, Manifest};
 use super::snapshot_restore::SnapshotBase;
@@ -13,30 +13,29 @@ use super::snapshot_state::Last;
 
 pub(super) fn through_to_disk(position: &SnapshotThrough) -> SnapshotThroughFile {
     SnapshotThroughFile {
-        writer_key: position.writer_key().as_ref().map(NodeKey::to_hex),
-        device_id: position.device_id().to_hex(),
-        writer_seq: position.writer_seq,
-        entry_hash: position.entry_hash.to_hex(),
-        order: position.order,
+        signer: position.signer().as_ref().map(NodeKey::to_hex),
+        stream: position.stream().to_hex(),
+        seq: position.seq,
+        entry_id: position.entry_id.to_hex(),
+        time: position.time,
     }
 }
 
 pub(super) fn through_from_disk(file: SnapshotThroughFile) -> Result<SnapshotThrough, String> {
     let SnapshotThroughFile {
-        writer_key,
-        device_id,
-        writer_seq,
-        entry_hash,
-        order,
+        signer,
+        stream,
+        seq,
+        entry_id,
+        time,
     } = file;
-    let writer_key = writer_key
-        .map(|hex| NodeKey::from_hex(&hex).map_err(|_| "invalid writer key".to_owned()))
+    let signer = signer
+        .map(|hex| NodeKey::from_hex(&hex).map_err(|_| "invalid signer".to_owned()))
         .transpose()?;
-    let device_id = DeviceId::from_hex(&device_id).map_err(|_| "invalid device id".to_owned())?;
-    let entry_hash =
-        EntryHash::from_hex(&entry_hash).map_err(|_| "invalid entry hash".to_owned())?;
+    let stream = StreamId::from_hex(&stream).map_err(|_| "invalid stream".to_owned())?;
+    let entry_id = EntryId::from_hex(&entry_id).map_err(|_| "invalid entry id".to_owned())?;
     Ok(SnapshotThrough::from_parts(
-        writer_key, device_id, writer_seq, entry_hash, order,
+        signer, stream, seq, entry_id, time,
     ))
 }
 
@@ -55,11 +54,11 @@ pub(super) fn manifest_to_disk(manifest: &Manifest) -> SnapshotManifestFile {
                 |FileEntry {
                      path,
                      bytes,
-                     sha256,
+                     blob_id,
                  }| SnapshotFileEntryFile {
                     path: path.clone(),
                     bytes: *bytes,
-                    sha256: sha256.clone(),
+                    blob_id: blob_id.clone(),
                 },
             )
             .collect(),
@@ -81,11 +80,11 @@ pub(super) fn manifest_from_disk(file: SnapshotManifestFile) -> Manifest {
                 |SnapshotFileEntryFile {
                      path,
                      bytes,
-                     sha256,
+                     blob_id,
                  }| FileEntry {
                     path,
                     bytes,
-                    sha256,
+                    blob_id,
                 },
             )
             .collect(),
@@ -94,14 +93,14 @@ pub(super) fn manifest_from_disk(file: SnapshotManifestFile) -> Manifest {
 
 pub(super) fn last_to_disk(last: &Last) -> SnapshotLastFile {
     let Last {
-        own_seq,
+        seq,
         relay,
         through,
         manifest,
         report,
     } = last;
     SnapshotLastFile {
-        own_seq: *own_seq,
+        seq: *seq,
         relay: relay.clone(),
         through: through.iter().map(through_to_disk).collect(),
         manifest: manifest_to_disk(manifest),
@@ -111,14 +110,14 @@ pub(super) fn last_to_disk(last: &Last) -> SnapshotLastFile {
 
 pub(super) fn last_from_disk(file: SnapshotLastFile) -> Result<Last, String> {
     let SnapshotLastFile {
-        own_seq,
+        seq,
         relay,
         through,
         manifest,
         report,
     } = file;
     Ok(Last {
-        own_seq,
+        seq,
         relay,
         through: through
             .into_iter()
@@ -131,57 +130,57 @@ pub(super) fn last_from_disk(file: SnapshotLastFile) -> Result<Last, String> {
 
 pub(super) fn base_to_disk(base: &SnapshotBase) -> SnapshotBaseFile {
     let SnapshotBase {
-        snapshot_seq,
+        seq,
         files,
         bytes,
         download_ms,
-        publisher,
-        birth_hash,
+        owner,
+        creation_entry_id,
         through,
         taken_at_ms,
-        manifest_sha256,
+        manifest_blob_id,
         relay,
     } = base;
     SnapshotBaseFile {
-        snapshot_seq: *snapshot_seq,
+        seq: *seq,
         files: *files,
         bytes: *bytes,
         download_ms: *download_ms,
-        publisher: publisher.to_hex(),
-        birth_hash: birth_hash.clone(),
+        owner: owner.to_hex(),
+        creation_entry_id: creation_entry_id.clone(),
         through: through.iter().map(through_to_disk).collect(),
         taken_at_ms: *taken_at_ms,
-        manifest_sha256: manifest_sha256.clone(),
+        manifest_blob_id: manifest_blob_id.clone(),
         relay: relay.clone(),
     }
 }
 
 pub(super) fn base_from_disk(file: SnapshotBaseFile) -> Result<SnapshotBase, String> {
     let SnapshotBaseFile {
-        snapshot_seq,
+        seq,
         files,
         bytes,
         download_ms,
-        publisher,
-        birth_hash,
+        owner,
+        creation_entry_id,
         through,
         taken_at_ms,
-        manifest_sha256,
+        manifest_blob_id,
         relay,
     } = file;
     Ok(SnapshotBase {
-        snapshot_seq,
+        seq,
         files,
         bytes,
         download_ms,
-        publisher: NodeKey::from_hex(&publisher).map_err(|_| "invalid publisher".to_owned())?,
-        birth_hash,
+        owner: NodeKey::from_hex(&owner).map_err(|_| "invalid owner".to_owned())?,
+        creation_entry_id,
         through: through
             .into_iter()
             .map(through_from_disk)
             .collect::<Result<Vec<_>, _>>()?,
         taken_at_ms,
-        manifest_sha256,
+        manifest_blob_id,
         relay,
     })
 }

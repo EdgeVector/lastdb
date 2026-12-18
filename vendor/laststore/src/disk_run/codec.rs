@@ -122,9 +122,12 @@ pub(super) mod bloom {
         }))
     }
 
-    fn probes(hash: u64, bits: u64) -> impl Iterator<Item = u64> {
+    /// The most probes a reader follows. A read limit of this build, not part of the format.
+    const MAX_READ_PROBES: u64 = 64;
+
+    fn probes(hash: u64, bits: u64, count: u64) -> impl Iterator<Item = u64> {
         let step = mix(hash ^ 0x9e37_79b9_7f4a_7c15) | 1;
-        (0..PROBES).map(move |i| hash.wrapping_add(i.wrapping_mul(step)) % bits)
+        (0..count).map(move |i| hash.wrapping_add(i.wrapping_mul(step)) % bits)
     }
 
     pub(in crate::disk_run) fn put_filter(out: &mut Vec<u8>, hashes: &[u64], bits_per_key: u32) {
@@ -142,26 +145,30 @@ pub(super) mod bloom {
         if bytes > 0 {
             let (bits, filter) = ((bytes * 8) as u64, &mut out[start..]);
             for &hash in hashes {
-                for bit in probes(hash, bits) {
+                for bit in probes(hash, bits, PROBES) {
                     filter[(bit / 8) as usize] |= 1 << (bit % 8);
                 }
             }
         }
     }
 
+    /// The filter and its probe count. A reader uses the probe count the filter states (S5),
+    /// so a writer may change it without a new format.
     pub(in crate::disk_run) fn read_filter<'a>(
         bytes: &'a [u8],
         at: &mut usize,
-    ) -> Result<&'a [u8]> {
+    ) -> Result<(&'a [u8], u64)> {
         let len = get_len(bytes, at, MAX_FILTER_BYTES)?;
-        (get_varint(bytes, at)? == PROBES)
-            .then(|| get_slice(bytes, at, len))
-            .ok_or_else(|| corrupt("bloom probes"))?
+        let count = get_varint(bytes, at)?;
+        if count == 0 || count > MAX_READ_PROBES {
+            return Err(corrupt("bloom probes"));
+        }
+        Ok((get_slice(bytes, at, len)?, count))
     }
 
-    pub(in crate::disk_run) fn may_hold(filter: &[u8], hash: u64) -> bool {
+    pub(in crate::disk_run) fn may_hold(filter: &[u8], count: u64, hash: u64) -> bool {
         filter.is_empty()
-            || probes(hash, (filter.len() * 8) as u64)
+            || probes(hash, (filter.len() * 8) as u64, count)
                 .all(|bit| filter[(bit / 8) as usize] & (1 << (bit % 8)) != 0)
     }
 }

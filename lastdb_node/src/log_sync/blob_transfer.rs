@@ -11,12 +11,12 @@
 //! uploader and the one downloader of the node and the relay probe).
 
 mod download;
-mod reclaim;
+mod sweep;
 mod url_guard;
 
-pub(super) use reclaim::{Dropped, HeadAt, DROP_BATCH};
 pub(super) use relay_transfer::describe;
 use relay_transfer::UploadSource;
+pub(super) use sweep::{Dropped, HeadAt, DROP_BATCH};
 pub(super) use url_guard::dns_resolver;
 
 use std::path::Path;
@@ -53,22 +53,37 @@ impl RelayClient {
     pub(super) async fn blob_put(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
         source: &Path,
     ) -> Result<(), String> {
         let file = fs::File::open(source)
             .await
             .map_err(|e| format!("blob file: {e}"))?;
-        self.blob_put_file(database_id, sha256, file).await
+        self.put_file(database_id, blob_id, file, None).await
     }
 
-    /// The same as [`Self::blob_put`] for a file that is already open, read from
-    /// its current position to its end. A snapshot holds its files open.
-    pub(super) async fn blob_put_file(
+    /// Snapshot files are already open. Record attachments use the default placement.
+    pub(super) async fn put_snapshot_file(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
+        file: fs::File,
+    ) -> Result<(), String> {
+        self.put_file(
+            database_id,
+            blob_id,
+            file,
+            Some(relay_protocol::RECOVERY_PLACEMENT),
+        )
+        .await
+    }
+
+    async fn put_file(
+        &self,
+        database_id: &str,
+        blob_id: &str,
         mut file: fs::File,
+        placement: Option<(&'static str, &'static str)>,
     ) -> Result<(), String> {
         let len = file
             .metadata()
@@ -80,22 +95,24 @@ impl RelayClient {
             .await
             .map_err(|e| format!("blob file: {e}"))?;
         let size = len.saturating_sub(start);
-        self.put_source(database_id, sha256, size, RawSource::File(file, start))
+        let source = RawSource::File(file, start);
+        self.put_source(database_id, blob_id, size, source, placement)
             .await
     }
 
-    /// Put `data` on the relay in memory without staging a temporary file on disk.
-    pub(super) async fn blob_put_bytes(
+    /// In-memory snapshot manifests, snapshot files and signed mutation segments.
+    pub(super) async fn put_recovery_bytes(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
         data: &[u8],
     ) -> Result<(), String> {
         self.put_source(
             database_id,
-            sha256,
+            blob_id,
             data.len() as u64,
             RawSource::Bytes(data),
+            Some(relay_protocol::RECOVERY_PLACEMENT),
         )
         .await
     }
@@ -103,11 +120,15 @@ impl RelayClient {
     async fn put_source(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
         size: u64,
         raw: RawSource<'_>,
+        placement: Option<(&'static str, &'static str)>,
     ) -> Result<(), String> {
-        let Some((url, headers)) = self.begin_upload(database_id, sha256, size).await? else {
+        let upload = self
+            .begin_upload(database_id, blob_id, size, placement)
+            .await?;
+        let Some((url, headers)) = upload else {
             return Ok(());
         };
         let source = match raw {
@@ -120,23 +141,24 @@ impl RelayClient {
         };
         self.upload_with_retries(&url, &headers, &source, size)
             .await?;
-        self.commit_blob(database_id, sha256, size).await
+        self.commit_blob(database_id, blob_id, size).await
     }
 
     async fn begin_upload(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
         size: u64,
+        placement: Option<(&'static str, &'static str)>,
     ) -> Result<Option<(String, Vec<(HeaderName, HeaderValue)>)>, String> {
         let request = BlobPutRequest {
             database_id: database_id.to_owned(),
-            sha256: sha256.to_owned(),
+            blob_id: blob_id.to_owned(),
             bytes: size,
             stage: BlobPutStage::Begin,
         };
         let begin = self
-            .call_tracked::<BlobPut>(&request)
+            .call_with_placement::<BlobPut>(&request, placement)
             .await
             .map(|(answer, _)| answer)
             .map_err(|error| {
@@ -146,9 +168,9 @@ impl RelayClient {
                     error.message
                 }
             })?;
-        if begin.upload.is_none() && begin.sha256 == sha256 {
+        if begin.upload.is_none() && begin.blob_id == blob_id {
             if let Some(usage) = &self.usage {
-                usage.complete_pending_blob(database_id, sha256, size)?;
+                usage.complete_pending_blob(database_id, blob_id, size)?;
             }
             return Ok(None);
         }
@@ -191,20 +213,20 @@ impl RelayClient {
         Ok(())
     }
 
-    async fn commit_blob(&self, database_id: &str, sha256: &str, size: u64) -> Result<(), String> {
+    async fn commit_blob(&self, database_id: &str, blob_id: &str, size: u64) -> Result<(), String> {
         let request = BlobPutRequest {
             database_id: database_id.to_owned(),
-            sha256: sha256.to_owned(),
+            blob_id: blob_id.to_owned(),
             bytes: size,
             stage: BlobPutStage::Commit,
         };
         if let Some(usage) = &self.usage {
-            usage.blob_begins(database_id, sha256, size)?;
+            usage.blob_begins(database_id, blob_id, size)?;
         }
         match self.call_tracked::<BlobPut>(&request).await {
             Ok(_) => {
                 if let Some(usage) = &self.usage {
-                    usage.blob_ends(database_id, sha256, size, true)?;
+                    usage.blob_ends(database_id, blob_id, size, true)?;
                 }
                 Ok(())
             }
@@ -213,7 +235,7 @@ impl RelayClient {
                     .status
                     .is_some_and(|status| matches!(status, 400 | 403 | 404 | 409));
                 if let Some(usage) = self.usage.as_ref().filter(|_| refused) {
-                    usage.blob_ends(database_id, sha256, size, false)?;
+                    usage.blob_ends(database_id, blob_id, size, false)?;
                 }
                 Err(error.message)
             }

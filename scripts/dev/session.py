@@ -53,32 +53,55 @@ def check_socket_path_limit(home):
             )
 
 
-def ready_node(home):
+def ready_node(cli, home):
+    """Check the owner version with the CLI that started the session."""
     try:
-        return bool(socket_request(owner_socket(home), "/api/version"))
-    except (OSError, ValueError, RuntimeError, http.client.HTTPException):
+        owner_socket(home)
+        result = subprocess.run([str(cli), "--data-dir", str(home), "dev", "__ready"],
+                                env=node_environment(home, ""), stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=6, check=False)
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
         return False
 
 
-PEOPLE_PRESET_REVISION = "e132d96cfd2ec32da150b1189e83756755ed69b5"
+def listed_people(cli, channel):
+    """People's registry entry for this build's app API on `channel`, read with `lastdb app list`."""
+    with tempfile.TemporaryDirectory() as home:
+        result = subprocess.run([str(cli), "--data-dir", home, "app", "list", "people", "--json", "--channel", channel],
+                                env={**os.environ, "LASTDB_TELEMETRY": "off"},
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, timeout=120, check=False)
+    if result.returncode != 0:
+        raise ValueError(f"People is not listed on the {channel} channel for this build's app API "
+                         f"({result.stderr.strip() or 'lastdb app list failed'}); pass --channel or --people-source PATH")
+    entry = json.loads(result.stdout)
+    source, sha = entry.get("source"), entry.get("sha")
+    if entry.get("app_id") != "people" or not isinstance(source, str) or not source.startswith("https://") \
+            or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("the registry entry for People names no https source and commit")
+    return source, sha, entry.get("api_version")
 
 
-def people_source(directory, explicit):
-    """Prefer the developer's checkout or install. Fetch the SDK's pinned preset once."""
+def people_source(directory, explicit, cli, channel):
+    """Prefer the developer's checkout or install, else the People release the registry lists."""
     installed = Path(os.environ.get("LASTDB_APPS_ROOT", Path.home() / ".local/share/lastdb-apps")) / "people/current/source"
     source = (explicit or installed).resolve()
     if explicit or all((source / "client" / name).is_file() for name in ("dev-org.json", "dev_org.py")):
         return source
-    cached = directory / ("people-" + PEOPLE_PRESET_REVISION)
+    url, sha, api_version = listed_people(cli, channel)
+    cached = directory / ("people-" + sha)
     if cached.exists():
         return cached
     with tempfile.TemporaryDirectory(dir=directory) as staging:
         checkout = Path(staging) / "source"
         subprocess.run(["git", "init", "-q", str(checkout)], check=True)
         git = ["git", "-C", str(checkout)]
-        subprocess.run([*git, "fetch", "-q", "--depth=1", "https://github.com/EdgeVector/people.git",
-                        PEOPLE_PRESET_REVISION], check=True, timeout=120)
-        subprocess.run([*git, "checkout", "-q", "--detach", PEOPLE_PRESET_REVISION], check=True)
+        subprocess.run([*git, "fetch", "-q", "--depth=1", url, sha], check=True, timeout=120)
+        subprocess.run([*git, "checkout", "-q", "--detach", sha], check=True)
+        manifest = json.loads((checkout / "lastdb-app.json").read_text())
+        if manifest.get("app_id") != "people" or manifest.get("app_api_version") != api_version:
+            raise ValueError(f"the listed People source at {sha} is not People at app API {api_version}")
         checkout.rename(cached)
     return cached
 
@@ -176,7 +199,7 @@ class Session:
         home = self.home(name)
         check_socket_path_limit(home)
         env = node_environment(home, self.relay_url())
-        start_process(home, [str(self.daemon), "--data-dir", str(home)], env, lambda: ready_node(home))
+        start_process(home, [str(self.daemon), "--data-dir", str(home)], env, lambda: ready_node(self.cli, home))
         if self.state.get("env"):
             self.connect_node(name, env)
 
@@ -185,6 +208,7 @@ class Session:
         if name in self.state["connected"]:
             return
         home = self.home(name)
+        # repo-layer-check-ok: Developer opt-in only. CI starts the local reference relay.
         result = subprocess.run([str(self.cli), "--data-dir", str(home), "cloud", "connect", "--dev", "--json"],
                                 env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, check=True, timeout=120)
         report = json.loads(result.stdout)
@@ -192,7 +216,7 @@ class Session:
         self.persist()
         if report.get("restart_required"):
             stop_process(home)
-            start_process(home, [str(self.daemon), "--data-dir", str(home)], env, lambda: ready_node(home))
+            start_process(home, [str(self.daemon), "--data-dir", str(home)], env, lambda: ready_node(self.cli, home))
 
     def org(self):
         source = Path(self.state["people"])
@@ -212,7 +236,7 @@ class Session:
     def node_report(self, name, role):
         """Paths and build come from the running build's own `lastdb status --json`."""
         home = self.home(name)
-        env = {key: value for key, value in os.environ.items() if not key.startswith("LASTDB_")}
+        env = node_environment(home, "")
         result = subprocess.run([str(self.cli), "--data-dir", str(home), "status", "--json", "--timeout", "10"],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env,
                                 timeout=60, check=False)

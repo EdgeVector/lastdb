@@ -11,7 +11,7 @@ use crate::types::Nullable;
 /// `lastdb app publish`: the registry reply and where the listing lives.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppPublishJson {
     pub status: String,
     /// `public` or `private`; present once the release is listed.
@@ -34,9 +34,17 @@ pub struct AppPublishJson {
 /// `lastdb app withdraw --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppWithdrawJson {
     pub api_version: u32,
+    /// The app contract version. Older output has only `api_version`.
+    #[serde(
+        default,
+        deserialize_with = "crate::some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "u32"))]
+    pub app_api_version: Option<u32>,
     pub app_id: String,
     /// Present only when one version was withdrawn.
     #[serde(default, deserialize_with = "crate::some")]
@@ -51,9 +59,17 @@ pub struct AppWithdrawJson {
 /// `lastdb app revoke --json`: the first signed statement and every channel it was sent to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppRevokeJson {
     pub api_version: u32,
+    /// The app contract version. Older output has only `api_version`.
+    #[serde(
+        default,
+        deserialize_with = "crate::some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "u32"))]
+    pub app_api_version: Option<u32>,
     pub app_id: String,
     pub channel: String,
     pub channels: Vec<String>,
@@ -69,7 +85,7 @@ pub struct AppRevokeJson {
 /// What [`AppRevokeJson`] revoked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppRevokeTargetJson {
     /// `version`, `sha`, `delegate_key` or `publisher_key`.
     #[serde(rename = "type")]
@@ -80,7 +96,7 @@ pub struct AppRevokeTargetJson {
 /// `lastdb app rotate-key --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppRotateKeyJson {
     pub app_id: String,
     pub environment: String,
@@ -95,7 +111,7 @@ pub struct AppRotateKeyJson {
 /// `lastdb app search --json`: the listed public apps, highest score first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppSearchJson {
     pub channel: String,
     pub environment: String,
@@ -108,7 +124,7 @@ pub struct AppSearchJson {
 /// One app of [`AppSearchJson`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppSearchRowJson {
     pub app_id: String,
     pub version: String,

@@ -36,10 +36,10 @@ def exercise(app):
     if current.resolve(strict=True) != installed:
         raise RuntimeError("a refused managed extension changed the installed app")
     bound = node.call("/api/apps/bind", {"app": APP})
-    status, raw, *_ = send_unix_request(Path(bound["socket"]), "POST", "/v1/x/mailbox",
+    status, raw, *_ = send_unix_request(Path(bound["socket"]), "POST", "/app/x/mailbox",
                                        contract.action_request("mailbox", "identity"),
                                        {"Content-Type": "application/json",
                                         "X-LastDB-Client": "app-contract-managed"}, timeout=30)
     reply = json.loads(raw)
-    if status != 200 or reply.get("ok") is not True or not isinstance(reply.get("node_key"), str):
+    if status != 200 or not isinstance(reply.get("signer"), str):
         raise RuntimeError("the managed sample did not receive its declared mailbox permission")

@@ -250,7 +250,7 @@ def check_hook_env(cli, directory, env, app, data, probe_home):
         default = Path.home() / folder
         if configured or default.is_dir():
             hook[variable] = configured or str(default)
-    hook.update(LASTDB_APP_ID=app, LASTDB_APP_SOURCE_DIR=str(directory),
+    hook.update(LASTDB_APP_ID=app, LASTDB_APP_SOURCE_DIR=str(directory), LASTDB_TELEMETRY="off",
                 LASTDB_HOME=str(probe_home), LASTDB_DATA_DIR=str(probe_home),
                 LASTDB_APP_DATA=str(data), TMPDIR=str(data / "tmp"),
                 LAST_STACK_SETUP_PRESERVE_SERVICES="1")
@@ -273,9 +273,9 @@ def check_steps(steps, directory, env, sandbox_profile=None):
         argv = ["/usr/bin/sandbox-exec", "-p", sandbox_profile, *raw_argv] if sandbox_profile else raw_argv
         with check_process(argv, step_env, directory=directory, stdout=sys.stderr) as child:
             try:
-                code = child.wait(timeout=step["timeout_s"])
+                code = child.wait(timeout=step["timeout_ms"] / 1000)
             except subprocess.TimeoutExpired:
-                raise RuntimeError(f"step {index} ({raw_argv[0]}) timed out after {step['timeout_s']} seconds") from None
+                raise RuntimeError(f"step {index} ({raw_argv[0]}) timed out after {step['timeout_ms']} ms") from None
             if code not in step["accept_exit"]:
                 raise RuntimeError(f"step {index} ({raw_argv[0]}) exited {code}; expected {step['accept_exit']}")
 
@@ -319,8 +319,9 @@ def check_app(cli, directory, home, env, result):
             if installed["app"] != result.app:
                 raise RuntimeError("the app id changed during prepare")
         with result.stage("post_install"):
-            bound = socket_request(owner_socket(home), "/api/apps/bind", {"app": result.app})
-            bound_socket = Path(bound["socket"])
+            bound = subprocess.run([str(cli), "--data-dir", str(home), "dev", "__bind", result.app],
+                                   env=env, stdout=subprocess.PIPE, text=True, timeout=12, check=True)
+            bound_socket = Path(bound.stdout)
             if not bound_socket.is_socket():
                 raise RuntimeError("the local node's bound app capability socket is missing")
             (probe_home / "owner.sock").symlink_to(bound_socket)
@@ -348,7 +349,7 @@ def check_run(cli, directory, root, result):
     with check_process([str(daemon), "--data-dir", str(home)], env,
                        stdout=sys.stderr, stderr=sys.stderr) as child:
         with result.stage("node"):
-            await_check_process(child, lambda: ready_node(home), "lastdbd")
+            await_check_process(child, lambda: ready_node(cli, home), "lastdbd")
         check_app(cli, directory, home, env, result)
 
 

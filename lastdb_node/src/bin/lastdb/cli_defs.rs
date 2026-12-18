@@ -9,6 +9,10 @@ mod advisor;
 mod app;
 #[path = "cli_defs/cloud.rs"]
 mod cloud;
+#[path = "cli_defs/frozen.rs"]
+pub(crate) mod frozen;
+#[path = "cli_defs/relations.rs"]
+mod relations;
 
 pub(crate) use advisor::*;
 pub(crate) use app::*;
@@ -90,9 +94,6 @@ pub(super) struct Cli {
 pub(super) enum Command {
     /// Start or reuse your local database. Optionally install a signed registry app.
     Setup(crate::setup::SetupArgs),
-    /// Compatibility spelling for cloud backup and recovery commands.
-    #[command(subcommand)]
-    Backup(BackupCommand),
     /// Connect to LastDB Cloud, manage backups, and handle billing and developer keys.
     #[command(subcommand)]
     Cloud(CloudCommand),
@@ -101,22 +102,28 @@ pub(super) enum Command {
     Identity(crate::identity_cmds::IdentityCommand),
     /// Pair a phone with this node (`lastdb pair qr`), or a device that shows a code.
     ///
-    /// `pair qr` is the owner's command and needs no flag. The other pairing
-    /// commands are off unless `LASTDB_PAIRING=1`. None opens the app socket.
+    /// `pair qr` and `pair import` need no flag. `show-code`, `export` and
+    /// `seal-canary` are off unless `LASTDB_PAIRING=1`. None opens the app socket.
     #[command(subcommand)]
     Pair(crate::pair_cmds::PairCommand),
     /// Enable, disable, or inspect opt-in crash reports and the anonymous usage counts.
     #[command(subcommand)]
     Telemetry(crate::telemetry_cmds::TelemetryCommand),
-    /// Export or verify contacts, and make or accept database links.
-    #[command(subcommand)]
-    Share(ShareCommand),
     /// Create and list the databases of this node.
     #[command(subcommand)]
     Db(DatabaseCommand),
     /// Operator tasks: storage cleanup, cloud backup credentials, alternate-key index checks.
     #[command(subcommand)]
     Admin(AdminCommand),
+    /// Serve LastDB and installed app tools over MCP on stdin and stdout as the local owner.
+    Mcp {
+        /// Expose only inspection tools. Excludes app execution and all writes.
+        #[arg(long)]
+        read_only: bool,
+        /// Also allow signed grant changes. Use only with a trusted client.
+        #[arg(long)]
+        allow_sharing: bool,
+    },
     /// Show whether the node is running, its version, and its cloud sync state.
     Status {
         #[arg(long)]
@@ -148,16 +155,20 @@ pub(super) enum Command {
         #[arg(long, value_name = "DURATION")]
         since: Option<String>,
     },
-    /// Send one `ReadRequest` to `POST /v1/read` and print the `ReadReply`.
+    /// Send one `ReadRequest` to `POST /app/v6/read` and print the `ReadReply`.
     ///
     /// The request is the contract JSON as is: each read names its schema, and its
     /// database when it is not the default one.
     Read {
+        /// Inspect an unconnected DEV R2 restore locally before enrolling another device.
+        #[cfg(feature = "direct-r2-dev")]
+        #[arg(long)]
+        restored: bool,
         /// Absolute path of the request file. Absent or `-`: read the request from stdin.
         #[arg(value_name = "REQUEST")]
         request: Option<PathBuf>,
     },
-    /// Send one `WriteRequest` to `POST /v1/write` and print the `WriteReply`.
+    /// Send one `WriteRequest` to `POST /app/v6/write` and print the `WriteReply`.
     ///
     /// The request is the contract JSON as is. A file link names a path; the node
     /// does not copy the file, so it must stay where it is.
@@ -192,7 +203,7 @@ pub(super) enum Command {
         #[arg(long)]
         port: u16,
     },
-    /// Install, or take over, the service that runs `<home>/current/lastdbd`.
+    /// Install or restart the service that runs `<home>/current/lastdbd`.
     #[command(subcommand)]
     Service(super::upgrade::ServiceCommand),
 }
@@ -209,35 +220,5 @@ pub(super) enum DatabaseCommand {
     List {
         #[arg(long)]
         json: bool,
-    },
-}
-
-#[derive(Subcommand, Debug)]
-pub(crate) enum ShareCommand {
-    /// Export this LastDB identity's public contact code.
-    Contact {
-        /// New path for the public contact file.
-        #[arg(long)]
-        out: PathBuf,
-    },
-    /// Verify a contact file against an independently trusted node key.
-    VerifyContact {
-        contact: PathBuf,
-        #[arg(long)]
-        recipient_key: String,
-    },
-    /// Register an open read link as a received database on this node.
-    Accept {
-        /// Open read link from the publisher (People wraps this in a consent code).
-        #[arg(long)]
-        link: String,
-        /// Optional local database name.
-        #[arg(long)]
-        name: Option<String>,
-    },
-    /// Make an open read link for one shareable database (local; LastDB Cloud is not called).
-    Link {
-        /// Database id or name.
-        database: String,
     },
 }

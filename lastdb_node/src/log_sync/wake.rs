@@ -136,3 +136,29 @@ pub(super) async fn pause_unless_wake(home: &Path, limit: Duration) {
         }
     }
 }
+
+/// Wait until `still_waiting` is false. No timer and no sleep.
+///
+/// The notify is armed before each check, so a wake that lands between the check and the
+/// wait still ends that wait. A pending wake is consumed and the condition is checked again:
+/// another waiter may have taken the same process-wide signal after this lane finished.
+#[cfg(feature = "embedded")]
+pub(crate) async fn await_until(home: &Path, mut still_waiting: impl FnMut() -> bool) {
+    loop {
+        let woken = WAKE.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+        if !still_waiting() {
+            if wake_pending(home) {
+                let _ = consume_wake(home);
+            }
+            return;
+        }
+        if wake_pending(home) {
+            let _ = consume_wake(home);
+            continue;
+        }
+        woken.await;
+        let _ = consume_wake(home);
+    }
+}

@@ -63,9 +63,9 @@ impl LocalCreation {
 
 impl MutationManager {
     /// Raise the durable author clock past a verified cloud ordering time.
-    pub async fn observe_replay_time(&self, ordering_ms: u64) -> Result<(), SchemaError> {
+    pub async fn observe_replay_time(&self, time_ms: u64) -> Result<(), SchemaError> {
         self.db_ops.metadata().require_replay_scope()?;
-        let Some(next_ms) = ordering_ms
+        let Some(next_ms) = time_ms
             .checked_add(1)
             .filter(|&next| next < MAX_ORDERING_MS)
         else {
@@ -85,7 +85,7 @@ impl MutationManager {
     }
 
     /// Give each mutation its author time. Every local write takes a
-    /// millisecond of its own, floored above `previous.order` (when captured)
+    /// millisecond of its own, floored above `previous.time` (when captured)
     /// and any existing replay winner (`existing_floor`) and below
     /// `MAX_ORDERING_MS`, before staging the updated clock.
     pub(super) async fn prepare_mutation_author_clocks(
@@ -116,7 +116,7 @@ impl MutationManager {
         } else {
             let floor = previous
                 .filter(|_| captured)
-                .map(|prev| prev.order)
+                .map(|prev| prev.time)
                 .into_iter()
                 .chain(existing_floor)
                 .chain(self.author_order_floor(mutations, captured))

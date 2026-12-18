@@ -69,8 +69,8 @@ fn print_window(window: &CliOpsWindow, asked: &str, lines: u64) {
         );
         return;
     }
-    let from = time_text(window.from_ts.unwrap_or(0));
-    let to = time_text(window.to_ts.unwrap_or(0));
+    let from = time_text(window.from_ms.unwrap_or(0));
+    let to = time_text(window.to_ms.unwrap_or(0));
     let daemons = window.daemons;
     println!("window  last {asked}: {from} to {to}");
     println!("lines   {lines} one-minute lines from {daemons} daemon run(s)");
@@ -97,12 +97,12 @@ fn print_commit_log(log: &CliOpsCommitLog) {
     );
 }
 
-fn time_text(ts: u64) -> String {
-    i64::try_from(ts)
+fn time_text(ms: u64) -> String {
+    i64::try_from(ms)
         .ok()
-        .and_then(|secs| chrono::DateTime::from_timestamp(secs, 0))
+        .and_then(chrono::DateTime::from_timestamp_millis)
         .map_or_else(
-            || ts.to_string(),
+            || ms.to_string(),
             |time| time.format("%Y-%m-%d %H:%M:%SZ").to_string(),
         )
 }

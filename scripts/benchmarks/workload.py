@@ -10,6 +10,7 @@ import threading
 import time
 
 from node import save
+from benchmarks.seed import seed  # noqa: E402  (node puts scripts/ on sys.path)
 import v1_records as v1  # noqa: E402  (node puts scripts/ on sys.path)
 from phases import capture_phases, read_ops
 from process_counters import counter_delta, read_counters
@@ -42,10 +43,8 @@ def bucket(number):
 def benchmark_schema():
     return {
         "name": SCHEMA, "descriptive_name": SCHEMA,
-        "schema_type": "HashRange",
-        "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"}},
-        "fields": FIELDS, "field_types": dict.fromkeys(FIELDS, "String"),
-        "field_descriptions": {f: f"generated benchmark {f}" for f in FIELDS},
+        "record_keys": {"primary": {"kind": "hash_range", "range_type": "string"}},
+        "fields": {f: {"type": "string", "description": f"generated benchmark {f}"} for f in FIELDS},
     }
 
 
@@ -91,8 +90,8 @@ def write_request(numbers, revision, insert):
     return encoded({"mutations": mutations})
 
 
-def seed_request():
-    return v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema=benchmark_schema())
+def seed_schema(node):
+    seed(node, benchmark_schema())
 
 
 def validate_read(result, numbers):
@@ -138,15 +137,15 @@ class Workload:
         self.raw = gzip.open(output / "samples.jsonl.gz", "wt")
 
     def seed(self):
-        self.node.call("/api/schemas/seed-system", seed_request())
+        seed_schema(self.node)
         for start in range(0, self.recipe["records"], 128):
             numbers = list(range(start, min(start + 128, self.recipe["records"])))
-            result, _, _ = self.node.call("/v1/write", write_request(numbers, "seed", True))
+            result, _, _ = self.node.call("/app/write", write_request(numbers, "seed", True))
             self.validate_write(result, len(numbers))
         spread = self.recipe.get("spread_records", 0)
         for start in range(0, spread, 128):
             numbers = list(range(SPREAD_BASE + start, SPREAD_BASE + min(start + 128, spread)))
-            result, _, _ = self.node.call("/v1/write", write_request(numbers, "seed", True))
+            result, _, _ = self.node.call("/app/write", write_request(numbers, "seed", True))
             self.validate_write(result, len(numbers))
         self.spread_order = list(range(SPREAD_BASE, SPREAD_BASE + spread))
         random.Random(spread).shuffle(self.spread_order)
@@ -207,7 +206,7 @@ class Workload:
                       "request_id": request_id,
                       "request_sha256": hashlib.sha256(body).hexdigest()}
             try:
-                path = "/v1/read" if kind == "read" else "/v1/write"
+                path = "/app/read" if kind == "read" else "/app/write"
                 observe = (self.case == "update/128"
                            or self.case == "update/1" and self.recipe["native_timing"])
                 before = read_counters(self.node.process.pid) if observe else None
@@ -320,7 +319,7 @@ class Workload:
             hot = list(range(self.recipe["records"] - 256, self.recipe["records"]))
             for start in range(0, len(hot), 64):
                 numbers = hot[start:start + 64]
-                result, _, _ = self.node.call("/v1/read", read_request(numbers))
+                result, _, _ = self.node.call("/app/read", read_request(numbers))
                 validate_read(result, numbers)
             self.measure("hot-read/1", "hot")
             self.measure("hot-read/32", "hot", batch=32)
@@ -335,7 +334,7 @@ class Workload:
                 for clients in (1, 4, 16, 32):
                     for mode in ("read", "write", "mixed"):
                         self.measure(f"concurrent-{mode}/{clients}", mode, clients=clients)
-            native, _, _ = self.node.call("/api/db/native-status")
+            native, _, _ = self.node.call("/api/db/storage")
             save(self.output / "native-status.json", native)
             if native["native_disk"].get("writer_failed") is not False:
                 raise RuntimeError("The final native writer is unhealthy")

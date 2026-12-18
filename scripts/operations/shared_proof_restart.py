@@ -68,9 +68,9 @@ def cut_off(pub, cut, c, d, rest, kit, relay, gate):
     blocked.chmod(0o500)
     write(pub, kit.schema, "s7", "while-cut-off")
     kit.converge(rest, "s7", "while-cut-off", pub.key, pub.key)
-    cli(pub, "backup", "snapshot", "--database", pub.db, "--wait")
-    seq = known(pub)["snapshot_seq"]
-    cli(pub, "backup", "reclaim", "--database", pub.db, "--wait")
+    cli(pub, "cloud", "snapshot", "--database", pub.db, "--wait")
+    seq = known(pub)["seq"]
+    cli(pub, "cloud", "sweep", "--database", pub.db, "--wait")
     sent, before = sent_past_the_snapshot(pub, b, pub3, kit, relay, "7s", floor)
     gate.open = False
     time.sleep(2.5)
@@ -185,7 +185,7 @@ def prove_restart(pub, b, pub3, c, d, nodes, kit, relay):
     require({device.name: device_id(device) for device in (b, pub3, c, d)} == devices, "a device id changed")
     joined_cut_off = join_without_the_relay(pub, b, gate, kit.wait)
     cut_off_applying = prove_cut_off(pub, b, pub3, nodes, kit, relay)
-    return {"snapshot_seq": seq, "joined_without_the_relay": joined_cut_off, "snapshot_holds_own_through": floor, "stream_before": before,
+    return {"seq": seq, "joined_without_the_relay": joined_cut_off, "snapshot_holds_own_through": floor, "stream_before": before,
             "cut_off_while_applying": cut_off_applying,
             "stream_after_unsent": arrived, "stream_after_next": after,
             "pids": pids, "failed_mark": failed, "held_mark": held_mark, "catch_up": running}

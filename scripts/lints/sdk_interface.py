@@ -14,8 +14,11 @@ Both derive their methods from the two OpenAPI snapshots through the same model
     scaffold pins differ from each other or run ahead of the workspace SDK version.
 """
 
+import argparse
+import json
 import re
 import subprocess
+import tomllib
 import sys
 from pathlib import Path
 
@@ -23,18 +26,30 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import sdk_model  # noqa: E402
 
+CLIENT_TOML = "lastdb_app_client/Cargo.toml"
+NPM_PACKAGE = "lastdb_app_sdk/package.json"
+
+
+def package_version(path, text):
+    if text is None:
+        return None
+    package = json.loads(text) if path == NPM_PACKAGE else tomllib.loads(text).get("package", {})
+    version = package.get("version")
+    return version if isinstance(version, str) else None
+
+
 SDKS = [
     {
         "name": "TypeScript",
         "dir": "lastdb_app_sdk/src",
         "hand": {"transport.ts", "index.ts"},
-        "version": ("lastdb_app_sdk/package.json", r'^\s*"version":\s*"([^"]+)"'),
+        "version": NPM_PACKAGE,
     },
     {
         "name": "Rust",
         "dir": "lastdb_app_client/src",
-        "hand": {"http.rs", "lib.rs"},
-        "version": ("lastdb_app_client/Cargo.toml", r'^version\s*=\s*"([^"]+)"'),
+        "hand": {"framing.rs", "http.rs", "lib.rs"},
+        "version": CLIENT_TOML,
     },
 ]
 
@@ -48,7 +63,7 @@ def committed(directory):
 def hand_written_errors(sdk):
     errors = []
     for path in committed(sdk["dir"]):
-        if path.name not in sdk["hand"]:
+        if path.relative_to(sdk["dir"]).as_posix() not in sdk["hand"]:
             errors.append(f"{sdk['name']}: {path} is committed; only " + ", ".join(sorted(sdk["hand"]))
                           + " may be (the client is generated at build time)")
     return errors
@@ -90,11 +105,11 @@ def version_errors():
     """Workspace SDKs share one SemVer; app scaffolds share one pin <= the SDK version."""
     sdk_versions = {}
     for sdk in SDKS:
-        path, pattern = sdk["version"]
-        match = re.search(pattern, (ROOT / path).read_text(), re.M)
-        if match is None:
+        path = sdk["version"]
+        version = package_version(path, (ROOT / path).read_text())
+        if version is None:
             raise SystemExit(f"sdk-interface: {path} has no version")
-        sdk_versions[sdk["name"]] = match[1]
+        sdk_versions[sdk["name"]] = version
 
     scaffold_versions = {}
     for label, path, pattern in SCAFFOLD_VERSIONS:
@@ -134,6 +149,7 @@ def version_errors():
     if not errors and parsed_sdks and parsed_scaffolds:
         sdk_ver = next(iter(sdk_versions.values()))
         scaffold_ver = next(iter(scaffold_versions.values()))
+        errors.extend(consumer_pin_errors(scaffold_ver))
         if next(iter(parsed_scaffolds.values())) > next(iter(parsed_sdks.values())):
             errors.append(
                 f"app scaffold SDK version pin ({scaffold_ver}) is ahead of workspace SDKs ({sdk_ver})"
@@ -141,17 +157,99 @@ def version_errors():
     return errors
 
 
+def consumer_pin_errors(version):
+    """Published pins in the developer journey follow the starter, independently of main."""
+    errors = []
+    for path, patterns in {
+        "docs/develop-app.md": ("npm", "rust"),
+        "docs/runbooks/app-sdk-release.md": ("npm", "rust"),
+        "lastdb_app_sdk/README.md": ("npm",),
+        "lastdb_app_client/src/lib.rs": ("rust",),
+    }.items():
+        text = (ROOT / path).read_text()
+        for language in patterns:
+            pattern = (r"bun add --exact @lastdb/app-sdk@(\d+\.\d+\.\d+)" if language == "npm"
+                       else r'lastdb_app_client = "=(\d+\.\d+\.\d+)"')
+            if set(re.findall(pattern, text)) != {version}:
+                errors.append(f"{path}: expected the starter {language} pin {version}")
+    for path in (ROOT / "examples").glob("*/package.json"):
+        pin = json.loads(path.read_text()).get("dependencies", {}).get("@lastdb/app-sdk")
+        if pin is None:
+            continue
+        lock = path.with_name("bun.lock")
+        if pin != version or not lock.is_file() or f'"@lastdb/app-sdk@{version}"' not in lock.read_text():
+            errors.append(f"{path}: pin the starter SDK {version} and refresh bun.lock")
+    return errors
+
+
+def rust_source(messages):
+    """Use Cargo's exact OUT_DIR, including on a cache hit."""
+    outputs = set()
+    for line in messages.read_text().splitlines():
+        item = json.loads(line)
+        if item["reason"] == "build-script-executed" and "lastdb_app_client" in item["package_id"]:
+            outputs.add(Path(item["out_dir"]) / "generated.rs")
+    if len(outputs) != 1:
+        raise SystemExit(f"sdk-interface: expected one Rust client output, got {outputs}")
+    return outputs.pop().read_text()
+
+
+def emitted_errors(model, source, rust):
+    """Compare public methods on each emitted implementation to the owning document."""
+    if rust:
+        impls = ("impl<const OWNER: bool> SocketClient<OWNER>", "impl SocketClient<true>")
+        aliases = ("pub type AppClient = SocketClient<false>;", "pub type OwnerClient = SocketClient<true>;")
+        helpers = ({"connect", "at", "with_app_id", "with_timeout", "with_retry", "socket", "app_id", "check_version", "update"},
+                   {"check_owner_version"})
+        pattern = r"^    pub fn (\w+)\([^\n]*\{\n(.*?)^    \}$"
+        guard = "self.check_owner_version(options)?;"
+        language, key = "Rust", "rust_name"
+    else:
+        impls = ("export class AppClient", "export class LastDbClient extends AppClient")
+        aliases = ("export { LastDbClient as OwnerClient };",)
+        helpers = ({"constructor", "withAppId", "checkVersion", "update"}, {"constructor", "withAppId", "checkOwnerVersion"})
+        pattern = r"^  (?:override )?(?:async )?(\w+)\([^\n]*\{\n(.*?)^  \}$"
+        guard = "await this.checkOwnerVersion(options);"
+        language, key = "TypeScript", "ts_name"
+    errors = [f"{language}: missing {alias}" for alias in aliases if alias not in source]
+    for surface, impl, extra in zip(("app", "owner"), impls, helpers):
+        blocks = re.findall(r"^" + re.escape(impl) + r" \{\n(.*?)^\}", source, re.M | re.S)
+        if len(blocks) != 1:
+            errors.append(f"{language}: expected one {impl}")
+            continue
+        methods = re.findall(pattern, blocks[0], re.M | re.S)
+        actual = dict(methods)
+        expected = {method[key]: op["id"] for op in model["operations"] if op["surface"] == surface
+                    for method in [op, *op["actions"]]}
+        diff = (set(expected) | extra) ^ actual.keys()
+        if diff or len(methods) != len(actual):
+            errors.append(f"{language} {surface}: duplicate or unexpected/missing methods {sorted(diff)}")
+        for name, operation in expected.items():
+            protected = surface == "owner" and operation not in ("version", "health")
+            if protected != actual.get(name, "").lstrip().startswith(guard):
+                errors.append(f"{language} {surface}: wrong owner version guard on {name}")
+    return errors
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--emitted", nargs=2, type=Path, metavar=("TS_CLIENT", "CARGO_MESSAGES"))
+    args = parser.parse_args()
     model = sdk_model.build(*sdk_model.load())
     wanted = sdk_model.method_names(model)
     errors = version_errors() + method_errors(wanted)
+    if args.emitted:
+        ts, messages = args.emitted
+        errors.extend(emitted_errors(model, ts.read_text(), False))
+        errors.extend(emitted_errors(model, rust_source(messages), True))
     for sdk in SDKS:
         errors += hand_written_errors(sdk)
     if errors:
         for error in errors:
             print(f"sdk-interface: FAIL {error}", file=sys.stderr)
         return 1
-    print(f"sdk-interface: OK {len(wanted)} methods in {len(SDKS)} SDKs: "
+    mode = "emitted" if args.emitted else "expected"
+    print(f"sdk-interface: OK {len(wanted)} {mode} methods in {len(SDKS)} SDKs: "
           + ", ".join(sdk["name"] for sdk in SDKS))
     return 0
 

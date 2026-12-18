@@ -22,6 +22,7 @@ LAUNCHER_APP = "contract-launcher"
 LAUNCHER_SCHEMA = f"{LAUNCHER_APP}/Note"
 ROUND_BANDS = {"first": 0, "clean": 1, "crash": 2}
 
+# Managed launcher app under test speaks the socket API itself (no harness on its path).
 LAUNCHER_BIN = """\
 import http.client, json, os, socket, sys
 
@@ -56,21 +57,21 @@ app_id = os.environ["LASTDB_APP"]
 data_dir = os.environ["LASTDB_APP_DATA"]
 assert app_id == "contract-launcher", app_id
 assert os.path.isdir(data_dir), data_dir
-st, ver = call(sock, "GET", "/api/version")
-assert st == 200 and isinstance(ver.get("api_version"), int) and ver["api_version"] > 0, (st, ver)
-dst, denied = call(sock, "POST", "/v1/read", {"reads": [{"schema": "contract-other/Thing", "key": {"hash": "x"}}]})
+st, ver = call(sock, "GET", "/app/version")
+assert st == 200 and isinstance(ver.get("app_api_version"), int) and ver["app_api_version"] > 0, (st, ver)
+dst, denied = call(sock, "POST", "/app/read", {"reads": [{"kind": "key", "schema": "contract-other/Thing", "key": {"hash": "x"}}]})
 assert dst == 200 and (denied["results"][0].get("error") or {}).get("code") == "permission_denied", (dst, denied)
 mode, key = sys.argv[1], sys.argv[2]
 if mode == "write":
     body = sys.argv[3]
-    wst, wrep = call(sock, "POST", "/v1/write", {"mutations": [{
+    wst, wrep = call(sock, "POST", "/app/write", {"mutations": [{
         "schema": "contract-launcher/Note", "op": "create",
         "key": {"hash": key}, "record": {"note_id": key, "body": body},
     }]})
     assert wst == 200 and wrep.get("status") == "applied" and wrep.get("written") == 1, (wst, wrep)
     print(json.dumps({"app": app_id, "socket": sock, "data": data_dir, "written": 1}))
 elif mode == "read":
-    rst, rrep = call(sock, "POST", "/v1/read", {"reads": [{"schema": "contract-launcher/Note", "key": {"hash": key}}]})
+    rst, rrep = call(sock, "POST", "/app/read", {"reads": [{"kind": "key", "schema": "contract-launcher/Note", "key": {"hash": key}}]})
     assert rst == 200, (rst, rrep)
     rows = (rrep.get("results") or [{}])[0].get("records") or []
     rec = rows[0]["record"] if rows else None
@@ -83,9 +84,9 @@ else:
 def sorted_schema():
     return schema(SORTED, HASH,
                   field("metric_id", "Stable identifier of the metric."),
-                  field("score", "Score ordered ascending.", {"OneOf": ["Integer", "Null"]},
+                  field("score", "Score ordered ascending.", {"one_of": ["integer", "null"]},
                         key={"sorted": "ascending"}),
-                  field("updated_at", "Timestamp ordered largest first.", {"OneOf": ["DateTime", "Null"]},
+                  field("updated_at", "Timestamp ordered largest first.", {"one_of": ["date_time", "null"]},
                         key={"sorted": "largest_first"}))
 
 
@@ -94,7 +95,7 @@ def evolve_schema(category_key=False, priority_sorted=None, extra_key=False):
                   field("doc_id", "Stable identifier of the document."),
                   field("category", "Category field for dynamic alternate key.",
                         key={"alternate_key": True} if category_key else None),
-                  field("priority", "Priority field for dynamic sorted key.", "Integer",
+                  field("priority", "Priority field for dynamic sorted key.", "integer",
                         key={"sorted": priority_sorted} if priority_sorted else None),
                   field("extra_tag", "Extra tag for cross-namespace sparse key addition.",
                         key={"alternate_key": True} if extra_key else None))
@@ -144,10 +145,10 @@ def sorted_field_range(app, tag, kept=False):
     want_desc = [k for _, k in sorted((-_instant(v["updated_at"]), k) for k, v in indexed.items())]
 
     pages = client.read(
-        {"schema": SORTED, "via": "score", "range": {"start": [base - 10], "end": [base + 100]}},
-        {"schema": SORTED, "via": "score", "range": {"start": [base + 10], "end": [base + 50]}, "keys_only": True},
-        {"schema": SORTED, "via": "updated_at", "range": {"start": [f"{year}-06-05T00:00:00Z"], "end": [f"{year}-06-01T00:00:00Z"]}},
-        {"schema": SORTED, "via": "score", "range": {"hash": "10"}},
+        {"kind": "range", "schema": SORTED, "via": "score", "range": {"kind": "field_from", "start": [base - 10], "end": [base + 100]}},
+        {"kind": "range", "schema": SORTED, "via": "score", "range": {"kind": "field_from", "start": [base + 10], "end": [base + 50]}, "keys_only": True},
+        {"kind": "range", "schema": SORTED, "via": "updated_at", "range": {"kind": "field_from", "start": [f"{year}-06-05T00:00:00Z"], "end": [f"{year}-06-01T00:00:00Z"]}},
+        {"kind": "range", "schema": SORTED, "via": "score", "range": {"kind": "all", "hash": "10"}},
     )
     require([r["key"]["hash"] for r in pages[0]["records"]] == want_asc,
             f"ascending sorted range differed: {pages[0]!r} vs {want_asc!r}")
@@ -160,7 +161,7 @@ def sorted_field_range(app, tag, kept=False):
 
     paged, cursor = [], None
     for _ in range(len(want_asc) + 1):
-        query = {"schema": SORTED, "via": "score", "range": {"start": [base - 10], "end": [base + 100]}, "limit": 2}
+        query = {"kind": "range", "schema": SORTED, "via": "score", "range": {"kind": "field_from", "start": [base - 10], "end": [base + 100]}, "limit": 2}
         if cursor is not None:
             query["cursor"] = cursor
         page = client.read(query)[0]
@@ -179,29 +180,29 @@ def wildcard_schema_access(app, tag, kept=False):
     item_key, thing_key = f"wild-item-{tag}", f"wild-thing-{tag}"
     if not kept:
         wild_write.write(item(item_key, f"wild-{tag}", "from-wild"), create(THING, {"hash": thing_key}, {"thing_id": thing_key}))
-        wild_read.refused("/v1/write", {"mutations": [item(f"wild-deny-{tag}", None)]}, 403, "permission_denied")
-        wild_read.refused("/v1/write", {"mutations": [create(THING, {"hash": f"wild-deny-{tag}"}, {"thing_id": "x"})]}, 403, "permission_denied")
-        denied = wild_write.read({"schema": ITEM, "key": {"hash": item_key}}, {"schema": THING, "key": {"hash": thing_key}})
+        wild_read.refused("/app/write", {"mutations": [item(f"wild-deny-{tag}", None)]}, 403, "permission_denied")
+        wild_read.refused("/app/write", {"mutations": [create(THING, {"hash": f"wild-deny-{tag}"}, {"thing_id": "x"})]}, 403, "permission_denied")
+        denied = wild_write.read({"kind": "key", "schema": ITEM, "key": {"hash": item_key}}, {"kind": "key", "schema": THING, "key": {"hash": thing_key}})
         require(all((r.get("error") or {}).get("code") == "permission_denied" for r in denied),
                 f"write-only wildcard app was allowed to read: {denied!r}")
 
-    rows = wild_read.read({"schema": ITEM, "key": {"hash": item_key}}, {"schema": THING, "key": {"hash": thing_key}})
+    rows = wild_read.read({"kind": "key", "schema": ITEM, "key": {"hash": item_key}}, {"kind": "key", "schema": THING, "key": {"hash": thing_key}})
     require(held(rows[0]["records"][0]["record"])["body"] == "from-wild"
             and held(rows[1]["records"][0]["record"])["thing_id"] == thing_key,
             f"wildcard read app could not read across schemas: {rows!r}")
-    st, meta = wild_read.post("/v1/x/databases", contract.action_request("databases", "schemas"))
+    st, meta = wild_read.post("/app/x/databases", contract.action_request("databases", "schemas"))
     names = {s.get("name") for s in (meta.get("schemas") or [])}
     require(st == 200 and {ITEM, ENTRY, THING, SORTED} <= names,
             f"wildcard read databases schemas omitted installed schemas: {st} {names!r}")
-    cst, chg = wild_read.post("/v1/x/changes", {"after": 0, "limit": 500})
+    cst, chg = wild_read.post("/app/x/changes", {"after": 0, "limit": 500})
     seen = {row["schema"] for row in (chg.get("changes") or [])}
     require(cst == 200 and {ITEM, THING} <= seen, f"wildcard read changes omitted schemas: {cst} {seen!r}")
 
 
 @case("record-author-attribution")
 def record_author_attribution(app, tag, kept=False):
-    st, ident = app.post("/v1/x/mailbox", contract.action_request("mailbox", "identity"))
-    node_key = ident.get("node_key") if isinstance(ident, dict) else None
+    st, ident = app.post("/app/x/mailbox", contract.action_request("mailbox", "identity"))
+    node_key = ident.get("signer") if isinstance(ident, dict) else None
     require(st == 200 and isinstance(node_key, str) and len(node_key) == 64
             and all(c in "0123456789abcdef" for c in node_key),
             f"could not read node_key from mailbox identity: {st} {ident!r}")
@@ -215,9 +216,9 @@ def record_author_attribution(app, tag, kept=False):
         app.write(create(ENTRY, {"hash": list_key, "range": "a"}, {"list": list_key, "position": "a", "body": "A"}))
 
     pages = app.read(
-        {"schema": ITEM, "key": {"hash": name}},
-        {"schema": ITEM, "via": "tag", "range": {"hash": name}},
-        {"schema": ENTRY, "range": {"hash": list_key}},
+        {"kind": "key", "schema": ITEM, "key": {"hash": name}},
+        {"kind": "range", "schema": ITEM, "via": "tag", "range": {"kind": "all", "hash": name}},
+        {"kind": "range", "schema": ENTRY, "range": {"kind": "all", "hash": list_key}},
     )
     for idx, page in enumerate(pages):
         recs = page.get("records") or []
@@ -238,38 +239,38 @@ def dynamic_field_key_evolution(app, tag, kept=False):
             create(EVOLVE, {"hash": k2}, {"doc_id": k2, "category": cat, "priority": band + 30, "extra_tag": extra}),
         )
         if tag == "first":
-            pre = client.read({"schema": EVOLVE, "via": "category", "range": {"hash": cat}})[0]
+            pre = client.read({"kind": "range", "schema": EVOLVE, "via": "category", "range": {"kind": "all", "hash": cat}})[0]
             require((pre.get("error") or {}).get("code") == "invalid_request",
                     f"unmarked field accepted via read: {pre!r}")
             app.declare_schema(EVOLVE_APP, evolve_schema(category_key=True, priority_sorted="ascending"))
-            by_cat = client.read({"schema": EVOLVE, "via": "category", "range": {"hash": cat}})[0]
+            by_cat = client.read({"kind": "range", "schema": EVOLVE, "via": "category", "range": {"kind": "all", "hash": cat}})[0]
             require(sorted(r["key"]["hash"] for r in by_cat["records"]) == [k1, k2],
                     f"added alternate_key did not backfill existing records: {by_cat!r}")
-            asc = client.read({"schema": EVOLVE, "via": "priority", "range": {"start": [band], "end": [band + 50]}})[0]
+            asc = client.read({"kind": "range", "schema": EVOLVE, "via": "priority", "range": {"kind": "field_from", "start": [band], "end": [band + 50]}})[0]
             require([r["key"]["hash"] for r in asc["records"]] == [k1, k2],
                     f"added ascending sorted key did not backfill in order: {asc!r}")
             binder.refused(
-                "/v1/x/databases",
+                "/app/x/databases",
                 contract.action_request("databases", "declare_schema", app_id=EVOLVE_APP,
                                         schema=evolve_schema(category_key=True, priority_sorted="largest_first")),
                 403, "permission_denied",
             )
             st, rep = binder.post(
-                "/v1/x/databases",
+                "/app/x/databases",
                 contract.action_request("databases", "declare_schema", app_id=EVOLVE_APP,
                                         schema=evolve_schema(extra_key=True)),
             )
             require(st == 200 and rep.get("schema_name") == EVOLVE,
                     f"cross-namespace sparse key add failed: {st} {rep!r}")
-            by_extra = client.read({"schema": EVOLVE, "via": "extra_tag", "range": {"hash": extra}})[0]
+            by_extra = client.read({"kind": "range", "schema": EVOLVE, "via": "extra_tag", "range": {"kind": "all", "hash": extra}})[0]
             require(sorted(r["key"]["hash"] for r in by_extra["records"]) == [k1, k2],
                     f"cross-namespace sparse alternate_key did not backfill: {by_extra!r}")
             app.declare_schema(EVOLVE_APP, evolve_schema(category_key=True, priority_sorted="largest_first", extra_key=False))
 
     pages = client.read(
-        {"schema": EVOLVE, "via": "category", "range": {"hash": cat}},
-        {"schema": EVOLVE, "via": "priority", "range": {"start": [band + 50], "end": [band]}},
-        {"schema": EVOLVE, "via": "extra_tag", "range": {"hash": extra}},
+        {"kind": "range", "schema": EVOLVE, "via": "category", "range": {"kind": "all", "hash": cat}},
+        {"kind": "range", "schema": EVOLVE, "via": "priority", "range": {"kind": "field_from", "start": [band + 50], "end": [band]}},
+        {"kind": "range", "schema": EVOLVE, "via": "extra_tag", "range": {"kind": "all", "hash": extra}},
     )
     require(sorted(r["key"]["hash"] for r in pages[0]["records"]) == [k1, k2],
             f"evolved category alternate_key read failed: {pages[0]!r}")
@@ -303,7 +304,7 @@ def managed_app_launcher(app, tag, kept=False):
                                field("body", "Note text."))],
             "install": {
                 "links": [{"source": "bin/" + LAUNCHER_APP, "command": LAUNCHER_APP}],
-                "probe": [{"argv": ["./bin/" + LAUNCHER_APP, "probe"], "timeout_s": 15}],
+                "probe": [{"argv": ["./bin/" + LAUNCHER_APP, "probe"], "timeout_ms": 15_000}],
             },
         }
         contract.validate("AppManifest", manifest)

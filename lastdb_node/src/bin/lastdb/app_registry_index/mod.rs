@@ -39,7 +39,8 @@ pub(crate) fn local_install_plan(
     source: &std::path::Path,
     app: &str,
 ) -> Result<LocalInstallPlan, String> {
-    let install = managed_manifest::InstallPlan::load(source, app)?;
+    let install =
+        <managed_manifest::InstallPlan as managed_manifest::InstallPlanExt>::load(source, app)?;
     Ok(LocalInstallPlan {
         app: app.to_owned(),
         install,
@@ -50,7 +51,8 @@ pub(crate) fn validate_local_install_links(
     source: &std::path::Path,
     app: &str,
 ) -> Result<(), String> {
-    let plan = managed_manifest::InstallPlan::load(source, app)?;
+    let plan =
+        <managed_manifest::InstallPlan as managed_manifest::InstallPlanExt>::load(source, app)?;
     managed_manifest::validate_sources(source, &plan)
 }
 mod managed_steps;
@@ -70,8 +72,8 @@ pub(crate) use access_diff::{
     diff as access_diff, preview_lines as access_preview_lines, AccessDiff,
 };
 pub use app_identity_crypto::{
-    valid_app_id, valid_source, validate_channel, IncompatibleEntry, InterfaceList, ListEntry,
-    LoadedInterfaceList, SignedAppKeyRotation, SignedAppRevocation,
+    valid_app_id, valid_source, validate_channel, InterfaceList, ListEntry, LoadedInterfaceList,
+    SignedAppKeyRotation, SignedAppRevocation,
 };
 pub use fetch_cache::{fetch_supported, fetch_supported_fresh};
 pub(crate) use fetch_cache_path::enter_mutating_catalog;
@@ -104,13 +106,10 @@ pub(crate) fn strip_interface_suffix<'a>(
     channel: &str,
     api: u32,
 ) -> Option<&'a str> {
-    let signed_suffix = format!("/{channel}/api/{api}/releases.signed.json");
-    if let Some(base) = index.strip_suffix(&signed_suffix) {
-        return Some(base);
-    }
-    // Receipts from older CLIs name the unsigned list URL.
-    let legacy_suffix = format!("/{channel}/api/{api}.json");
-    index.strip_suffix(&legacy_suffix)
+    index.strip_suffix(&format!(
+        "/{}",
+        lastdb_cloud_api::registry::release_bundle_path(channel, api)
+    ))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,8 +136,10 @@ impl IndexLocation {
         }
     }
 
-    pub(super) fn fetch_address(&self, channel: &str, api: u32) -> String {
-        let path = app_identity_crypto::interface_list_path(channel, api);
+    /// The name a catalogue's local cache is keyed by. It is a name, not a fetched address:
+    /// the catalogue itself is fetched from [`Self::releases_address`].
+    pub(super) fn cache_name(&self, channel: &str, api: u32) -> String {
+        let path = format!("{channel}/api/{api}.json");
         match self {
             Self::Url { base, .. } => format!("{base}/{path}"),
             Self::Dir(dir) => dir.join(path).display().to_string(),
@@ -147,7 +148,7 @@ impl IndexLocation {
 
     #[must_use]
     pub fn describe_interface(&self, channel: &str, api: u32) -> String {
-        let path = format!("{channel}/api/{api}/releases.signed.json");
+        let path = lastdb_cloud_api::registry::release_bundle_path(channel, api);
         match self {
             Self::Url {
                 locator: Some(loc), ..
@@ -194,12 +195,6 @@ impl IndexLocation {
                 base,
                 locator: Some(locator),
             });
-        }
-        if raw.starts_with("lastsecrets://") {
-            return Err(
-                "registry index location does not accept a lastsecrets locator; run 'lastdb app show <app> --save' to save a private list locator"
-                    .into(),
-            );
         }
         if raw.starts_with("http://") || raw.starts_with("https://") {
             return Ok(Self::Url {
@@ -248,7 +243,7 @@ pub(crate) async fn fetch_url_capped(
     if code == 403 || code == 404 {
         return Err(format!("{ABSENT}: GET {shown} returned {code}"));
     }
-    if !resp.status().is_success() {
+    if code != 200 {
         return Err(format!("GET {shown} returned {code}"));
     }
     lastdb_node::cloud_backup_client::read_bounded_bytes(resp, cap)
@@ -277,13 +272,16 @@ pub(crate) fn archive_http_client() -> Result<reqwest::Client, String> {
         .map_err(str_err)
 }
 
+/// The registry list keys a list must be signed by, and the trust label a receipt records.
+/// A pinned label names the first pinned key; the list may be signed by any pinned key, the
+/// one its signature's `key_id` names.
 pub fn resolve_list_trust_key(
     flag: Option<&str>,
     location: &IndexLocation,
     env_override: Option<lastdb_node::profile::endpoints::Environment>,
-) -> Result<(VerifyingKey, String), String> {
+) -> Result<(Vec<VerifyingKey>, String), String> {
     use lastdb_node::profile::endpoints::{
-        environment_for_registry_index_url, registry_list_key_for, Environment,
+        environment_for_registry_index_url, registry_list_keys_for, Environment,
     };
     let env = std::env::var(TRUST_KEY_ENV)
         .ok()
@@ -314,15 +312,19 @@ pub fn resolve_list_trust_key(
                 .unwrap_or_else(Environment::from_env_or_prod),
             IndexLocation::Dir(_) => env_override.unwrap_or_else(Environment::from_env_or_prod),
         };
-        let raw_key = registry_list_key_for(target);
-        if raw_key.is_empty() {
+        let raw_keys = registry_list_keys_for(target);
+        if raw_keys.is_empty() {
             return Err(lastdb_node::profile::endpoints::dev_setting_not_configured(
                 target,
-                "registry list key",
+                "registry list keys",
             ));
         }
-        let k = verifying_key_from_base64(raw_key).map_err(str_err)?;
-        return Ok((k, format!("pinned:{}", key_id(&k))));
+        let keys = raw_keys
+            .iter()
+            .map(|raw| verifying_key_from_base64(raw).map_err(str_err))
+            .collect::<Result<Vec<_>, _>>()?;
+        let label = format!("pinned:{}", key_id(&keys[0]));
+        return Ok((keys, label));
     };
     let raw = raw.trim();
     let text = if Path::new(raw).is_file() {
@@ -333,7 +335,8 @@ pub fn resolve_list_trust_key(
     let k = verifying_key_from_base64(text.trim())
         .map_err(|e| format!("{what} is not a valid base64 Ed25519 public key: {e:?}"))?;
     eprintln!("note: index trust key overridden by {note}");
-    Ok((k, format!("{tag}:{}", key_id(&k))))
+    let label = format!("{tag}:{}", key_id(&k));
+    Ok((vec![k], label))
 }
 
 #[derive(Debug, Clone)]

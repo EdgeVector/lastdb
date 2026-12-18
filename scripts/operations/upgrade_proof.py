@@ -12,10 +12,10 @@ Its tarball is checked against `SHA256SUMS.txt` and its binaries against the man
 its source commit and its version are printed and go to the job summary. Real processes only:
 the two builds' `lastdbd` and `lastdb`, and the `reference_relay` built from the source under test.
 
-1. Previous build: `backup init`, `backup connect --existing` (saves `cloud-credentials.json` with
+1. Previous build: `backup init`, `cloud connect --existing` (saves `cloud-credentials.json` with
    its own code, offline), a daemon with the relay set. Records in three schemas (single writes,
    batches, replaces, deletes, an alternate key, a file). Every write is acknowledged and on the
-   relay, a snapshot is taken with `backup snapshot --wait`, a tail of writes follows, and the
+   relay, a snapshot is taken with `cloud snapshot --wait`, a tail of writes follows, and the
    daemon stops cleanly.
    If the previous build keeps its spool in `data/disk-run/accepted-v1/`, the one manual upgrade
    step follows: its state shows every write acknowledged and nothing pending, and the folder is
@@ -23,7 +23,7 @@ the two builds' `lastdbd` and `lastdb`, and the `reference_relay` built from the
 2. Build under test: a daemon on the SAME home with the same environment. It starts, `lastdb
    status` reports cloud sync connected with no error and the two builds agree, every record
    reads back equal by key and by alternate key, the file matches, new writes are acknowledged
-   and follow the head, and `backup snapshot --wait` succeeds.
+   and follow the head, and `cloud snapshot --wait` succeeds.
 3. Build under test: a restore from the recovery phrase into a fresh home, from the previous
    build's snapshot and the entries after it, equals the upgraded home key by key.
 4. Build under test: after its own snapshot, the reclaim that follows it (read from status, with a
@@ -59,7 +59,7 @@ SYNTHETIC_DEV_ENDPOINTS = {"cloud_api": "https://dev-proof.invalid"}
 REPOSITORY = "EdgeVector/lastdb"
 TARGET = "aarch64-apple-darwin"
 ASSET = f"lastdb-{TARGET}.tar.gz"
-# A syntactically valid key for `backup connect --existing`, which saves it and asks no one. The
+# A syntactically valid key for `cloud connect --existing`, which saves it and asks no one. The
 # relay in this proof is the reference relay that LASTDB_RELAY_URL names, so no request carries it.
 PLACEHOLDER_KEY = "em_" + "ab" * 24
 CANDIDATES = 60
@@ -231,7 +231,7 @@ def prove(relay, previous, devices, out, summary):
     # 1. The previous build makes, connects and writes the home.
     synthetic_dev_env = {"LASTDB_DEV_ENVIRONMENTS_JSON": json.dumps(SYNTHETIC_DEV_ENDPOINTS)}
     phrase = old.init()
-    old.run(["--data-dir", str(old.node.home), "backup", "connect", "--existing", "--env", "dev",
+    old.run(["--data-dir", str(old.node.home), "cloud", "connect", "--existing", "--env", "dev",
              "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY, env=synthetic_dev_env)
     require((old.node.home / "cloud-credentials.json").is_file(), "the previous build saved no cloud-credentials.json")
     old.start()
@@ -294,14 +294,14 @@ def prove(relay, previous, devices, out, summary):
           "entries after it, and equals the upgraded home key by key", flush=True)
 
     # 4. The build under test takes its own snapshot; a restore installs it and replays only the tail after it.
-    # `backup snapshot --wait` returns after capture and upload. The trim and reclaim of the previous
-    # snapshot run in later sync turns and are reported in `cloud_sync.reclaim`. Wait for that before
+    # `cloud snapshot --wait` returns after capture and upload. The trim and sweep of the previous
+    # snapshot run in later sync turns and are reported in `cloud_sync.sweep`. Wait for that before
     # requiring the relay to hold exactly one snapshot.
     count = snapshots_on(relay, upgraded.database)
     taken = upgraded.snapshot_now()
-    require(taken["snapshot_seq"] == count + 1,
+    require(taken["seq"] == count + 1,
             f"the snapshot of the build under test is not the next on the relay: {taken!r}")
-    swept(upgraded, taken["snapshot_seq"])
+    swept(upgraded, taken["seq"])
     require(snapshots_on(relay, upgraded.database) == 1,
             f"the snapshot of the build under test is not the one snapshot on the relay after reclaim: {taken!r}")
     for key in fresh[2:5]:
@@ -350,7 +350,7 @@ def main():
     if previous["skipped"]:
         header += f"Newer nightlies skipped: {', '.join(previous['skipped'])}.\n"
     append_step_summary(header + "\n")
-    if upgrade_cross_format.accepted_format(previous["daemon"]) != upgrade_cross_format.accepted_format(Path(args.daemon)):
+    if upgrade_cross_format.needs_cross_format_refuse(Path(previous["daemon"]), Path(args.daemon)):
         summary, failure = [], None
         try:
             upgrade_cross_format.prove_cross_format(None, previous, args, summary)

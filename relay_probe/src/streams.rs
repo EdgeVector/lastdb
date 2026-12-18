@@ -1,5 +1,5 @@
 //! `log.streams` proof. Opt-in (`LASTDB_RELAY_PROBE_STREAMS`), self-contained: it
-//! mints its own publisher, reader, member and stranger and its own database,
+//! mints its own owner_role, reader, member and stranger and its own database,
 //! so it shares nothing with the other steps and can be switched on for any
 //! relay that implements the route.
 //!
@@ -11,11 +11,11 @@
 //! The member's read grant ends soon after the start. Grants only add and there
 //! is no revoke, so the last step waits for that end.
 
-use mutation_log::{entry_hash, DatabaseId, Role, SignedEntry};
+use mutation_log::{DatabaseId, Role, SignedEntry};
 
-use crate::chain::{Chain, Publisher};
+use crate::chain::{Chain, Owner};
 use crate::grants::{http_status, CLOCK_MARGIN_MS};
-use crate::identity::{new_device_id, now_ms, Actor, DbBirth};
+use crate::identity::{new_stream, now_ms, Actor, DbCreation};
 use crate::relay::{RelayClient, StreamHead};
 
 /// How long the member's read grant lasts. The steps before its end take far less.
@@ -37,7 +37,7 @@ impl World<'_> {
             self.http,
             actor,
             self.database_id,
-            new_device_id(),
+            new_stream(),
         )
     }
 }
@@ -46,44 +46,51 @@ impl World<'_> {
 pub async fn prove(http: &reqwest::Client, relay_url: &str) -> Result<Vec<&'static str>, String> {
     let owner = Actor::generate();
     let (reader, member, stranger) = (Actor::generate(), Actor::generate(), Actor::generate());
-    let birth = DbBirth::generate(owner.node_key);
-    let publisher = Publisher {
+    let creation = DbCreation::generate(owner.signer);
+    let owner_role = Owner {
         actor: owner,
-        database_id: birth.database_id,
+        database_id: creation.database_id,
     };
     let world = World {
         http,
         relay_url,
-        database_id: birth.database_id,
+        database_id: creation.database_id,
     };
-    let owner_hex = publisher.actor.node_key.to_hex();
-    let as_publisher = world.client(&publisher.actor);
+    let owner_hex = owner_role.actor.signer.to_hex();
+    let as_owner = world.client(&owner_role.actor);
     let mut steps = Vec::new();
     let (mut a, mut b, mut c) = (
-        Chain::new(new_device_id()),
-        Chain::new(new_device_id()),
-        Chain::new(new_device_id()),
+        Chain::new(new_stream()),
+        Chain::new(new_stream()),
+        Chain::new(new_stream()),
     );
 
     let member_until = now_ms() + MEMBER_GRANT_MS;
+    let born = owner_role.creation(&creation)?;
+    // The creation stream is a stream of the owner like any other: every listing names it.
+    let creation = Chain::creation(&born);
     let opening = [
-        publisher.birth(&mut a, &birth)?,
-        publisher.grant_read(&mut a, reader.node_key)?,
-        publisher.grant_until(&mut a, member.node_key, Role::Read, member_until)?,
+        born.clone(),
+        owner_role.grant_read(&mut a, reader.signer)?,
+        owner_role.grant_until(&mut a, member.signer, Role::Read, member_until)?,
     ];
-    as_publisher.append(&opening).await?;
-    let empty = as_publisher.streams(&reader.node_key.to_hex()).await?;
+    as_owner.append(&opening).await?;
+    let empty = as_owner.streams(&reader.signer.to_hex()).await?;
     expect("an empty writer", &empty, &[])?;
     steps.push("streams_empty_writer");
 
-    let mut on_b = vec![publisher.heads(&mut b, a_tips(&a))?];
-    on_b.push(publisher.heads(&mut b, a_tips(&a))?);
-    as_publisher.append(&on_b).await?;
-    let mut expected = vec![head(&a, &opening[2])?, head(&b, &on_b[1])?];
+    let mut on_b = vec![owner_role.heads(&mut b, a_tips(&a))?];
+    on_b.push(owner_role.heads(&mut b, a_tips(&a))?);
+    as_owner.append(&on_b).await?;
+    let mut expected = vec![
+        head(&creation, &born),
+        head(&a, &opening[2]),
+        head(&b, &on_b[1]),
+    ];
     expected.sort();
     expect(
         "two device streams",
-        &as_publisher.streams(&owner_hex).await?,
+        &as_owner.streams(&owner_hex).await?,
         &expected,
     )?;
     steps.push("streams_two_devices");
@@ -94,18 +101,22 @@ pub async fn prove(http: &reqwest::Client, relay_url: &str) -> Result<Vec<&'stat
     }
     steps.push("streams_granted_callers_list");
 
-    let more = publisher.heads(&mut b, a_tips(&a))?;
-    as_publisher.append(std::slice::from_ref(&more)).await?;
-    expected = vec![head(&a, &opening[2])?, head(&b, &more)?];
+    let more = owner_role.heads(&mut b, a_tips(&a))?;
+    as_owner.append(std::slice::from_ref(&more)).await?;
+    expected = vec![
+        head(&creation, &born),
+        head(&a, &opening[2]),
+        head(&b, &more),
+    ];
     expected.sort();
     expect(
         "a stream that grew",
-        &as_publisher.streams(&owner_hex).await?,
+        &as_owner.streams(&owner_hex).await?,
         &expected,
     )?;
     steps.push("streams_head_advances");
 
-    contiguous_head(&publisher, &as_publisher, &owner_hex, &mut c, &a).await?;
+    contiguous_head(&owner_role, &as_owner, &owner_hex, &mut c, &a).await?;
     steps.push("streams_contiguous_head");
 
     let outsider = world.client(&stranger);
@@ -127,25 +138,25 @@ pub async fn prove(http: &reqwest::Client, relay_url: &str) -> Result<Vec<&'stat
 /// Seq 1 and seq 3 are stored, seq 2 is not: the head stays at 1. Once seq 2
 /// arrives the head jumps to 3.
 async fn contiguous_head(
-    publisher: &Publisher,
+    owner_role: &Owner,
     client: &RelayClient,
     owner_hex: &str,
     c: &mut Chain,
     a: &Chain,
 ) -> Result<(), String> {
-    let first = publisher.heads(c, a_tips(a))?;
-    let second = publisher.heads(c, a_tips(a))?;
-    let third = publisher.heads(c, a_tips(a))?;
+    let first = owner_role.heads(c, a_tips(a))?;
+    let second = owner_role.heads(c, a_tips(a))?;
+    let third = owner_role.heads(c, a_tips(a))?;
     client.append(std::slice::from_ref(&first)).await?;
     client.append(std::slice::from_ref(&third)).await?;
     let listed = client.streams(owner_hex).await?;
-    expect_head("a stream with a gap", find(&listed, c)?, &head(c, &first)?)?;
+    expect_head("a stream with a gap", find(&listed, c)?, &head(c, &first))?;
     client.append(std::slice::from_ref(&second)).await?;
     let listed = client.streams(owner_hex).await?;
     expect_head(
         "a stream whose gap was filled",
         find(&listed, c)?,
-        &head(c, &third)?,
+        &head(c, &third),
     )
 }
 
@@ -153,26 +164,24 @@ fn a_tips(chain: &Chain) -> Vec<mutation_log::DeviceHead> {
     chain.tip().into_iter().collect()
 }
 
-fn head(chain: &Chain, last: &SignedEntry) -> Result<Expected, String> {
-    let hash = entry_hash(last).map_err(|e| e.to_string())?;
-    Ok((
-        chain.device_id.to_hex(),
-        last.header().writer_seq,
-        hash.to_hex(),
-    ))
+fn head(chain: &Chain, last: &SignedEntry) -> Expected {
+    (chain.stream.to_hex(), last.header().seq, last.id().to_hex())
 }
 
 fn find<'a>(listed: &'a [StreamHead], chain: &Chain) -> Result<&'a StreamHead, String> {
-    let device = chain.device_id.to_hex();
+    let device = chain.stream.to_hex();
     listed
         .iter()
-        .find(|s| s.device_id == device)
+        .find(|s| s.stream == device)
         .ok_or_else(|| format!("log.streams does not list device {device}"))
 }
 
 fn expect_head(what: &str, got: &StreamHead, want: &Expected) -> Result<(), String> {
-    if (got.device_id.as_str(), got.head_seq, got.head_hash.as_str())
-        == (want.0.as_str(), want.1, want.2.as_str())
+    if (
+        got.stream.as_str(),
+        got.head_seq,
+        got.head_entry_id.as_str(),
+    ) == (want.0.as_str(), want.1, want.2.as_str())
     {
         Ok(())
     } else {
@@ -185,7 +194,7 @@ fn expect_head(what: &str, got: &StreamHead, want: &Expected) -> Result<(), Stri
 fn expect(what: &str, got: &[StreamHead], want: &[Expected]) -> Result<(), String> {
     let same = got.len() == want.len()
         && got.iter().zip(want).all(|(g, w)| {
-            (g.device_id.as_str(), g.head_seq, g.head_hash.as_str())
+            (g.stream.as_str(), g.head_seq, g.head_entry_id.as_str())
                 == (w.0.as_str(), w.1, w.2.as_str())
         });
     if same {
@@ -199,9 +208,9 @@ fn expect(what: &str, got: &[StreamHead], want: &[Expected]) -> Result<(), Strin
 
 /// `log.streams` and an all-devices `log.read` of the same writer must both be
 /// refused with 403, with the same code and field.
-async fn same_refusal(who: &str, client: &RelayClient, writer_key: &str) -> Result<(), String> {
-    let listing = client.streams(writer_key).await.map(|_| ());
-    let reading = client.read_writer(writer_key).await.map(|_| ());
+async fn same_refusal(who: &str, client: &RelayClient, signer: &str) -> Result<(), String> {
+    let listing = client.streams(signer).await.map(|_| ());
+    let reading = client.read_writer(signer).await.map(|_| ());
     let listed = refusal(who, "log.streams", listing)?;
     let read = refusal(who, "log.read of all devices", reading)?;
     if listed == read {

@@ -1,6 +1,5 @@
 //! Owned database creation, catalog listing, and open-link accept.
 
-use fold_db::access::AccessContext;
 use lastdb_api::{
     AcceptDatabaseLinkRequest, CreateDatabaseRequest, DatabaseRowState, DatabasesDatabaseReply,
     DatabasesListItem, DatabasesListReply, Error,
@@ -14,11 +13,10 @@ use crate::log_sync::Waited;
 /// The longest share link an accept reads.
 const LINK_LIMIT: usize = 4 * 1024;
 
-/// `POST /api/databases`: create a database, or join one another device of this owner created.
+/// `POST /api/v2/databases`: create a database, or join one another device of this owner created.
 pub(super) async fn create(
     body: CreateDatabaseRequest,
     idempotency_key: Option<&str>,
-    ctx: &AccessContext,
     host: &Host,
 ) -> Result<DatabasesDatabaseReply, Error> {
     owned::validate_create(&body.name).map_err(fail)?;
@@ -34,9 +32,9 @@ pub(super) async fn create(
                 name: &body.name,
                 source,
             },
-            |id, seed, keyed_salt| {
+            |id, salt| {
                 let owner = host.keypair.public_key_bytes();
-                crate::log_sync::birth::mint(&host.home, id, owner, seed, keyed_salt)
+                crate::log_sync::creation::mint(&host.home, id, owner, salt)
             },
         )
         .await;
@@ -53,11 +51,7 @@ pub(super) async fn create(
             }
             crate::log_sync::wake_retry_now();
             let database = describe_entry(host, &entry).await;
-            Ok(DatabasesDatabaseReply {
-                ok: true,
-                user_hash: ctx.user_id.clone(),
-                database,
-            })
+            Ok(DatabasesDatabaseReply { database })
         }
         Err(error) => Err(fail(error)),
     }
@@ -65,41 +59,38 @@ pub(super) async fn create(
 
 /// Where a create takes its database id from. A create may name a retry key in
 /// `Idempotency-Key`: the node derives the database and its birth from it, so a retry returns
-/// the same database. It may instead name the `databaseId` of a database another device of this
+/// the same database. It may instead name the id (`database`) of a database another device of this
 /// owner created, to join it; that device has no birth material and takes the birth from the relay.
 fn create_source(
     idempotency_key: Option<&str>,
     body: &CreateDatabaseRequest,
 ) -> Result<owned::Source, &'static str> {
-    match (idempotency_key, body.database_id.as_deref()) {
+    match (idempotency_key, body.database.as_deref()) {
         (None, None) => Ok(owned::Source::Fresh),
-        (Some(_), Some(_)) => Err("a join by databaseId takes no Idempotency-Key"),
+        (Some(_), Some(_)) => Err("a join by database takes no Idempotency-Key"),
         (Some(key), None) if valid_create_key(key) => Ok(owned::Source::Keyed(key.to_owned())),
         (Some(_), None) => Err("the Idempotency-Key of a create is 1 to 128 visible ASCII bytes"),
         (None, Some(id)) if mutation_log::DatabaseId::from_hex(id).is_ok() => {
             Ok(owned::Source::Join(id.to_owned()))
         }
-        (None, Some(_)) => Err("databaseId is a 64-hex database id"),
+        (None, Some(_)) => Err("database is a 64-hex database id"),
     }
 }
 
 fn valid_create_key(key: &str) -> bool {
-    (1..=crate::database_birth::MAX_CREATE_KEY).contains(&key.len())
+    (1..=crate::database_creation::MAX_CREATE_KEY).contains(&key.len())
         && key.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
-/// `GET /api/databases`: every database of this node.
-pub(super) async fn list(ctx: &AccessContext, host: &Host) -> Result<DatabasesListReply, Error> {
+/// `GET /api/v2/databases`: every database of this node.
+pub(super) async fn list(host: &Host) -> Result<DatabasesListReply, Error> {
     let mut databases = Vec::new();
     for entry in &host.owned.rows() {
         databases.push(describe_entry(host, entry).await);
     }
     Ok(DatabasesListReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
+        next_cursor: None,
         databases,
-        contact: None,
-        recipient_public_key: None,
     })
 }
 
@@ -135,17 +126,19 @@ fn api_role(role: mutation_log::Role) -> lastdb_api::Role {
     }
 }
 
-/// `POST /api/databases/accept`: register a database from a share link.
+/// `POST /api/v2/databases/accept`: register a database from a share link.
 pub(super) async fn accept(
     body: AcceptDatabaseLinkRequest,
-    ctx: &AccessContext,
     host: &Host,
 ) -> Result<DatabasesDatabaseReply, Error> {
     if body.link.len() > LINK_LIMIT {
         return Err(HostError::new(lastdb_api::ErrorCode::InvalidRequest, "invalid link").into());
     }
-    let Ok(opened) = crate::share_link::open(&body.link) else {
-        return Err(HostError::new(lastdb_api::ErrorCode::InvalidRequest, "invalid link").into());
+    let opened = match crate::share_link::open(&body.link) {
+        Ok(opened) => opened,
+        Err(message) => {
+            return Err(HostError::new(lastdb_api::ErrorCode::InvalidRequest, message).into());
+        }
     };
     let creating = host.owned.lock_creating().await;
     match host
@@ -164,11 +157,7 @@ pub(super) async fn accept(
             }
             crate::log_sync::wake_retry_now();
             let database = describe_entry(host, &entry).await;
-            Ok(DatabasesDatabaseReply {
-                ok: true,
-                user_hash: ctx.user_id.clone(),
-                database,
-            })
+            Ok(DatabasesDatabaseReply { database })
         }
         Err(error) => Err(fail(error)),
     }
@@ -184,10 +173,10 @@ fn row(entry: &Entry) -> DatabasesListItem {
 }
 
 async fn received_row(host: &Host, entry: &Entry, owner: &str) -> DatabasesListItem {
-    let ready = Box::pin(crate::log_sync::holds_birth(host, &entry.id)).await;
+    let ready = Box::pin(crate::log_sync::holds_creation(host, &entry.id)).await;
     DatabasesListItem {
         id: entry.id.clone(),
-        publisher: Some(owner.to_owned()),
+        owner: Some(owner.to_owned()),
         name: entry.name.clone(),
         state: if ready {
             DatabaseRowState::Ready

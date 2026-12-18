@@ -13,12 +13,30 @@ pub const CLOUD_CONNECT_SCHEMA: &str = "lastdb.native-backup-connect.v1";
 /// `schema` of [`CloudCredentialsRecoveryJson`].
 pub const CREDENTIALS_RECOVERY_SCHEMA: &str = "lastdb.credentials-recovery.v1";
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct CloudDatabasesJson {
+    pub account_id: String,
+    pub databases: Vec<CloudDatabaseJson>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct CloudDatabaseJson {
+    pub database_id: String,
+    pub name: String,
+    pub state: String,
+    pub delete_after_ms: u64,
+    pub billing_after_ms: u64,
+}
+
 /// `lastdb cloud payment status --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudPaymentStatusJson {
-    pub ok: bool,
     pub account_id: String,
     pub environment: String,
     pub configured: bool,
@@ -33,9 +51,8 @@ pub struct CloudPaymentStatusJson {
 /// Stripe URL to open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudPaymentUrlJson {
-    pub ok: bool,
     /// The account of the saved credentials; null when they name none.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub account_id: Option<String>,
@@ -52,11 +69,10 @@ pub struct CloudPaymentUrlJson {
 /// file. Nothing secret is printed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudBackupInitJson {
     /// Always [`BACKUP_INIT_SCHEMA`].
     pub schema: String,
-    pub ok: bool,
     pub environment: String,
     pub account_id: String,
     pub home: String,
@@ -71,11 +87,10 @@ pub struct CloudBackupInitJson {
 /// `lastdb cloud connect --json`: this home is enrolled and its credentials are saved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudConnectJson {
     /// Always [`CLOUD_CONNECT_SCHEMA`].
     pub schema: String,
-    pub ok: bool,
     pub environment: String,
     pub account_id: String,
     pub home: String,
@@ -114,9 +129,8 @@ pub struct CloudConnectJson {
 /// `lastdb cloud connect --existing --json`: an existing account's API key is saved on this home.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudConnectExistingJson {
-    pub ok: bool,
     pub environment: String,
     pub account_id: String,
     pub credentials_saved: bool,
@@ -147,9 +161,8 @@ pub struct CloudConnectExistingJson {
 /// `lastdb cloud restore --json`: the databases restored into a new home.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudRestoreJson {
-    pub ok: bool,
     pub databases: Vec<CloudRestoredDatabase>,
     /// The peak resident memory of the restore, where the system reports it; null elsewhere.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
@@ -160,10 +173,10 @@ pub struct CloudRestoreJson {
 /// One database of [`CloudRestoreJson`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudRestoredDatabase {
-    pub database_id: String,
-    /// Device streams read, not counting the stream of the birth.
+    pub database: String,
+    /// Device streams read, not counting the creation stream.
     pub devices: u64,
     /// The highest sequence number applied.
     pub through: u64,
@@ -177,9 +190,9 @@ pub struct CloudRestoredDatabase {
 /// The snapshot of a [`CloudRestoredDatabase`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudRestoredSnapshot {
-    pub snapshot_seq: u64,
+    pub seq: u64,
     pub files: u64,
     pub bytes: u64,
     pub streams: u64,
@@ -190,14 +203,13 @@ pub struct CloudRestoredSnapshot {
 /// secret is printed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudCredentialsRecoveryJson {
     /// Always [`CREDENTIALS_RECOVERY_SCHEMA`].
     pub schema: String,
-    pub ok: bool,
     pub environment: String,
     pub account_id: String,
-    pub device_id: String,
+    pub stream: String,
     pub credentials_only: bool,
     pub cloud_sync_off: bool,
     pub data_directory_created: bool,
@@ -209,6 +221,7 @@ pub struct CloudCredentialsRecoveryJson {
 /// Register this module's output types in the owner OpenAPI document.
 #[cfg(feature = "schema")]
 pub(crate) fn register_schemas(generator: &mut schemars::SchemaGenerator) {
+    let _ = generator.subschema_for::<CloudDatabasesJson>();
     let _ = generator.subschema_for::<CloudPaymentStatusJson>();
     let _ = generator.subschema_for::<CloudPaymentUrlJson>();
     let _ = generator.subschema_for::<CloudBackupInitJson>();

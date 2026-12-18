@@ -42,7 +42,7 @@ fn newest_candidate<'a>(
 pub(crate) fn status_line(home: &Path) -> String {
     let paths = Paths::new(home);
     let Some(running) = running_of(&paths) else {
-        return "Upgrade: not set up (run 'lastdb service install', or 'lastdb service adopt --label <label>' for an existing job)".into();
+        return "Upgrade: not set up (run 'lastdb setup')".into();
     };
     let (cfg, _) = Config::load(&paths).unwrap_or_else(|_| (Config::defaults(), false));
     if let Some(last) = state::last_history(&paths) {
@@ -201,10 +201,16 @@ pub(super) fn report(paths: &Paths, cfg: &Config, configured: bool) -> UpgradeSt
     }
 }
 
+/// An RFC 3339 time of the upgrade history as milliseconds since the Unix epoch; `None` when it
+/// is empty or does not parse.
+fn epoch_ms(stamp: &str) -> Option<u64> {
+    parse_time(stamp).and_then(|time| u64::try_from(time.timestamp_millis()).ok())
+}
+
 fn attempt_json(entry: UpgradeHistoryEntry) -> UpgradeAttemptJson {
     UpgradeAttemptJson {
-        started_at: entry.started_at,
-        finished_at: entry.finished_at,
+        started_at_ms: epoch_ms(&entry.started_at).unwrap_or(0),
+        finished_at_ms: epoch_ms(&entry.finished_at),
         from: entry.from,
         to: entry.to,
         trigger: entry.trigger,
@@ -234,10 +240,10 @@ pub(super) fn print_report(v: &UpgradeStatusJson) {
     if let Some(w) = &v.stop_window {
         println!(
             "Stop window: {} s granted ({}), a clean stop needs up to {} s",
-            w.granted_secs
-                .map_or_else(|| "no limit".to_owned(), |n| n.to_string()),
+            w.granted_ms
+                .map_or_else(|| "no limit".to_owned(), |ms| (ms / 1000).to_string()),
             w.source,
-            w.needed_secs
+            w.needed_ms / 1000
         );
     }
     match &v.available {

@@ -8,7 +8,7 @@ use std::path::Path;
 use app_identity_crypto::DependencyRequirements;
 
 use super::{
-    catalog_candidates, install_consent, install_policy::InstallPolicy, print_pretty_json,
+    catalog_candidates, install_consent, install_policy::InstallPolicy,
     CatalogSource,
 };
 use crate::app_registry_index::{
@@ -37,7 +37,7 @@ pub(super) fn install(
     inactive: bool,
     ids: &[String],
     source: &CatalogSource,
-) -> Result<Vec<host::ManagedAppReceiptFile>, String> {
+) -> Result<Vec<host::InstallReceipt>, String> {
     let empty = BTreeMap::new();
     run_plan(
         home,
@@ -62,7 +62,7 @@ pub(super) fn upgrade(
     root_channels: &BTreeMap<String, String>,
     root_indexes: &BTreeMap<String, String>,
     trust_out: &mut super::revocation_enforce::TrustLinks,
-) -> Result<Vec<host::ManagedAppReceiptFile>, String> {
+) -> Result<Vec<host::InstallReceipt>, String> {
     run_plan(
         home,
         &PlanRequest {
@@ -92,7 +92,7 @@ fn run_plan(
     home: &Path,
     req: &PlanRequest<'_>,
     trust_out: Option<&mut super::revocation_enforce::TrustLinks>,
-) -> Result<Vec<host::ManagedAppReceiptFile>, String> {
+) -> Result<Vec<host::InstallReceipt>, String> {
     let policy = InstallPolicy::new(req.consent.excluded)?;
     policy.check_roots(req.ids)?;
     super::lifecycle::one_app_for_publisher(req.consent.publisher, req.ids.len())?;
@@ -215,12 +215,12 @@ fn dependency_ids(
     Ok(ids)
 }
 
-type PreparedSet = (Vec<transaction::Prepared>, Vec<host::ManagedAppReceiptFile>);
+type PreparedSet = (Vec<transaction::Prepared>, Vec<host::InstallReceipt>);
 
 fn prepare_selected(
     home: &Path,
     selected: &[crate::app_registry_index::Resolution],
-    installed: &BTreeMap<String, host::ManagedAppReceiptFile>,
+    installed: &BTreeMap<String, host::InstallReceipt>,
     roots: &BTreeSet<String>,
     inactive: TargetInactive,
     publisher: Option<&str>,
@@ -245,8 +245,8 @@ fn prepare_selected(
         let is_root = roots.contains(&row.entry.app_id);
         if let Some(prior) = prior.filter(|p| {
             p.sha == row.entry.sha
-                && p.version == row.entry.app_version
-                && p.channel == row.entry.channel
+                && p.app_version == row.entry.app_version
+                && p.channel.name() == row.entry.channel
                 && (!is_root || p.index == expected_index)
                 && p.listing.source == row.entry.source
                 && p.inactive == target_inactive
@@ -299,7 +299,7 @@ pub(super) fn install_command(
     };
     let receipts = install(home, consent, inactive, ids, source)?;
     crate::origin_app::record_first_installed(home, ids, &receipts);
-    print_pretty_json(
+    crate::uds_client::print_items(
         &receipts
             .iter()
             .map(ReceiptExt::redacted)

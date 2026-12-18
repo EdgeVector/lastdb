@@ -9,7 +9,7 @@ use super::{fetch_url_capped, registry_http_client, validate_channel, IndexLocat
 
 impl IndexLocation {
     pub(super) fn releases_address(&self, channel: &str, api: u32) -> String {
-        let path = format!("{channel}/api/{api}/releases.signed.json");
+        let path = lastdb_cloud_api::registry::release_bundle_path(channel, api);
         match self {
             Self::Url { base, .. } => format!("{base}/{path}"),
             Self::Dir(dir) => dir.join(path).display().to_string(),

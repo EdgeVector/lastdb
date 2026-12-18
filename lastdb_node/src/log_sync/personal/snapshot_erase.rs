@@ -1,4 +1,4 @@
-//! `lastdb backup snapshot --erase-old-backup`: the first snapshot of a home copied with
+//! `lastdb cloud snapshot --erase-old-backup`: the first snapshot of a home copied with
 //! `lastdb home` erases the old home's copy on the relay first (`database.reset`).
 //!
 //! The request is a snapshot request like any other (`snapshot-request`), and
@@ -60,7 +60,7 @@ pub(super) fn later_request(home: &Path, database_id: &str) -> Option<Option<Str
 }
 
 /// The streams on the relay for the first snapshot. When the request `request` asked to erase,
-/// the publisher first erases what the relay holds of the database (the request is spent
+/// the owner first erases what the relay holds of the database (the request is spent
 /// whatever the answer), and the listing after it is the one returned.
 pub(super) async fn listed_after(
     ctx: &Ctx<'_>,
@@ -73,7 +73,7 @@ pub(super) async fn listed_after(
     }
     clear(&ctx.host.home, &ctx.database_id);
     client
-        .reset(&ctx.database_id, &ctx.publisher_hex, &streams)
+        .reset(&ctx.database_id, &ctx.owner_hex, &streams)
         .await?;
     // The copied home's start may have found the old streams behind and left a mark.
     super::catch_up::forget_behind_after_reset(ctx.host, &ctx.database_id)?;

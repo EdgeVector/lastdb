@@ -9,9 +9,7 @@ use crate::schema::types::{
 use crate::schema::SchemaError;
 use crate::storage::format::metadata::{ReplayStamp, SavedReplayFields};
 use lastdb_model::record_replacement::RecordTarget;
-use lastdb_model::record_value::{
-    DroppedOnRead, InlineFile, InlineWrite, RecordMeta, StoredRecord,
-};
+use lastdb_model::record_value::{InlineFile, InlineWrite, RecordMeta, StoredRecord};
 use std::collections::HashMap;
 
 /// Whether the record holds an external file after `mutation` applies on top of `live`.
@@ -43,18 +41,18 @@ pub(super) fn saved_from_mutation(
     let writer = mutation
         .writer
         .clone()
-        .unwrap_or_else(|| stamp.writer_key.clone());
+        .unwrap_or_else(|| stamp.signer.clone());
     let created_by = live
         .and_then(|r| r.created_by.clone())
         .or_else(|| Some(writer.clone()));
     Ok(SavedReplayFields {
         fields,
-        old_alternates: DroppedOnRead,
         writer,
         created_by,
         meta: replacement_metadata(mutation),
-        ordering_ms: Some(stamp.ordering_ms),
+        time_ms: Some(stamp.time_ms),
         inline_file,
+        extra: disk_format::dto_store::UnknownMembers::new(),
     })
 }
 
@@ -69,15 +67,15 @@ pub(super) fn saved_from_live(
         .unwrap_or_else(|| fallback_writer.to_owned());
     SavedReplayFields {
         fields: live.fields.clone(),
-        old_alternates: DroppedOnRead,
         writer,
         created_by: live.created_by.clone(),
         meta: live
             .meta
             .clone()
             .and_then(RecordMeta::drop_reserved_authors),
-        ordering_ms: Some(live.stamp.authored_at_ms),
+        time_ms: Some(live.stamp.time_ms),
         inline_file,
+        extra: disk_format::dto_store::UnknownMembers::new(),
     }
 }
 
@@ -114,7 +112,7 @@ pub(super) fn mutation_from_saved(
     }
     mutation.writer = Some(saved.writer.clone());
     mutation.copied_authorship = Some((saved.created_by.clone(), Some(saved.writer.clone())));
-    mutation.imported_written_at = saved.ordering_ms.map(|ms| ms.saturating_mul(1_000_000));
+    mutation.imported_written_at = saved.time_ms.map(|ms| ms.saturating_mul(1_000_000));
     mutation.inline_write = saved.inline_file.clone().map(InlineWrite::Put);
     mutation
 }

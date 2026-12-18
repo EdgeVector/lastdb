@@ -29,6 +29,8 @@ pub enum Error {
     ReadBudgetExceeded,
     /// A mutation cannot reserve its bounded write resources.
     WriteCapacity(String),
+    /// The bytes are of a later version than this build reads: not damage.
+    NeedsNewer(String),
 }
 
 impl fmt::Display for Error {
@@ -41,6 +43,7 @@ impl fmt::Display for Error {
             Self::HomeBusy(s) => write!(f, "home busy: {s}"),
             Self::ReadBudgetExceeded => f.write_str("read resource limit exceeded"),
             Self::WriteCapacity(s) => write!(f, "write capacity unavailable: {s}"),
+            Self::NeedsNewer(s) => write!(f, "this store needs a newer LastDB: {s}"),
         }
     }
 }
@@ -141,8 +144,6 @@ pub(crate) mod frame {
     use crate::{Error, Result};
     use aes_gcm::aead::{AeadInPlace, KeyInit};
     use aes_gcm::{Aes256Gcm, Nonce, Tag};
-    use hkdf::Hkdf;
-    use sha2::Sha256;
     use std::io;
     use uuid::Uuid;
     use zeroize::{Zeroize, Zeroizing};
@@ -163,12 +164,13 @@ pub(crate) mod frame {
         Error::Corrupt(msg.into())
     }
 
+    /// The key of one block: `derive(store key, "store.block", chunk id)`.
     fn chunk_key(data_key: &[u8; 32], chunk_uuid: Uuid) -> Result<Zeroizing<[u8; 32]>> {
-        let mut out = Zeroizing::new([0u8; 32]);
-        Hkdf::<Sha256>::new(Some(chunk_uuid.as_bytes()), data_key)
-            .expand(disk_format::crypto::FRAME_KEY_INFO, out.as_mut())
-            .map_err(|_| Error::Config("hkdf expand failed".into()))?;
-        Ok(out)
+        Ok(unified_crypto::derive(
+            data_key,
+            disk_format::crypto::STORE_BLOCK_LABEL,
+            chunk_uuid.as_bytes(),
+        ))
     }
 
     fn nonce_for(counter: u64) -> [u8; 12] {
@@ -178,11 +180,22 @@ pub(crate) mod frame {
     }
 
     fn decode_header(bytes: &[u8; HEADER_SIZE]) -> Result<(Uuid, u64, usize, u8)> {
-        if bytes[..4] != MAGIC || bytes[4] != VERSION || bytes[5] & !FLAG_ZSTD != 0 {
+        if bytes[..4] != MAGIC {
             return Err(Error::AeadAuthFail);
         }
-        let counter = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
-        let len = usize::try_from(u64::from_le_bytes(bytes[24..32].try_into().unwrap()))
+        // S3: another block version or an unknown flag is a later layout, not damage.
+        if bytes[4] != VERSION || bytes[5] & !FLAG_ZSTD != 0 {
+            return Err(Error::NeedsNewer(format!(
+                "a block has version {} and flags {:#04x}",
+                bytes[4], bytes[5]
+            )));
+        }
+        // Reserved bytes are zero; a reader requires it.
+        if bytes[6..16] != [0; 10] {
+            return Err(corrupt("reserved block header bytes are not zero"));
+        }
+        let counter = u64::from_be_bytes(bytes[16..24].try_into().unwrap());
+        let len = usize::try_from(u64::from_be_bytes(bytes[24..32].try_into().unwrap()))
             .map_err(|_| corrupt("frame payload length too large"))?;
         let id =
             Uuid::from_slice(&bytes[32..48]).map_err(|e| Error::Corrupt(format!("uuid: {e}")))?;
@@ -218,7 +231,7 @@ pub(crate) mod frame {
             );
             let saved = payload.len().saturating_sub(compressed.len() + LEN_BYTES);
             if saved >= 64 && saved * 10 >= payload.len() {
-                stored.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+                stored.extend_from_slice(&(payload.len() as u64).to_be_bytes());
                 stored.extend_from_slice(&compressed);
                 flag = FLAG_ZSTD;
             }
@@ -230,8 +243,8 @@ pub(crate) mod frame {
         header[..4].copy_from_slice(&MAGIC);
         header[4] = VERSION;
         header[5] = flag;
-        header[16..24].copy_from_slice(&ctr.to_le_bytes());
-        header[24..32].copy_from_slice(&(stored.len() as u64).to_le_bytes());
+        header[16..24].copy_from_slice(&ctr.to_be_bytes());
+        header[24..32].copy_from_slice(&(stored.len() as u64).to_be_bytes());
         header[32..48].copy_from_slice(id.as_bytes());
         let Ok(tag) = new_cipher(key, id)?.encrypt_in_place_detached(
             Nonce::from_slice(&nonce),
@@ -289,7 +302,7 @@ pub(crate) mod frame {
         let payload = Zeroizing::new(payload);
         let raw_len = payload
             .first_chunk::<LEN_BYTES>()
-            .map(|s| u64::from_le_bytes(*s));
+            .map(|s| u64::from_be_bytes(*s));
         let expected = raw_len
             .and_then(|n| usize::try_from(n).ok())
             .filter(|&n| n <= max_plain_bytes.min(MAX_DECOMPRESSED_FRAME_BYTES))

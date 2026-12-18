@@ -1,11 +1,11 @@
-//! `POST /v1/x/databases` requests (all 14 actions) and the reply type of each action.
+//! `POST /app/v6/x/databases` requests (all 14 actions) and the reply type of each action.
 
 use serde::{Deserialize, Serialize};
 
 use crate::databases_reply::{
     DatabasesBootstrapRelayReply, DatabasesDatabaseReply, DatabasesGrantReply,
     DatabasesGrantsReply, DatabasesHeadsReply, DatabasesListReply, DatabasesRelaysReply,
-    DatabasesShareLinkReply, DatabasesStatusReply,
+    DatabasesReply, DatabasesShareLinkReply, DatabasesStatusReply,
 };
 use crate::define_literal_tag;
 use crate::grantee::GranteeSelector;
@@ -14,22 +14,8 @@ use crate::schema_def::DatabasesSchema;
 use crate::sdk_routes::SchemasListReply;
 use crate::tags::Role;
 use crate::types::DatabaseSelector;
-use crate::unions::{action_replies, tagged_union};
+use crate::unions::action_contract;
 
-define_literal_tag!(const ActionList = "list");
-define_literal_tag!(const ActionCreate = "create");
-define_literal_tag!(const ActionAccept = "accept");
-define_literal_tag!(const ActionSchemas = "schemas");
-define_literal_tag!(const ActionDeclareSchema = "declare_schema");
-define_literal_tag!(const ActionGrant = "grant");
-define_literal_tag!(const ActionRemoveMember = "remove_member");
-define_literal_tag!(const ActionGrants = "grants");
-define_literal_tag!(const ActionHeads = "heads");
-define_literal_tag!(const ActionRelays = "relays");
-define_literal_tag!(const ActionBootstrapRelay = "bootstrap_relay");
-define_literal_tag!(const ActionShareLink = "share_link");
-define_literal_tag!(const ActionWriteStatus = "write_status");
-define_literal_tag!(const ActionPublicationStatus = "publication_status");
 define_literal_tag!(const IntentCatalogSync = "catalog_sync");
 
 #[cfg(feature = "schema")]
@@ -72,19 +58,14 @@ impl schemars::JsonSchema for GrantPeriodMs {
     }
 }
 
-/// ttl_days or ttl_seconds, not both. It sits beside schema, not inside it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Retention of one schema. It sits beside schema, not inside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesRetention {
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub ttl_days: Option<u64>,
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub ttl_seconds: Option<u64>,
+    /// How long a record is kept, in milliseconds: at least one hour, at most 3650 days.
+    pub ttl_ms: u64,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
@@ -95,35 +76,34 @@ pub struct DatabasesRetention {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesListRequest {
     pub action: ActionList,
 }
 
-/// POST /api/databases. Every database is made the same way. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply.
+/// POST /api/v2/databases. Every database is made the same way. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesCreateRequest {
     pub action: ActionCreate,
     pub name: String,
-    /// A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After.
-    #[serde(
-        rename = "databaseId",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
+    /// A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 creation_pending with Retry-After.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     #[serde(deserialize_with = "crate::some")]
-    pub database_id: Option<String>,
+    pub database: Option<String>,
 }
 
-/// POST /api/databases/accept. Registers open material as a received signed_log database. This action has no database field. The token is opaque, not a URL. People may wrap it as a consent code.
+/// POST /api/v2/databases/accept. Registers open material as a received signed_log database. This action has no database field. The token is opaque, not a URL. An app may carry it inside its own message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesAcceptLinkRequest {
     pub action: ActionAccept,
-    /// Opaque lastdb-read-v1 token.
+    /// Opaque share link token (`lastdb-read-v2.`).
     pub link: String,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -131,10 +111,11 @@ pub struct DatabasesAcceptLinkRequest {
     pub name: Option<String>,
 }
 
-/// List the schemas of a database. The reply is the GET /api/schemas reply.
+/// List the schemas of a database. The reply is the GET /api/v2/schemas reply.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesSchemasRequest {
     pub action: ActionSchemas,
     #[serde(default, deserialize_with = "crate::some")]
@@ -155,6 +136,7 @@ pub struct DatabasesSchemasRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesDeclareRequest {
     pub action: ActionDeclareSchema,
     #[serde(default, deserialize_with = "crate::some")]
@@ -181,6 +163,7 @@ pub struct DatabasesDeclareRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesGrantRequest {
     pub action: ActionGrant,
     #[serde(default, deserialize_with = "crate::some")]
@@ -211,6 +194,7 @@ pub struct DatabasesGrantRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesRemoveMemberRequest {
     pub action: ActionRemoveMember,
     #[serde(default, deserialize_with = "crate::some")]
@@ -225,6 +209,7 @@ pub struct DatabasesRemoveMemberRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesGrantsRequest {
     pub action: ActionGrants,
     #[serde(default, deserialize_with = "crate::some")]
@@ -237,6 +222,7 @@ pub struct DatabasesGrantsRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesHeadsRequest {
     pub action: ActionHeads,
     #[serde(default, deserialize_with = "crate::some")]
@@ -249,6 +235,7 @@ pub struct DatabasesHeadsRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesRelaysRequest {
     pub action: ActionRelays,
     #[serde(default, deserialize_with = "crate::some")]
@@ -261,6 +248,7 @@ pub struct DatabasesRelaysRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesBootstrapRelayRequest {
     pub action: ActionBootstrapRelay,
     #[serde(default, deserialize_with = "crate::some")]
@@ -269,10 +257,11 @@ pub struct DatabasesBootstrapRelayRequest {
     pub database: Option<DatabaseSelector>,
 }
 
-/// POST /api/databases/{id}/share/link. Mint local open material from saved credentials and the home identity. Empty owner body. Does not call LastDB Cloud blob/bytes or share members. No cloud account is 409 no_cloud_account. Saved credentials that cannot be verified is 503 busy.
+/// POST /api/v2/databases/{id}/share/link. Mint local open material from saved credentials and the home identity. Empty owner body. Does not call LastDB Cloud blob/bytes or share members. No cloud account is 409 no_cloud_account. Saved credentials that cannot be verified is 503 busy.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesShareLinkRequest {
     pub action: ActionShareLink,
     #[serde(default, deserialize_with = "crate::some")]
@@ -281,10 +270,11 @@ pub struct DatabasesShareLinkRequest {
     pub database: Option<DatabaseSelector>,
 }
 
-/// POST /api/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the default database.
+/// POST /api/v2/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the default database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesWriteStatusRequest {
     pub action: ActionWriteStatus,
     #[serde(default, deserialize_with = "crate::some")]
@@ -299,52 +289,38 @@ pub struct DatabasesWriteStatusRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesPublicationStatusRequest {
     pub action: ActionPublicationStatus,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
-    pub entry_hash: String,
-    pub writer_seq: u64,
+    pub entry_id: String,
+    pub seq: u64,
 }
 
-tagged_union! {
-    /// One action, selected by action. A field from another action is invalid_request.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum DatabasesRequest by "action" {
-        List(DatabasesListRequest) = "list",
-        Create(DatabasesCreateRequest) = "create",
-        Accept(DatabasesAcceptLinkRequest) = "accept",
-        Schemas(DatabasesSchemasRequest) = "schemas",
-        DeclareSchema(DatabasesDeclareRequest) = "declare_schema",
-        Grant(DatabasesGrantRequest) = "grant",
-        RemoveMember(DatabasesRemoveMemberRequest) = "remove_member",
-        Grants(DatabasesGrantsRequest) = "grants",
-        Heads(DatabasesHeadsRequest) = "heads",
-        Relays(DatabasesRelaysRequest) = "relays",
-        BootstrapRelay(DatabasesBootstrapRelayRequest) = "bootstrap_relay",
-        ShareLink(DatabasesShareLinkRequest) = "share_link",
-        WriteStatus(DatabasesWriteStatusRequest) = "write_status",
-        PublicationStatus(DatabasesPublicationStatusRequest) = "publication_status",
+action_contract! {
+    request {
+        /// One action, selected by action. A field from another action is invalid_request.
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum DatabasesRequest by "action" {
+            List(DatabasesListRequest) = ActionList("list") => DatabasesListReply as List,
+            Create(DatabasesCreateRequest) = ActionCreate("create") => DatabasesDatabaseReply as Database,
+            Accept(DatabasesAcceptLinkRequest) = ActionAccept("accept") => DatabasesDatabaseReply as Database,
+            Schemas(DatabasesSchemasRequest) = ActionSchemas("schemas") => SchemasListReply as Schemas,
+            DeclareSchema(DatabasesDeclareRequest) = ActionDeclareSchema("declare_schema") => AppDeclareSchemaReply as Declare,
+            Grant(DatabasesGrantRequest) = ActionGrant("grant") => DatabasesGrantReply as Grant,
+            RemoveMember(DatabasesRemoveMemberRequest) = ActionRemoveMember("remove_member") => DatabasesGrantReply as Grant,
+            Grants(DatabasesGrantsRequest) = ActionGrants("grants") => DatabasesGrantsReply as Grants,
+            Heads(DatabasesHeadsRequest) = ActionHeads("heads") => DatabasesHeadsReply as Heads,
+            Relays(DatabasesRelaysRequest) = ActionRelays("relays") => DatabasesRelaysReply as Relays,
+            BootstrapRelay(DatabasesBootstrapRelayRequest) = ActionBootstrapRelay("bootstrap_relay") => DatabasesBootstrapRelayReply as BootstrapRelay,
+            ShareLink(DatabasesShareLinkRequest) = ActionShareLink("share_link") => DatabasesShareLinkReply as ShareLink,
+            WriteStatus(DatabasesWriteStatusRequest) = ActionWriteStatus("write_status") => DatabasesStatusReply as Status,
+            PublicationStatus(DatabasesPublicationStatusRequest) = ActionPublicationStatus("publication_status") => DatabasesGrantReply as Grant,
+        }
     }
-}
-
-action_replies! {
     /// `(action, request schema name, reply schema name)` for every databases action.
-    pub const DATABASES_ACTION_REPLIES;
-    DatabasesListRequest = "list" => DatabasesListReply,
-    DatabasesCreateRequest = "create" => DatabasesDatabaseReply,
-    DatabasesAcceptLinkRequest = "accept" => DatabasesDatabaseReply,
-    DatabasesSchemasRequest = "schemas" => SchemasListReply,
-    DatabasesDeclareRequest = "declare_schema" => AppDeclareSchemaReply,
-    DatabasesGrantRequest = "grant" => DatabasesGrantReply,
-    DatabasesRemoveMemberRequest = "remove_member" => DatabasesGrantReply,
-    DatabasesGrantsRequest = "grants" => DatabasesGrantsReply,
-    DatabasesHeadsRequest = "heads" => DatabasesHeadsReply,
-    DatabasesRelaysRequest = "relays" => DatabasesRelaysReply,
-    DatabasesBootstrapRelayRequest = "bootstrap_relay" => DatabasesBootstrapRelayReply,
-    DatabasesShareLinkRequest = "share_link" => DatabasesShareLinkReply,
-    DatabasesWriteStatusRequest = "write_status" => DatabasesStatusReply,
-    DatabasesPublicationStatusRequest = "publication_status" => DatabasesGrantReply,
+    pub const DATABASES_ACTION_REPLIES -> DatabasesReply;
 }

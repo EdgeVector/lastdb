@@ -5,30 +5,43 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::http::HeaderMap;
+use axum::http::header::HOST;
+use axum::http::uri::Authority;
+use axum::http::{HeaderMap, Uri};
 use relay_protocol::{headers, RequestHeaders};
 
-use crate::error::{ApiError, ApiResult};
+use crate::error::ApiResult;
 
 /// Verified caller of one relay request.
 pub(crate) use relay_protocol::VerifiedCaller as Caller;
 
 /// Verify the protocol's request headers ([`relay_protocol::headers`]) over the raw request body
 /// for `path`. Enforces weak-key rejection, strict 86-char unpadded base64url signatures, and
-/// `±SKEW_SECS` timestamp skew through [`relay_protocol::verify_request`].
-pub(crate) fn verify_request(map: &HeaderMap, path: &str, body: &[u8]) -> ApiResult<Caller> {
+/// `±SKEW_SECS` timestamp skew through [`relay_protocol::verify_request`]. The host the
+/// signature covers is the `Host` header of the request (or the authority of its URI): this
+/// relay runs on one local address, so the host a client reached it at is the one it serves.
+pub(crate) fn verify_request(
+    map: &HeaderMap,
+    uri: &Uri,
+    path: &str,
+    body: &[u8],
+) -> ApiResult<Caller> {
     let get = |name: &str| map.get(name).and_then(|v| v.to_str().ok());
+    let host = get(HOST.as_str())
+        .or_else(|| uri.authority().map(Authority::as_str))
+        .unwrap_or_default();
     let hdrs = RequestHeaders {
         protocol: get(headers::PROTOCOL),
-        node_key: get(headers::NODE_KEY),
+        signer: get(headers::SIGNER),
         database_id: get(headers::DATABASE_ID),
-        device_id: get(headers::DEVICE_ID),
-        issued_at: get(headers::ISSUED_AT),
+        issued_at_secs: get(headers::ISSUED_AT_SECS),
         nonce: get(headers::NONCE),
         signature: get(headers::SIGNATURE),
     };
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    relay_protocol::verify_request(&hdrs, path, body, now_secs).map_err(ApiError::from)
+    Ok(relay_protocol::verify_request(
+        &hdrs, host, path, body, now_secs,
+    )?)
 }

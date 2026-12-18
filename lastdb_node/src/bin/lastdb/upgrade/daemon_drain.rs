@@ -1,4 +1,4 @@
-//! Step 4 of `lastdb upgrade`: `POST /api/system/prepare-stop` and its cancel.
+//! Step 4 of `lastdb upgrade`: `POST /api/v2/system/prepare-stop` and its cancel.
 
 use std::path::Path;
 use std::time::Duration;
@@ -46,10 +46,11 @@ pub(in crate::upgrade) enum Drain {
     },
 }
 
-/// Step 4: `POST /api/system/prepare-stop`. The daemon refuses new writes and sends what
+/// Step 4: `POST /api/v2/system/prepare-stop`. The daemon refuses new writes and sends what
 /// the spool holds.
 pub(in crate::upgrade) fn prepare_stop(socket: &Path) -> Drain {
     let reply = Client::at(socket)
+        .any_build()
         .timeout(Duration::from_secs(180))
         .call::<SystemPrepareStopRoute>(&PrepareStopRequest::default());
     match reply {
@@ -105,6 +106,7 @@ fn drained_reply(reply: PrepareStopReply) -> Result<Drained, String> {
 /// is already gone, has nothing to cancel.
 pub(in crate::upgrade) fn cancel_stop(socket: &Path) {
     let _ = Client::at(socket)
+        .any_build()
         .timeout(SOCKET_TIMEOUT)
         .get::<SystemPrepareStopCancelRoute>();
 }

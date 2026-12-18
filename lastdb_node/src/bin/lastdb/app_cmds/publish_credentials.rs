@@ -3,6 +3,9 @@
 use super::registry_not_found::app_not_found;
 use app_identity_crypto::SigningKey;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use lastdb_cloud_api::decode::CloudReplyError;
+use lastdb_cloud_api::error::CloudErrorCode;
+use lastdb_cloud_api::route::{RegistryInspectRoute, RegistryPublishRoute, Route};
 use lastdb_node::cloud_backup_client::build_shared_http_client;
 use lastdb_node::net_error;
 use lastdb_node::profile::endpoints::{
@@ -224,12 +227,16 @@ pub(super) async fn post_publish(
     url: &str,
     api_key: &str,
     key_source: &str,
+    app_id: &str,
     req: &lastdb_cloud_api::registry::PublishAppRequest,
 ) -> Result<lastdb_cloud_api::registry::PublishAppResponse, String> {
+    if !crate::app_registry_index::valid_app_id(app_id) {
+        return Err("invalid app_id".into());
+    }
     let endpoint = reqwest::Url::parse(&format!(
         "{}{}",
         url.trim_end_matches('/'),
-        lastdb_cloud_api::registry::REGISTRY_APPS_PATH
+        lastdb_cloud_api::registry::REGISTRY_APP_RELEASES_PATH_TEMPLATE.replace("{app_id}", app_id)
     ))
     .map_err(|_| "invalid registry URL".to_owned())?;
     if endpoint.scheme() != "https" || endpoint.host_str().is_none() {
@@ -244,12 +251,12 @@ pub(super) async fn post_publish(
         .send()
         .await
         .map_err(net_error::context("registry publish request", &endpoint))?;
-    read_registry_json(
+    read_registry_json::<RegistryPublishRoute>(
         "registry publish",
         resp,
         &endpoint,
         key_source,
-        Some((url, api_key, req.app_id.as_str())),
+        Some((url, api_key, app_id)),
     )
     .await
 }
@@ -264,9 +271,9 @@ pub(super) async fn get_owned_app(
         return Err("invalid app_id".into());
     }
     let endpoint = reqwest::Url::parse(&format!(
-        "{}{}/{app_id}",
+        "{}{}",
         url.trim_end_matches('/'),
-        lastdb_cloud_api::registry::REGISTRY_APPS_PATH
+        lastdb_cloud_api::registry::REGISTRY_APP_PATH_TEMPLATE.replace("{app_id}", app_id)
     ))
     .map_err(|_| "invalid registry URL".to_owned())?;
     if endpoint.scheme() != "https" || endpoint.host_str().is_none() {
@@ -280,18 +287,28 @@ pub(super) async fn get_owned_app(
         .send()
         .await
         .map_err(net_error::context("registry owner read", &endpoint))?;
-    read_registry_json("registry owner read", resp, &endpoint, key_source, None).await
+    read_registry_json::<RegistryInspectRoute>(
+        "registry owner read",
+        resp,
+        &endpoint,
+        key_source,
+        None,
+    )
+    .await
 }
 
 /// Read a registry reply as its contract type. `publish` is `(url, api_key, app_id)`
 /// of a publish, so a stale-key refusal can name the current publisher key.
-pub(super) async fn read_registry_json<T: serde::de::DeserializeOwned>(
+pub(super) async fn read_registry_json<R: Route>(
     action: &str,
     resp: reqwest::Response,
     endpoint: &reqwest::Url,
     key_source: &str,
     publish: Option<(&str, &str, &str)>,
-) -> Result<T, String> {
+) -> Result<R::Reply, String>
+where
+    R::Reply: serde::de::DeserializeOwned,
+{
     if resp.status().is_redirection() || resp.url() != endpoint {
         return Err(format!("{action} request redirected unexpectedly"));
     }
@@ -302,33 +319,23 @@ pub(super) async fn read_registry_json<T: serde::de::DeserializeOwned>(
     )
     .await
     .map_err(|e| format!("failed to read registry response: {e}"))?;
-    if !status.is_success() {
-        if let Some(app) = app_not_found(status.as_u16(), &bytes, endpoint) {
-            return Err(format!(
-                "{}{app}' is registered to this account ({action}, HTTP 404)",
-                super::APP_NOT_FOUND_PREFIX
-            ));
-        }
-        let error = format_registry_error(action, status.as_u16(), &bytes, key_source);
-        if let Some((url, api_key, app_id)) =
-            publish.filter(|_| stale_publisher_key_response(status.as_u16(), &bytes))
-        {
-            return Err(stale_publisher_key_error(url, api_key, key_source, app_id, error).await);
-        }
-        return Err(error);
+    let refusal = match lastdb_cloud_api::decode::decode_json_reply::<R>(status.as_u16(), &bytes) {
+        Ok(reply) => return Ok(reply),
+        Err(refusal) => refusal,
+    };
+    if let Some(app) = app_not_found(&refusal, endpoint) {
+        return Err(format!(
+            "{}{app}' is registered to this account ({action}, HTTP {})",
+            super::APP_NOT_FOUND_PREFIX,
+            status.as_u16()
+        ));
     }
-    serde_json::from_slice(&bytes)
-        .map_err(|e| format!("{action} response did not match contract: {e}"))
-}
-
-fn stale_publisher_key_response(code: u16, bytes: &[u8]) -> bool {
-    code == 409
-        && serde_json::from_slice::<lastdb_cloud_api::auth::CloudApiError>(bytes)
-            .ok()
-            .is_some_and(|body| {
-                body.error.as_deref() == Some("Use the current publisher key")
-                    && body.check.as_deref() == Some("signature")
-            })
+    let error = format_registry_error(action, &refusal, key_source);
+    let stale = refusal.code() == Some(CloudErrorCode::StalePublisherKey);
+    if let Some((url, api_key, app_id)) = publish.filter(|_| stale) {
+        return Err(stale_publisher_key_error(url, api_key, key_source, app_id, error).await);
+    }
+    Err(error)
 }
 
 async fn stale_publisher_key_error(
@@ -352,31 +359,41 @@ fn valid_publisher_key(key: &str) -> bool {
     BASE64.decode(key).is_ok_and(|bytes| bytes.len() == 32)
 }
 
-fn format_registry_error(action: &str, code: u16, bytes: &[u8], key_source: &str) -> String {
-    let parsed = serde_json::from_slice::<lastdb_cloud_api::auth::CloudApiError>(bytes).ok();
-    let is_payment = lastdb_node::cloud::is_payment_subscription_error(code, bytes)
-        || (code == 403
-            && parsed.as_ref().is_some_and(|v| {
-                v.code.as_deref() == Some(lastdb_cloud_api::auth::PAID_ACCOUNT_REQUIRED_CODE)
-                    || v.field.as_deref() == Some("payment.subscription")
-            }));
-    if is_payment {
-        return format!(
-            "{action} failed (HTTP 403, key from {key_source}): {}",
-            lastdb_node::cloud::PAYMENT_REQUIRED_MESSAGE
-        );
+/// A publish check name the registry may send: a short word, safe to print.
+fn printable_check(name: &str) -> bool {
+    name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// What a person reads for a registry refusal. The closed code decides; the registry's own
+/// text is shown and never matched.
+fn format_registry_error(action: &str, refusal: &CloudReplyError, key_source: &str) -> String {
+    match refusal {
+        CloudReplyError::Shape => format!("{action} response did not match contract"),
+        CloudReplyError::Undeclared { status } => {
+            format!("{action} failed with HTTP status {status}, key from {key_source}")
+        }
+        CloudReplyError::Refused { status, error } => {
+            let text = match error.code {
+                CloudErrorCode::PaidAccountRequired => {
+                    Some(lastdb_node::cloud::PAYMENT_REQUIRED_MESSAGE)
+                }
+                _ => error.text(),
+            };
+            let code = error.code;
+            let check = error
+                .check
+                .as_deref()
+                .filter(|name| printable_check(name))
+                .map(|name| format!(", check {name}"))
+                .unwrap_or_default();
+            text.map_or_else(
+                || format!("{action} failed ({code}{check}, HTTP {status}, key from {key_source})"),
+                |msg| {
+                    format!(
+                        "{action} failed ({code}{check}, HTTP {status}, key from {key_source}): {msg}"
+                    )
+                },
+            )
+        }
     }
-    let detail = parsed.and_then(|v| {
-        v.error
-            .or(v.message)
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
-    });
-    let auth_ctx = matches!(code, 401 | 403)
-        .then(|| format!(", key from {key_source}"))
-        .unwrap_or_default();
-    detail.map_or_else(
-        || format!("{action} failed with HTTP status {code}{auth_ctx}"),
-        |msg| format!("{action} failed (HTTP {code}{auth_ctx}): {msg}"),
-    )
 }

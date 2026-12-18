@@ -17,7 +17,7 @@ pub enum IdError {
 pub struct Hex32(#[serde(with = "hex32_serde")] [u8; 32]);
 
 impl Hex32 {
-    /// All-zero value (genesis `prev_hash`).
+    /// All-zero value (genesis `prev`).
     pub const ZERO: Self = Self([0u8; 32]);
 
     /// Wrap raw bytes.
@@ -122,16 +122,16 @@ pub type NodeKey = Hex32;
 /// Self-certifying database id (db public key) as lowercase hex.
 pub type DatabaseId = Hex32;
 /// SHA-256 digest / entry hash as lowercase hex.
-pub type EntryHash = Hex32;
+pub type EntryId = Hex32;
 
 /// Device stream id: 64 lowercase hex characters, 32 bytes in signed material.
-pub type DeviceId = Hex32;
+pub type StreamId = Hex32;
 
-/// Stream identity: one hash chain per `(node_key, device_id)`.
+/// Stream identity: one hash chain per `(signer, stream)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct StreamId {
+pub struct SignerStream {
     /// Writer node public key.
-    pub node_key: NodeKey,
+    pub signer: NodeKey,
     /// Device id for this stream.
-    pub device_id: DeviceId,
+    pub stream: StreamId,
 }

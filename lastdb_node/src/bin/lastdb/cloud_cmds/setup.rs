@@ -4,19 +4,17 @@ use super::{
     print_backup, print_connect_guidance, read_stdin_no_control, wake_and_check_restart,
     BackupConnectArgs, BackupInitArgs,
 };
-use cloud_backup_protocol::{AccountId, Id};
 use fold_db::security::Ed25519KeyPair;
 use lastdb_api::cli::cloud::{
     CloudBackupInitJson, CloudConnectExistingJson, CloudConnectJson, BACKUP_INIT_SCHEMA,
     CLOUD_CONNECT_SCHEMA,
 };
-use lastdb_node::cloud::{
-    register_native_device, SavedConnection, SavedCredentials, CLOUD_CREDENTIALS_FILE,
-};
+use lastdb_cloud_api::scalar::AccountId;
+pub(super) use lastdb_node::cloud::{canonical_backup_endpoint, encode_connected_credentials};
+use lastdb_node::cloud::{register_native_device, SavedCredentials, CLOUD_CREDENTIALS_FILE};
 use lastdb_node::host::{user_hash_from_pubkey, IDENTITY_KEY_FILE};
 use lastdb_node::offline_home::Directory;
 use lastdb_node::profile::endpoints::{cloud_api_url_for, Environment};
-use rand::RngCore;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
@@ -103,7 +101,6 @@ fn initialize(
     print_backup(
         &CloudBackupInitJson {
             schema: BACKUP_INIT_SCHEMA.to_owned(),
-            ok: true,
             environment: env.as_str().to_owned(),
             account_id: account,
             home: destination.to_string_lossy().into_owned(),
@@ -118,55 +115,7 @@ fn initialize(
     )
 }
 
-pub(super) fn canonical_backup_endpoint(env: Environment) -> Result<String, String> {
-    let url = cloud_api_url_for(env);
-    if url.is_empty() {
-        return Err(lastdb_node::profile::endpoints::dev_setting_not_configured(
-            env,
-            "LastDB Cloud API URL",
-        ));
-    }
-    lastdb_node::cloud_backup_client::canonical_backup_endpoint(url).map_err(|e| e.to_string())
-}
-
-pub(super) fn encode_connected_credentials(
-    env: Environment,
-    account_id: &AccountId,
-    api_key: String,
-    existing_home: Option<Id>,
-) -> Result<Zeroizing<Vec<u8>>, String> {
-    let endpoint = canonical_backup_endpoint(env)?;
-    let source_home = if let Some(id) = existing_home {
-        id
-    } else {
-        fresh_connection_home_id()?
-    };
-    let mut creds = SavedCredentials::new(cloud_api_url_for(env), api_key);
-    creds.connection = Some(SavedConnection {
-        account_id: account_id.clone(),
-        source_home,
-        environment: env.as_str().to_owned(),
-        endpoint,
-    });
-    creds
-        .to_json()
-        .map_err(|_| "cannot encode cloud credentials".into())
-}
-
-fn fresh_connection_home_id() -> Result<Id, String> {
-    for _ in 0..8 {
-        let mut seed = [0u8; 32];
-        rand::rngs::OsRng.fill_bytes(&mut seed);
-        let key = app_identity_crypto::SigningKey::from_bytes(&seed);
-        let hex = app_identity_crypto::hex_lower(&key.verifying_key().to_bytes());
-        if let Ok(id) = Id::try_from(hex) {
-            return Ok(id);
-        }
-    }
-    Err("cannot name this home".to_owned())
-}
-
-fn account_from_seed_bytes(seed: &[u8]) -> Result<(Ed25519KeyPair, AccountId), String> {
+pub(super) fn account_from_seed_bytes(seed: &[u8]) -> Result<(Ed25519KeyPair, AccountId), String> {
     let pair = Ed25519KeyPair::from_secret_key(seed).map_err(|_| "invalid native identity")?;
     let account_id = AccountId::try_from(user_hash_from_pubkey(&pair.public_key_base64())?)
         .map_err(|_| "invalid native account identity".to_owned())?;
@@ -175,7 +124,7 @@ fn account_from_seed_bytes(seed: &[u8]) -> Result<(Ed25519KeyPair, AccountId), S
 
 pub(super) fn daemon_socket(data_dir_explicit: bool, home: &Path) -> PathBuf {
     (!data_dir_explicit)
-        .then(|| std::env::var_os("LASTDB_SOCKET_PATH"))
+        .then(|| std::env::var_os(lastdb_api::limits::sockets::SOCKET_RULE.path_env))
         .flatten()
         .filter(|value| !value.is_empty())
         .and_then(|value| lastdb_node::profile::paths::expand_tilde_path(value).ok())
@@ -206,7 +155,6 @@ fn connect(
         let payment = prod_payment_guidance(env, &account_id, api_key, json);
         let out = CloudConnectJson {
             schema: CLOUD_CONNECT_SCHEMA.to_owned(),
-            ok: true,
             environment: env.as_str().to_owned(),
             account_id: account_id.as_str().to_owned(),
             home: home.to_string_lossy().into_owned(),
@@ -313,7 +261,6 @@ fn connect_existing(
     lastdb_node::log_sync::request_wake(home);
     let payment = prod_payment_guidance(env, &account_id, Some(api_key), json);
     let out = CloudConnectExistingJson {
-        ok: true,
         environment: env.as_str().to_owned(),
         account_id: account_id.as_str().to_owned(),
         credentials_saved: true,
@@ -363,31 +310,31 @@ fn prod_payment_guidance(
             ),
         )
         .ok()?;
-        if !(200..300).contains(&code) {
-            return None;
-        }
-        let parsed: lastdb_cloud_api::auth::PaymentStatusResponse =
-            serde_json::from_slice(&body).ok()?;
-        if !parsed.ok {
-            return None;
-        }
-        Some((parsed.status.trim().to_owned(), parsed.configured))
+        let parsed = lastdb_cloud_api::decode::decode_json_reply::<
+            lastdb_cloud_api::route::PaymentsStatusRoute,
+        >(code, &body)
+        .ok()?;
+        Some((parsed.status, parsed.configured))
     });
     let (sub_status, payment_required) = status.map_or((None, true), |(sub, configured)| {
-        let active = !configured || sub == lastdb_cloud_api::auth::PAYMENT_ACTIVE_STATUS;
-        (Some(sub), !active)
+        let active = !configured || sub == lastdb_cloud_api::auth::SubscriptionStatus::Active;
+        (Some(sub.as_str().to_owned()), !active)
     });
+    let guidance = if failed_payment(sub_status.as_deref()) {
+        lastdb_node::cloud::PAYMENT_FAILED_MESSAGE
+    } else {
+        lastdb_node::cloud::PAYMENT_REQUIRED_MESSAGE
+    };
     if !json && payment_required {
-        println!(
-            "Note: {} before prod cloud writes can sync.",
-            lastdb_node::cloud::PAYMENT_REQUIRED_MESSAGE
-        );
+        println!("Note: {guidance}");
     }
     PaymentGuidance {
         subscription_status: sub_status,
         payment_required: Some(payment_required),
-        next_step: payment_required.then(|| {
-            "run 'lastdb cloud payment checkout' to activate prod cloud writes".to_owned()
-        }),
+        next_step: payment_required.then(|| guidance.to_owned()),
     }
+}
+
+pub(super) fn failed_payment(status: Option<&str>) -> bool {
+    matches!(status, Some("past_due" | "unpaid"))
 }

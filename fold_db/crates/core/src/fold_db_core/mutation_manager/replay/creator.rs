@@ -157,7 +157,7 @@ impl MutationManager {
         let writer = live
             .updated_by
             .clone()
-            .unwrap_or_else(|| row.stamp.writer_key.clone());
+            .unwrap_or_else(|| row.stamp.signer.clone());
         self.apply_replay_record(schema, patched, &writer).await
     }
 }

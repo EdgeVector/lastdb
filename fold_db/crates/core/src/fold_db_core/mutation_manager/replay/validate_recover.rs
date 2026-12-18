@@ -100,10 +100,10 @@ impl MutationManager {
             return false;
         };
         let stamp = Stamp {
-            authored_at_ms: u64::MAX,
+            time_ms: u64::MAX,
             position: Position {
                 source_stream,
-                sequence: u64::MAX,
+                seq: u64::MAX,
             },
         };
         let mut stored = StoredRecord::replacement(replacement, stamp, None, false);

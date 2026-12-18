@@ -5,7 +5,7 @@ use std::path::Path;
 use fold_db::fold_db_core::mutation_manager::{ReplayStamp, ReplayStreamHead};
 use fold_db::record_value::InlineWrite;
 use fold_db::schema::types::{FileWrite, SchemaError};
-use mutation_log::{EntryHash, EntryHeader, SealOpener};
+use mutation_log::{EntryHeader, EntryId, SealOpener};
 
 use super::super::body::{RecordChange, RecordFile};
 use super::super::{files, Ctx};
@@ -14,10 +14,11 @@ use super::super::{files, Ctx};
 /// device id and the sequence number. This is the order of the store's stamp row.
 pub(in crate::log_sync::personal) fn stamp_of(header: &EntryHeader) -> ReplayStamp {
     ReplayStamp {
-        ordering_ms: header.lamport,
-        writer_key: header.node_key.to_hex(),
-        writer_device: header.device_id.to_hex(),
-        writer_seq: header.writer_seq,
+        time_ms: header.time_ms,
+        signer: header.signer.to_hex(),
+        stream: header.stream.to_hex(),
+        seq: header.seq,
+        extra: disk_format::dto_store::UnknownMembers::new(),
     }
 }
 
@@ -49,7 +50,7 @@ pub(in crate::log_sync::personal) fn clamp_member_order(order_ms: u64) -> u64 {
 /// Ordering timestamp passed to `observe_replay_time`:
 /// - On a non-owner member node, every remote entry (including owner entries) is clamped below
 ///   the member pre-spool skew ceiling so an owner with a fast clock cannot wedge the member's
-///   spool against the relay's 5-minute `entries.lamport` guard.
+///   spool against the relay's 5-minute `entries.time` guard.
 /// - On an owner node, owner entries are trusted as-is while non-owner member entries are clamped
 ///   to wall clock + 5 minutes.
 pub(super) fn observed_order(ctx: &Ctx<'_>, signer: mutation_log::NodeKey, order_ms: u64) -> u64 {
@@ -69,11 +70,11 @@ pub(in crate::log_sync::personal) fn observed_stamp_order(
     stamp: &ReplayStamp,
 ) -> u64 {
     if !ctx.may(mutation_log::Operation::DepositSegment) {
-        stamp.ordering_ms.min(local_member_replay_ceiling())
-    } else if stamp.writer_key == ctx.publisher_hex {
-        stamp.ordering_ms
+        stamp.time_ms.min(local_member_replay_ceiling())
+    } else if stamp.signer == ctx.owner_hex {
+        stamp.time_ms
     } else {
-        clamp_member_order(stamp.ordering_ms)
+        clamp_member_order(stamp.time_ms)
     }
 }
 
@@ -157,12 +158,12 @@ pub(in crate::log_sync::personal) fn prepare(
 /// The hash of an entry as the head row names it.
 pub(in crate::log_sync::personal) fn head_of(
     header: &EntryHeader,
-    hash: &EntryHash,
+    hash: &EntryId,
 ) -> ReplayStreamHead {
     ReplayStreamHead {
-        seq: header.writer_seq,
+        seq: header.seq,
         hash: hash.to_hex(),
-        order: header.lamport,
-        frozen: false,
+        time_ms: header.time_ms,
+        paused: false,
     }
 }

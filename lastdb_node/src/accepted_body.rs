@@ -5,9 +5,13 @@
 //! schema put or drop. A receiving device opens the envelope and reads that
 //! body here.
 
+use disk_format::dto_store::accepted_kind;
+use disk_format::dto_store::accepted_member;
+use disk_format::versions::ACCEPTED_BODY_VERSION;
 use fold_db::record_replacement::RecordTarget;
 use fold_db::record_value::{FileMarker, InlineFile, InlineWrite};
 use fold_db::schema::types::{CasExpectation, Mutation, MutationType, Schema};
+use serde::Deserialize;
 
 type AcceptedBody = fold_db::storage::disk_backup::accepted::AcceptedBody<'static>;
 
@@ -49,10 +53,46 @@ fn mutation_id_ok(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
-/// Read a canonical body.
+/// The members of a body read before the rest: they say whether this build can read it.
+#[derive(Deserialize)]
+struct Head {
+    #[serde(default)]
+    version: u16,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    crit: Vec<String>,
+}
+
+/// What this build does not understand of a body, read from `version`, `kind` and `crit`
+/// before any other member: a newer body version, a content kind, or a critical member. Such a
+/// body is not damage: a newer LastDB wrote it, and the stream that holds it waits for a build
+/// that reads it. A body that is not JSON, or whose first members are malformed, is not named
+/// here: [`parse`] refuses it as damage.
+pub(crate) fn not_understood(bytes: &[u8]) -> Option<String> {
+    let head: Head = serde_json::from_slice(bytes).ok()?;
+    if head.version > ACCEPTED_BODY_VERSION {
+        return Some(format!("sealed body version {}", head.version));
+    }
+    if !head.kind.is_empty() && !accepted_kind::known(&head.kind) {
+        return Some(format!("content kind {}", head.kind));
+    }
+    head.crit
+        .into_iter()
+        .find(|member| !accepted_member::known(member))
+        .map(|member| format!("critical member {member}"))
+}
+
+/// Batch replay and schema recovery also call this parser directly. A batch
+/// that sees an unfamiliar critical member must fall back to individual replay,
+/// where [`not_understood`] keeps the signed frame and holds the stream.
 pub(crate) fn parse(bytes: &[u8]) -> Result<AcceptedBody, String> {
     let body: AcceptedBody = serde_json::from_slice(bytes).map_err(|_| BAD.to_owned())?;
-    if body.version != disk_format::versions::ACCEPTED_BODY_VERSION
+    if body.version != ACCEPTED_BODY_VERSION
+        || body
+            .crit
+            .iter()
+            .any(|member| !accepted_member::known(member))
         || !mutation_id_ok(body.mutation_id.as_ref())
     {
         return Err(BAD.into());
@@ -62,12 +102,12 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<AcceptedBody, String> {
 
 /// The change of a body: a schema change or a record write.
 pub(crate) fn classify(body: &AcceptedBody) -> Result<Change, String> {
-    if body.schema.is_empty() || body.contribution.is_some() {
+    if body.schema.is_empty() {
         return Err(BAD.into());
     }
     match body.kind.as_ref() {
-        "schema" => schema_change(body).map(|change| Change::Schema(Box::new(change))),
-        "record" | "file" | "inline" => {
+        accepted_kind::SCHEMA => schema_change(body).map(|change| Change::Schema(Box::new(change))),
+        accepted_kind::RECORD | accepted_kind::FILE | accepted_kind::INLINE => {
             record_change(body).map(|change| Change::Record(Box::new(change)))
         }
         _ => Err(BAD.into()),
@@ -141,7 +181,7 @@ fn record_change(body: &AcceptedBody) -> Result<RecordChange, String> {
 
 fn record_file(body: &AcceptedBody) -> Result<RecordFile, String> {
     let Some(section) = &body.file else {
-        return if body.kind == "file" {
+        return if body.kind == accepted_kind::FILE {
             Err(BAD.into())
         } else {
             Ok(RecordFile::Keep)
@@ -153,13 +193,13 @@ fn record_file(body: &AcceptedBody) -> Result<RecordFile, String> {
             && section.size.is_none()
             && section.name.is_none()
             && section.media_type.is_none();
-        return if bare && body.kind != "file" {
+        return if bare && body.kind != accepted_kind::FILE {
             Ok(RecordFile::Clear)
         } else {
             Err(BAD.into())
         };
     }
-    if body.kind != "file" {
+    if body.kind != accepted_kind::FILE {
         return Err(BAD.into());
     }
     let marker = FileMarker {
@@ -179,7 +219,7 @@ fn record_file(body: &AcceptedBody) -> Result<RecordFile, String> {
 
 fn record_inline(body: &AcceptedBody, _file: &RecordFile) -> Result<Option<InlineWrite>, String> {
     let Some(section) = &body.inline_file else {
-        return if body.kind == "inline" {
+        return if body.kind == accepted_kind::INLINE {
             Err(BAD.into())
         } else {
             Ok(None)
@@ -188,7 +228,7 @@ fn record_inline(body: &AcceptedBody, _file: &RecordFile) -> Result<Option<Inlin
     // Inline may ride with a file write (kind "file") or stand alone (kind
     // "inline"). A plain record write does not carry an inline section.
     match body.kind.as_ref() {
-        "file" | "inline" => {}
+        accepted_kind::FILE | accepted_kind::INLINE => {}
         _ => return Err(BAD.into()),
     }
     if section.cleared {

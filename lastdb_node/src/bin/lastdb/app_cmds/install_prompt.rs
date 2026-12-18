@@ -21,7 +21,7 @@ pub(super) fn confirm(
         let from = p
             .prior
             .as_ref()
-            .map_or("not installed", |r| r.version.as_str());
+            .map_or("not installed", |r| r.app_version.as_str());
         eprintln!(
             "  {}{role}: {from} -> {} ({}, sha {})",
             p.row.entry.app_id, p.row.entry.app_version, p.row.entry.channel, p.row.entry.sha

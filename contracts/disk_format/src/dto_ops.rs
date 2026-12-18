@@ -36,18 +36,15 @@ pub struct UpgradeHistoryEntry {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct OpsCallSampleRow {
     pub caller: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub client: Option<String>,
     pub call: String,
-    #[serde(default)]
     pub count: u64,
-    #[serde(default)]
     pub total_ns: u64,
-    #[serde(default)]
     pub slowest_ns: u64,
-    #[serde(default)]
     pub items: u64,
-    #[serde(default)]
     pub refused: BTreeMap<String, u64>,
 }
 
@@ -56,13 +53,13 @@ pub struct OpsCallSampleRow {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct OpsSchemaSampleRow {
     pub caller: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub client: Option<String>,
     pub schema: String,
     pub op: String,
-    #[serde(default)]
     pub items: u64,
-    #[serde(default)]
     pub total_ns: u64,
 }
 
@@ -71,9 +68,7 @@ pub struct OpsSchemaSampleRow {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct OpsPhaseSample {
     pub phase: String,
-    #[serde(default)]
     pub total_ns: u64,
-    #[serde(default)]
     pub slowest_ns: u64,
 }
 
@@ -81,9 +76,7 @@ pub struct OpsPhaseSample {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct OpsWritePhasesSample {
-    #[serde(default)]
     pub writes: u64,
-    #[serde(default)]
     pub phases: Vec<OpsPhaseSample>,
 }
 
@@ -91,13 +84,9 @@ pub struct OpsWritePhasesSample {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct OpsCommitLogSample {
-    #[serde(default)]
     pub flushes: u64,
-    #[serde(default)]
     pub flush_micros: u64,
-    #[serde(default)]
     pub memory_commits: u64,
-    #[serde(default)]
     pub memory_bytes: u64,
 }
 
@@ -105,7 +94,9 @@ pub struct OpsCommitLogSample {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct OpsDatabaseSample {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "OpsCommitLogSample"))]
     pub commit_log: Option<OpsCommitLogSample>,
 }
 
@@ -114,32 +105,30 @@ pub struct OpsDatabaseSample {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct OpsHistorySample {
     pub ts: u64,
-    #[serde(default)]
     pub pid: u32,
-    #[serde(default)]
     pub start_ts: u64,
-    #[serde(default)]
     pub uptime_secs: u64,
-    #[serde(default)]
     pub interval_secs: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub build: Option<String>,
-    #[serde(default)]
     pub calls: Vec<OpsCallSampleRow>,
-    #[serde(default)]
     pub schemas: Vec<OpsSchemaSampleRow>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "OpsWritePhasesSample"))]
     pub write_phases: Option<OpsWritePhasesSample>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "OpsCommitLogSample"))]
     pub commit_log: Option<OpsCommitLogSample>,
-    #[serde(default)]
     pub databases: BTreeMap<String, OpsDatabaseSample>,
 }
 
-/// JSON payload inside authenticated checkpoint `<id>/data/disk-run/CAS_DELETE`.
+/// JSON payload inside authenticated checkpoint `<id>/data/records/CAS_DELETE`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct CasDeleteIntentFile {
     pub version: u16,
     pub main_home: String,
@@ -151,8 +140,8 @@ pub struct CasDeleteIntentFile {
     pub keys: Vec<String>,
 }
 
-/// On-disk phase tag inside `<id>/data/disk-run/NODE_CLEANUP`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// On-disk phase tag inside `<id>/data/records/NODE_CLEANUP`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum NodeCleanupPhaseFile {
@@ -166,21 +155,29 @@ pub enum NodeCleanupPhaseFile {
     Complete,
 }
 
-/// Frontier and generation boundary inside `<id>/data/disk-run/NODE_CLEANUP`.
+read_stored_enum!(NodeCleanupPhaseFile, "cleanup phase", {
+    "idle" => Idle,
+    "pending" => Pending,
+    "running" => Running,
+    "waiting_for_reads" => WaitingForReads,
+    "retrying" => Retrying,
+    "recovery_required" => RecoveryRequired,
+    "complete" => Complete,
+});
+
+/// Head and generation boundary inside `<id>/data/records/NODE_CLEANUP`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct NodeCleanupBoundaryFile {
-    pub main_frontier: u64,
-    pub cas_frontier: u64,
+    pub main_head: u64,
+    pub cas_head: u64,
     pub main_generation: u64,
     pub cas_generation: u64,
 }
 
-/// Per-store counters inside `<id>/data/disk-run/NODE_CLEANUP`.
+/// Per-store counters inside `<id>/data/records/NODE_CLEANUP`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct NodeCleanupHomeFile {
     pub tiered_runs: usize,
     pub merging_runs: usize,
@@ -188,26 +185,43 @@ pub struct NodeCleanupHomeFile {
     pub removed_files: u64,
 }
 
-/// Authenticated checkpoint JSON inside `<id>/data/disk-run/NODE_CLEANUP`.
+/// Authenticated checkpoint JSON inside `<id>/data/records/NODE_CLEANUP`.
 /// Decoupled from HTTP `NativeCleanupStatus` responses via explicit conversion.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct NodeCleanupFile {
     pub version: u32,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub request_id: Option<String>,
     pub phase: NodeCleanupPhaseFile,
     pub complete: bool,
     pub scope: String,
     pub main_home: String,
     pub cas_home: String,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub requested_at: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "NodeCleanupBoundaryFile"))]
     pub target: Option<NodeCleanupBoundaryFile>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub completed_at: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "NodeCleanupBoundaryFile"))]
     pub completed_through: Option<NodeCleanupBoundaryFile>,
     pub merge_steps_since_resume: u64,
     pub main: NodeCleanupHomeFile,
     pub cas: NodeCleanupHomeFile,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub last_error: Option<String>,
     pub backup_copies_excluded: bool,
     pub live_cas_orphan_repair_included: bool,
@@ -216,30 +230,55 @@ pub struct NodeCleanupFile {
 /// One file reference row inside encrypted `<id>/data/local-file-refs.enc`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct LocalFileRefEntryFile {
     pub path: String,
-    pub sha256: String,
+    pub blob_id: String,
     pub size_bytes: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub added_after_frontier: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub removed_after_frontier: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
+    pub added_after_head: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
+    pub removed_after_head: Option<u64>,
 }
 
 impl LocalFileRefEntryFile {
     #[must_use]
-    pub fn is_live_at(&self, frontier: u64) -> bool {
-        self.added_after_frontier.is_none_or(|f| frontier > f)
-            && self.removed_after_frontier.is_none_or(|f| frontier <= f)
+    pub fn is_live_at(&self, head: u64) -> bool {
+        self.added_after_head.is_none_or(|f| head > f)
+            && self.removed_after_head.is_none_or(|f| head <= f)
     }
 }
 
 /// Plaintext JSON inside AEAD-sealed `<id>/data/local-file-refs.enc`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct LocalFileRefsCatalogFile {
     pub version: u32,
     pub files: BTreeMap<String, LocalFileRefEntryFile>,
+}
+
+/// The upgrade policy in `<home>/upgrade/config.toml`.
+///
+/// The file is text, not JSON: one `key = value` line per member, a text value in double
+/// quotes, a number bare, and `#` starts a comment. A key this type does not name is refused.
+/// `service_label` has no line until a service is configured; every other member has one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct UpgradeConfigFile {
+    /// `stable` or `nightly`.
+    pub channel: String,
+    /// `off`, `check` or `apply`.
+    pub auto: String,
+    /// Local time, `HH:MM-HH:MM`.
+    pub window: String,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub service_label: Option<String>,
+    pub soak_secs: u64,
+    pub stop_timeout_secs: u64,
+    pub rss_limit_mb: u64,
 }

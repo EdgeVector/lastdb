@@ -28,7 +28,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, action: AppSkillsCommand) -> Result
                 skills::discover()?
             };
             if json {
-                print_pretty_json(&apps);
+                crate::uds_client::print_items(&apps);
             } else {
                 for app in apps {
                     for skill in app.skills {
@@ -57,7 +57,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, action: AppSkillsCommand) -> Result
                 let directory = source.join("skills").join(&entry.details.name);
                 print_pretty_json(&AppSkillShowJson {
                     app_id,
-                    app_version: receipt.version,
+                    app_version: receipt.app_version,
                     directory: Some(directory.display().to_string()),
                     markdown: entry.markdown,
                     sha: receipt.sha,

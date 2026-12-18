@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 
 use lastdb_api::{DatabasesRequest, SchemasListReply};
 
-use super::bad;
 use crate::exec::calling_app::active_app;
 use crate::exec::reply::HostError;
 
@@ -16,7 +15,8 @@ pub(super) fn authorize(bytes: &[u8]) -> Result<DatabasesRequest, HostError> {
     let parsed = serde_json::from_slice::<DatabasesRequest>(bytes);
     let Ok(DatabasesRequest::Schemas(schemas)) = &parsed else {
         super::require_extension("databases")?;
-        return parsed.map_err(|error| bad(format!("invalid databases body: {error}")));
+        return parsed
+            .map_err(|error| super::refused_body(format!("invalid databases body: {error}")));
     };
     if let Some(app) = active_app().filter(|app| !app.extensions.contains("databases")) {
         let no_reads = app.read.names().is_some_and(BTreeSet::is_empty);
@@ -24,11 +24,11 @@ pub(super) fn authorize(bytes: &[u8]) -> Result<DatabasesRequest, HostError> {
             super::require_extension("databases")?;
         }
     }
-    parsed.map_err(|error| bad(format!("invalid databases body: {error}")))
+    parsed.map_err(|error| super::refused_body(format!("invalid databases body: {error}")))
 }
 
 /// Admin callers keep the owner's reply; read-only callers see only granted names
-/// and never receive the owner's `user_hash`.
+/// and the count of those names.
 pub(super) fn restrict(mut reply: SchemasListReply) -> SchemasListReply {
     let Some(app) = active_app().filter(|app| !app.extensions.contains("databases")) else {
         return reply;
@@ -41,7 +41,6 @@ pub(super) fn restrict(mut reply: SchemasListReply) -> SchemasListReply {
         }
         allowed
     });
-    reply.user_hash.clear();
     reply.count = reply.schemas.len();
     reply
         .newer_identity_algo_schemas

@@ -261,7 +261,7 @@ impl QueryExecutor {
 fn computed_key<'a>(schema: &'a Schema, name: &str) -> Result<&'a ComputedKey, SchemaError> {
     schema
         .require_record_keys()?
-        .alternates
+        .marked
         .get(name)
         .and_then(|key| key.fields.as_ref())
         .ok_or_else(|| alternate_keys::invalid("alternate key is not declared"))

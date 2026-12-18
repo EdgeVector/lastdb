@@ -1,17 +1,15 @@
 """Round-9 app extension, automatic access-widening upgrade, reserved owner id, rotation, and upgrade proofs."""
 
-import base64
 from datetime import datetime, timezone
-import http.client
 import json
 from pathlib import Path
 import re
-import socket
 import sys
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from harness import send_unix_request  # noqa: E402
 from v1_records import contract  # noqa: E402
 from dev_session_security import sign_revocation_entry, sign_rotation_entry
 
@@ -19,6 +17,7 @@ MAILBOX_APP = "mailbox-managed"
 CONSENT_APP = "consent-app"
 ROT3_APP = "rot3-app"
 
+# The managed app under test speaks the socket API itself (no harness on its path).
 MAILBOX_APP_SCRIPT = """#!/usr/bin/env python3
 import base64, http.client, json, os, socket, sys
 
@@ -34,7 +33,7 @@ def post(payload):
     conn.sock.settimeout(15)
     conn.sock.connect(sock_path)
     try:
-        conn.request("POST", "/v1/x/mailbox", json.dumps(payload),
+        conn.request("POST", "/app/x/mailbox", json.dumps(payload),
                      {"Content-Type": "application/json", "X-LastDB-App": app_id})
         resp = conn.getresponse()
         return resp.status, json.loads(resp.read())
@@ -42,11 +41,11 @@ def post(payload):
         conn.close()
 
 st, ident = post({"action": "identity"})
-assert st == 200 and ident.get("ok") is True, f"identity failed: {st} {ident}"
+assert st == 200 and isinstance(ident.get("signer"), str), f"identity failed: {st} {ident}"
 st, signed = post({"action": "sign", "purpose": "managed-proof", "payload": {"n": 7}})
 assert st == 200 and "statement" in signed, f"sign failed: {st} {signed}"
 st, ver = post({"action": "verify", "purpose": "managed-proof", "statement": signed["statement"]})
-assert st == 200 and ver["signer"] == ident["node_key"] and ver["payload"] == {"n": 7}, ver
+assert st == 200 and ver["signer"] == ident["signer"] and ver["payload"] == {"n": 7}, ver
 st, cross = post({"action": "verify", "purpose": "owner-check", "statement": owner_stmt})
 assert st == 400, f"app verified owner-scoped statement: {st} {cross}"
 big_plain = base64.b64encode(b"x" * 70000).decode("ascii")
@@ -65,17 +64,10 @@ print("MAILBOX_MANAGED_OK")
 
 
 def _uds_post(sock_path, route, payload, headers=None):
-    conn = http.client.HTTPConnection("localhost", timeout=15)
-    conn.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    conn.sock.settimeout(15)
-    conn.sock.connect(str(sock_path))
-    try:
-        hdrs = {"Content-Type": "application/json", **(headers or {})}
-        conn.request("POST", route, json.dumps(payload), hdrs)
-        resp = conn.getresponse()
-        return resp.status, json.loads(resp.read())
-    finally:
-        conn.close()
+    """One contract-checked POST on a node socket."""
+    hdrs = {"Content-Type": "application/json", **(headers or {})}
+    status, raw, _, _, _ = send_unix_request(sock_path, "POST", route, payload, hdrs, timeout=15)
+    return status, json.loads(raw) if raw else {}
 
 
 def _init_repo(repo_dir, origin, app_id, version, access, script_text, schemas=None):
@@ -97,7 +89,7 @@ def _init_repo(repo_dir, origin, app_id, version, access, script_text, schemas=N
         "schemas": schemas or [],
         "access": access,
         "install": {
-            "probe": [{"argv": [f"./bin/{app_id}", "probe"], "timeout_s": 10}],
+            "probe": [{"argv": [f"./bin/{app_id}", "probe"], "timeout_ms": 10_000}],
             "links": [{"source": f"bin/{app_id}", "command": app_id}],
         },
     }
@@ -142,10 +134,10 @@ def _verify_owner_app_id_reserved(owner_socket, source, exec_node, h_index):
               "--index", str(h_index), "--accept-install", "--json", expected=None, capture_err=True)
     require("invalid" in err.lower() or "owner" in err.lower(), f"install owner was not rejected: {err}")
 
-    st, signed = _uds_post(owner_socket, "/v1/x/mailbox", contract.action_request(
+    st, signed = _uds_post(owner_socket, "/app/x/mailbox", contract.action_request(
         "mailbox", "sign", purpose="owner-check", payload={"who": "owner"}))
     require(st == 200 and "statement" in signed, f"owner mailbox sign failed: {st} {signed}")
-    st, ver = _uds_post(owner_socket, "/v1/x/mailbox", contract.action_request(
+    st, ver = _uds_post(owner_socket, "/app/x/mailbox", contract.action_request(
         "mailbox", "verify", purpose="owner-check", statement=signed["statement"]))
     require(st == 200 and ver.get("payload") == {"who": "owner"}, f"owner mailbox verify failed: {st} {ver}")
     return signed["statement"]
@@ -176,7 +168,7 @@ def _verify_mailbox_and_git_hardening(source, directory, exec_node, h_index, cat
             installed_git_cfg.read_text()
             + f"\n[core]\n\tfsmonitor = touch {canary}\n[diff]\n\texternal = touch {canary}\n"
         )
-        st_out = json.loads(run(source, *exec_node, "status", MAILBOX_APP, "--check", "--json"))
+        st_out = json.loads(run(source, *exec_node, "status", MAILBOX_APP, "--check", "--json"))["items"]
         require(st_out[0]["state"] == "current" and not canary.exists(),
                 f"git fsmonitor/diff.external executed during status --check: {st_out}")
 
@@ -202,7 +194,6 @@ def _verify_access_widened_auto_upgrade(source, directory, prefix, exec_node, h_
         "--index", str(h_index), "--accept-install", "--json")
 
     starter_schema = dict(json.loads((source / "lastdb-app.json").read_text())["schemas"][0])
-    starter_schema.pop("owner_app_id", None)
     starter_schema["name"] = "Note"
     own_schema_name = f"{CONSENT_APP}/Note"
     sha2 = _init_repo(repo, origin, CONSENT_APP, "0.1.1",
@@ -214,7 +205,7 @@ def _verify_access_widened_auto_upgrade(source, directory, prefix, exec_node, h_
     run(source, *prefix, "exec", "owner", "--", "/usr/bin/env", "LASTDB_APP_REGISTRY_POLL=1",
         "lastdb", "app", "upgrade", CONSENT_APP, "--env", "prod", "--channel", "next",
         "--index", str(h_index), "--json")
-    st2 = json.loads(run(source, *exec_node, "status", CONSENT_APP, "--json"))
+    st2 = json.loads(run(source, *exec_node, "status", CONSENT_APP, "--json"))["items"]
     require(st2[0]["installed_release"] == sha2, f"same-namespace additive schema did not auto-upgrade: {st2}")
 
     for ver, widened_access in (
@@ -230,7 +221,7 @@ def _verify_access_widened_auto_upgrade(source, directory, prefix, exec_node, h_
         run(source, *prefix, "exec", "owner", "--", "/usr/bin/env", "LASTDB_APP_REGISTRY_POLL=1",
             "lastdb", "app", "upgrade", CONSENT_APP, "--env", "prod", "--channel", "next",
             "--index", str(h_index), "--json")
-        upgraded = json.loads(run(source, *exec_node, "status", CONSENT_APP, "--json"))
+        upgraded = json.loads(run(source, *exec_node, "status", CONSENT_APP, "--json"))["items"]
         require(upgraded[0]["installed_release"] == sha_w and upgraded[0]["state"] == "current",
                 f"poll did not apply the widened-access upgrade {ver}: {upgraded}")
 
@@ -289,8 +280,16 @@ def _verify_three_key_rotation_hardening(source, directory, exec_node, h_index, 
         ]
         write_catalog(h_index, catalog, api, seq, [e2], [e1, e2], revocations=revs, key_rotations=rots)
         seq += 1
+        future_err = run(source, *exec_node, "upgrade", app_id, "--env", "prod", "--channel", "next",
+                         "--index", str(h_index), "--json", expected=None, capture_err=True)
+        require("unsupported revocation statement kind" in future_err.lower()
+                or "lastdb:app-revocation:v2" in future_err.lower(),
+                f"future revocation kind did not refuse the closed catalogue: {future_err}")
+        write_catalog(h_index, catalog, api, seq, [e2], [e1, e2],
+                      revocations=revs[:-1], key_rotations=rots)
+        seq += 1
         out = json.loads(run(source, *exec_node, "upgrade", app_id, "--env", "prod", "--channel", "next",
-                             "--index", str(h_index), "--json"))
+                             "--index", str(h_index), "--json"))["items"]
         if use_fork:
             require(out[0]["state"] == "deactivated" and out[0]["receipt"]["inactive"] is True
                     and out[0]["receipt"]["sha"] != sha2,

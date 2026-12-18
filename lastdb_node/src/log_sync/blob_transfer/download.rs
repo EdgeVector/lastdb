@@ -36,12 +36,14 @@ impl RelayClient {
     pub(in crate::log_sync) async fn blob_get(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
         expect_size: u64,
         dest: &Path,
     ) -> Result<(), String> {
-        let (url, headers) = self.presigned_get(database_id, sha256, expect_size).await?;
-        let part = part_path(dest, sha256);
+        let (url, headers) = self
+            .presigned_get(database_id, blob_id, expect_size)
+            .await?;
+        let part = part_path(dest, blob_id);
         let target = part.clone();
         let opened = tokio::task::spawn_blocking(move || open_part(&target))
             .await
@@ -51,7 +53,7 @@ impl RelayClient {
         let blob = Blob {
             url: &url,
             headers: &headers,
-            sha256,
+            sha256: blob_id,
             size: expect_size,
             label: "blob download",
         };
@@ -71,31 +73,35 @@ impl RelayClient {
     pub(in crate::log_sync) async fn blob_get_bytes(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
         expect_size: u64,
     ) -> Result<Vec<u8>, String> {
-        let (url, headers) = self.presigned_get(database_id, sha256, expect_size).await?;
-        self.fetch_validated(&url, &headers, sha256, expect_size, "blob download")
+        let (url, headers) = self
+            .presigned_get(database_id, blob_id, expect_size)
+            .await?;
+        self.fetch_validated(&url, &headers, blob_id, expect_size, "blob download")
             .await
     }
 
     async fn presigned_get(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
         expect_size: u64,
     ) -> Result<(String, Vec<(HeaderName, HeaderValue)>), String> {
-        mutation_log::Hex32::from_hex(sha256)
+        mutation_log::Hex32::from_hex(blob_id)
             .map_err(|_| "blob digest is not 64 lowercase hex characters".to_owned())?;
         let request = BlobGetRequest {
             database_id: database_id.to_owned(),
-            sha256: sha256.to_owned(),
+            blob_id: blob_id.to_owned(),
         };
         let meta = self.call::<BlobGet>(&request).await?;
         url_guard::validate_presigned_url(&self.base, &meta.url)?;
         let headers = url_guard::presigned_headers(&meta.headers, false)?;
         if meta.bytes != expect_size {
-            return Err(format!("blob.get size differs from its entry for {sha256}"));
+            return Err(format!(
+                "blob.get size differs from its entry for {blob_id}"
+            ));
         }
         Ok((meta.url, headers))
     }
@@ -106,12 +112,12 @@ impl RelayClient {
         &self,
         url: &str,
         headers: &BTreeMap<String, String>,
-        sha256: &str,
+        blob_id: &str,
         size: u64,
     ) -> Result<Vec<u8>, String> {
         url_guard::validate_presigned_url(&self.base, url)?;
         let headers = url_guard::presigned_headers(headers, false)?;
-        self.fetch_validated(url, &headers, sha256, size, "log segment download")
+        self.fetch_validated(url, &headers, blob_id, size, "log segment download")
             .await
     }
 
@@ -121,14 +127,14 @@ impl RelayClient {
         &self,
         url: &str,
         headers: &[(HeaderName, HeaderValue)],
-        sha256: &str,
+        blob_id: &str,
         size: u64,
         label: &str,
     ) -> Result<Vec<u8>, String> {
         let blob = Blob {
             url,
             headers,
-            sha256,
+            sha256: blob_id,
             size,
             label,
         };
@@ -139,9 +145,9 @@ impl RelayClient {
     }
 }
 
-fn part_path(dest: &Path, sha256: &str) -> PathBuf {
+fn part_path(dest: &Path, blob_id: &str) -> PathBuf {
     let suffix = uuid::Uuid::new_v4().simple();
-    dest.with_file_name(format!(".{sha256}.{suffix}.part"))
+    dest.with_file_name(format!(".{blob_id}.{suffix}.part"))
 }
 
 fn open_part(part: &Path) -> std::io::Result<std::fs::File> {

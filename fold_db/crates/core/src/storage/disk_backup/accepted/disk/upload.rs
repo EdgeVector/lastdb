@@ -2,8 +2,8 @@
 //! acknowledgement it confirms are one write.
 
 use super::Error;
-use cloud_backup_protocol::{AccountId, CloudScope, DecimalU64};
 use disk_format::dto_store::{CloudScopeRow, SpoolUploadCheckpointRow as Checkpoint};
+use lastdb_cloud_api::scalar::{AccountId, CloudScope, DecimalU64};
 
 /// Identity of the destination this home publishes to.
 #[derive(Clone)]
@@ -15,16 +15,16 @@ pub struct UploadIdentity {
     /// Database identifier in that scope.
     pub database_id: String,
     /// Device assigning sequence numbers to these edits.
-    pub device_id: String,
+    pub stream: String,
     /// Signing identity of those cloud entries.
-    pub writer_key: String,
+    pub signer: String,
 }
 
 /// The confirmed local coordinates of an upload.
 #[derive(Clone, Copy)]
 pub struct UploadPosition {
     /// Highest writer sequence known to have been saved for this device.
-    pub writer_seq: u64,
+    pub seq: u64,
     /// Accepted spool position confirmed or covered locally.
     pub spool_through: u64,
 }
@@ -37,9 +37,9 @@ pub(super) fn checkpoint_new(identity: &UploadIdentity, position: UploadPosition
         },
         environment: identity.environment.clone(),
         database_id: identity.database_id.clone(),
-        device_id: identity.device_id.clone(),
-        writer_key: identity.writer_key.clone(),
-        writer_seq: position.writer_seq,
+        stream: identity.stream.clone(),
+        signer: identity.signer.clone(),
+        seq: position.seq,
         spool_through: position.spool_through,
     }
 }
@@ -55,7 +55,7 @@ pub(super) fn checkpoint_position(
     checkpoint: &Checkpoint,
     identity: &UploadIdentity,
 ) -> Result<UploadPosition, Error> {
-    if checkpoint.writer_seq == u64::MAX {
+    if checkpoint.seq == u64::MAX {
         return Err(Error::Gap);
     }
     if checkpoint.scope.account_id != identity.scope.account_id.as_str()
@@ -63,13 +63,13 @@ pub(super) fn checkpoint_position(
             != identity.scope.account_generation.get().to_string()
         || checkpoint.environment != identity.environment
         || checkpoint.database_id != identity.database_id
-        || checkpoint.device_id != identity.device_id
-        || checkpoint.writer_key != identity.writer_key
+        || checkpoint.stream != identity.stream
+        || checkpoint.signer != identity.signer
     {
         return Err(Error::Conflict);
     }
     Ok(UploadPosition {
-        writer_seq: checkpoint.writer_seq,
+        seq: checkpoint.seq,
         spool_through: checkpoint.spool_through,
     })
 }

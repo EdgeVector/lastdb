@@ -18,11 +18,11 @@ or the first entry of a target), step 1 installs the build under test itself and
 proves that `lastdb upgrade` reads and verifies the list and finds nothing newer. The summary
 says "bootstrap". Step 3 always runs.
 
-One rule covers a build under test with a different home format from the previous listed release
-(`lastdbd --accepted-home-format` differs). `lastdb upgrade` never moves a home onto such a build
-(docs/designs/node-self-update.md), so the proof first requires the refusal (exit 2, the old build
-keeps serving, no file of the home changed: scripts/operations/upgrade_cross_format.py), then
-proves the build under test on a fresh home of its own (steps 1 to 3 in bootstrap form).
+One rule covers a build under test that must not open the previous listed release's home in place.
+A raise of `HOME_MIN_READER` above the previous home's writer, or a previous release of home format
+32 or older, is a `lastdb home` move — not an upgrade. Then the proof first requires the refusal
+(home bytes/markers unchanged, the old build still serving: scripts/operations/upgrade_cross_format.py),
+and proves the build under test on a fresh home of its own (steps 1 to 3 in bootstrap form).
 Every socket path comes from `lastdb status --json` of the build that serves it.
 """
 import argparse
@@ -40,8 +40,8 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "operations"))
-from node_list_read import node_index, pinned_keys, read_verified  # noqa: E402
-from upgrade_cross_format import accepted_format, prove_cross_format  # noqa: E402
+from node_list_read import node_index, pinned_keys, profile, read_verified  # noqa: E402
+from upgrade_cross_format import needs_cross_format_refuse, prove_cross_format  # noqa: E402
 from node_updater_host import (Fail, Host, broken_pair, read_record, require, running_build,  # noqa: E402
                                say, seed_and_write)
 
@@ -144,7 +144,7 @@ def step_install(host, base, base_dir, bootstrap, channel, results):
     note = f"proof-{os.urandom(6).hex()}"
     seed_and_write(host.sock, note)
     require(read_record(host.sock)["note"] == note, "the known record does not read back")
-    require(running_build(host.sock) == base["version"], "the installed build is not running")
+    require(running_build(host.sock, legacy=not bootstrap) == base["version"], "the installed build is not running")
     results.append(f"1 install {base['version']}: ok")
     return note
 
@@ -223,12 +223,16 @@ def cmd_run(args):
     require(under is not None and under["status"] == "active", "the build under test is not an active entry of the DEV list")
     older = [e for e in doc["releases"] if e["published_at"] < under["published_at"] and e["status"] == "active"]
     host, results, bootstrap = Host(), [], True
+    # The builds read the list this proof read (`node_index`), also while the DEV config still names
+    # the legacy node tree that `node_index` promotes; retire with that promotion after move day.
+    host.env.pop("LASTDB_DEV_ENVIRONMENTS_FILE", None)
+    host.env["LASTDB_DEV_ENVIRONMENTS_JSON"] = json.dumps({**profile("dev"), "node_index": node_index("dev")})
     try:
         say(f"build under test {under['version']} ({args.channel}, {args.target}); {len(older)} older listed release(s)")
         under_dir = fetch_pair(under, host.root / "under")
         require(can_install_service(under_dir), "the build under test has no `lastdb service install`")
         base, base_dir, bootstrap = choose_base(host, older, under, under_dir)
-        if not bootstrap and accepted_format(base_dir / "lastdbd") != accepted_format(under_dir / "lastdbd"):
+        if not bootstrap and needs_cross_format_refuse(base_dir / "lastdbd", under_dir / "lastdbd"):
             prove_refusal(host, base, base_dir, under, under_dir, results)
             # The build under test is proven on a fresh home of its own.
             base, base_dir, bootstrap = under, under_dir, True

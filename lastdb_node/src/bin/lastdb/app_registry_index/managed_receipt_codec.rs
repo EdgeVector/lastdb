@@ -1,41 +1,40 @@
-//! The installed app receipt is `disk_format::dto_home::ManagedAppReceiptFile`. This module
-//! maps its embedded listing to and from the signed registry `ListEntry`.
+//! The installed app receipt is `portable_formats::install_receipt::InstallReceipt`. This
+//! module maps its embedded listing to and from the signed registry `ListEntry`.
 
 use app_identity_crypto::{Access, Dependencies, ListEntry, PublisherDelegation, SchemaSet};
-use disk_format::dto_home::{
-    ManagedAccessFile, ManagedAppReceiptFile, ManagedDependenciesFile, ManagedListingFile,
-    ManagedPublisherDelegationFile, ManagedSchemaSetFile,
+use portable_formats::install_receipt::{
+    InstallAccess, InstallListing, InstallPublisherDelegation, InstallReceipt, InstallSchemaSet,
 };
 
-fn schema_set_to_disk(set: &SchemaSet) -> ManagedSchemaSetFile {
+fn schema_set_to_disk(set: &SchemaSet) -> InstallSchemaSet {
     match set {
-        SchemaSet::Named(map) => ManagedSchemaSetFile::Named(map.clone()),
-        SchemaSet::All(all) => ManagedSchemaSetFile::All(all.clone()),
+        SchemaSet::Named(map) => InstallSchemaSet::Named(map.clone()),
+        SchemaSet::All(all) => InstallSchemaSet::All(all.clone()),
     }
 }
 
-fn schema_set_from_disk(set: ManagedSchemaSetFile) -> SchemaSet {
+fn schema_set_from_disk(set: InstallSchemaSet) -> SchemaSet {
     match set {
-        ManagedSchemaSetFile::Named(map) => SchemaSet::Named(map),
-        ManagedSchemaSetFile::All(all) => SchemaSet::All(all),
+        InstallSchemaSet::Named(map) => SchemaSet::Named(map),
+        InstallSchemaSet::All(all) => SchemaSet::All(all),
     }
 }
 
-fn access_to_disk(access: &Access) -> ManagedAccessFile {
+fn access_to_disk(access: &Access) -> InstallAccess {
     let Access {
         read,
         write,
         extensions,
     } = access;
-    ManagedAccessFile {
+    InstallAccess {
         read: schema_set_to_disk(read),
         write: schema_set_to_disk(write),
         extensions: extensions.clone(),
     }
 }
 
-fn access_from_disk(access: ManagedAccessFile) -> Access {
-    let ManagedAccessFile {
+fn access_from_disk(access: InstallAccess) -> Access {
+    let InstallAccess {
         read,
         write,
         extensions,
@@ -47,36 +46,30 @@ fn access_from_disk(access: ManagedAccessFile) -> Access {
     }
 }
 
-fn deps_to_disk(deps: &Dependencies) -> ManagedDependenciesFile {
+fn deps_to_disk(deps: &Dependencies) -> std::collections::BTreeMap<String, String> {
     let Dependencies::Ranges(map) = deps;
-    ManagedDependenciesFile::Ranges(map.clone())
+    map.clone()
 }
 
-/// A receipt from an older CLI lists app ids without versions: each id at any version.
-fn deps_from_disk(deps: ManagedDependenciesFile) -> Dependencies {
-    match deps {
-        ManagedDependenciesFile::Ranges(map) => Dependencies::Ranges(map),
-        ManagedDependenciesFile::Legacy(ids) => {
-            Dependencies::Ranges(ids.into_iter().map(|id| (id, "*".to_owned())).collect())
-        }
-    }
+fn deps_from_disk(deps: std::collections::BTreeMap<String, String>) -> Dependencies {
+    Dependencies::Ranges(deps)
 }
 
-fn delegation_to_disk(delegation: &PublisherDelegation) -> ManagedPublisherDelegationFile {
+fn delegation_to_disk(delegation: &PublisherDelegation) -> InstallPublisherDelegation {
     let PublisherDelegation {
         delegate_key,
         app_id,
         root_sig,
     } = delegation;
-    ManagedPublisherDelegationFile {
+    InstallPublisherDelegation {
         delegate_key: delegate_key.clone(),
         app_id: app_id.clone(),
         root_sig: root_sig.clone(),
     }
 }
 
-fn delegation_from_disk(delegation: ManagedPublisherDelegationFile) -> PublisherDelegation {
-    let ManagedPublisherDelegationFile {
+fn delegation_from_disk(delegation: InstallPublisherDelegation) -> PublisherDelegation {
+    let InstallPublisherDelegation {
         delegate_key,
         app_id,
         root_sig,
@@ -88,7 +81,7 @@ fn delegation_from_disk(delegation: ManagedPublisherDelegationFile) -> Publisher
     }
 }
 
-pub(super) fn listing_to_disk(entry: &ListEntry) -> ManagedListingFile {
+pub(super) fn listing_to_disk(entry: &ListEntry) -> InstallListing {
     let ListEntry {
         app_id,
         channel,
@@ -108,8 +101,9 @@ pub(super) fn listing_to_disk(entry: &ListEntry) -> ManagedListingFile {
         dependencies,
         indexers,
         indexer,
+        description: _,
     } = entry;
-    ManagedListingFile {
+    InstallListing {
         app_id: app_id.clone(),
         channel: channel.clone(),
         app_version: app_version.clone(),
@@ -131,8 +125,8 @@ pub(super) fn listing_to_disk(entry: &ListEntry) -> ManagedListingFile {
     }
 }
 
-pub(crate) fn listing_from_disk(file: ManagedListingFile) -> ListEntry {
-    let ManagedListingFile {
+pub(crate) fn listing_from_disk(file: InstallListing) -> ListEntry {
+    let InstallListing {
         app_id,
         channel,
         app_version,
@@ -171,6 +165,7 @@ pub(crate) fn listing_from_disk(file: ManagedListingFile) -> ListEntry {
         dependencies: dependencies.map(deps_from_disk),
         indexers,
         indexer,
+        description: None,
     }
 }
 
@@ -183,7 +178,7 @@ pub(crate) trait ReceiptExt {
     fn redacted(&self) -> Self;
 }
 
-impl ReceiptExt for ManagedAppReceiptFile {
+impl ReceiptExt for InstallReceipt {
     fn entry(&self) -> ListEntry {
         listing_from_disk(self.listing.clone())
     }
@@ -196,8 +191,8 @@ impl ReceiptExt for ManagedAppReceiptFile {
 }
 
 pub(crate) fn same_installed_state(
-    left: &std::collections::BTreeMap<String, ManagedAppReceiptFile>,
-    right: &std::collections::BTreeMap<String, ManagedAppReceiptFile>,
+    left: &std::collections::BTreeMap<String, InstallReceipt>,
+    right: &std::collections::BTreeMap<String, InstallReceipt>,
 ) -> bool {
     left == right
 }
@@ -235,7 +230,7 @@ pub(super) fn persist_receipt_index(resolution: &super::Resolution) -> Result<St
         return super::private_lists::save_for_app(
             env,
             &resolution.entry.publisher_account,
-            Some(&resolution.entry.app_id),
+            &resolution.entry.app_id,
             prefix,
         );
     }

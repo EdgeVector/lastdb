@@ -32,10 +32,11 @@ METHODS = ("get", "post", "put", "patch", "delete")
 ALLOWED = {
     "$ref", "type", "enum", "const", "nullable", "minimum", "maximum", "minLength",
     "maxLength", "pattern", "minItems", "maxItems", "uniqueItems", "items", "required",
-    "properties", "additionalProperties", "minProperties", "maxProperties", "oneOf", "anyOf",
+    "properties", "additionalProperties", "minProperties", "maxProperties", "oneOf", "anyOf", "allOf", "not",
 }
-PROSE = {"description", "title", "default", "examples"}
+PROSE = {"description", "title", "default", "examples", "format"}
 SCHEMA_PREFIX = "#/components/schemas/"
+TARGET = Path(__file__).with_name("python_contract_target.py")
 RUNTIME = Path(__file__).with_name("python_contract_runtime.py")
 
 
@@ -60,9 +61,9 @@ def strip(schema, where):
             out[key] = value
         elif key == "properties":
             out[key] = {name: strip(sub, f"{where}.{name}") for name, sub in value.items()}
-        elif key in ("items", "additionalProperties"):
+        elif key in ("items", "additionalProperties", "not"):
             out[key] = strip(value, f"{where}/{key}")
-        elif key in ("oneOf", "anyOf"):
+        elif key in ("oneOf", "anyOf", "allOf"):
             out[key] = [strip(sub, f"{where}/{key}/{i}") for i, sub in enumerate(value)]
         else:
             out[key] = value
@@ -88,6 +89,13 @@ def resolve(document, node, where):
     return target
 
 
+def store_schema(schemas, name, schema, where):
+    """Shared definitions must agree as JSON, including boolean constants."""
+    previous = schemas.setdefault(name, schema)
+    if previous is not schema and json.dumps(previous, sort_keys=True) != json.dumps(schema, sort_keys=True):
+        fail(where, f"component {name} differs between the app and owner documents")
+
+
 def body_schema(document, node, where, schemas):
     """The component name of a JSON body, or None when the body is not JSON.
 
@@ -105,8 +113,7 @@ def body_schema(document, node, where, schemas):
         fail(where, "an inline body schema must sit in a response component")
     name = "response:" + shared.rsplit("/", 1)[1]
     stripped = strip(schema, where)
-    if schemas.setdefault(name, stripped) != stripped:
-        fail(where, f"response {name} differs between the app and owner documents")
+    store_schema(schemas, name, stripped, where)
     return name
 
 
@@ -115,20 +122,23 @@ def operation_entry(document, surface, method, path, operation, security_headers
     entry = {
         "surface": surface, "method": method.upper(), "path": path,
         "request": None, "request_required": False,
-        "path_params": [], "query": {}, "headers": sorted(security_headers),
-        "replies": {}, "action_replies": {},
+        "path_params": {}, "query": {}, "headers": {h.lower(): {"type": "string"} for h in security_headers},
+        "required_query": [], "required_headers": [],
+        "replies": {}, "action_replies": {}, "batch_limit": operation.get("x-lastdb-batch-limit"),
     }
     for param in operation.get("parameters") or []:
         param = resolve(document, param, where)
         place, name = param.get("in"), param.get("name")
-        if place == "path":
-            entry["path_params"].append(name)
-        elif place == "query":
-            entry["query"][name] = strip(param.get("schema") or {}, f"{where} query {name}")
-        elif place == "header":
-            entry["headers"] = sorted(set(entry["headers"]) | {name})
-        else:
+        field = {"path": "path_params", "query": "query", "header": "headers"}.get(place)
+        if field is None:
             fail(where, f"unsupported parameter location {place!r}")
+        key = name.lower() if place == "header" else name
+        schema = strip(param.get("schema", {}), f"{where} {place} {name}")
+        if place == "query" and schema.get("type") not in ("string", "boolean", "integer"):
+            fail(where, f"unsupported query type for {name}")
+        entry[field][key] = schema
+        if place != "path" and param.get("required"):
+            entry["required_" + field].append(key)
     if "requestBody" in operation:
         request = operation["requestBody"]
         entry["request"] = body_schema(document, request, where + " request", schemas)
@@ -143,9 +153,7 @@ def operation_entry(document, surface, method, path, operation, security_headers
 def merge_schemas(schemas, document, label):
     for name, schema in ((document.get("components") or {}).get("schemas") or {}).items():
         stripped = strip(schema, f"{label} {name}")
-        if name in schemas and schemas[name] != stripped:
-            fail(label, f"component {name} differs between the app and owner documents")
-        schemas[name] = stripped
+        store_schema(schemas, name, stripped, label)
 
 
 def load():
@@ -173,7 +181,7 @@ def object_key_sets(schemas, name):
     return required, names - required
 
 
-def load_cloud_schemas():
+def load_cloud_contract():
     rel = CLOUD_SOURCE
     try:
         document = json.loads((ROOT / rel).read_text(encoding="utf-8"))
@@ -181,13 +189,44 @@ def load_cloud_schemas():
         fail(rel, f"cannot be read: {error}")
     schemas = {}
     merge_schemas(schemas, document, "cloud")
-    return schemas
+    objects = {}
+    paths = {}
+    signed = {"nodeList", "nodeListSig", "registrySignedReleaseList", "registrySignedRank"}
+    for path, methods in document["paths"].items():
+        for method, operation in methods.items():
+            name = operation.get("operationId")
+            if not name or name in paths:
+                fail(f"{method} {path}", f"missing or duplicate Cloud operationId {name!r}")
+            paths[name] = path
+        operation = methods.get("get", {})
+        name = operation.get("operationId")
+        if name not in signed:
+            continue
+        base, marker, rest = path.partition("/{channel}")
+        success = [int(code) for code in operation["responses"] if code.startswith("2")]
+        if not marker or len(success) != 1 or name in objects:
+            fail(path, "expected one channel-relative object and one success status")
+        objects[name] = (base, marker[1:] + rest, success[0])
+    if set(objects) != signed:
+        fail("cloud", "missing signed object route")
+    # The `kind` of each signed document and statement is also the label its signature
+    # covers (`label ‖ 0x00 ‖ SHA-256(bytes)`). Scripts take it from here, never write it.
+    kinds = {}
+    for name in ("VersionedInterfaceListDoc", "RankDocumentDto", "NodeList", "AppReleaseStatement",
+                 "AppKeyRotationStatement"):
+        kind = ((document["components"]["schemas"].get(name) or {}).get("properties") or {}).get("kind") or {}
+        if not isinstance(kind.get("const"), str):
+            fail(name, "a signed document must state its kind as a const")
+        kinds[name] = kind["const"]
+    return schemas, objects, kinds, paths
 
 
 def contract(documents):
     versions = {surface: str(doc.get("info", {}).get("version")) for surface, doc in documents.items()}
-    if len(set(versions.values())) != 1 or not versions["app"].isdigit():
-        fail("info.version", f"the app and owner documents disagree or are not numeric: {versions}")
+    if not all(version.isdigit() for version in versions.values()):
+        fail("info.version", f"the app and owner documents must each carry a decimal version: {versions}")
+    if int(versions["app"]) != documents["app"].get("x-lastdb-app-api-version"):
+        fail("info.version", f"the app document's version is not x-lastdb-app-api-version: {versions}")
     schemas, routes = {}, {}
     for surface, document in documents.items():
         merge_schemas(schemas, document, surface)
@@ -211,7 +250,7 @@ def contract(documents):
         for name in names:
             if name is not None and name not in schemas:
                 fail(operation_id, f"names unknown component {name}")
-    cloud_schemas = load_cloud_schemas()
+    cloud_schemas, objects, kinds, cloud_paths = load_cloud_contract()
     list_required, list_optional = object_key_sets(cloud_schemas, "NodeList")
     entry_required, entry_optional = object_key_sets(cloud_schemas, "Release")
     envelope_required, envelope_optional = object_key_sets(cloud_schemas, "IndexSignatureEnvelope")
@@ -220,7 +259,11 @@ def contract(documents):
     if envelope_optional or binary_optional or rollout_optional:
         fail("cloud", "IndexSignatureEnvelope, Binary, and Rollout must have no optional fields")
     return {
-        "API_VERSION": int(versions["app"]),
+        "CLOUD_PATHS": cloud_paths,
+        "SIGNED_OBJECTS": objects,
+        "SIGNED_KINDS": kinds,
+        "ERROR_HTTP_STATUS": documents["app"]["x-lastdb-error-http-status"],
+        "API_VERSION": int(versions["owner"]),
         "APP_API_VERSION": documents["app"].get("x-lastdb-app-api-version"),
         "OWNER_SOCKET_FILE": (documents["owner"].get("x-lastdb-socket") or {}).get("owner_socket"),
         "APP_SOCKET_FILE": (documents["owner"].get("x-lastdb-socket") or {}).get("app_socket"),
@@ -254,6 +297,7 @@ def render(data):
     for name, value in data.items():
         lines.append(f"{name} = {pprint.pformat(value, width=110, sort_dicts=True)}\n")
     lines.append(tail)
+    lines.append("\n" + TARGET.read_text(encoding="utf-8"))
     return "".join(lines)
 
 
@@ -261,7 +305,7 @@ def inputs():
     """The files the generated module is made from; it is stale when one is newer."""
     return (
         [ROOT / rel for _surface, rel in SOURCES]
-        + [ROOT / CLOUD_SOURCE, Path(__file__).resolve(), RUNTIME]
+        + [ROOT / CLOUD_SOURCE, Path(__file__).resolve(), RUNTIME, TARGET]
     )
 
 

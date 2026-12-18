@@ -15,23 +15,24 @@
 //! and makes the call: the relay must answer HTTP 403 exactly where `admit` refuses. The step
 //! also says what each answer must be, so a change of the rule itself fails here.
 //!
-//! Also here, because a node never sends them: the same batch of grants appended twice is
-//! stored once; a `write` member's direct entries on two devices come back from one read by writer;
-//! a member's `schema` and `bundle` entries are refused (HTTP 403); and an entry of a retired
-//! kind (`lease`) or a grant with a retired role (`revoked`) is refused as not an entry at all
-//! (HTTP 400), from the owner and from a member.
+//! Also here, because a node of this build never sends them: the same batch of grants appended
+//! twice is stored once; a `write` member's direct entries on two devices come back from one
+//! read by writer; a signed frame of a label that is no kind of entry this build knows
+//! (`log.lease`) is stored and served byte for byte from the owner and from a member with a
+//! `write` grant, and refused from a member with none (HTTP 403); and a grant with a role byte
+//! that is no role is refused as not an entry at all (HTTP 400).
 
 use bytes::Bytes;
 use mutation_log::{
-    admit, author_data, data_record, entry_hash, AuthorCtx, DatabaseId, DeviceId, GrantState,
-    Hex32, NodeKey, Operation, Role, SignedEntry, StreamKind,
+    admit, author_data, AuthorCtx, DatabaseId, GrantState, Hex32, NodeKey, Operation, Role,
+    SignedEntry, StreamId, StreamKind,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::chain::{Chain, Publisher};
+use crate::chain::{data_body, Chain, Owner};
 use crate::grants::{http_status, CLOCK_MARGIN_MS};
-use crate::identity::{new_device_id, now_ms, random_32, Actor};
+use crate::identity::{new_stream, now_ms, random_32, Actor};
 use crate::ledger::Ledger;
 use crate::relay::RelayClient;
 
@@ -43,8 +44,6 @@ const SHORT_GRANT_MS: u64 = 40_000;
 const LONG_GRANT_MS: u64 = 3_600_000;
 /// The length of the blob an admitted `blob.put` stores: one `random_32`.
 const BLOB_BYTES: usize = 32;
-/// Namespace of the records the members propose.
-const NAMESPACE: &str = "relay_probe_grant_union";
 
 /// What a member tries.
 #[derive(Clone, Copy)]
@@ -73,7 +72,7 @@ struct Stage<'a> {
     ledger: &'a Ledger,
     database_id: DatabaseId,
     owner: NodeKey,
-    root_device: DeviceId,
+    root_device: StreamId,
     grants: GrantState,
     cases: Vec<Value>,
 }
@@ -91,22 +90,22 @@ impl Member {
         Self {
             name,
             actor,
-            chain: Chain::new(new_device_id()),
+            chain: Chain::new(new_stream()),
             grant,
         }
     }
 
     /// The author context of the member's next entry on `chain`, citing its grant.
-    fn ctx(&self, database_id: DatabaseId, chain: &Chain) -> Result<AuthorCtx, String> {
-        Ok(AuthorCtx {
+    fn ctx(&self, database_id: DatabaseId, chain: &Chain) -> AuthorCtx {
+        AuthorCtx {
             database_id,
-            node_key: self.actor.node_key,
-            device_id: chain.device_id,
+            signer: self.actor.signer,
+            stream: chain.stream,
             stream_head: chain.head(),
-            seen_heads: vec![entry_hash(&self.grant).map_err(|e| e.to_string())?],
-            seen_lamports: vec![self.grant.header().lamport],
-            authored_at_ms: now_ms(),
-        })
+            seen: vec![self.grant.id()],
+            seen_times: vec![self.grant.header().time_ms],
+            time: now_ms(),
+        }
     }
 
     /// The member's next data entry on `chain`. It does not move the chain.
@@ -118,13 +117,9 @@ impl Member {
         key: &str,
         plain: &[u8],
     ) -> Result<SignedEntry, String> {
-        let body = data_record(stream, NAMESPACE, key, plain);
-        author_data(
-            &self.ctx(database_id, chain)?,
-            &self.actor.signing_key,
-            body,
-        )
-        .map_err(|e| e.to_string())
+        let body = data_body(stream, key, plain, None);
+        author_data(&self.ctx(database_id, chain), &self.actor.signing_key, body)
+            .map_err(|e| e.to_string())
     }
 
     fn proposal(
@@ -153,37 +148,37 @@ pub async fn prove(
     ledger: &Ledger,
 ) -> Result<Value, String> {
     let owner = Actor::generate();
-    let birth = ledger.mint(&owner);
-    let publisher = Publisher {
+    let creation = ledger.mint(&owner);
+    let owner_role = Owner {
         actor: owner.clone(),
-        database_id: birth.database_id,
+        database_id: creation.database_id,
     };
-    let mut chain = Chain::new(new_device_id());
-    let born = publisher.birth(&mut chain, &birth)?;
+    let mut chain = Chain::new(new_stream());
+    let born = owner_role.creation(&creation)?;
     let mut stage = Stage {
         http,
         relay_url,
         ledger,
-        database_id: birth.database_id,
-        owner: owner.node_key,
-        root_device: chain.device_id,
+        database_id: creation.database_id,
+        owner: owner.signer,
+        root_device: chain.stream,
         grants: GrantState::empty(),
         cases: Vec::new(),
     };
-    let root = stage.client(&owner, chain.device_id);
+    let root = stage.client(&owner, chain.stream);
     root.append(std::slice::from_ref(&born)).await?;
-    refused::retired_from_owner(&root, &publisher, &chain).await?;
+    refused::unknown_and_retired_from_owner(&stage, &root, &owner_role, &chain).await?;
 
     let short_end = now_ms() + SHORT_GRANT_MS;
     let long_end = now_ms() + LONG_GRANT_MS;
     let (short, unioned) = (Actor::generate(), Actor::generate());
-    let submit = publisher.grant_until(&mut chain, short.node_key, Role::Submit, short_end)?;
-    let write = publisher.grant_until(&mut chain, unioned.node_key, Role::Write, short_end)?;
+    let submit = owner_role.grant_until(&mut chain, short.signer, Role::Submit, short_end)?;
+    let write = owner_role.grant_until(&mut chain, unioned.signer, Role::Write, short_end)?;
     let batch = vec![
         submit.clone(),
-        publisher.grant_until(&mut chain, unioned.node_key, Role::Read, long_end)?,
+        owner_role.grant_until(&mut chain, unioned.signer, Role::Read, long_end)?,
         write.clone(),
-        publisher.grant_until(&mut chain, unioned.node_key, Role::Read, now_ms() + 5_000)?,
+        owner_role.grant_until(&mut chain, unioned.signer, Role::Read, now_ms() + 5_000)?,
     ];
     root.append(&batch).await?;
     root.append(&batch)
@@ -201,9 +196,9 @@ pub async fn prove(
     tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
     stage.after_end(&mut short, &mut unioned).await?;
 
-    let renewed = publisher.grant_renewing(
+    let renewed = owner_role.grant_renewing(
         &mut chain,
-        short.actor.node_key,
+        short.actor.signer,
         Role::Submit,
         now_ms() + LONG_GRANT_MS,
         now_ms() + LONG_GRANT_MS + 60_000,
@@ -214,7 +209,7 @@ pub async fn prove(
     for tried in [Tried::Read, Tried::Proposal] {
         stage.check("renewed", &mut short, tried, true).await?;
     }
-    let stream_seq = short.chain.head().map_or(0, |head| head.writer_seq);
+    let stream_seq = short.chain.head().map_or(0, |head| head.seq);
     if stream_seq != 2 {
         return Err(format!(
             "grant union: the renewed member's stream is at {stream_seq}, not 2"
@@ -236,15 +231,14 @@ pub async fn prove(
         "bytes": blobs * BLOB_BYTES,
         "duplicate_batch_stored_once": true,
         "two_device_entries": two_devices,
-        "member_schema_refused": true,
-        "member_bundle_refused": true,
         "retired_kinds_refused": true,
+        "unknown_kind_kept": true,
         "renewed_stream_seq": stream_seq,
     }))
 }
 
 impl Stage<'_> {
-    fn client(&self, actor: &Actor, device: DeviceId) -> RelayClient {
+    fn client(&self, actor: &Actor, device: StreamId) -> RelayClient {
         RelayClient::new(self.relay_url, self.http, actor, self.database_id, device)
     }
 
@@ -270,7 +264,7 @@ impl Stage<'_> {
             self.check("before_end", unioned, tried, true).await?;
         }
         let two_devices = self.second_device(root, unioned).await?;
-        self.member_entries_refused(unioned).await?;
+        self.member_unknown_kind(unioned, short).await?;
         Ok(two_devices)
     }
 
@@ -295,7 +289,7 @@ impl Stage<'_> {
         tried: Tried,
         expect: bool,
     ) -> Result<(), String> {
-        let client = self.client(&member.actor, member.chain.device_id);
+        let client = self.client(&member.actor, member.chain.stream);
         let entry = match tried {
             Tried::Proposal => Some(member.proposal(self.database_id, &member.chain, when)?),
             Tried::Direct => Some(member.direct(self.database_id, &member.chain, when)?),
@@ -307,7 +301,7 @@ impl Stage<'_> {
             _ => Operation::Read,
         };
         let admitted = admit(
-            &member.actor.node_key,
+            &member.actor.signer,
             Some(&self.owner),
             &self.grants,
             now_ms(),
@@ -342,7 +336,7 @@ impl Stage<'_> {
             ));
         }
         if let Some(entry) = entry.as_ref().filter(|_| admitted) {
-            member.chain.advance(entry)?;
+            member.chain.advance(entry);
         }
         self.cases.push(json!({
             "when": when,
@@ -358,9 +352,9 @@ impl Stage<'_> {
     async fn blob_put(&self, client: &RelayClient) -> Result<(), String> {
         let bytes = Bytes::copy_from_slice(&random_32());
         let digest: [u8; 32] = Sha256::digest(&bytes).into();
-        let sha256 = Hex32::from_bytes(digest).to_hex();
-        client.blob_put(&sha256, bytes).await?;
-        self.ledger.blob(&client.database_hex, &sha256, 32);
+        let blob_id = Hex32::from_bytes(digest).to_hex();
+        client.blob_put(&blob_id, bytes).await?;
+        self.ledger.blob(&client.database_hex, &blob_id, 32);
         Ok(())
     }
 }

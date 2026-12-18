@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use app_identity_crypto::VerifyingKey;
 use disk_format::dto_home::StoredRegistryListFile as StoredList;
-use lastdb_node::profile::endpoints::{registry_index_url_for, registry_list_key_for, Environment};
+use lastdb_node::profile::endpoints::{
+    registry_index_url_for, registry_list_keys_for, Environment,
+};
 
 use super::{str_err, IndexLocation, LoadedInterfaceList};
 
@@ -45,7 +47,7 @@ fn cache_file(
     location: &IndexLocation,
     channel: &str,
     api: u32,
-    trust: &VerifyingKey,
+    trust: &[VerifyingKey],
 ) -> Result<PathBuf, String> {
     let sandbox_state = crate::app_sandbox::caller_is_sandboxed()
         .then(|| std::env::var_os("LASTDB_APP_DATA"))
@@ -63,15 +65,33 @@ fn cache_file(
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")));
     let mut root = state
         .ok_or("HOME or XDG_STATE_HOME is required for the registry cache")?
-        .join(disk_format::layout::APP_REGISTRY_CACHE_DIR);
+        .join(disk_format::layout::APP_REGISTRY_CACHE_DIR)
+        // The list grammar names the cache, as it names the tree: a list of another grammar is
+        // a different list, not an older witness of this one.
+        .join(format!(
+            "lists-v{}",
+            lastdb_cloud_api::registry::LIST_GRAMMAR
+        ));
     let prod_index = registry_index_url_for(Environment::Prod).trim_end_matches('/');
-    let trust_id = app_identity_crypto::key_id(trust);
+    let trust_id = trust
+        .iter()
+        .map(app_identity_crypto::key_id)
+        .collect::<Vec<_>>()
+        .join("+");
+    let prod_id = registry_list_keys_for(Environment::Prod)
+        .iter()
+        .map(|raw| {
+            app_identity_crypto::verifying_key_from_base64(raw)
+                .map(|key| app_identity_crypto::key_id(&key))
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join("+");
     let pinned_prod = matches!(location, IndexLocation::Url { base, .. } if base == prod_index)
-        && app_identity_crypto::verifying_key_from_base64(registry_list_key_for(Environment::Prod))
-            .is_ok_and(|pinned| app_identity_crypto::key_id(&pinned) == trust_id);
+        && trust_id == prod_id;
     if !pinned_prod {
         let key = fold_db::hex::sha256_hex(
-            format!("{trust_id}\0{}", location.fetch_address(channel, api)).as_bytes(),
+            format!("{trust_id}\0{}", location.cache_name(channel, api)).as_bytes(),
         );
         root = root.join("sources").join(key);
     }
@@ -83,7 +103,7 @@ fn cache_file(
 
 fn read_cached_list(
     path: &Path,
-    trust: &VerifyingKey,
+    trust: &[VerifyingKey],
     channel: &str,
     api: u32,
 ) -> Result<Option<(String, LoadedInterfaceList)>, CacheError> {
@@ -137,7 +157,7 @@ pub(super) fn open_cache(
     location: &IndexLocation,
     channel: &str,
     api: u32,
-    trust: &VerifyingKey,
+    trust: &[VerifyingKey],
     fresh: bool,
 ) -> Result<Option<OpenedCache>, String> {
     let allow_stateless =

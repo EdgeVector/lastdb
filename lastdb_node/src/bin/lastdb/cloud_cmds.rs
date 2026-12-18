@@ -8,6 +8,8 @@ use zeroize::Zeroizing;
 
 #[path = "cloud_cmds/account.rs"]
 mod account;
+#[path = "cloud_cmds/databases.rs"]
+mod databases;
 #[path = "cloud_cmds/dev_key_cmds.rs"]
 mod dev_key_cmds;
 #[path = "cloud_cmds/dev_keys.rs"]
@@ -31,10 +33,10 @@ pub(crate) use earnings::{developer_bill_credit, developer_earnings};
 /// The longest a `--wait` snapshot or sweep waits. A large store uploads for a while.
 const SNAPSHOT_WAIT: Duration = Duration::from_secs(1800);
 
-/// One kind of request that `/api/backup/snapshot` queues for the sync loop.
+/// One kind of request that `/api/v2/backup/snapshot` queues for the sync loop.
 struct Queued {
-    /// True for a sweep (`"reclaim": true` in the body), false for a snapshot.
-    reclaim: bool,
+    /// True for a sweep (`"sweep": true` in the body), false for a snapshot.
+    sweep: bool,
     /// True for the first snapshot of a copied home that erases the relay copy first
     /// (`"erase_old_backup": true`).
     erase: bool,
@@ -47,7 +49,7 @@ struct Queued {
 }
 
 const SNAPSHOT: Queued = Queued {
-    reclaim: false,
+    sweep: false,
     erase: false,
     label: "backup snapshot",
     queued: "Queued snapshot of the personal database",
@@ -55,17 +57,17 @@ const SNAPSHOT: Queued = Queued {
 };
 
 const ERASE_AND_SNAPSHOT: Queued = Queued {
-    reclaim: false,
+    sweep: false,
     erase: true,
     label: "backup snapshot",
     queued: "Queued: erase the old relay copy of the personal database, then publish this home's first snapshot",
     late: "the erase and the snapshot did not finish in time",
 };
 
-const RECLAIM: Queued = Queued {
-    reclaim: true,
+const SWEEP: Queued = Queued {
+    sweep: true,
     erase: false,
-    label: "backup reclaim",
+    label: "backup sweep",
     queued: "Queued a sweep of the relay storage of the personal database; `lastdb status` shows what the relay holds after it",
     late: "the sweep did not finish in time",
 };
@@ -87,8 +89,8 @@ pub(super) fn backup_command(
             };
             queue(data_dir, database.as_deref(), wait, kind)
         }
-        BackupCommand::Reclaim { database, wait } => {
-            queue(data_dir, database.as_deref(), wait, &RECLAIM)
+        BackupCommand::Sweep { database, wait } => {
+            queue(data_dir, database.as_deref(), wait, &SWEEP)
         }
         BackupCommand::Connect(a) => setup::run_connect(data_dir, &a),
         BackupCommand::Restore(args) => {
@@ -110,7 +112,7 @@ fn queue(
     require_reachable(&socket)?;
     let body = lastdb_api::BackupSnapshotRequest {
         database: database.map(str::to_owned),
-        reclaim: kind.reclaim,
+        sweep: kind.sweep,
         erase_old_backup: kind.erase,
         erase_relay_copy: false,
     };
@@ -124,7 +126,7 @@ fn queue(
         println!("{}", kind.queued);
         return Ok(());
     }
-    wait_for(&socket, &reply.nonce, &reply.database_id, kind)
+    wait_for(&socket, &reply.nonce, &reply.database, kind)
 }
 
 /// Wait until the daemon answered the request `nonce` of the database `database_id`, then print
@@ -132,8 +134,8 @@ fn queue(
 fn wait_for(socket: &Path, nonce: &str, database_id: &str, kind: &Queued) -> Result<(), String> {
     let query = lastdb_api::BackupSnapshotQuery {
         database: Some(database_id.to_owned()),
-        nonce: (!kind.reclaim).then(|| nonce.to_owned()),
-        reclaim: kind.reclaim.then(|| nonce.to_owned()),
+        nonce: (!kind.sweep).then(|| nonce.to_owned()),
+        sweep: kind.sweep.then(|| nonce.to_owned()),
     };
     let client = Client::at(socket).timeout(Duration::from_secs(10));
     let deadline = Instant::now() + SNAPSHOT_WAIT;

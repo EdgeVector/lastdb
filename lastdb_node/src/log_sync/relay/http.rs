@@ -1,5 +1,8 @@
 //! Request signing, bounded response reading, and retry classification for [`super::RelayClient`].
 
+mod refusal;
+
+use refusal::is_permanent_refusal;
 use std::time::{Duration, Instant};
 
 use super::http_metrics::record_attempt;
@@ -15,8 +18,8 @@ use super::RelayClient;
 const RETRIES: u32 = 3;
 const RETRY_BASE: Duration = Duration::from_millis(250);
 const FAST_TRANSPORT_LIMIT: Duration = Duration::from_secs(5);
-/// Maximum JSON response payload read from `/relay/v1/*` routes (8 MiB above the 6 MiB wire cap).
-const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum JSON response payload read from the relay routes (the contract's read cap).
+const MAX_RESPONSE_BYTES: usize = relay_protocol::MAX_ANSWER_BYTES;
 
 /// A relay call that failed: the text a caller prints, and the relay's answer when it gave one
 /// other than 200.
@@ -85,8 +88,8 @@ impl RelayClient {
     ) -> Result<bool, String> {
         let request = LogReadRequest {
             database_id: database_id.to_owned(),
-            writer_key: Some(self.node_key_hex.clone()),
-            device_id: Some(self.device_id.clone()),
+            signer: Some(self.signer_hex.clone()),
+            stream: Some(self.stream.clone()),
             from_seq: Some(seq),
             cursor: None,
             limit: Some(1),
@@ -110,6 +113,14 @@ impl RelayClient {
         &self,
         request: &E::Request,
     ) -> Result<(E::Answer, bool), CallError> {
+        self.call_with_placement::<E>(request, None).await
+    }
+
+    pub(in crate::log_sync) async fn call_with_placement<E: Endpoint>(
+        &self,
+        request: &E::Request,
+        placement: Option<(&'static str, &'static str)>,
+    ) -> Result<(E::Answer, bool), CallError> {
         let path = E::ROUTE.path();
         let database_id = E::database_id(request);
         self.permanent
@@ -125,13 +136,16 @@ impl RelayClient {
             // and it rejects a replayed nonce and a request issued too long ago.
             let headers = sign_headers(
                 &self.signing_key,
-                &self.node_key_hex,
-                &self.device_id,
+                &self.signer_hex,
+                &self.host,
                 database_id,
                 path,
                 &raw,
             );
             let mut req = self.http.post(&url).body(raw.clone());
+            if let Some((name, value)) = placement {
+                req = req.header(name, value);
+            }
             for (name, value) in headers {
                 req = req.header(name, value);
             }
@@ -153,7 +167,6 @@ impl RelayClient {
                 }
             };
             let status = resp.status();
-            self.note_answer(resp.headers());
             let text = match read_bounded_text(resp, path, retried + 1, raw.len(), status.as_u16())
                 .await
             {
@@ -177,17 +190,20 @@ impl RelayClient {
                     )));
                 }
             };
-            if status.is_success() {
-                let answer = serde_json::from_str::<E::Answer>(&text).map_err(|error| {
-                    CallError::text(if error.is_data() {
-                        format!("relay {path} returned an invalid answer")
-                    } else {
-                        "relay response is not JSON".to_owned()
-                    })
-                })?;
+            if status.as_u16() == relay_protocol::SUCCESS_STATUS {
+                let answer = match serde_json::from_str::<E::Answer>(&text) {
+                    Ok(answer) => answer,
+                    Err(error) => {
+                        return Err(if error.is_data() {
+                            CallError::text(format!("relay {path} returned an invalid answer"))
+                        } else {
+                            CallError::text("relay response is not JSON")
+                        });
+                    }
+                };
                 return Ok((answer, retried > 0));
             }
-            let answer = serde_json::from_str::<ErrorAnswer>(&text).ok();
+            let answer = refusal::decode(E::ROUTE, status.as_u16(), &text)?;
             if retried < RETRIES && is_transient(status.as_u16(), answer.as_ref()) {
                 tokio::time::sleep(retry_wait(retried)).await;
                 retried += 1;
@@ -210,6 +226,15 @@ impl RelayClient {
             status: Some(status.as_u16()),
             answer,
         };
+        // Preserve the typed refusal and normal retry schedule, including for a
+        // snapshot upload that reports this message directly to the caller.
+        if refusal
+            .answer
+            .as_ref()
+            .is_some_and(ErrorAnswer::is_payment_failed)
+        {
+            refusal.message = crate::cloud::PAYMENT_FAILED_MESSAGE.to_owned();
+        }
         if let Some(upgrade) = refusal
             .refusal(426)
             .filter(|a| a.code == ErrorCode::UpgradeRequired)
@@ -231,34 +256,6 @@ impl RelayClient {
         }
         refusal
     }
-}
-
-fn is_permanent_refusal(status: u16, answer: Option<&ErrorAnswer>) -> bool {
-    // A concurrent `blob.drop` can remove an unnamed blob between upload and `log.append`;
-    // re-uploading and retrying recovers immediately rather than tripping permanent backoff.
-    if status == 404
-        && answer.is_some_and(|answer| {
-            answer.code == ErrorCode::NotFound
-                && matches!(
-                    answer.field.as_str(),
-                    relay_protocol::error_fields::ENTRIES_FILE
-                        | relay_protocol::error_fields::SEGMENT_SHA256
-                )
-        })
-    {
-        return false;
-    }
-    // A future `lamport` refusal clears once wall-clock time catches up (e.g., local NTP drift).
-    if status == 400
-        && answer.is_some_and(|answer| {
-            answer.code == ErrorCode::InvalidRequest
-                && answer.field == relay_protocol::error_fields::ENTRIES_LAMPORT
-        })
-    {
-        return false;
-    }
-    matches!(status, 400 | 401 | 403 | 404 | 409 | 422)
-        || (status == 429 && !is_transient(status, answer))
 }
 
 enum RelayBodyReadError {
@@ -313,8 +310,8 @@ fn retryable_transport(error: &reqwest::Error, elapsed: Duration) -> bool {
 
 /// Whether the same request can succeed a moment later: a gateway failure (502, 503, 504), or a
 /// relay error answer that [`ErrorAnswer::is_transient`] calls transient with the status of its
-/// code (`unavailable` 500, `rate_limited` 429 with a provider or failed-read field). A quota or
-/// payment refusal is a 429 too, and it is final.
+/// code (`unavailable` 500, `rate_limited` 429 with a provider or failed-read field). Quota (429)
+/// and payment (403) refusals end this attempt and use the normal sync backoff.
 fn is_transient(status: u16, answer: Option<&ErrorAnswer>) -> bool {
     matches!(status, 502..=504)
         || answer.is_some_and(|answer| answer.code.status() == status && answer.is_transient())
@@ -329,14 +326,14 @@ fn retry_wait(retried: u32) -> Duration {
     rand::thread_rng().gen_range(low..=full)
 }
 
-fn sign_headers(
+pub(in crate::log_sync) fn sign_headers(
     key: &SigningKey,
-    node_key_hex: &str,
-    device_id: &str,
+    signer: &str,
+    host: &str,
     database_id: &str,
     path: &str,
     body: &[u8],
-) -> [(&'static str, String); 8] {
+) -> [(&'static str, String); 7] {
     let issued_at_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -344,8 +341,8 @@ fn sign_headers(
     sign_request_headers(
         key,
         &SignInput {
-            node_key: node_key_hex,
-            device_id,
+            signer,
+            host,
             database_id,
             path,
             body,

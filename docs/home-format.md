@@ -1,4 +1,4 @@
-# The format 16 home
+# The format 40 home
 
 > **Non-normative guide.** The canonical machine-checked disk format contract lives
 > in [`contracts/disk_format/`](../contracts/disk_format/) (versions, binary headers,
@@ -12,12 +12,115 @@ rows inside the store, and which of them travel in a snapshot. It describes
 what is built. It is not a design for work in progress.
 
 Written 2026-11-24, brought to format 16 on 2026-12-01 from main `7827da87e` (one folder shape, one registry,
-one read key, restore by id). `vendor/laststore/README.md` describes the run-file
+one read key, restore by id), and to format 17 on 2026-12-11 (strict readers: every file and row of the home
+is read in the one form this build writes, with no reader of an older form), and to format 18 on 2026-12-12
+(the disk contract is closed: every stored type refuses an unknown member, a member is required or absent and
+never `null` or defaulted, every stored file and row has a `contracts/disk_format` type, and the manifest is
+built from those types and constants), and to format 19 on 2026-12-13 (the unused
+`job-definition.before-adopt` name, written only by the deleted `lastdb service adopt`, left the contract). Format 20 (2026-12-13) rejects explicit `null` for a snapshot manifest version.
+Formats 21 to 23 (2026-12-14) are the unified protocol: 21 stores and sends signed entries as frames, 22 keeps
+the frame a build does not understand (`signed-log:share/held/*`), and 23 adds two LastDB versions to the signed
+header of a frame and the row of the versions read on each stream (`signed-log:share/versions/*`).
+Format 24 (2026-12-15) writes the same bytes as 23; the contract gained the snapshot tables
+(`contracts/disk_format/src/snapshot.rs`: the group of every kind of row and what a reader does with
+something unknown at each level) and the field offsets of the store descriptor.
+Format 25 (2026-12-15) gives the store files the snapshot names of step 7: the marker `layout` (`lastdb-store 1\n`)
+names the snapshot layout and no longer the home format, which moved to the local file `home-format`
+(`format=25\n`, never in a snapshot); folders `records/` and `blobs/`, descriptor `store`, data files
+`runs/<uuid>.run`; magics `LDBSTORE`, `LDBCUR\0\0`, `LDBF` (version 1), `LDBRUN\0\0`; and keys by the Unified key
+rule: `store.records`, `store.blobs`, `store.block`, `key.blob`, `key.blob-nonce`, `key.blind`. Every encrypted
+byte and every record key differs from format 24.
+Format 26 (2026-12-15) applies the snapshot reader rules of step 7. A row of the store skips a
+member it does not know (no stored row type refuses one), and the snapshot manifest skips one too
+and requires `version`; another manifest version needs a newer LastDB. Top and index blocks skip
+bytes after their known members (S1). Another block version or an unknown block flag, another
+data file footer version and another store descriptor version need a newer LastDB and are not
+damage (S3). Reserved bytes are zero, and a reader requires it: block header bytes 6 to 15,
+footer bytes 56 to 59, descriptor bytes 12 to 15 and 32 to 59. A reader uses the probe count a
+bloom filter states (S5). A path in a snapshot this build does not know is skipped when it fits
+and refused when it does not (S4), and the `layout` entry is read before any download. The
+4096-file cap is a writer limit, not part of the format.
+Format 27 (2026-12-15) places every kind of row of the snapshot (amendment 7): `share/heads` and
+`signed-replay-receipt:*` are sync state; the work rows of an alternate key and the three retention
+rows are frozen data; `share/versions/*` and `operation/grant/*` are device-local. A restorer removes
+every device-local row of the files when it adopts them, and a device that catches up writes its own
+`share/mine/*` and `operation/grant/*` rows again. The `share/relays` row is gone: no entry kind
+wrote it.
+Format 28 (2026-12-15) keeps the JSON members this build does not know on four rows when it
+writes them again: the record row, the schema row, the replay stamp and the work row of a key. A
+row written by a newer LastDB keeps what that LastDB added through a write of an older one.
+Format 29 (2026-12-15) names a snapshot position in `snapshot-last.json` and in the catch-up
+mark with the names of the frame (`signer`, `stream`, `seq`, `entry_id`, `time`), as the relay
+API does (decision `decision-2026-12-15-relay-api-uses-frame-names`).
+Format 30 (2026-12-15) uses the words of `contracts/glossary.toml` in the sync files (Amendment 1
+of the same decision): `creation.json` replaces `birth.json`, the `sweep-*` files replace
+`reclaim-*`, and the stored snapshot, sweep and catch-up rows name `seq`, `last_seq`, `owner`,
+`creation_entry_id`, `blob_id`, `manifest_blob_id` and `time`.
+Format 31 (2026-12-15) changes no stored file. It marks the relay protocol change that an older
+build cannot speak: a request signature covers the host of the relay, `X-LastDB-Stream` is gone,
+a `log.read` item is tagged by `kind` and a segment blob starts with `LDBSEG01`. A home of
+format 30 moves with the one-time move, like any other format change.
+Format 34 (2026-12-15) opens the home files: a file of the home (the database registry, the app grants,
+the saved cloud connection, the upgrade and sync state files) skips a member it does not know, as a store
+row does, so a newer LastDB may add a member without a new format. It raises only the writer format:
+`min_reader` stays 33, because a build of format 33 reads every file this build writes.
+Format 35 (2026-12-15) adds `crit` to the sealed accepted body: the members a reader must
+understand to apply it. Every body this build writes leaves it out, so a build of format 33 reads
+every home of format 35 correctly, and the minimum reader format stays 33.
+Format 37 (2026-12-15) changes the bytes of every stored frame: a frame starts with the format
+byte `0x01`, `needs` is a two-byte protocol feature level, no release version is signed, and the
+header time is `time_ms`. The row `share/versions/<signer>:<stream>` is two bytes, the highest
+`needs` read. It raises the minimum reader format to 37. A home of format 36 moves with the
+one-time move.
+Format 38 (2026-12-15) renames retired words inside stored and sealed bytes: the replay stamp
+row and the stamp of a proposal intent name `time_ms` and `stream` (were `ordering_ms` and
+`writer_device`), the signed creation entry of a database is kept at `share/cited/creation`
+(was `share/cited/birth`), and the content key and the key of `local-file-refs.enc` come from
+the Unified key rule (`store.content`, `store.file-refs`). The store descriptor, the data file
+footer and the encrypted block header are big-endian. It raises the minimum reader format to
+38. A home of format 37 moves with the one-time move.
+Format 39 (2026-12-15) drops two stored values that no build writes any more: the `Single` and `Range`
+schema types of a schema row, and `contribution` of an accepted body row. A build of format 38 reads
+what is left, so `min_reader` stays 38.
+Format 40 (2026-12-16) renames the stored members that still held retired words. Stamps and
+positions name `time_ms` and `seq` (were `authored_at_ms`, `sequence`); replay stamps `signer`
+and `seq` (were `writer_key`, `writer_seq`); `share/heads`, `share/mine/*` and
+`operation/grant/*` name `stream`, `seq` and `entry_id`; `share/cited/*` stubs name `time_ms`,
+`signer`, `stream`, `owner`, `seq` and `grant_time_ms`; `signed-replay-head:*` names `time_ms`
+and `paused` (were `order`, `frozen`); the spool names `seq`, `stream`, `signer` and
+`opened_head`; the retention policy names `ttl_ms` and `overridden_manifest_ttl_ms` and holds
+milliseconds (was seconds); the node cleanup boundary names `main_head` and `cas_head`; a local
+file reference names `blob_id`, `added_after_head` and `removed_after_head`; the cloud
+registration intent names `cloud_device`; a managed tarball entry names `blob_id`.
+`FileMarkerRow.sha256` (inside a signed body) and `OrderedFieldRow.order` (the schema document
+behind the schema id) keep their names. It raises the minimum reader format to 40. A home of
+format 39 moves with the one-time move.
+Stored string tags for schema availability, alternate-key work, retention source,
+cleanup phase, snapshot state, and tarball entries require a known value. A
+reader refuses an unknown tag with a newer-LastDB error. Snapshot status and
+operation results are preserved when their existing contents cannot be read.
+These reader protections leave the bytes and home format unchanged.
+Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 
 How a write leaves the home and reaches the relay is in
 `designs/signed-log-on-local-machinery.md`. The relay is in
 `designs/relay-protocol.md`.
+
+## What an older reader may change
+
+An unfamiliar optional member of a schema can be carried through a rewrite.
+An unfamiliar field type, key layout or ordering can change which record a key
+identifies. The reader stops before applying the definition or a deferred key
+mark, including when the unknown type is nested. It leaves the original row
+for a newer LastDB to read. An unfamiliar role on a stored grant retry also
+requires an upgrade. The node cannot turn it into a known permission or sign
+the same operation again. Reader-only unknown values have no serialized form.
+
+The writer still emits the format 40 values. A new writer must establish that
+its readers understand a new kind before using it. An unavailable schema
+state, retention source or work phase remains a refusal. Guessing those
+values could drop a schema or remove live records.
 
 ## The model in four sentences
 
@@ -36,7 +139,7 @@ How a write leaves the home and reaches the relay is in
 A restored home must know exactly which entries its files already hold, so the
 position of every stream is a row in the store, written in the same
 transaction as the record it belongs to. The spool's records also live in
-`disk-run` so each commit writes its entry atomically with the record; a
+`records` so each commit writes its entry atomically with the record; a
 restore deletes those inherited spool records before opening its own device
 stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
 
@@ -47,9 +150,9 @@ A home that is lost is rebuilt into a new home with `lastdb cloud restore --reco
 database (the id the phrase gives, which a home always has) and restores each database it names
 besides. Every database goes through the same steps, so a restored home has the layout above:
 
-1. The relay is asked for the owner's streams of the database, and its birth is read from them. The
-   birth must be signed by the database key and owned by this node's key; it is used to find and
-   verify the snapshot. After the store opens, its hash must equal the birth the database runs with
+1. The relay is asked for the owner's streams of the database, and its creation entry is read from them. The
+   creation entry must be signed by the database key and owned by this node's key; it is used to find and
+   verify the snapshot. After the store opens, its hash must equal the creation entry the database runs with
    (for the default database that is computed from the seed), or the restore fails and leaves no home.
 2. The newest snapshot, when there is one, is installed in `databases/<id>/data` while no store is
    open.
@@ -83,6 +186,8 @@ not decided (`designs/one-database-type.md`, section 9).
                              (`open_with_seed` / `commit_for_host`) keep the seed in host storage
                              without writing `identity.key` (refusing mismatches if present).
   cloud-credentials.json     the saved relay connection (LastDB Cloud)
+  direct-r2-home.json        DEV transport marker bound to the personal database, recreated on R2 restore
+  direct-r2-target.json      private DEV provider address and binding digest, local only, resolved on first connection
   developer-api-key          optional mode-0600 saved LastDB Cloud developer API key (`lastdb cloud developer-key create --save`; not in a snapshot)
   origin-app.json            optional write-once mode-0600 Origin App attribution record (`app_id`, `recorded_at`), written on the first top-level publicly listed third-party registry app install (`lastdb setup --app` or `lastdb app install`) and read by `lastdb cloud payment checkout`; local-only (not in a snapshot; after restore, LastDB Cloud's server-side Origin lock remains authoritative once a subscription is paid)
   app-grants.json            local app grants (a node file, not a database file)
@@ -98,7 +203,7 @@ not decided (`designs/one-database-type.md`, section 9).
   programs/<version>/        the program pairs of `lastdb upgrade` (`lastdb`, `lastdbd`, and signed `release.json`). Inside the home, not a database file
   current, previous          links to a folder of programs/; the service runs <home>/current/lastdbd
   upgrade/                   the updater's state: `config.toml` (channel, auto, window, service_label), `history.jsonl`, `lock`,
-                             `install-id`, `rejected`, `setup-pending`, `list-cache/`, `job-definition.before-adopt`. Not in a snapshot
+                             `install-id`, `rejected`, `setup-pending`, `list-cache/`, `handoff.json`. Not in a snapshot
   ops-history/
     ops-<unix_secs>.jsonl    local request history lines written once a minute. Not in a snapshot.
   mailbox-disabled           optional mode-0600 marker. A regular file turns mailbox off for this home. Absence leaves mailbox on. `LASTDB_MAILBOX` overrides it: `0`, `false`, `off`, and `no` force off; `1`, `true`, `on`, and `yes` force on; any other non-empty value forces off. A symlink is not the marker. Not in a snapshot.
@@ -106,33 +211,36 @@ not decided (`designs/one-database-type.md`, section 9).
     registry.json            every database on this node, the default one included: id, name,
                              relay, and how this node holds the read key (derived from its seed,
                              or given with the link it came by). `default_id` names the default one.
-                             A row that an earlier build wrote may hold a `spec` member: it is read past
-                             and never written again. Same `FORMAT` (2), same `HOME_FORMAT` (16)
+                             A row holds exactly these members; any other member is refused.
+                             `FORMAT` (2), `HOME_FORMAT` (26)
     <id>/                    one folder for every database, the default one included. The default
                              database, one this node made and one it received differ only in their ids
       data/                  the store
-        laststore-pack-node-v1   [S] 37 bytes: format=16, home=disk-run, cas=disk-cas
-        disk-run/                    the record store, one laststore run home (opened logged)
-          laststore-run-home-v2  [S] 64-byte clear descriptor: magic, home id, CRC
+        layout                   [S] 15 bytes `lastdb-store 1\n`: the snapshot layout, never the home format
+        home-format                  the home marker `writer=40\nmin_reader=40\n`: the newest home format
+                                     that wrote the home and the oldest that may open it; later
+                                     `name=value` lines are ignored. Local, never in a snapshot.
+                                     A restore writes the restoring build's own
+        records/                     the records store (opened logged)
+          store                  [S] 64-byte clear descriptor: magic, store id, CRC
           CURRENT                [S] sealed list of the live runs, and the frontier
-          runs/<run id>.ldrun    [S] immutable run files
+          runs/<run id>.run      [S] immutable run files
           commit-log/<seq>.log       local commit-log frames; sealed into runs + CURRENT before a snapshot
           LOCK                       owner lock (not in a snapshot)
           CAS_DELETE, NODE_CLEANUP   authenticated maintenance checkpoints (not in a snapshot)
           accepted-files/            sealed files of spool entries not yet sent, one `<seq>.bin` each. Not in a snapshot.
-        disk-cas/                    the file blob store, opened unlogged
-          laststore-run-home-v2  [S] 64-byte clear descriptor: magic, home id, CRC
+        blobs/                       the file blob store, opened unlogged
+          store                  [S] 64-byte clear descriptor: magic, store id, CRC
           CURRENT                [S] sealed list of the live CAS runs, and the frontier
-          runs/<run id>.ldrun    [S] immutable CAS run files
+          runs/<run id>.run      [S] immutable CAS run files
           LOCK                       owner lock (not in a snapshot)
         local-file-refs.enc          AES-256-GCM encrypted (0600, frontier-bound) catalog of files that
                                      records of this database hold by path; never travels in a snapshot
-                                     (a snapshot seals each live referenced file into its private CAS copy;
-                                     legacy plaintext `local-file-refs.json` is migrated on next update)
+                                     (a snapshot seals each live referenced file into its private CAS copy)
         local/                       device-local derived state (not in a snapshot)
       data.restore/          a store that is behind installs the newest snapshot beside itself when the
                              node starts; `moving` in it says the move into the store began. The next
-                             open of the store moves the marker, disk-run/ and disk-cas/ in first
+                             open of the store moves layout, home-format, records/ and blobs/ in first
       .signed-initial-snapshot, .signed-initial-snapshot-staging
                              prearm snapshot copy (holding `source-frontier`) kept beside `data/` when
                              a populated store begins syncing until its initial snapshot is published
@@ -146,17 +254,17 @@ not decided (`designs/one-database-type.md`, section 9).
                                exists. Not in a snapshot.
     wake                       wakes the daemon's sync loop from the `lastdb` command
     <database id>/
-      birth.json               birth salt, signature, and author time for an owned shareable database.
+      creation.json            creation salt, signature, and author time for an owned shareable database.
       cloud-usage.json         cumulative relay request and byte counts for the database
       incoming/                sealed blobs downloaded while applying another device's stream
       snapshot-last.json       the last snapshot this device published
       snapshot-known.json      what `lastdb status` prints
       snapshot-request, -result, -error
       snapshot-unverified      a snapshot entry is on the relay and its files are not checked yet
-      reclaim-due.json         a sweep of the relay is due for one snapshot
-      reclaim-last.json        what the relay held after the last sweep
-      reclaim-named.json       `named` digest-to-length map plus multi-turn sweep `files` and `bytes` totals (legacy bare digest maps still accepted); retained while a multi-turn sweep continues and deleted when the sweep completes or stops with no unsettled digest
-      reclaim-request, -result, -error
+      sweep-due.json           a sweep of the relay is due for one snapshot
+      sweep-last.json          what the relay held after the last sweep
+      sweep-named.json         `named` digest-to-length map plus multi-turn sweep `files` and `bytes` totals; retained while a multi-turn sweep continues and deleted when the sweep completes or stops with no unsettled digest
+      sweep-request, -result, -error
       restore-pending          the catch-up mark: the database is behind what the relay kept, and where the
                                catch-up of the next start stands (`behind` with the cause of a start that
                                could not, `replacing` with this device's own stream, `applying`)
@@ -183,8 +291,8 @@ detached-HEAD stub at `source/.git/lastdb-tarball-head` so `prepare` scripts tha
 `commit-log/`, `accepted-files/`, `LOCK`, `CAS_DELETE`, `NODE_CLEANUP`,
 `local-file-refs.enc`, and `local/` are explicitly excluded from snapshots
 (`disk_format::layout::SNAPSHOT_EXCLUDED_PATHS`): a snapshot first seals `commit-log/`
-into `.ldrun` files and `CURRENT`, while the spool's `accepted_entries` and `accepted_state`
-collections live in `disk-run` runs and are cleared on restore before the new
+into `.run` files and `CURRENT`, while the spool's `accepted_entries` and `accepted_state`
+collections live in `records` runs and are cleared on restore before the new
 device signs. A snapshot names the marker, and the descriptor, `CURRENT` and run
 files of both run homes. It names nothing else.
 
@@ -226,20 +334,15 @@ that name a snapshot or a sweep are kept for a shared database on an owner
 device as for the personal database; `lastdb status` names only the personal
 database's.
 
-## Data an old build left (`data/local/alt-keys/` and named-key rows)
+## Data an old build left
 
-A build before the removal of the named alternate keys kept the entries of an
-app-sent key in `data/local/alt-keys/` (the sidecar of `PUT /v1/x/alternate-keys`)
-and as `ak:` rows of the named keys of a schema. This build never reads either.
-A home that an older build wrote may still hold them:
-
-- `data/local/alt-keys/` (and `databases/<id>/data/local/alt-keys/`) is a
-  folder that nothing opens. It is safe to delete while the daemon is stopped.
-- `ak:` rows addressed by the id of a named key, and the stored value of a named
-  key in a record, are ignored. A schema read from the store, or from a
-  database's log or a snapshot, loses its named keys; a record keeps no value
-  for them once it is written again. No row of a key LastDB does not declare is
-  read for any answer.
+A format 26 home is made new and filled by the one-time copy, so it holds no
+file or row of an older build. Nothing in it is read in an older form: a registry row with `spec`, a bare `sweep-named.json`
+map, a plaintext `local-file-refs.json` and a receipt that lists its
+dependencies without versions are each refused, not read past. The checks that
+refuse a retired home layout (`received-databases/`, `disk-private/`,
+`accepted-v1/`, the retired metadata prefixes) stay: they name the old home
+and the copy that moves it.
 
 ## The rows
 
@@ -281,7 +384,7 @@ declared key.
 One record value (`v = 3`, `disk_format::dto_store::StoredRecordRow`) holds
 `v`, `key`, `fields`, `stamp`, optional `meta` (`source_file_name` plus
 `metadata` including `created_by`/`updated_by`), optional `file` and
-`file_version` (stream position addressing the external blob in `disk-cas`), and
+`file_version` (stream position addressing the external blob in `blobs`), and
 optional `inline_file`. Those two file slots are independent: a record may hold
 a full file and a small inline file (a thumbnail) together.
 
@@ -291,9 +394,10 @@ The `ak:` rows are derived from the records: each live record has one row for ea
 two, or makes the rows match the records again.
 
 ```
-POST /api/db/alternate-index                    the default database
-POST /api/databases/{id}/db/alternate-index     the database the path names
-{ "action": "check" | "rebuild", "schema": "notes/Note" }
+POST /api/v2/db/alternate-keys
+{ "database": "work", "action": "check" | "rebuild", "schema": "notes/Note" }
+
+database names the database; omitted, the default database.
 
 200
 { "alternate_index": { "action": "check", "schemas": [
@@ -331,7 +435,7 @@ lastdb admin alternate-keys rebuild [--database <id or name>] [--schema <name>] 
   nothing.
 - No schema drop runs on that database during a check or a rebuild.
 
-### File blobs (`disk-cas`)
+### File blobs (`blobs`)
 
 | Key | Value |
 |---|---|
@@ -345,23 +449,23 @@ relay are the ones named by content (the SHA-256 of the stored bytes).
 
 | Key | Value | Purpose |
 |---|---|---|
-| `signed-replay-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest write of a record's fields. An incoming entry replaces the fields only if its stamp is higher. |
-| `signed-replay-fields:record:<hash>` | `fields`, `writer`, `created_by`, `meta`, `ordering_ms`, `inline_file` | Winning record payload held while a `file_required` record awaits its file. An `alternates` member of a row an older build wrote is ignored. |
+| `signed-replay-winner:record:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest write of a record's fields. An incoming entry replaces the fields only if its stamp is higher. |
+| `signed-replay-fields:record:<hash>` | `fields`, `writer`, `created_by`, `meta`, `time_ms`, `inline_file` | Winning record payload held while a `file_required` record awaits its file. Any other member is refused. |
 | `signed-replay-fields:schema:<space>:<hash>` | Empty marker. | Indexes pending `signed-replay-fields:record:<hash>` rows by schema space so dropping a `file_required` schema sweeps them and their replay stamps even when no record or applied-delete row was materialized yet. |
-| `signed-replay-file-winner:record:<hash>`, `-inline-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest write that set or cleared a record's file, or its inline file. A delete is a write of both. |
-| `signed-replay-delete-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest delete of a record. A write at or below it is not part of the record's current life. |
+| `signed-replay-file-winner:record:<hash>`, `-inline-winner:record:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest write that set or cleared a record's file, or its inline file. A delete is a write of both. |
+| `signed-replay-delete-winner:record:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest delete of a record. A write at or below it is not part of the record's current life. |
 | `signed-replay-created:record:<hash>` | `stamp` (the four stamp fields), `created_by` | The first write of the record's current life: the lowest stamp of a write above its newest delete, and the writer the record names as `created_by`. |
 | `signed-replay-created:schema:<hash>` | `stamp` (the four stamp fields; `created_by` omitted) | The first declaration stamp of a schema's current live epoch (above its newest drop fence), cleared when the schema is dropped. |
-| `signed-replay-created:schema-decl:<hash>:<ordering_ms_hex>:<writer_seq_hex>:<stream_sha256>` | `stamp` (the four stamp fields; `created_by` omitted) | Compatible declaration stamps of a schema's current live epoch (`<ordering_ms_hex>` and `<writer_seq_hex>` are 16-digit lowercase hex; `<stream_sha256>` is `sha256(writer_key + "\0" + writer_device)`). Retained across snapshot trims so late compatible declarations still compute the earliest live-epoch record floor, pruned at or below a rising `schema-fence`, and cleared when the schema is dropped. |
-| `signed-replay-winner:schema:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest schema put or drop. |
-| `signed-replay-winner:schema-fields:<hash>` | `fields` (map of field name to stamp), optional `purpose` stamp, optional `deferred_keys` and per-field `meta` stamp maps | Per-field replay provenance for additive schema superset merges (including optional field metadata and marks deferred while more than 16 higher-stamped marks are active), so concurrent 3+-device field and mark edits converge independently of stream arrival order. Cleared when the schema is dropped. |
-| `signed-replay-drop-winner:schema:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest schema drop, incompatible replacement, or post-drop recreation, so record entries older than that floor stay superseded. |
-| `signed-replay-drop-winner:schema-fence:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest explicit schema drop or losing incompatible schema declaration, fencing older schema declarations while allowing compatible intermediate declarations above the fence to merge into a newer winning schema; homes created before this row fall back to `signed-replay-drop-winner:schema:<hash>`. |
+| `signed-replay-created:schema-decl:<hash>:<time_ms_hex>:<seq_hex>:<stream_sha256>` | `stamp` (the four stamp fields; `created_by` omitted) | Compatible declaration stamps of a schema's current live epoch (`<time_ms_hex>` and `<seq_hex>` are 16-digit lowercase hex; `<stream_sha256>` is `sha256(signer + "\0" + stream)`). Retained across snapshot trims so late compatible declarations still compute the earliest live-epoch record floor, pruned at or below a rising `schema-fence`, and cleared when the schema is dropped. |
+| `signed-replay-winner:schema:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest schema put or drop. |
+| `signed-replay-winner:schema-fields:<hash>` | `fields` (map of every declared field to its stamp), optional `purpose` stamp, required `deferred_keys` and per-field `meta` maps (either map may be empty) | Per-field replay provenance for additive schema superset merges, so concurrent field and mark edits converge independently of arrival order. `purpose` exists exactly when the schema has non-empty `purpose_statement`; `meta` has stamps only for optional metadata that is present. A declared field without its own stamp, or present optional metadata without its own stamp, is invalid. No schema-wide stamp fills a missing field or purpose stamp. Cleared when the schema is dropped. |
+| `signed-replay-drop-winner:schema:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest schema drop, incompatible replacement, or post-drop recreation, so record entries older than that floor stay superseded. |
+| `signed-replay-drop-winner:schema-fence:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest explicit schema drop or losing incompatible schema declaration, fencing older schema declarations while allowing compatible intermediate declarations above the fence to merge into a newer winning schema. It is present exactly when `signed-replay-drop-winner:schema:<hash>` is present; a mismatched pair is invalid. |
 | `signed-replay-drop:schema:<hash>` | `<receipt id>:<digest>` | Marks an in-progress paged schema drop so an interrupted drop resumes under the same receipt and blocks conflicting edits until removal finishes. |
 | `signed-replay-chain:<device id>` | `seq`, `hash`, `order` | The newest entry of this device's stream, written by the commit that signed it. The next commit signs the entry after it. It can be ahead of this device's `signed-replay-head` row by the entries the relay has not acknowledged. |
-| `signed-replay-head:<node key>:<device id>` | `seq`, `hash`, `order`, `frozen` | The last entry of one device stream that this node applied, and for its own stream the last entry the relay acknowledged. |
+| `signed-replay-head:<node key>:<device id>` | `seq`, `hash`, `time_ms`, `paused` | The last entry of one device stream that this node applied, and for its own stream the last entry the relay acknowledged. |
 | `signed-replay-receipt:<receipt id>` | The digest of a completed schema drop. | Makes the store's paged schema removal idempotent once finished. |
-| `signed-log:<key>` | Opaque bytes, at most 64 KiB. | Rows the node keeps for a signed log. A shared database keeps its birth, grants, proposal inbox, decisions, relays and device heads here, under `share/` (`share/cited/birth`, `share/relays`, `share/heads`, `share/cited/*`, `share/grant/*`, `share/decided/*`, `share/inbox/*`, `share/mine/*`; `designs/shared-databases.md`, "Signed-log rows"). The personal database keeps its birth there too (`share/cited/birth`, the signed birth entry) with the head row of its birth stream (`signed-replay-head:<owner key>:<birth device>`); its first sync turn writes both in one transaction if they are missing, and it has no other `share/` row while it has no grants. The node owns the key and the value; the store does not read them. A row is written in the transaction of the write or applied entry it belongs to, so it travels in a snapshot like the other rows here. |
+| `signed-log:<key>` | Opaque bytes subject to the native store’s value limit. | Signed-log metadata can hold an entire signed frame. When a build cannot interpret a verified frame, it keeps the exact bytes under `share/held/<stream>` so the pause survives a restart without the relay. A shared database keeps its birth, grants, proposal inbox, decisions and device heads here, under `share/` (`share/cited/creation`, `share/heads`, `share/versions/*` (the highest protocol feature level read on each stream, 2 bytes, big-endian), `share/cited/*`, `share/grant/*`, `share/decided/*`, `share/inbox/*`, `share/mine/*`; `designs/shared-databases.md`, "Signed-log rows"). The personal database keeps its birth there too (`share/cited/creation`, the signed birth entry) with the head row of its birth stream (`signed-replay-head:<owner key>:<birth device>`). Its first sync turn writes both in one transaction if they are missing. The node interprets these keys and values. A row is written in the transaction of the write or applied entry it belongs to, so it travels in a snapshot like the other rows here. A restorer removes the device-local rows of the snapshot format (`contracts/disk_format/src/snapshot.rs`, group `device_local_reset`) when it adopts the files. |
 | `mutation_author_clock:<sha256_hex(device_id)>` | Physical nanosecond floor and logical counter. | Stamps local writes and rises past every remote entry applied here. Key suffix is the lowercase hex SHA-256 of the device id. |
 | `changes:<stream>:<seq>` | One changed key. The newest 250,000. | The local changes list for apps. It is not the cloud log. |
 | `portable-local-author` | The local author stream. | Numbers local writes. The changes list reuses its numbers. |
@@ -381,10 +485,10 @@ older build left unsigned does not open: its database is unavailable and names
 the remedy, which is to run the older build until it has sent them. A store
 that does not open never stops the node. The rule is the same for every
 database, the default one included: the node starts and serves the others, a
-request to that database gets HTTP 503 with the cause, `/api/status`
+request to that database gets HTTP 503 with the cause, `/api/v2/status`
 (`databases.unavailable`) and `lastdb status` name it, and the next start opens
 it again. The store of a database this node joins opens only once the node
-learned the birth of the database from the relay: until then the database
+learned the creation entry of the database from the relay: until then the database
 waits, with no store folder contents, and `databases.waiting` names it with the
 cause. The start fails only when the home itself cannot be used: no identity
 key (or on an embedded host using `open_with_seed`, an existing `identity.key`
@@ -434,15 +538,15 @@ acknowledge.
 - Each block is compressed with zstd when that makes it smaller, then sealed
   with AES-256-GCM. The block key comes from the home key and the run id. So a
   run file goes to the relay as it is, with no second sealing.
-- `disk-run` opens with a commit log (`RunHome::open_logged`): each commit
+- `records` opens with a commit log (`RunHome::open_logged`): each commit
   appends one encrypted frame to `commit-log/<seq>.log` with one ordered flush
   and adds the commit to the in-memory layer. At open, frames above `CURRENT`'s
   frontier replay into memory and retired `.log` files already covered by
   `CURRENT` are unlinked. Background sealing, explicit cleanup, snapshots, and a
-  clean stop (`close_log`) write the logged commits into a sorted `.ldrun` and
+  clean stop (`close_log`) write the logged commits into a sorted `.run` and
   publish `CURRENT` by rename.
-- `disk-cas` opens unlogged (`RunHome::open`): each commit writes a sorted
-  `.ldrun`, makes it durable, and publishes `CURRENT` by rename directly. A read
+- `blobs` opens unlogged (`RunHome::open`): each commit writes a sorted
+  `.run`, makes it durable, and publishes `CURRENT` by rename directly. A read
   holds one published root (`CURRENT` plus any memory layer) for its whole call.
 - Eight runs of one level merge into one. Run files grow over time, and a
   snapshot uploads only the files that the relay does not hold (it asks the
@@ -459,23 +563,21 @@ acknowledge.
   name (`spool_head`, `spool_confirmed_through`).
 - Every commit of a captured home puts one entry in the spool before the
   caller is told. One write is one entry. A schema put or drop is an entry.
-- The spool is records in `disk-run`, written in the same commit as the write
+- The spool is records in `records`, written in the same commit as the write
   they describe, so a write and its entry become durable together:
   - `accepted_entries/<seq>`: the signed entry of the device stream, as the
-    bytes the relay stores, after a short header (`sequence`, optional sealed
-    `file_sha256`, and `file_bytes`; unknown fields from older builds are
-    ignored on read). The key is the sequence as 20 digits.
+    bytes the relay stores, after a short header (`seq`, optional sealed
+    `file_sha256`, and `file_bytes`; any other field is refused). The key is
+    the sequence as 20 digits.
   - `accepted_state/state`: the acknowledged position, the upload position
     that confirms it (one record, so the two are one write), `snapshot_required`
-    and the frontier when the stream started. The head is the last entry, or the
+    and the store head when the stream started (`opened_head`). The head is the last entry, or the
     acknowledged position when no entry is left.
   - A captured write's mutation id is new by construction: a record write
     carries a fresh UUIDv4 that the node made, and a schema put or drop names
     its author millisecond, which is above that of every earlier entry. A commit
     that repeats an id in the same batch, or one held by a queued write, is
-    refused in memory before the stream moves. Legacy `accepted_ids` and
-    `accepted_id_order` rows from earlier builds are no longer written, and a
-    restore reset still clears them if present.
+    refused in memory before the stream moves.
 - The sealed file that an entry names stays a file, `accepted-files/<seq>.bin`,
   because it can be larger than a record. It is written in order before the
   commit of its entry. A file that a write links by its path is read once, at
@@ -505,7 +607,7 @@ acknowledge.
   `put -> drop -> put` or `drop` transitions each receive their own spool entry
   and stream sequence. The author clock gives each entry a millisecond above
   the one before it, so two schema entries never share an id.
-- A build from before this layout kept the spool in `disk-run/accepted-v1/`.
+- A build from before this layout kept the spool in `records/accepted-v1/`.
   This build does not open a store that still has that folder. The one manual step:
   run the older build until `lastdb status` shows every write acknowledged,
   stop it, check that `accepted-v1/state.json` has head equal to acked and that
@@ -514,8 +616,8 @@ acknowledge.
 
 ## What an acknowledgement means
 
-- In `disk-run`, a commit appends one frame to `commit-log/<seq>.log` and
-  syncs that file in order; sealing and `disk-cas` commits write `.ldrun` and
+- In `records`, a commit appends one frame to `commit-log/<seq>.log` and
+  syncs that file in order; sealing and `blobs` commits write `.run` and
   `CURRENT`, syncing each file and folder in order. On macOS each sync is an
   ordered write (`F_BARRIERFSYNC`): the bytes are on the drive and stay in order
   with later writes, and the drive's cache is not emptied. On Linux each sync is
@@ -539,7 +641,7 @@ acknowledge.
 ## What a snapshot is
 
 - The files marked `[S]` above, pinned at one instant (after sealing
-  `disk-run/commit-log/` into `.ldrun` + `CURRENT`), each uploaded as one blob
+  `records/commit-log/` into `.run` + `CURRENT`), each uploaded as one blob
   named by its SHA-256, and a manifest that lists them.
 - A signed `snapshot` entry that names the manifest and, for each device
   stream, the last entry the files hold. Those positions are the head rows as
@@ -547,7 +649,7 @@ acknowledge.
 - A file that a record holds by path is sealed into a private copy of the file
   store for the snapshot, as one value. A value holds at most 32 MiB
   (`MAX_RUN_VALUE_BYTES`), so a record file is at most `MAX_RECORD_FILE_BYTES`
-  (32 MiB less 29 bytes of sealing). `/v1/write` refuses a larger file with a 400
+  (32 MiB less 29 bytes of sealing). `/app/v6/write` refuses a larger file with a 400
   that states both sizes: a file the snapshot cannot carry is never accepted.
 - A restore installs the files with no store open, checks that the head rows
   equal the positions in the entry, and reads each stream after its position.
@@ -568,10 +670,10 @@ one is.
 | `device_id` | The id of one stream. One per installation, plus two that are no device: the birth stream and the snapshot stream of a personal database, both derived from the seed. |
 | `lamport` | The order value: the commit time in milliseconds, raised to one more than the highest value the device has seen. Not a Lamport counter. |
 | `signed-replay-*` | The rows for sync positions and the last-writer rule. Sync replays no stream entries on restart. |
-| `disk-cas`, `cas_blobs` | The file blob store. Keyed by record and write. |
+| `blobs`, `cas_blobs` | The file blob store. Keyed by record and write. |
 | `portable-local-author` | The local author stream. The other `portable-*` keys are retired and the store refuses them. |
 | `owner.sock` | The owner socket of the daemon. |
-| "cloud sync", `lastdb cloud` (alias `lastdb backup`), "relay", LastDB Cloud | One connection. The copy of the streams and snapshots on the relay is the backup, and reading it is the sync. |
+| "cloud sync", `lastdb cloud`, "relay", LastDB Cloud | One connection. The copy of the streams and snapshots on the relay is the backup, and reading it is the sync. |
 
 ## Version numbers
 
@@ -580,12 +682,12 @@ Only the first one is the disk format; the complete canonical table lives in
 
 | Number | Where | What it versions |
 |---|---|---|
-| 16 | `HOME_FORMAT`, the marker file, `lastdb status` | The home as a whole (15 was the layout with `data/` and `received-databases/`; no build reads it) |
-| v2 | `laststore-run-home-v2`, `.ldrun` | The run file engine (laststore) |
-| v1 | `laststore-pack-node-v1` | The name of the marker file |
+| 40 (`min_reader` 40) | `HOME_FORMAT` and `HOME_MIN_READER`, the `home-format` file (`writer=`, `min_reader=`), `lastdb status` | The home as a whole. A build of format F opens a home whose `min_reader` is at most F; a stored addition raises only `HOME_FORMAT`, and only a change an older build would misread raises `HOME_MIN_READER` (40: stored members renamed to glossary words; 38: retired words renamed in stored rows, the content key derived by the Unified key rule, and big-endian store bytes; 37: frames start with a format byte and carry a feature level; 33: the marker became two numbers; before 33 it was one `format=<n>` line, compared byte for byte; 36: a received database keeps a share link v2) (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
+| v2 | `store`, `.run` | The run file engine (laststore) |
+| v1 | `layout` | The name of the marker file |
 | 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |
 | 14 | `RECORD_PROFILE` | An internal profile number of the run home |
-| 4 | `IDENTITY_HASH_ALGO_VERSION` | Schema identity hash algorithm (`schema_types`) |
+| 5 | `IDENTITY_HASH_ALGO_VERSION` | The schema id recipe (`schema_types::schema_id`): SHA-256 of `lastdb:schema-id:v2\0` and the JCS form of the identity document (name, primary key kind and range type, each field's name and type, `file_required`). One id is the catalog identity and the portable definition id. Display text, field descriptions and field marks are outside it |
 | 2 | `REGISTRY_FORMAT` (`databases/registry.json`) | Node database registry format |
 | 2 | `SPOOL_STATE_VERSION` (`accepted_state/state`) | Spool state row version |
 | 1 | `APP_GRANTS_VERSION`, `PRIVATE_LISTS_VERSION`, `NATIVE_BACKUP_REGISTRATION_VERSION`, `LOCAL_FILE_REFS_VERSION`, `SHUTDOWN_FLUSH_READY_VERSION` | Node/home JSON state file schemas |
@@ -594,11 +696,14 @@ Only the first one is the disk format; the complete canonical table lives in
 
 ## Compatibility after distribution
 
-Once a build is distributed, a later build that reports the same home format
-must be able to open and decrypt homes written by supported builds of that
-format. If a layout, codec or key derivation change breaks that promise, raise
-`HOME_FORMAT` and the number in `RECORD_NODE_BYTES` together before distributing
-the change. Record the supported copy procedure here.
+Once a build is distributed, every later build must open and decrypt homes
+whose `min_reader` it meets, and every earlier build of format at least that
+`min_reader` must read what the later build stored without misreading it. A
+stored addition that an older build ignores correctly raises `HOME_FORMAT` only.
+If a layout, codec or key derivation change breaks that promise, raise
+`HOME_MIN_READER` with `HOME_FORMAT`, and declare why in `versions.rs`
+(`// min_reader <n>: <reason>`; `scripts/ci/check_contracts.py` asks for it),
+before distributing the change. Record the supported copy procedure here.
 
 The format-16 exception is [Homebrew 0.23.62](https://github.com/EdgeVector/homebrew-lastdb/pull/217).
 It used the earlier default-store path and encryption keys with the same marker.
@@ -607,15 +712,17 @@ The fixed compatibility baseline is Homebrew 0.23.104, the stable release curren
 
 Required CI uses `scripts/operations/upgrade_apps_proof.py` to write a known
 record with that pinned release on a fresh synthetic home, and
-`scripts/operations/pinned_home_proof.py` on Apple Silicon to prove two-way
-upgrade and rollback compatibility against the pinned format-16 nightly
-(verifying the pinned archive, upgrading to the candidate, writing a second
-record, rolling back, and reading back both records). A candidate with
-the same marker must take over the service and read the record. For a higher
-format number, the previous updater must refuse the switch and preserve the
-home. Keep the baseline fixed for the life of the format. When a new format
-ships, pin its first supported release. The previous-nightly and release-list
-proofs continue to cover recent writers.
+`scripts/operations/pinned_home_proof.py` on Apple Silicon against the pinned
+format-16 nightly (`nightly-20261211-f42f42d8d`, the owner's build when formats 17
+and 18 were made). A candidate with the same marker must pass the home both ways:
+upgrade, write a second record, roll back, and read back both records. For a
+higher format number, as format 23 is, the pinned build's updater must refuse
+the switch at `download` and leave the home byte for byte as it was.
+`scripts/operations/home_copy_proof.py` copies a home of the same pinned build
+into a fresh home of the candidate with `lastdb home` and verifies it. Keep the
+baseline fixed for the life of the format. When a new format ships, pin its
+first supported release. The previous-nightly and release-list proofs continue
+to cover recent writers.
 
 ## Older descriptions
 

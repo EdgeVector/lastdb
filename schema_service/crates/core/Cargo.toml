@@ -7,9 +7,9 @@ publish.workspace = true
 description = "Offline schema advice vocabulary and deterministic draft review for LastDB apps."
 
 [dependencies]
-app_identity_crypto = { workspace = true }
+app_identity_crypto = { workspace = true, features = ["registry"] }
 lastdb_cloud_api = { workspace = true }
-lastdb_api = { path = "../../../contracts/lastdb_api" }
+lastdb_api = { path = "../../../contracts/lastdb_api", features = ["exhaustive"] }
 schema_types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

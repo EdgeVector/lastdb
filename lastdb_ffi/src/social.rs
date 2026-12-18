@@ -1,4 +1,4 @@
-//! Phone calls for Last Social, compiled only with the `embedded` feature.
+//! Phone database and record calls, compiled only with the `embedded` feature.
 //!
 //! A `cfg` on a method of the main `Node` export is dropped, and a build
 //! without this feature then looks the method up and fails. These exports
@@ -100,7 +100,7 @@ impl Node {
             .map_err(FfiError::node)
     }
 
-    /// Write one last-social record. Returns its revision.
+    /// Write one record. Returns its revision.
     ///
     /// # Errors
     ///
@@ -255,7 +255,7 @@ impl Node {
 
 /// Restore `database_ids` into a fresh home from `phrase`.
 ///
-/// Equivalent to `lastdb backup restore --recovery-phrase-stdin --into
+/// Equivalent to `lastdb cloud restore --recovery-phrase-stdin --into
 /// <home> --database <id>`. The destination mints a new device id. The phrase
 /// is not logged.
 ///
@@ -279,9 +279,9 @@ pub fn restore_from_recovery_phrase(
     .map_err(FfiError::node)
 }
 
+#[uniffi::export]
 impl Node {
-    /// True when a database still has spool entries the relay has not acked.
-    /// The proof calls this. It is not part of the UniFFI surface.
+    /// True while an open database has entries the relay has not acknowledged.
     ///
     /// # Errors
     ///

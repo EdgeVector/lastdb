@@ -47,7 +47,7 @@ def delete_records(workload, count):
         numbers = list(range(start, min(start + 128, workload.live_records)))
         # Delete drafts: the benchmark client reads each revision, then deletes.
         request = {"mutations": [v1.delete_item(SCHEMA, {"hash": HASH, "range": key(n)}) for n in numbers]}
-        result, _, _ = workload.node.call("/v1/write", request)
+        result, _, _ = workload.node.call("/app/write", request)
         Workload.validate_write(result, len(numbers))
         for number in numbers:
             del workload.expected[number]
@@ -60,7 +60,7 @@ def verify_deleted(workload):
     until = first + getattr(workload, "deleted_records", 0)
     for start in range(first, until, 64):
         numbers = list(range(start, min(start + 64, until)))
-        result, _, _ = workload.node.call("/v1/read", read_request(numbers))
+        result, _, _ = workload.node.call("/app/read", read_request(numbers))
         if read_rows(result):
             raise ValueError("A deleted key still returns data")
 
@@ -120,7 +120,7 @@ class DiskBudgetWorkload(GrowthWorkload):
             workload = DiskBudgetWorkload(node, {**self.recipe, "growth": self.recipe}, output)
             workload.case_names = ("delete",)
             GrowthWorkload.run(workload)
-            save(output / "disk-format.json", {"marker": (node.store_dir() / "laststore-pack-node-v1").read_text()})
+            save(output / "disk-format.json", {"marker": (node.store_dir() / "home-format").read_text()})
             self.cases.update(workload.cases)
         finally:
             node.close()
@@ -137,7 +137,7 @@ class DiskBudgetWorkload(GrowthWorkload):
         idle = []
         current, samples, settled = self.settle_disk(idle, self.node.disk_breakdown)
         inventory = getattr(self, "delete_start_records", 0) > 0
-        diagnostics = self.node.call("/api/db/native-status", {"inventory": True} if inventory else None)[0].get(
+        diagnostics = self.node.call("/api/db/storage", {"inventory": True} if inventory else None)[0].get(
             "storage_diagnostics")
         if "delete_target_bytes" in self.recipe and (
                 not isinstance(diagnostics, dict)

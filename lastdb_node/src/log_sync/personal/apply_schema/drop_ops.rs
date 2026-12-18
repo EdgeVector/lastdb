@@ -51,7 +51,7 @@ pub(super) async fn drop_schema(
     let dropped = ctx
         .store
         .schema_manager()
-        .drop_replay_schema(name, &id, &digest, &stamp, Some(&stamp))
+        .drop_replay_schema(name, &id, &digest, &stamp, &stamp)
         .await
         .map_err(fail)?;
     if dropped {
@@ -74,7 +74,7 @@ pub(super) async fn drop_schema(
         let reconcile = reconcile_with_recovery(
             ctx,
             client,
-            (stream, header.writer_seq),
+            (stream, header.seq),
             name,
             &stamp,
             plan.pruned_target.as_ref(),
@@ -84,7 +84,7 @@ pub(super) async fn drop_schema(
             let win = collect_window_recovery(
                 ctx,
                 client,
-                (stream, header.writer_seq),
+                (stream, header.seq),
                 target_schema,
                 &stamp,
                 old_drop,
@@ -134,7 +134,27 @@ async fn commit_drop_tx(
             let stored_decls = manager.replay_schema_declarations(name).await?;
             let prev_epoch = manager.replay_schema_epoch(name).await?;
             let held_before = manager.replay_schema_winner(name).await?;
-            let fields_before = manager.replay_schema_field_winners(name).await?;
+            let stored_schema = ctx.store.schema_manager().get_schema_metadata(name)?;
+            let fields_before = match (
+                stored_schema.as_ref(),
+                manager.replay_schema_field_winners(name).await?,
+            ) {
+                (Some(schema), Some(fields)) => {
+                    fields.validate_for_schema(schema)?;
+                    fields
+                }
+                (Some(_), None) => {
+                    return Err(SchemaError::InvalidData(
+                        "missing schema field provenance row".into(),
+                    ));
+                }
+                (None, Some(_)) => {
+                    return Err(SchemaError::InvalidData(
+                        "schema field provenance exists without a stored schema".into(),
+                    ));
+                }
+                (None, None) => SchemaReplayFieldWinners::default(),
+            };
             manager.accept_replay_schema_fence(name, stamp).await?;
             if prev_fence.is_some_and(|prev| &prev < stamp) {
                 manager.lower_replay_drop_schema(name, stamp).await?;
@@ -218,7 +238,11 @@ async fn classify_surviving_drop_in_scope(
         .as_ref()
         .map_or_else(|| stamp.clone(), |prev| prev.clone().max(stamp.clone()));
     let held = manager.replay_schema_winner(name).await?;
-    let stored_fields = manager.replay_schema_field_winners(name).await?;
+    let stored_fields = manager
+        .replay_schema_field_winners(name)
+        .await?
+        .ok_or_else(|| SchemaError::InvalidData("missing schema field provenance row".into()))?;
+    stored_fields.validate_for_schema(&stored)?;
     let pruned_target =
         SchemaCore::prune_fenced_update(&stored, held.as_ref(), &stored_fields, &fence)?
             .map(|(pruned, _)| pruned);
@@ -245,7 +269,11 @@ pub(super) async fn reconcile_fenced_fields(ctx: &Ctx<'_>, name: &str) -> Result
         return Ok(());
     };
     let held = manager.replay_schema_winner(name).await?;
-    let stored_fields = manager.replay_schema_field_winners(name).await?;
+    let stored_fields = manager
+        .replay_schema_field_winners(name)
+        .await?
+        .ok_or_else(|| SchemaError::InvalidData("missing schema field provenance row".into()))?;
+    stored_fields.validate_for_schema(&stored)?;
     let Some((pruned, next_winners)) =
         SchemaCore::prune_fenced_update(&stored, held.as_ref(), &stored_fields, &fence)?
     else {
@@ -262,10 +290,11 @@ pub(super) async fn reconcile_fenced_fields(ctx: &Ctx<'_>, name: &str) -> Result
 
 pub(super) fn zero_fence_stamp() -> ReplayStamp {
     ReplayStamp {
-        ordering_ms: 0,
-        writer_key: String::new(),
-        writer_device: String::new(),
-        writer_seq: 0,
+        time_ms: 0,
+        signer: String::new(),
+        stream: String::new(),
+        seq: 0,
+        extra: disk_format::dto_store::UnknownMembers::new(),
     }
 }
 
@@ -276,9 +305,9 @@ pub(super) fn schema_receipt(
 ) -> ([u8; 32], [u8; 32]) {
     let mut identity = Sha256::new();
     identity.update(domain);
-    identity.update(header.node_key.as_bytes());
-    identity.update(header.device_id.as_bytes());
-    identity.update(header.writer_seq.to_be_bytes());
+    identity.update(header.signer.as_bytes());
+    identity.update(header.stream.as_bytes());
+    identity.update(header.seq.to_be_bytes());
     let digest = Sha256::digest(next.hash.as_bytes());
     (identity.finalize().into(), digest.into())
 }

@@ -16,13 +16,13 @@ pub struct ExportReport {
 
 pub async fn export(home: &Path, payload: &str) -> Result<ExportReport, String> {
     require_enabled()?;
-    let (address, recipient, exp_ms) = parse_payload(payload)?;
-    if now_ms()? >= exp_ms {
+    let (address, recipient, expires_at_ms) = parse_payload(payload)?;
+    if now_ms()? >= expires_at_ms {
         return Err("pairing code expired".into());
     }
     let seed = crate::offline_home::read_home_identity_seed(home)?
         .ok_or_else(|| "home has no identity.key".to_string())?;
-    let object = seal_export(home, &seed, address, recipient, exp_ms, None)?;
+    let object = seal_export(home, &seed, address, recipient, expires_at_ms)?;
     transfer::put(home, &address, &object).await?;
     Ok(ExportReport {
         address: address.hex(),

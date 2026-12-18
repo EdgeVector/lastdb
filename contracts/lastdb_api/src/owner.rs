@@ -1,6 +1,6 @@
 //! Owner Socket API types: health, app management, schema admin, identity, and prepare-stop.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +10,7 @@ use crate::define_literal_tag;
 use crate::owner_status::StatusDatabaseRow;
 use crate::schema_def::{AppDeclareRetention, DatabasesSchema};
 use crate::tags::DeclareResolution;
+use crate::types::DatabaseName;
 #[cfg(feature = "schema")]
 use crate::types::Nullable;
 
@@ -36,24 +37,24 @@ const fn default_prepare_stop_hold_ms() -> u64 {
     PREPARE_STOP_DEFAULT_HOLD_MS
 }
 
-/// `GET /health` 200 OK reply body (raw JSON, no `ok` envelope). A node whose storage
+/// `GET /api/v2/health` 200 OK reply body (raw JSON, no `ok` envelope). A node whose storage
 /// requires recovery answers 503 with the error envelope (code busy, message
 /// storage_requires_recovery).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct HealthOkReply {
     pub status: HealthStatusOk,
     pub api_version: u32,
-    pub capabilities: BTreeMap<String, bool>,
-    pub extensions: Vec<String>,
+    pub extensions: Vec<crate::version::Extension>,
     pub instance_id: String,
 }
 
-/// `POST /api/apps/bind` request body.
+/// `POST /api/v2/apps/bind` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppBindRequest {
     pub app: String,
     #[serde(default, deserialize_with = "crate::some")]
@@ -62,10 +63,10 @@ pub struct AppBindRequest {
     pub database: Option<String>,
 }
 
-/// `POST /api/apps/bind` 200 OK reply body (raw JSON, no `ok` envelope).
+/// `POST /api/v2/apps/bind` 200 OK reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppBindReply {
     pub socket: String,
     pub data_dir: String,
@@ -75,6 +76,7 @@ pub struct AppBindReply {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum AppRegisterNameList {
     Names(BTreeSet<String>),
     All(AllSchemas),
@@ -90,6 +92,7 @@ impl Default for AppRegisterNameList {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppRegisterAccess {
     #[serde(default)]
     pub read: AppRegisterNameList,
@@ -99,10 +102,11 @@ pub struct AppRegisterAccess {
     pub extensions: BTreeSet<String>,
 }
 
-/// `POST /api/apps/register` request body.
+/// `POST /api/v2/apps/register` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppRegisterRequest {
     pub app: String,
     /// The app API version the app's manifest declares. The node keeps it with the
@@ -118,40 +122,43 @@ pub struct AppRegisterRequest {
     pub data: Option<String>,
 }
 
-/// `POST /api/apps/register` reply body.
+/// `POST /api/v2/apps/register` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppRegisterReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub app: String,
 }
 
-/// `POST /api/apps/unregister` request body.
+/// `POST /api/v2/apps/unregister` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppUnregisterRequest {
     pub app: String,
 }
 
-/// `POST /api/apps/unregister` reply body.
+/// `POST /api/v2/apps/unregister` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppUnregisterReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub app: String,
     pub removed: bool,
 }
 
-/// `POST /api/apps/declare-schema` (and `/api/databases/{database}/apps/declare-schema`) request body.
+/// `POST /api/v2/apps/declare-schema` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppDeclareSchemaRequest {
+    /// The database to act on. Omitted: the default database.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
+    pub database: Option<DatabaseName>,
     pub app_id: String,
     pub schema: DatabasesSchema,
     #[serde(default, deserialize_with = "crate::some")]
@@ -164,13 +171,11 @@ pub struct AppDeclareSchemaRequest {
     pub retention: Option<DatabasesRetention>,
 }
 
-/// `POST /api/apps/declare-schema` reply body.
+/// `POST /api/v2/apps/declare-schema` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppDeclareSchemaReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub app_id: String,
     pub namespace: String,
     pub schema: String,
@@ -189,43 +194,65 @@ pub struct AppDeclareSchemaReply {
     pub retention: Option<AppDeclareRetention>,
 }
 
-/// `POST /api/schemas/seed-system` request body.
+/// `POST /api/v2/schemas/seed-system` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SeedSystemSchemaRequest {
+    /// The database to act on. Omitted: the default database.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
+    pub database: Option<DatabaseName>,
     /// The schema to seed. owner_app_id must be absent.
     pub schema: DatabasesSchema,
     #[serde(default)]
     pub isolated_copy: bool,
 }
 
-/// `POST /api/schemas/seed-system` reply body.
+/// `POST /api/v2/schemas/seed-system` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SeedSystemSchemaReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub system_seed_schema: String,
     pub source: SeedSourceSystem,
 }
 
-/// `POST /api/schemas/drop` request body: one schema by name, or every schema one app owns.
+/// `POST /api/v2/schemas/drop` request body: one schema by name, or every schema one app owns.
 /// Each branch is closed, so a body that names both, or neither, is refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum DropSchemaRequest {
     Schema(DropSchemaByName),
     OwnerApp(DropSchemasOfApp),
+}
+
+impl DropSchemaRequest {
+    /// The database the request names; `None` for the default database.
+    #[must_use]
+    pub fn database(&self) -> Option<&DatabaseName> {
+        match self {
+            Self::Schema(by_name) => by_name.database.as_ref(),
+            Self::OwnerApp(of_app) => of_app.database.as_ref(),
+        }
+    }
 }
 
 /// Drop one schema by name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DropSchemaByName {
+    /// The database to act on. Omitted: the default database.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
+    pub database: Option<DatabaseName>,
     /// The schema to drop.
     pub schema: String,
     /// Refuse with 404 when no schema is installed under that name.
@@ -237,7 +264,13 @@ pub struct DropSchemaByName {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DropSchemasOfApp {
+    /// The database to act on. Omitted: the default database.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
+    pub database: Option<DatabaseName>,
     /// The app whose schemas are dropped.
     pub owner_app: String,
     /// Refuse with 404 when the app owns no installed schema.
@@ -245,13 +278,11 @@ pub struct DropSchemasOfApp {
     pub must_exist: bool,
 }
 
-/// `POST /api/schemas/drop` reply body.
+/// `POST /api/v2/schemas/drop` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DropSchemaReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub dropped: Vec<String>,
     pub existed: bool,
     #[serde(default, deserialize_with = "crate::some")]
@@ -264,21 +295,24 @@ pub struct DropSchemaReply {
     pub schema: Option<String>,
 }
 
-/// `GET /api/system/boot-identity` reply body (raw JSON, no `ok` envelope).
+/// `GET /api/v2/system/boot` reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct BootIdentityReply {
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct BootReply {
     pub pid: u32,
-    pub process_start_ts: u64,
+    /// When this job started, in milliseconds since the Unix epoch. A process that restarted
+    /// itself in place keeps the time of its first start.
+    pub process_start_ms: u64,
     pub build: String,
     pub restart_cause: RestartCauseClean,
 }
 
-/// `POST /api/system/prepare-stop` request body.
+/// `POST /api/v2/system/prepare-stop` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PrepareStopRequest {
     #[serde(default = "default_prepare_stop_upload")]
     pub upload: bool,
@@ -298,10 +332,10 @@ impl Default for PrepareStopRequest {
     }
 }
 
-/// `POST /api/system/prepare-stop` reply body (raw JSON, no `ok` envelope).
+/// `POST /api/v2/system/prepare-stop` reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PrepareStopReply {
     pub head: u64,
     pub acked: u64,
@@ -313,10 +347,10 @@ pub struct PrepareStopReply {
     pub databases: Vec<StatusDatabaseRow>,
 }
 
-/// `POST /api/system/prepare-stop/cancel` reply body (raw JSON, no `ok` envelope).
+/// `POST /api/v2/system/prepare-stop/cancel` reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PrepareStopCancelReply {
     pub holding: bool,
     pub was_holding: bool,

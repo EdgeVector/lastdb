@@ -14,7 +14,7 @@
 //! - A `promise` may be made sharper. It may not be made weaker.
 //! - Remove an entry only together with a higher `APP_API_VERSION`. A node serves one app
 //!   API version, so the removal ends support for apps built against the old one.
-//!   `scripts/lints/api_surface.py --check --base <rev>` refuses a removal without it.
+//!   `scripts/ci/check_contracts.py` refuses a removal without it.
 //! - Every entry has exactly one case of the same id in the conformance script, and
 //!   the script fails on an entry without a case and on a case without an entry.
 //!   The `shared-` entries need several nodes and a relay: their case is the shared
@@ -97,7 +97,7 @@ pub const APP_BEHAVIORS: &[AppBehavior] = &[
     AppBehavior {
         id: "bound-capability-socket",
         since: 1,
-        promise: "A per-app capability socket bound directly or through `app_bind` serves `GET /api/version`, enforces the bound app's grant regardless of `X-LastDB-App`, and pins reads and writes to its bound database.",
+        promise: "A per-app capability socket bound directly or through `app_bind` serves `GET /app/v6/version`, enforces the bound app's grant regardless of `X-LastDB-App`, and pins reads and writes to its bound database.",
     },
     AppBehavior {
         id: "changes-feed",
@@ -127,7 +127,7 @@ pub const APP_BEHAVIORS: &[AppBehavior] = &[
     AppBehavior {
         id: "wildcard-schema-access",
         since: 1,
-        promise: "A `*` read or write grant authorizes all schemas independently for `/v1/read`, `/v1/write`, restricted `databases` `schemas`, and `changes`.",
+        promise: "A `*` read or write grant authorizes all schemas independently for `/app/v6/read`, `/app/v6/write`, restricted `databases` `schemas`, and `changes`.",
     },
     AppBehavior {
         id: "record-author-attribution",

@@ -1,4 +1,4 @@
-//! `POST /v1/x/databases` replies.
+//! `POST /app/v6/x/databases` replies.
 
 use serde::{Deserialize, Serialize};
 
@@ -6,7 +6,7 @@ use crate::owner::AppDeclareSchemaReply;
 use crate::sdk_routes::SchemasListReply;
 #[cfg(feature = "schema")]
 use crate::tags::NullablePublishStatus;
-use crate::tags::{AnyRole, ConstTrue, PublishOutcome, PublishStatus, Role};
+use crate::tags::{AnyRole, PublishOutcome, PublishStatus, Role};
 #[cfg(feature = "schema")]
 use crate::types::Nullable;
 
@@ -28,12 +28,12 @@ impl schemars::JsonSchema for PositiveInt {
     }
 }
 
-/// The last relay upload attempt for one received database. It is kept in memory and is absent again after a restart. at is RFC 3339 UTC with second precision. outcome is confirmed when the relay accepted the append batch, refused on HTTP 401 or 403, or unconfirmed otherwise. status is the HTTP status when the relay answered, no_credentials when the node had no usable cloud credentials, or null when the attempt failed before a status.
+/// The last relay upload attempt for one received database. It is kept in memory and is absent again after a restart. at_ms is the attempt time in milliseconds since the Unix epoch. outcome is confirmed when the relay accepted the append batch, refused on HTTP 401 or 403, or unconfirmed otherwise. status is the HTTP status when the relay answered, no_credentials when the node had no usable cloud credentials, or null when the attempt failed before a status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesPublishAttempt {
-    pub at: String,
+    pub at_ms: u64,
     pub outcome: PublishOutcome,
     #[cfg_attr(feature = "schema", schemars(with = "NullablePublishStatus"))]
     pub status: Option<PublishStatus>,
@@ -42,13 +42,12 @@ pub struct DatabasesPublishAttempt {
 /// How many proposals of this member the relay has not acknowledged, and the last relay append attempt. pending is null until a path in this process reads the replica. Owned databases omit this object.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesPublish {
     /// Proposals in the replica's spool past the relay's acknowledgement. Null until this process has read the replica, including after a restart. Zero when the registration is not a signed log.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
     pub pending: Option<u64>,
     /// Null until a publish attempt, and null again after a restart.
-    #[serde(rename = "lastAttempt")]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "Nullable<DatabasesPublishAttempt>")
@@ -59,7 +58,7 @@ pub struct DatabasesPublish {
 /// What the admission function lets this node's key do in a database now, from the birth and the grants the database holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesMay {
     pub read: bool,
     pub write: bool,
@@ -74,39 +73,58 @@ pub struct DatabasesMay {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum DatabaseRowState {
     /// The store of the database is open.
     #[default]
     Ready,
     /// A received database waits for its birth or its snapshot.
     Restoring,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// Publication state of a grant this device authored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum GrantPublicationState {
     Pending,
     Published,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// What became of a write that waits for a node that may decide it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum PendingWriteState {
     Pending,
     Published,
     NotAccepted,
     /// This node signed no pending write under that id.
+    #[serde(rename = "unknown")]
+    NoSuchWrite,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing, rename = "__unknown")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
     Unknown,
 }
 
 /// One database from list, create, or accept. The row says what this node's key may do in the database, not what kind of database it is. may is absent while the store of the database is not open. role is the role the birth and the grants give this node's key, when they give one. publish is the state of this node's own uploads to a database it registered from a link.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesListItem {
     /// 64 lowercase hex database identifier.
     pub id: String,
@@ -118,7 +136,7 @@ pub struct DatabasesListItem {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub publisher: Option<String>,
+    pub owner: Option<String>,
     /// True for the one database a call reaches when it names none.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -141,48 +159,36 @@ pub struct DatabasesListItem {
 /// list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesListReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub databases: Vec<DatabasesListItem>,
-    /// This node's public share contact (populated on `POST /v1/x/databases` `action = "list"`).
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub contact: Option<String>,
-    /// 64 lowercase hex public Ed25519 node identity key matching `contact`.
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub recipient_public_key: Option<String>,
+    /// Always null. This action returns the whole list and accepts no cursor.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub next_cursor: Option<String>,
 }
 
 /// create and accept. database is the owner row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesDatabaseReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub database: DatabasesListItem,
 }
 
-/// grant and remove_member. entryHash and writerSeq name the signed entry on this node's publisher stream. The grant fields carry the names of the request and of the signed entry: until_ms is the grant end, period_ms the time from signing to that end, and renew_until_ms the renew-until when the grant has one.
+/// A grant acknowledgement or publication status. entry_id and seq name the signed entry on this node's publisher stream. until_ms is the grant end, period_ms the time from signing to that end, and renew_until_ms the renew-until when the grant has one. status is present only for publication_status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesGrantReply {
-    pub ok: bool,
-    pub user_hash: String,
-    #[serde(rename = "databaseId")]
-    pub database_id: String,
+    pub database: String,
     /// 64 lowercase hex characters.
-    #[serde(rename = "entryHash")]
-    pub entry_hash: String,
-    #[serde(rename = "writerSeq")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(extend("pattern" = crate::limits::HEX_64_PATTERN))
+    )]
+    pub entry_id: String,
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
-    pub writer_seq: u64,
+    pub seq: u64,
     pub role: Role,
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     pub until_ms: u64,
@@ -201,11 +207,14 @@ pub struct DatabasesGrantReply {
 /// One member of the folded grants.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesGrantMember {
     /// 64 lowercase hex characters.
-    #[serde(rename = "nodeKey")]
-    pub node_key: String,
+    #[cfg_attr(
+        feature = "schema",
+        schemars(extend("pattern" = crate::limits::HEX_64_PATTERN))
+    )]
+    pub signer: String,
     pub role: Role,
     /// The latest end among this member's grants of this role or stronger.
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
@@ -222,16 +231,16 @@ pub struct DatabasesGrantMember {
     pub renew_until_ms: Option<u64>,
 }
 
-/// The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entryHash and writerSeq name the latest signed grant.
+/// The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entry_id and seq name the latest signed grant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesGrantsReply {
-    pub ok: bool,
-    pub user_hash: String,
-    #[serde(rename = "databaseId")]
-    pub database_id: String,
+    pub database: String,
     pub members: Vec<DatabasesGrantMember>,
+    /// Always null. This action returns the whole list and accepts no cursor.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub next_cursor: Option<String>,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "AnyRole"))]
@@ -249,84 +258,79 @@ pub struct DatabasesGrantsReply {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     pub any_renew_until_ms: Option<u64>,
-    #[serde(rename = "entryHash", default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     #[serde(deserialize_with = "crate::some")]
-    pub entry_hash: Option<String>,
-    #[serde(rename = "writerSeq", default, skip_serializing_if = "Option::is_none")]
+    pub entry_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     #[serde(deserialize_with = "crate::some")]
-    pub writer_seq: Option<u64>,
+    pub seq: Option<u64>,
 }
 
 /// One publisher-signed stream tip.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesHead {
-    #[serde(rename = "deviceId")]
-    pub device_id: String,
-    #[serde(rename = "writerSeq")]
+    pub stream: String,
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
-    pub writer_seq: u64,
-    #[serde(rename = "entryHash")]
-    pub entry_hash: String,
+    pub seq: u64,
+    pub entry_id: String,
 }
 
 /// heads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesHeadsReply {
-    pub ok: bool,
-    pub user_hash: String,
-    #[serde(rename = "databaseId")]
-    pub database_id: String,
+    pub database: String,
     pub heads: Vec<DatabasesHead>,
+    /// Null for a complete list. Older nodes omit this field and also return every head.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::types::present"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub next_cursor: Option<Option<String>>,
 }
 
 /// relays.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesRelaysReply {
-    pub ok: bool,
-    pub user_hash: String,
-    #[serde(rename = "databaseId")]
-    pub database_id: String,
+    pub database: String,
     pub urls: Vec<String>,
+    /// Always null. This action returns the whole list and accepts no cursor.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub next_cursor: Option<String>,
 }
 
 /// bootstrap_relay.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesBootstrapRelayReply {
-    pub ok: bool,
-    pub user_hash: String,
-    #[serde(rename = "databaseId")]
-    pub database_id: String,
+    pub database: String,
     pub url: String,
 }
 
-/// The owner open-material envelope. link is one opaque token People can wrap as a consent code, not a URL.
+/// The owner open-material envelope. link is one opaque token, not a URL. An app may carry it inside its own message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesShareLinkReply {
-    pub ok: bool,
-    pub user_hash: String,
-    #[serde(rename = "databaseId")]
-    pub database_id: String,
+    pub database: String,
     pub link: String,
 }
 
 /// write_status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesStatusReply {
-    pub ok: ConstTrue,
     pub mutation_id: String,
     pub status: PendingWriteState,
 }
@@ -337,6 +341,7 @@ pub struct DatabasesStatusReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 #[allow(clippy::large_enum_variant)] // one reply per call; boxing only adds an allocation
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum DatabasesReply {
     List(DatabasesListReply),
     Database(DatabasesDatabaseReply),

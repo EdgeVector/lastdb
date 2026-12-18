@@ -11,7 +11,7 @@ use mutation_log::{DatabaseId, NodeKey, Operation, SignedEntry};
 use relay_protocol::{
     database_version, error_fields, AppendBody, DatabaseVersion, Endpoint, LogAppend,
     LogAppendAnswer, LogChanged, LogChangedAnswer, LogReadAnswer, LogReadRequest, LogStreams,
-    LogStreamsAnswer, ReadItem, MAX_MEMBER_FUTURE_SKEW_MS,
+    LogStreamsAnswer, ReadItem,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -20,7 +20,7 @@ use tokio::sync::Mutex;
 use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult};
 use crate::gate;
-use crate::grant_index::{Birth, GrantIndex};
+use crate::grant_index::{Creation, GrantIndex};
 use crate::request_log::EntriesReturned;
 use crate::segment_api::{append_segment, entries_held, read_items};
 use crate::store::{now_ms, require_hex64, Store};
@@ -81,25 +81,23 @@ pub(crate) async fn log_append(
     body: Bytes,
 ) -> ApiResult<Json<LogAppendAnswer>> {
     let req = parse_verified::<LogAppend>(&verified, &body)?;
-    require_hex64(&req.database_id, error_fields::DATABASE_ID)?;
-    let caller = verified.node_key;
-    let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
+    require_hex64(req.database_id(), error_fields::DATABASE_ID)?;
+    let caller = verified.signer;
+    let db = gate::parse_id(req.database_id(), error_fields::DATABASE_ID)?;
     let entries = match req.body() {
-        Ok(AppendBody::Entries(entries)) => entries,
-        Ok(AppendBody::Segment(segment)) => {
+        AppendBody::Entries(entries) => entries,
+        AppendBody::Segment(segment) => {
             return append_segment(&state, &db, &caller, segment).await;
         }
-        Err(field) => return Err(ApiError::invalid(field)),
     };
-    let signed = gate::parse_entries(entries)?;
     let mut grants = state.grants.lock().await;
-    let plan = gate::authorize_append(&grants, &db, &caller, &signed)?;
-    let birth = grants.birth(&db).or(plan.birth());
-    check_member_lamport(birth, &caller, &signed)?;
-    crate::blob_reclaim::check_record_files(&state.store, &db, &req.database_id, &signed).await?;
+    let plan = gate::authorize_append(&grants, &db, &caller, entries)?;
+    let creation = grants.creation(&db).or(plan.creation());
+    check_member_time(creation, &caller, entries)?;
+    crate::blob_sweep::check_record_files(&state.store, &db, req.database_id(), entries).await?;
     let (stored, duplicate) = state
         .store
-        .append_entries(&req.database_id, entries)
+        .append_entries(req.database_id(), entries)
         .await?;
     plan.commit(&mut grants, db);
     Ok(Json(LogAppendAnswer {
@@ -108,22 +106,21 @@ pub(crate) async fn log_append(
     }))
 }
 
-/// Reject member (non-owner) `data` entries whose `lamport` order value is too far in the future.
-fn check_member_lamport(
-    birth: Option<Birth>,
+/// Reject future-dated member entries outside the protocol's clock allowance.
+fn check_member_time(
+    creation: Option<Creation>,
     caller: &NodeKey,
     entries: &[SignedEntry],
 ) -> ApiResult<()> {
-    if birth.is_none_or(|birth| birth.owner == *caller) {
+    if creation.is_none_or(|creation| creation.owner == *caller) {
         return Ok(());
     }
-    let max_lamport = now_ms().saturating_add(MAX_MEMBER_FUTURE_SKEW_MS);
-    for entry in entries {
-        if let SignedEntry::Data { header, .. } = entry {
-            if header.lamport > max_lamport {
-                return Err(ApiError::invalid(error_fields::ENTRIES_LAMPORT));
-            }
-        }
+    let now = now_ms();
+    if entries
+        .iter()
+        .any(|entry| !relay_protocol::member_time_allowed(entry, now))
+    {
+        return Err(ApiError::invalid(error_fields::ENTRIES_TIME));
     }
     Ok(())
 }
@@ -137,7 +134,7 @@ pub(crate) async fn log_read(
     let req = parse_log_read(&body)?;
     verified.check_database(&req.database_id)?;
     req.check_form()?;
-    let caller = verified.node_key;
+    let caller = verified.signer;
     let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
     let position = read_position(&req)?;
     let all_devices = matches!(&position, ReadPosition::Writer { .. });
@@ -145,17 +142,17 @@ pub(crate) async fn log_read(
     let limit = req.check_limit()?;
     let (stored, cursor) = match position {
         ReadPosition::Device {
-            writer_key,
-            device_id,
+            signer,
+            stream,
             from_seq,
         } => {
             state
                 .store
-                .read_entries(&req.database_id, &writer_key, &device_id, from_seq, limit)
+                .read_entries(&req.database_id, &signer, &stream, from_seq, limit)
                 .await?
         }
         ReadPosition::Writer {
-            writer_key,
+            signer,
             from_device,
             from_seq,
         } => {
@@ -163,7 +160,7 @@ pub(crate) async fn log_read(
                 .store
                 .read_writer_entries(
                     &req.database_id,
-                    &writer_key,
+                    &signer,
                     from_device.as_deref(),
                     from_seq,
                     limit,
@@ -192,7 +189,7 @@ pub(crate) async fn log_read(
 
 /// `log/streams`: the device streams of one writer and how far each reaches.
 ///
-/// This is a read of every device of `writer_key`, so it is gated by exactly the
+/// This is a read of every device of `signer`, so it is gated by exactly the
 /// check that gates an all-devices `log/read`. The answer comes from the heads
 /// the store keeps in memory; no entry file is read.
 pub(crate) async fn log_streams(
@@ -202,9 +199,9 @@ pub(crate) async fn log_streams(
 ) -> ApiResult<Json<LogStreamsAnswer>> {
     let req = parse_verified::<LogStreams>(&verified, &body)?;
     req.check()?;
-    let caller = verified.node_key;
+    let caller = verified.signer;
     let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
-    let streams = if let Some(writer) = req.writer_key.as_deref() {
+    let streams = if let Some(writer) = req.signer.as_deref() {
         state.check_read(&db, &caller).await?;
         state.store.list_streams(&req.database_id, writer)
     } else {
@@ -225,7 +222,7 @@ pub(crate) async fn log_changed(
 ) -> ApiResult<Json<LogChangedAnswer>> {
     let req = parse_verified::<LogChanged>(&verified, &body)?;
     req.check()?;
-    let caller = verified.node_key;
+    let caller = verified.signer;
     let grants = state.grants.lock().await;
     let databases = req
         .databases
@@ -269,23 +266,24 @@ fn fit_response(
     let Some(cut) = cut else {
         return Ok((entries, cursor));
     };
-    // A segment carries its stream and ends at `last_seq`; an entry at `writer_seq`.
-    let (node_key, device_id, seq) = match &entries[cut - 1] {
+    // A segment carries its stream and ends at `last_seq`; an entry at `seq`.
+    let (signer, stream, seq) = match &entries[cut - 1] {
         ReadItem::Segment { segment } => (
-            Some(segment.node_key.clone()),
-            Some(segment.device_id.clone()),
+            Some(segment.signer.clone()),
+            Some(segment.stream.clone()),
             Some(segment.last_seq),
         ),
-        ReadItem::Entry(entry) => {
-            let field = |name: &str| entry.get(name).and_then(Value::as_str).map(str::to_owned);
+        ReadItem::Entry { entry } => {
+            let header = entry.header();
             (
-                field("node_key"),
-                field("device_id"),
-                entry.get("writer_seq").and_then(Value::as_u64),
+                Some(header.signer.to_hex()),
+                Some(header.stream.to_hex()),
+                Some(header.seq),
             )
         }
+        ReadItem::Unknown => (None, None, None),
     };
-    let (Some(node_key), Some(device_id), Some(seq)) = (node_key, device_id, seq) else {
+    let (Some(signer), Some(stream), Some(seq)) = (signer, stream, seq) else {
         return Err(ApiError::invalid(error_fields::ENTRIES));
     };
     let next_seq = seq
@@ -294,7 +292,7 @@ fn fit_response(
     entries.truncate(cut);
     Ok((
         entries,
-        Some(format!("{prefix}{node_key}:{device_id}:{next_seq}")),
+        Some(format!("{prefix}{signer}:{stream}:{next_seq}")),
     ))
 }
 

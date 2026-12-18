@@ -2,12 +2,11 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use lastdb_cloud_api::registry::{
-    AppRevocationTargetType, SignedAppKeyRotation, SignedAppRevocation,
-};
+use lastdb_cloud_api::registry::{AppRevocationTargetType, SignedAppRevocation};
 
 use super::{
-    build_rotation_edges, has_directed_rotation_path, self_revoked_keys, MAX_KEY_ROTATION_HOPS,
+    build_rotation_edges, has_directed_rotation_path, self_revoked_keys, SignedAppKeyRotation,
+    MAX_KEY_ROTATION_HOPS,
 };
 
 fn authorized_key_revokers<'a>(
@@ -199,22 +198,6 @@ impl<'a> RevokerSearch<'a> {
             PathCheck::NotFound
         }
     }
-}
-
-pub(crate) fn signer_authorized_for_publisher(
-    app_id: &str,
-    entry_publisher_key: &str,
-    signer_key: &str,
-    rotations: &[SignedAppKeyRotation],
-    revocations: &[SignedAppRevocation],
-) -> bool {
-    has_unrevoked_rotation_path(
-        app_id,
-        entry_publisher_key,
-        signer_key,
-        rotations,
-        revocations,
-    )
 }
 
 /// Return whether a valid, loop-free directed rotation path (up to [`MAX_KEY_ROTATION_HOPS`])

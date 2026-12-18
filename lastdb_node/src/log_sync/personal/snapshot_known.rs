@@ -3,7 +3,7 @@
 //! `snapshot-known.json` is written beside `snapshot-last.json` when this device publishes a
 //! snapshot, and when a restore installs one. The daemon reads the personal database's at boot,
 //! so the status names the snapshot without a call to the relay. It is not part of the store,
-//! and it is not a source of truth: it only tells a person where the newest snapshot is. A shared
+//! and its relay and sequence also protect catch-up from installing an older snapshot. A shared
 //! database keeps its own in its folder; the node's status names only the personal database's.
 //!
 //! A refused snapshot is remembered here too, in memory only, by home and database: after a
@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use mutation_log::{DeviceId, SnapshotThrough};
+use mutation_log::{SnapshotThrough, StreamId};
 
 use super::snapshot_state::file_of;
 use super::Ctx;
@@ -38,10 +38,10 @@ pub(super) struct Taken<'a> {
     pub(super) taken_at_ms: u64,
     pub(super) files: usize,
     pub(super) bytes: u64,
-    pub(super) manifest_sha256: &'a str,
-    pub(super) snapshot_seq: u64,
+    pub(super) manifest_blob_id: &'a str,
+    pub(super) seq: u64,
     pub(super) through: &'a [SnapshotThrough],
-    pub(super) device: DeviceId,
+    pub(super) device: StreamId,
 }
 
 /// Keep the snapshot on disk and in the status of the node. A failure to write is logged and
@@ -53,19 +53,25 @@ pub(super) fn record(ctx: &Ctx<'_>, taken: &Taken<'_>) {
         files: Some(taken.files as u64),
         bytes: Some(taken.bytes),
         relay: Some(origin(taken.relay_base)),
-        manifest_sha256: Some(taken.manifest_sha256.to_owned()),
-        through_seq: Some(
+        manifest_blob_id: Some(taken.manifest_blob_id.to_owned()),
+        last_seq: Some(
             taken
                 .through
                 .iter()
-                .find(|position| position.publisher_device() == Some(taken.device))
-                .map_or(0, |position| position.writer_seq),
+                .find(|position| position.owner_stream() == Some(taken.device))
+                .map_or(0, |position| position.seq),
         ),
-        snapshot_seq: Some(taken.snapshot_seq),
+        seq: Some(taken.seq),
         streams: Some(taken.through.len() as u64),
         message: None,
     };
     let path = file_of(&ctx.host.home, &ctx.database_id, FILE);
+    // A newer node may have written a state whose meaning we do not know.
+    // Preserve that file until a compatible reader can interpret it.
+    if known_checked(&ctx.host.home, &ctx.database_id).is_err() {
+        tracing::warn!(target: "lastdbd::log_sync", "preserving unreadable snapshot status; a newer LastDB may be required");
+        return;
+    }
     let file = crate::host::cloud_sync::disk_convert::snapshot_to_disk(&status);
     let written = serde_json::to_vec(&file)
         .map_err(|error| error.to_string())
@@ -88,12 +94,24 @@ pub(super) fn mark(ctx: &Ctx<'_>, state: SnapshotState, message: Option<String>)
 
 /// The snapshot recorded in `home` for the database `database_id`, if any.
 pub(crate) fn known(home: &Path, database_id: &str) -> Option<SnapshotStatus> {
-    let bytes = disk::read_limited(&file_of(home, database_id, FILE), LIMIT)
-        .ok()
-        .flatten()?;
-    serde_json::from_slice::<disk_format::dto_sync::SnapshotKnownFile>(&bytes)
-        .ok()
-        .map(crate::host::cloud_sync::disk_convert::snapshot_from_disk)
+    known_checked(home, database_id).ok().flatten()
+}
+
+/// Read the durable snapshot floor without treating an unreadable state as absent.
+pub(super) fn known_checked(
+    home: &Path,
+    database_id: &str,
+) -> Result<Option<SnapshotStatus>, String> {
+    let Some(bytes) = disk::read_limited(&file_of(home, database_id, FILE), LIMIT)
+        .map_err(|error| format!("cannot read snapshot status: {error}"))?
+    else {
+        return Ok(None);
+    };
+    let file = serde_json::from_slice::<disk_format::dto_sync::SnapshotKnownFile>(&bytes)
+        .map_err(|error| format!("cannot read snapshot status: {error}"))?;
+    Ok(Some(
+        crate::host::cloud_sync::disk_convert::snapshot_from_disk(file),
+    ))
 }
 
 /// The origin (scheme, host and port) of a relay URL. Another URL form is kept as it is.

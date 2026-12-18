@@ -57,7 +57,11 @@ impl CallLabel {
 
 pub(crate) fn call_of(target: &str) -> CallLabel {
     let path = target.split(['?', '#']).next().unwrap_or("");
-    known_route(path).map_or_else(|| CallLabel::from_path(path), CallLabel::from_route)
+    known_route(path)
+        .or_else(|| {
+            lastdb_api::route::resolve_alias(path).and_then(|current| known_route(&current))
+        })
+        .map_or_else(|| CallLabel::from_path(path), CallLabel::from_route)
 }
 
 pub(super) fn clip(value: &str, max: usize) -> &str {
@@ -133,7 +137,6 @@ pub(super) const fn code_at(status: u16) -> usize {
         409 => 3,
         413 => 4,
         423 | 429 | 503 => 5,
-        405 => 6,
-        _ => 7,
+        _ => 6,
     }
 }

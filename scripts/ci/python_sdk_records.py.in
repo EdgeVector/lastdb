@@ -1,0 +1,49 @@
+def _record_problem(value: Any, where: str) -> Optional[str]:
+    """Refuse conversions that would turn an exact Python integer into a wire float."""
+    if isinstance(value, int) and not -(1 << 63) <= value < (1 << 64):
+        return f"{where}: integer exceeds the exact LastDB JSON integer range"
+    if isinstance(value, float) and not math.isfinite(value):
+        return f"{where}: number is not finite"
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if not isinstance(key, str):
+                return f"{where}: field names must be strings"
+            problem = _record_problem(child, f"{where}.{key}")
+            if problem:
+                return problem
+    elif isinstance(value, (list, tuple)):
+        for index, child in enumerate(value):
+            problem = _record_problem(child, f"{where}[{index}]")
+            if problem:
+                return problem
+    elif value is not None and not isinstance(value, (str, int, float)):
+        return f"{where}: expected a JSON value"
+    return None
+
+
+def _replacement(schema: str, current: Record, changes: Mapping[str, Any],
+                 remove: Sequence[str], database: Optional[str]) -> dict[str, Any]:
+    if not isinstance(changes, Mapping):
+        raise ContractError("update.set must be a field map")
+    problem = _mismatch(SCHEMAS["Record"], current, "update.current")
+    if problem:
+        raise ContractError(problem)
+    key = {name: current["key"][name] for name in ("hash", "range") if current["key"][name] is not None}
+    if not key.get("hash") or not current["revision"]:
+        raise ContractError("update needs the primary key and read revision")
+    if (isinstance(remove, str) or not isinstance(remove, Sequence)
+            or any(not isinstance(k, str) or not k for k in remove)):
+        raise ContractError("update.remove must list field names")
+    if not changes and not remove:
+        raise ContractError("update needs fields to set or remove")
+    fields = {**current["record"], **changes}
+    for name in remove:
+        if name in changes:
+            raise ContractError(f"update cannot both set and remove {name}")
+        fields.pop(name, None)
+    item = {"op": "replace", "schema": schema, "key": key,
+            "record": fields, "revision": current["revision"]}
+    request: dict[str, Any] = {"mutations": [item]}
+    if database is not None:
+        request["database"] = database
+    return request

@@ -42,7 +42,7 @@ def now_ms():
 
 
 def connect_dev(pub):
-    """Enroll the publisher's fresh identity with the DEV cloud (`backup connect --dev`), as People does.
+    """Enroll the publisher's fresh identity with the DEV cloud (`cloud connect --dev`), as People does.
 
     Loopback reference relays need no cloud credentials (`LASTDB_DEV_LOCAL_RELAY=1`).
     For a deployed relay, the node key signs a zero-PII registration and the home saves a
@@ -52,10 +52,11 @@ def connect_dev(pub):
         return
     pub.node.stop()
     result = subprocess.run(
-        [str(pub.cli), "--data-dir", str(pub.node.home), "backup", "connect", "--dev", "--json"],
+        # repo-layer-check-ok: CI uses a loopback relay and returns above before this developer-only path.
+        [str(pub.cli), "--data-dir", str(pub.node.home), "cloud", "connect", "--dev", "--json"],
         capture_output=True, text=True, timeout=90, check=False,
         env={**os.environ, **pub.node.daemon_env()})
-    require(result.returncode == 0, f"backup connect --dev exited {result.returncode}: {result.stderr[-400:]}")
+    require(result.returncode == 0, f"cloud connect --dev exited {result.returncode}: {result.stderr[-400:]}")
     pub.node.start()
 
 
@@ -72,12 +73,12 @@ def sync_status(nodes):
 def member_grant(pub, key):
     """The member's row in the publisher's folded grants, or None."""
     rows = pub.act(action="grants", database=pub.db).get("members") or []
-    return next((row for row in rows if row.get("nodeKey") == key), None)
+    return next((row for row in rows if row.get("signer") == key), None)
 
 
 def write(pub, key, note):
     item = v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": note}, database=pub.db)
-    status, reply = pub.post("/v1/write", {"mutations": [item]})
+    status, reply = pub.post("/app/write", v1.contract.write_request([item]))
     require(status == 200, f"{key} write: HTTP {status} {reply!r}")
 
 
@@ -181,7 +182,7 @@ def main():
     parser.add_argument("--period-ms", type=int, default=60_000)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    nodes = [Member(name, args, args.output) for name in ("publisher", "member")]
+    nodes = [Member(name, args, args.output) for name in ("owner", "member")]
     proposals, failure = {}, None
     try:
         for node in nodes:

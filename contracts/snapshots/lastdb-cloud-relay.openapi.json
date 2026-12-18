@@ -1,25 +1,92 @@
 {
   "components": {
     "schemas": {
-      "BlobDropAnswer": {
+      "AccountDatabase": {
+        "properties": {
+          "billing_after_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "database_id": {
+            "type": "string"
+          },
+          "delete_after_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sealed_name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "database_id",
+          "sealed_name",
+          "state",
+          "delete_after_ms",
+          "billing_after_ms"
+        ],
+        "type": "object"
+      },
+      "AccountDatabasesAnswer": {
+        "properties": {
+          "databases": {
+            "items": {
+              "$ref": "#/components/schemas/AccountDatabase"
+            },
+            "type": "array"
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "databases",
+          "more"
+        ],
+        "type": "object"
+      },
+      "AccountDatabasesRequest": {
         "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string"
+          },
+          "database_id": {
+            "type": "string"
+          },
+          "sealed_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "database_id",
+          "action",
+          "after",
+          "sealed_name"
+        ],
+        "type": "object"
+      },
+      "BlobDropAnswer": {
         "description": "The answer to a `blob.drop`.",
         "properties": {
           "absent": {
             "description": "Named digests with no committed blob.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "dropped": {
             "description": "Blobs dropped.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "released_bytes": {
-            "description": "Their summed length, released from the publisher's stored bytes.",
-            "format": "uint64",
+            "description": "Their summed length, released from the owner's stored bytes.",
             "minimum": 0,
             "type": "integer"
           }
@@ -33,8 +100,15 @@
       },
       "BlobDropRequest": {
         "additionalProperties": false,
-        "description": "`blob.drop`: drop named blobs while all stream heads are exactly as named. Only\nthe database publisher can drop blobs.",
+        "description": "`blob.drop`: drop named blobs while all stream heads are exactly as named. Only\nthe database owner can drop blobs.",
         "properties": {
+          "blob_id": {
+            "description": "The blobs to drop: 1 to 25 digests, each once, 64 lowercase hex.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "database_id": {
             "description": "The database, 64 lowercase hex.",
             "type": "string"
@@ -46,39 +120,33 @@
             },
             "type": "array"
           },
-          "sha256": {
-            "description": "The blobs to drop: 1 to 25 digests, each once, 64 lowercase hex.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
           "snapshot": {
             "$ref": "#/components/schemas/StreamPosition",
-            "description": "The head of the publisher's snapshot stream. Its manifest may not be dropped."
+            "description": "The head of the owner's snapshot stream. Its manifest may not be dropped."
           }
         },
         "required": [
           "database_id",
           "snapshot",
           "heads",
-          "sha256"
+          "blob_id"
         ],
         "type": "object"
       },
       "BlobGetAnswer": {
-        "additionalProperties": false,
         "description": "The answer to a `blob.get`: exactly one download path, a presigned URL.",
         "properties": {
+          "blob_id": {
+            "description": "The SHA-256 of the blob, 64 lowercase hex.",
+            "type": "string"
+          },
           "bytes": {
             "description": "The length of the blob.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "expires_at_ms": {
             "description": "When `url` stops working, unix milliseconds.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -86,13 +154,8 @@
             "additionalProperties": {
               "type": "string"
             },
-            "default": {},
             "description": "Headers to send with the GET, exactly as given.",
             "type": "object"
-          },
-          "sha256": {
-            "description": "The SHA-256 of the blob, 64 lowercase hex.",
-            "type": "string"
           },
           "url": {
             "description": "Presigned GET.",
@@ -103,7 +166,7 @@
           "url",
           "expires_at_ms",
           "bytes",
-          "sha256"
+          "blob_id"
         ],
         "type": "object"
       },
@@ -111,23 +174,22 @@
         "additionalProperties": false,
         "description": "`blob.get`: a presigned download of one blob.",
         "properties": {
-          "database_id": {
-            "description": "The database, 64 lowercase hex.",
+          "blob_id": {
+            "description": "The SHA-256 of the blob, 64 lowercase hex.",
             "type": "string"
           },
-          "sha256": {
-            "description": "The SHA-256 of the blob, 64 lowercase hex.",
+          "database_id": {
+            "description": "The database, 64 lowercase hex.",
             "type": "string"
           }
         },
         "required": [
           "database_id",
-          "sha256"
+          "blob_id"
         ],
         "type": "object"
       },
       "BlobListAnswer": {
-        "additionalProperties": false,
         "description": "One page of a `blob.list`, at most 1,000 blobs.",
         "properties": {
           "blobs": {
@@ -172,31 +234,28 @@
         "type": "object"
       },
       "BlobListed": {
-        "additionalProperties": false,
         "description": "One committed blob.",
         "properties": {
-          "bytes": {
-            "description": "The length of the blob.",
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "sha256": {
+          "blob_id": {
             "description": "The SHA-256 of the blob, 64 lowercase hex.",
             "type": "string"
+          },
+          "bytes": {
+            "description": "The length of the blob.",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
-          "sha256",
+          "blob_id",
           "bytes"
         ],
         "type": "object"
       },
       "BlobPutAnswer": {
-        "additionalProperties": false,
         "description": "The answer to a `blob.put`.",
         "properties": {
-          "sha256": {
+          "blob_id": {
             "description": "The SHA-256 of the blob, 64 lowercase hex.",
             "type": "string"
           },
@@ -205,20 +264,20 @@
             "description": "The stage this answers."
           },
           "upload": {
-            "anyOf": [
+            "description": "On a begin for a blob the relay does not hold: where to upload it. Absent when the blob is\ncommitted already, and on a commit.",
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/Upload"
               },
               {
                 "type": "null"
               }
-            ],
-            "description": "On a begin for a blob the relay does not hold: where to upload it. Absent when the blob is\ncommitted already, and on a commit."
+            ]
           }
         },
         "required": [
           "stage",
-          "sha256"
+          "blob_id"
         ],
         "type": "object"
       },
@@ -226,18 +285,17 @@
         "additionalProperties": false,
         "description": "`blob.put`: begin or commit the upload of one blob, named by the SHA-256 of its bytes.",
         "properties": {
+          "blob_id": {
+            "description": "The SHA-256 of the blob, 64 lowercase hex.",
+            "type": "string"
+          },
           "bytes": {
             "description": "The length of the blob. A relay that holds a limit on one blob answers a larger begin with\n400 `invalid_request`, field `bytes`.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "database_id": {
             "description": "The database, 64 lowercase hex.",
-            "type": "string"
-          },
-          "sha256": {
-            "description": "The SHA-256 of the blob, 64 lowercase hex.",
             "type": "string"
           },
           "stage": {
@@ -247,7 +305,7 @@
         },
         "required": [
           "database_id",
-          "sha256",
+          "blob_id",
           "bytes",
           "stage"
         ],
@@ -269,12 +327,10 @@
         ]
       },
       "DatabaseResetAnswer": {
-        "additionalProperties": false,
         "description": "The answer to a `database.reset`.",
         "properties": {
           "blobs_deleted": {
             "description": "Blobs this call erased.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -284,13 +340,11 @@
           },
           "entries_deleted": {
             "description": "Entries this call erased, those of erased segments included.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "released_bytes": {
-            "description": "The stored bytes this call released from the publisher's account.",
-            "format": "uint64",
+            "description": "The stored bytes this call released from the owner's account.",
             "minimum": 0,
             "type": "integer"
           }
@@ -305,14 +359,14 @@
       },
       "DatabaseResetRequest": {
         "additionalProperties": false,
-        "description": "`database.reset`: erase the database while every stream the relay holds of it is exactly as\nnamed. Only the publisher of a personal database may.",
+        "description": "`database.reset`: erase the database while every stream the relay holds of it is exactly as\nnamed. Only the owner of a personal database may.",
         "properties": {
           "database_id": {
             "description": "The database, 64 lowercase hex.",
             "type": "string"
           },
           "heads": {
-            "description": "The head of every stream of the database, as `log.streams` listed them (the birth and the\nsnapshot stream included). All are the publisher's: no `writer_key`. At most 1024.",
+            "description": "The head of every stream of the database, as `log.streams` listed them (the creation and the\nsnapshot stream included). All are the owner's: no `signer`. At most 1024.",
             "items": {
               "$ref": "#/components/schemas/StreamPosition"
             },
@@ -326,7 +380,6 @@
         "type": "object"
       },
       "DatabaseVersion": {
-        "additionalProperties": false,
         "description": "The version of one database.",
         "properties": {
           "database_id": {
@@ -346,33 +399,7 @@
         ],
         "type": "object"
       },
-      "DeviceHead": {
-        "description": "Per-device tip cited in a `heads` entry.",
-        "properties": {
-          "device_id": {
-            "$ref": "#/components/schemas/Hex32",
-            "description": "Device id of the tip stream (same publisher node)."
-          },
-          "entry_hash": {
-            "$ref": "#/components/schemas/Hex32",
-            "description": "Tip entry hash."
-          },
-          "writer_seq": {
-            "description": "Tip writer_seq.",
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "device_id",
-          "writer_seq",
-          "entry_hash"
-        ],
-        "type": "object"
-      },
       "ErrorAnswer": {
-        "additionalProperties": false,
         "description": "The body of every answer other than 200.",
         "properties": {
           "code": {
@@ -380,24 +407,22 @@
             "description": "The class of the refusal."
           },
           "field": {
-            "default": "",
-            "description": "What it is about: a request field (`segment.first_seq`), a gate (`publisher`, `grant`), or\na provider (`provider.dynamo`).",
+            "description": "What it is about: a request field (`segment.first_seq`), a gate (`owner`, `grant`), or\na provider (`provider.dynamo`).",
             "type": "string"
           },
           "grant": {
-            "anyOf": [
+            "description": "On 403 with field `grant`: the grant index the relay consulted, for diagnosis. A relay may\nleave it out.",
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/GrantDenial"
               },
               {
                 "type": "null"
               }
-            ],
-            "description": "On 403 with field `grant`: the grant index the relay consulted, for diagnosis. A relay may\nleave it out."
+            ]
           },
           "minimum_version": {
             "description": "On 426: the lowest protocol version the relay serves.",
-            "format": "uint32",
             "minimum": 0,
             "type": [
               "integer",
@@ -430,12 +455,12 @@
           },
           {
             "const": "payment_required",
-            "description": "403: billing refuses the publisher.",
+            "description": "403: billing refuses the owner.",
             "type": "string"
           },
           {
             "const": "forbidden",
-            "description": "403: no current grant for this node key and role, or not the publisher.",
+            "description": "403: no current grant for this node key and role, or not the owner.",
             "type": "string"
           },
           {
@@ -476,7 +501,6 @@
         ]
       },
       "GrantDenial": {
-        "additionalProperties": false,
         "description": "The grant index a relay consulted for a 403 with field `grant`.",
         "properties": {
           "any_read": {
@@ -498,8 +522,8 @@
             "description": "The database whose index was read.",
             "type": "string"
           },
-          "has_publisher": {
-            "description": "Whether the index has a publisher.",
+          "has_owner": {
+            "description": "Whether the index has a owner.",
             "type": "boolean"
           },
           "member_role": {
@@ -509,19 +533,18 @@
               "null"
             ]
           },
-          "publisher": {
-            "description": "Whether the caller is the publisher.",
+          "owner": {
+            "description": "Whether the caller is the owner.",
             "type": "boolean"
           },
-          "publisher_node_key": {
-            "description": "The publisher's node key, when known.",
+          "owner_key": {
+            "description": "The owner's node key, when known.",
             "type": [
               "string",
               "null"
             ]
           },
           "subjects": {
-            "default": [],
             "description": "The grant records consulted.",
             "items": {
               "$ref": "#/components/schemas/GrantSubject"
@@ -532,14 +555,13 @@
         "required": [
           "database_id",
           "caller",
-          "has_publisher",
+          "has_owner",
           "any_read",
-          "publisher"
+          "owner"
         ],
         "type": "object"
       },
       "GrantSubject": {
-        "additionalProperties": false,
         "description": "One grant record a relay consulted.",
         "properties": {
           "grantee": {
@@ -562,48 +584,7 @@
         ],
         "type": "object"
       },
-      "Grantee": {
-        "description": "Public read (`any`) or a 64-character lowercase hex member node key.",
-        "pattern": "^(any|[0-9a-f]{64})$",
-        "type": "string"
-      },
-      "Hex32": {
-        "description": "32 bytes encoded as 64 lowercase hexadecimal characters.",
-        "pattern": "^[0-9a-f]{64}$",
-        "type": "string"
-      },
-      "IncorporatedFrom": {
-        "description": "Publisher incorporation of a proposal.",
-        "properties": {
-          "device_id": {
-            "$ref": "#/components/schemas/Hex32",
-            "description": "Proposal device id."
-          },
-          "node_key": {
-            "$ref": "#/components/schemas/Hex32",
-            "description": "Proposal writer node key."
-          },
-          "signature_sha256": {
-            "$ref": "#/components/schemas/Hex32",
-            "description": "SHA-256 of the proposal signature raw bytes."
-          },
-          "writer_seq": {
-            "description": "Proposal writer_seq.",
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "node_key",
-          "device_id",
-          "writer_seq",
-          "signature_sha256"
-        ],
-        "type": "object"
-      },
       "LogAppendAnswer": {
-        "additionalProperties": false,
         "description": "The answer to a `log.append`, counted in entries.",
         "properties": {
           "duplicate": {
@@ -612,7 +593,6 @@
           },
           "stored": {
             "description": "Entries of this call the relay now holds, counting those it held already; for a segment,\nthe entries the segment holds. Equal to the entries sent when the call succeeds.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -623,42 +603,52 @@
         "type": "object"
       },
       "LogAppendRequest": {
-        "additionalProperties": false,
-        "description": "`log.append`: signed entries on the caller's streams, or one log segment on the caller's\nstream. Exactly one of `entries` and `segment` (else 400 `invalid_request`, field `segment`);\n[`LogAppendRequest::body`] reads which.",
-        "properties": {
-          "database_id": {
-            "description": "The database, 64 lowercase hex.",
-            "type": "string"
-          },
-          "entries": {
-            "description": "Signed entries, each the JSON of a `mutation_log::SignedEntry`, in stream order.",
-            "items": {
-              "$ref": "#/components/schemas/SignedEntry"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "segment": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SegmentAppend"
+        "description": "`log.append`: signed entries on the caller's streams, or one log segment on the caller's\nstream. A request: the untagged variants require exactly one body form, reject `null`, and\ndeny unknown siblings.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The append contains inline entries.",
+            "properties": {
+              "database_id": {
+                "description": "The database, 64 lowercase hex.",
+                "type": "string"
               },
-              {
-                "type": "null"
+              "entries": {
+                "description": "Signed entries in stream order, each its frame in base64url without padding.",
+                "items": {
+                  "$ref": "#/components/schemas/SignedEntry"
+                },
+                "type": "array"
               }
+            },
+            "required": [
+              "database_id",
+              "entries"
             ],
-            "description": "A log segment: entries whose bytes the caller put on the relay as one blob."
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The append contains one log segment.",
+            "properties": {
+              "database_id": {
+                "description": "The database, 64 lowercase hex.",
+                "type": "string"
+              },
+              "segment": {
+                "$ref": "#/components/schemas/SegmentAppend",
+                "description": "A log segment: entries whose bytes the caller put on the relay as one blob."
+              }
+            },
+            "required": [
+              "database_id",
+              "segment"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "database_id"
-        ],
-        "type": "object"
+        ]
       },
       "LogChangedAnswer": {
-        "additionalProperties": false,
         "description": "The answer to a `log.changed`, one item for each requested database in request order.",
         "properties": {
           "databases": {
@@ -697,7 +687,6 @@
         "type": "object"
       },
       "LogReadAnswer": {
-        "additionalProperties": false,
         "description": "One page of a `log.read`. A page stops before the answer would pass 6 MB, so a short page is\nnot the end of a stream: the reader follows `cursor`.",
         "properties": {
           "cursor": {
@@ -722,10 +711,10 @@
       },
       "LogReadRequest": {
         "additionalProperties": false,
-        "description": "`log.read`: one writer's entries, from `from_seq` of one device stream or across every device\nstream, or the page after `cursor`.",
+        "description": "`log.read`: one signer's entries, from `from_seq` of one stream or across every\nstream, or the page after `cursor`.",
         "properties": {
           "cursor": {
-            "description": "The `cursor` of the previous page; it carries the writer, the device and the position.",
+            "description": "The `cursor` of the previous page; it carries the signer, the stream and the position.",
             "type": [
               "string",
               "null"
@@ -735,16 +724,8 @@
             "description": "The database, 64 lowercase hex.",
             "type": "string"
           },
-          "device_id": {
-            "description": "One device stream, 64 lowercase hex. Without it, every device stream of the writer.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "from_seq": {
-            "description": "The first sequence number to read (default 1). A read of one device stream from a\nposition a trim dropped answers 410 `trimmed`.",
-            "format": "uint64",
+            "description": "The first sequence number to read (default 1). A read of one stream from a\nposition a trim dropped answers 410 `trimmed`.",
             "minimum": 0,
             "type": [
               "integer",
@@ -753,15 +734,21 @@
           },
           "limit": {
             "description": "At most this many items (an entry or a segment each).",
-            "format": "uint32",
             "minimum": 0,
             "type": [
               "integer",
               "null"
             ]
           },
-          "writer_key": {
-            "description": "The writer's node key, 64 lowercase hex. Required without `cursor`.",
+          "signer": {
+            "description": "The signer, 64 lowercase hex. Required without `cursor`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stream": {
+            "description": "One stream, 64 lowercase hex. Without it, every stream of the signer.",
             "type": [
               "string",
               "null"
@@ -774,11 +761,10 @@
         "type": "object"
       },
       "LogStreamsAnswer": {
-        "additionalProperties": false,
-        "description": "The answer to a `log.streams`. A writer with no stream gets an empty list.",
+        "description": "The answer to a `log.streams`. A signer with no stream gets an empty list.",
         "properties": {
           "streams": {
-            "description": "Streams sorted by writer and device. A stream whose entry 1 is not stored is not listed.",
+            "description": "Streams sorted by signer and stream. A stream whose entry 1 is not stored is not listed.",
             "items": {
               "$ref": "#/components/schemas/StreamHead"
             },
@@ -792,14 +778,14 @@
       },
       "LogStreamsRequest": {
         "additionalProperties": false,
-        "description": "`log.streams`: contiguous stream heads for a writer, or for the whole database when the publisher requests it.",
+        "description": "`log.streams`: contiguous stream heads for a signer, or for the whole database when the owner requests it.",
         "properties": {
           "database_id": {
             "description": "The database, 64 lowercase hex.",
             "type": "string"
           },
-          "writer_key": {
-            "description": "Select one writer. Only the publisher can omit this to list all writers.",
+          "signer": {
+            "description": "Select one signer. Only the owner can omit this to list all signers.",
             "type": [
               "string",
               "null"
@@ -812,7 +798,6 @@
         "type": "object"
       },
       "LogTrimAnswer": {
-        "additionalProperties": false,
         "description": "The answer to a `log.trim`. A call does a bounded amount of work; the caller repeats while\n`done` is false and adds the counts of every answer.",
         "properties": {
           "done": {
@@ -821,13 +806,11 @@
           },
           "entries_deleted": {
             "description": "Entries this call dropped, those of dropped segments included.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "released_bytes": {
             "description": "The stored length of the inline entries this call dropped.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -841,171 +824,154 @@
       },
       "LogTrimRequest": {
         "additionalProperties": false,
-        "description": "`log.trim`: drop what the `snapshot` entry at `writer_seq` of stream `device_id` covers.\nOnly the database publisher can trim.",
+        "description": "`log.trim`: drop what the `snapshot` entry at `seq` of `stream` covers.\nOnly the database owner can trim.",
         "properties": {
           "database_id": {
             "description": "The database, 64 lowercase hex.",
             "type": "string"
           },
-          "device_id": {
-            "description": "The snapshot stream, 64 lowercase hex.",
-            "type": "string"
-          },
-          "writer_seq": {
+          "seq": {
             "description": "The sequence number of the snapshot entry.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "stream": {
+            "description": "The snapshot stream, 64 lowercase hex.",
+            "type": "string"
           }
         },
         "required": [
           "database_id",
-          "device_id",
-          "writer_seq"
-        ],
-        "type": "object"
-      },
-      "MutationFileRef": {
-        "description": "File attachment on a data entry.",
-        "properties": {
-          "file_handle": {
-            "description": "Opaque file handle (1..=256 UTF-8 bytes).",
-            "type": "string"
-          },
-          "sha256": {
-            "$ref": "#/components/schemas/Hex32",
-            "description": "SHA-256 of committed file bytes."
-          }
-        },
-        "required": [
-          "file_handle",
-          "sha256"
+          "stream",
+          "seq"
         ],
         "type": "object"
       },
       "ReadItem": {
-        "anyOf": [
+        "description": "One item of a `log.read` page, tagged by `kind`: `{\"kind\": \"entry\", \"entry\": <frame>}` or\n`{\"kind\": \"segment\", \"segment\": {...}}`. A reader skips an item of a kind it does not know\n([`ReadItem::Unknown`]): its stream reads as having a gap there, so the reader stops that\nstream at it, as at any gap, until an upgrade reads the item. An entry whose frame is of a\nformat this build does not know (`mutation_log::FrameError::UnknownFormat`) reads the same\nway: it is applied nowhere and its stream waits there until a build that knows the format\nreads it. Members of an item that this build does not know are ignored.",
+        "oneOf": [
           {
+            "additionalProperties": true,
+            "description": "One signed entry (boxed: the enum would otherwise trip `large_enum_variant`).",
+            "properties": {
+              "entry": {
+                "$ref": "#/components/schemas/SignedEntry",
+                "description": "The entry: its frame in base64url without padding."
+              },
+              "kind": {
+                "const": "entry",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "entry"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": true,
             "description": "A stored log segment, in its place in the stream.",
             "properties": {
+              "kind": {
+                "const": "segment",
+                "type": "string"
+              },
               "segment": {
                 "$ref": "#/components/schemas/SegmentRef",
                 "description": "The segment and a presigned download of its blob."
               }
             },
             "required": [
+              "kind",
               "segment"
             ],
             "type": "object"
           },
           {
-            "$ref": "#/components/schemas/SignedEntry",
-            "description": "One signed entry, the JSON of a `mutation_log::SignedEntry`."
+            "additionalProperties": true,
+            "description": "An item of a kind this build does not know. A relay never sends it; a reader skips it.",
+            "properties": {
+              "kind": {
+                "not": {
+                  "enum": [
+                    "entry",
+                    "segment"
+                  ]
+                },
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           }
         ],
-        "description": "One item of a `log.read` page."
-      },
-      "RelayUrl": {
-        "description": "One relay URL object (OpenAPI).",
-        "properties": {
-          "url": {
-            "description": "Relay base URL.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "url"
-        ],
-        "type": "object"
-      },
-      "Role": {
-        "description": "Grant role (OpenAPI `GrantRole`), weakest first: the derived order is strength.",
-        "oneOf": [
-          {
-            "const": "read",
-            "description": "Read-only.",
-            "type": "string"
-          },
-          {
-            "const": "submit",
-            "description": "May submit proposals; the publisher accepts creates and changes to\nrecords the member created.",
-            "type": "string"
-          },
-          {
-            "const": "write",
-            "description": "May write direct entries and attach files under the publisher's grant.\nMay finish uploading proposals already signed while holding submit.",
-            "type": "string"
-          }
-        ]
+        "type": "object",
+        "x-lastdb-open": true
       },
       "SegmentAppend": {
         "additionalProperties": false,
-        "description": "A log segment in a `log.append`: the signed entries `first_seq` through `last_seq` of the\ncaller's stream `device_id`, whose bytes are the blob `sha256` (each entry's JSON followed by\none `\\n`, in order). The blob is committed through `blob.put` before the append.",
+        "description": "A log segment in a `log.append`: the signed entries `first_seq` through `last_seq` of the\ncaller's `stream`, whose bytes are the blob `sha256` (each entry's frame after its\n4-byte big-endian length, in order). The blob is committed through `blob.put` before the append.",
         "properties": {
+          "blob_id": {
+            "description": "The SHA-256 of the blob, 64 lowercase hex.",
+            "type": "string"
+          },
           "bytes": {
             "description": "The length of the blob, at least 1.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
-          },
-          "device_id": {
-            "description": "The stream, 64 lowercase hex.",
-            "type": "string"
           },
           "first_seq": {
             "description": "The first entry's sequence number, at least 1.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
-          "last_hash": {
-            "description": "The entry hash of entry `last_seq`, 64 lowercase hex.",
+          "last_entry_id": {
+            "description": "The entry id of entry `last_seq`, 64 lowercase hex.",
             "type": "string"
           },
           "last_seq": {
             "description": "The last entry's sequence number, at least `first_seq`.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
-          "sha256": {
-            "description": "The SHA-256 of the blob, 64 lowercase hex.",
+          "stream": {
+            "description": "The stream, 64 lowercase hex.",
             "type": "string"
           }
         },
         "required": [
-          "device_id",
+          "stream",
           "first_seq",
           "last_seq",
-          "last_hash",
-          "sha256",
+          "last_entry_id",
+          "blob_id",
           "bytes"
         ],
         "type": "object"
       },
       "SegmentRef": {
-        "additionalProperties": false,
-        "description": "A stored log segment as `log.read` names it, with the `blob.get` answer for its blob. The\nreader checks that the blob holds exactly entries `first_seq` through `last_seq` of the\nstream, in order, and that the last one's hash is `last_hash`.",
+        "description": "A stored log segment as `log.read` names it, with the `blob.get` answer for its blob. The\nreader checks that the blob holds exactly entries `first_seq` through `last_seq` of the\nstream, in order, and that the id of the last one is `last_entry_id`.",
         "properties": {
+          "blob_id": {
+            "description": "The SHA-256 of the blob, 64 lowercase hex.",
+            "type": "string"
+          },
           "bytes": {
             "description": "The length of the blob.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
-          "device_id": {
-            "description": "The stream, 64 lowercase hex.",
-            "type": "string"
-          },
           "expires_at_ms": {
             "description": "When `url` stops working, unix milliseconds.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "first_seq": {
             "description": "The first entry's sequence number.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -1013,26 +979,24 @@
             "additionalProperties": {
               "type": "string"
             },
-            "default": {},
             "description": "Headers to send with the GET, exactly as given.",
             "type": "object"
           },
-          "last_hash": {
-            "description": "The entry hash of entry `last_seq`, 64 lowercase hex.",
+          "last_entry_id": {
+            "description": "The entry id of entry `last_seq`, 64 lowercase hex.",
             "type": "string"
           },
           "last_seq": {
             "description": "The last entry's sequence number.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
-          "node_key": {
-            "description": "The writer, 64 lowercase hex.",
+          "signer": {
+            "description": "The signer, 64 lowercase hex.",
             "type": "string"
           },
-          "sha256": {
-            "description": "The SHA-256 of the blob, 64 lowercase hex.",
+          "stream": {
+            "description": "The stream, 64 lowercase hex.",
             "type": "string"
           },
           "url": {
@@ -1041,12 +1005,12 @@
           }
         },
         "required": [
-          "node_key",
-          "device_id",
+          "signer",
+          "stream",
           "first_seq",
           "last_seq",
-          "last_hash",
-          "sha256",
+          "last_entry_id",
+          "blob_id",
           "bytes",
           "url",
           "expires_at_ms"
@@ -1054,865 +1018,36 @@
         "type": "object"
       },
       "SignedEntry": {
-        "description": "Full signed entry (OpenAPI `SignedEntry` oneOf).",
-        "oneOf": [
-          {
-            "description": "Birth.",
-            "properties": {
-              "authored_at_ms": {
-                "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "birth_signature": {
-                "description": "Db-key signature over the owner and salt (base64url 86).",
-                "type": "string"
-              },
-              "database_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Self-certifying database id."
-              },
-              "db_salt": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Database salt (hex)."
-              },
-              "device_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Device stream id."
-              },
-              "kind": {
-                "const": "birth",
-                "type": "string"
-              },
-              "lamport": {
-                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "namespace": {
-                "description": "Const namespace `\"birth\"`.",
-                "type": "string"
-              },
-              "node_key": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Writer Ed25519 public key."
-              },
-              "owner": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Owner node key (from birth)."
-              },
-              "prev_hash": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
-              },
-              "seen_heads": {
-                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
-                "items": {
-                  "$ref": "#/components/schemas/Hex32"
-                },
-                "type": "array"
-              },
-              "signature": {
-                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
-                "type": "string"
-              },
-              "writer_seq": {
-                "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "kind",
-              "database_id",
-              "node_key",
-              "device_id",
-              "writer_seq",
-              "prev_hash",
-              "authored_at_ms",
-              "lamport",
-              "seen_heads",
-              "signature",
-              "namespace",
-              "owner",
-              "db_salt",
-              "birth_signature"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Data mutation.",
-            "properties": {
-              "authored_at_ms": {
-                "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "database_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Self-certifying database id."
-              },
-              "device_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Device stream id."
-              },
-              "file": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/MutationFileRef"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "Optional file ref."
-              },
-              "grant_at_device": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/Hex32"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "Grant device binding. Rejected on a proposal and unused on direct entries."
-              },
-              "grant_at_seq": {
-                "description": "Grant seq binding. Rejected on a proposal and unused on direct entries.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "incorporated_from": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/IncorporatedFrom"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "Optional incorporation of a proposal."
-              },
-              "kind": {
-                "const": "data",
-                "type": "string"
-              },
-              "lamport": {
-                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "namespace": {
-                "description": "Application namespace (1..=128).",
-                "type": "string"
-              },
-              "node_key": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Writer Ed25519 public key."
-              },
-              "payload_b64": {
-                "description": "Payload bytes (wire `payload_b64`); see [`crate::payload`].",
-                "type": "string"
-              },
-              "prev_hash": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
-              },
-              "seen_heads": {
-                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
-                "items": {
-                  "$ref": "#/components/schemas/Hex32"
-                },
-                "type": "array"
-              },
-              "signature": {
-                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
-                "type": "string"
-              },
-              "stream": {
-                "$ref": "#/components/schemas/StreamKind",
-                "description": "Direct vs proposal."
-              },
-              "writer_seq": {
-                "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "kind",
-              "database_id",
-              "node_key",
-              "device_id",
-              "writer_seq",
-              "prev_hash",
-              "authored_at_ms",
-              "lamport",
-              "seen_heads",
-              "signature",
-              "stream",
-              "namespace",
-              "payload_b64"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Multi-change bundle.",
-            "properties": {
-              "authored_at_ms": {
-                "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "blob_sha256": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "SHA-256 of encrypted bundle blob bytes."
-              },
-              "blob_size": {
-                "description": "Encrypted blob length in bytes.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "change_count": {
-                "description": "Inner direct data changes (must match decrypted body).",
-                "format": "uint32",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "database_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Self-certifying database id."
-              },
-              "device_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Device stream id."
-              },
-              "grant_at_device": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/Hex32"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "Grant device binding. Bundles are the publisher's, so this is absent."
-              },
-              "grant_at_seq": {
-                "description": "Grant seq binding. Bundles are the publisher's, so this is absent.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "kind": {
-                "const": "bundle",
-                "type": "string"
-              },
-              "lamport": {
-                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "namespace": {
-                "description": "Const namespace `\"bundle\"`.",
-                "type": "string"
-              },
-              "node_key": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Writer Ed25519 public key."
-              },
-              "prev_hash": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
-              },
-              "seen_heads": {
-                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
-                "items": {
-                  "$ref": "#/components/schemas/Hex32"
-                },
-                "type": "array"
-              },
-              "signature": {
-                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
-                "type": "string"
-              },
-              "writer_seq": {
-                "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "kind",
-              "database_id",
-              "node_key",
-              "device_id",
-              "writer_seq",
-              "prev_hash",
-              "authored_at_ms",
-              "lamport",
-              "seen_heads",
-              "signature",
-              "namespace",
-              "blob_sha256",
-              "blob_size",
-              "change_count"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Grant.",
-            "properties": {
-              "authored_at_ms": {
-                "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "database_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Self-certifying database id."
-              },
-              "device_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Device stream id."
-              },
-              "grantee": {
-                "$ref": "#/components/schemas/Grantee",
-                "description": "Grantee (`any` or member key)."
-              },
-              "kind": {
-                "const": "grant",
-                "type": "string"
-              },
-              "lamport": {
-                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "namespace": {
-                "description": "Const namespace `\"grant\"`.",
-                "type": "string"
-              },
-              "node_key": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Writer Ed25519 public key."
-              },
-              "prev_hash": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
-              },
-              "renew_until_ms": {
-                "description": "Renew-until: the owner's intent, in milliseconds since the epoch. An owner\ndevice renews the grant while this is ahead; removing a member sets it to\nnow. Nothing enforces it; only `until_ms` counts. Absent: the grant carries\nno renewal intent, and its signed bytes are those of a grant without it.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "role": {
-                "$ref": "#/components/schemas/Role",
-                "description": "Role granted. Grants only add: the grantee holds the strongest role in force."
-              },
-              "seen_heads": {
-                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
-                "items": {
-                  "$ref": "#/components/schemas/Hex32"
-                },
-                "type": "array"
-              },
-              "signature": {
-                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
-                "type": "string"
-              },
-              "until_ms": {
-                "description": "The grant end: milliseconds since the epoch (exclusive). Every grant has\none; a grant without it does not decode. A relay stops serving the\ngrantee at this time by its own clock. Renewal is a later grant.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "writer_seq": {
-                "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "kind",
-              "database_id",
-              "node_key",
-              "device_id",
-              "writer_seq",
-              "prev_hash",
-              "authored_at_ms",
-              "lamport",
-              "seen_heads",
-              "signature",
-              "namespace",
-              "grantee",
-              "role",
-              "until_ms"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Schema declaration.",
-            "properties": {
-              "authored_at_ms": {
-                "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "database_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Self-certifying database id."
-              },
-              "definition_b64": {
-                "description": "UTF-8 JSON schema definition (wire `definition_b64`).",
-                "type": "string"
-              },
-              "device_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Device stream id."
-              },
-              "kind": {
-                "const": "schema",
-                "type": "string"
-              },
-              "lamport": {
-                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "namespace": {
-                "description": "FoldDB schema name (history namespace).",
-                "type": "string"
-              },
-              "node_key": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Writer Ed25519 public key."
-              },
-              "prev_hash": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
-              },
-              "seen_heads": {
-                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
-                "items": {
-                  "$ref": "#/components/schemas/Hex32"
-                },
-                "type": "array"
-              },
-              "signature": {
-                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
-                "type": "string"
-              },
-              "writer_seq": {
-                "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "kind",
-              "database_id",
-              "node_key",
-              "device_id",
-              "writer_seq",
-              "prev_hash",
-              "authored_at_ms",
-              "lamport",
-              "seen_heads",
-              "signature",
-              "namespace",
-              "definition_b64"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Blob delete.",
-            "properties": {
-              "authored_at_ms": {
-                "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "database_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Self-certifying database id."
-              },
-              "device_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Device stream id."
-              },
-              "kind": {
-                "const": "blob_delete",
-                "type": "string"
-              },
-              "lamport": {
-                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "namespace": {
-                "description": "Const namespace `\"blob_delete\"`.",
-                "type": "string"
-              },
-              "node_key": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Writer Ed25519 public key."
-              },
-              "prev_hash": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
-              },
-              "seen_heads": {
-                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
-                "items": {
-                  "$ref": "#/components/schemas/Hex32"
-                },
-                "type": "array"
-              },
-              "sha256": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Blob content hash."
-              },
-              "signature": {
-                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
-                "type": "string"
-              },
-              "writer_seq": {
-                "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "kind",
-              "database_id",
-              "node_key",
-              "device_id",
-              "writer_seq",
-              "prev_hash",
-              "authored_at_ms",
-              "lamport",
-              "seen_heads",
-              "signature",
-              "namespace",
-              "sha256"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Heads.",
-            "properties": {
-              "authored_at_ms": {
-                "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "database_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Self-certifying database id."
-              },
-              "device_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Device stream id."
-              },
-              "kind": {
-                "const": "heads",
-                "type": "string"
-              },
-              "lamport": {
-                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "namespace": {
-                "description": "Const namespace `\"heads\"`.",
-                "type": "string"
-              },
-              "node_key": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Writer Ed25519 public key."
-              },
-              "prev_hash": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
-              },
-              "publisher_heads": {
-                "description": "Publisher tip vector.",
-                "items": {
-                  "$ref": "#/components/schemas/DeviceHead"
-                },
-                "type": "array"
-              },
-              "seen_heads": {
-                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
-                "items": {
-                  "$ref": "#/components/schemas/Hex32"
-                },
-                "type": "array"
-              },
-              "signature": {
-                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
-                "type": "string"
-              },
-              "writer_seq": {
-                "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "kind",
-              "database_id",
-              "node_key",
-              "device_id",
-              "writer_seq",
-              "prev_hash",
-              "authored_at_ms",
-              "lamport",
-              "seen_heads",
-              "signature",
-              "namespace",
-              "publisher_heads"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Relays.",
-            "properties": {
-              "authored_at_ms": {
-                "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "database_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Self-certifying database id."
-              },
-              "device_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Device stream id."
-              },
-              "kind": {
-                "const": "relays",
-                "type": "string"
-              },
-              "lamport": {
-                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "namespace": {
-                "description": "Const namespace `\"relays\"`.",
-                "type": "string"
-              },
-              "node_key": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Writer Ed25519 public key."
-              },
-              "prev_hash": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
-              },
-              "relays": {
-                "description": "Relay URLs.",
-                "items": {
-                  "$ref": "#/components/schemas/RelayUrl"
-                },
-                "type": "array"
-              },
-              "seen_heads": {
-                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
-                "items": {
-                  "$ref": "#/components/schemas/Hex32"
-                },
-                "type": "array"
-              },
-              "signature": {
-                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
-                "type": "string"
-              },
-              "writer_seq": {
-                "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "kind",
-              "database_id",
-              "node_key",
-              "device_id",
-              "writer_seq",
-              "prev_hash",
-              "authored_at_ms",
-              "lamport",
-              "seen_heads",
-              "signature",
-              "namespace",
-              "relays"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Snapshot.",
-            "properties": {
-              "authored_at_ms": {
-                "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "database_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Self-certifying database id."
-              },
-              "device_id": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Device stream id."
-              },
-              "kind": {
-                "const": "snapshot",
-                "type": "string"
-              },
-              "lamport": {
-                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "manifest_bytes": {
-                "description": "Length of the manifest blob in bytes.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "manifest_sha256": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "SHA-256 of the manifest blob."
-              },
-              "namespace": {
-                "description": "Const namespace `\"snapshot\"`.",
-                "type": "string"
-              },
-              "node_key": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Writer Ed25519 public key."
-              },
-              "prev_hash": {
-                "$ref": "#/components/schemas/Hex32",
-                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
-              },
-              "seen_heads": {
-                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
-                "items": {
-                  "$ref": "#/components/schemas/Hex32"
-                },
-                "type": "array"
-              },
-              "signature": {
-                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
-                "type": "string"
-              },
-              "through": {
-                "description": "The stream positions the snapshot covers, ascending by signer and device id. A\nreader of the snapshot reads each stream after its position.",
-                "items": {
-                  "$ref": "#/components/schemas/SnapshotThrough"
-                },
-                "type": "array"
-              },
-              "writer_seq": {
-                "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "kind",
-              "database_id",
-              "node_key",
-              "device_id",
-              "writer_seq",
-              "prev_hash",
-              "authored_at_ms",
-              "lamport",
-              "seen_heads",
-              "signature",
-              "namespace",
-              "manifest_sha256",
-              "manifest_bytes",
-              "through"
-            ],
-            "type": "object"
-          }
-        ]
+        "description": "One signed change: the exact bytes of its frame (format(1) ‖ signer(32) ‖ signature(64) ‖ label ‖ 0x00 ‖ header ‖ body), in base64url without padding.",
+        "pattern": "^[A-Za-z0-9_-]+$",
+        "type": "string"
       },
       "SnapshotFileEntry": {
-        "additionalProperties": false,
-        "description": "One native file listed by a [`SnapshotManifest`].",
+        "description": "One native file listed by a [`SnapshotManifest`]. A reader skips a member it does not know.",
         "properties": {
+          "blob_id": {
+            "description": "SHA-256 digest of the file bytes, 64 lowercase hex characters.",
+            "type": "string"
+          },
           "bytes": {
             "description": "Length of the file in bytes (strictly positive; relays do not store empty blobs).",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "path": {
-            "description": "Relative path under the database data directory, e.g. `disk-run/runs/<uuid>.ldrun`.",
-            "type": "string"
-          },
-          "sha256": {
-            "description": "SHA-256 digest of the file bytes, 64 lowercase hex characters.",
+            "description": "Relative path under the database data directory, e.g. `records/runs/<uuid>.run`.",
             "type": "string"
           }
         },
         "required": [
           "path",
           "bytes",
-          "sha256"
+          "blob_id"
         ],
         "type": "object"
       },
       "SnapshotManifest": {
-        "additionalProperties": false,
-        "description": "The manifest blob of a snapshot.",
+        "description": "The manifest blob of a snapshot. A reader skips a member it does not know.",
         "properties": {
           "files": {
             "description": "Listed files, ascending by path.",
@@ -1926,147 +1061,163 @@
             "type": "string"
           },
           "version": {
-            "description": "Format version. Writers always name [`MANIFEST_VERSION`]; manifests stored by earlier\nnodes omit it and read as that version. Their bytes are kept as stored, since a snapshot\nentry names the manifest by digest.",
-            "format": "uint32",
+            "description": "Format version, [`MANIFEST_VERSION`]. Required: a manifest without it is refused.",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           }
         },
         "required": [
+          "version",
           "upload_id",
           "files"
         ],
         "type": "object"
       },
-      "SnapshotThrough": {
-        "description": "One stream position a snapshot covers.",
+      "StoredRow": {
+        "description": "One stored row: exactly one of `entry` and `segment`.",
         "properties": {
-          "device_id": {
-            "$ref": "#/components/schemas/Hex32",
-            "description": "Device id of the stream."
-          },
-          "entry_hash": {
-            "$ref": "#/components/schemas/Hex32",
-            "description": "Hash of that entry."
-          },
-          "order": {
-            "description": "Order value (`lamport`) of that entry.",
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "writer_key": {
-            "anyOf": [
+          "entry": {
+            "description": "The signed entry: the exact frame its writer signed.",
+            "oneOf": [
               {
-                "$ref": "#/components/schemas/Hex32"
+                "$ref": "#/components/schemas/SignedEntry"
               },
               {
                 "type": "null"
               }
-            ],
-            "description": "Signer of this stream. Omitted for a stream signed by the snapshot publisher."
+            ]
           },
-          "writer_seq": {
-            "description": "Last `writer_seq` of that stream that the snapshot holds.",
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "device_id",
-          "writer_seq",
-          "entry_hash",
-          "order"
-        ],
-        "type": "object"
-      },
-      "StreamHead": {
-        "additionalProperties": false,
-        "description": "One device stream and its contiguous head.",
-        "properties": {
-          "device_id": {
-            "description": "The stream, 64 lowercase hex.",
-            "type": "string"
-          },
-          "head_hash": {
-            "description": "The entry hash of entry `head_seq`, 64 lowercase hex.",
-            "type": "string"
-          },
-          "head_seq": {
-            "description": "The highest sequence number such that every one from 1 up to it is stored.",
-            "format": "uint64",
+          "row": {
+            "description": "[`STORED_ROW`].",
             "minimum": 0,
             "type": "integer"
           },
-          "writer_key": {
-            "description": "Stream signer when listing the entire database. Implicit in a single-writer request.",
-            "type": [
-              "string",
-              "null"
+          "segment": {
+            "description": "A log segment in place of its entries.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StoredSegment"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
         "required": [
-          "device_id",
-          "head_seq",
-          "head_hash"
+          "row"
         ],
         "type": "object"
       },
-      "StreamKind": {
-        "description": "Data stream flag: direct mutation vs proposal.",
-        "oneOf": [
-          {
-            "const": "direct",
-            "description": "Applied content (publisher or granted write).",
+      "StoredSegment": {
+        "description": "A stored log segment: the appended segment and its signer. The entries are in its blob.",
+        "properties": {
+          "blob_id": {
+            "description": "SHA-256 of the blob.",
             "type": "string"
           },
-          {
-            "const": "proposal",
-            "description": "Proposal; content only after publisher incorporation.",
+          "bytes": {
+            "description": "Length of the blob.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "first_seq": {
+            "description": "The sequence number of the first entry.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_entry_id": {
+            "description": "The entry id of the last entry.",
+            "type": "string"
+          },
+          "last_seq": {
+            "description": "The sequence number of the last entry; the row is stored at it.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "signer": {
+            "description": "The signer of every entry in the segment.",
+            "type": "string"
+          },
+          "stream": {
+            "description": "The stream.",
             "type": "string"
           }
-        ]
+        },
+        "required": [
+          "signer",
+          "stream",
+          "first_seq",
+          "last_seq",
+          "last_entry_id",
+          "blob_id",
+          "bytes"
+        ],
+        "type": "object"
+      },
+      "StreamHead": {
+        "description": "One stream and its contiguous head.",
+        "properties": {
+          "head_entry_id": {
+            "description": "The entry id of entry `head_seq`, 64 lowercase hex.",
+            "type": "string"
+          },
+          "head_seq": {
+            "description": "The highest sequence number such that every one from 1 up to it is stored.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "signer": {
+            "description": "Stream signer when listing the entire database. Implicit in a request for one signer.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stream": {
+            "description": "The stream, 64 lowercase hex.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stream",
+          "head_seq",
+          "head_entry_id"
+        ],
+        "type": "object"
       },
       "StreamPosition": {
         "additionalProperties": false,
         "description": "One stream at one entry.",
         "properties": {
-          "device_id": {
-            "description": "The stream, 64 lowercase hex.",
-            "type": "string"
+          "seq": {
+            "description": "The sequence number.",
+            "minimum": 0,
+            "type": "integer"
           },
-          "writer_key": {
-            "description": "Stream signer when different from the snapshot publisher.",
+          "signer": {
+            "description": "Stream signer when different from the snapshot owner.",
             "type": [
               "string",
               "null"
             ]
           },
-          "writer_seq": {
-            "description": "The sequence number.",
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
+          "stream": {
+            "description": "The stream, 64 lowercase hex.",
+            "type": "string"
           }
         },
         "required": [
-          "device_id",
-          "writer_seq"
+          "stream",
+          "seq"
         ],
         "type": "object"
       },
       "Upload": {
-        "additionalProperties": false,
         "description": "A presigned upload. The client sends exactly `headers` (they carry the checksum the store\nenforces), except `content-length`, which it sets itself.",
         "properties": {
           "expires_at_ms": {
             "description": "When `url` stops working, unix milliseconds.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -2074,7 +1225,6 @@
             "additionalProperties": {
               "type": "string"
             },
-            "default": {},
             "description": "Headers to send with the PUT.",
             "type": "object"
           },
@@ -2092,28 +1242,28 @@
     }
   },
   "info": {
-    "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md. Every request object and every answer object is closed: an unknown field is refused.",
+    "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md. Every request object is closed: a relay refuses an unknown field. Every answer object is open: a client ignores a field it does not know, and skips a `log.read` item of a `kind` it does not know. The request signature covers the host the request is sent to (`relay_protocol::signed_message`). A signed entry is one string: the exact bytes of its frame in base64url without padding.",
     "title": "LastDB relay protocol",
-    "version": "1.12"
+    "version": "5"
   },
   "openapi": "3.1.0",
   "paths": {
-    "/relay/v1/blob/drop": {
+    "/relay/v5/account/databases": {
       "post": {
-        "operationId": "blobDrop",
+        "operationId": "accountDatabases",
         "parameters": [
           {
             "in": "header",
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "1",
+              "const": "5",
               "type": "string"
             }
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2131,7 +1281,152 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Device-Id",
+            "name": "X-LastDB-Issued-At",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LastDB-Nonce",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LastDB-Signature",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountDatabasesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDatabasesAnswer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused"
+          }
+        },
+        "summary": "List or manage the signing account's cloud databases."
+      }
+    },
+    "/relay/v5/blob/drop": {
+      "post": {
+        "operationId": "blobDrop",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-LastDB-Relay-Protocol",
+            "required": true,
+            "schema": {
+              "const": "5",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LastDB-Signer",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LastDB-Database-Id",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2185,17 +1480,7 @@
                 }
               }
             },
-            "description": "OK",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "OK"
           },
           "400": {
             "content": {
@@ -2205,17 +1490,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "401": {
             "content": {
@@ -2225,17 +1500,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "403": {
             "content": {
@@ -2245,17 +1510,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "404": {
             "content": {
@@ -2265,17 +1520,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "409": {
             "content": {
@@ -2285,17 +1530,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "426": {
             "content": {
@@ -2305,17 +1540,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "429": {
             "content": {
@@ -2325,17 +1550,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "500": {
             "content": {
@@ -2345,23 +1560,13 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           }
         },
-        "summary": "Drop named blobs (publisher only)."
+        "summary": "Drop named blobs (owner only)."
       }
     },
-    "/relay/v1/blob/get": {
+    "/relay/v5/blob/get": {
       "post": {
         "operationId": "blobGet",
         "parameters": [
@@ -2370,13 +1575,13 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "1",
+              "const": "5",
               "type": "string"
             }
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2386,15 +1591,6 @@
           {
             "in": "header",
             "name": "X-LastDB-Database-Id",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2448,17 +1644,7 @@
                 }
               }
             },
-            "description": "OK",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "OK"
           },
           "400": {
             "content": {
@@ -2468,17 +1654,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "401": {
             "content": {
@@ -2488,17 +1664,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "403": {
             "content": {
@@ -2508,17 +1674,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "404": {
             "content": {
@@ -2528,17 +1684,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "426": {
             "content": {
@@ -2548,17 +1694,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "429": {
             "content": {
@@ -2568,17 +1704,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "500": {
             "content": {
@@ -2588,23 +1714,13 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           }
         },
         "summary": "Get a presigned download of one blob."
       }
     },
-    "/relay/v1/blob/list": {
+    "/relay/v5/blob/list": {
       "post": {
         "operationId": "blobList",
         "parameters": [
@@ -2613,13 +1729,13 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "1",
+              "const": "5",
               "type": "string"
             }
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2629,15 +1745,6 @@
           {
             "in": "header",
             "name": "X-LastDB-Database-Id",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2691,17 +1798,7 @@
                 }
               }
             },
-            "description": "OK",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "OK"
           },
           "400": {
             "content": {
@@ -2711,17 +1808,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "401": {
             "content": {
@@ -2731,17 +1818,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "403": {
             "content": {
@@ -2751,17 +1828,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "426": {
             "content": {
@@ -2771,17 +1838,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "429": {
             "content": {
@@ -2791,17 +1848,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "500": {
             "content": {
@@ -2811,23 +1858,13 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           }
         },
         "summary": "List the committed blobs of a database."
       }
     },
-    "/relay/v1/blob/put": {
+    "/relay/v5/blob/put": {
       "post": {
         "operationId": "blobPut",
         "parameters": [
@@ -2836,13 +1873,13 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "1",
+              "const": "5",
               "type": "string"
             }
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2852,15 +1889,6 @@
           {
             "in": "header",
             "name": "X-LastDB-Database-Id",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2914,17 +1942,7 @@
                 }
               }
             },
-            "description": "OK",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "OK"
           },
           "400": {
             "content": {
@@ -2934,17 +1952,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "401": {
             "content": {
@@ -2954,17 +1962,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "403": {
             "content": {
@@ -2974,17 +1972,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "404": {
             "content": {
@@ -2994,17 +1982,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "409": {
             "content": {
@@ -3014,17 +1992,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "426": {
             "content": {
@@ -3034,17 +2002,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "429": {
             "content": {
@@ -3054,17 +2012,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "500": {
             "content": {
@@ -3074,23 +2022,13 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           }
         },
         "summary": "Begin or commit the upload of one blob."
       }
     },
-    "/relay/v1/database/reset": {
+    "/relay/v5/database/reset": {
       "post": {
         "operationId": "databaseReset",
         "parameters": [
@@ -3099,13 +2037,13 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "1",
+              "const": "5",
               "type": "string"
             }
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -3115,15 +2053,6 @@
           {
             "in": "header",
             "name": "X-LastDB-Database-Id",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -3177,17 +2106,7 @@
                 }
               }
             },
-            "description": "OK",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "OK"
           },
           "400": {
             "content": {
@@ -3197,17 +2116,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "401": {
             "content": {
@@ -3217,17 +2126,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "403": {
             "content": {
@@ -3237,17 +2136,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "409": {
             "content": {
@@ -3257,17 +2146,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "426": {
             "content": {
@@ -3277,17 +2156,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "429": {
             "content": {
@@ -3297,17 +2166,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "500": {
             "content": {
@@ -3317,23 +2176,13 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           }
         },
-        "summary": "Erase a personal database with no tombstone (publisher only)."
+        "summary": "Erase a personal database with no tombstone (owner only)."
       }
     },
-    "/relay/v1/log/append": {
+    "/relay/v5/log/append": {
       "post": {
         "operationId": "logAppend",
         "parameters": [
@@ -3342,13 +2191,13 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "1",
+              "const": "5",
               "type": "string"
             }
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -3358,15 +2207,6 @@
           {
             "in": "header",
             "name": "X-LastDB-Database-Id",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -3420,17 +2260,7 @@
                 }
               }
             },
-            "description": "OK",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "OK"
           },
           "400": {
             "content": {
@@ -3440,17 +2270,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "401": {
             "content": {
@@ -3460,17 +2280,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "403": {
             "content": {
@@ -3480,17 +2290,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "404": {
             "content": {
@@ -3500,17 +2300,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "409": {
             "content": {
@@ -3520,17 +2310,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "426": {
             "content": {
@@ -3540,17 +2320,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "429": {
             "content": {
@@ -3560,17 +2330,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "500": {
             "content": {
@@ -3580,23 +2340,13 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           }
         },
         "summary": "Store signed entries, or one log segment, on the caller's stream."
       }
     },
-    "/relay/v1/log/changed": {
+    "/relay/v5/log/changed": {
       "post": {
         "operationId": "logChanged",
         "parameters": [
@@ -3605,13 +2355,13 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "1",
+              "const": "5",
               "type": "string"
             }
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -3621,15 +2371,6 @@
           {
             "in": "header",
             "name": "X-LastDB-Database-Id",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -3683,17 +2424,7 @@
                 }
               }
             },
-            "description": "OK",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "OK"
           },
           "400": {
             "content": {
@@ -3703,17 +2434,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "401": {
             "content": {
@@ -3723,17 +2444,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "403": {
             "content": {
@@ -3743,17 +2454,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "426": {
             "content": {
@@ -3763,17 +2464,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "429": {
             "content": {
@@ -3783,17 +2474,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "500": {
             "content": {
@@ -3803,23 +2484,13 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           }
         },
         "summary": "One version for each of up to 64 databases the caller reads."
       }
     },
-    "/relay/v1/log/read": {
+    "/relay/v5/log/read": {
       "post": {
         "operationId": "logRead",
         "parameters": [
@@ -3828,13 +2499,13 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "1",
+              "const": "5",
               "type": "string"
             }
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -3844,15 +2515,6 @@
           {
             "in": "header",
             "name": "X-LastDB-Database-Id",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -3906,17 +2568,7 @@
                 }
               }
             },
-            "description": "OK",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "OK"
           },
           "400": {
             "content": {
@@ -3926,17 +2578,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "401": {
             "content": {
@@ -3946,17 +2588,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "403": {
             "content": {
@@ -3966,17 +2598,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "404": {
             "content": {
@@ -3986,17 +2608,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "410": {
             "content": {
@@ -4006,17 +2618,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "426": {
             "content": {
@@ -4026,17 +2628,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "429": {
             "content": {
@@ -4046,17 +2638,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "500": {
             "content": {
@@ -4066,23 +2648,13 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           }
         },
-        "summary": "Read one writer's entries."
+        "summary": "Read one signer's entries."
       }
     },
-    "/relay/v1/log/streams": {
+    "/relay/v5/log/streams": {
       "post": {
         "operationId": "logStreams",
         "parameters": [
@@ -4091,13 +2663,13 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "1",
+              "const": "5",
               "type": "string"
             }
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -4107,15 +2679,6 @@
           {
             "in": "header",
             "name": "X-LastDB-Database-Id",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -4169,17 +2732,7 @@
                 }
               }
             },
-            "description": "OK",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "OK"
           },
           "400": {
             "content": {
@@ -4189,17 +2742,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "401": {
             "content": {
@@ -4209,17 +2752,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "403": {
             "content": {
@@ -4229,17 +2762,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "426": {
             "content": {
@@ -4249,17 +2772,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "429": {
             "content": {
@@ -4269,17 +2782,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "500": {
             "content": {
@@ -4289,23 +2792,13 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           }
         },
-        "summary": "List stream heads by writer and device."
+        "summary": "List stream heads by signer and stream."
       }
     },
-    "/relay/v1/log/trim": {
+    "/relay/v5/log/trim": {
       "post": {
         "operationId": "logTrim",
         "parameters": [
@@ -4314,13 +2807,13 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "1",
+              "const": "5",
               "type": "string"
             }
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -4330,15 +2823,6 @@
           {
             "in": "header",
             "name": "X-LastDB-Database-Id",
-            "required": true,
-            "schema": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -4392,17 +2876,7 @@
                 }
               }
             },
-            "description": "OK",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "OK"
           },
           "400": {
             "content": {
@@ -4412,17 +2886,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "401": {
             "content": {
@@ -4432,17 +2896,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "403": {
             "content": {
@@ -4452,17 +2906,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "404": {
             "content": {
@@ -4472,17 +2916,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "426": {
             "content": {
@@ -4492,17 +2926,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "429": {
             "content": {
@@ -4512,17 +2936,7 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           },
           "500": {
             "content": {
@@ -4532,29 +2946,23 @@
                 }
               }
             },
-            "description": "Refused",
-            "headers": {
-              "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": {
-                  "pattern": "^1\\.[0-9]+$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Refused"
           }
         },
-        "summary": "Drop what a snapshot entry covers (publisher only)."
+        "summary": "Drop what a snapshot entry covers (owner only)."
       }
     }
   },
   "x-relay-limits": {
     "list_page": 1000,
+    "max_answer_bytes": 8388608,
     "max_batch": 90,
     "max_changed_databases": 64,
     "max_drop_digests": 25,
     "max_drop_heads": 1024,
-    "max_member_future_skew_ms": 300000
+    "max_member_future_skew_ms": 300000,
+    "max_segment_bytes": 16777216,
+    "max_segment_frame_bytes": 1048576,
+    "platform_payload_max_bytes": 6291456
   }
 }

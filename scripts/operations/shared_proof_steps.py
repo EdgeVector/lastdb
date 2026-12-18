@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import threading
 
+from frame_tool import as_bytes, entries_in
 from record_runs import held, require
 import v1_records as v1
 
@@ -15,15 +16,9 @@ def log_entry_files(member):
 
 
 def iter_entries(data):
-    """Yield signed-entry objects from a relay entry file. A store file yields none."""
-    try:
-        loaded = json.loads(data)
-    except ValueError:
-        return
-    if isinstance(loaded, dict):
-        loaded = [loaded] if "kind" in loaded else loaded.get("entries", [])
-    if isinstance(loaded, list):
-        yield from (entry for entry in loaded if isinstance(entry, dict))
+    """The views of the signed entries in a relay file, a `log/read` answer or the bytes of a log segment.
+    A store file yields none."""
+    return entries_in(data)
 
 
 def prove_sealed(members, relay_data, schema, relay_held=()):
@@ -49,13 +44,16 @@ def prove_sealed(members, relay_data, schema, relay_held=()):
             require(secret.encode() not in data,
                     f"{path} holds plaintext {secret!r}")
         for entry in iter_entries(data):
-            if entry.get("kind") not in ("data", "schema"):
+            # A relay stores a frame as text: the plain content is looked for in its bytes.
+            frame = as_bytes(entry["frame"])
+            for secret in secrets:
+                require(secret.encode() not in frame, f"{path} holds plaintext {secret!r} in an entry")
+            if entry["kind"] != "data":
                 continue
-            # SignedEntry flattens the body, so namespace sits on the entry.
-            require(entry.get("namespace") == "sealed",
-                    f"{path} holds a {entry.get('kind')} entry that is not sealed")
+            # A data frame has no plain form: its body after the flags is the sealed change.
+            require(entry["sealed_bytes"] > 0, f"{path} holds a data entry with no sealed body")
             sealed += 1
-    require(sealed > 0, "no sealed data or schema entry was found")
+    require(sealed > 0, "no sealed data entry was found")
     return {"files": len(paths), "relay_items": len(relay_held), "sealed_entries": sealed}
 
 
@@ -66,7 +64,7 @@ def prove_concurrent_create(pub, pub2, nodes, wait, schema):
     def create(node, label):
         item = v1.create_item(schema, {"hash": "c1"}, {"id": "c1", "note": f"c1-{label}"},
                               database=pub.db)
-        replies[label] = node.post("/v1/write", {"mutations": [item]})
+        replies[label] = node.post("/app/write", v1.contract.write_request([item]))
 
     threads = [threading.Thread(target=create, args=pair) for pair in ((pub, "pub1"), (pub2, "pub2"))]
     for thread in threads:

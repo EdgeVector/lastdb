@@ -19,7 +19,7 @@ at the top of `CLAUDE.md` and the app API contract in `docs/app-api.md`. If a
 code comment disagrees with them, they win; fix the comment.
 
 `docs/app-api.md` is the app
-API contract. `docs/home-format.md` describes the format 16 home on disk as
+API contract. `docs/home-format.md` describes the format 40 home on disk as
 built: the files, the rows, and what travels in a snapshot. Update it in the
 same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
 removed page with `git show 13a2cf188:<path>`.
@@ -46,19 +46,21 @@ the hosted LastDB Cloud service, which is not in this repository. `scripts/lints
 (`_check_reference_relay_ceiling`) enforces its `Cargo.toml` dependency
 allowlist and scans `reference_relay/src/` for cloud/AWS markers.
 
-A pull request merges only when the check `log-sync-proofs-complete` of that
-workflow passes (ruleset `log-sync-proofs-required` on main). The check reports
-on every pull request. It passes when every proof in scope passed, and when the pull
-request changes no file of the proofs. The files in scope are one list, in job `scope`
-of the workflow: add a path there when a proof starts to depend on it. Do not merge
-around a red proof; fix the cause or the proof.
+Since 2026-12-14 (the clean-slate protocol, Tom: "Do not worry about breaking main")
+the check `log-sync-proofs-complete` of that workflow is not a merge gate: its ruleset
+on main is removed, and a pull request that rewrites the sync protocol merges while the
+proofs are red. The check stays a release gate: the nightly and the stable release are
+cut only from a commit where it passed (`scripts/release/nightly_plan.py`). It passes
+when every proof in scope passed, and when the change touches no file of the proofs.
+The files in scope are one list, in job `scope` of the workflow. Rewrite or delete a
+proof there together with the protocol it proves.
 
 The cloud matches the local store. For a personal database the relay
 holds the newest snapshot, the entries after its positions, and the files they name.
 After each snapshot the node asks the relay to drop what it covers (`log/trim`) and then
-sweeps every stored file that nothing names (`blob/list`, `blob/drop`; `lastdb backup
-reclaim` asks for a sweep now). While a new snapshot uploads, the relay holds the old and
-the new one, and at no other time. The proof (`scripts/operations/personal_proof_reclaim.py`,
+sweeps every stored file that nothing names (`blob/list`, `blob/drop`; `lastdb cloud
+sweep` asks for a sweep now). While a new snapshot uploads, the relay holds the old and
+the new one, and at no other time. The proof (`scripts/operations/personal_proof_sweep.py`,
 step 23 of `personal_database_proof.py`, reference relay and DEV relay) fails when the
 relay holds a file that the newest snapshot and the entries after it do not name, and when
 the cloud is above the local store plus the stated allowance. Keep that invariant: a
@@ -80,6 +82,49 @@ add tests or test coverage requirements. Use format, syntax, type, lint, and
 product build checks. The only test-like checks are the CI product operations
 below; each one is limited to the files it names.
 
+### Scoped extension for isolated direct R2 owner recovery (2026-12-17)
+
+The approved operation uses the `direct-r2-dev` feature and generated data.
+Its entry points are `lastdb_node/src/bin/direct_r2_genesis_proof.rs` and
+`lastdb_node/src/bin/direct_r2_restore_proof.rs`, their Cargo declarations
+and the opt-in direct R2 code under `lastdb_node/src/log_sync/`.
+The first bundle uses the feature-gated `write_direct_r2_fixture_record`
+helper and its re-export in `lastdb_node/src/exec.rs`,
+`lastdb_node/src/exec/app_api/mod.rs` and `lastdb_node/src/exec/app_api/write.rs`.
+This permits one generated schema and record through the normal owner API.
+The existing `.github/workflows/ci-required.yml` may compile and lint these
+targets and stage and reopen the initial snapshot and first bundle offline
+in fresh temporary homes. PR jobs must have no live provider access.
+
+Live qualification runs only from reviewed main through the protected
+DEV environment in the private infrastructure repository. Use one disposable
+owner and database, two distinct writer devices and a fresh third device
+restored from the generated owner key. Limit the run to bounded publication,
+polling, reconciliation and recovery. Verify consecutive file indexes with
+unequal mutation counts, stop at a genuine miss, and compare restored
+positions with the writers' confirmed positions.
+
+Tom also requested a one-device first step on December 17. The opt-in
+`lastdbd --direct-r2-dev` command stages a new disposable owner, one snapshot
+and one record. Public CI builds can only stage offline. The protected DEV
+workflow in the private infrastructure repository can build the daemon from
+reviewed main for one approved local run. Verify the run and artifact before
+binding its new owner. Publish once, restore into an empty home on that Mac
+and compare the record and file position. This leaves the multi-device
+milestone separate and changes no installed service.
+
+Tom requested a running DEV feature in addition to the one-shot command.
+The protected main Mac workflow may build the CLI and daemon for explicit
+`--sync-mode r2` with a fresh personal DEV home. Use normal DEV enrollment,
+signed v5 creation and per-object admission. Only the service publishes the
+discovery files. Clients publish signed, encrypted facts and verify them on
+read. Keep primary homes, migration, shared data, production and release
+builds outside this work. PR builds stay offline.
+
+Keep all credentials in the approved secret system. No primary or existing
+home, customer data, production access, live load, pruning, release changes
+or additional test targets are authorized by this scope.
+
 ### Scoped extension: record home product proofs
 
 The record model plan (#911, item 9) added a proof in CI on a fresh home with a
@@ -93,13 +138,16 @@ This authorizes only:
 
 The same limits apply: CI only, generated data, no copy of a real home. Keep every other test target retired.
 
-### Scoped extension: format-16 upgrade and rollback
+### Scoped extension: pinned-nightly upgrade, rollback and format refusal
 
 PR #2103 added the pinned-nightly compatibility operation.
 The existing macOS upgrade job in `.github/workflows/upgrade-proof.yml` runs
 `scripts/operations/pinned_home_proof.py` against a fresh synthetic encrypted
-home on a hosted Apple Silicon runner. It verifies the pinned archive, upgrades
-to the candidate, writes a record, rolls back, and reads back both records.
+home on a hosted Apple Silicon runner. It verifies the pinned archive. When the
+candidate opens the pinned home format, it upgrades to the candidate, writes a
+record, rolls back, and reads back both records. When the candidate opens a
+newer home format (format 20 against the format-16 pin), it proves that the
+upgrade is refused and the home is unchanged.
 
 This scope covers this CI operation and its step in the existing job. It
 does not authorize more test targets, local runs, access to a real home, or a release.
@@ -200,8 +248,9 @@ The app contract is the only thing LastDB and an app share. It has two parts:
 
 - The shape of the app API: the `lastdb_api` contract crate, generated as
   `contracts/snapshots/lastdb-app-api.openapi.json` and gated by the `contracts`
-  job (a change to a generated document requires a new `API_VERSION` in the
-  same PR, and the reverse).
+  job (within one `APP_API_VERSION` what exists never changes; a change to
+  something that exists, or a removal, requires a higher `APP_API_VERSION` in the
+  same PR).
 - The behaviors an installed app may rely on: `APP_BEHAVIORS` in
   `contracts/lastdb_api/src/behaviors.rs`, copied into
   `contracts/snapshots/lastdb-api-surface.json` as `app_behaviors`.
@@ -243,7 +292,7 @@ Rules:
 ### Scoped extension: Schema Advisor in the lastdb CLI
 
 Schema Advisor is built into the lastdb CLI rather than shipped as
-a separate registry app. This authorizes `lastdb app review|plan|recommend|rank|info|search|new`,
+a separate registry app. This authorizes `lastdb app review|search|new`,
 publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 
 - `scripts/operations/app_advisor_proof.py`
@@ -251,8 +300,9 @@ publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 - the `app_advisor` job in `.github/workflows/ci-required.yml`
 - `examples/schema-advisor/`
 
-The proof runs the CI-built CLI against the signed PROD rank file and the
-bundled examples. No unit tests. No real user data.
+The proof runs the CI-built CLI against the bundled examples and a temporary
+signed catalogue made from a local sample app. Check both stable and next
+with a fresh DEV key. No live registry, real user data or unit tests.
 
 ### Scoped extension: embedded node proof (2026-12-09)
 
@@ -267,7 +317,7 @@ This authorizes only:
 - `lastdb_ffi/src/bin/pairing_ffi_proof.rs`
 - `scripts/operations/pairing_ffi_proof.py`
 - the `embedded_node` job in `.github/workflows/ci-required.yml`
-- the embedded pairing leg of the `pairing_proof` job in `.github/workflows/ci-required.yml`
+- the embedded pairing leg of the `pairing_proof` job in `.github/workflows/log-sync-proofs.yml`
 - `.github/workflows/embedded-ios.yml`
 
 `embedded_node` builds `lastdb_ffi` with `--features embedded` on the existing
@@ -275,7 +325,7 @@ Linux runner and runs both proofs. `embedded_proof`: one device writes a
 record, and a second device of the same identity is behind the relay's trim.
 In-process catch-up installs the snapshot, and the other device's record is
 readable. `social_proof`: a new node returns its recovery phrase, creates
-Family and Friends from `last-social-v1`, writes a photo and a post, and
+Family and Friends from the phone sample setup (`lastdb_ffi/fixtures/phone-setup-v1.json`), writes a photo and a post, and
 restores a fresh home from the phrase. An open with no relay writes no
 device id until `deviceId`, which stores `log-sync/device-id`; the restored
 home stores a different id. The phrase is never printed. Neither proof sleeps.

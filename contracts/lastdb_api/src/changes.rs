@@ -1,4 +1,4 @@
-//! Canonical `POST /v1/x/changes` request and reply DTOs.
+//! Canonical `POST /app/v6/x/changes` request and reply DTOs.
 
 use serde::{Deserialize, Serialize};
 
@@ -7,7 +7,7 @@ use crate::types::{DatabaseName, Key};
 /// One changed record key in commit order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ChangeEntry {
     /// Rises by one per changed record, in commit order.
     pub seq: u64,
@@ -20,6 +20,7 @@ pub struct ChangeEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ChangesRequest {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -33,7 +34,16 @@ pub struct ChangesRequest {
     /// Most entries to examine. Omit it for 500. Values above 500 are capped at 500.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "usize"))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            with = "usize",
+            extend(
+                "x-lastdb-default" = crate::limits::CHANGES_PAGE_DEFAULT,
+                "x-lastdb-cap" = crate::limits::CHANGES_PAGE_CAP
+            )
+        )
+    )]
     pub limit: Option<usize>,
     /// Schema names to keep. Omit it or send an empty array for the default filter described above.
     #[serde(default, deserialize_with = "crate::some")]
@@ -49,10 +59,10 @@ pub struct ChangesRequest {
     pub refresh: Option<bool>,
 }
 
-/// `POST /v1/x/changes` reply body.
+/// `POST /app/v6/x/changes` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ChangesReply {
     /// sha256 hex of changes:<stream>. It changes when a restore replaces the database.
     pub id: String,

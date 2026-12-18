@@ -73,6 +73,7 @@ impl RunMeta {
 pub(crate) struct IndexBlock {
     pub(crate) blocks: Vec<footer::BlockRef>,
     filter: Vec<u8>,
+    probes: u64,
 }
 
 impl IndexBlock {
@@ -82,13 +83,12 @@ impl IndexBlock {
         if blocks.first().map(|b| b.first_key.as_slice()) != Some(first_key) {
             return Err(codec::corrupt("index block first key mismatch"));
         }
-        let filter = bloom::read_filter(&payload, &mut at)?;
-        if at != payload.len() {
-            return Err(codec::corrupt("trailing bytes in index block"));
-        }
+        let (filter, probes) = bloom::read_filter(&payload, &mut at)?;
+        // S1: bytes after the known members are a later addition; a reader skips them.
         Ok(Self {
             blocks,
             filter: filter.to_vec(),
+            probes,
         })
     }
 
@@ -99,7 +99,7 @@ impl IndexBlock {
     }
 
     pub(crate) fn locate(&self, key: &[u8]) -> Option<&footer::BlockRef> {
-        bloom::may_hold(&self.filter, bloom::key_hash(key))
+        bloom::may_hold(&self.filter, self.probes, bloom::key_hash(key))
             .then(|| self.block_pos(key).map(|i| &self.blocks[i]))
             .flatten()
     }
@@ -147,35 +147,43 @@ pub(crate) mod footer {
         pub(crate) fn encode(&self) -> [u8; FOOTER_BYTES] {
             let mut out = [0u8; FOOTER_BYTES];
             out[0..8].copy_from_slice(&MAGIC);
-            out[8..12].copy_from_slice(&VERSION.to_le_bytes());
+            out[8..12].copy_from_slice(&VERSION.to_be_bytes());
             out[12..28].copy_from_slice(self.run_id.as_bytes());
-            out[28..36].copy_from_slice(&self.top_offset.to_le_bytes());
-            out[36..40].copy_from_slice(&self.top_len.to_le_bytes());
-            out[40..48].copy_from_slice(&self.records.to_le_bytes());
-            out[48..52].copy_from_slice(&self.max_payload_bytes.to_le_bytes());
-            out[52..56].copy_from_slice(&self.data_blocks.to_le_bytes());
-            let crc = crc32fast::hash(&out[..60]).to_le_bytes();
+            out[28..36].copy_from_slice(&self.top_offset.to_be_bytes());
+            out[36..40].copy_from_slice(&self.top_len.to_be_bytes());
+            out[40..48].copy_from_slice(&self.records.to_be_bytes());
+            out[48..52].copy_from_slice(&self.max_payload_bytes.to_be_bytes());
+            out[52..56].copy_from_slice(&self.data_blocks.to_be_bytes());
+            let crc = crc32fast::hash(&out[..60]).to_be_bytes();
             out[60..64].copy_from_slice(&crc);
             out
         }
 
         pub(crate) fn decode(b: &[u8; FOOTER_BYTES]) -> Result<Self> {
-            let u32_at = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
-            let u64_at = |i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+            let u32_at = |i: usize| u32::from_be_bytes(b[i..i + 4].try_into().unwrap());
+            let u64_at = |i: usize| u64::from_be_bytes(b[i..i + 8].try_into().unwrap());
             if b[0..8] != MAGIC || u32_at(60) != crc32fast::hash(&b[..60]) {
                 return Err(corrupt("bad footer"));
             }
-            let footer = Self {
+            // S3: another footer version is a later layout, not damage.
+            if u32_at(8) != VERSION {
+                return Err(Error::NeedsNewer(format!(
+                    "a data file has footer version {}",
+                    u32_at(8)
+                )));
+            }
+            // Reserved bytes are zero; a reader requires it.
+            if b[56..60] != [0; 4] {
+                return Err(corrupt("reserved footer bytes are not zero"));
+            }
+            Ok(Self {
                 run_id: Uuid::from_slice(&b[12..28]).unwrap(),
                 top_offset: u64_at(28),
                 top_len: u32_at(36),
                 records: u64_at(40),
                 max_payload_bytes: u32_at(48),
                 data_blocks: u32_at(52),
-            };
-            (u32_at(8) == VERSION)
-                .then_some(footer)
-                .ok_or_else(|| corrupt("unknown run version"))
+            })
         }
     }
 
@@ -283,10 +291,8 @@ pub(crate) mod footer {
             let data_blocks = get_varint(bytes, &mut at)?;
             let max_payload_bytes = get_varint(bytes, &mut at)?;
             let (indexes, used) = get_refs_bounded(bytes, &mut at, max)?;
+            // S1: bytes after the known members are a later addition; a reader skips them.
             let last = get_bytes(bytes, &mut at, MAX_RUN_KEY_BYTES)?;
-            if at != bytes.len() {
-                return Err(corrupt("trailing bytes in top block"));
-            }
             let mut last_key = try_vec(last.len())?;
             admit(used, last_key.capacity(), max)?;
             last_key.extend_from_slice(last);

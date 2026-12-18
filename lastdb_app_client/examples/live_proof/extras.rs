@@ -8,9 +8,7 @@ use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use lastdb_app_client::lastdb_api::{
-    DatabasesSchemasRequest, FileLink, FilePatch, SchemaState, WriteCreate, WriteReplace,
-};
+use lastdb_app_client::lastdb_api::{DatabasesSchemasRequest, FileLink, FilePatch, SchemaState};
 use lastdb_app_client::{
     ApiError, CallOptions, Client, Error, ErrorCode, ReadItem, ReadResult, Retry, WriteItem,
     WriteReply,
@@ -149,7 +147,7 @@ pub fn list_schemas(client: &Client) -> Result<(), String> {
 pub fn retries(client: &Client) -> Result<(), String> {
     let version = client.version(&CallOptions::NONE).map_err(|e| text(&e))?;
     let ok = serde_json::to_string(&version).map_err(|e| format!("the version reply: {e}"))?;
-    let busy = r#"{"error":{"code":"busy","message":"a busy refusal made by the proof spy"}}"#;
+    let busy = r#"{"kind":"error","error":{"code":"busy","message":"a busy refusal made by the proof spy","retryable":true}}"#;
     let spy = Spy::start(
         "retry-spy",
         vec![
@@ -187,7 +185,7 @@ pub fn retries(client: &Client) -> Result<(), String> {
         "the client stops at its attempts and returns the busy refusal",
     )?;
 
-    let conflict = r#"{"error":{"code":"conflict","message":"a conflict made by the proof spy"}}"#;
+    let conflict = r#"{"kind":"error","error":{"code":"conflict","message":"a conflict made by the proof spy","retryable":false}}"#;
     let spy = Spy::start("conflict-spy", vec![reply("409 Conflict", "", conflict)])?;
     let refused = Client::at(&spy.path, "conflict-spy").version(&CallOptions::NONE);
     let seen = spy.finish()?;
@@ -244,50 +242,48 @@ fn present(client: &Client, prefix: &str) -> Result<Vec<Option<String>>, String>
 }
 
 pub fn split_writes(client: &Client) -> Result<(), String> {
-    let revisions = applied(write(client, bulk("bulk", "bulk")).map_err(|e| text(&e))?)?;
+    let refused = write(client, bulk("bulk", "bulk"));
+    check(
+        matches!(refused, Err(Error::Request(_))),
+        "write refuses 1100 mutations before it sends anything: a write is one atomic request of at most 1024",
+    )?;
+    check(
+        present(client, "bulk")?.iter().all(Option::is_none),
+        "the refused write wrote nothing",
+    )?;
+    let whole: Vec<WriteItem> = bulk("bulk", "bulk").into_iter().take(1024).collect();
+    let revisions = applied(write(client, whole).map_err(|e| text(&e))?)?;
     let back = present(client, "bulk")?;
     check(
-        revisions.len() == BULK as usize
-            && back == revisions.iter().cloned().map(Some).collect::<Vec<_>>(),
-        "write splits 1100 mutations into calls of 1024 and 76; the revisions are one for each mutation, in list order",
+        revisions.len() == 1024
+            && back.iter().take(1024).cloned().eq(revisions.iter().cloned().map(Some))
+            && back.iter().skip(1024).all(Option::is_none),
+        "write takes 1024 mutations in one call; the revisions are one for each mutation, in list order",
     )?;
-    let mut second = bulk("part", "part");
-    second[1050] = create("bulk-0005", "part", 5);
+    let mut second: Vec<WriteItem> = bulk("part", "part").into_iter().take(1024).collect();
+    second[26] = create("bulk-0005", "part", 5);
     let failed = write(client, second);
-    let shape = match &failed {
-        Err(Error::Split { completed, error }) => Some((*completed, error.api().cloned())),
-        _ => None,
-    };
     check(
-        shape.as_ref().is_some_and(|(completed, refusal)| {
-            *completed == 1024
-                && refusal
-                    .as_ref()
-                    .is_some_and(|r| r.is_conflict() && r.error.index == Some(26))
-        }),
-        "a failed split write reports 1024 mutations committed and a conflict at mutation 26 of the next part",
+        failed
+            .as_ref()
+            .err()
+            .and_then(Error::api)
+            .is_some_and(|r| r.is_conflict() && r.error.index == Some(26)),
+        "a write of 1024 mutations with a conflict at mutation 26 is refused as a whole",
     )?;
-    let there = present(client, "part")?;
     check(
-        there.iter().take(1024).all(Option::is_some)
-            && there.iter().skip(1024).all(Option::is_none),
-        "the split list is not atomic: the 1024 written stay, the failed part wrote none",
+        present(client, "part")?.iter().all(Option::is_none),
+        "the refused write is atomic: none of its 1024 mutations was written",
     )?;
-    let deletes: Vec<WriteItem> = (0..BULK as usize)
-        .map(|at| (format!("bulk-{at:04}"), revisions[at].clone()))
-        .chain(
-            there
-                .iter()
-                .take(1024)
-                .enumerate()
-                .filter_map(|(at, rev)| Some((format!("part-{at:04}"), rev.clone()?))),
-        )
-        .map(|(id, revision)| delete(&id, &revision))
+    let deletes: Vec<WriteItem> = revisions
+        .iter()
+        .enumerate()
+        .map(|(at, revision)| delete(&format!("bulk-{at:04}"), revision))
         .collect();
     let cleaned = applied(write(client, deletes).map_err(|e| text(&e))?)?;
     check(
-        cleaned.len() == BULK as usize + 1024,
-        "write deletes the 2124 records in three calls",
+        cleaned.len() == 1024,
+        "write deletes the 1024 records in one call",
     )
 }
 
@@ -295,16 +291,15 @@ pub fn inline_files(client: &Client) -> Result<(), String> {
     let payload = b"hello inline";
     let path = std::env::temp_dir().join(format!("lastdb-inline-proof-{}.txt", std::process::id()));
     std::fs::write(&path, payload).map_err(|e| format!("write inline proof file: {e}"))?;
-    let link = FileLink {
-        path: path.to_string_lossy().into_owned(),
-        name: Some("note.txt".into()),
-        media_type: Some("text/plain".into()),
-    };
+    let mut link = FileLink::new(path.to_string_lossy().into_owned());
+    link.name = Some("note.txt".into());
+    link.media_type = Some("text/plain".into());
     let created = write(
         client,
-        vec![WriteItem::Create(WriteCreate {
-            inline_file: Some(link),
-            ..new_record("inline", "open", 1)
+        vec![WriteItem::Create({
+            let mut create = new_record("inline", "open", 1);
+            create.inline_file = Some(link);
+            create
         })],
     );
     let _ = std::fs::remove_file(&path);
@@ -319,14 +314,15 @@ pub fn inline_files(client: &Client) -> Result<(), String> {
             f.name.as_deref() == Some("note.txt")
                 && f.media_type.as_deref() == Some("text/plain")
                 && f.size == 12
-                && f.sha256 == "967fe3ca9dc3a679ec230dcc45677f090044e6bc1524855e741fc47bdf7d2323"
+                && f.blob_id == "967fe3ca9dc3a679ec230dcc45677f090044e6bc1524855e741fc47bdf7d2323"
                 && f.data == "aGVsbG8gaW5saW5l"
         }),
         "an inline_file is fetched along with the record as base64 data",
     )?;
-    let cleared = WriteItem::Replace(WriteReplace {
-        inline_file: FilePatch::Clear,
-        ..replacement("inline", "open", 2, &rev1)
+    let cleared = WriteItem::Replace({
+        let mut replace = replacement("inline", "open", 2, &rev1);
+        replace.inline_file = FilePatch::Clear;
+        replace
     });
     let rev2 = applied(write(client, vec![cleared]).map_err(|e| text(&e))?)?.remove(0);
     let page = records(first(client, vec![get("inline")])?).map_err(|e| text(&e))?;

@@ -1,18 +1,18 @@
-//! Position-bound AES-256-GCM sealing and opening for signed-log payloads.
+//! Position-bound sealing and opening for signed-log payloads.
 //!
 //! Every database (`Sealer::for_read_key`) uses [`Sealer`] so the relay learns
 //! nothing about record contents or schema definitions. Every payload is sealed
 //! with the database read key before the entry is signed — the accepted body of
-//! a `data` or `schema` entry and any record file blob — using LastDB's
-//! standard AES-256-GCM envelope `0x01 ‖ nonce(12) ‖ ciphertext ‖ tag(16)` with
-//! a fresh random nonce.
+//! a data entry and any record file blob — with the Unified encryption wrapper
+//! ([`fold_db::crypto::unified::seal`]): `0x01 ‖ nonce(12) ‖ ciphertext ‖ tag(16)`
+//! with a fresh random nonce.
 //!
-//! Additional authenticated data binds each ciphertext to
-//! `database_id ‖ node_key ‖ device_id ‖ writer_seq` (32 + 32 + 32 + 8 bytes),
-//! so a ciphertext moved to another position, stream, or database does not open.
+//! The seal is bound to `database ‖ signer ‖ stream ‖ seq`
+//! ([`fold_db::crypto::unified::log_seal_bound`]), so a ciphertext moved to another
+//! position, stream, or database does not open.
 
-use fold_db::crypto::envelope::{decrypt_envelope_with_aad, encrypt_envelope_with_aad};
-use mutation_log::{DatabaseId, DeviceId, EntryHeader, NodeKey, SealOpener};
+use fold_db::crypto::unified::{log_seal_bound, open, seal};
+use mutation_log::{DatabaseId, EntryHeader, NodeKey, SealOpener, StreamId};
 use zeroize::Zeroizing;
 
 /// The key and database that seal and open payloads.
@@ -31,35 +31,23 @@ impl Sealer {
     /// Seal `plain` for the entry that this node will sign at this position.
     pub(crate) fn seal(
         &self,
-        node_key: NodeKey,
-        device_id: DeviceId,
-        writer_seq: u64,
+        signer: NodeKey,
+        stream: StreamId,
+        seq: u64,
         plain: &[u8],
     ) -> Result<Vec<u8>, String> {
-        let aad = self.bound_data(&node_key, &device_id, writer_seq);
-        encrypt_envelope_with_aad(&self.key, &aad, plain).map_err(|e| e.to_string())
+        let aad = self.bound_data(&signer, &stream, seq);
+        seal(&self.key, &aad, plain).map_err(|e| e.to_string())
     }
 
-    fn bound_data(&self, node_key: &NodeKey, device_id: &DeviceId, writer_seq: u64) -> Vec<u8> {
-        position_aad(&self.database, node_key, device_id, writer_seq)
+    fn bound_data(&self, signer: &NodeKey, stream: &StreamId, seq: u64) -> Vec<u8> {
+        log_seal_bound(
+            self.database.as_bytes(),
+            signer.as_bytes(),
+            stream.as_bytes(),
+            seq,
+        )
     }
-}
-
-/// The additional data that binds a sealed payload to its entry:
-/// `database_id ‖ node_key ‖ device_id ‖ writer_seq`. Proposals sealed to the
-/// owner (`crate::owner_seal`) use the same binding.
-pub(crate) fn position_aad(
-    database: &DatabaseId,
-    node_key: &NodeKey,
-    device_id: &DeviceId,
-    writer_seq: u64,
-) -> Vec<u8> {
-    let mut aad = Vec::with_capacity(104);
-    aad.extend_from_slice(database.as_bytes());
-    aad.extend_from_slice(node_key.as_bytes());
-    aad.extend_from_slice(device_id.as_bytes());
-    aad.extend_from_slice(&writer_seq.to_be_bytes());
-    aad
 }
 
 impl std::fmt::Debug for Sealer {
@@ -70,7 +58,7 @@ impl std::fmt::Debug for Sealer {
 
 impl SealOpener for Sealer {
     fn open(&self, header: &EntryHeader, sealed: &[u8]) -> Option<Vec<u8>> {
-        let aad = self.bound_data(&header.node_key, &header.device_id, header.writer_seq);
-        decrypt_envelope_with_aad(&self.key, &aad, sealed).ok()
+        let aad = self.bound_data(&header.signer, &header.stream, header.seq);
+        open(&self.key, &aad, sealed).ok()
     }
 }

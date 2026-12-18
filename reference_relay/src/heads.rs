@@ -15,7 +15,7 @@
 //! An entry stored beyond a gap does not move the head, so the head alone does not say that an
 //! append stored something. Each stream also counts such entries (`beyond_rev`). A `blob/drop`
 //! reads the head and that count, refuses a stream that holds an entry above its head, and
-//! compares both again before it drops (`blob_reclaim`).
+//! compares both again before it drops (`blob_sweep`).
 //!
 //! A trim (`log/trim`) drops the entries of a stream up to a snapshot's position
 //! and leaves a `floor.json` file in the stream directory: the last dropped seq and
@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use mutation_log::{entry_hash, SignedEntry};
+use mutation_log::SignedEntry;
 use serde::{Deserialize, Serialize};
 use tokio::fs;
 
@@ -76,7 +76,7 @@ impl StreamHead {
             return;
         }
         let last = span.last_seq;
-        (self.seq, self.hash) = (last, span.last_hash);
+        (self.seq, self.hash) = (last, span.last_entry_id);
         self.pending.retain(|stored, _| *stored > last);
         self.join_pending();
     }
@@ -136,16 +136,16 @@ impl Heads {
     pub(crate) fn record(
         &self,
         database_id: &str,
-        writer_key: &str,
-        device_id: &str,
+        signer: &str,
+        stream: &str,
         seq: u64,
         hash: String,
     ) {
         let mut streams = self.streams.lock().expect("heads lock");
         streams
-            .entry((database_id.to_owned(), writer_key.to_owned()))
+            .entry((database_id.to_owned(), signer.to_owned()))
             .or_default()
-            .entry(device_id.to_owned())
+            .entry(stream.to_owned())
             .or_default()
             .record(seq, hash);
     }
@@ -165,65 +165,55 @@ impl Heads {
     pub(crate) fn set_floor(
         &self,
         database_id: &str,
-        writer_key: &str,
-        device_id: &str,
+        signer: &str,
+        stream: &str,
         seq: u64,
         hash: String,
     ) {
         let mut streams = self.streams.lock().expect("heads lock");
         streams
-            .entry((database_id.to_owned(), writer_key.to_owned()))
+            .entry((database_id.to_owned(), signer.to_owned()))
             .or_default()
-            .entry(device_id.to_owned())
+            .entry(stream.to_owned())
             .or_default()
             .trimmed(seq, hash);
     }
 
     /// The last seq a trim dropped on a stream. 0 when none was.
-    pub(crate) fn floor(&self, database_id: &str, writer_key: &str, device_id: &str) -> u64 {
-        self.floor_info(database_id, writer_key, device_id).0
+    pub(crate) fn floor(&self, database_id: &str, signer: &str, stream: &str) -> u64 {
+        self.floor_info(database_id, signer, stream).0
     }
 
     /// The `(floor_seq, floor_hash)` of a stream. `(0, None)` when never trimmed.
     pub(crate) fn floor_info(
         &self,
         database_id: &str,
-        writer_key: &str,
-        device_id: &str,
+        signer: &str,
+        stream: &str,
     ) -> (u64, Option<String>) {
         let streams = self.streams.lock().expect("heads lock");
         streams
-            .get(&(database_id.to_owned(), writer_key.to_owned()))
-            .and_then(|devices| devices.get(device_id))
+            .get(&(database_id.to_owned(), signer.to_owned()))
+            .and_then(|devices| devices.get(stream))
             .map_or((0, None), |head| (head.floor, head.floor_hash.clone()))
     }
 
     /// The contiguous head seq of a stream. `None` while seq 1 is not stored.
-    pub(crate) fn head_seq(
-        &self,
-        database_id: &str,
-        writer_key: &str,
-        device_id: &str,
-    ) -> Option<u64> {
+    pub(crate) fn head_seq(&self, database_id: &str, signer: &str, stream: &str) -> Option<u64> {
         let streams = self.streams.lock().expect("heads lock");
         streams
-            .get(&(database_id.to_owned(), writer_key.to_owned()))
-            .and_then(|devices| devices.get(device_id))
+            .get(&(database_id.to_owned(), signer.to_owned()))
+            .and_then(|devices| devices.get(stream))
             .map(|head| head.seq)
             .filter(|seq| *seq >= 1)
     }
 
     /// The head of a stream as a `blob/drop` compares it. `None` while seq 1 is not stored.
-    pub(crate) fn token(
-        &self,
-        database_id: &str,
-        writer_key: &str,
-        device_id: &str,
-    ) -> Option<HeadToken> {
+    pub(crate) fn token(&self, database_id: &str, signer: &str, stream: &str) -> Option<HeadToken> {
         let streams = self.streams.lock().expect("heads lock");
         streams
-            .get(&(database_id.to_owned(), writer_key.to_owned()))
-            .and_then(|devices| devices.get(device_id))
+            .get(&(database_id.to_owned(), signer.to_owned()))
+            .and_then(|devices| devices.get(stream))
             .filter(|head| head.seq >= 1)
             .map(|head| HeadToken {
                 seq: head.seq,
@@ -286,19 +276,17 @@ impl Heads {
             let Ok(bytes) = fs::read(&path).await else {
                 continue;
             };
-            let Ok(item) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            let Ok(item) = serde_json::from_slice::<crate::segment::StoredLogItem>(&bytes) else {
                 continue;
             };
-            if let Ok(Some(span)) = crate::segment::span(&item) {
+            if let Some(span) = crate::segment::span(&item) {
                 self.record_segment(&db, &writer, &device, span);
                 continue;
             }
-            let Ok(entry) = serde_json::from_value::<SignedEntry>(item) else {
+            let crate::segment::StoredLogItem::Entry(entry) = item else {
                 continue;
             };
-            if let Ok(hash) = entry_hash(&entry) {
-                self.record(&db, &writer, &device, seq, hash.to_hex());
-            }
+            self.record(&db, &writer, &device, seq, hash_of(&entry));
         }
         Ok(())
     }
@@ -335,13 +323,9 @@ impl Heads {
     }
 }
 
-/// The entry hash of an opaque stored entry, as 64 lowercase hex characters.
-pub(crate) fn hash_of(entry: &serde_json::Value) -> ApiResult<String> {
-    let signed: SignedEntry = serde_json::from_value(entry.clone())
-        .map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
-    entry_hash(&signed)
-        .map(|hash| hash.to_hex())
-        .map_err(|_| ApiError::invalid(error_fields::ENTRIES))
+/// The entry hash of a signed entry, as 64 lowercase hex characters.
+pub(crate) fn hash_of(entry: &SignedEntry) -> String {
+    entry.id().to_hex()
 }
 
 fn name(path: &Path) -> Option<String> {

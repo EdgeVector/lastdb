@@ -13,13 +13,10 @@ use zeroize::Zeroize as _;
 pub(crate) enum PairCommand {
     /// Show a QR code that pairs a phone with this node.
     ///
-    /// The phone scans it and gets a copy of this node's identity. The code is
-    /// a secret for its 5 minutes, like the recovery phrase, and opens once.
-    /// The phone stops using the identity, and wipes its copy, after `--for`.
+    /// The phone scans it and gets a plain copy of this node's identity, with
+    /// no time limit. The code is a secret for its 5 minutes, like the recovery
+    /// phrase, and opens once.
     Qr {
-        /// How long the phone stays paired: 30d, 12h, 90m (at most 365d).
-        #[arg(long = "for", default_value = "30d")]
-        keep_for: String,
         /// Print one JSON line with the code, then one when the phone took it.
         #[arg(long)]
         json: bool,
@@ -63,11 +60,7 @@ pub(crate) enum PairCommand {
 pub(crate) fn run(data_dir: Option<PathBuf>, cmd: PairCommand) -> Result<(), String> {
     let home = resolve_home(data_dir)?;
     match cmd {
-        PairCommand::Qr {
-            keep_for,
-            json,
-            no_wait,
-        } => qr(&home, &keep_for, json, no_wait),
+        PairCommand::Qr { json, no_wait } => qr(&home, json, no_wait),
         PairCommand::ShowCode { json } => print_code(pairing::show_code(&home)?, json),
         PairCommand::Export { payload, json } => print_json(
             crate::block_on("pairing export", pairing::export(&home, &payload))?,
@@ -92,38 +85,31 @@ pub(crate) fn run(data_dir: Option<PathBuf>, cmd: PairCommand) -> Result<(), Str
     }
 }
 
-fn qr(home: &std::path::Path, keep_for: &str, json: bool, no_wait: bool) -> Result<(), String> {
-    let ttl = pairing::qr::parse_device_ttl(keep_for)?;
-    let shown = crate::block_on("pairing qr", pairing::qr::show_qr(home, ttl))?;
+fn qr(home: &std::path::Path, json: bool, no_wait: bool) -> Result<(), String> {
+    let shown = crate::block_on("pairing qr", pairing::qr::show_qr(home))?;
     if json {
         let mut line = PairQrLineJson {
             qr: shown.qr.to_string(),
             address: shown.address.clone(),
             fingerprint: shown.fingerprint.clone(),
-            exp_ms: shown.exp_ms,
-            device_expires_ms: shown.device_expires_ms,
+            exp_ms: shown.expires_at_ms,
         };
         let printed = print_value(&line);
         line.qr.zeroize();
         printed?;
     } else {
         println!("{}", render_qr(shown.qr.as_str())?);
-        println!("Scan this with Last Social on your phone: Settings, Pair with my node.");
+        println!("Scan this code with the pairing screen of the app on your phone.");
         println!("Node fingerprint: {}", shown.fingerprint);
-        println!(
-            "This code is valid for 5 minutes and works once. Do not share or photograph it."
-        );
-        println!(
-            "The phone stays paired for {}, then forgets this node.",
-            human_span(ttl)
-        );
+        println!("This code is valid for 5 minutes and works once. Do not share or photograph it.");
+        println!("The phone gets a full copy of this node's identity, with no time limit.");
     }
     if no_wait {
         return Ok(());
     }
     let paired = crate::block_on(
         "pairing qr wait",
-        wait_for_phone(home, &shown.address, shown.exp_ms),
+        wait_for_phone(home, &shown.address, shown.expires_at_ms),
     )?;
     if json {
         print_value(&PairQrDoneJson { paired })?;
@@ -144,13 +130,13 @@ fn qr(home: &std::path::Path, keep_for: &str, json: bool, no_wait: bool) -> Resu
 async fn wait_for_phone(
     home: &std::path::Path,
     address: &str,
-    exp_ms: u64,
+    expires_at_ms: u64,
 ) -> Result<bool, String> {
     loop {
         if pairing::qr::taken(home, address).await? {
             return Ok(true);
         }
-        if now_ms() >= exp_ms {
+        if now_ms() >= expires_at_ms {
             pairing::qr::withdraw(home, address).await?;
             return Ok(false);
         }
@@ -176,19 +162,6 @@ fn render_qr(text: &str) -> Result<String, String> {
         .light_color(Dense1x2::Dark)
         .quiet_zone(true)
         .build())
-}
-
-fn human_span(ms: u64) -> String {
-    const MINUTE: u64 = 60 * 1000;
-    const HOUR: u64 = 60 * MINUTE;
-    const DAY: u64 = 24 * HOUR;
-    if ms.is_multiple_of(DAY) {
-        format!("{} days", ms / DAY)
-    } else if ms.is_multiple_of(HOUR) {
-        format!("{} hours", ms / HOUR)
-    } else {
-        format!("{} minutes", ms / MINUTE)
-    }
 }
 
 fn import(
@@ -231,15 +204,17 @@ fn print_json<T: Serialize>(value: T, json: bool) -> Result<(), String> {
         serde_json::to_string(&value)
     } else {
         serde_json::to_string_pretty(&value)
-    };
-    println!("{}", text.map_err(|error| error.to_string())?);
+    }
+    .map_err(|error| error.to_string())?;
+    // Mark only after encode succeeds so a serialize Err still gets the envelope.
+    crate::uds_client::JSON_PRINTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    println!("{text}");
     Ok(())
 }
 
 fn print_value<T: Serialize>(value: &T) -> Result<(), String> {
-    println!(
-        "{}",
-        serde_json::to_string(value).map_err(|error| error.to_string())?
-    );
+    let text = serde_json::to_string(value).map_err(|error| error.to_string())?;
+    crate::uds_client::JSON_PRINTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    println!("{text}");
     Ok(())
 }
