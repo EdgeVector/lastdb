@@ -295,7 +295,12 @@ fn run_command(cli: Cli) -> Result<(), String> {
             json,
             since,
         } => ops_cmds::ops(cli.data_dir, by_count, json, since.as_deref()),
-        Command::Read { request } => record_cmds::read(cli.data_dir, request.as_deref()),
+        #[cfg(feature = "direct-r2-dev")]
+        Command::Read {
+            request,
+            restored: true,
+        } => record_cmds::restored(cli.data_dir, request.as_deref()),
+        Command::Read { request, .. } => record_cmds::read(cli.data_dir, request.as_deref()),
         Command::Write { request } => record_cmds::write(cli.data_dir, request.as_deref()),
     }
 }

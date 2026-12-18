@@ -78,6 +78,30 @@ pub(in crate::exec) async fn read_route(
         Ok(items) => items,
         Err(error) => return fail(&error),
     };
+    ok::<lastdb_api::route::ReadRoute>(execute_reads(host, items).await)
+}
+
+#[cfg(feature = "direct-r2-dev")]
+pub(in crate::exec) async fn restored(
+    host: &Host,
+    request: ReadRequest,
+) -> Result<ReadReply, String> {
+    if !(1..=MAX_READS).contains(&request.reads.len())
+        || request.reads.iter().any(|item| match item {
+            ReadItem::KeyList(keys) => keys.database.is_some(),
+            _ => {
+                common(item).is_none_or(|r| r.database.is_some() || r.file || r.file_dir.is_some())
+            }
+        })
+    {
+        return Err(
+            "restored reads require a bounded default-database request without file export".into(),
+        );
+    }
+    Ok(execute_reads(host, request.reads).await)
+}
+
+async fn execute_reads(host: &Host, items: Vec<ReadItem>) -> ReadReply {
     // Point reads share one lookup per schema. Every other read, and every
     // point read that path does not answer, runs on its own.
     let found = points::read(host, &items).await;
@@ -96,7 +120,7 @@ pub(in crate::exec) async fn read_route(
         .buffered(CONCURRENT_READS)
         .collect()
         .await;
-    ok::<lastdb_api::route::ReadRoute>(ReadReply { results })
+    ReadReply { results }
 }
 
 /// A read names a key, a range, or `keys_only` alone. Any other read does not parse

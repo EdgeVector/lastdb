@@ -20,6 +20,9 @@ on:
       - lastdb_node/src/bin/lastdbd_main.rs
       - lastdb_node/src/bin/lastdbd_sync.rs
       - lastdb_node/src/bin/lastdb.rs
+      - lastdb_node/src/bin/lastdb_cli.rs
+      - lastdb_node/src/bin/lastdb/cli_defs.rs
+      - lastdb_node/src/bin/lastdb/record_cmds.rs
       - lastdb_node/src/bin/lastdb/cli_defs/cloud.rs
       - lastdb_node/src/bin/lastdb/cloud_cmds.rs
       - lastdb_node/src/bin/lastdb/cloud_cmds/**
@@ -28,6 +31,8 @@ on:
       - lastdb_node/src/host.rs
       - lastdb_node/src/main.rs
       - lastdb_node/src/exec/ephemeral_r2.rs
+      - lastdb_node/src/exec/restored_read.rs
+      - lastdb_node/src/exec/app_api/read.rs
       - lastdb_node/src/log_sync/**
       - lastdb_node/src/**/direct_r2*.rs
   workflow_dispatch:

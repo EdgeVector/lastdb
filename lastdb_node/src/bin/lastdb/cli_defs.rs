@@ -160,6 +160,10 @@ pub(super) enum Command {
     /// The request is the contract JSON as is: each read names its schema, and its
     /// database when it is not the default one.
     Read {
+        /// Inspect an unconnected DEV R2 restore locally before enrolling another device.
+        #[cfg(feature = "direct-r2-dev")]
+        #[arg(long)]
+        restored: bool,
         /// Absolute path of the request file. Absent or `-`: read the request from stdin.
         #[arg(value_name = "REQUEST")]
         request: Option<PathBuf>,

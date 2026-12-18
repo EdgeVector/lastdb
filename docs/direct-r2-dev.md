@@ -30,8 +30,14 @@ To recover, use `lastdb cloud restore --env dev --sync-mode r2 --into <new-home>
 usual fresh destination and phrase on private stdin. The reader verifies
 the selected snapshot and reads consecutive files from each stream until
 it reaches a genuine miss. It publishes the new home only after confirming
-the final positions and stable discovery data. Reconnect it to DEV before
-starting the new writer.
+the final positions and stable discovery data.
+
+Before connecting the recovered home, inspect its local contents with
+`lastdb --data-dir <new-home> read --restored -`. Supply a normal
+key list or keyed read on stdin. Compare keys, records and revisions
+with the original database. This command takes the home lock and
+starts no sync loop. It refuses enrolled homes and file export.
+Reconnect to DEV only when the recovered home should become a writer.
 
 This mode currently supports a new private default database. Shared
 databases, attachment uploads, conversion of relay history, automatic
