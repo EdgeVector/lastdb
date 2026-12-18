@@ -46,7 +46,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check that CI points down the layers
-        uses: EdgeVector/.github/repo-layer-check@f4a6ca9672e78e6179f741f2f20eb34a37568683
+        uses: EdgeVector/.github/repo-layer-check@9ce7c63058dc43d88a1a288edbc3bde3ffa5c943
         with:
           fail-on-findings: "true"
       - name: Install Rust
