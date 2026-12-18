@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use relay_protocol::r2_sync::{decode_bundle, open_object, BundleCursor, DecodedBundle, ObjectKey};
+use cloud_log_storage::{decode_bundle, open_object, BundleCursor, DecodedBundle, ObjectKey};
 use reqwest::{header, StatusCode, Url};
 
 /// A bounded ciphertext download and its opaque provider ETag when present.

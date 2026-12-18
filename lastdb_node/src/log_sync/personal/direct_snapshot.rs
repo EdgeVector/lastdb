@@ -3,14 +3,14 @@
 use std::collections::BTreeMap;
 
 use app_identity_crypto::{hex_lower, SigningKey};
-use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
-use fold_db::fold_db_core::FoldDB;
-use mutation_log::{EntryId, NodeKey, SignerStream, SnapshotThrough, StreamId, CREATION_STREAM};
-use relay_protocol::r2_sync::{
+use cloud_log_storage::{
     open_object, owner_locator, seal_object, sign_metadata, verify_metadata,
     DirectSnapshotManifest, LatestSnapshot, ObjectKey, OwnedDatabase, OwnerInventory,
     StreamRegistry,
 };
+use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
+use fold_db::fold_db_core::FoldDB;
+use mutation_log::{EntryId, NodeKey, SignerStream, SnapshotThrough, StreamId, CREATION_STREAM};
 use relay_protocol::{decode_hex32, MANIFEST_LIMIT};
 
 use super::snapshot_manifest::{self as native, Manifest};

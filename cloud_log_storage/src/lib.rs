@@ -8,22 +8,29 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 mod bundle;
-#[cfg(feature = "direct-r2")]
+#[cfg(feature = "node")]
 mod crypto;
 pub mod directory;
 mod write;
 pub use bundle::{decode_bundle, BundleCursor, BundleIndex, DecodedBundle, FIRST_BUNDLE_INDEX};
-#[cfg(feature = "direct-r2")]
+#[cfg(feature = "node")]
 pub use crypto::{
     open_object, owner_locator, seal_object, sign_metadata, snapshot_file_id, verify_metadata,
 };
 
 pub use write::{
-    TargetAnswer, TargetRequest, WriteBegin, WriteBeginAnswer, WriteCommit, WriteCommitAnswer,
-    WriteCondition, WriteReceipt, WriteTarget, TARGET_PATH, WRITE_BEGIN_PATH, WRITE_COMMIT_PATH,
+    CloudLogAnswer, CloudLogPut, WriteBegin, WriteCondition, WriteReceipt, WriteTarget,
+    CLOUD_LOG_PUT_PATH,
 };
 
-use crate::{is_hex64, validate_entries_structure, SnapshotFileEntry};
+/// Routes retained only for the isolated singleton proof configuration.
+pub mod legacy_proof {
+    pub use crate::write::{
+        WriteBeginAnswer, WriteCommit, WriteCommitAnswer, WRITE_BEGIN_PATH, WRITE_COMMIT_PATH,
+    };
+}
+
+use relay_protocol::{is_hex64, validate_entries_structure, SnapshotFileEntry};
 
 const PREFIX: &str = "r2-sync/v1";
 
@@ -53,6 +60,18 @@ impl ObjectKey {
     /// Refuses a malformed owner locator.
     pub fn owner_inventory(owner: &str) -> Result<Self, String> {
         Ok(Self(format!("{PREFIX}/o/{}/inventory", hex(owner)?)))
+    }
+
+    /// Immutable encrypted discovery evidence consumed by the service.
+    ///
+    /// # Errors
+    /// Refuses malformed identifiers.
+    pub fn evidence(owner: &str, database: &str, event_id: &str) -> Result<Self, String> {
+        Ok(Self(format!(
+            "{}/facts/{}",
+            Self::database(owner, database)?,
+            hex(event_id)?
+        )))
     }
 
     /// Snapshot pointer. Ordinary mutation bundles must not update it.
@@ -141,12 +160,12 @@ impl ObjectKey {
         Ok(format!("{PREFIX}/o/{}/d/{}", hex(owner)?, hex(database)?))
     }
 
-    #[cfg(feature = "direct-r2")]
+    #[cfg(feature = "node")]
     fn bound(&self) -> &[u8] {
         self.0.as_bytes()
     }
 
-    #[cfg(feature = "direct-r2")]
+    #[cfg(feature = "node")]
     fn signature_input(&self, payload: &[u8]) -> Vec<u8> {
         let mut out = self.bound().to_vec();
         out.push(0);

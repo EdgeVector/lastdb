@@ -493,6 +493,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
+name = "cloud_log_storage"
+version = "0.1.0"
+dependencies = [
+ "app_identity_crypto",
+ "base64",
+ "mutation_log",
+ "relay_protocol",
+ "serde",
+ "serde_json",
+ "sha2",
+ "unified_crypto",
+]
+
+[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1553,6 +1567,7 @@ dependencies = [
  "bip39",
  "chrono",
  "clap",
+ "cloud_log_storage",
  "disk_format",
  "encrypted_mailbox",
  "fold_db",

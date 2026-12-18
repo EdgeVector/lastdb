@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
-pub const ANNOUNCE_PATH: &str = crate::relay_path!("direct-r2/announce");
 pub const DIRECTORY_LIMIT: usize = 256 * 1024;
 const RESOURCE: &str = "lastdb-r2-directory-v1";
 const MAX_FACT: usize = 32 * 1024;
@@ -92,7 +91,8 @@ impl Fact {
                 hex(generation)?;
                 hex(manifest_id)?;
                 hex(manifest_sha256)?;
-                if *revision == 0 || !(1..=crate::MANIFEST_LIMIT).contains(manifest_bytes) {
+                if *revision == 0 || !(1..=relay_protocol::MANIFEST_LIMIT).contains(manifest_bytes)
+                {
                     return Err("invalid snapshot announcement".into());
                 }
             }

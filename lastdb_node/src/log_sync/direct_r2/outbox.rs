@@ -6,10 +6,10 @@ use std::path::Path;
 
 use app_identity_crypto::hex_lower;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use mutation_log::{EntryId, SignedEntry};
-use relay_protocol::r2_sync::{
+use cloud_log_storage::{
     decode_bundle, open_object, seal_object, BundleCursor, BundleIndex, DecodedBundle, ObjectKey,
 };
+use mutation_log::{EntryId, SignedEntry};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

@@ -3,8 +3,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use cloud_log_storage::{BundleCursor, DecodedBundle, SnapshotCursor, StreamRegistry};
 use mutation_log::{EntryId, NodeKey, SignedEntry, StreamId, StreamKind};
-use relay_protocol::r2_sync::{BundleCursor, DecodedBundle, SnapshotCursor, StreamRegistry};
 use zeroize::Zeroizing;
 
 use super::{restore_dev_base, DevRestorePermit, DevRestoredBase};
@@ -128,7 +128,7 @@ async fn replay_open_home(
     let driver = Reader {
         reader,
         roster: &base.roster,
-        owner: relay_protocol::r2_sync::owner_locator(&seed),
+        owner: cloud_log_storage::owner_locator(&seed),
         key: &key,
     };
     let requests = driver.replay(&ctx, &mut base.progress, through).await?;
@@ -274,7 +274,7 @@ pub(super) async fn apply_file(
 
 pub(super) fn cursor_for(
     ctx: &Ctx<'_>,
-    registered: &relay_protocol::r2_sync::RegisteredStream,
+    registered: &cloud_log_storage::RegisteredStream,
     held: &SnapshotCursor,
 ) -> Result<BundleCursor, String> {
     let signer = NodeKey::from_hex(&registered.signer).map_err(|_| "invalid DEV restore signer")?;

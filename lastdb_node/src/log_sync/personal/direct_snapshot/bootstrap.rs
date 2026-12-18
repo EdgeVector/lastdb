@@ -6,10 +6,10 @@ use std::io::Read as _;
 use std::path::Path;
 
 use app_identity_crypto::hex_lower;
+use cloud_log_storage::{owner_locator, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX};
 use lastdb_api::cli::cloud::CloudRestoredSnapshot;
 use lastdb_cloud_api::scalar::AccountId;
 use mutation_log::{DatabaseId, NodeKey};
-use relay_protocol::r2_sync::{owner_locator, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -232,7 +232,7 @@ fn progress_of(selected: &SelectedSnapshot) -> Result<OwnerProgress, String> {
 async fn adopt(
     host: &Host,
     scope: &SnapshotScope<'_>,
-    owned: &relay_protocol::r2_sync::OwnedDatabase,
+    owned: &cloud_log_storage::OwnedDatabase,
     selected: &SelectedSnapshot,
 ) -> Result<(), String> {
     let database = restore::opened(host, &owned.database_id).await?;

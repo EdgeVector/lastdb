@@ -3,7 +3,10 @@
 use super::{endpoint, Admission};
 use crate::log_sync::relay::sign_headers;
 use app_identity_crypto::{hex_lower, SigningKey};
-use relay_protocol::r2_sync::WRITE_BEGIN_PATH;
+use cloud_log_storage::{
+    legacy_proof::{WRITE_BEGIN_PATH, WRITE_COMMIT_PATH},
+    CLOUD_LOG_PUT_PATH,
+};
 use reqwest::StatusCode;
 use serde::{de::DeserializeOwned, Serialize};
 use std::time::Duration;
@@ -55,9 +58,9 @@ impl Admission {
         for (name, value) in headers {
             request = request.header(name, value);
         }
-        if path == WRITE_BEGIN_PATH {
+        if path == WRITE_BEGIN_PATH || path == CLOUD_LOG_PUT_PATH {
             super::super::metrics::record(super::super::metrics::Event::Begin);
-        } else if path == relay_protocol::r2_sync::WRITE_COMMIT_PATH {
+        } else if path == WRITE_COMMIT_PATH {
             super::super::metrics::record(super::super::metrics::Event::Commit);
         }
         let mut response = request

@@ -2,9 +2,7 @@
 //! orders these facts and publishes the discovery objects.
 
 use app_identity_crypto::{hex_lower, SigningKey, VerifyingKey};
-use relay_protocol::r2_sync::{
-    seal_object, sign_metadata, LatestSnapshot, ObjectKey, RegisteredStream,
-};
+use cloud_log_storage::{seal_object, sign_metadata, LatestSnapshot, ObjectKey, RegisteredStream};
 use relay_protocol::{is_hex64, MANIFEST_LIMIT};
 use serde::{Deserialize, Serialize};
 

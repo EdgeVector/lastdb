@@ -17,7 +17,7 @@ pub struct DevGenesisJournal {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct GenesisUpload {
-    target: relay_protocol::r2_sync::WriteTarget,
+    target: cloud_log_storage::WriteTarget,
     upload_id: String,
     blob_id: String,
     sealed: Vec<u8>,
@@ -39,7 +39,7 @@ impl DevGenesisJournal {
         captured: &CapturedOwnerSnapshot,
         roster: &StreamRegistry,
     ) -> Result<Self, String> {
-        use relay_protocol::r2_sync::WriteTarget;
+        use cloud_log_storage::WriteTarget;
         let scope = SnapshotScope::from_seed(seed);
         let manifest = captured.manifest();
         if let Some(existing) = Self::load(path)? {
@@ -178,7 +178,7 @@ pub async fn stage_dev_native_genesis(
 ) -> Result<DevGenesisJournal, String> {
     use crate::log_sync::personal::direct_capture::capture_owner_snapshot;
     let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
-    let owner = relay_protocol::r2_sync::owner_locator(&seed);
+    let owner = cloud_log_storage::owner_locator(&seed);
     let database = host
         .databases
         .find(database_id)
@@ -223,7 +223,7 @@ pub(crate) async fn stage_dev_genesis_fixture(
     write_record: impl std::ops::AsyncFnOnce(&crate::host::Host) -> Result<(), String>,
 ) -> Result<(String, crate::host::HomeLock), String> {
     use crate::log_sync::direct_r2::{DevPaths, OwnerProgress};
-    use relay_protocol::r2_sync::RegisteredStream;
+    use cloud_log_storage::RegisteredStream;
     use std::{
         io::Write,
         os::unix::fs::{OpenOptionsExt, PermissionsExt},

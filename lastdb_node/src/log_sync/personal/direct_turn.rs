@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use cloud_log_storage::{BundleCursor, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX};
 use mutation_log::{EntryId, NodeKey, StreamId};
-use relay_protocol::r2_sync::{BundleCursor, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -29,7 +29,7 @@ impl OwnerProgress {
     /// # Errors
     /// Refuses malformed manifests and duplicate cursor streams.
     pub fn from_manifest(
-        manifest: &relay_protocol::r2_sync::DirectSnapshotManifest,
+        manifest: &cloud_log_storage::DirectSnapshotManifest,
     ) -> Result<Self, String> {
         manifest.validate()?;
         Ok(Self {
@@ -164,7 +164,7 @@ impl OwnerTurn<'_> {
         }
         let seed = Zeroizing::new(host.keypair.secret_key_bytes());
         let key = crate::host::owned::content_encryption_key(&seed, self.database_id)?;
-        let owner = relay_protocol::r2_sync::owner_locator(&seed);
+        let owner = cloud_log_storage::owner_locator(&seed);
         let mut results = Vec::new();
         for stream in &roster.streams {
             if stream.stream != ctx.device_hex && !due(&stream.stream) {
@@ -214,7 +214,7 @@ impl OwnerTurn<'_> {
 fn cursor_of(
     ctx: &Ctx<'_>,
     progress: &OwnerProgress,
-    stream: &relay_protocol::r2_sync::RegisteredStream,
+    stream: &cloud_log_storage::RegisteredStream,
 ) -> Result<BundleCursor, String> {
     if stream.signer != ctx.owner_hex {
         return Err("direct R2 DEV roster has another signer".into());
@@ -350,7 +350,7 @@ pub async fn stage_dev_first_bundle(
         return Err("direct R2 fixture is beyond the first publish boundary".into());
     }
     let seed = Zeroizing::new(host.keypair.secret_key_bytes());
-    let owner = relay_protocol::r2_sync::owner_locator(&seed);
+    let owner = cloud_log_storage::owner_locator(&seed);
     let key = crate::host::owned::content_encryption_key(&seed, database_id)?;
     outgoing::direct::stage_next(
         &ctx,

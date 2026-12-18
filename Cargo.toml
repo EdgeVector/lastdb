@@ -40,6 +40,8 @@ members = [
     "contracts/relay_protocol",
     # Presigned blob uploads and downloads: the one uploader of the node and the relay probe.
     "relay_transfer",
+    # Shared encrypted cloud log storage, read positions and recovery formats.
+    "cloud_log_storage",
     # The signed log: entry wire format, signing, AcceptEntry and the grant book. No state, no I/O.
     "contracts/mutation_log",
     # The key rule and the encryption wrapper of the unified protocol. No I/O, no randomness.
@@ -92,6 +94,7 @@ default-members = [
     "contracts/openapi_emit",
     "contracts/usage_events",
     "contracts/relay_protocol",
+    "cloud_log_storage",
     "contracts/mutation_log",
     "contracts/unified_crypto",
     "contracts/portable_formats",

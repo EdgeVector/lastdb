@@ -187,7 +187,6 @@ not decided (`designs/one-database-type.md`, section 9).
                              without writing `identity.key` (refusing mismatches if present).
   cloud-credentials.json     the saved relay connection (LastDB Cloud)
   direct-r2-home.json        DEV transport marker bound to the personal database, recreated on R2 restore
-  direct-r2-target.json      private DEV provider address and binding digest, local only, resolved on first connection
   developer-api-key          optional mode-0600 saved LastDB Cloud developer API key (`lastdb cloud developer-key create --save`; not in a snapshot)
   origin-app.json            optional write-once mode-0600 Origin App attribution record (`app_id`, `recorded_at`), written on the first top-level publicly listed third-party registry app install (`lastdb setup --app` or `lastdb app install`) and read by `lastdb cloud payment checkout`; local-only (not in a snapshot; after restore, LastDB Cloud's server-side Origin lock remains authoritative once a subscription is paid)
   app-grants.json            local app grants (a node file, not a database file)

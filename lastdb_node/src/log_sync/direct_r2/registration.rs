@@ -4,12 +4,12 @@ use std::path::Path;
 
 use app_identity_crypto::{hex_lower, SigningKey};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use relay_protocol::r2_sync::{
+use cloud_log_storage::{
     directory::{stream_tag, AnnouncementKind},
     ObjectKey, RegisteredStream, StreamRegistry,
 };
 
-use super::{facts, lookup, persist_new, DirectWriter, NavigationCache, OwnerProgress};
+use super::{facts, lookup, persist_new, DirectRead, DirectWriter, NavigationCache, OwnerProgress};
 
 pub(super) fn check_directory(
     navigation: &NavigationCache,
@@ -33,13 +33,14 @@ pub(super) fn check_directory(
 pub(super) struct Registration<'a> {
     pub database: &'a str,
     pub write: &'a DirectWriter,
+    pub read: &'a DirectRead,
     pub signer: &'a SigningKey,
     pub key: &'a [u8; 32],
     pub progress: &'a OwnerProgress,
 }
 
 impl Registration<'_> {
-    pub(super) async fn announce(
+    pub(super) async fn publish(
         &self,
         journal: &Path,
         writer: &RegisteredStream,
@@ -91,7 +92,12 @@ impl Registration<'_> {
         let kind = AnnouncementKind::Register {
             stream_tag: stream_tag(&writer.stream)?,
         };
-        self.write.announce(self.database, kind, &sealed).await?;
+        self.write
+            .publish_fact(self.database, kind.clone(), &sealed)
+            .await?;
+        self.write
+            .wait_fact(self.read, self.database, &kind, &sealed)
+            .await?;
         Ok(())
     }
 }

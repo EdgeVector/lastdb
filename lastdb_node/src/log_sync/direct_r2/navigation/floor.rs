@@ -7,7 +7,7 @@ use std::path::Path;
 
 use app_identity_crypto::VerifyingKey;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use relay_protocol::r2_sync::ObjectKey;
+use cloud_log_storage::ObjectKey;
 use relay_protocol::MANIFEST_LIMIT;
 use serde::{Deserialize, Serialize};
 

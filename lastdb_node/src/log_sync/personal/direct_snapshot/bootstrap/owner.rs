@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use cloud_log_storage::{owner_locator, LatestSnapshot, SnapshotCursor};
 use lastdb_api::cli::cloud::CloudRestoredDatabase;
 use lastdb_cloud_api::scalar::AccountId;
 use mutation_log::DatabaseId;
-use relay_protocol::r2_sync::{owner_locator, LatestSnapshot, SnapshotCursor};
 
 use super::tail::{self, DevRestoredTail};
 use super::{install, DevRestorePermit, DevRestoredBase, SnapshotScope};
