@@ -342,6 +342,15 @@ fn print_accepted_home_format() -> std::io::Result<()> {
 }
 
 fn main() -> std::process::ExitCode {
+    // Capability checked by release packaging and upgrades before opening a home.
+    #[cfg(feature = "direct-r2-dev")]
+    if std::env::args_os().skip(1).eq(["--supports-direct-r2-dev"]) {
+        return if log_sync::direct_r2::signed_dev_nightly_build() {
+            std::process::ExitCode::SUCCESS
+        } else {
+            std::process::ExitCode::FAILURE
+        };
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|first| first == "--accepted-home-format")

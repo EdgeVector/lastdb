@@ -47,8 +47,10 @@ Check the subsequent `node-list-publish.yml` run. The DEV list and updater
 proof must succeed, and the production listing job must be skipped.
 Retrying the same tag keeps its distribution scope. To publish a general
 release later, use a new accepted source through the normal release process.
-The signed nightlies retain DEV transport support so that later updates
-can reopen an existing R2 home. A production connection cannot select R2.
+Only a signed DEV-only nightly enables R2. A production connection
+cannot select it. The updater checks that a candidate can reopen an R2
+home before stopping the running daemon. Keep R2 homes on a compatible
+DEV release until the regular channel supports their transport.
 
 ## Publication credentials and the stable handoff
 

@@ -1,9 +1,10 @@
 # Run LastDB with direct R2 sync in DEV
 
-Use the signed LastDB nightly for Apple silicon from the DEV update list.
+Use the signed DEV-only LastDB nightly for Apple silicon from the DEV update list.
 Configure the usual DEV endpoints. A new owner needs no GitHub access
 or custom build. The normal cloud connection selects the environment.
-Stable releases and PR builds cannot activate direct R2.
+General releases and PR builds cannot activate direct R2. An R2 home
+refuses incompatible upgrades before switching the active service.
 
 1. Create a new private absolute home with
    `lastdb admin backup init --env dev --into <home> --recovery-phrase-out <home>/recovery-phrase.txt`.

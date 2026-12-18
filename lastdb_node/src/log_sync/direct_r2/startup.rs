@@ -40,7 +40,9 @@ fn protected_proof_build() -> bool {
         && env!("FOLDDB_BUILD_VERSION") == format!("bench-{sha}-direct-r2-{run}-{attempt}")
 }
 
-fn signed_dev_nightly_build() -> bool {
+/// The installed updater uses this capability before stopping an R2 daemon.
+#[must_use]
+pub fn signed_dev_nightly_build() -> bool {
     let sha = option_env!("GITHUB_SHA").unwrap_or_default();
     if !cfg!(all(target_os = "macos", target_arch = "aarch64"))
         || sha.len() != 40
@@ -48,15 +50,13 @@ fn signed_dev_nightly_build() -> bool {
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         || option_env!("LASTDB_SIGNED_DEV_TRANSPORT") != Some("1")
+        || option_env!("NIGHTLY_DEV_ONLY") != Some("true")
         || option_env!("LASTDB_APPLE_TEAM_ID").is_none_or(|id| id.trim().is_empty())
         || option_env!("GITHUB_ACTIONS") != Some("true")
         || option_env!("RUNNER_ENVIRONMENT") != Some("github-hosted")
         || option_env!("GITHUB_REPOSITORY") != Some("EdgeVector/lastdb")
         || option_env!("GITHUB_JOB") != Some("build")
-        || !matches!(
-            option_env!("GITHUB_EVENT_NAME"),
-            Some("schedule" | "workflow_dispatch")
-        )
+        || option_env!("GITHUB_EVENT_NAME") != Some("workflow_dispatch")
         || option_env!("GITHUB_REF") != Some("refs/heads/main")
         || option_env!("GITHUB_REF_PROTECTED") != Some("true")
         || option_env!("GITHUB_WORKFLOW_SHA") != Some(sha)

@@ -190,20 +190,20 @@ def build_target(args):
             env["LASTDB_APPLE_TEAM_ID"] = team_id
     cmd = ["cargo", "build", "--locked", "--release", "--target", args.target,
            "-p", "lastdb_node", "--bin", "lastdb", "--bin", "lastdbd"]
-    # Only the nightly workflow produces the signed, DEV-capable release.
-    # Later nightlies must continue to open homes that already use R2.
+    # Only an explicit DEV-only dispatch produces the signed R2 release.
     scope = os.environ.get("NIGHTLY_DEV_ONLY")
     env.pop("LASTDB_SIGNED_DEV_TRANSPORT", None)
-    if scope is not None:
-        if (not nightly_only or scope not in {"true", "false"}
-                or os.environ.get("GITHUB_WORKFLOW_REF", "").split("@")[0]
-                != "EdgeVector/lastdb/.github/workflows/nightly-release.yml"):
-            raise ValueError("Unexpected nightly distribution scope")
+    if scope not in {None, "true", "false"}:
+        raise ValueError("Unexpected nightly distribution scope")
+    if scope == "true":
+        if (not nightly_only or args.macos_signing != "developer-id"
+                or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+                or os.environ.get("GITHUB_REF_PROTECTED") != "true"
+                or os.environ.get("GITHUB_WORKFLOW_REF")
+                != "EdgeVector/lastdb/.github/workflows/nightly-release.yml@refs/heads/main"):
+            raise ValueError("The DEV release requires the protected nightly signing job")
         cmd.extend(["--features", "direct-r2-dev"])
-        if args.macos_signing == "developer-id":
-            env["LASTDB_SIGNED_DEV_TRANSPORT"] = "1"
-        elif scope == "true":
-            raise ValueError("The DEV release must be Developer ID signed")
+        env["LASTDB_SIGNED_DEV_TRANSPORT"] = "1"
     if args.build_log is not None:
         args.build_log.parent.mkdir(parents=True, exist_ok=True)
         with args.build_log.open("w", encoding="utf-8") as log:
@@ -246,6 +246,9 @@ def build_target(args):
     paths = [bin_dir / name for name in ("lastdb", "lastdbd")]
     if signing == "developer-id":
         developer_id_sign(paths, apple_credentials())
+        if scope == "true":
+            subprocess.run([str(bin_dir / "lastdbd"), "--supports-direct-r2-dev"],
+                           check=True, timeout=15)
     else:
         for path in paths:
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(path)], check=True, timeout=60)

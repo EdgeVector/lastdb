@@ -330,6 +330,23 @@ fn collect_markers(home: &Path) -> Result<Vec<Vec<u8>>, StageError> {
 /// has never started, so there is nothing to compare. A marker that cannot be read or is
 /// not the marker form is refused: the check is never skipped on a home that has one.
 pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageError> {
+    // A compatible store format alone cannot resume a direct upload queue.
+    // Check the verified candidate while the current service is still running.
+    if !matches!(home.join(lastdb_node::host::R2_MODE).symlink_metadata(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+    {
+        let support = procs::run(
+            &dir.join("lastdbd"),
+            &["--supports-direct-r2-dev"],
+            Duration::from_secs(15),
+        )
+        .map_err(StageError::Refused)?;
+        if !support.ok {
+            return Err(refused(
+                "this home requires a signed DEV release supporting direct R2",
+            ));
+        }
+    }
     let markers = collect_markers(home)?;
     let received = home
         .join("received-databases")
