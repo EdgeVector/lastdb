@@ -65,6 +65,8 @@ pub struct DownloadAttempt {
 #[derive(Debug)]
 pub struct DownloadFailed {
     pub message: String,
+    /// Final HTTP refusal from the requested URL, excluding redirects.
+    pub status: Option<StatusCode>,
     pub attempts: Vec<DownloadAttempt>,
 }
 
@@ -94,6 +96,7 @@ pub async fn get_presigned_bytes(
                 "{}: {} bytes exceeds {MAX_MEMORY_BLOB_BYTES}-byte limit",
                 blob.label, blob.size
             ),
+            status: None,
             attempts: Vec::new(),
         });
     }
@@ -104,6 +107,7 @@ pub async fn get_presigned_bytes(
         Sink::Memory(bytes) => Ok((bytes, transfer.attempts)),
         Sink::File(_) => Err(DownloadFailed {
             message: format!("{}: no bytes in memory", blob.label),
+            status: None,
             attempts: transfer.attempts,
         }),
     }
@@ -187,13 +191,16 @@ impl<'a> Transfer<'a> {
                 }
             };
             self.attempts.push(attempt);
-            return Err(self.failed(message));
+            let mut failure = self.failed(message);
+            failure.status = seen.status.filter(|status| !status.is_success());
+            return Err(failure);
         }
     }
 
     fn failed(&mut self, message: String) -> DownloadFailed {
         DownloadFailed {
             message,
+            status: None,
             attempts: std::mem::take(&mut self.attempts),
         }
     }
@@ -251,7 +258,6 @@ impl<'a> Transfer<'a> {
             }
         };
         let head = Head::of(&response, blob.url);
-        seen.status = Some(head.status);
         if let Err(end) = self.accept(blob, &head, offset, seen).await {
             return end;
         }
@@ -318,6 +324,7 @@ impl<'a> Transfer<'a> {
         if !head.same_url {
             return Err(End::Fatal(format!("{label} was answered from another URL")));
         }
+        seen.status = Some(status);
         if offset > 0 && status == StatusCode::RANGE_NOT_SATISFIABLE {
             self.restart().await?;
             return Err(End::Retry(format!(

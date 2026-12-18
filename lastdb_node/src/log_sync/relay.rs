@@ -9,7 +9,7 @@ mod segments;
 #[cfg(feature = "direct-r2-dev")]
 pub(super) use http::sign_headers;
 pub(super) use http::CallError;
-pub(super) use segments::ReadEntry;
+pub(in crate::log_sync) use segments::{LogReadError, ReadEntry};
 
 use std::collections::HashMap;
 use std::sync::Mutex;

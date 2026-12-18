@@ -1,0 +1,120 @@
+//! A missing range is a reason to consult the signed snapshot. It is never
+//! permission to advance a local cursor past an unaccounted-for mutation.
+
+use super::super::snapshot_entry::{read_verified_head, SnapshotStream, VerifiedSnapshot};
+use super::super::Ctx;
+use crate::log_sync::relay::{LogReadError, RelayClient, StreamHead, BEHIND_THE_TRIM};
+use crate::log_sync::stream_reader::StreamReader;
+
+pub(in crate::log_sync::personal) enum Probe {
+    Current,
+    TimedOut,
+    Behind(Gap),
+}
+
+pub(super) enum ReadFailure {
+    Other(String),
+    Missing(Gap),
+}
+
+impl From<String> for ReadFailure {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+pub(in crate::log_sync::personal) struct Gap {
+    writer: String,
+    device: String,
+    through: u64,
+    check_successor_to: Option<u64>,
+}
+
+impl Gap {
+    pub(super) fn from_read(reader: &StreamReader, error: LogReadError) -> Result<Self, String> {
+        let Some(next) = reader.next_seq() else {
+            return Err(error.into());
+        };
+        let end = match error {
+            LogReadError::Trimmed(_) => None,
+            LogReadError::Missing { through, .. } => through,
+            LogReadError::Other(message) => return Err(message),
+        };
+        Ok(Self {
+            writer: reader.writer.clone(),
+            device: reader.device.clone(),
+            through: end.unwrap_or(next).max(next),
+            check_successor_to: reader.listed_head().filter(|_| end.is_none()),
+        })
+    }
+
+    /// The publisher can advance the snapshot while this turn reads the log.
+    pub(super) async fn require_snapshot(
+        &self,
+        ctx: &Ctx<'_>,
+        client: &RelayClient,
+    ) -> Result<(), String> {
+        let streams = client.streams(&ctx.database_id, &ctx.owner_hex).await?;
+        self.discover(&SnapshotStream::from_ctx(ctx), client, &streams)
+            .await
+            .map(|_| ())
+    }
+
+    /// Startup installs this exact verified entry. Never reselect by a moving head.
+    pub(in crate::log_sync::personal) async fn discover(
+        &self,
+        stream: &SnapshotStream<'_>,
+        client: &RelayClient,
+        streams: &[StreamHead],
+    ) -> Result<VerifiedSnapshot, String> {
+        let snapshot = read_verified_head(stream, client, streams)
+            .await
+            .map_err(|error| {
+                if error.contains(BEHIND_THE_TRIM) {
+                    "the snapshot changed during discovery, retry the stream".to_owned()
+                } else {
+                    error
+                }
+            })?
+            .ok_or("the relay has a gap and no snapshot of this database")?;
+        let covered = snapshot
+            .body
+            .through
+            .iter()
+            .find_map(|at| {
+                let id = at.stream_id(stream.signer);
+                (id.signer.to_hex() == self.writer && id.stream.to_hex() == self.device)
+                    .then_some(at.seq)
+            })
+            .unwrap_or(0);
+        if covered < self.through {
+            return Err(format!(
+                "missing entry through {} on stream {}:{}. The latest snapshot covers only through {covered}",
+                self.through, self.writer, self.device
+            ));
+        }
+        // A refusal without a segment range might be in the middle of a
+        // missing segment. Confirm the first uncovered item is readable.
+        if let Some(head) = self.check_successor_to.filter(|&head| head > covered) {
+            let mut tail = StreamReader::new(&self.writer, &self.device, covered + 1, Some(head));
+            tail.fill_page(stream.database_id, client, 1)
+                .await
+                .map_err(|error| match error {
+                    LogReadError::Other(message) => message,
+                    _ => "the first log after the snapshot is still missing".to_owned(),
+                })?;
+        }
+        Ok(snapshot)
+    }
+
+    pub(super) fn position(&self) -> (String, u64) {
+        (format!("{}:{}", self.writer, self.device), self.through)
+    }
+
+    pub(super) fn behind(&self) -> String {
+        format!(
+            "{BEHIND_THE_TRIM}: the signed snapshot covers the missing log on stream {}:{} through {}",
+            self.writer, self.device, self.through
+        )
+    }
+}

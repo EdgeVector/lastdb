@@ -3,18 +3,65 @@
 
 use mutation_log::SignedEntry;
 use relay_protocol::{
-    decode_segment, LogAppend, LogAppendRequest, LogRead, LogReadAnswer, LogReadRequest, ReadItem,
-    SegmentAppend, SegmentRef, MAX_SEGMENT_BYTES,
+    decode_segment, error_fields, ErrorCode, LogAppend, LogAppendRequest, LogRead, LogReadAnswer,
+    LogReadRequest, ReadItem, SegmentAppend, SegmentEntries, SegmentRef, MAX_SEGMENT_BYTES,
 };
 
-use futures::{FutureExt, StreamExt, TryStreamExt};
+use futures::{FutureExt, StreamExt};
 
-use super::{append_counts, RelayClient, BEHIND_THE_TRIM};
+use super::{append_counts, CallError, RelayClient, BEHIND_THE_TRIM};
 
 /// Segments of one page fetched at once. Each fetch opens a fresh connection to the store, so a
 /// page of one-entry segments fetched one after another costs a round trip and a handshake per
 /// entry; a sweep that reads the entries after an old snapshot reads thousands of them.
 const SEGMENT_FETCHES: usize = 8;
+
+/// A gap on a log read must be distinguished from failures of unrelated blobs or routes.
+#[derive(Debug)]
+pub(in crate::log_sync) enum LogReadError {
+    /// A relay refusal can name only the page. A missing segment download names its last entry.
+    Missing {
+        through: Option<u64>,
+        message: String,
+    },
+    Trimmed(String),
+    Other(String),
+}
+
+impl LogReadError {
+    fn from_read(error: CallError) -> Self {
+        if error
+            .refusal(410)
+            .is_some_and(|answer| answer.code == ErrorCode::Trimmed)
+        {
+            Self::Trimmed(error.message)
+        } else if error.refusal(404).is_some_and(|answer| {
+            answer.code == ErrorCode::NotFound && answer.field == error_fields::SEGMENT_SHA256
+        }) {
+            Self::Missing {
+                through: None,
+                message: error.message,
+            }
+        } else {
+            Self::Other(error.message)
+        }
+    }
+}
+
+impl From<String> for LogReadError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl From<LogReadError> for String {
+    fn from(error: LogReadError) -> Self {
+        match error {
+            LogReadError::Trimmed(message) => format!("{BEHIND_THE_TRIM}: {message}"),
+            LogReadError::Missing { message, .. } | LogReadError::Other(message) => message,
+        }
+    }
+}
 
 /// One entry returned by [`RelayClient::read_page`].
 pub(in crate::log_sync) struct ReadEntry {
@@ -30,6 +77,8 @@ pub(in crate::log_sync) struct Page {
     pub(in crate::log_sync) cursor: Option<String>,
     /// The digests of the segment blobs that held entries of this page.
     pub(in crate::log_sync) segments: Vec<String>,
+    /// Wait for an upgrade at this position, even if the relay lists a later head.
+    pub(in crate::log_sync) unsupported: bool,
 }
 
 impl RelayClient {
@@ -76,7 +125,7 @@ impl RelayClient {
         from_seq: u64,
         cursor: Option<&str>,
         limit: u32,
-    ) -> Result<Page, String> {
+    ) -> Result<Page, LogReadError> {
         let request = read_request(database_id, signer, stream, from_seq, cursor, limit);
         let LogReadAnswer {
             entries: items,
@@ -85,32 +134,28 @@ impl RelayClient {
             .call_tracked::<LogRead>(&request)
             .await
             .map(|(answer, _)| answer)
-            .map_err(|error| {
-                if error.status == Some(410) {
-                    format!("{BEHIND_THE_TRIM}: {}", error.message)
-                } else {
-                    error.message
-                }
-            })?;
+            .map_err(LogReadError::from_read)?;
         let skip_below = stream.is_some().then_some(from_seq);
         // The segments of the page are fetched a few at a time, and opened in their place.
         // The futures are made and boxed before the stream, so that no closure is part of its
         // type: a closure there fails the `Send` check of the spawned sync turn for every
         // lifetime.
-        let fetches: Vec<_> = items
-            .iter()
-            .map(|item| self.open_item(item).boxed())
-            .collect();
-        let opened: Vec<Option<relay_protocol::SegmentEntries>> = futures::stream::iter(fetches)
-            .buffered(SEGMENT_FETCHES)
-            .try_collect()
-            .await?;
         let mut page = Page {
             entries: Vec::with_capacity(items.len()),
             cursor: next,
             segments: Vec::new(),
+            unsupported: false,
         };
-        for (index, (item, opened)) in items.into_iter().zip(opened).enumerate() {
+        let fetches: Vec<_> = items
+            .into_iter()
+            .map(|item| self.open_item(item, signer, stream).boxed())
+            .collect();
+        // A later download error must not hide an earlier item that needs an upgrade.
+        let mut results = futures::stream::iter(fetches)
+            .buffered(SEGMENT_FETCHES)
+            .enumerate();
+        while let Some((index, result)) = results.next().await {
+            let (item, opened) = result?;
             match item {
                 ReadItem::Entry { entry } => {
                     let inline_bytes = entry.frame().len() as u64;
@@ -147,6 +192,7 @@ impl RelayClient {
                              understand; its stream waits there until an upgrade"
                         );
                         page.cursor = None;
+                        page.unsupported = true;
                         break;
                     }
                 }
@@ -155,6 +201,7 @@ impl RelayClient {
                 // from the same place, and a build that knows the kind reads on.
                 ReadItem::Unknown => {
                     page.cursor = None;
+                    page.unsupported = true;
                     break;
                 }
             }
@@ -162,15 +209,32 @@ impl RelayClient {
         Ok(page)
     }
 
-    /// The entries of `item` when it is a segment, fetched and opened; `None` for an entry.
+    /// Return the item alongside its decoded segment, if any.
     async fn open_item(
         &self,
-        item: &ReadItem,
-    ) -> Result<Option<relay_protocol::SegmentEntries>, String> {
-        match item {
-            ReadItem::Segment { segment } => self.open_segment(segment).await.map(Some),
-            ReadItem::Entry { .. } | ReadItem::Unknown => Ok(None),
+        item: ReadItem,
+        signer: &str,
+        stream: Option<&str>,
+    ) -> Result<(ReadItem, Option<SegmentEntries>), LogReadError> {
+        let ReadItem::Segment { segment } = &item else {
+            return Ok((item, None));
+        };
+        if segment.signer != signer || stream.is_some_and(|device| device != segment.stream) {
+            return Err(LogReadError::Other(
+                "the relay returned a segment for another stream".into(),
+            ));
         }
+        let opened = self
+            .open_segment(segment)
+            .await
+            .map_err(|error| match error {
+                LogReadError::Missing { message, .. } => LogReadError::Missing {
+                    through: stream.map(|_| segment.last_seq),
+                    message,
+                },
+                other => other,
+            })?;
+        Ok((item, Some(opened)))
     }
 
     /// The entries of a log segment, after a check that the blob holds exactly the entries the
@@ -178,11 +242,9 @@ impl RelayClient {
     /// `last_entry_id`. The signatures and the chain are the caller's to check, as for any entry.
     /// An entry of a label this build does not know is an entry like the others here: the
     /// reader of the stream keeps it and waits at it.
-    async fn open_segment(
-        &self,
-        segment: &SegmentRef,
-    ) -> Result<relay_protocol::SegmentEntries, String> {
-        let bad = |what: &str| format!("log segment {}: {what}", segment.blob_id);
+    async fn open_segment(&self, segment: &SegmentRef) -> Result<SegmentEntries, LogReadError> {
+        let bad =
+            |what: &str| LogReadError::Other(format!("log segment {}: {what}", segment.blob_id));
         if segment.bytes == 0 || segment.bytes > MAX_SEGMENT_BYTES {
             return Err(bad("has an unusable length"));
         }
@@ -197,7 +259,7 @@ impl RelayClient {
                 segment.bytes,
             )
             .await?;
-        decode_segment(segment, &bytes)
+        decode_segment(segment, &bytes).map_err(LogReadError::Other)
     }
 }
 

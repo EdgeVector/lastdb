@@ -1,8 +1,8 @@
 //! A database that is behind what the relay kept catches up when the node starts.
 //!
 //! The owner's devices publish one snapshot of a database (`snapshot`), and the relay then
-//! drops every entry it covers. A device that reads a stream from below what the relay kept
-//! (`log.read` answers 410) cannot read on. It takes the newest snapshot in place of its store
+//! trims the entries it covers. A missing range must be covered by that writer's
+//! signed snapshot position before replacement. It takes the newest snapshot in place of its store
 //! and keeps its own stream: it is the same home and the same device, it signs on from its own
 //! position, and the entries it has not sent are still queued, with the bytes and the numbers
 //! they were signed with. It is the same for a device that fell behind, a new owner device and
@@ -57,7 +57,7 @@ use std::time::Duration;
 
 use super::snapshot_entry::SnapshotStream;
 use super::snapshot_manifest as manifest;
-use super::snapshot_restore::install_database_snapshot;
+use super::snapshot_restore::install_verified;
 use super::{incoming, Ctx, SyncDatabase};
 use crate::host::Host;
 use crate::log_sync::relay::{RelayClient, BEHIND_THE_TRIM};
@@ -66,6 +66,7 @@ mod join;
 mod keep;
 mod mark;
 mod replace;
+mod rollback;
 pub(in crate::log_sync) use join::{abandon as abandon_join, prepare as prepare_join, Asked};
 use keep::keep;
 pub(super) use mark::{has_mark, is_replacing, replacing_creation};
@@ -175,17 +176,14 @@ pub(super) async fn in_turn(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool,
         Some(Mark::Applying { through }) => match finish(ctx, client, through).await {
             Ok(()) => Ok(false),
             Err(error) if behind(&error) => {
-                // A newer snapshot passed this store too. Its own stream is whole in it, so
-                // the next start keeps it again.
-                let mark = Mark::Behind {
-                    cause: None,
-                    at_ms: now_ms(),
-                };
-                write_mark(host, id, &mark)?;
-                #[cfg(not(feature = "embedded"))]
-                crate::soft_restart::request();
-                #[cfg(feature = "embedded")]
-                crate::in_process::request(&host.home);
+                // Keep the own replay boundary until adoption succeeds. A failed
+                // replacement refreshes this marker to bound restart frequency.
+                if mark::age(&host.home, id).is_some_and(|age| age >= RETRY) {
+                    #[cfg(not(feature = "embedded"))]
+                    crate::soft_restart::request();
+                    #[cfg(feature = "embedded")]
+                    crate::in_process::request(&host.home);
+                }
                 Err(error)
             }
             Err(error) => Err(error),
@@ -206,10 +204,8 @@ pub(super) async fn in_turn(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool,
     }
 }
 
-/// The startup step of one database: catch it up when it has a mark, or when the relay says it
-/// is behind. `ask` is false once the relay did not answer in time, and then only a mark
-/// starts a catch-up. The caller holds the turn lock of the database, and the node does not
-/// serve yet. On `Err` the node serves the store it has.
+/// Catch up under the database turn lock before serving. After a timeout,
+/// only previously marked databases are probed. On failure keep the old store.
 pub(super) async fn start(
     host: &Host,
     client: &RelayClient,
@@ -220,20 +216,27 @@ pub(super) async fn start(
     let home = &host.home;
     let id = target.database_id.clone();
     let ctx = Ctx { host, target };
-    // A mark that says `replacing` while the installed snapshot marker still waits beside
-    // the store: the move did not begin, so the store is the old one. It is the truth, and
-    // the catch-up starts again from it.
+    // A staged layout marker means the move never began. The old store is authoritative.
     let found = match read_mark(home, &id)? {
-        Some(Mark::Replacing { .. })
+        Some(Mark::Replacing { own, .. })
             if place
                 .staging()
                 .join(fold_db::storage::disk_pack::LAYOUT_FILE)
                 .exists() =>
         {
-            Some(Mark::Behind {
-                cause: None,
-                at_ms: now_ms(),
-            })
+            // The old store can itself be partway through replaying its own
+            // writes. Resume that replay before deciding whether it is current.
+            let prior = match own {
+                Some(own) => Mark::Applying {
+                    through: own.head.seq,
+                },
+                None => Mark::Behind {
+                    cause: None,
+                    at_ms: now_ms(),
+                },
+            };
+            write_mark(host, &id, &prior)?;
+            Some(prior)
         }
         found => found,
     };
@@ -241,15 +244,13 @@ pub(super) async fn start(
     if let Some(mark) = &found {
         show(host, &id, mark);
     }
-    match found {
+    let applying = match found {
         Some(Mark::Applying { through }) => match finish(&ctx, client, through).await {
             // A newer snapshot passed this store too. Its own stream is whole in it.
-            Err(error) if behind(&error) => {}
+            Err(error) if behind(&error) => Some(through),
             done => return done,
         },
-        // The open of the store moved the installed files in: the store holds the snapshot.
-        // Preserve `Mark::Replacing` on adoption failure so `own` (stream head + unsent spool)
-        // and the fail-closed restart guard stay intact until adoption succeeds.
+        // Preserve the kept stream and restart guard until adoption succeeds.
         Some(Mark::Replacing {
             own,
             base: Some(base),
@@ -268,115 +269,62 @@ pub(super) async fn start(
             mark::replacing_failed(host, &id, &error);
             return Err(error);
         }
-        Some(Mark::Behind { .. }) => {}
-        None => {
-            if !*ask {
-                return Ok(());
-            }
-            match incoming::reads_behind(&ctx, client, ASK).await {
-                Ok(Some(true)) => {}
-                Ok(Some(false)) => return Ok(()),
-                Ok(None) => {
-                    tracing::warn!(target: "lastdbd::log_sync", database = %id, "the relay did not answer in time whether a database is behind; the start asks for no other database");
-                    *ask = false;
-                    return Ok(());
-                }
-                Err(error) => {
-                    tracing::warn!(target: "lastdbd::log_sync", database = %id, %error, "the relay did not say whether a database is behind");
-                    return Ok(());
-                }
-            }
-        }
-    }
-    // A start that stops before it ends leaves a cause, so the running node does not restart
-    // for this mark again at once.
-    let unfinished = Mark::Behind {
-        cause: Some(UNFINISHED.to_owned()),
-        at_ms: now_ms(),
+        None if !*ask => return Ok(()),
+        _ => None,
     };
-    write_mark(host, &id, &unfinished)?;
-    if let Err(cause) = prepare(&ctx, client, place).await {
-        // The store is the one the node had. It serves it, and the mark says why.
-        let mark = Mark::Behind {
-            cause: Some(cause.clone()),
-            at_ms: now_ms(),
-        };
-        write_mark(host, &id, &mark)?;
+    let gap = match incoming::reads_behind(&ctx, client, ASK, applying.is_some()).await {
+        Ok(incoming::Probe::Behind(gap)) => gap,
+        Ok(incoming::Probe::Current) => {
+            if applying.is_none() && matches!(found, Some(Mark::Behind { .. })) {
+                mark::clear(host, &id)?;
+            }
+            return Ok(());
+        }
+        Ok(incoming::Probe::TimedOut) => {
+            *ask = false;
+            return Ok(());
+        }
+        Err(error) => {
+            tracing::warn!(target: "lastdbd::log_sync", database = %id, %error, "could not check for missing logs");
+            return Ok(());
+        }
+    };
+    // Preserve the own replay boundary on every unsuccessful attempt.
+    write_mark(host, &id, &pending(applying, UNFINISHED.to_owned()))?;
+    if let Err(cause) = prepare(&ctx, client, place, gap).await {
+        write_mark(host, &id, &pending(applying, cause.clone()))?;
         return Err(cause);
     }
-    hand_over(host, &id, place)
+    hand_over(host, &id, place, applying)
 }
 
-/// The start of the refusal of a snapshot that would move a database back.
-const ROLLBACK: &str = "the snapshot would move this database back";
-
-/// The rollback check of a restore: a snapshot never moves a database back. It is refused when
-/// its snapshot sequence is below the one this device already installed or published (the
-/// `snapshot-known.json` record of the same relay), or when it holds any stream other than the
-/// creation stream and this device's own behind the head row this store applied. The own stream is
-/// kept apart (`keep`) and its check follows. A device with no store and no record (a fresh
-/// device) has nothing to compare: the check passes.
-async fn refuse_rollback(
-    ctx: &Ctx<'_>,
-    base: &super::snapshot_restore::SnapshotBase,
-) -> Result<(), String> {
-    let origin = super::snapshot_known::origin(&base.relay);
-    let floor = super::snapshot_known::known_checked(&ctx.host.home, &ctx.database_id)?
-        .filter(|status| status.relay.as_deref() == Some(origin.as_str()))
-        .and_then(|status| status.seq)
-        .unwrap_or(0);
-    // A proof build stands in for a device that holds a newer snapshot than the relay serves.
-    #[cfg(feature = "proof-future-label")]
-    let floor = floor.max(crate::log_sync::proof_future::known_snapshot(
-        ctx.host,
-        &ctx.database_id,
-    ));
-    if base.seq < floor {
-        return Err(format!(
-            "{ROLLBACK}: the relay's newest snapshot is {}, and this device already holds \
-             snapshot {floor}",
-            base.seq
-        ));
+fn pending(applying: Option<u64>, cause: String) -> Mark {
+    match applying {
+        Some(through) => Mark::Applying { through },
+        None => Mark::Behind {
+            cause: Some(cause),
+            at_ms: now_ms(),
+        },
     }
-    let heads = ctx
-        .runtime
-        .stream_head_rows()
-        .await
-        .map_err(|error| format!("the stream heads could not be read: {error}"))?;
-    let creation = format!("{}:{}", ctx.owner_hex, ctx.creation_device_hex);
-    for (stream, head) in &heads {
-        if head.seq == 0 || *stream == creation || *stream == ctx.own_stream {
-            continue;
-        }
-        let held = base.through_of(stream).unwrap_or(0);
-        if held < head.seq {
-            return Err(format!(
-                "{ROLLBACK}: the snapshot holds stream {stream} through {held}, and this store \
-                 applied it through {}",
-                head.seq
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// Steps 1 and 2: install the newest snapshot beside the store, and keep the own stream. Then
 /// the mark says `replacing`.
-async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(), String> {
+async fn prepare(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    place: &Place,
+    gap: incoming::Gap,
+) -> Result<(), String> {
     let id = ctx.database_id.as_str();
     let staged = place.staging();
     manifest::remove_tree(&staged)
         .map_err(|error| format!("remove an earlier restore of this database: {error}"))?;
     let streams = client.all_streams(id).await?;
-    let Some(base) =
-        install_database_snapshot(&staged, &SnapshotStream::from_ctx(ctx), client, &streams)
-            .await?
-    else {
-        return Err(format!(
-            "{BEHIND_THE_TRIM}: the relay holds no snapshot of this database"
-        ));
-    };
-    refuse_rollback(ctx, &base).await?;
+    let stream = SnapshotStream::from_ctx(ctx);
+    let verified = gap.discover(&stream, client, &streams).await?;
+    let base = install_verified(&staged, &stream, client, verified, None).await?;
+    rollback::refuse_rollback(ctx, &base).await?;
     let relay = streams
         .iter()
         .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex));

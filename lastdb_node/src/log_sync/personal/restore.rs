@@ -38,6 +38,86 @@ pub struct RestoreReport {
     pub snapshot: Option<SnapshotBase>,
 }
 
+/// Only the tail reader can request another attempt. A plain 410, a missing
+/// attachment, or a failed snapshot download never gets here.
+struct CoveredGap {
+    database: String,
+    creation: String,
+    stream: String,
+    through: u64,
+    selected: Vec<(String, u64)>,
+}
+
+impl CoveredGap {
+    fn check(&self, reports: &[RestoreReport]) -> Result<(), String> {
+        for (id, floor) in &self.selected {
+            let Some(report) = reports.iter().find(|report| report.database_id == *id) else {
+                return Err(format!("database {id} disappeared during restore"));
+            };
+            let base = report.snapshot.as_ref();
+            if base.map_or(0, |snapshot| snapshot.seq) < *floor {
+                return Err(format!(
+                    "the snapshot of database {id} moved back during restore"
+                ));
+            }
+            if id == &self.database
+                && !base.is_some_and(|snapshot| {
+                    snapshot.seq > *floor
+                        && snapshot.creation_entry_id() == self.creation
+                        && snapshot
+                            .through_of(&self.stream)
+                            .is_some_and(|seq| seq >= self.through)
+                })
+            {
+                return Err(format!(
+                    "no newer snapshot covers the missing log of database {id}"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl RestoreReport {
+    /// CLI-only staging. Reuse the same device after a concurrent trim, but
+    /// never reopen the partial store. Only the caller publishes a complete home.
+    #[doc(hidden)]
+    pub async fn restore_staged<S: AsRef<Path>>(
+        seed: &[u8; 32],
+        relay_url: &str,
+        ids: &[String],
+        create: impl Fn() -> Result<S, String>,
+    ) -> Result<(S, Vec<Self>), String> {
+        let staged = create()?;
+        require_fresh(staged.as_ref())?;
+        let device = crate::device_identity::device_id(staged.as_ref())?;
+        let mut retry = None;
+        let result = restore_attempt(staged.as_ref(), seed, relay_url, ids, &mut retry).await;
+        let Some(gap) = retry else {
+            return result.map(|reports| (staged, reports));
+        };
+        let path = staged.as_ref().to_owned();
+        drop(staged);
+        if path.try_exists().unwrap_or(true) {
+            return Err("cannot remove the interrupted restore home".into());
+        }
+        let fresh = create()?;
+        require_fresh(fresh.as_ref())?;
+        let sync = fresh.as_ref().join(disk_format::layout::LOG_SYNC_DIR);
+        if sync.try_exists().unwrap_or(true) {
+            return Err("restore needs a new device directory".into());
+        }
+        crate::profile::private_fs::write_private(
+            &sync.join(disk_format::layout::LOG_SYNC_DEVICE_FILE),
+            format!("{device}\n").as_bytes(),
+        )
+        .map_err(|_| "cannot preserve the restore device")?;
+        let reports = restore_databases(fresh.as_ref(), seed, relay_url, ids).await?;
+        gap.check(&reports)?;
+        Ok((fresh, reports))
+    }
+}
+
 /// Why a restore found no database of this id.
 fn none_held(id: &str) -> String {
     format!(
@@ -100,6 +180,16 @@ pub async fn restore_databases(
     relay_url: &str,
     ids: &[String],
 ) -> Result<Vec<RestoreReport>, String> {
+    restore_attempt(home, seed, relay_url, ids, &mut None).await
+}
+
+async fn restore_attempt(
+    home: &Path,
+    seed: &[u8; 32],
+    relay_url: &str,
+    ids: &[String],
+    retry: &mut Option<CoveredGap>,
+) -> Result<Vec<RestoreReport>, String> {
     require_fresh(home)?;
     let default = crate::personal_identity::database_id(seed);
     let mut inventory = super::recovery_inventory::Inventory::new();
@@ -144,8 +234,11 @@ pub async fn restore_databases(
     }
     crate::host::owned::register_for_restore(home, seed, &ids, &inventory)?;
     let host = Host::boot_for_restore(home).await?;
-    let restored = restore_each(&host, relay_url, &ids, bases, absent, retired).await;
+    let restored = restore_each(&host, relay_url, &ids, bases, absent, retired, retry).await;
     let closed = host.shutdown_databases().await;
+    if closed.is_err() {
+        *retry = None;
+    }
     let reports = restored?;
     closed?;
     Ok(reports)
@@ -158,10 +251,17 @@ async fn restore_each(
     bases: Vec<Option<SnapshotBase>>,
     personal_absent: bool,
     personal_retired: bool,
+    retry: &mut Option<CoveredGap>,
 ) -> Result<Vec<RestoreReport>, String> {
     let mut reports = Vec::with_capacity(ids.len());
+    let mut selected = ids
+        .iter()
+        .zip(&bases)
+        .map(|(id, base)| (id.clone(), base.as_ref().map_or(0, |snapshot| snapshot.seq)))
+        .collect::<Vec<_>>();
     for (id, base) in ids.iter().zip(bases) {
         if personal_retired && id == host.owned.default_id() {
+            selected.retain(|(name, _)| name != id);
             continue;
         }
         let database = opened(host, id).await?;
@@ -169,11 +269,18 @@ async fn restore_each(
         // siblings. Leave the local default empty and report only recovered IDs.
         let default =
             personal_absent && id == host.owned.default_id() && ids.len() > 1 && base.is_none();
-        match restore_one(host, relay_url, &database, base).await {
+        match restore_one(host, relay_url, &database, base, retry).await {
             Err(error) if default && error == none_held(id) => {
+                selected.retain(|(name, _)| name != id);
                 tracing::warn!("personal backup absent, restoring owned databases without it");
             }
-            result => reports.push(result?),
+            Err(error) => {
+                if let Some(gap) = retry {
+                    gap.selected = selected;
+                }
+                return Err(error);
+            }
+            Ok(report) => reports.push(report),
         }
     }
     Ok(reports)
@@ -204,6 +311,7 @@ async fn restore_one(
     relay_url: &str,
     database: &Database,
     base: Option<SnapshotBase>,
+    retry: &mut Option<CoveredGap>,
 ) -> Result<RestoreReport, String> {
     let client = RelayClient::for_host(host, relay_url)?;
     let creation = turn::creation_of(host, &client, database)
@@ -226,7 +334,8 @@ async fn restore_one(
         adopt(&ctx, base, None).await?;
     }
     cited::keep_creation(&database.store, &creation).await?;
-    let (_, applied) = match incoming::receive(&ctx, &client, false).await {
+    let mut gap = None;
+    let (_, applied) = match incoming::receive_for_restore(&ctx, &client, &mut gap).await {
         Ok(received) => received,
         Err(error) if unpublished_default(host, database, base.is_none(), &error) => {
             return Ok(empty_report(&database.id));
@@ -234,7 +343,17 @@ async fn restore_one(
         Err(error) if is_unborn_403(&error) => return Err(none_held(&database.id)),
         Err(error) => return Err(error),
     };
-    let applied = applied?;
+    let applied = applied.inspect_err(|_| {
+        if let Some((stream, through)) = gap {
+            *retry = Some(CoveredGap {
+                database: database.id.clone(),
+                creation: creation.id().to_hex(),
+                stream,
+                through,
+                selected: Vec::new(),
+            });
+        }
+    })?;
     Ok(RestoreReport {
         database_id: database.id.clone(),
         replayed: applied.entries,

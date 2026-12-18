@@ -42,9 +42,12 @@ mod data;
 #[cfg(feature = "direct-r2-dev")]
 pub(in crate::log_sync::personal) mod direct;
 mod file;
+mod gap;
 mod merge;
 mod own;
 use data::{apply_data, DataStep};
+use gap::ReadFailure;
+pub(super) use gap::{Gap, Probe};
 pub(super) use own::{apply_spooled, reads_behind};
 
 /// What one run applied.
@@ -98,7 +101,7 @@ async fn run(
     client: &RelayClient,
     streams: &[RelayStream],
     own: bool,
-) -> Result<Applied, String> {
+) -> Result<Applied, ReadFailure> {
     file::clear_orphaned_incoming(ctx);
     // This device's own entries are in its store already, with their rows: a
     // member's proposal leaves its cited stub in the commit that signs it.
@@ -129,10 +132,10 @@ async fn run(
                 continue;
             }
             if held.seq == stream.head_seq && held.hash != stream.head_entry_id {
-                return Err(format!(
+                return Err(ReadFailure::Other(format!(
                     "the relay's entry {} of a stream differs from the applied one",
                     held.seq
-                ));
+                )));
             }
             applied.tip = applied.tip.max(held.seq);
         }
@@ -160,17 +163,33 @@ type ReceiveResult = Result<(Vec<RelayStream>, Result<Applied, String>), String>
 /// Apply what the relay holds of a database: the owner's streams, and the streams of every
 /// member a grant let propose. Returns the last listing with what the read applied or why it
 /// stopped, so a caller can send on that listing after a failed read. `Err` when the relay
-/// gave no listing at all.
+/// gave no listing or a missing range could not be verified.
 #[inline(never)]
 pub(super) fn receive<'a>(
     ctx: &'a Ctx<'_>,
     client: &'a RelayClient,
     own: bool,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ReceiveResult> + Send + 'a>> {
-    Box::pin(receive_inner(ctx, client, own))
+    Box::pin(receive_inner(ctx, client, own, None))
 }
 
-async fn receive_inner(ctx: &Ctx<'_>, client: &RelayClient, own: bool) -> ReceiveResult {
+/// A fresh restore may retry in a new staging directory when a signed
+/// snapshot covers the exact range that went missing during replay.
+pub(super) async fn receive_for_restore(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    covered: &mut Option<(String, u64)>,
+) -> ReceiveResult {
+    *covered = None;
+    Box::pin(receive_inner(ctx, client, false, Some(covered))).await
+}
+
+async fn receive_inner(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    own: bool,
+    covered: Option<&mut Option<(String, u64)>>,
+) -> ReceiveResult {
     let mut total = Applied::default();
     let mut streams: Option<Vec<RelayStream>> = None;
     for _ in 0..PASSES {
@@ -185,7 +204,15 @@ async fn receive_inner(ctx: &Ctx<'_>, client: &RelayClient, own: bool) -> Receiv
         };
         let pass = match Box::pin(run(ctx, client, &listed.streams, own)).await {
             Ok(pass) => pass,
-            Err(error) => return Ok((listed.streams, Err(error))),
+            Err(ReadFailure::Other(error)) => return Ok((listed.streams, Err(error))),
+            Err(ReadFailure::Missing(gap)) => {
+                // Never send, sweep or restart based on an unverified gap.
+                gap.require_snapshot(ctx, client).await?;
+                if let Some(position) = covered {
+                    *position = Some(gap.position());
+                }
+                return Ok((listed.streams, Err(gap.behind())));
+            }
         };
         streams = Some(listed.streams);
         total.entries += pass.entries;
