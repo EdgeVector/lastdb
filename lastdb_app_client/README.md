@@ -70,24 +70,89 @@ Add a released version to your Cargo dependencies and commit the app's
 `LASTDB_APP` and `LASTDB_SOCKET_PATH` to the process. Without
 `LASTDB_SOCKET_PATH`, the app client uses `<LASTDB_HOME or ~/.lastdb>/apps.sock`.
 
-```rust
-use lastdb_app_client::lastdb_api::{KeyInput, ReadByKey, SchemaName, WriteCreate};
-use lastdb_app_client::{AppClient, CallOptions, FieldValues, ReadItem, ReadRequest, WriteItem, WriteRequest};
+## Write and read a record
 
-let client = AppClient::connect("my-app")?;
-let key = KeyInput::new("n1".into());
-let record = FieldValues(serde_json::from_str(r#"{"text":"hi"}"#)?);
-// The contract types are #[non_exhaustive]: build each with `new`, then set optional fields.
-let schema = SchemaName("my/Note".into());
-client.write(
-    &WriteRequest::new(vec![WriteItem::Create(WriteCreate::new(schema.clone(), key.clone(), record))]),
-    &CallOptions::NONE,
-)?;
-let reply = client.read(
-    &ReadRequest::new(vec![ReadItem::ByKey(ReadByKey::new(schema, key))]),
-    &CallOptions::NONE,
-)?;
+Follow [Create an app and write a record](https://github.com/EdgeVector/lastdb/blob/main/docs/develop-app.md#create-an-app-and-write-a-record)
+through `lastdb dev install owner .`. Leave the session running and the starter
+schema unchanged. In the `notes-demo` directory, create a Rust binary that
+uses the same installed app and its `notes-demo/Note` schema.
+
+```sh
+cargo new --bin --vcs none notes-rust
+(cd notes-rust && cargo add lastdb_app_client@=7.14.0 serde_json@1)
 ```
+
+Replace `notes-rust/src/main.rs` with the following program. The launcher supplies
+the app ID in `LASTDB_APP` and the app socket in `LASTDB_SOCKET_PATH`. The
+argument to `connect` names the client in `X-LastDB-Client`.
+
+```rust
+use lastdb_app_client::lastdb_api::{
+    FieldValues, KeyInput, ReadByKey, ReadItem, ReadKeyList, ReadRequest, ReadResult, SchemaName,
+    WriteCreate, WriteItem, WriteReply, WriteRequest,
+};
+use lastdb_app_client::{AppClient, CallOptions};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = AppClient::connect("notes-demo")?;
+    client.check_version()?;
+    let schema = SchemaName("notes-demo/Note".into());
+    let id = std::env::args().nth(1).ok_or("supply an unused note ID")?;
+    let key = KeyInput::new(id.clone());
+    let mut fields = serde_json::Map::new();
+    fields.insert("note_id".into(), id.into());
+    fields.insert("note_text".into(), "Hello LastDB".into());
+    let create = WriteCreate::new(schema.clone(), key.clone(), FieldValues(fields));
+    let write = WriteRequest::new(vec![WriteItem::Create(create)]);
+    if !matches!(
+        client.write(&write, &CallOptions::NONE)?,
+        WriteReply::Applied(_)
+    ) {
+        return Err("expected the local write to apply".into());
+    }
+
+    let mut page = ReadKeyList::new(schema.clone());
+    page.limit = Some(10);
+    let read = ReadRequest::new(vec![
+        ReadItem::ByKey(ReadByKey::new(schema, key)),
+        ReadItem::KeyList(page),
+    ]);
+    let reply = client.read(&read, &CallOptions::NONE)?;
+    for result in &reply.results {
+        if let ReadResult::Error(reply) = result {
+            return Err(format!("{:?} {}", reply.error.code, reply.error.message).into());
+        }
+    }
+    let [ReadResult::Records(records), ReadResult::Keys(keys)] = reply.results.as_slice() else {
+        return Err("expected a record page and a key page".into());
+    };
+    let note = records.records.first().ok_or("note not found")?;
+    let text = note
+        .record
+        .0
+        .get("note_text")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing note_text")?;
+    println!("{text}");
+    println!("First page of keys: {:?}", keys.keys);
+    Ok(())
+}
+```
+
+Build the binary, then run it through the app launcher from `notes-demo`.
+
+```sh
+cargo build --manifest-path notes-rust/Cargo.toml
+lastdb dev exec --as-app notes-demo owner -- ./notes-rust/target/debug/notes-rust rust-example
+```
+
+The program prints `Hello LastDB` and the first page of primary keys. Use
+a new ID in place of `rust-example` each time because `Create` requires
+an unused key. To read another page, pass the returned `next_cursor` as
+the next key list's `cursor`. See the [app API](https://github.com/EdgeVector/lastdb/blob/main/docs/app-api.md#read)
+for the request and response shapes. Run `lastdb dev down` when done.
+
+## Request options and child sockets
 
 A route that reads `Idempotency-Key` takes it in `CallOptions { idempotency_key: Some(..), ..CallOptions::NONE }`.
 
