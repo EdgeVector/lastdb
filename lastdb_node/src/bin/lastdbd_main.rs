@@ -23,6 +23,10 @@ use tracing::Instrument;
     version = env!("FOLDDB_BUILD_VERSION")
 )]
 struct Cli {
+    /// Stage one disposable DEV writer in a new directory and wait for approval.
+    #[cfg(feature = "direct-r2-dev")]
+    #[arg(long, conflicts_with_all = ["data_dir", "socket_path", "accepted_home_format"])]
+    direct_r2_dev: Option<PathBuf>,
     #[arg(long)]
     data_dir: Option<PathBuf>,
     #[arg(long)]
@@ -320,6 +324,10 @@ fn run() -> Result<(), String> {
     if cli.accepted_home_format {
         return print_accepted_home_format().map_err(|e| e.to_string());
     }
+    #[cfg(feature = "direct-r2-dev")]
+    if let Some(root) = cli.direct_r2_dev {
+        return lastdb_node::exec::ephemeral_r2::run(&root);
+    }
     let home = host::resolve_home(cli.data_dir)?;
     let _sentry = host::init_daemon_logging(&home).map_err(|e| e.to_string())?;
     let warm = fold_db::resident::init_core_warm_bytes_from_env()?;
@@ -345,13 +353,8 @@ fn run() -> Result<(), String> {
     serve_node(rt, &home, cli.socket_path)
 }
 
-/// `lastdbd --accepted-home-format`: print this build's home format and its minimum reader
-/// format (`format=<n>` then `min_reader=<n>`, each with a line feed). A home opens when its
-/// `min_reader` is at most `format`, and a home whose `writer` is below this `min_reader`
-/// still holds an older shape: `lastdb upgrade` refuses that build. `main` answers the flag
-/// as the first argument before logging, the home, any lock and the environment are touched,
-/// so it works while another node serves the home. `run` answers it in any other position,
-/// so the flag never boots a node.
+/// The updater reads both format bounds without opening a home or taking its lock.
+/// Answer the leading flag before logging and every other position before boot.
 fn print_accepted_home_format() -> std::io::Result<()> {
     use fold_db::storage::disk_pack::{ACCEPTED_HOME_FORMAT_BYTES, HOME_MIN_READER};
     use std::io::Write;

@@ -104,6 +104,15 @@ polling, reconciliation and recovery. Verify consecutive file indexes with
 unequal mutation counts, stop at a genuine miss, and compare restored
 positions with the writers' confirmed positions.
 
+Tom also requested a one-device first step on December 17. The opt-in
+`lastdbd --direct-r2-dev` command stages a new disposable owner, one snapshot
+and one record. Public CI builds can only stage offline. The protected DEV
+workflow in the private infrastructure repository can build the daemon from
+reviewed main for one approved local run. Verify the run and artifact before
+binding its new owner. Publish once, restore into an empty home on that Mac
+and compare the record and file position. This leaves the multi-device
+milestone separate and changes no installed service.
+
 Keep all credentials in the approved secret system. No primary or existing
 home, customer data, production access, live load, pruning, release changes
 or additional test targets are authorized by this scope.
