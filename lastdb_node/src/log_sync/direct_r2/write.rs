@@ -161,7 +161,7 @@ impl DirectWriter {
             CloudLogAnswer::Upload { upload } => {
                 relay_transfer::validate_presigned_url(self.admission.relay.as_str(), &upload.url)?;
                 let url = Url::parse(&upload.url).map_err(|_| "invalid direct R2 PUT target")?;
-                qualification::validate_lease(&url, &upload, &begin, &STANDARD.encode(&digest))?;
+                qualification::validate_lease(&url, &upload, &begin, &STANDARD.encode(digest))?;
                 if let Some(etag) = self.send_upload(&upload, bytes).await? {
                     return Ok(WriteOutcome::Uploaded(WriteReceipt {
                         bytes: begin.bytes,
