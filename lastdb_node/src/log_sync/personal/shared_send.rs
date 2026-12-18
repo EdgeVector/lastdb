@@ -3,12 +3,29 @@
 //! Queued proposals and direct writes use the same signed spool. If the current
 //! grant no longer permits the write, keep it queued and report the refusal.
 
-use mutation_log::Operation;
+use mutation_log::{Operation, SignedEntry};
 
 use super::{cited, outgoing, Ctx};
 use crate::host::cloud_sync::BlockedUploadStatus;
 use crate::log_sync::publish_state;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
+
+/// A member may send a data segment only when each signed entry is admitted.
+/// Other operations still use the ordinary individual append checks.
+pub(super) async fn authorize_segments(
+    ctx: &Ctx<'_>,
+    entries: &[SignedEntry],
+) -> Result<(), String> {
+    let book = cited::grant_book(&ctx.store).await?;
+    for entry in entries {
+        if matches!(entry, SignedEntry::Data { .. })
+            && !ctx.admits(&book, Operation::Deposit(entry))
+        {
+            return Err("the current grant does not permit a queued data entry".into());
+        }
+    }
+    Ok(())
+}
 
 /// Send the signed entries of the replica, and keep its publish report.
 pub(super) async fn member(

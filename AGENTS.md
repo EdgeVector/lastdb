@@ -82,6 +82,22 @@ add tests or test coverage requirements. Use format, syntax, type, lint, and
 product build checks. The only test-like checks are the CI product operations
 below; each one is limited to the files it names.
 
+### Hosted DEV database logs (Tom, 2026-12-18)
+
+Tom requested one relay for personal, organization and shared databases.
+Keep the signed grants and proposal rules. On the configured hosted DEV
+endpoint, upload database snapshots and each stream's cloud logs to R2
+through the same signed upload and confirmation process. Attachments stay
+on the existing file route. A new DEV database needs no private-only mode,
+storage key or per-owner enrollment. Preserve previously bound storage and
+never silently convert a marked home.
+
+Use disposable DEV nodes and synthetic records to verify owner, writer,
+submitter, reader and recovery behavior. Verify storage placement as well
+as record delivery. Keep PR jobs offline, preserve the primary and leave
+production and releases alone. The isolated proof rules below apply to
+the earlier marked-home format and its dedicated commands.
+
 ### Scoped extension for isolated direct R2 owner recovery (2026-12-17)
 
 The approved operation uses the `direct-r2-dev` feature and generated data.

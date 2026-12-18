@@ -121,7 +121,16 @@ impl RelayClient {
         request: &E::Request,
         placement: Option<(&'static str, &'static str)>,
     ) -> Result<(E::Answer, bool), CallError> {
-        let path = E::ROUTE.path();
+        self.call_at::<E>(request, E::ROUTE.path(), placement).await
+    }
+
+    /// Sign the request for the actual path used, including the DEV log upload route.
+    pub(in crate::log_sync) async fn call_at<E: Endpoint>(
+        &self,
+        request: &E::Request,
+        path: &'static str,
+        placement: Option<(&'static str, &'static str)>,
+    ) -> Result<(E::Answer, bool), CallError> {
         let database_id = E::database_id(request);
         self.permanent
             .lock()

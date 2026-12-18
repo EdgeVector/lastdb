@@ -4,6 +4,10 @@
 //! magic: `"LDBSEG01" ‖ count × (length(4, big-endian) ‖ frame)`. The frames are the exact bytes
 //! their writer signed. Each frame is at most [`MAX_SEGMENT_FRAME_BYTES`].
 
+mod data;
+
+pub use data::*;
+
 use app_identity_crypto::hex_lower;
 use mutation_log::{EntryReadError, FrameError, SignedEntry};
 use sha2::{Digest, Sha256};

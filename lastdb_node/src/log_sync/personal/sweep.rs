@@ -259,7 +259,11 @@ async fn pass(
     turn: &mut SweepTurn<'_>,
 ) -> Result<Pass, String> {
     let client = counter.client;
-    let fence_members = cited::grant_book(&ctx.store).await?.state().has_writer();
+    let book = cited::grant_book(&ctx.store).await?;
+    // Hosted DEV stores proposals in segments too, so even a submit-only
+    // member can name a blob that the sweep must retain and fence.
+    let fence_members =
+        book.state().has_writer() || (client.uses_dev_log_put() && !book.proposers().is_empty());
     let streams = client
         .sweep_streams(&ctx.database_id, &ctx.owner_hex, fence_members)
         .await?;

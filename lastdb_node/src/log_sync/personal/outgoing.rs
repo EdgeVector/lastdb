@@ -34,7 +34,7 @@ use fold_db::storage::disk_backup::accepted::{
 use fold_db::storage::disk_pack::PackRuntime;
 use mutation_log::SignedEntry;
 
-use super::{apply, normalize_error, Ctx};
+use super::{apply, normalize_error, shared_send, Ctx};
 use crate::host::cloud_sync::BlockedUploadStatus;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::log_sync::send::{self, Transport};
@@ -348,12 +348,17 @@ async fn finish(
         .iter()
         .map(|f| (f.sha256.as_str(), f.path.as_path()))
         .collect();
+    let owner = ctx.may(mutation_log::Operation::DepositSegment);
+    let member_segments = !owner && client.uses_dev_log_put();
+    if member_segments {
+        shared_send::authorize_segments(ctx, &batch.entries).await?;
+    }
     send::send_batch(
         client,
         &ctx.database_id,
         &batch.entries,
         &files,
-        if ctx.may(mutation_log::Operation::DepositSegment) {
+        if owner || member_segments {
             Transport::SegmentAfter(*relay_head)
         } else {
             Transport::Inline

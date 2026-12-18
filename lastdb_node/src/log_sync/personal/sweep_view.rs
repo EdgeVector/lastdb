@@ -268,10 +268,12 @@ impl TailReader<'_, '_> {
                         time: Some(time),
                         halted: false,
                     };
-                    if !matches!(
-                        &item.entry,
-                        SignedEntry::Data { body, .. } if body.stream == StreamKind::Proposal
-                    ) {
+                    if self.client.uses_dev_log_put()
+                        || !matches!(
+                            &item.entry,
+                            SignedEntry::Data { body, .. } if body.stream == StreamKind::Proposal
+                        )
+                    {
                         self.tail
                             .named
                             .extend(named_blobs(&item.entry).iter().map(Hex32::to_hex));
