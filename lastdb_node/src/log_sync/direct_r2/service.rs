@@ -2,8 +2,8 @@
 //! The host lock excludes another daemon. Setup finishes before socket writes.
 
 use super::{
-    persist_new, stage_dev_native_genesis, DevDriver, DevDriverConfig, DevPaths, DevSchedule,
-    DirectRead, DirectWriter, OwnerProgress,
+    persist_new, DevDriver, DevDriverConfig, DevPaths, DevSchedule, DirectRead, DirectWriter,
+    OwnerProgress,
 };
 use crate::host::{databases::KeySource, Host};
 use crate::log_sync::{personal, relay::RelayClient};
@@ -187,9 +187,11 @@ pub(crate) async fn prepare(host: &Host, relay: &str, bucket: &str) -> Result<De
                 revision: 1,
                 streams: vec![writer.clone()],
             };
-            let staged = stage_dev_native_genesis(host, id, &roster, &paths, &journal).await?;
+            let staged =
+                personal::direct_snapshot::owner::stage(host, id, &roster, &paths, &journal)
+                    .await?;
             confirm_creation(host, relay, id, &creation).await?;
-            staged.publish_owner(&write, &read).await?;
+            staged.publish(&write, &read).await?;
         }
     }
     let mut driver = DevDriver::open(DevDriverConfig {
@@ -200,7 +202,7 @@ pub(crate) async fn prepare(host: &Host, relay: &str, bucket: &str) -> Result<De
         paths,
         schedule: DevSchedule::default(),
         signing_key,
-        content_key: crate::host::owned::content_encryption_key(&seed, id)?,
+        content_key: *crate::host::owned::content_encryption_key(&seed, id)?,
     })?;
     if enrolled {
         driver.resume_writer(writer);

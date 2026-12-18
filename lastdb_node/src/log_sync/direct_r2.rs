@@ -1,6 +1,7 @@
 //! Explicit DEV personal sync. The daemon runs one transport for its home.
 
 mod driver;
+pub(in crate::log_sync) mod facts;
 pub(in crate::log_sync) mod lookup;
 mod metadata;
 pub(in crate::log_sync) mod metrics;

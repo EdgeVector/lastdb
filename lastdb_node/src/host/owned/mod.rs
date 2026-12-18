@@ -81,6 +81,7 @@ pub(crate) struct Entry {
 }
 
 pub(crate) enum OwnedError {
+    DirectR2,
     InvalidName,
     SelectorInUse,
     AlreadyRegistered,
@@ -92,6 +93,10 @@ impl OwnedError {
     pub(crate) fn code(self) -> (ErrorCode, String) {
         let fixed = |code, message: &str| (code, message.to_owned());
         match self {
+            Self::DirectR2 => fixed(
+                ErrorCode::PermissionDenied,
+                "direct R2 supports only the private default database without relay management",
+            ),
             Self::InvalidName => fixed(ErrorCode::InvalidRequest, "invalid database name"),
             Self::SelectorInUse => fixed(
                 ErrorCode::InvalidRequest,
@@ -231,6 +236,15 @@ impl Tables {
 }
 
 impl Host {
+    /// Direct sync can resume only a single private default database. Refuse
+    /// relay operations before creating any local or remote state for them.
+    pub(crate) fn require_relay_database_management(&self) -> Result<(), OwnedError> {
+        if self.direct_r2 {
+            return Err(OwnedError::DirectR2);
+        }
+        Ok(())
+    }
+
     /// The store of the database this request runs in: the one it named, or the default
     /// one when it named none. `Err` when it named none and the default database is not
     /// open on this node.

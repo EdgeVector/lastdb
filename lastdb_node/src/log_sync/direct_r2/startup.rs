@@ -62,23 +62,31 @@ fn mark(home: &Path, database: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Enrollment {
+    signer: String,
+    owner_locator: String,
+    database: String,
+}
+
 // The operator can admit the exact device without reading its signing seed.
 // Keep even the opaque locator out of logs, arguments and shell history.
 fn enrollment(home: &Path, database: &str) -> Result<(), String> {
     let seed = crate::offline_home::read_home_identity_seed(home)?
         .ok_or("direct R2 needs a DEV home identity")?;
     let key = app_identity_crypto::SigningKey::from_bytes(&seed);
-    let scope = serde_json::json!({
-        "signer": hex_lower(&key.verifying_key().to_bytes()),
-        "owner_locator": relay_protocol::r2_sync::owner_locator(&seed),
-        "database": database,
-    });
+    let scope = Enrollment {
+        signer: hex_lower(&key.verifying_key().to_bytes()),
+        owner_locator: relay_protocol::r2_sync::owner_locator(&seed),
+        database: database.to_owned(),
+    };
     let path = home.join("direct-r2-enrollment.json");
     let error = "invalid direct R2 enrollment file";
     if !persist_new(&path, &hex_lower(&rand::random::<[u8; 32]>()), &scope)? {
         let raw =
             crate::offline_home::read_private_named(&path, 512, error, error)?.ok_or(error)?;
-        if serde_json::from_slice::<serde_json::Value>(&raw).map_err(|_| error)? != scope {
+        if serde_json::from_slice::<Enrollment>(&raw).map_err(|_| error)? != scope {
             return Err(error.into());
         }
     }

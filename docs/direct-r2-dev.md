@@ -2,8 +2,9 @@
 
 Use the CLI and daemon together from the protected main Mac build. The
 normal release still uses relay sync. Create a fresh personal DEV home
-and enroll it with the usual `lastdb cloud init` and `cloud connect --env dev`
-commands. Keep the private recovery phrase with the owner. The DEV service
+with `lastdb admin backup init --env dev --into <home> --recovery-phrase-out <home>/recovery-phrase.txt`.
+Enroll it with `lastdb --data-dir <home> cloud connect --env dev`.
+Keep the private recovery phrase with the owner. The DEV service
 must admit the owner and database. Set `LASTDB_ENV=dev`, configure the
 normal DEV endpoints and set `LASTDB_DIRECT_R2_CF_ACCOUNT` to the DEV
 provider's public account identifier. No storage key belongs on the device.
@@ -25,7 +26,7 @@ inventory, `streams` and `latest`. Only the service can replace those
 objects. Readers check each signed fact and its binding to the encrypted
 data. A collision on a bundle preserves unsent data for reconciliation.
 
-To recover, use `lastdb cloud restore --env dev --sync-mode r2` with the
+To recover, use `lastdb cloud restore --env dev --sync-mode r2 --into <new-home> --recovery-phrase-stdin` with the
 usual fresh destination and phrase on private stdin. The reader verifies
 the selected snapshot and reads consecutive files from each stream until
 it reaches a genuine miss. It publishes the new home only after confirming

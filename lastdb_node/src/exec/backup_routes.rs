@@ -61,6 +61,7 @@ async fn backup_snapshot_post(
     body: BackupSnapshotRequest,
     host: &Host,
 ) -> Result<BackupSnapshotPostReply, HostError> {
+    host.require_relay_database_management()?;
     if body.sweep && body.erase_old_backup {
         return Err(HostError::new(
             lastdb_api::ErrorCode::InvalidRequest,

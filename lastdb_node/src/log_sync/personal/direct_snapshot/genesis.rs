@@ -13,8 +13,6 @@ pub struct DevGenesisJournal {
     creation_id: String,
     generation: String,
     uploads: Vec<GenesisUpload>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    initial_stream: Option<String>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -27,13 +25,6 @@ struct GenesisUpload {
 
 // Narrow fixture limit, not the normal snapshot file limit.
 const GENESIS_LIMIT: usize = 4 * 1024 * 1024;
-
-fn first_stream(roster: &StreamRegistry) -> Option<String> {
-    match roster.streams.as_slice() {
-        [one] => Some(one.stream.clone()),
-        _ => None,
-    }
-}
 
 impl DevGenesisJournal {
     /// Stage an exact create-only publication sequence from a previously verified native cut.
@@ -132,7 +123,6 @@ impl DevGenesisJournal {
             creation_id: manifest.creation_id.clone(),
             generation,
             uploads,
-            initial_stream: first_stream(roster),
         };
         let stage_id = hex_lower(&rand::random::<[u8; 32]>());
         if !crate::log_sync::direct_r2::persist_new(path, &stage_id, &journal)? {

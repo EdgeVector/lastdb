@@ -6,10 +6,10 @@ use app_identity_crypto::{hex_lower, SigningKey};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use relay_protocol::r2_sync::{
     directory::{stream_tag, AnnouncementKind},
-    seal_object, sign_metadata, ObjectKey, RegisteredStream, StreamRegistry,
+    ObjectKey, RegisteredStream, StreamRegistry,
 };
 
-use super::{lookup, persist_new, DirectWriter, NavigationCache, OwnerProgress};
+use super::{facts, lookup, persist_new, DirectWriter, NavigationCache, OwnerProgress};
 
 pub(super) fn check_directory(
     navigation: &NavigationCache,
@@ -45,14 +45,7 @@ impl Registration<'_> {
         writer: &RegisteredStream,
         roster: &StreamRegistry,
     ) -> Result<(), String> {
-        let path = ObjectKey::streams(self.write.owner_locator(), self.database)?;
-        let proof = StreamRegistry {
-            creation_id: self.progress.creation_id.clone(),
-            generation: self.progress.generation.clone(),
-            revision: 1,
-            streams: vec![writer.clone()],
-        };
-        proof.validate()?;
+        let locator = self.write.owner_locator();
         let existing = roster
             .streams
             .iter()
@@ -62,9 +55,12 @@ impl Registration<'_> {
         }
         let sealed = match load(journal)? {
             Some(bytes) => {
+                let path = ObjectKey::streams(locator, self.database)?;
                 let owner = self.signer.verifying_key();
-                if lookup::is_directory(&bytes)
-                    || lookup::roster(&bytes, &path, self.key, &owner)? != proof
+                let proof = lookup::registration(&bytes, &path, self.key, &owner)?;
+                if proof.creation_id != self.progress.creation_id
+                    || proof.generation != self.progress.generation
+                    || &proof.writer != writer
                 {
                     return Err("direct R2 registration journal names another writer".into());
                 }
@@ -74,10 +70,15 @@ impl Registration<'_> {
                 return Err("the restored direct R2 writer stream is already in use".into());
             }
             None => {
-                let signed = sign_metadata(&path, self.signer, &proof)
-                    .map_err(|_| "cannot sign direct R2 registration")?;
-                let bytes = seal_object(&path, self.key, &signed, rand::random())
-                    .map_err(|_| "cannot seal direct R2 registration")?;
+                let bytes = facts::seal_registration(
+                    self.signer,
+                    self.key,
+                    locator,
+                    self.database,
+                    &self.progress.creation_id,
+                    &self.progress.generation,
+                    writer,
+                )?;
                 let id = hex_lower(&rand::random::<[u8; 32]>());
                 if !persist_new(journal, &id, &STANDARD.encode(&bytes))? {
                     return Err("direct R2 registration appeared concurrently".into());
