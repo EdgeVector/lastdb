@@ -9,6 +9,20 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::{atomic::AtomicBool, Arc};
 
+mod target;
+pub(super) use target::{pin_target, resolve_target};
+
+fn explicit_dev_environment() -> bool {
+    ["LASTDB_ENV", "LASTDB_CLOUD_ENV"].iter().all(|name| {
+        std::env::var_os(name).is_none_or(|value| {
+            value
+                .to_str()
+                .and_then(|s| Environment::try_from_str(s.trim()).ok())
+                == Some(Environment::Dev)
+        })
+    }) && Environment::from_env_or_pinned() == Some(Environment::Dev)
+}
+
 /// Live service access is compiled only into the protected DEV build.
 /// A PR build cannot turn on this transport using runtime environment variables.
 ///
@@ -29,7 +43,7 @@ pub fn require_dev_build() -> Result<(), String> {
         || option_env!("GITHUB_WORKFLOW_REF")
             != Some("EdgeVector/lastdb/.github/workflows/direct-r2-mac.yml@refs/heads/main")
         || env!("FOLDDB_BUILD_VERSION") != format!("bench-{sha}-direct-r2-{run}-{attempt}")
-        || std::env::var("LASTDB_ENV").as_deref() != Ok("dev")
+        || !explicit_dev_environment()
         || [
             "LASTDB_RELAY_URL",
             "LASTDB_PROD_RELAY_URL",
@@ -62,37 +76,6 @@ fn mark(home: &Path, database: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-struct Enrollment {
-    signer: String,
-    owner_locator: String,
-    database: String,
-}
-
-// The operator can admit the exact device without reading its signing seed.
-// Keep even the opaque locator out of logs, arguments and shell history.
-fn enrollment(home: &Path, database: &str) -> Result<(), String> {
-    let seed = crate::offline_home::read_home_identity_seed(home)?
-        .ok_or("direct R2 needs a DEV home identity")?;
-    let key = app_identity_crypto::SigningKey::from_bytes(&seed);
-    let scope = Enrollment {
-        signer: hex_lower(&key.verifying_key().to_bytes()),
-        owner_locator: relay_protocol::r2_sync::owner_locator(&seed),
-        database: database.to_owned(),
-    };
-    let path = home.join("direct-r2-enrollment.json");
-    let error = "invalid direct R2 enrollment file";
-    if !persist_new(&path, &hex_lower(&rand::random::<[u8; 32]>()), &scope)? {
-        let raw =
-            crate::offline_home::read_private_named(&path, 512, error, error)?.ok_or(error)?;
-        if serde_json::from_slice::<Enrollment>(&raw).map_err(|_| error)? != scope {
-            return Err(error.into());
-        }
-    }
-    Ok(())
-}
-
 /// Bind a newly verified staged restoration to R2 before its final rename.
 ///
 /// # Errors
@@ -119,28 +102,12 @@ fn connection(home: &Path) -> Result<&'static str, String> {
     Ok(creds.api_url)
 }
 
-fn bucket() -> Result<String, String> {
-    let account = std::env::var("LASTDB_DIRECT_R2_CF_ACCOUNT")
-        .map_err(|_| "missing DEV R2 provider account identifier")?;
-    if account.len() != 32
-        || !account
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-    {
-        return Err("invalid DEV R2 provider account identifier".into());
-    }
-    Ok(format!(
-        "https://{account}.r2.cloudflarestorage.com/lastdb-direct-sync-dev"
-    ))
-}
-
 /// Called only with the daemon's exclusive home lock, before database boot.
 ///
 /// # Errors
 /// Refuses an existing relay database or a different owner's transport marker.
 pub fn select_home(home: &Path) -> Result<(), String> {
     connection(home)?;
-    bucket()?;
     let dir = home.symlink_metadata().map_err(|_| "missing DEV home")?;
     if !dir.is_dir() || dir.mode() & 0o077 != 0 || !home.is_absolute() {
         return Err("direct R2 needs a private absolute DEV home".into());
@@ -166,6 +133,7 @@ pub fn select_home(home: &Path) -> Result<(), String> {
             "direct-r2-metadata.json",
             "direct-r2-registration.json",
             "direct-r2-progress.json.navigation",
+            "direct-r2-target.json",
         ] {
             if !matches!(home.join(file).symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound)
             {
@@ -174,7 +142,7 @@ pub fn select_home(home: &Path) -> Result<(), String> {
         }
         mark(home, &database)?;
     }
-    enrollment(home, &database)
+    Ok(())
 }
 
 /// Publish or resume the initial encrypted snapshot before the first socket write.
@@ -188,7 +156,7 @@ pub async fn start_node(host: &Host) -> Result<DevDriver, String> {
     {
         return Err("direct R2 requires one private default database".into());
     }
-    service::prepare(host, connection(&host.home)?, &bucket()?).await
+    service::prepare(host, connection(&host.home)?).await
 }
 
 /// Run the selected device writer until shutdown.

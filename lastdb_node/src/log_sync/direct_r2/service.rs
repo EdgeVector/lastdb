@@ -1,4 +1,4 @@
-//! Direct sync for the one owned database of an explicitly enrolled DEV home.
+//! Direct sync for the owned database of a connected DEV home.
 //! The host lock excludes another daemon. Setup finishes before socket writes.
 
 use super::{
@@ -132,8 +132,8 @@ async fn confirm_creation(
     }
 }
 
-/// The caller validates the DEV enrollment and pins both endpoints.
-pub(crate) async fn prepare(host: &Host, relay: &str, bucket: &str) -> Result<DevDriver, String> {
+/// Resolve the target after confirming creation and pin it before publication.
+pub(crate) async fn prepare(host: &Host, relay: &str) -> Result<DevDriver, String> {
     if !turns::connected(host, relay) {
         return Err("direct R2 requires an active DEV connection for this home".into());
     }
@@ -155,21 +155,28 @@ pub(crate) async fn prepare(host: &Host, relay: &str, bucket: &str) -> Result<De
         && !exists(&home.join("direct-r2-registration.json"))?
         && !exists(&home.join("direct-r2-progress.json.navigation"))?;
     let progress = progress(&paths, creation.id().to_hex(), can_start)?;
+    let seed = Zeroizing::new(host.keypair.secret_key_bytes());
+    let signing_key = SigningKey::from_bytes(&seed);
+    let has_ready = exists(&marker)?;
+    if !has_ready {
+        confirm_creation(host, relay, id, &creation).await?;
+    }
+    let target = super::startup::resolve_target(home, relay, id, &signing_key, has_ready).await?;
+    let bucket = target.bucket();
     let encoded = serde_json::to_vec(&(
         id,
         &writer,
         &progress.creation_id,
         &progress.generation,
         relay,
-        bucket,
+        &bucket,
         READ_ORIGIN,
     ))
     .map_err(|_| "cannot bind direct R2 enrollment")?;
     let tag = hex_lower(&Sha256::digest(encoded));
     let enrolled = ready(&marker, &tag)?;
-    let seed = Zeroizing::new(host.keypair.secret_key_bytes());
-    let signing_key = SigningKey::from_bytes(&seed);
-    let write = DirectWriter::new(relay, bucket, signing_key.clone())?;
+    super::startup::pin_target(home, &target)?;
+    let write = DirectWriter::new(relay, &bucket, signing_key.clone())?;
     let read = DirectRead::new(READ_ORIGIN)?;
     let restored = !progress.streams.is_empty();
     if !enrolled {
@@ -190,7 +197,6 @@ pub(crate) async fn prepare(host: &Host, relay: &str, bucket: &str) -> Result<De
             let staged =
                 personal::direct_snapshot::owner::stage(host, id, &roster, &paths, &journal)
                     .await?;
-            confirm_creation(host, relay, id, &creation).await?;
             staged.publish(&write, &read).await?;
         }
     }
