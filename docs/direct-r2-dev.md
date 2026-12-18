@@ -1,66 +1,41 @@
-# Run LastDB with direct R2 sync in DEV
+# Cloud logs and snapshots in DEV
 
-Use the signed DEV-only LastDB nightly for Apple silicon from the DEV update list.
-Configure the usual DEV endpoints. A new owner needs no GitHub access
-or custom build. The normal cloud connection selects the environment.
-General releases and PR builds cannot activate direct R2. An R2 home
-refuses incompatible upgrades before switching the active service.
+Connect a new node using `lastdb --data-dir <home> cloud connect --env dev`.
+Start it normally. For a disposable organization, use
+`lastdb dev --session <name> up --env dev --preset org` with the People app.
+Both use the same relay. No storage credentials, owner registration step
+or sync flag are needed on the node.
 
-1. Create a new private absolute home with
-   `lastdb admin backup init --env dev --into <home> --recovery-phrase-out <home>/recovery-phrase.txt`.
-   Keep the recovery phrase private and store a protected copy separately.
-2. Run `lastdb --data-dir <home> cloud connect --env dev` before first boot.
-3. Run `lastdbd --data-dir <home>` and use the normal owner socket.
+Each database has snapshots. Each writer's device has its own stream.
+LastDB signs and encrypts data, then asks the relay for a presigned upload
+using `/relay/v5/log/put`. Lambda chooses R2 for snapshot files, manifests
+and log segments. Ordinary file attachments still use `blob/put` and B2.
+The node uploads directly to the returned URL and confirms with the
+same database, digest and length, signing the commit with a fresh nonce.
+The relay verifies storage and charges the publisher once. Interrupted
+uploads stay pending on the node until the relay confirms them.
 
-The daemon selects R2 for a new connected personal DEV database and
-remembers the choice across restarts. Use `--sync-mode r2` to explicitly
-require it. Existing relay databases continue on the relay. A marked R2
-home refuses to start on an incompatible build or connection. Resume an
-interrupted publication with the same home.
+The existing signed creation and grants determine who can publish.
+Writers publish their own data. Contributors can submit a proposal that
+only the publisher can settle. A reader cannot upload either. The relay
+checks the signed frames before accepting a member's segment and advances
+its stream position only after the bytes have been confirmed. A confirmed
+object alone does not publish a change.
 
-The DEV service checks the same signed upload permission, eligibility and
-quota as file blobs. Only the database owner may publish its private
-snapshot. The first upload registers the owner automatically.
-No owner review, enrollment file, provider setting or bucket key is needed.
+Readers use the relay's existing snapshot and stream index. They fetch
+the referenced bytes using the returned URLs and verify the digest,
+signatures and chain. For recovery, use the normal
+`lastdb cloud restore --env dev --into <fresh-home> --recovery-phrase-stdin`
+with the phrase supplied privately on stdin. Existing stored objects stay
+at their recorded locations. New writes do not move or delete backups.
 
-For each upload the node sends a signed cloud-log request with the logical
-object, byte count and checksum. The service applies the file-upload
-authorization and quota checks, chooses the storage location and returns
-a presigned URL and headers. The node uses the file-upload URL and network
-safeguards to send the encrypted bytes. After a successful or ambiguous
-PUT, it signs the identical cloud-log request again. Only a matching
-server receipt advances the local work. If confirmation is unavailable,
-the node preserves the staged bytes for retry. It never saves the upload
-URL or needs a bucket key. File blobs continue through their existing B2
-upload path.
+## Earlier DEV homes
 
-The node uploads signed, encrypted evidence of its writer registration and
-completed snapshot as immutable objects. The service verifies the stored
-bytes before confirming the upload and maintains the R2 inventory,
-`streams` and `latest`. Readers check each signed fact and its binding to
-the encrypted data. A collision on a bundle preserves unsent
-data for reconciliation.
-
-To recover, use `lastdb cloud restore --env dev --sync-mode r2 --into <new-home> --recovery-phrase-stdin` with the
-usual fresh destination and phrase on private stdin. The reader verifies
-the selected snapshot and reads consecutive files from each stream until
-it reaches a genuine miss. It publishes the new home only after confirming
-the final positions and stable discovery data.
-
-Before connecting the recovered home, inspect its local contents with
-`LASTDB_ENV=dev lastdb --data-dir <new-home> read --restored -`. Supply a normal
-key list or keyed read on stdin. Compare keys, records and revisions
-with the original database. This command takes the home lock and
-starts no sync loop. It refuses enrolled homes and file export.
-To make the recovered home another writer, connect it to DEV and start
-the daemon as in steps 2 and 3. It joins the same database with a distinct
-writer stream. Leave a read-only recovery disconnected.
-
-This mode currently supports a new private default database. Shared
-databases, attachment uploads, conversion of relay history, automatic
-pruning and production are outside the DEV rollout. The initial snapshot
-must fit the bounded genesis protocol. A reader cannot discover an object
-beyond an unexpected missing file without an independent writer position.
+Homes already marked by the earlier owner-only DEV build keep their own
+history. Use the compatible DEV build and `--sync-mode r2` when restoring
+that history into a fresh home. A normal start of a marked home preserves
+its original transport. Do not remove the marker or use the old flag to
+create a new database. There is no implicit conversion of a backup.
 
 ## Offline staging and earlier one-shot verification
 

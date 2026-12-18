@@ -10,8 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::{directory::AnnouncementKind, hex, nonzero, BundleIndex, ObjectKey};
 use relay_protocol::Upload;
 
-/// The sole registered-owner cloud-log upload endpoint.
-pub const CLOUD_LOG_PUT_PATH: &str = relay_protocol::relay_path!("log/put");
+pub use relay_protocol::CLOUD_LOG_PUT_PATH;
 
 /// Exact path for a signed POST to obtain or resume an upload lease.
 pub const WRITE_BEGIN_PATH: &str = relay_protocol::relay_path!("direct-r2/begin");

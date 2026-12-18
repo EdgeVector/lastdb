@@ -36,13 +36,13 @@ pub(super) async fn send_batch(
         Transport::SegmentAfter(head) => {
             let mut left = entries;
             while let Some(first) = left.first() {
-                let segment = segment_entry(first);
+                let segment = segment_entry(first, client);
                 let n = left
                     .iter()
-                    .take_while(|entry| segment_entry(entry) == segment)
+                    .take_while(|entry| segment_entry(entry, client) == segment)
                     .count();
                 let (run, rest) = left.split_at(n);
-                if segment {
+                if segment.is_some() {
                     let at = run.partition_point(|entry| entry.header().seq <= head);
                     let (held, unsent) = run.split_at(at);
                     if !held.is_empty() {
@@ -50,7 +50,7 @@ pub(super) async fn send_batch(
                             .segment_entries_held(database_id, &held.iter().collect::<Vec<_>>())?;
                     }
                     if !unsent.is_empty() {
-                        send_segment(database_id, client, &unsent.iter().collect::<Vec<_>>())
+                        send_segments(database_id, client, &unsent.iter().collect::<Vec<_>>())
                             .await?;
                     }
                 } else {
@@ -67,9 +67,17 @@ pub(super) async fn send_batch(
     put_files(client, database_id, &repair_files).await
 }
 
-/// Grants, proposals and decisions with their own entry kind need per-entry admission.
-fn segment_entry(entry: &SignedEntry) -> bool {
-    matches!(entry, SignedEntry::Data { body, .. } if body.stream == StreamKind::Direct)
+/// Controls stay inline. Hosted DEV also accepts a member's signed proposals
+/// in segments, under the same per-entry admission as direct data.
+fn segment_entry(entry: &SignedEntry, client: &RelayClient) -> Option<StreamKind> {
+    match entry {
+        SignedEntry::Data { body, .. }
+            if body.stream == StreamKind::Direct || client.uses_dev_log_put() =>
+        {
+            Some(body.stream)
+        }
+        _ => None,
+    }
 }
 
 type FileSlices<'a> = Vec<(&'a str, &'a Path)>;
@@ -201,6 +209,34 @@ async fn put_files(
         client.blob_put(database_id, blob_id, path).await?;
     }
     Ok(())
+}
+
+/// Keep each hosted DEV segment within the relay's distinct file-check limit.
+/// Splitting only at entry boundaries preserves the signed stream order.
+async fn send_segments(
+    database_id: &str,
+    client: &RelayClient,
+    entries: &[&SignedEntry],
+) -> Result<(), String> {
+    if !client.uses_dev_log_put() {
+        return send_segment(database_id, client, entries).await;
+    }
+    const MAX_FILES: usize = 46;
+    let mut files = HashSet::new();
+    let mut start = 0;
+    for (index, entry) in entries.iter().enumerate() {
+        let file = match entry {
+            SignedEntry::Data { body, .. } => body.file.map(|file| file.to_hex()),
+            _ => None,
+        };
+        if file.as_ref().is_some_and(|file| !files.contains(file)) && files.len() == MAX_FILES {
+            send_segment(database_id, client, &entries[start..index]).await?;
+            start = index;
+            files.clear();
+        }
+        files.extend(file);
+    }
+    send_segment(database_id, client, &entries[start..]).await
 }
 
 /// Encode `entries` as one segment in memory, put it on the relay, and append the item that names

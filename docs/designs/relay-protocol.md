@@ -373,20 +373,23 @@ read up to those positions when the snapshot is named is behind the trim. See
 
 ### Log segments
 
-A personal database's node sends the entries of its device stream as **segments**: the
-bytes of a run of consecutive entries live in one blob, and the relay keeps one small
-item that names the blob. The entries are the same signed entries, one per write, signed
-when the write commits; only where their bytes are stored changes. A segment keeps entry
-bytes out of the relay's log index and keeps large writes in the blob store. This was approved on
-2026-11-25. The owner may send
-segments on any stream of its own. The node sends the sealed data entries of its own direct
-stream as segments, in a personal database and in a shared one. Grants, proposals and decisions
-have their own entry kinds and need per-entry admission, so they stay inline.
+A segment contains consecutive signed data entries from a single device
+stream. The relay stores one reference to the segment. Its bytes are the
+`LDBSEG01` magic followed by length-prefixed frames from
+`relay_protocol::encode_segment`. The signed payloads are already sealed.
 
-**The blob.** The signed entries `first_seq` through `last_seq` of one device stream, in
-order, each as its JSON (the form `log.append` takes) followed by one `\n`. Nothing else.
-It is not sealed again: each body is already sealed. It goes up through `blob.put` like
-any file, before the append that names it, and is charged like any blob.
+On hosted DEV, the same relay handles personal and shared databases.
+The node sends snapshots, manifests and per-stream log segments to
+`/relay/v5/log/put` with the existing `BlobPutRequest` and `BlobPutAnswer`
+types. Both begin and commit are signed for that path. A begin returns a
+presigned R2 PUT or confirms an existing digest. The node confirms the
+upload, then uses `log.append` to publish the signed snapshot entry or
+segment reference. Attachments continue through `blob.put`. The relay
+retains the original object binding on a retry.
+
+Direct and proposal data are grouped separately. Grants, creation and
+decisions keep their individual admission checks. Other relay deployments
+retain owner segments and inline member entries.
 
 **`log.append` of a segment.** The body carries `segment` in place of `entries`:
 
@@ -410,7 +413,14 @@ with field `body`. The answer is the answer of an entry append, counted
 in entries: `{ "stored": last_seq - first_seq + 1 }`, with `"duplicate": true` for a
 repeat.
 
-- **Who.** Only the owner (403 `forbidden`, field `owner`).
+- **Who.** The owner can send segments. Hosted DEV also accepts member
+  segments under the existing grant for each signed entry. A writer can
+  publish direct data. A contributor can only upload proposals. A reader
+  cannot do either. The relay checks the database, signer, stream, chain,
+  bounds and grant before moving the head. A segment references at most
+  46 distinct attachments so that all file checks fit in the transaction.
+  Each stream keeps its own position. Proposal acceptance stays with the
+  publisher.
 - **Fields.** `first_seq` at least 1, `last_seq` at least `first_seq`, `last_entry_id` and
   `blob_id` 64 lowercase hex, `bytes` at least 1 and at most the relay's largest blob (400
   `invalid_request`, field `segment.<name>`). An unknown field is 400, field `body`.

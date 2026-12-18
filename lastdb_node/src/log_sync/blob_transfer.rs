@@ -48,6 +48,13 @@ enum RawSource<'a> {
 }
 
 impl RelayClient {
+    /// Only the configured hosted DEV endpoint uses the log upload route. Explicit
+    /// reference relays and every other environment keep the existing protocol.
+    pub(in crate::log_sync) fn uses_dev_log_put(&self) -> bool {
+        crate::profile::endpoints::environment_for_cloud_api_url(&self.base)
+            == Some(crate::profile::endpoints::Environment::Dev)
+    }
+
     /// Put the file at `source` on the relay: `blob.put` begin, the presigned
     /// upload streamed from the file, commit.
     pub(super) async fn blob_put(
@@ -139,9 +146,19 @@ impl RelayClient {
             },
             RawSource::Bytes(data) => UploadSource::Bytes(Arc::from(data)),
         };
-        self.upload_with_retries(&url, &headers, &source, size)
-            .await?;
-        self.commit_blob(database_id, blob_id, size).await
+        let log_put = placement.is_some() && self.uses_dev_log_put();
+        let uploaded = self
+            .upload_with_retries(&url, &headers, &source, size)
+            .await;
+        if !log_put {
+            uploaded.as_ref().map_err(Clone::clone)?;
+        }
+        // A lost PUT response can follow a successful upload. The server's commit
+        // check resolves that ambiguity before any spool entry is acknowledged.
+        match self.commit_blob(database_id, blob_id, size, log_put).await {
+            Ok(()) => Ok(()),
+            Err(error) => Err(uploaded.err().unwrap_or(error)),
+        }
     }
 
     async fn begin_upload(
@@ -157,18 +174,24 @@ impl RelayClient {
             bytes: size,
             stage: BlobPutStage::Begin,
         };
-        let begin = self
-            .call_with_placement::<BlobPut>(&request, placement)
-            .await
-            .map(|(answer, _)| answer)
-            .map_err(|error| {
-                if size > 0 && is_size_refusal(&error) {
-                    format!("{SIZE_REFUSED}: {size} bytes")
-                } else {
-                    error.message
-                }
-            })?;
-        if begin.upload.is_none() && begin.blob_id == blob_id {
+        let response = if placement.is_some() && self.uses_dev_log_put() {
+            self.call_at::<BlobPut>(&request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
+                .await
+        } else {
+            self.call_with_placement::<BlobPut>(&request, placement)
+                .await
+        };
+        let begin = response.map(|(answer, _)| answer).map_err(|error| {
+            if size > 0 && is_size_refusal(&error) {
+                format!("{SIZE_REFUSED}: {size} bytes")
+            } else {
+                error.message
+            }
+        })?;
+        if begin.stage != BlobPutStage::Begin || begin.blob_id != blob_id {
+            return Err("blob.put begin returned a different blob or stage".into());
+        }
+        if begin.upload.is_none() {
             if let Some(usage) = &self.usage {
                 usage.complete_pending_blob(database_id, blob_id, size)?;
             }
@@ -213,7 +236,13 @@ impl RelayClient {
         Ok(())
     }
 
-    async fn commit_blob(&self, database_id: &str, blob_id: &str, size: u64) -> Result<(), String> {
+    async fn commit_blob(
+        &self,
+        database_id: &str,
+        blob_id: &str,
+        size: u64,
+        log_put: bool,
+    ) -> Result<(), String> {
         let request = BlobPutRequest {
             database_id: database_id.to_owned(),
             blob_id: blob_id.to_owned(),
@@ -223,13 +252,24 @@ impl RelayClient {
         if let Some(usage) = &self.usage {
             usage.blob_begins(database_id, blob_id, size)?;
         }
-        match self.call_tracked::<BlobPut>(&request).await {
-            Ok(_) => {
+        let answer = if log_put {
+            self.call_at::<BlobPut>(&request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
+                .await
+        } else {
+            self.call_tracked::<BlobPut>(&request).await
+        };
+        match answer {
+            Ok((answer, _))
+                if answer.stage == BlobPutStage::Commit
+                    && answer.blob_id == blob_id
+                    && answer.upload.is_none() =>
+            {
                 if let Some(usage) = &self.usage {
                     usage.blob_ends(database_id, blob_id, size, true)?;
                 }
                 Ok(())
             }
+            Ok(_) => Err("blob.put commit returned a different blob or stage".into()),
             Err(error) => {
                 let refused = error
                     .status
