@@ -41,6 +41,7 @@ impl Admission {
         path: &str,
         scope: &str,
         payload: &T,
+        confirmation: bool,
     ) -> Result<A, String> {
         let raw = serde_json::to_vec(payload).map_err(|_| "cannot encode direct R2 admission")?;
         let headers = sign_headers(
@@ -58,10 +59,10 @@ impl Admission {
         for (name, value) in headers {
             request = request.header(name, value);
         }
-        if path == WRITE_BEGIN_PATH || path == CLOUD_LOG_PUT_PATH {
-            super::super::metrics::record(super::super::metrics::Event::Begin);
-        } else if path == WRITE_COMMIT_PATH {
+        if confirmation || path == WRITE_COMMIT_PATH {
             super::super::metrics::record(super::super::metrics::Event::Commit);
+        } else if path == WRITE_BEGIN_PATH || path == CLOUD_LOG_PUT_PATH {
+            super::super::metrics::record(super::super::metrics::Event::Begin);
         }
         let mut response = request
             .send()

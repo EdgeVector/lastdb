@@ -219,10 +219,7 @@ impl Plan {
             stream_tag: stream_tag(&self.stream)?,
         };
         writer
-            .publish_fact(&self.database, kind.clone(), &self.registration)
-            .await?;
-        writer
-            .wait_fact(reader, &self.database, &kind, &self.registration)
+            .publish_fact(&self.database, kind, &self.registration)
             .await?;
         let kind = AnnouncementKind::Snapshot {
             generation: self.snapshot.generation.clone(),
@@ -232,21 +229,8 @@ impl Plan {
             revision: self.snapshot.revision,
         };
         writer
-            .publish_fact(&self.database, kind.clone(), &self.completion)
+            .publish_fact(&self.database, kind, &self.completion)
             .await?;
-        writer
-            .wait_fact(reader, &self.database, &kind, &self.completion)
-            .await?;
-        if self.snapshot.revision == 1 {
-            writer
-                .wait_fact(
-                    reader,
-                    &self.database,
-                    &AnnouncementKind::Inventory,
-                    &self.completion,
-                )
-                .await?;
-        }
         Ok(())
     }
 }

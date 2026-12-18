@@ -186,7 +186,6 @@ impl DevDriver {
             let request = Registration {
                 database: &self.database_id,
                 write: &self.write,
-                read: &self.read,
                 signer: &self.signing_key,
                 key: &self.content_key,
                 progress: &self.progress,

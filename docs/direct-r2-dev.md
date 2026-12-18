@@ -27,16 +27,18 @@ For each upload the node sends a signed cloud-log request with the logical
 object, byte count and checksum. The service applies the file-upload
 authorization and quota checks, chooses the storage location and returns
 a presigned URL and headers. The node uses the file-upload URL and network
-safeguards to send the encrypted bytes. It retries the identical request if
-the PUT result is ambiguous. It never saves the upload URL or needs a
-bucket key. File blobs continue through their existing B2 upload path.
+safeguards to send the encrypted bytes. After a successful or ambiguous
+PUT, it signs the identical cloud-log request again. Only a matching
+server receipt advances the local work. If confirmation is unavailable,
+the node preserves the staged bytes for retry. It never saves the upload
+URL or needs a bucket key. File blobs continue through their existing B2
+upload path.
 
 The node uploads signed, encrypted evidence of its writer registration and
-completed snapshot as immutable objects. Storage callbacks or the server's
-pending-upload sweep verify the stored bytes. The service maintains the R2
-inventory, `streams` and `latest`; nodes wait for the matching discovery
-evidence before relying on it. Readers check each signed fact and its
-binding to the encrypted data. A collision on a bundle preserves unsent
+completed snapshot as immutable objects. The service verifies the stored
+bytes before confirming the upload and maintains the R2 inventory,
+`streams` and `latest`. Readers check each signed fact and its binding to
+the encrypted data. A collision on a bundle preserves unsent
 data for reconciliation.
 
 To recover, use `lastdb cloud restore --env dev --sync-mode r2 --into <new-home> --recovery-phrase-stdin` with the

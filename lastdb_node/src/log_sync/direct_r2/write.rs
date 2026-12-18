@@ -1,16 +1,15 @@
 //! Exact encrypted PUTs authorized by the signed cloud-log admission route.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use app_identity_crypto::{hex_lower, SigningKey};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cloud_log_storage::{
-    directory::{AnnouncementKind, Directory, DIRECTORY_LIMIT},
+    directory::AnnouncementKind,
     legacy_proof::{
         WriteBeginAnswer, WriteCommit, WriteCommitAnswer, WRITE_BEGIN_PATH, WRITE_COMMIT_PATH,
     },
-    CloudLogAnswer, CloudLogPut, ObjectKey, WriteBegin, WriteCondition, WriteReceipt, WriteTarget,
+    CloudLogAnswer, CloudLogPut, WriteBegin, WriteCondition, WriteReceipt, WriteTarget,
     CLOUD_LOG_PUT_PATH,
 };
 use relay_protocol::Upload;
@@ -19,7 +18,7 @@ use reqwest::Url;
 use serde::{de::DeserializeOwned, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{DirectRead, Fetch, PreparedBundle};
+use super::PreparedBundle;
 
 mod admission;
 mod qualification;
@@ -29,8 +28,6 @@ mod qualification;
 pub enum WriteOutcome {
     /// The server has verified and published the object.
     Committed(WriteReceipt),
-    /// The store accepted a checksum-bound PUT and returned its ETag.
-    Uploaded(WriteReceipt),
     /// The server has not yet confirmed this exact lease. Retry identical bytes.
     Pending,
     /// Another object occupies the create-only key. Preserve the staged work.
@@ -38,13 +35,13 @@ pub enum WriteOutcome {
 }
 
 impl WriteOutcome {
-    /// Return the store or server receipt. Only the server can publish discovery metadata.
+    /// Return the server's receipt after it verifies the stored object.
     ///
     /// # Errors
     /// Reports pending confirmation or a same-stream clone collision.
     pub fn into_receipt(self) -> Result<WriteReceipt, String> {
         match self {
-            Self::Committed(receipt) | Self::Uploaded(receipt) => Ok(receipt),
+            Self::Committed(receipt) => Ok(receipt),
             Self::Pending => {
                 Err("direct R2 upload not yet confirmed; retry the same staged file".into())
             }
@@ -162,16 +159,14 @@ impl DirectWriter {
                 relay_transfer::validate_presigned_url(self.admission.relay.as_str(), &upload.url)?;
                 let url = Url::parse(&upload.url).map_err(|_| "invalid direct R2 PUT target")?;
                 qualification::validate_lease(&url, &upload, &begin, &STANDARD.encode(digest))?;
-                if let Some(etag) = self.send_upload(&upload, bytes).await? {
-                    return Ok(WriteOutcome::Uploaded(WriteReceipt {
-                        bytes: begin.bytes,
-                        blob_id: begin.blob_id,
-                        etag,
-                    }));
-                }
-                // An ambiguous or rejected PUT may already have landed. Repeat only the
-                // identical signed request, so the server can reconcile the existing lease.
-                match self.call(CLOUD_LOG_PUT_PATH, scope, &put).await? {
+                // A successful or ambiguous PUT must be confirmed by the server.
+                // Signing the identical request again supplies a fresh nonce.
+                self.send_put(upload, bytes).await?;
+                match self
+                    .admission
+                    .call(CLOUD_LOG_PUT_PATH, scope, &put, true)
+                    .await?
+                {
                     CloudLogAnswer::Committed { receipt } => {
                         Ok(WriteOutcome::Committed(checked_receipt(&begin, receipt)?))
                     }
@@ -198,7 +193,7 @@ impl DirectWriter {
             WriteBeginAnswer::Upload { upload } => {
                 relay_transfer::validate_presigned_url(self.admission.relay.as_str(), &upload.url)?;
                 proof.check(&upload, begin, digest)?;
-                self.send_proof_put(upload, bytes).await?;
+                self.send_put(upload, bytes).await?;
             }
         }
         let commit = WriteCommit {
@@ -234,82 +229,16 @@ impl DirectWriter {
         Ok(())
     }
 
-    /// Wait for the service to publish this exact fact in its discovery directory.
-    pub(in crate::log_sync) async fn wait_fact(
-        &self,
-        read: &DirectRead,
-        database: &str,
-        kind: &AnnouncementKind,
-        sealed: &[u8],
-    ) -> Result<(), String> {
-        let key = match kind {
-            AnnouncementKind::Register { .. } => ObjectKey::streams(&self.owner_locator, database)?,
-            AnnouncementKind::Snapshot { .. } => ObjectKey::latest(&self.owner_locator, database)?,
-            AnnouncementKind::Inventory => ObjectKey::owner_inventory(&self.owner_locator)?,
-        };
-        let event_id = hex_lower(&Sha256::digest(sealed));
-        let wait = async {
-            let mut delay = Duration::from_secs(1);
-            loop {
-                if let Fetch::Found(data) = read.get(&key, DIRECTORY_LIMIT).await? {
-                    if super::lookup::is_directory(&data.bytes) {
-                        let directory = Directory::parse(&data.bytes)?;
-                        for fact in directory.entries {
-                            if fact.event_id == event_id
-                                && &fact.kind == kind
-                                && fact.evidence()? == sealed
-                            {
-                                return Ok(());
-                            }
-                        }
-                    }
-                }
-                tokio::time::sleep(delay).await;
-                delay = (delay * 2).min(Duration::from_secs(10));
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(180), wait)
-            .await
-            .map_err(|_| "direct R2 discovery publication is still pending".to_owned())?
-    }
-
     async fn call<T: Serialize, A: DeserializeOwned>(
         &self,
         path: &str,
         scope: &str,
         payload: &T,
     ) -> Result<A, String> {
-        self.admission.call(path, scope, payload).await
+        self.admission.call(path, scope, payload, false).await
     }
 
-    async fn send_upload(&self, upload: &Upload, bytes: &[u8]) -> Result<Option<String>, String> {
-        let headers = relay_transfer::presigned_headers(&upload.headers, true)?;
-        super::metrics::record(super::metrics::Event::Put);
-        // The same DNS resolver and no-redirect client used for blob uploads guard this PUT.
-        let mut request = self
-            .transfer
-            .put(&upload.url)
-            .header(reqwest::header::CONTENT_LENGTH, bytes.len())
-            .timeout(Duration::from_secs(300))
-            .body(bytes.to_vec());
-        for (name, value) in headers {
-            request = request.header(name, value);
-        }
-        let Ok(response) = request.send().await else {
-            return Ok(None);
-        };
-        if !response.status().is_success() {
-            return Ok(None);
-        }
-        Ok(response
-            .headers()
-            .get(reqwest::header::ETAG)
-            .and_then(|v| v.to_str().ok())
-            .filter(|v| !v.is_empty() && v.len() <= 256)
-            .map(str::to_owned))
-    }
-
-    async fn send_proof_put(&self, upload: Upload, bytes: &[u8]) -> Result<(), String> {
+    async fn send_put(&self, upload: Upload, bytes: &[u8]) -> Result<(), String> {
         let headers = relay_transfer::presigned_headers(&upload.headers, true)?;
         let source = UploadSource::Bytes(Arc::from(bytes));
         super::metrics::record(super::metrics::Event::Put);
