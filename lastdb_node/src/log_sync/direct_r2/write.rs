@@ -218,11 +218,9 @@ impl DirectWriter {
             .send()
             .await
             .map_err(|_| "direct R2 admission unavailable")?;
-        if response.status() != StatusCode::OK {
-            return Err(format!(
-                "direct R2 admission returned HTTP {}",
-                response.status()
-            ));
+        let status = response.status();
+        if !matches!(status, StatusCode::OK | StatusCode::FORBIDDEN) {
+            return Err(format!("direct R2 admission returned HTTP {status}"));
         }
         let mut body = Vec::new();
         while let Some(chunk) = response
@@ -234,6 +232,17 @@ impl DirectWriter {
                 return Err("direct R2 admission answer exceeded its size limit".into());
             }
             body.extend_from_slice(&chunk);
+        }
+        if status == StatusCode::FORBIDDEN {
+            if let Ok(answer) = serde_json::from_slice::<relay_protocol::ErrorAnswer>(&body) {
+                if answer.is_payment_failed() {
+                    return Err(crate::cloud::PAYMENT_FAILED_MESSAGE.into());
+                }
+                if answer.code == relay_protocol::ErrorCode::PaymentRequired {
+                    return Err(crate::cloud::PAYMENT_REQUIRED_MESSAGE.into());
+                }
+            }
+            return Err(format!("direct R2 admission returned HTTP {status}"));
         }
         serde_json::from_slice(&body).map_err(|_| "invalid direct R2 admission answer".into())
     }

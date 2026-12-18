@@ -226,6 +226,15 @@ impl RelayClient {
             status: Some(status.as_u16()),
             answer,
         };
+        // Preserve the typed refusal and normal retry schedule, including for a
+        // snapshot upload that reports this message directly to the caller.
+        if refusal
+            .answer
+            .as_ref()
+            .is_some_and(ErrorAnswer::is_payment_failed)
+        {
+            refusal.message = crate::cloud::PAYMENT_FAILED_MESSAGE.to_owned();
+        }
         if let Some(upgrade) = refusal
             .refusal(426)
             .filter(|a| a.code == ErrorCode::UpgradeRequired)
@@ -301,8 +310,8 @@ fn retryable_transport(error: &reqwest::Error, elapsed: Duration) -> bool {
 
 /// Whether the same request can succeed a moment later: a gateway failure (502, 503, 504), or a
 /// relay error answer that [`ErrorAnswer::is_transient`] calls transient with the status of its
-/// code (`unavailable` 500, `rate_limited` 429 with a provider or failed-read field). A quota or
-/// payment refusal is a 429 too, and it is final.
+/// code (`unavailable` 500, `rate_limited` 429 with a provider or failed-read field). Quota (429)
+/// and payment (403) refusals end this attempt and use the normal sync backoff.
 fn is_transient(status: u16, answer: Option<&ErrorAnswer>) -> bool {
     matches!(status, 502..=504)
         || answer.is_some_and(|answer| answer.code.status() == status && answer.is_transient())

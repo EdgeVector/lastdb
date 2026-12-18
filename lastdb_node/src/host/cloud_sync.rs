@@ -283,7 +283,8 @@ impl CloudSyncTracker {
 }
 
 pub(crate) fn is_payment_refusal(error: &str) -> bool {
-    if error.contains(crate::cloud::PAYMENT_REQUIRED_MESSAGE)
+    if error.contains(crate::cloud::PAYMENT_FAILED_MESSAGE)
+        || error.contains(crate::cloud::PAYMENT_REQUIRED_MESSAGE)
         || error.contains("payment.subscription")
     {
         return true;

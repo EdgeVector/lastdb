@@ -171,6 +171,7 @@ that key in the error.
 | `Cloud sync: connected (prod)` | Syncing. |
 | `Cloud sync: connected (prod, local capture pending restart)` | Connected. Local capture starts after the daemon restarts. |
 | `Cloud sync: disconnected` | Credentials are saved but the connection is down. If an `error:` follows, read it. Run `lastdb cloud connect` again. |
+| `Cloud sync: ... — payment hold: Payment failed.` | Uploads are paused. The owner can run `lastdb cloud payment portal`, update billing, then run `lastdb cloud payment status`. Queued changes sync when payment is current. |
 | `Cloud sync: ... — payment hold: active paid cloud subscription required — run 'lastdb cloud payment checkout' first` | The subscription lapsed or never started. Run `lastdb cloud payment checkout`. |
 | `Cloud sync: ... — error: <message>` | The last sync attempt failed. The message says why. |
 | `Snapshot: none yet, the first snapshot of this home is in progress` | The first upload is running. Wait. |

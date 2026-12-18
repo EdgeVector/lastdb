@@ -222,6 +222,9 @@ fn payment_status(
     println!("Environment:     {}", session.env.as_str());
     println!("Configured:      {configured}");
     println!("Status:          {sub_status}");
+    if configured && super::setup::failed_payment(Some(&sub_status)) {
+        println!("{}", lastdb_node::cloud::PAYMENT_FAILED_MESSAGE);
+    }
     println!("Can checkout:    {can_checkout}");
     println!("Can manage:      {can_manage}");
     println!("Review required: {review_required}");

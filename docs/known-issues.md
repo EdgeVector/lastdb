@@ -63,10 +63,13 @@ no account.
 
 ## Diagnosing
 
-If the subscription lapses, new uploads stop after a 3-day grace period that
-follows the paid period. Your existing backups are kept, restore keeps working,
-and LastDB Cloud never deletes your data because of a lapse. Run
-`lastdb cloud payment checkout` to resume uploads.
+Once the relay records a failed payment, it refuses new uploads immediately.
+The next attempted upload reports `Payment failed` in `lastdb status`.
+An offline device learns about the hold when it tries to upload again.
+Local writes stay queued and existing backups remain available for restore.
+A lapse alone cannot delete them. The account owner can update billing with
+`lastdb cloud payment portal` and run `lastdb cloud payment status` to wake
+sync once the subscription is active.
 
 ### The daemon error log has little text
 
