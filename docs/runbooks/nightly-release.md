@@ -35,6 +35,21 @@ Pull requests and publications use the real selected-source gate evaluation. Fix
 checks are retired. The required package, build, attestation and publication paths remain in
 `nightly-complete`; publication still requires every exact-source gate.
 
+## Release to the DEV updater only
+
+For a new accepted main commit, dispatch `nightly-release.yml` with
+`dev_only=true`. This uses the normal nightly release gates, Developer ID
+signing, notarization and attestations. The public prerelease is permanent.
+The signed manifest limits updater distribution to DEV. Verify the tag,
+source, archive digest and both binary hashes against the signed DEV list.
+
+Check the subsequent `node-list-publish.yml` run. The DEV list and updater
+proof must succeed, and the production listing job must be skipped.
+Retrying the same tag keeps its distribution scope. To publish a general
+release later, use a new accepted source through the normal release process.
+The signed nightlies retain DEV transport support so that later updates
+can reopen an existing R2 home. A production connection cannot select R2.
+
 ## Publication credentials and the stable handoff
 
 Release REST calls use only the current repository's `github.token`. Native tag
