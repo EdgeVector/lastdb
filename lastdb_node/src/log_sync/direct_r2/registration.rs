@@ -1,6 +1,5 @@
 //! A device announces only its own writer. The service owns the directory.
 
-use std::io::{ErrorKind, Read};
 use std::path::Path;
 
 use app_identity_crypto::{hex_lower, SigningKey};
@@ -97,19 +96,15 @@ impl Registration<'_> {
 }
 
 fn load(journal: &Path) -> Result<Option<Vec<u8>>, String> {
-    const MAX_BYTES: u64 = 64 * 1024;
-    let file = match std::fs::File::open(journal) {
-        Ok(file) => file,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err("cannot open direct R2 registration".into()),
+    let Some(bytes) = crate::offline_home::read_private_named(
+        journal,
+        64 * 1024,
+        "cannot verify direct R2 registration",
+        "oversized direct R2 registration",
+    )?
+    else {
+        return Ok(None);
     };
-    let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "cannot read direct R2 registration")?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err("oversized direct R2 registration".into());
-    }
     let encoded = serde_json::from_slice::<String>(&bytes)
         .map_err(|_| "invalid direct R2 registration journal")?;
     STANDARD

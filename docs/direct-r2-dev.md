@@ -10,7 +10,11 @@ provider's public account identifier. No storage key belongs on the device.
 
 Run `lastdbd --data-dir <absolute-home> --sync-mode r2` and use the normal
 owner socket. The daemon persists the transport choice before opening the
-database. On restart use the same option. A standard launch refuses the
+database. It writes the owner's verification key, private lookup locator
+and database identifier to an owner-only `direct-r2-enrollment.json`.
+Use this file privately for DEV admission. Keep it out of logs and Git.
+If admission is pending, resume with the same home and option.
+A standard launch refuses the
 marked home to protect the unsent queue. Existing relay homes cannot be
 converted in place.
 
@@ -46,8 +50,8 @@ artifact from an accepted main revision after approval for one run.
 Check the reviewed
 source revision, run, attempt, archive digest, binary digest and signature.
 Keep the binary and homes in a private temporary directory. Do not install
-this build over an existing service. Public builds lack the compile-time
-approval context and cannot proceed to creation signing.
+this build over an existing service. The one-shot signing path requires
+its own compile-time approval context and is separate from normal R2 mode.
 
 The operator starts the process with a new absolute path directly below a
 private canonical `TMPDIR`, a separate temporary `HOME`, `LASTDB_ENV=dev`,

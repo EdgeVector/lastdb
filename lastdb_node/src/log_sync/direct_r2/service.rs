@@ -11,7 +11,6 @@ use app_identity_crypto::{hex_lower, SigningKey};
 use mutation_log::{DatabaseId, SignedEntry};
 use relay_protocol::r2_sync::{RegisteredStream, StreamRegistry};
 use sha2::{Digest, Sha256};
-use std::io::Read;
 use std::path::Path;
 use std::sync::{atomic::AtomicBool, Arc};
 use zeroize::Zeroizing;
@@ -21,8 +20,11 @@ mod turns;
 const READ_ORIGIN: &str = "https://sync-dev.lastdb.com";
 
 fn exists(path: &Path) -> Result<bool, String> {
-    path.try_exists()
-        .map_err(|_| "cannot inspect direct R2 state".into())
+    match path.symlink_metadata() {
+        Ok(meta) if crate::offline_home::is_private_file(&meta) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        _ => Err("cannot verify private direct R2 state".into()),
+    }
 }
 
 async fn local_owner(host: &Host, id: &str) -> Result<(SignedEntry, RegisteredStream), String> {
@@ -95,14 +97,16 @@ fn progress(
 // Persist only a digest. It binds readiness to this stream, native creation,
 // generation and authorized endpoints, independently of the mutable cursor.
 fn ready(path: &Path, expected: &str) -> Result<bool, String> {
-    if !exists(path)? {
+    let Some(raw) = crate::offline_home::read_private_named(
+        path,
+        66,
+        "cannot verify direct R2 readiness",
+        "oversized direct R2 readiness",
+    )?
+    else {
         return Ok(false);
-    }
-    let mut raw = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|file| file.take(67).read_to_end(&mut raw))
-        .map_err(|_| "cannot read direct R2 readiness")?;
-    if raw.len() != 66 || serde_json::from_slice::<String>(&raw).ok().as_deref() != Some(expected) {
+    };
+    if serde_json::from_slice::<String>(&raw).ok().as_deref() != Some(expected) {
         return Err("direct R2 device or enrollment changed".into());
     }
     Ok(true)

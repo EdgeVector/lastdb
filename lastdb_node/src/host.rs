@@ -98,6 +98,14 @@ pub struct Host {
     pub(crate) direct_r2: bool,
 }
 
+fn direct_mode(home: &Path, signed_restore: bool, has_override: bool) -> Result<bool, String> {
+    let selected = !matches!(home.join(R2_MODE).symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound);
+    if selected && (!cfg!(feature = "direct-r2-dev") || has_override || signed_restore) {
+        return Err("this home requires direct R2 sync".into());
+    }
+    Ok(selected)
+}
+
 impl Host {
     pub async fn boot(home: &Path) -> Result<Self, String> {
         Self::boot_inner(home, false, None, None).await
@@ -135,12 +143,7 @@ impl Host {
         relay_url_override: Option<String>,
     ) -> Result<Self, String> {
         owned::preflight_home(home)?;
-        let direct_r2 = !matches!(home.join(R2_MODE).symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound);
-        if direct_r2
-            && (!cfg!(feature = "direct-r2-dev") || relay_url_override.is_some() || signed_restore)
-        {
-            return Err("this home requires direct R2 sync".into());
-        }
+        let direct_r2 = direct_mode(home, signed_restore, relay_url_override.is_some())?;
         recovery::ensure_node_home(home)
             .map_err(|e| format!("failed to create node home {}: {e}", home.display()))?;
         clear_prior_shutdown_proof(home)?;

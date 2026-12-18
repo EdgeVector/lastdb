@@ -28,6 +28,13 @@ struct GenesisUpload {
 // Narrow fixture limit, not the normal snapshot file limit.
 const GENESIS_LIMIT: usize = 4 * 1024 * 1024;
 
+fn first_stream(roster: &StreamRegistry) -> Option<String> {
+    match roster.streams.as_slice() {
+        [one] => Some(one.stream.clone()),
+        _ => None,
+    }
+}
+
 impl DevGenesisJournal {
     /// Stage an exact create-only publication sequence from a previously verified native cut.
     /// Pass an exclusive scratch journal path. On restart, use the same path and identity.
@@ -125,10 +132,7 @@ impl DevGenesisJournal {
             creation_id: manifest.creation_id.clone(),
             generation,
             uploads,
-            initial_stream: match roster.streams.as_slice() {
-                [one] => Some(one.stream.clone()),
-                _ => None,
-            },
+            initial_stream: first_stream(roster),
         };
         let stage_id = hex_lower(&rand::random::<[u8; 32]>());
         if !crate::log_sync::direct_r2::persist_new(path, &stage_id, &journal)? {
