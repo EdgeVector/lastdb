@@ -336,6 +336,15 @@ also run their optional `schema` feature checks, and `relay_protocol` runs
 - No filesystem, network, process, thread, clock, environment, randomness, or global static calls.
 - `schemars` (feature `schema`) and `url` (feature `presigned` on `relay_protocol`) must stay `optional = true` and off in `[features].default`.
 
+### Signing dependencies
+
+`app_identity_crypto` provides keys, signatures and hashing by default.
+The mailbox and portable formats opt into `jcs` for canonical JSON.
+Only the node and schema service core enable `registry`, which adds the
+signed list and API dependencies. Keep the workspace dependency feature-free.
+CI lints the basic and canonical JSON consumers in separate Cargo invocations
+so the node cannot enable missing features for a lower-level consumer.
+
 ## Downstream Submodule Note
 
 A downstream repository that pins this repository as a git submodule can consume

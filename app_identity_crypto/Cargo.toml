@@ -6,17 +6,22 @@ edition.workspace = true
 publish = false
 description = "Shared Ed25519, JCS (RFC 8785), signed registry-list, and schema push statement helpers for app_identity."
 
+[features]
+default = []
+jcs = ["dep:json-canon", "dep:serde_json"]
+registry = ["jcs", "dep:lastdb_api", "dep:lastdb_cloud_api", "dep:node-semver", "dep:serde"]
+
 [dependencies]
-lastdb_api = { path = "../contracts/lastdb_api" }
-lastdb_cloud_api = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
+lastdb_api = { path = "../contracts/lastdb_api", optional = true }
+lastdb_cloud_api = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 thiserror = { workspace = true }
 sha2 = { workspace = true }
 base64 = { workspace = true }
 ed25519-dalek = { version = "2.2", features = ["std", "fast", "zeroize"] }
-json-canon = { workspace = true }
-node-semver = "=2.2.0"
+json-canon = { workspace = true, optional = true }
+node-semver = { version = "=2.2.0", optional = true }
 
 [lints]
 workspace = true
