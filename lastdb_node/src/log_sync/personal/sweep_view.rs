@@ -156,7 +156,6 @@ impl TailReader<'_, '_> {
                 seq,
                 hash: (seq == 0).then_some(EntryId::ZERO),
                 time: None,
-                halted: false,
             }
         } else {
             match self.snapshot.through.iter().find(|at| {
@@ -167,13 +166,11 @@ impl TailReader<'_, '_> {
                     seq: at.seq,
                     hash: Some(at.entry_id),
                     time: Some(at.time),
-                    halted: false,
                 },
                 None => Position {
                     seq: 0,
                     hash: Some(EntryId::ZERO),
                     time: Some(0),
-                    halted: false,
                 },
             }
         };
@@ -190,9 +187,11 @@ impl TailReader<'_, '_> {
             Some(at) => check_position(stream, at, "the entry this sweep read")?,
             None => self.start_for(stream)?,
         };
-        if pos.halted {
-            self.tail.read_to.insert(stream.row(), pos);
-            return Ok(true);
+        if paused.is_some_and(|(seq, _)| seq < stream.head_seq) {
+            return Err(format!(
+                "stream {} is paused below its relay head; cleanup cannot read its tail",
+                stream.row()
+            ));
         }
         let stop = paused.map_or(stream.head_seq, |(seq, _)| stream.head_seq.min(seq));
         let mut cursor: Option<String> = None;
@@ -213,7 +212,14 @@ impl TailReader<'_, '_> {
                 ) => result?,
             };
             // A segment's blob is needed while its item is stored, like a file an entry names.
+            if page.unsupported || page.omitted_unknown {
+                return Err(format!(
+                    "stream {} contains an unreadable segment or entry",
+                    stream.row()
+                ));
+            }
             self.tail.named.extend(page.segments);
+            self.tail.named.extend(page.omitted_named);
             if page.entries.is_empty() {
                 if let Some(advance) = page.cursor.filter(|c| {
                     !c.is_empty()
@@ -231,16 +237,13 @@ impl TailReader<'_, '_> {
             }
             cursor = None;
             empty_pages = 0;
-            if self.record_page(stream, &page.entries, stop, &mut pos, paused)? {
-                break;
-            }
+            self.record_page(stream, &page.entries, stop, &mut pos, paused)?;
         }
         self.tail.read_to.insert(stream.row(), pos);
         Ok(true)
     }
 
-    /// Verify and account one page of entries. Returns `Ok(true)` when a member stream stopped
-    /// cleanly at an invalid entry so the caller exits the page loop at its last valid predecessor.
+    /// Verify and account one page of entries. An invalid member also stops cleanup.
     fn record_page(
         &mut self,
         stream: &RelayStream,
@@ -248,10 +251,16 @@ impl TailReader<'_, '_> {
         stop: u64,
         pos: &mut Position,
         paused: Option<(u64, &str)>,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         for item in entries {
             if pos.seq >= stop {
                 break;
+            }
+            if item.entry.needs_newer().is_some() || item.entry.not_understood_label().is_some() {
+                return Err(format!(
+                    "stream {} contains an unreadable entry",
+                    stream.row()
+                ));
             }
             match verify_entry(
                 self.ctx,
@@ -266,7 +275,6 @@ impl TailReader<'_, '_> {
                         seq: pos.seq + 1,
                         hash: Some(hash),
                         time: Some(time),
-                        halted: false,
                     };
                     if self.client.uses_dev_log_put()
                         || !matches!(
@@ -282,18 +290,13 @@ impl TailReader<'_, '_> {
                     self.tail.entry_bytes = self.tail.entry_bytes.saturating_add(item.inline_bytes);
                 }
                 EntryCheck::InvalidMember(reason) => {
-                    tracing::warn!(
-                        target: "lastdbd::log_sync",
-                        stream = %stream.row(),
-                        seq = pos.seq + 1,
-                        %reason,
-                        "stopping sweep tail scan of member stream at invalid entry"
-                    );
-                    pos.halted = true;
-                    return Ok(true);
+                    return Err(format!(
+                        "stream {} has an invalid entry: {reason}",
+                        stream.row()
+                    ));
                 }
             }
         }
-        Ok(false)
+        Ok(())
     }
 }

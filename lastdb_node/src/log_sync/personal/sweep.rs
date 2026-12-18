@@ -1,10 +1,8 @@
-//! The sweep: drop every stored file that the newest snapshot and the entries after it do not
-//! name, so the relay holds what the local store holds.
+//! The sweep: drop only objects positively identified as replaced by a signed snapshot.
 //!
-//! After a snapshot is named and trimmed, the relay holds exactly: the files and the manifest of
-//! that snapshot, the entries after its positions (with the creation and that one `snapshot` entry),
-//! and the sealed files those entries name. Everything else is dropped: the files of the snapshot
-//! before, the sealed files of entries a trim dropped, and the files of an upload that failed.
+//! Before trimming, identify the previous snapshot's files and the objects named by entries
+//! wholly covered by this snapshot. Keep anything the current snapshot or its retained tail
+//! names. Unnamed uploads and unproven history are left alone.
 //!
 //! The relay owns what is stored: `blob.list` is the truth. This node owns what is needed: the
 //! manifest that the newest `snapshot` entry names, and the entries after its positions, read
@@ -12,18 +10,19 @@
 //! node names, and only while the stream heads this node listed are still the heads
 //! (`blob.drop`).
 //!
-//! One file is the danger: committed, and not yet named. A device uploads a sealed file and then
-//! appends its entry. A drop is conditional on the published streams' heads. The sender also
-//! uploads the blob again if a drop preceded its append (`send`, step 5 of `snapshot`).
-//!
 //! A sweep runs inside a sync turn, after the send step, when the snapshot lane marked one as due
 //! on this relay and the newest snapshot on the relay is at or past it, or when
 //! `lastdb cloud sweep` asked for one. It finishes `log.trim` for that snapshot before dropping
 //! any file, and drops nothing while the relay lacks any file of that snapshot or its manifest.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
+
+use mutation_log::EntryId;
+
+#[path = "sweep_candidates.rs"]
+mod candidates;
 
 use super::snapshot_entry::snapshot_head;
 use super::snapshot_known as known;
@@ -72,6 +71,8 @@ struct SweepTurn<'a> {
     trimmed_seq: Option<u64>,
     /// The entries after the snapshot that an earlier pass read; the next pass reads on from them.
     tail: Option<Tail>,
+    /// Replacement evidence captured before the trim removed its source entries.
+    candidates: Option<(EntryId, BTreeSet<String>)>,
 }
 
 /// Run the sweep when one is due or asked for. The caller is a sync turn, after its send step.
@@ -197,6 +198,7 @@ async fn sweep(
         asked,
         trimmed_seq: None,
         tail: None,
+        candidates: None,
     };
     for _ in 0..PASSES {
         if SNAPSHOT.waiting(&ctx.host.home, &ctx.database_id).is_some() {
@@ -309,16 +311,17 @@ async fn pass(
             files: missing_files,
         });
     }
+    let target = (&streams[..], &head, &snapshot, fence_members);
+    let Some(tail) = read_tail(ctx, client, target, turn.tail.take()).await? else {
+        return Ok(Pass::Again);
+    };
+    candidates::cache(ctx, client, turn, target, &listed).await?;
     if turn.trimmed_seq != Some(head.seq) {
         if !trim_before_sweep(ctx, client, head.seq).await? {
             return Ok(Pass::Again);
         }
         turn.trimmed_seq = Some(head.seq);
     }
-    let target = (&streams[..], &head, &snapshot, fence_members);
-    let Some(tail) = read_tail(ctx, client, target, turn.tail.take()).await? else {
-        return Ok(Pass::Again);
-    };
     let seen = Seen {
         seq: head.seq,
         manifest_blob_id,
@@ -328,8 +331,13 @@ async fn pass(
         tail: &tail,
         listed: &listed,
     };
-    let dead: Vec<String> = listed
-        .keys()
+    let dead: Vec<String> = turn
+        .candidates
+        .as_ref()
+        .ok_or("missing sweep candidates")?
+        .1
+        .iter()
+        .filter(|digest| listed.contains_key(digest.as_str()))
         .filter(|digest| !seen.needs(digest.as_str()))
         .cloned()
         .collect();

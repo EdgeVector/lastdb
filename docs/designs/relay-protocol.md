@@ -493,7 +493,7 @@ floor stops at the item before it. A segment is a sealed item: it may go whereve
 
 **`blob.drop`.** A segment's blob is needed while its item is stored. The node reads the
 items after the newest snapshot and names their blobs as needed, like the files their
-entries name. After a trim drops an item, its blob is unnamed and the next sweep drops it.
+entries name. Only a published snapshot covering the whole segment permits retirement of its blob.
 
 ### The `snapshot` entry
 
@@ -618,13 +618,14 @@ which file and how large it is. The node does this for snapshot files (see
 
 ### `blob.list` / `blob.drop`
 
-After a snapshot is named and trimmed, the relay of a database holds the
-files and the manifest of the newest snapshot, the entries after its positions, and
-the sealed files those entries name. Every other stored file is dropped and its bytes
-are released. The relay owns what is stored and what is charged. The owner's
-node owns what is needed. The relay reads no manifest and no file: it drops only the
-digests the owner names, and only while the streams it was told about are as it
-was told.
+Only the owner's node requests file retirement during ordinary sync. After publishing
+a snapshot, it verifies the new manifest and the entries after each covered position.
+Before trimming it records which files belonged to the previous snapshot or to the
+signed entries covered by the new one. It excludes files still needed by the new
+snapshot, later entries and segments that cross the boundary. If a stream cannot be
+read safely, the node leaves the files in place. A listing alone never authorizes
+deletion. An interrupted operation can leave files behind when the signed history
+needed to prove coverage is no longer available.
 
 **`blob.list`.** Request `{ "database_id", "after"? }`, from any node that may read
 the database. Response `{ "blobs": [{ "blob_id", "bytes" }], "next"? }`: the committed
@@ -822,7 +823,7 @@ platform set that number. Once app text moved into ~44 KB entries, every full
 | Public `grant#any` reads | Any **signed** caller may read when `grant#any`/`read` is active |
 | Relay list | Owner-signed `relays` + People |
 | Log GC | Never, except product erase via delete/deactivate and `log.trim` (personal or shared; never the creation) |
-| Blob GC | After valid chain `blob_delete`, product erase, or `blob.drop` (personal or shared; the files the newest snapshot and the entries after it do not name) |
+| Blob GC | After valid chain `blob_delete`, product erase, or `blob.drop` (personal or shared; only files proven replaced by the published snapshot and no longer referenced) |
 | Bundle blob max | 64 MiB / 10_000 changes (node-enforced) |
 | Download | Presigned URL only |
 | Fork recovery | New `stream` (paused stream; no resolve) |

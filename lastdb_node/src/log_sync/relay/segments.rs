@@ -1,7 +1,9 @@
 //! Log segments on the relay (`docs/designs/relay-protocol.md`, "Log segments"): the append of
 //! one, and a `log.read` whose segments are fetched and opened in place.
 
-use mutation_log::SignedEntry;
+use std::collections::BTreeSet;
+
+use mutation_log::{named_blobs, SignedEntry};
 use relay_protocol::{
     decode_segment, error_fields, ErrorCode, LogAppend, LogAppendRequest, LogRead, LogReadAnswer,
     LogReadRequest, ReadItem, SegmentAppend, SegmentEntries, SegmentRef, MAX_SEGMENT_BYTES,
@@ -77,6 +79,11 @@ pub(in crate::log_sync) struct Page {
     pub(in crate::log_sync) cursor: Option<String>,
     /// The digests of the segment blobs that held entries of this page.
     pub(in crate::log_sync) segments: Vec<String>,
+    /// Blobs named by the omitted prefix of the first segment. That segment
+    /// can remain stored when a snapshot ends inside it.
+    pub(in crate::log_sync) omitted_named: BTreeSet<String>,
+    /// An omitted segment entry has a label or level this node cannot interpret.
+    pub(in crate::log_sync) omitted_unknown: bool,
     /// Wait for an upgrade at this position, even if the relay lists a later head.
     pub(in crate::log_sync) unsupported: bool,
 }
@@ -144,6 +151,8 @@ impl RelayClient {
             entries: Vec::with_capacity(items.len()),
             cursor: next,
             segments: Vec::new(),
+            omitted_named: BTreeSet::new(),
+            omitted_unknown: false,
             unsupported: false,
         };
         let fetches: Vec<_> = items
@@ -179,6 +188,11 @@ impl RelayClient {
                                 entry,
                                 inline_bytes: 0,
                             });
+                        } else {
+                            page.omitted_unknown |= entry.needs_newer().is_some()
+                                || entry.not_understood_label().is_some();
+                            page.omitted_named
+                                .extend(named_blobs(&entry).iter().map(|id| id.to_hex()));
                         }
                     }
                     page.segments.push(segment.blob_id);

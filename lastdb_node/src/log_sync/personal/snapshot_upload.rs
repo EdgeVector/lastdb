@@ -142,9 +142,8 @@ pub(super) async fn upload_and_name(
     ))
 }
 
-/// Upload missing files of `cut` and `list` to the relay. Persists a sweep mark before the
-/// first blob upload whenever a prior snapshot exists so a crash or failure mid-upload cannot
-/// leave orphaned blobs unswept.
+/// Upload missing files of `cut` and `list` to the relay. Unnamed uploads are
+/// ineligible for cleanup until a signed snapshot replaces them.
 async fn stage_cut_blobs(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -159,9 +158,6 @@ async fn stage_cut_blobs(
         fetched = client.blob_list(&ctx.database_id).await?;
         &fetched
     };
-    if opts.existing_snap_seq > 0 {
-        super::sweep::mark_due(ctx, &client.base, opts.existing_snap_seq);
-    }
     let uploaded = upload_files(ctx, client, cut, &list.files, held, opts).await?;
     let manifest = put_manifest(ctx, client, list).await?;
     Ok((uploaded, manifest))
