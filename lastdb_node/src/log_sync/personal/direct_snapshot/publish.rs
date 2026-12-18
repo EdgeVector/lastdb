@@ -82,6 +82,28 @@ impl SnapshotScope<'_> {
         previous: Option<&SelectedSnapshot>,
         is_ancestor: impl Fn(&str, &str, &str) -> bool,
     ) -> Result<PreparedSnapshot, String> {
+        let (path, bytes, latest) =
+            self.prepare_cut(owned, captured, roster, previous, is_ancestor)?;
+        let id = &owned.database_id;
+        let key = db_key(self.seed, id)?;
+        let latest_path = ObjectKey::latest(&self.locator, id)?;
+        let latest_bytes = self.write_metadata(&latest_path, &key, &latest)?;
+        Ok(PreparedSnapshot {
+            manifest_object: (path, bytes),
+            latest_object: (latest_path, latest_bytes),
+        })
+    }
+
+    /// Produce the immutable manifest and its identity. The normal device
+    /// reports only this cut. Publication of discovery files belongs to the service.
+    pub(super) fn prepare_cut(
+        &self,
+        owned: &OwnedDatabase,
+        captured: &CapturedOwnerSnapshot,
+        roster: &StreamRegistry,
+        previous: Option<&SelectedSnapshot>,
+        is_ancestor: impl Fn(&str, &str, &str) -> bool,
+    ) -> Result<(ObjectKey, Vec<u8>, LatestSnapshot), String> {
         let manifest = captured.manifest();
         manifest.validate_capture(roster)?;
         validate_native(manifest)?;
@@ -110,12 +132,7 @@ impl SnapshotScope<'_> {
             manifest_sha256: hex_lower(&Sha256::digest(&bytes)),
             manifest_bytes: bytes.len() as u64,
         };
-        let latest_path = ObjectKey::latest(&self.locator, id)?;
-        let latest_bytes = self.write_metadata(&latest_path, &key, &latest)?;
-        Ok(PreparedSnapshot {
-            manifest_object: (path, bytes),
-            latest_object: (latest_path, latest_bytes),
-        })
+        Ok((path, bytes, latest))
     }
 }
 

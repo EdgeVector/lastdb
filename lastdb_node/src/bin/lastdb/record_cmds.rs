@@ -26,6 +26,25 @@ pub(crate) fn read(data_dir: Option<PathBuf>, request: Option<&Path>) -> Result<
     Ok(())
 }
 
+#[cfg(feature = "direct-r2-dev")]
+pub(crate) fn restored(data_dir: Option<PathBuf>, request: Option<&Path>) -> Result<(), String> {
+    let home = data_dir.ok_or("restored reads require an explicit --data-dir")?;
+    let query: ReadRequest = load(request, "ReadRequest")?;
+    let reply = std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(move || {
+            crate::block_on(
+                "restored read",
+                lastdb_node::exec::restored_read::read(&home, query),
+            )
+        })
+        .map_err(|_| "cannot start restored read")?
+        .join()
+        .map_err(|_| "restored read stopped")??;
+    print_pretty_json(&reply);
+    Ok(())
+}
+
 /// Send one `WriteRequest` and print the `WriteReply`: applied, or pending as a proposal.
 pub(crate) fn write(data_dir: Option<PathBuf>, request: Option<&Path>) -> Result<(), String> {
     let request: WriteRequest = load(request, "WriteRequest")?;

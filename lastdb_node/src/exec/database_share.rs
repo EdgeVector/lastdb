@@ -51,6 +51,7 @@ const MAY_NOT_SHARE: &str = "this node's key may not share this database";
 /// publication and delivery are checked by their respective cloud operations;
 /// retained sync errors remain diagnostic history for their own databases.
 fn link(host: &Host, database: &Database) -> Result<DatabasesShareLinkReply, HostError> {
+    host.require_relay_database_management()?;
     let id = database.id.as_str();
     let author = crate::database_author::of(&host.home, id);
     if author

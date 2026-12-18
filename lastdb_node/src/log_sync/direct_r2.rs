@@ -1,14 +1,21 @@
-//! Owner-device direct R2 transport, kept opt-in until the DEV qualification passes.
-//! Network readers and the durable writer outbox do not change the relay sync loop.
-//! The shipping daemon never starts [`driver::DevDriver`].
+//! Explicit DEV personal sync. The daemon runs one transport for its home.
 
 mod driver;
+pub(in crate::log_sync) mod facts;
+pub(in crate::log_sync) mod lookup;
 mod metadata;
 pub(in crate::log_sync) mod metrics;
 mod navigation;
 mod outbox;
 mod read;
+mod registration;
+pub(crate) mod service;
+mod startup;
 mod write;
+
+pub use super::personal::direct_snapshot::bootstrap::restore_dev_owner;
+pub(super) use startup::flush;
+pub use startup::{mark_restored_home, require_dev_build, run_node, select_home, start_node};
 
 pub use super::personal::direct_capture::{capture_owner_snapshot, CapturedOwnerSnapshot};
 pub use super::personal::direct_snapshot::bootstrap::tail::{restore_dev_through, DevRestoredTail};

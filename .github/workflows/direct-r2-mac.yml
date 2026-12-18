@@ -1,18 +1,40 @@
-name: Direct R2 DEV daemon for Apple silicon
+name: Direct R2 DEV CLI and daemon for Apple silicon
 
-# Build only. The daemon is never started, installed or published as a release.
+# Build only. PR artifacts are offline. The product checks the protected
+# manual main build context before it allows DEV enrollment or recovery.
 on:
   pull_request:
     branches: [main]
     paths:
       - .github/workflows/direct-r2-mac.yml
+      - .github/workflows/ci-required.yml
+      - .github/actions/setup-rust/**
+      - .cargo/config.toml
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - contracts/relay_protocol/**
       - lastdb_node/Cargo.toml
+      - lastdb_node/build.rs
+      - lastdb_node/environments.json
       - lastdb_node/src/bin/lastdbd_main.rs
+      - lastdb_node/src/bin/lastdbd_sync.rs
+      - lastdb_node/src/bin/lastdb.rs
+      - lastdb_node/src/bin/lastdb_cli.rs
+      - lastdb_node/src/bin/lastdb/cli_defs.rs
+      - lastdb_node/src/bin/lastdb/record_cmds.rs
+      - lastdb_node/src/bin/lastdb/cli_defs/cloud.rs
+      - lastdb_node/src/bin/lastdb/cloud_cmds.rs
+      - lastdb_node/src/bin/lastdb/cloud_cmds/**
+      - lastdb_node/src/cloud.rs
+      - lastdb_node/src/cloud/**
+      - lastdb_node/src/host.rs
       - lastdb_node/src/main.rs
       - lastdb_node/src/exec/ephemeral_r2.rs
-      - lastdb_node/src/log_sync/personal/direct_snapshot/**
+      - lastdb_node/src/exec/restored_read.rs
+      - lastdb_node/src/exec/app_api/read.rs
+      - lastdb_node/src/log_sync/**
       - lastdb_node/src/**/direct_r2*.rs
-      - lastdb_node/src/**/direct_r2/**
   workflow_dispatch:
 
 permissions:
@@ -49,25 +71,28 @@ jobs:
           test -z "$(git status --porcelain)"
           test "$(uname -m)" = arm64
       - uses: ./.github/actions/setup-rust
-      - name: Build the isolated DEV daemon and hash the ad hoc signed bytes
+      - name: Build the DEV CLI and daemon and hash both ad hoc signed binaries
         env:
           FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ env.SOURCE_SHA }}-direct-r2-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          cargo build --locked -p lastdb_node --features direct-r2-dev --bin lastdbd
+          cargo build --locked -p lastdb_node --features direct-r2-dev --bin lastdb --bin lastdbd
           mkdir "$RUNNER_TEMP/direct-r2-mac"
-          cp target/debug/lastdbd "$RUNNER_TEMP/direct-r2-mac/"
+          cp target/debug/lastdb target/debug/lastdbd "$RUNNER_TEMP/direct-r2-mac/"
           cd "$RUNNER_TEMP/direct-r2-mac"
-          test "$(lipo -archs lastdbd)" = arm64
-          codesign --force --sign - lastdbd
-          codesign --verify --strict lastdbd
+          for binary in lastdb lastdbd; do
+            test "$(lipo -archs "$binary")" = arm64
+            codesign --force --sign - "$binary"
+            codesign --verify --strict "$binary"
+          done
           digest=$(shasum -a 256 lastdbd | awk '{print $1}')
-          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
-          jq -n --arg sha "$SOURCE_SHA" --arg hash "$digest" \
+          cli_digest=$(shasum -a 256 lastdb | awk '{print $1}')
+          [[ "$digest" =~ ^[0-9a-f]{64}$ && "$cli_digest" =~ ^[0-9a-f]{64}$ ]]
+          jq -n --arg sha "$SOURCE_SHA" --arg hash "$digest" --arg cli "$cli_digest" \
             --arg version "$FOLDDB_BUILD_VERSION_OVERRIDE" \
             --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
             '{source_sha: $sha, run_id: $run, run_attempt: $attempt,
-              binary_sha256: $hash, target: "aarch64-apple-darwin",
+              binary_sha256: $hash, cli_sha256: $cli, target: "aarch64-apple-darwin",
               build_version: $version}' > manifest.json
           sed 's/^/    /' manifest.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -75,6 +100,7 @@ jobs:
         with:
           name: direct-r2-mac-${{ env.SOURCE_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
+            ${{ runner.temp }}/direct-r2-mac/lastdb
             ${{ runner.temp }}/direct-r2-mac/lastdbd
             ${{ runner.temp }}/direct-r2-mac/manifest.json
           if-no-files-found: error
@@ -85,5 +111,5 @@ jobs:
           DIGEST: ${{ steps.upload.outputs.artifact-digest }}
         run: |
           set -euo pipefail
-          printf '\n[Download DEV daemon](%s) (expires after one day)\n\nArchive SHA-256 %s\n' \
+          printf '\n[Download DEV CLI and daemon](%s) (expires after one day)\n\nArchive SHA-256 %s\n' \
             "$URL" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"

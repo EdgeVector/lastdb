@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 mod bundle;
 #[cfg(feature = "direct-r2")]
 mod crypto;
+pub mod directory;
 mod write;
 pub use bundle::{decode_bundle, BundleCursor, BundleIndex, DecodedBundle, FIRST_BUNDLE_INDEX};
 #[cfg(feature = "direct-r2")]

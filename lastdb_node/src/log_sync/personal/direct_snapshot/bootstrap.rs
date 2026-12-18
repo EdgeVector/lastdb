@@ -6,6 +6,7 @@ use std::io::Read as _;
 use std::path::Path;
 
 use app_identity_crypto::hex_lower;
+use lastdb_api::cli::cloud::CloudRestoredSnapshot;
 use lastdb_cloud_api::scalar::AccountId;
 use mutation_log::{DatabaseId, NodeKey};
 use relay_protocol::r2_sync::{owner_locator, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX};
@@ -18,7 +19,10 @@ use crate::log_sync::direct_r2::{DirectRead, OwnerProgress};
 use crate::log_sync::personal::{cited, restore};
 use crate::profile::endpoints::Environment;
 
+mod owner;
 pub(in crate::log_sync) mod tail;
+
+pub use owner::restore_dev_owner;
 
 /// Explicit scope of a protected disposable DEV restore. The caller obtains the
 /// dedicated read origin and identities from that qualification's approved config.
@@ -104,7 +108,18 @@ pub async fn restore_dev_base(
     permit: &DevRestorePermit,
 ) -> Result<DevRestoredBase, String> {
     let scope = SnapshotScope::from_seed(seed);
-    permit.check_seed(seed, &scope)?;
+    let (base, _, _) = install(home, &scope, permit, false).await?;
+    Ok(base)
+}
+
+async fn install(
+    home: &Path,
+    scope: &SnapshotScope<'_>,
+    permit: &DevRestorePermit,
+    single_database: bool,
+) -> Result<(DevRestoredBase, LatestSnapshot, CloudRestoredSnapshot), String> {
+    let seed = scope.seed;
+    permit.check_seed(seed, scope)?;
     restore::require_fresh(home)?;
     verify_identity_file(home, seed)?;
     let reader = permit.reader()?;
@@ -113,6 +128,12 @@ pub async fn restore_dev_base(
         .discover(&reader)
         .await?
         .ok_or("direct R2 owner inventory is missing")?;
+    if single_database && (inventory.databases.len() != 1 || scope.directory.get() != Some(&true)) {
+        return Err(
+            "direct R2 DEV restore requires a service directory for only the default database"
+                .into(),
+        );
+    }
     let database = inventory
         .databases
         .iter()
@@ -132,6 +153,7 @@ pub async fn restore_dev_base(
         return Err("fresh DEV restore selected another snapshot".into());
     }
     let progress = progress_of(&selected)?;
+    let started = std::time::Instant::now();
     scope
         .stage(
             &reader,
@@ -140,18 +162,29 @@ pub async fn restore_dev_base(
             &owned::Tables::data_dir(home, &id),
         )
         .await?;
+    let snapshot = CloudRestoredSnapshot {
+        seq: selected.latest.revision,
+        files: selected.manifest.files.len() as u64,
+        bytes: selected.manifest.files.iter().try_fold(0u64, |sum, file| {
+            sum.checked_add(file.bytes)
+                .ok_or("direct R2 snapshot size overflow")
+        })?,
+        streams: selected.manifest.cursors.len() as u64,
+        download_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    };
     owned::register_for_restore(home, seed, std::slice::from_ref(&id), &BTreeMap::new())?;
     let host = Host::boot_for_restore(home).await?;
-    let adopted = adopt(&host, &scope, database, &selected).await;
+    let adopted = adopt(&host, scope, database, &selected).await;
     let closed = host.shutdown_databases().await;
     adopted?;
     closed?;
-    Ok(DevRestoredBase {
+    let base = DevRestoredBase {
         database: permit.database,
         snapshot_revision: selected.latest.revision,
         progress,
         roster: selected.roster,
-    })
+    };
+    Ok((base, selected.latest, snapshot))
 }
 
 fn verify_identity_file(home: &Path, seed: &[u8; 32]) -> Result<(), String> {

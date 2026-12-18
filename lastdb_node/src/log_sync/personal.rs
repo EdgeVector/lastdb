@@ -47,6 +47,8 @@ mod database;
     reason = "direct R2 snapshot primitives await coordinator activation"
 )]
 pub(super) mod direct_snapshot;
+#[cfg(feature = "direct-r2-dev")]
+pub(super) use database::held_creation;
 pub(super) use database::upload_identity;
 use database::SyncDatabase;
 #[cfg(feature = "direct-r2-dev")]

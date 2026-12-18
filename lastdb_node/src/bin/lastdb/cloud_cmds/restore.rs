@@ -19,6 +19,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
+#[cfg(feature = "direct-r2-dev")]
+#[path = "restore/direct.rs"]
+mod direct;
+
 const INTENT: &str = disk_format::layout::NATIVE_BACKUP_REGISTRATION_FILE;
 const RECOVERY_ERRS: [&str; 4] = [
     "registration result is uncertain; retain this credentials home and its device intent; do not retry automatically",
@@ -31,6 +35,10 @@ const RECOVERY_ERRS: [&str; 4] = [
 /// home named by `--data-dir`, if any. It is used only to find saved cloud credentials for
 /// the relay URL.
 pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), String> {
+    #[cfg(feature = "direct-r2-dev")]
+    if args.sync_mode.is_some() {
+        return direct::run(home, &args);
+    }
     let phrase = read_stdin_secret(4096, "recovery phrase")?;
     let relay_override = args.relay_url;
     let env_override = args
@@ -144,14 +152,7 @@ async fn restore_into_staged(
     plan: SignedRestorePlan<'_>,
 ) -> Result<Vec<lastdb_node::log_sync::RestoreReport>, String> {
     let seed = Zeroizing::new(lastdb_node::cloud::seed_from_phrase(plan.phrase)?);
-    let staged_path = plan
-        .parent
-        .join(format!(".lastdb-signed-restore-{}", uuid::Uuid::new_v4()));
-    let mut fresh = FreshHome::preflight_empty(&staged_path)?.create()?;
-    fresh.write(IDENTITY_KEY_FILE, seed.as_ref())?;
-    fresh.commit()?;
-    drop(fresh);
-    let staged = StagedHome::open(staged_path)?;
+    let staged = StagedHome::create(plan.parent, &seed)?;
     let reports = lastdb_node::log_sync::restore_databases(
         &staged.path,
         &seed,
@@ -186,7 +187,12 @@ struct StagedHome {
 }
 
 impl StagedHome {
-    fn open(path: PathBuf) -> Result<Self, String> {
+    fn create(parent: &Path, seed: &[u8; 32]) -> Result<Self, String> {
+        let path = parent.join(format!(".lastdb-signed-restore-{}", uuid::Uuid::new_v4()));
+        let mut fresh = FreshHome::preflight_empty(&path)?.create()?;
+        fresh.write(IDENTITY_KEY_FILE, seed)?;
+        fresh.commit()?;
+        drop(fresh);
         let inode = DirInode::of_dir(&path).map_err(|_| "the staged recovery home changed")?;
         Ok(Self { path, inode })
     }

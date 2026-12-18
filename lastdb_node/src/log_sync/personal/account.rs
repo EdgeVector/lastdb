@@ -127,6 +127,11 @@ pub async fn account_databases(
     change: Option<(&str, bool)>,
 ) -> Result<Vec<(AccountDatabase, Option<String>)>, String> {
     let rows = if let Some((id, delete)) = change {
+        if delete
+            && !matches!(home.join(crate::host::R2_MODE).symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Err("cannot schedule cloud deletion from a direct R2 home".into());
+        }
         let req = request(id, if delete { "delete" } else { "cancel" });
         req.check()
             .map_err(|_| "expected a full lowercase database id")?;

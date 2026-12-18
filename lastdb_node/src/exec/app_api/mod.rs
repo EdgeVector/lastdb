@@ -31,6 +31,8 @@ pub(in crate::exec) use databases::databases_route;
 pub(in crate::exec) use mailbox::mailbox_route;
 pub(in crate::exec) use propose::mutation_id;
 pub(in crate::exec) use read::read_route;
+#[cfg(feature = "direct-r2-dev")]
+pub(in crate::exec) use read::restored;
 pub(in crate::exec) use write::write_route;
 
 pub(in crate::exec) fn app_features() -> lastdb_api::AppFeaturesReply {

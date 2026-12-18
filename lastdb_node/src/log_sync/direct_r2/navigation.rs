@@ -5,13 +5,12 @@ use std::time::{Duration, Instant};
 
 use app_identity_crypto::{hex_lower, VerifyingKey};
 use relay_protocol::r2_sync::{
-    open_object, seal_object, sign_metadata, verify_metadata, LatestSnapshot, ObjectKey,
-    RegisteredStream, StreamRegistry, WriteCondition, WriteTarget,
+    seal_object, sign_metadata, LatestSnapshot, ObjectKey, RegisteredStream, StreamRegistry,
+    WriteCondition, WriteTarget,
 };
 use relay_protocol::MANIFEST_LIMIT;
-use serde::de::DeserializeOwned;
 
-use super::{DirectRead, Fetch};
+use super::{lookup, DirectRead, Fetch};
 
 mod floor;
 
@@ -31,6 +30,7 @@ pub struct NavigationCache {
     interval: Duration,
     fetched: Option<Instant>,
     held: Option<Navigation>,
+    directory: Option<bool>,
     floor_path: Option<PathBuf>,
 }
 
@@ -53,11 +53,12 @@ impl NavigationCache {
             interval,
             fetched: None,
             held: None,
+            directory: None,
             floor_path: None,
         }
     }
 
-    pub(super) fn with_floor(mut self, cursor: &std::path::Path) -> Self {
+    pub(in crate::log_sync) fn with_floor(mut self, cursor: &std::path::Path) -> Self {
         let mut path = cursor.as_os_str().to_owned();
         path.push(".navigation");
         self.floor_path = Some(path.into());
@@ -68,6 +69,10 @@ impl NavigationCache {
     #[must_use]
     pub fn current(&self) -> Option<&Navigation> {
         self.held.as_ref()
+    }
+
+    pub(in crate::log_sync) fn uses_directory(&self) -> bool {
+        self.directory == Some(true)
     }
 
     pub(super) fn remaining(&self) -> Duration {
@@ -108,14 +113,17 @@ impl NavigationCache {
             Fetch::Found(raw) => Some(raw.bytes.as_slice()),
             Fetch::Missing => None,
         };
-        let roster: StreamRegistry = metadata(&registry.bytes, &roster_path, key, owner)?;
-        roster.validate()?;
-        let latest = pointer
-            .map(|bytes| metadata::<LatestSnapshot>(bytes, &latest_path, key, owner))
-            .transpose()?;
-        if let Some(value) = &latest {
-            value.validate()?;
+        let directory = lookup::is_directory(&registry.bytes);
+        if self.directory.is_some_and(|prior| prior != directory)
+            || pointer.is_some_and(|bytes| lookup::is_directory(bytes) != directory)
+            || (directory && pointer.is_none())
+        {
+            return Err("inconsistent direct R2 navigation format or missing snapshot".into());
         }
+        let roster = lookup::roster(&registry.bytes, &roster_path, key, owner)?;
+        let latest = pointer
+            .map(|bytes| lookup::latest(bytes, &latest_path, key, owner))
+            .transpose()?;
         let signer = hex_lower(&owner.to_bytes());
         if roster.creation_id != self.creation
             || roster.generation != self.generation
@@ -138,6 +146,7 @@ impl NavigationCache {
             let sealed = floor::Sealed::new(&registry.bytes, pointer);
             sealed.advance(path, &next, self, key, owner)?;
         }
+        self.directory = Some(directory);
         self.held = Some(next);
         self.fetched = Some(now);
         Ok(())
@@ -154,6 +163,9 @@ impl NavigationCache {
         signer: &app_identity_crypto::SigningKey,
         key: &[u8; 32],
     ) -> Result<Option<RosterUpdate>, String> {
+        if self.uses_directory() {
+            return Err("only the service may update the direct R2 writer directory".into());
+        }
         let held = self
             .held
             .as_ref()
@@ -243,15 +255,4 @@ pub fn verify_floor(prior: &Navigation, next: &Navigation) -> Result<(), String>
         }
     }
     Ok(())
-}
-
-fn metadata<T: DeserializeOwned>(
-    bytes: &[u8],
-    path: &ObjectKey,
-    key: &[u8; 32],
-    owner: &VerifyingKey,
-) -> Result<T, String> {
-    let opened =
-        open_object(path, key, bytes).map_err(|_| "cannot open direct R2 navigation object")?;
-    verify_metadata(path, owner, &opened)
 }

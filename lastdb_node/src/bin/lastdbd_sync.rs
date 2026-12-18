@@ -1,0 +1,106 @@
+#[derive(Parser, Debug)]
+#[command(
+    name = "lastdbd",
+    about = "LastDB Mini semantic daemon: core DB + app-identity + signed database sync over the owner Unix socket",
+    version = env!("FOLDDB_BUILD_VERSION")
+)]
+struct Cli {
+    /// Stage one disposable DEV writer in a new directory and wait for approval.
+    #[cfg(feature = "direct-r2-dev")]
+    #[arg(long, conflicts_with_all = ["data_dir", "socket_path", "accepted_home_format"])]
+    direct_r2_dev: Option<PathBuf>,
+    /// Start a connected, new DEV personal database with direct R2 sync.
+    #[cfg(feature = "direct-r2-dev")]
+    #[arg(long, requires = "data_dir", value_parser=["r2"], conflicts_with_all=["direct_r2_dev","accepted_home_format"])]
+    sync_mode: Option<String>,
+    #[arg(long)]
+    data_dir: Option<PathBuf>,
+    #[arg(long)]
+    socket_path: Option<PathBuf>,
+    /// Print the node marker bytes this build opens, then exit. The updater
+    /// reads them before it stops the running node.
+    #[arg(long)]
+    accepted_home_format: bool,
+}
+
+enum SyncMode {
+    Relay,
+    #[cfg(feature = "direct-r2-dev")]
+    Direct,
+}
+
+impl Cli {
+    fn selected_mode(&self) -> SyncMode {
+        #[cfg(feature = "direct-r2-dev")]
+        if self.sync_mode.is_some() {
+            return SyncMode::Direct;
+        }
+        SyncMode::Relay
+    }
+}
+
+enum SyncTask {
+    Relay,
+    #[cfg(feature = "direct-r2-dev")]
+    Direct(Box<log_sync::direct_r2::DevDriver>),
+}
+
+impl SyncMode {
+    fn open(
+        self,
+        rt: &tokio::runtime::Runtime,
+        home: &Path,
+    ) -> Result<Option<(Arc<Host>, SyncTask)>, String> {
+        match self {
+            Self::Relay => {
+                if !matches!(home.join(host::R2_MODE).symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+                {
+                    return Err("direct R2 home requires --sync-mode r2".into());
+                }
+                Ok(open_caught_up(rt, home)?.map(|h| (h, SyncTask::Relay)))
+            }
+            #[cfg(feature = "direct-r2-dev")]
+            Self::Direct => {
+                log_sync::direct_r2::select_home(home)?;
+                let host = boot(rt, home)?;
+                let prepared = rt.block_on(async {
+                    tokio::time::timeout(
+                        Duration::from_secs(600),
+                        log_sync::direct_r2::start_node(&host),
+                    )
+                    .await
+                    .map_err(|_| "direct R2 enrollment timed out".to_owned())?
+                });
+                match prepared {
+                    Ok(driver) => Ok(Some((host, SyncTask::Direct(Box::new(driver))))),
+                    Err(error) => {
+                        close_stores(rt, &host)?;
+                        Err(error)
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl SyncTask {
+    async fn run(self, host: Arc<Host>, stop: Arc<AtomicBool>) {
+        match self {
+            Self::Relay => {
+                if log_sync::spawn(host, stop).await.is_err() {
+                    tracing::warn!(target: "lastdbd::log_sync", "log sync task stopped");
+                }
+            }
+            #[cfg(feature = "direct-r2-dev")]
+            Self::Direct(driver) => {
+                if log_sync::direct_r2::run_node(host, Arc::clone(&stop), *driver)
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!(target: "lastdbd::log_sync", "direct R2 sync stopped with pending work retained");
+                    stop.store(true, Ordering::Release);
+                }
+            }
+        }
+    }
+}

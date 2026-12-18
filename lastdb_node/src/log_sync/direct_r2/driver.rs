@@ -1,7 +1,7 @@
 //! Protected DEV coordinator for owner-device direct R2 sync.
-//! The shipping daemon never starts this loop. Callers opt in with `direct-r2-dev`.
+//! Callers opt in with `direct-r2-dev` and an explicitly enrolled owner.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -10,6 +10,7 @@ use relay_protocol::r2_sync::{RegisteredStream, StreamRegistry, WriteReceipt, Wr
 
 use super::metadata::MetadataIntent;
 use super::navigation::{NavigationCache, RosterUpdate};
+use super::registration::{check_directory, Registration};
 use super::write::DirectWriter;
 use super::{DirectRead, OwnerProgress, OwnerTurn};
 use crate::host::Host;
@@ -70,7 +71,7 @@ pub struct DevDriverConfig {
     pub content_key: [u8; 32],
 }
 
-/// Explicit owner-device DEV driver. Never selected by a network response or daemon spawn.
+/// Explicit owner-device DEV driver. Never selected by a network response.
 pub struct DevDriver {
     database_id: String,
     read: DirectRead,
@@ -85,6 +86,8 @@ pub struct DevDriver {
     signing_key: SigningKey,
     quiet: BTreeMap<String, (Instant, Duration)>,
     foreground: bool,
+    node_writer: Option<RegisteredStream>,
+    held: BTreeSet<String>,
 }
 
 impl DevDriver {
@@ -131,6 +134,8 @@ impl DevDriver {
             signing_key: config.signing_key,
             quiet: BTreeMap::new(),
             foreground: false,
+            node_writer: None,
+            held: BTreeSet::new(),
         })
     }
 
@@ -154,6 +159,58 @@ impl DevDriver {
     #[must_use]
     pub fn progress(&self) -> &OwnerProgress {
         &self.progress
+    }
+
+    pub(super) fn resume_writer(&mut self, writer: RegisteredStream) {
+        self.node_writer = Some(writer);
+    }
+
+    pub(super) fn relay(&self) -> &str {
+        &self.attachment_relay
+    }
+
+    /// A fresh restore registers just its own stream. The initial snapshot
+    /// already included the writer that created the database.
+    pub(super) async fn admit_writer(
+        &mut self,
+        writer: RegisteredStream,
+        restored: bool,
+    ) -> Result<(), String> {
+        if restored {
+            self.refresh_metadata(true).await?;
+            check_directory(&self.navigation, &self.progress, None)?;
+            let journal = self
+                .paths
+                .cursor_file
+                .with_file_name("direct-r2-registration.json");
+            let request = Registration {
+                database: &self.database_id,
+                write: &self.write,
+                signer: &self.signing_key,
+                key: &self.content_key,
+                progress: &self.progress,
+            };
+            let roster = self.roster().ok_or("missing direct R2 roster")?;
+            request.announce(&journal, &writer, roster).await?;
+        }
+        self.resume_writer(writer);
+        self.refresh_metadata(true).await
+    }
+
+    pub(super) fn download_status(&self) -> (u64, bool) {
+        let tip = self
+            .progress
+            .streams
+            .values()
+            .filter(|cursor| {
+                self.node_writer
+                    .as_ref()
+                    .is_none_or(|row| row.stream != cursor.stream)
+            })
+            .map(|cursor| cursor.next_mutation_seq.saturating_sub(1))
+            .max()
+            .unwrap_or(0);
+        (tip, !self.held.is_empty())
     }
 
     /// Stage and publish one writer registration through the metadata intent journal.
@@ -182,6 +239,9 @@ impl DevDriver {
     /// # Errors
     /// Refuses a mismatched unsettled intent or an unsettled write.
     pub async fn publish_metadata(&self, update: RosterUpdate) -> Result<WriteReceipt, String> {
+        if self.node_writer.is_some() || self.navigation.uses_directory() {
+            return Err("only the service may publish direct R2 directory objects".into());
+        }
         if !matches!(
             update.target,
             WriteTarget::Streams { .. } | WriteTarget::Latest { .. }
@@ -208,7 +268,11 @@ impl DevDriver {
         if wake {
             self.wake_foreground();
         }
-        let pending = MetadataIntent::load(&self.paths.metadata_journal)?;
+        let pending = if self.node_writer.is_none() {
+            MetadataIntent::load(&self.paths.metadata_journal)?
+        } else {
+            None
+        };
         let due_metadata = self.navigation.remaining().is_zero();
         let refresh = self.foreground || pending.is_some() || due_metadata;
         if let Some(pending) = pending {
@@ -273,7 +337,11 @@ impl DevDriver {
     async fn refresh_metadata(&mut self, immediate: bool) -> Result<(), String> {
         self.navigation
             .refresh(&self.read, &self.content_key, &self.owner_verify, immediate)
-            .await
+            .await?;
+        if let Some(writer) = &self.node_writer {
+            check_directory(&self.navigation, &self.progress, Some(writer))?;
+        }
+        Ok(())
     }
 
     // A successful stream is due again after all its peers have had a turn.
@@ -282,6 +350,11 @@ impl DevDriver {
         let now = Instant::now();
         let mut wait = self.navigation.remaining().min(self.schedule.idle_max);
         for (id, state) in results {
+            if state == StreamOutcome::Blocked {
+                self.held.insert(id.clone());
+            } else {
+                self.held.remove(&id);
+            }
             if state == StreamOutcome::Advanced {
                 self.quiet.remove(&id);
                 wait = Duration::ZERO;

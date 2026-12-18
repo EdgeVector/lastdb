@@ -37,6 +37,8 @@ mod mutation;
 mod prepare_stop_routes;
 mod query;
 mod reply;
+#[cfg(feature = "direct-r2-dev")]
+pub mod restored_read;
 mod route_body;
 mod schema_declare;
 mod schema_names;

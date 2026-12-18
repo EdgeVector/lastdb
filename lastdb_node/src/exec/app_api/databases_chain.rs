@@ -83,6 +83,7 @@ async fn grant(
     user_hash: String,
     operation: Option<&str>,
 ) -> Result<DatabasesGrantReply, HostError> {
+    host.require_relay_database_management()?;
     let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
     let selector = database_id(request.database.as_ref(), host)?;
     let grantee = grantee(&request.grantee)?;
@@ -146,6 +147,7 @@ async fn remove_member(
     request: DatabasesRemoveMemberRequest,
     host: &Host,
 ) -> Result<DatabasesGrantReply, HostError> {
+    host.require_relay_database_management()?;
     let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
     let selector = database_id(request.database.as_ref(), host)?;
     let grantee = grantee(&request.grantee)?;
