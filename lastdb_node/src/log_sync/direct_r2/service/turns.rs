@@ -73,6 +73,7 @@ async fn work(host: &Host, mut driver: DevDriver) -> Result<(), String> {
             }
             Ok(step) => {
                 retry = None;
+                host.cloud_sync.clear_turn_error();
                 host.cloud_sync
                     .record_upload(id, head, acked, None, None, true);
                 let (tip, blocked) = driver.download_status();
@@ -105,6 +106,7 @@ fn position(host: &Host, id: &str) -> Result<(u64, u64), String> {
 }
 
 fn report_error(host: &Host, id: &str, head: u64, acked: u64, reason: &str) {
+    host.cloud_sync.record_error(reason);
     let error = (acked < head).then(|| reason.to_owned());
     host.cloud_sync
         .record_upload(id, head, acked, error, None, true);

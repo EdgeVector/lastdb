@@ -211,7 +211,10 @@ pub(in crate::log_sync) async fn flush(host: &Host) -> Result<(), String> {
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
         loop {
             let status = store.db_ops().native_runtime().accepted_status();
-            if status.acked == status.head {
+            if status.acked == status.head
+                && matches!(host.home.join("direct-r2-bundle.json").symlink_metadata(),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+            {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;

@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
 #[cfg(feature = "direct-r2-dev")]
+#[path = "restore/direct.rs"]
 mod direct;
 
 const INTENT: &str = disk_format::layout::NATIVE_BACKUP_REGISTRATION_FILE;

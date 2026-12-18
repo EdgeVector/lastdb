@@ -5,7 +5,7 @@ use super::{
     persist_new, DevDriver, DevDriverConfig, DevPaths, DevSchedule, DirectRead, DirectWriter,
     OwnerProgress,
 };
-use crate::host::{databases::KeySource, Host};
+use crate::host::{cloud_sync::SnapshotState, databases::KeySource, Host};
 use crate::log_sync::{personal, relay::RelayClient};
 use app_identity_crypto::{hex_lower, SigningKey};
 use mutation_log::{DatabaseId, SignedEntry};
@@ -211,6 +211,19 @@ pub(crate) async fn prepare(host: &Host, relay: &str, bucket: &str) -> Result<De
         if !persist_new(&marker, &hex_lower(&rand::random::<[u8; 32]>()), &tag)? {
             return Err("direct R2 enrollment appeared concurrently".into());
         }
+    }
+    // A ready home was published from its retained initial cut or installed
+    // from R2 and registered as a fresh writer. Do not infer either from
+    // the current remote pointer, which can advance independently.
+    let initial = exists(&journal)?;
+    let registered = exists(&home.join("direct-r2-registration.json"))?;
+    if initial != registered {
+        let state = if initial {
+            SnapshotState::Published
+        } else {
+            SnapshotState::Installed
+        };
+        host.cloud_sync.mark_snapshot(id, state, None);
     }
     Ok(driver)
 }
