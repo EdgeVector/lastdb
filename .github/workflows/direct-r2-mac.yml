@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/direct-r2-mac.yml
+      - scripts/dev/fetch_r2.py
       - .github/workflows/ci-required.yml
       - .github/actions/setup-rust/**
       - .cargo/config.toml
@@ -74,6 +75,7 @@ jobs:
       SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       NATIVE_ARCH: ${{ matrix.arch }}
       NATIVE_TARGET: ${{ matrix.target }}
+      ARTIFACT_DAYS: ${{ github.event_name == 'workflow_dispatch' && '30' || '1' }}
       CARGO_BUILD_JOBS: "3"
       CARGO_PROFILE_DEV_DEBUG: "0"
       LASTDB_TELEMETRY: "off"
@@ -113,7 +115,7 @@ jobs:
           jq -n --arg target "$NATIVE_TARGET" --arg sha "$SOURCE_SHA" --arg hash "$digest" --arg cli "$cli_digest" \
             --arg version "$FOLDDB_BUILD_VERSION_OVERRIDE" \
             --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
-            '{source_sha: $sha, run_id: $run, run_attempt: $attempt,
+            '{channel: "dev-r2-1", source_sha: $sha, run_id: $run, run_attempt: $attempt,
               binary_sha256: $hash, cli_sha256: $cli, target: $target,
               build_version: $version}' > manifest.json
           sed 's/^/    /' manifest.json >> "$GITHUB_STEP_SUMMARY"
@@ -126,12 +128,12 @@ jobs:
             ${{ runner.temp }}/direct-r2-dev/lastdbd
             ${{ runner.temp }}/direct-r2-dev/manifest.json
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ env.ARTIFACT_DAYS }}
       - name: Record the download and archive checksum
         env:
           URL: ${{ steps.upload.outputs.artifact-url }}
           DIGEST: ${{ steps.upload.outputs.artifact-digest }}
         run: |
           set -euo pipefail
-          printf '\n[Download DEV CLI and daemon](%s) (expires after one day)\n\nArchive SHA-256 %s\n' \
-            "$URL" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          printf '\n[Download DEV CLI and daemon](%s) (retention in days, %s)\n\nArchive SHA-256 %s\n' \
+            "$URL" "$ARTIFACT_DAYS" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"

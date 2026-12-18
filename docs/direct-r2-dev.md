@@ -1,10 +1,18 @@
 # Run LastDB with direct R2 sync in DEV
 
-Use the matching CLI and daemon from a protected main dispatch of
-`direct-r2-mac.yml` for Apple silicon or 64-bit Linux (x86 or Arm).
-Check the source, run, first attempt, archive digest and both executable
-hashes. Configure the usual DEV endpoints. The regular release and PR
-builds cannot activate direct R2.
+Use a matching DEV CLI and daemon on Apple silicon or 64-bit Linux
+(x86 or Arm). From this checkout, with GitHub CLI read access, run
+`python3 scripts/dev/fetch_r2.py --into /absolute/new/dev-bin`.
+Use the two binaries in that directory for the commands below. The
+download can run on a separate machine of the same architecture.
+The node itself needs only the usual DEV endpoints and cloud enrollment.
+
+The helper verifies the archive and both binaries from the protected main
+build of `direct-r2-mac.yml`. Pass `--run <id>` for an exact build. A
+maintainer can publish a fresh pair through the same protected workflow.
+The download is available for 30 days. This limit applies to the archive
+only. Existing installations and R2 enrollments keep working. The regular
+release and PR builds cannot activate direct R2.
 
 1. Create a new private absolute home with
    `lastdb admin backup init --env dev --into <home> --recovery-phrase-out <home>/recovery-phrase.txt`.
