@@ -15,7 +15,10 @@ mod write;
 
 pub use super::personal::direct_snapshot::bootstrap::restore_dev_owner;
 pub(super) use startup::flush;
-pub use startup::{mark_restored_home, require_dev_build, run_node, select_home, start_node};
+pub use startup::{
+    mark_restored_home, require_dev_build, run_node, select_home, signed_dev_nightly_build,
+    start_node,
+};
 
 pub use super::personal::direct_capture::{capture_owner_snapshot, CapturedOwnerSnapshot};
 pub use super::personal::direct_snapshot::bootstrap::tail::{restore_dev_through, DevRestoredTail};

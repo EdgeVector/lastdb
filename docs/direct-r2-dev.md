@@ -1,10 +1,10 @@
 # Run LastDB with direct R2 sync in DEV
 
-Use the matching CLI and daemon from a protected main dispatch of
-`direct-r2-mac.yml` for Apple silicon or 64-bit Linux (x86 or Arm).
-Check the source, run, first attempt, archive digest and both executable
-hashes. Configure the usual DEV endpoints. The regular release and PR
-builds cannot activate direct R2.
+Use the signed DEV-only LastDB nightly for Apple silicon from the DEV update list.
+Configure the usual DEV endpoints. A new owner needs no GitHub access
+or custom build. The normal cloud connection selects the environment.
+General releases and PR builds cannot activate direct R2. An R2 home
+refuses incompatible upgrades before switching the active service.
 
 1. Create a new private absolute home with
    `lastdb admin backup init --env dev --into <home> --recovery-phrase-out <home>/recovery-phrase.txt`.
@@ -53,6 +53,10 @@ must fit the bounded genesis protocol. A reader cannot discover an object
 beyond an unexpected missing file without an independent writer position.
 
 ## Offline staging and earlier one-shot verification
+
+The separate `direct-r2-mac.yml` workflow builds developer artifacts for
+Apple silicon and Linux. Its temporary artifacts are separate from the
+signed release and the DEV update list.
 
 A development build of `lastdbd` with the `direct-r2-dev` feature accepts
 `--direct-r2-dev <new-home>`. It runs one bounded upload and recovery.

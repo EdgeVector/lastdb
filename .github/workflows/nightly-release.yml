@@ -1,9 +1,15 @@
 name: Nightly LastDB release
+run-name: ${{ inputs.dev_only && format('DEV only LastDB nightly {0}', github.sha) || 'Nightly LastDB release' }}
 
 on:
   schedule:
     - cron: '17 7 * * *'
   workflow_dispatch:
+    inputs:
+      dev_only:
+        description: 'Publish the signed nightly to the DEV updater only'
+        type: boolean
+        default: false
   pull_request:
     paths:
       - '.github/workflows/nightly-release.yml'
@@ -33,6 +39,7 @@ concurrency:
 # CI homes must not count as installs. The home also records this (docs/privacy.md).
 env:
   LASTDB_TELEMETRY: "off"
+  NIGHTLY_DEV_ONLY: ${{ inputs.dev_only && 'true' || 'false' }}
 
 jobs:
   plan:

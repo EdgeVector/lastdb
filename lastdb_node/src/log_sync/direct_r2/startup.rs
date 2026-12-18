@@ -23,26 +23,68 @@ fn explicit_dev_environment() -> bool {
     }) && Environment::from_env_or_pinned() == Some(Environment::Dev)
 }
 
-/// Live service access is compiled only into the protected DEV build.
-/// A PR build cannot turn on this transport using runtime environment variables.
-///
-/// # Errors
-/// Rejects an unverified build or any environment other than explicit DEV.
-pub fn require_dev_build() -> Result<(), String> {
+fn protected_proof_build() -> bool {
     let sha = option_env!("GITHUB_SHA").unwrap_or_default();
     let run = option_env!("GITHUB_RUN_ID").unwrap_or_default();
     let attempt = option_env!("GITHUB_RUN_ATTEMPT").unwrap_or_default();
-    if sha.len() != 40
-        || run.is_empty()
-        || attempt != "1"
+    sha.len() == 40
+        && !run.is_empty()
+        && attempt == "1"
+        && option_env!("GITHUB_ACTIONS") == Some("true")
+        && option_env!("GITHUB_EVENT_NAME") == Some("workflow_dispatch")
+        && option_env!("GITHUB_REF") == Some("refs/heads/main")
+        && option_env!("GITHUB_REF_PROTECTED") == Some("true")
+        && option_env!("GITHUB_WORKFLOW_SHA") == Some(sha)
+        && option_env!("GITHUB_WORKFLOW_REF")
+            == Some("EdgeVector/lastdb/.github/workflows/direct-r2-mac.yml@refs/heads/main")
+        && env!("FOLDDB_BUILD_VERSION") == format!("bench-{sha}-direct-r2-{run}-{attempt}")
+}
+
+/// The installed updater uses this capability before stopping an R2 daemon.
+#[must_use]
+pub fn signed_dev_nightly_build() -> bool {
+    let sha = option_env!("GITHUB_SHA").unwrap_or_default();
+    if !cfg!(all(target_os = "macos", target_arch = "aarch64"))
+        || sha.len() != 40
+        || !sha
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || option_env!("LASTDB_SIGNED_DEV_TRANSPORT") != Some("1")
+        || option_env!("NIGHTLY_DEV_ONLY") != Some("true")
+        || option_env!("LASTDB_APPLE_TEAM_ID").is_none_or(|id| id.trim().is_empty())
         || option_env!("GITHUB_ACTIONS") != Some("true")
+        || option_env!("RUNNER_ENVIRONMENT") != Some("github-hosted")
+        || option_env!("GITHUB_REPOSITORY") != Some("EdgeVector/lastdb")
+        || option_env!("GITHUB_JOB") != Some("build")
         || option_env!("GITHUB_EVENT_NAME") != Some("workflow_dispatch")
         || option_env!("GITHUB_REF") != Some("refs/heads/main")
         || option_env!("GITHUB_REF_PROTECTED") != Some("true")
         || option_env!("GITHUB_WORKFLOW_SHA") != Some(sha)
+        || option_env!("SOURCE_SHA") != Some(sha)
         || option_env!("GITHUB_WORKFLOW_REF")
-            != Some("EdgeVector/lastdb/.github/workflows/direct-r2-mac.yml@refs/heads/main")
-        || env!("FOLDDB_BUILD_VERSION") != format!("bench-{sha}-direct-r2-{run}-{attempt}")
+            != Some("EdgeVector/lastdb/.github/workflows/nightly-release.yml@refs/heads/main")
+    {
+        return false;
+    }
+    let Some((core, suffix)) = env!("FOLDDB_BUILD_VERSION").split_once("-nightly.") else {
+        return false;
+    };
+    let Some((date, source)) = suffix.split_once(".g") else {
+        return false;
+    };
+    core == env!("CARGO_PKG_VERSION")
+        && date.len() == 8
+        && date.bytes().all(|b| b.is_ascii_digit())
+        && source == &sha[..9]
+}
+
+/// Live service access requires a protected DEV proof or signed nightly build.
+/// Runtime variables cannot enable the transport in a PR or standard stable build.
+///
+/// # Errors
+/// Rejects an unverified build or any environment other than DEV.
+pub fn require_dev_build() -> Result<(), String> {
+    if !(protected_proof_build() || signed_dev_nightly_build())
         || !explicit_dev_environment()
         || [
             "LASTDB_RELAY_URL",

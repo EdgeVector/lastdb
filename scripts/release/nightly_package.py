@@ -125,7 +125,7 @@ def manifest_signing(target, signing):
 
 
 def package_bundle(target, bin_dir, out_dir, git_oid, version, epoch, *, nightly_only=False,
-                   signing="developer-id"):
+                   signing="developer-id", dev_only=False):
     if not re.fullmatch(r"[0-9a-f]{40}", git_oid):
         raise ValueError("A full source commit is required")
     is_nightly = bool(re.fullmatch(r"\d+\.\d+\.\d+-nightly\.\d{8}\.g[0-9a-f]{9}", version))
@@ -148,6 +148,7 @@ def package_bundle(target, bin_dir, out_dir, git_oid, version, epoch, *, nightly
     signing = manifest_signing(target, signing)
     write_json(out_dir / f"lastdb-{target}.manifest.json", {
         "schema": "lastdb.mini.bundle.v1", "target": target,
+        **({"dev_only": True} if dev_only else {}),
         "source_git_oid": git_oid, "version": version,
         "artifact": {"file": archive.name, "sha256": digest(archive), "size": archive.stat().st_size},
         "binaries": binaries, "platform": {"os": system, "arch": architecture},
@@ -189,6 +190,20 @@ def build_target(args):
             env["LASTDB_APPLE_TEAM_ID"] = team_id
     cmd = ["cargo", "build", "--locked", "--release", "--target", args.target,
            "-p", "lastdb_node", "--bin", "lastdb", "--bin", "lastdbd"]
+    # Only an explicit DEV-only dispatch produces the signed R2 release.
+    scope = os.environ.get("NIGHTLY_DEV_ONLY")
+    env.pop("LASTDB_SIGNED_DEV_TRANSPORT", None)
+    if scope not in {None, "true", "false"}:
+        raise ValueError("Unexpected nightly distribution scope")
+    if scope == "true":
+        if (not nightly_only or args.macos_signing != "developer-id"
+                or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+                or os.environ.get("GITHUB_REF_PROTECTED") != "true"
+                or os.environ.get("GITHUB_WORKFLOW_REF")
+                != "EdgeVector/lastdb/.github/workflows/nightly-release.yml@refs/heads/main"):
+            raise ValueError("The DEV release requires the protected nightly signing job")
+        cmd.extend(["--features", "direct-r2-dev"])
+        env["LASTDB_SIGNED_DEV_TRANSPORT"] = "1"
     if args.build_log is not None:
         args.build_log.parent.mkdir(parents=True, exist_ok=True)
         with args.build_log.open("w", encoding="utf-8") as log:
@@ -231,12 +246,15 @@ def build_target(args):
     paths = [bin_dir / name for name in ("lastdb", "lastdbd")]
     if signing == "developer-id":
         developer_id_sign(paths, apple_credentials())
+        if scope == "true":
+            subprocess.run([str(bin_dir / "lastdbd"), "--supports-direct-r2-dev"],
+                           check=True, timeout=15)
     else:
         for path in paths:
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(path)], check=True, timeout=60)
             subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(path)], check=True, timeout=60)
     package_bundle(args.target, bin_dir, args.out_dir, git_oid, version, epoch, nightly_only=nightly_only,
-                   signing=signing)
+                   signing=signing, dev_only=scope == "true")
 
 
 @contextmanager
@@ -258,6 +276,7 @@ def validate_bundle(folder, target, plan):
     bundle = folder / f"{prefix}.tar.gz"
     manifest = document(folder / f"{prefix}.manifest.json")
     if (manifest.get("schema") != "lastdb.mini.bundle.v1" or manifest.get("target") != target
+            or manifest.get("dev_only", False) is not plan.get("dev_only", False)
             or manifest.get("source_git_oid") != plan["source"] or manifest.get("version") != plan["version"]
             or manifest["artifact"]["file"] != bundle.name
             or type(manifest["artifact"].get("size")) is not int
@@ -307,6 +326,7 @@ def prepare(folder, plan):
         raise ValueError("The assembled bundle set differs from the fixed platform set")
     platforms = {target: validate_bundle(folder, target, plan) for target in TARGETS}
     index = {"schema": "lastdb.nightly.release.v1", "repository": plan["repository"],
+             **({"dev_only": True} if plan.get("dev_only") else {}),
              "source_git_oid": plan["source"], "version": plan["version"], "tag": plan["tag"],
              "run_url": plan["run_url"], "source_epoch": plan["epoch"], "platforms": platforms,
              "limits": "Prerelease; macOS Developer ID signed and notarized; no stable, Homebrew, registry, or primary promotion."}
@@ -322,6 +342,7 @@ def validate(folder, plan):
         raise ValueError("The release assets differ from the complete fixed set")
     index = document(folder / INDEX)
     if (index.get("schema") != "lastdb.nightly.release.v1"
+            or index.get("dev_only", False) is not plan.get("dev_only", False)
             or index.get("repository") != plan["repository"] or index.get("source_git_oid") != plan["source"]
             or index.get("version") != plan["version"] or index.get("tag") != plan["tag"]
             or type(index.get("source_epoch")) is not int or index["source_epoch"] != plan["epoch"]

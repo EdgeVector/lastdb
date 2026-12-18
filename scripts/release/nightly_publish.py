@@ -148,6 +148,7 @@ def prior_plan(release, plan):
     if not isinstance(source, str) or not SHA.fullmatch(source):
         raise ValueError("The previous nightly source is invalid")
     result = {**plan, "source": source, "version": value.get("version"), "tag": value.get("tag"),
+              "dev_only": value.get("dev_only", False),
               "epoch": value.get("source_epoch"), "run_url": value.get("run_url")}
     match = re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
                          r"-nightly\.([0-9]{8})\.g([0-9a-f]{9})", result["version"] or "")
@@ -164,6 +165,8 @@ def prior_plan(release, plan):
 
 
 def runtime(plan, publishing=False):
+    if plan["dev_only"] != (os.environ.get("NIGHTLY_DEV_ONLY") == "true"):
+        raise ValueError("The workflow distribution scope differs from the frozen plan")
     if (os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
             or os.environ.get("GITHUB_REPOSITORY") != REPOSITORY):
         raise ValueError("Nightly release operations require the canonical hosted workflow")
@@ -197,8 +200,12 @@ def previous(plan):
     if not ancestor(value["source"], "refs/remotes/origin/main"):
         raise ValueError("The previous nightly source is outside accepted main history")
     if value["source"] == plan["source"]:
+        if plan["dev_only"] and not value["dev_only"]:
+            raise ValueError("The source already has a general release. Select a fresh DEV source")
         return {"skip": True, "reason": "The unchanged source already has a verified nightly", "url": release["html_url"]}
     if ancestor(plan["source"], value["source"]):
+        if plan["dev_only"]:
+            raise ValueError("A newer nightly superseded the requested DEV source")
         return {"skip": True, "reason": "A newer source already has a verified nightly", "url": release["html_url"]}
     return None
 
@@ -246,6 +253,8 @@ def make_draft(plan):
                 "GitHub artifact attestations identify the main workflow and exact source.\n\n"
                 "The macOS programs are Developer ID signed and notarized. "
                 "This prerelease does not update Homebrew, the app registry, or installed services.")
+        if plan["dev_only"]:
+            body += "\n\nThis signed release is for the DEV updater only."
         release = gh_json(f"repos/{REPOSITORY}/releases", "POST",
                           {"tag_name": plan["tag"], "target_commitish": plan["source"],
                            "name": "LastDB " + plan["version"], "body": body, "draft": True,

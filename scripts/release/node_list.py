@@ -17,8 +17,8 @@ import json
 import subprocess
 import sys
 from node_list_read import node_index, pinned_keys, read_verified
-from node_list_release import REPOS, build_entry, find_release
-from node_list_rules import (CHANNELS, MAX_RELEASES, NIGHTLY_VERSION, STABLE_VERSION, TARGETS,
+from node_list_release import REPOS, build_entry, find_release, verified_scope
+from node_list_rules import (CHANNELS, HEX40, MAX_RELEASES, NIGHTLY_VERSION, STABLE_VERSION, TARGETS,
                              ListError, desired_rollout_percent, fmt, now_utc, parse_time)
 from node_list_write import commit, load_current, needs_refresh
 
@@ -41,17 +41,22 @@ def _is_newest_active_in_prod(channel, target, entry):
 
 
 def cmd_publish(args):
-    keys = pinned_keys(args.env)
+    if args.expected_source and not HEX40.fullmatch(args.expected_source):
+        raise ListError("The expected source must be a full Git SHA")
     channel, release = find_release(args)
     repo = REPOS[channel]
+    dev_only, manifests = verified_scope(channel, repo, release, args.expected_source, args.expected_dev_only)
+    if dev_only and args.env != "dev":
+        raise ListError("A DEV-only release cannot be listed in PROD")
+    keys = pinned_keys(args.env)
     listed = 0
-    already_prod = True
+    already_prod = not dev_only
     for target in (args.target or TARGETS):
-        entry = build_entry(channel, repo, release, target)
+        entry = build_entry(channel, repo, release, target, manifests)
         if entry is None:
             print(f"{release['tag_name']}: no listable {target} asset; that list is unchanged")
             continue
-        if args.github_output:
+        if args.github_output and not dev_only:
             already_prod = already_prod and _is_newest_active_in_prod(channel, target, entry)
         current = load_current(args, channel, target, keys)
         releases = list(current["releases"]) if current else []
@@ -75,6 +80,7 @@ def cmd_publish(args):
             stream.write(f"tag={release['tag_name']}\n")
             stream.write(f"channel={channel}\n")
             stream.write(f"already_prod={str(already_prod).lower()}\n")
+            stream.write(f"promote={str(not dev_only).lower()}\n")
 
 
 # ---------------------------------------------------------------- advance and withdraw
@@ -200,7 +206,9 @@ def main():
 
     publish = sub.add_parser("publish", help="list a release")
     common(publish)
-    publish.add_argument("--github-output", help="write resolved tag, channel, and already_prod to GITHUB_OUTPUT")
+    publish.add_argument("--github-output", help="write the resolved release and promotion decision to GITHUB_OUTPUT")
+    publish.add_argument("--expected-source", help="require this full source SHA")
+    publish.add_argument("--expected-dev-only", choices=("true", "false"), help="require this release scope")
     which = publish.add_mutually_exclusive_group(required=True)
     which.add_argument("--tag", help="release tag: nightly-YYYYMMDD-<9 hex> or vX.Y.Z")
     which.add_argument("--latest", choices=CHANNELS, help="the newest published release of a channel")
