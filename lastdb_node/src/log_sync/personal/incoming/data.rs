@@ -6,6 +6,7 @@ use mutation_log::{DataBody, EntryHeader, NodeKey, SealOpener};
 use super::super::body::{self, Change};
 use super::super::{apply, Ctx};
 use super::file::{self, invalid_file_reason};
+use super::gap::ReadFailure;
 use super::{pause, Cursor};
 use crate::log_sync::relay::RelayClient;
 use crate::profile::private_fs as disk;
@@ -85,7 +86,7 @@ pub(super) async fn apply_data(
     (header, data, proposer): (&EntryHeader, &DataBody, Option<NodeKey>),
     next: &ReplayStreamHead,
     (rows, earlier_paused): (&[LogRow], bool),
-) -> Result<DataStep, String> {
+) -> Result<DataStep, ReadFailure> {
     let change = match open_direct_change(ctx, cursor, header, data, proposer).await? {
         Opened::Change(change) => change,
         Opened::Paused => return Ok(DataStep::Stopped),
@@ -110,7 +111,8 @@ pub(super) async fn apply_data(
     let blob = match file::fetch(ctx, client, cursor, header, data, &change).await? {
         file::FetchedFile::Ready(blob) => blob,
         file::FetchedFile::InvalidEntry(reason) => {
-            return pause(ctx, cursor, reason).await.map(|()| DataStep::Stopped);
+            pause(ctx, cursor, reason).await?;
+            return Ok(DataStep::Stopped);
         }
         file::FetchedFile::MissingBlob => {
             tracing::warn!(
@@ -143,7 +145,8 @@ pub(super) async fn apply_data(
     match outcome? {
         apply::ApplyOutcome::Applied => Ok(DataStep::Applied),
         apply::ApplyOutcome::InvalidEntry(reason) => {
-            pause(ctx, cursor, reason).await.map(|()| DataStep::Stopped)
+            pause(ctx, cursor, reason).await?;
+            Ok(DataStep::Stopped)
         }
         apply::ApplyOutcome::MissingSchema => {
             tracing::warn!(

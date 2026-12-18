@@ -7,12 +7,12 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use relay_protocol::{BlobGet, BlobGetRequest};
-use relay_transfer::{Blob, DownloadAttempt};
+use relay_transfer::{Blob, DownloadAttempt, DownloadFailed};
 use reqwest::header::{HeaderName, HeaderValue};
 use tokio::fs;
 
 use super::url_guard;
-use crate::log_sync::relay::RelayClient;
+use crate::log_sync::relay::{LogReadError, RelayClient};
 use crate::profile::private_fs as disk;
 
 /// Log a connection of a download that another one follows: a failed try, or a slow connection
@@ -81,6 +81,7 @@ impl RelayClient {
             .await?;
         self.fetch_validated(&url, &headers, blob_id, expect_size, "blob download")
             .await
+            .map_err(|failed| failed.message)
     }
 
     async fn presigned_get(
@@ -114,11 +115,18 @@ impl RelayClient {
         headers: &BTreeMap<String, String>,
         blob_id: &str,
         size: u64,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, LogReadError> {
         url_guard::validate_presigned_url(&self.base, url)?;
         let headers = url_guard::presigned_headers(headers, false)?;
         self.fetch_validated(url, &headers, blob_id, size, "log segment download")
             .await
+            .map_err(|failed| match failed.status {
+                Some(reqwest::StatusCode::NOT_FOUND) => LogReadError::Missing {
+                    through: None,
+                    message: failed.message,
+                },
+                _ => failed.message.into(),
+            })
     }
 
     /// The whole blob in memory, at most `relay_transfer::MAX_MEMORY_BLOB_BYTES`. The downloader
@@ -130,7 +138,7 @@ impl RelayClient {
         blob_id: &str,
         size: u64,
         label: &str,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, DownloadFailed> {
         let blob = Blob {
             url,
             headers,
@@ -141,7 +149,6 @@ impl RelayClient {
         relay_transfer::get_presigned_bytes(&self.download, &blob, &warn_again)
             .await
             .map(|(bytes, _)| bytes)
-            .map_err(|failed| failed.message)
     }
 }
 

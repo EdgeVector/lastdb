@@ -152,12 +152,11 @@ async fn restore_into_staged(
     plan: SignedRestorePlan<'_>,
 ) -> Result<Vec<lastdb_node::log_sync::RestoreReport>, String> {
     let seed = Zeroizing::new(lastdb_node::cloud::seed_from_phrase(plan.phrase)?);
-    let staged = StagedHome::create(plan.parent, &seed)?;
-    let reports = lastdb_node::log_sync::restore_databases(
-        &staged.path,
+    let (staged, reports) = lastdb_node::log_sync::RestoreReport::restore_staged(
         &seed,
         plan.relay_url,
         plan.databases,
+        || StagedHome::create(plan.parent, &seed),
     )
     .await?;
     staged.publish(plan.destination).map(|()| reports)
@@ -184,6 +183,12 @@ where
 struct StagedHome {
     path: PathBuf,
     inode: DirInode,
+}
+
+impl AsRef<Path> for StagedHome {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
 }
 
 impl StagedHome {

@@ -23,7 +23,7 @@ use fold_db::storage::disk_backup::accepted::OwnStream;
 use mutation_log::{DatabaseId, NodeKey, SnapshotThrough};
 
 use super::member_creation;
-use super::snapshot_entry::{read_verified_head, SnapshotStream};
+use super::snapshot_entry::{read_verified_head, SnapshotStream, VerifiedSnapshot};
 use super::snapshot_known::{self as known, Taken};
 use super::snapshot_manifest::{self as manifest, Manifest, MANIFEST_LIMIT};
 use super::Ctx;
@@ -147,6 +147,19 @@ async fn install_with_inventory(
     let Some(verified) = read_verified_head(stream, client, streams).await? else {
         return Ok(None);
     };
+    install_verified(data, stream, client, verified, inventory)
+        .await
+        .map(Some)
+}
+
+/// Fetch exactly the snapshot whose signed positions were checked by the caller.
+pub(super) async fn install_verified(
+    data: &Path,
+    stream: &SnapshotStream<'_>,
+    client: &RelayClient,
+    verified: VerifiedSnapshot,
+    inventory: Option<(&[u8; 32], &mut super::recovery_inventory::Inventory)>,
+) -> Result<SnapshotBase, String> {
     let started = Instant::now();
     let manifest_blob_id = verified.body.manifest_blob_id.to_hex();
     let list = fetch_manifest(
@@ -180,7 +193,7 @@ async fn install_with_inventory(
         let _ = manifest::remove_tree(data);
         return Err(error);
     }
-    Ok(Some(SnapshotBase {
+    Ok(SnapshotBase {
         seq: verified.head.seq,
         files: list.files.len(),
         bytes: list.bytes(),
@@ -191,7 +204,7 @@ async fn install_with_inventory(
         taken_at_ms: verified.time,
         manifest_blob_id,
         relay: client.base.clone(),
-    }))
+    })
 }
 
 /// Fetch the manifest `sha256` of `bytes` bytes from the relay in memory and check its files.
