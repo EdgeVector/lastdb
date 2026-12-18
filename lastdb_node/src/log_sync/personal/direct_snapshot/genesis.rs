@@ -221,7 +221,7 @@ pub async fn stage_dev_native_genesis(
 pub(crate) async fn stage_dev_genesis_fixture(
     root: &std::path::Path,
     write_record: impl std::ops::AsyncFnOnce(&crate::host::Host) -> Result<(), String>,
-) -> Result<String, String> {
+) -> Result<(String, crate::host::HomeLock), String> {
     use crate::log_sync::direct_r2::{DevPaths, OwnerProgress};
     use relay_protocol::r2_sync::RegisteredStream;
     use std::{
@@ -242,6 +242,7 @@ pub(crate) async fn stage_dev_genesis_fixture(
     {
         return Err("direct R2 genesis fixture needs a fresh private absolute directory".into());
     }
+    let lock = crate::host::lock_home(root)?;
     // A generated proof identity can never select a pre-existing provider account.
     let seed = zeroize::Zeroizing::new(rand::random::<[u8; 32]>());
     std::fs::OpenOptions::new()
@@ -308,7 +309,7 @@ pub(crate) async fn stage_dev_genesis_fixture(
     let shutdown = host.shutdown_databases().await;
     let database = result?;
     shutdown?;
-    Ok(database)
+    Ok((database, lock))
 }
 
 /// The offline synthesizer needs the binding without access to the seed or

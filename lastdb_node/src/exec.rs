@@ -30,6 +30,8 @@ mod database_routes;
 mod database_share;
 mod database_write_status;
 mod declared_members;
+#[cfg(feature = "direct-r2-dev")]
+pub mod ephemeral_r2;
 mod key_states;
 mod mutation;
 mod prepare_stop_routes;
@@ -366,6 +368,12 @@ async fn write_direct_r2_fixture_record(host: &Host) -> Result<(), String> {
 pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String, String> {
     crate::log_sync::direct_r2::stage_dev_genesis_fixture(root, write_direct_r2_fixture_record)
         .await
+        .map(|(id, _lock)| id)
+}
+
+#[cfg(feature = "direct-r2-dev")]
+pub(crate) async fn verify_local_r2_record(host: &Host) -> Result<(), String> {
+    app_api::edit_dev_fixture(host, "offline direct R2", None).await
 }
 
 /// Exercise a single generated record on two writers and a fresh recovery device.

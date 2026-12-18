@@ -235,7 +235,7 @@ async fn advance(driver: &mut DevDriver, host: &Host) -> Result<(), String> {
     Ok(())
 }
 
-fn fresh_sibling(root: &Path, seed: &[u8; 32]) -> Result<PathBuf, String> {
+pub(super) fn fresh_sibling(root: &Path, seed: &[u8; 32]) -> Result<PathBuf, String> {
     let scratch = root.parent().ok_or("missing DEV scratch")?;
     let path = scratch.join(format!("device-{}", hex_lower(&rand::random::<[u8; 16]>())));
     std::fs::DirBuilder::new()

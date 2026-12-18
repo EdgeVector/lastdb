@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 
 mod creation;
 mod exchange;
+mod local;
 
 const RETAINED: &str = "direct-r2-first-confirmation.json";
 

@@ -61,7 +61,7 @@ impl DevGenesisJournal {
         result
     }
 
-    async fn sign_creation(
+    pub(super) async fn sign_creation(
         &self,
         root: &Path,
         host: &Host,

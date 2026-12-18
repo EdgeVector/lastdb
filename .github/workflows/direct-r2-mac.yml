@@ -1,0 +1,89 @@
+name: Direct R2 DEV daemon for Apple silicon
+
+# Build only. The daemon is never started, installed or published as a release.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/direct-r2-mac.yml
+      - lastdb_node/Cargo.toml
+      - lastdb_node/src/bin/lastdbd_main.rs
+      - lastdb_node/src/main.rs
+      - lastdb_node/src/exec/ephemeral_r2.rs
+      - lastdb_node/src/log_sync/personal/direct_snapshot/**
+      - lastdb_node/src/**/direct_r2*.rs
+      - lastdb_node/src/**/direct_r2/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: direct-r2-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'EdgeVector/lastdb' &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository) ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main' && github.ref_protected))
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      CARGO_BUILD_JOBS: "3"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      LASTDB_TELEMETRY: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Verify source and native architecture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(uname -m)" = arm64
+      - uses: ./.github/actions/setup-rust
+      - name: Build the isolated DEV daemon and hash the ad hoc signed bytes
+        env:
+          FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ env.SOURCE_SHA }}-direct-r2-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          cargo build --locked -p lastdb_node --features direct-r2-dev --bin lastdbd
+          mkdir "$RUNNER_TEMP/direct-r2-mac"
+          cp target/debug/lastdbd "$RUNNER_TEMP/direct-r2-mac/"
+          cd "$RUNNER_TEMP/direct-r2-mac"
+          test "$(lipo -archs lastdbd)" = arm64
+          codesign --force --sign - lastdbd
+          codesign --verify --strict lastdbd
+          digest=$(shasum -a 256 lastdbd | awk '{print $1}')
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          jq -n --arg sha "$SOURCE_SHA" --arg hash "$digest" \
+            --arg version "$FOLDDB_BUILD_VERSION_OVERRIDE" \
+            --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            '{source_sha: $sha, run_id: $run, run_attempt: $attempt,
+              binary_sha256: $hash, target: "aarch64-apple-darwin",
+              build_version: $version}' > manifest.json
+          sed 's/^/    /' manifest.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload
+        with:
+          name: direct-r2-mac-${{ env.SOURCE_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/direct-r2-mac/lastdbd
+            ${{ runner.temp }}/direct-r2-mac/manifest.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Record the download and archive checksum
+        env:
+          URL: ${{ steps.upload.outputs.artifact-url }}
+          DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          printf '\n[Download DEV daemon](%s) (expires after one day)\n\nArchive SHA-256 %s\n' \
+            "$URL" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
