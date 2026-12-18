@@ -192,17 +192,18 @@ fn run(cli: Cli) -> Result<(), String> {
     let usage_home = lastdb_node::host::resolve_home(cli.data_dir.clone()).ok();
     // The update job and the service run in the background, and `dev` and `home` replace this
     // process before a send could finish. None of them is a counted foreground command.
-    let counted = !matches!(
-        cli.command,
-        Some(
-            Command::Telemetry(_)
-                | Command::Upgrade(_)
-                | Command::Service(_)
-                | Command::Setup(_)
-                | Command::Dev { .. }
-                | Command::Home { .. }
-        )
-    );
+    let counted = usage_ping::counted_target(cli.command.as_ref())
+        && !matches!(
+            cli.command,
+            Some(
+                Command::Telemetry(_)
+                    | Command::Upgrade(_)
+                    | Command::Service(_)
+                    | Command::Setup(_)
+                    | Command::Dev { .. }
+                    | Command::Home { .. }
+            )
+        );
     if let Some(home) = usage_home
         .as_deref()
         .filter(|_| !matches!(cli.command, Some(Command::Telemetry(_))))

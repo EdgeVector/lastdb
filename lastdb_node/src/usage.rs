@@ -6,6 +6,7 @@
 //! fails it, never retries and never logs at warn or above.
 
 mod daily;
+mod scope;
 mod send;
 
 use crate::profile::endpoints::Environment;
@@ -27,6 +28,7 @@ pub const SEND_TIMEOUT: Duration = Duration::from_secs(2);
 pub const DIR: &str = "telemetry";
 const ID_FILE: &str = "install-id";
 const OFF_FILE: &str = "usage-off";
+const DEV_FILE: &str = "dev-only";
 
 /// Whether usage events are on, and the setting that decided it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,33 +48,51 @@ fn is_off_word(raw: &str) -> bool {
 }
 
 /// Resolve the state: `CI`, `DO_NOT_TRACK`, `LASTDB_TELEMETRY=off`, the home
-/// marker written by `lastdb telemetry usage off`, then the default (on).
+/// opt-out marker, and eligibility of the home itself.
 #[must_use]
 pub fn resolve(home: &Path) -> State {
-    let off = |source| State {
-        enabled: false,
-        source,
-    };
-    if std::env::var("CI").is_ok_and(|v| !v.is_empty()) {
-        return off("ci");
+    match eligible_environment(home) {
+        Ok(_) => State {
+            enabled: true,
+            source: "default",
+        },
+        Err(source) => State {
+            enabled: false,
+            source,
+        },
     }
-    // A `lastdb dev` node and the commands run inside it use throwaway homes.
-    if std::env::var("LASTDB_DEV_ACTIVE").is_ok_and(|v| !v.is_empty()) {
-        return off("dev_session");
+}
+
+fn opt_out() -> Option<&'static str> {
+    if std::env::var("CI").is_ok_and(|v| !v.is_empty()) || scope::hosted_job() {
+        return Some("ci");
     }
     if observability::do_not_track_set() {
-        return off("do_not_track");
+        return Some("do_not_track");
     }
     if std::env::var(observability::USER_TELEMETRY_ENV).is_ok_and(|v| is_off_word(&v)) {
-        return off("env");
+        return Some("env");
+    }
+    None
+}
+
+// A skipped event must leave the daily marker available to a later eligible
+// command. Resolve the destination before setup or daily_active can mark today.
+fn eligible_environment(home: &Path) -> Result<Environment, &'static str> {
+    if let Some(source) = opt_out() {
+        return Err(source);
     }
     if fs::symlink_metadata(dir(home).join(OFF_FILE)).is_ok_and(|m| m.is_file()) {
-        return off("home_file");
+        return Err("home_file");
     }
-    State {
-        enabled: true,
-        source: "default",
+    if let Some(source) = scope::exclusion(home) {
+        return Err(source);
     }
+    let selected = environment(home).ok_or("unknown_environment")?;
+    if selected == Environment::Prod && dir(home).join(DEV_FILE).exists() {
+        return Err("dev_home");
+    }
+    Ok(selected)
 }
 
 fn private_dir(home: &Path) -> Result<PathBuf, String> {
@@ -107,12 +127,35 @@ pub fn set_enabled(home: &Path, on: bool) -> Result<(), String> {
         // The directory stays as the record that the user chose, so a later `CI` or
         // `DO_NOT_TRACK` in some command's environment does not turn it off again.
         private_dir(home)?;
-        match fs::remove_file(dir(home).join(OFF_FILE)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-            _ => Ok(()),
+        for name in [OFF_FILE, DEV_FILE] {
+            if let Err(e) = fs::remove_file(dir(home).join(name)) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    return Err(e.to_string());
+                }
+            }
         }
+        Ok(())
     } else {
         write_private(&private_dir(home)?.join(OFF_FILE), "1\n")
+    }
+}
+
+/// The service starts without the setup shell's environment. Remember a
+/// new DEV setup without changing the setting of any existing installation.
+pub fn record_setup_scope(home: &Path) {
+    if send::local_capture() || dir(home).exists() {
+        return;
+    }
+    let state = resolve(home);
+    if matches!(
+        state.source,
+        "temporary_home" | "isolated_copy" | "dev_session" | "relay_override"
+    ) {
+        let _ = set_enabled(home, false);
+    } else if state.enabled && environment(home) == Some(Environment::Dev) {
+        if let Ok(d) = private_dir(home) {
+            let _ = write_private(&d.join(DEV_FILE), "1\n");
+        }
     }
 }
 
@@ -123,8 +166,7 @@ pub fn set_enabled(home: &Path, on: bool) -> Result<(), String> {
 /// no telemetry directory yet; after that the home's own setting (`lastdb telemetry usage
 /// on|off`) decides. A home that does not exist is made only when `create` is set.
 pub fn record_env_opt_out(home: &Path, create: bool) {
-    let state = resolve(home);
-    if state.enabled || !matches!(state.source, "ci" | "do_not_track" | "env") {
+    if opt_out().is_none() {
         return;
     }
     if dir(home).exists() || !(home.is_dir() || (create && private_home(home))) {
@@ -187,45 +229,56 @@ pub fn set_credentials_env_resolver(resolver: fn(&Path) -> Option<Environment>) 
     let _ = CREDS_ENV.set(resolver);
 }
 
-/// The environment an event belongs to, the one the rest of the CLI uses for Cloud calls:
-/// `LASTDB_ENV`, then a hint from `--env` or the home's saved Cloud credentials
-/// (see [`hint_environment`]), then the credential resolver, then prod.
-fn environment(home: &Path) -> Environment {
-    if let Some(env) = Environment::explicit_from_env() {
-        return env;
+/// Do not guess production when the command, process and home disagree or
+/// when we cannot verify the saved environment. Offline installs with no
+/// credentials still use the production default.
+fn environment(home: &Path) -> Option<Environment> {
+    let mut selected = Environment::from_env_or_pinned();
+    let saved = CREDS_ENV.get().and_then(|resolve| resolve(home));
+    if saved.is_none()
+        && home
+            .join(disk_format::layout::CLOUD_CREDENTIALS_FILE)
+            .try_exists()
+            .ok()?
+    {
+        return None;
     }
-    ENV_HINT
-        .get()
-        .copied()
-        .or_else(Environment::from_env_or_pinned)
-        .or_else(|| CREDS_ENV.get().and_then(|resolve| resolve(home)))
-        .unwrap_or(Environment::Prod)
+    for env in [ENV_HINT.get().copied(), saved].into_iter().flatten() {
+        if selected.is_some_and(|current| current != env) {
+            return None;
+        }
+        selected = Some(env);
+    }
+    Some(selected.unwrap_or(Environment::Prod))
 }
 
 /// Send one event, only when usage is on and the home exists. Returns at once.
 /// Call [`finish`] before the process exits.
 pub fn emit(home: &Path, event: &str, props: &[(&str, PropValue)]) {
-    if !home.is_dir() || !resolve(home).enabled {
+    if !home.is_dir() {
         return;
     }
+    let Ok(env) = eligible_environment(home) else {
+        return;
+    };
     let Ok(id) = install_id(home) else {
         return;
     };
-    send::spawn(environment(home), id, event.to_owned(), props_owned(props));
+    send::spawn(env, id, event.to_owned(), props_owned(props));
 }
 
 /// The anonymous link LastDB Cloud needs to send `cloud_subscription_active` with this home's
 /// install id. `None` when usage counts are off or the home has no id and cannot make one.
 #[must_use]
 pub fn checkout_link(home: &Path) -> Option<lastdb_cloud_api::auth::UsageLink> {
-    if !home.is_dir() || !resolve(home).enabled {
+    if !home.is_dir() || send::local_capture() {
         return None;
     }
+    eligible_environment(home).ok()?;
     Some(send::link(install_id(home).ok()?))
 }
 
-/// Like [`emit`], but makes the home directory when it is missing. The developer
-/// tools use it, since `lastdb dev` runs before `lastdb setup`.
+/// Setup may report its start before the home directory exists.
 pub fn emit_creating_home(home: &Path, event: &str, props: &[(&str, PropValue)]) {
     if resolve(home).enabled && private_home(home) {
         emit(home, event, props);
