@@ -1,6 +1,6 @@
 //! One local, disposable owner. No default home, normal relay loop or cloud credential.
-//! The operator verifies the protected job against the pending scope before
-//! sending the two private control messages. The server enforces the owner binding.
+//! Only a build produced for an approved DEV run can proceed past offline staging.
+//! The operator and admission server bind that run to the freshly generated owner.
 use crate::log_sync::direct_r2::{stage_dev_genesis_fixture, DevGenesisJournal};
 use crate::profile::endpoints::{cloud_api_url_for, environment_for_cloud_api_url, Environment};
 use app_identity_crypto::hex_lower;
@@ -20,6 +20,8 @@ struct Permit {
     api_id: String,
     account: String,
     expires: u64,
+    package_sha256: String,
+    nonce: String,
 }
 
 #[derive(Deserialize)]
@@ -99,7 +101,42 @@ fn scope_digest(root: &Path) -> Result<String, String> {
     Ok(hex_lower(&Sha256::digest(&body)))
 }
 
+fn lower_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
 impl Permit {
+    // These are captured at compilation, never taken from the running node's
+    // environment. The private workflow builds after the protected job succeeds.
+    // Even the public manual Mac build has no live authorization.
+    fn approved_build(&self) -> bool {
+        let client = option_env!("LASTDB_DIRECT_R2_CLIENT").unwrap_or_default();
+        let infra = option_env!("GITHUB_SHA").unwrap_or_default();
+        let run = self.run_id;
+        let bound = format!(
+            "lastdb-direct-r2-local-v1\n{client}\n{infra}\n{}\n{}\n{}\n{}\n{}\nlastdb-direct-sync-dev\nsync-dev.lastdb.com\n",
+            self.package_sha256, self.api_id, self.account, self.expires, self.nonce
+        );
+        let digest = hex_lower(&Sha256::digest(bound.as_bytes()));
+        lower_hex(client, 40)
+            && lower_hex(infra, 40)
+            && lower_hex(&self.package_sha256, 64)
+            && lower_hex(&self.nonce, 64)
+            && option_env!("GITHUB_ACTIONS") == Some("true")
+            && option_env!("GITHUB_EVENT_NAME") == Some("workflow_dispatch")
+            && option_env!("GITHUB_REF") == Some("refs/heads/main")
+            && option_env!("GITHUB_REF_PROTECTED") == Some("true")
+            && option_env!("GITHUB_WORKFLOW_SHA") == Some(infra)
+            && option_env!("GITHUB_RUN_ATTEMPT") == Some("1")
+            && option_env!("GITHUB_RUN_ID") == Some(run.to_string().as_str())
+            && option_env!("LASTDB_DIRECT_R2_AUTHORIZED") == Some("LastDB-Direct-R2-DEV")
+            && option_env!("LASTDB_DIRECT_R2_COMMITMENT") == Some(digest.as_str())
+            && env!("FOLDDB_BUILD_VERSION") == format!("bench-{client}-direct-r2-{run}-1")
+    }
+
     fn validate(&self, root: &Path) -> Result<&'static str, String> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -113,11 +150,8 @@ impl Permit {
                 .api_id
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-            || self.account.len() != 32
-            || !self
-                .account
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            || !lower_hex(&self.account, 32)
+            || !self.approved_build()
             || std::env::var_os("LASTDB_DEV_ENVIRONMENTS_JSON").is_none()
         {
             return Err("unconfirmed local DEV scope or deadline".into());
@@ -216,7 +250,13 @@ pub fn run(root: &Path) -> Result<(), String> {
     rt.block_on(async {
         tokio::time::timeout(
             Duration::from_secs(420),
-            DevGenesisJournal::publish_and_recover_local(root, relay, &bucket, &scope),
+            DevGenesisJournal::publish_and_recover_local(
+                root,
+                relay,
+                &bucket,
+                &scope,
+                super::verify_local_r2_record,
+            ),
         )
         .await
         .map_err(|_| "direct R2 recovery timed out")?

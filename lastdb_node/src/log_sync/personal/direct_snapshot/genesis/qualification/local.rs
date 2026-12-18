@@ -28,6 +28,7 @@ impl DevGenesisJournal {
         relay: &str,
         bucket: &str,
         approved: &str,
+        verify_record: impl std::ops::AsyncFnOnce(&Host) -> Result<(), String>,
     ) -> Result<(), String> {
         let journal = Self::load(&root.join("direct-r2-genesis.json"))?.ok_or("missing genesis")?;
         let writer = Host::boot_for_restore(root).await?;
@@ -73,7 +74,7 @@ impl DevGenesisJournal {
             return Err("fresh DEV restore did not reach the single writer's first file".into());
         }
         let reader = Host::boot_for_restore(&fresh).await?;
-        let checked = crate::exec::verify_local_r2_record(&reader).await;
+        let checked = verify_record(&reader).await;
         reader.shutdown_databases().await?;
         checked
     }

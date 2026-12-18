@@ -372,7 +372,7 @@ pub async fn stage_dev_genesis_fixture(root: &std::path::Path) -> Result<String,
 }
 
 #[cfg(feature = "direct-r2-dev")]
-pub(crate) async fn verify_local_r2_record(host: &Host) -> Result<(), String> {
+async fn verify_local_r2_record(host: &Host) -> Result<(), String> {
     app_api::edit_dev_fixture(host, "offline direct R2", None).await
 }
 
