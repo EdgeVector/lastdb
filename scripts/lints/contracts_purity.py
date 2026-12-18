@@ -10,6 +10,7 @@ Enforces:
   checking both Cargo dep keys and renamed `package = "..."` targets.
 - `schemars` and `url` MUST be `optional = true` and MUST NOT be enabled directly or transitively
   by `[features].default`.
+- Keep registry and JSON dependencies optional and out of lower-level signing consumers.
 - Every canonical contract crate (plus `app_identity_crypto`) MUST have a `clippy.toml` and be
   enforced with `-F clippy::disallowed_methods` in `.github/workflows/ci-required.yml`.
 """
@@ -102,12 +103,62 @@ def _check_source_file(repo: Path, path: Path) -> list[str]:
     return hits
 
 
+# Cargo unifies dependency features across packages in one invocation. Check
+# the declaring manifests too, including defaults inherited from the workspace.
+CRYPTO_JSON = {"json-canon", "serde_json"}
+CRYPTO_REGISTRY = {"lastdb_api", "lastdb_cloud_api", "node-semver", "serde"}
+
+
+def _crypto_features(rel: str, data: dict) -> list[str]:
+    features = data.get("features", {})
+    errors = []
+    if features.get("default") or set(features.get("jcs", [])) != {"dep:" + dep for dep in CRYPTO_JSON}:
+        errors.append(f"{rel}: keep signing independent and restrict jcs to canonical JSON")
+    registry = {"jcs"} | {"dep:" + dep for dep in CRYPTO_REGISTRY}
+    if set(features.get("registry", [])) != registry:
+        errors.append(f"{rel}: registry must opt into jcs and the registry dependencies")
+    return errors
+
+
+def _crypto_consumer(repo: Path, manifest: Path, data: dict) -> list[str]:
+    rel = manifest.relative_to(repo).as_posix()
+    allowed = {"jcs"} if manifest.parent.name in ("encrypted_mailbox", "portable_formats") else set()
+    errors = []
+    for table in [data, *data.get("target", {}).values()]:
+        for key, spec in table.get("dependencies", {}).items():
+            if not isinstance(spec, dict) or spec.get("package", key) != "app_identity_crypto":
+                continue
+            if set(spec.get("features", [])) - allowed:
+                errors.append(f"{rel}: unexpected app_identity_crypto features on {key}")
+            for values in data.get("features", {}).values():
+                for value in values:
+                    dep, sep, feature = value.partition("/")
+                    if sep and dep.rstrip("?") == key and feature not in allowed:
+                        errors.append(f"{rel}: cannot forward {value}")
+    return errors
+
+
+def _check_crypto_consumers(repo: Path) -> list[str]:
+    root = tomllib.loads((repo / "Cargo.toml").read_text(encoding="utf-8"))
+    errors = _crypto_consumer(repo, repo / "Cargo.toml", root["workspace"])
+    for name in ("reference_relay", "relay_probe"):
+        path = repo / name / "Cargo.toml"
+        errors.extend(_crypto_consumer(repo, path, tomllib.loads(path.read_text(encoding="utf-8"))))
+    return errors
+
+
 def _check_manifest_deps(repo: Path, crate: Path) -> list[str]:
     errors: list[str] = []
     manifest_path = crate / "Cargo.toml"
     rel = manifest_path.relative_to(repo).as_posix()
     data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
     allowed = CRATE_ALLOWED_DEPS.get(crate.name, DEFAULT_ALLOWED_DEPS)
+    optional = {"schemars", "url"}
+    if crate.name == "app_identity_crypto":
+        errors.extend(_crypto_features(rel, data))
+        optional |= CRYPTO_JSON | CRYPTO_REGISTRY
+    else:
+        errors.extend(_crypto_consumer(repo, manifest_path, data))
 
     pkg_build = (data.get("package") or {}).get("build")
     if (crate / "build.rs").exists() or (pkg_build is not None and pkg_build is not False):
@@ -133,7 +184,7 @@ def _check_manifest_deps(repo: Path, crate: Path) -> list[str]:
                         f"{rel}: dependency '{key}' (package '{pkg}') is outside pure allowlist "
                         f"({', '.join(sorted(allowed))})"
                     )
-                if pkg in ("schemars", "url") and kind == "normal":
+                if pkg in optional and kind == "normal":
                     if not (isinstance(spec, dict) and spec.get("optional") is True):
                         errors.append(
                             f"{rel}: {pkg} must be optional = true (gated behind an explicit feature)"
@@ -174,7 +225,7 @@ def check_contracts_purity(repo: Path) -> bool:
             crates.append(crate)
 
     hits: list[str] = []
-    dep_errors: list[str] = []
+    dep_errors = _check_crypto_consumers(repo)
     for crate in crates:
         src = crate / "src"
         for path in sorted(src.rglob("*.rs")):

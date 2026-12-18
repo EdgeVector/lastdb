@@ -161,6 +161,15 @@ jobs:
           ulimit -n 8192 || true
           cargo clippy --workspace --lib --bins --locked \
             -- -D warnings
+      # Run separately so workspace feature unification cannot hide a dependency on registry.
+      - name: Check signing and hashing without JSON or registry helpers
+        run: >-
+          cargo clippy --locked -p app_identity_crypto -p mutation_log -p relay_protocol -p unified_crypto --lib
+          -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
+      - name: Check canonical JSON consumers without registry helpers
+        run: >-
+          cargo clippy --locked -p encrypted_mailbox -p portable_formats --lib
+          -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
       - name: cargo clippy (domain & canonical contract libs)
         run: >-
           cargo clippy --locked -p schema_service_core -p app_identity_crypto
