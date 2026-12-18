@@ -221,7 +221,6 @@ async fn send_segments(
     if !client.uses_dev_log_put() {
         return send_segment(database_id, client, entries).await;
     }
-    const MAX_FILES: usize = 46;
     let mut files = HashSet::new();
     let mut start = 0;
     for (index, entry) in entries.iter().enumerate() {
@@ -229,7 +228,9 @@ async fn send_segments(
             SignedEntry::Data { body, .. } => body.file.map(|file| file.to_hex()),
             _ => None,
         };
-        if file.as_ref().is_some_and(|file| !files.contains(file)) && files.len() == MAX_FILES {
+        if file.as_ref().is_some_and(|file| !files.contains(file))
+            && files.len() == relay_protocol::MAX_SEGMENT_FILE_REFS
+        {
             send_segment(database_id, client, &entries[start..index]).await?;
             start = index;
             files.clear();
@@ -249,6 +250,10 @@ async fn send_segment(
 ) -> Result<(), String> {
     if entries.is_empty() {
         return Ok(());
+    }
+    if client.uses_dev_log_put() {
+        relay_protocol::validate_data_segment(database_id, entries.iter().copied(), false)
+            .map_err(|field| format!("cannot publish a malformed log segment ({field})"))?;
     }
     let encoded = relay_protocol::encode_segment(entries)?;
     let mut tried = 0;
