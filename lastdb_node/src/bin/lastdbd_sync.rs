@@ -63,14 +63,7 @@ impl SyncMode {
             Self::Direct => {
                 log_sync::direct_r2::select_home(home)?;
                 let host = boot(rt, home)?;
-                let prepared = rt.block_on(async {
-                    tokio::time::timeout(
-                        Duration::from_secs(600),
-                        log_sync::direct_r2::start_node(&host),
-                    )
-                    .await
-                    .map_err(|_| "direct R2 enrollment timed out".to_owned())?
-                });
+                let prepared = prepare_direct(rt, Arc::clone(&host));
                 match prepared {
                     Ok(driver) => Ok(Some((host, SyncTask::Direct(Box::new(driver))))),
                     Err(error) => {
@@ -83,6 +76,26 @@ impl SyncMode {
     }
 }
 
+// As with relay catch-up, construct and poll the deep database replay future
+// on a runtime worker. Only the join handle fits safely on the Mac main stack.
+#[cfg(feature = "direct-r2-dev")]
+fn prepare_direct(
+    rt: &tokio::runtime::Runtime,
+    host: Arc<Host>,
+) -> Result<log_sync::direct_r2::DevDriver, String> {
+    let task = rt.spawn(
+        async move {
+            let startup = Box::pin(log_sync::direct_r2::start_node(&host));
+            tokio::time::timeout(Duration::from_secs(600), startup)
+                .await
+                .map_err(|_| "direct R2 enrollment timed out".to_owned())?
+        }
+        .in_current_span(),
+    );
+    rt.block_on(task)
+        .map_err(|_| "direct R2 enrollment worker stopped".to_owned())?
+}
+
 impl SyncTask {
     async fn run(self, host: Arc<Host>, stop: Arc<AtomicBool>) {
         match self {
@@ -93,9 +106,13 @@ impl SyncTask {
             }
             #[cfg(feature = "direct-r2-dev")]
             Self::Direct(driver) => {
-                if log_sync::direct_r2::run_node(host, Arc::clone(&stop), *driver)
-                    .await
-                    .is_err()
+                if Box::pin(log_sync::direct_r2::run_node(
+                    host,
+                    Arc::clone(&stop),
+                    *driver,
+                ))
+                .await
+                .is_err()
                 {
                     tracing::warn!(target: "lastdbd::log_sync", "direct R2 sync stopped with pending work retained");
                     stop.store(true, Ordering::Release);
