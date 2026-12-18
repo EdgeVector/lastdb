@@ -5,7 +5,7 @@ use crate::log_sync::direct_r2::{
     capture_owner_snapshot, facts, persist_new, CapturedOwnerSnapshot, DevPaths, DirectRead,
     DirectWriter, Fetch,
 };
-use relay_protocol::r2_sync::{
+use cloud_log_storage::{
     directory::{stream_tag, AnnouncementKind},
     LatestSnapshot, OwnedDatabase, StreamRegistry, WriteCondition, WriteTarget,
 };
@@ -86,7 +86,7 @@ fn prepare(
     id: &str,
     cut: &CapturedOwnerSnapshot,
     roster: &StreamRegistry,
-    writer: &relay_protocol::r2_sync::RegisteredStream,
+    writer: &cloud_log_storage::RegisteredStream,
 ) -> Result<Plan, String> {
     let manifest = cut.manifest();
     let total = manifest
@@ -96,7 +96,7 @@ fn prepare(
     if manifest.files.len() > 32
         || total.is_none_or(|n| n > LIMIT)
         || manifest.cursors.iter().any(|c| {
-            c.next_bundle_index != relay_protocol::r2_sync::FIRST_BUNDLE_INDEX
+            c.next_bundle_index != cloud_log_storage::FIRST_BUNDLE_INDEX
                 || c.last_entry_id.is_some()
         })
     {
@@ -219,7 +219,7 @@ impl Plan {
             stream_tag: stream_tag(&self.stream)?,
         };
         writer
-            .announce(&self.database, kind, &self.registration)
+            .publish_fact(&self.database, kind, &self.registration)
             .await?;
         let kind = AnnouncementKind::Snapshot {
             generation: self.snapshot.generation.clone(),
@@ -229,7 +229,7 @@ impl Plan {
             revision: self.snapshot.revision,
         };
         writer
-            .announce(&self.database, kind, &self.completion)
+            .publish_fact(&self.database, kind, &self.completion)
             .await?;
         Ok(())
     }

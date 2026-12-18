@@ -7,33 +7,27 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{hex, nonzero, BundleIndex, ObjectKey};
-use crate::Upload;
+use super::{directory::AnnouncementKind, hex, nonzero, BundleIndex, ObjectKey};
+use relay_protocol::Upload;
+
+/// The sole registered-owner cloud-log upload endpoint.
+pub const CLOUD_LOG_PUT_PATH: &str = relay_protocol::relay_path!("log/put");
 
 /// Exact path for a signed POST to obtain or resume an upload lease.
-pub const WRITE_BEGIN_PATH: &str = crate::relay_path!("direct-r2/begin");
+pub const WRITE_BEGIN_PATH: &str = relay_protocol::relay_path!("direct-r2/begin");
 /// Exact path for a signed POST to reconcile a lease against the authoritative store.
-pub const WRITE_COMMIT_PATH: &str = crate::relay_path!("direct-r2/commit");
-/// Signed request for a public provider address scoped to the signed database.
-pub const TARGET_PATH: &str = crate::relay_path!("direct-r2/target");
-
-/// The request's signer and database are in the authenticated headers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TargetRequest {}
-
-/// Public address component only. Each PUT still requires its own authorization.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TargetAnswer {
-    pub cloudflare_account: String,
-}
+pub const WRITE_COMMIT_PATH: &str = relay_protocol::relay_path!("direct-r2/commit");
 
 /// The object role and its typed key components, not a caller-supplied bucket or URL.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WriteTarget {
     Inventory,
+    Evidence {
+        database_id: String,
+        event_id: String,
+        fact: AnnouncementKind,
+    },
     Latest {
         database_id: String,
     },
@@ -64,7 +58,8 @@ impl WriteTarget {
     pub fn database_id(&self) -> Option<&str> {
         match self {
             Self::Inventory => None,
-            Self::Latest { database_id }
+            Self::Evidence { database_id, .. }
+            | Self::Latest { database_id }
             | Self::Streams { database_id }
             | Self::Manifest { database_id, .. }
             | Self::SnapshotFile { database_id, .. }
@@ -88,6 +83,34 @@ impl WriteTarget {
     pub fn key(&self, owner: &str) -> Result<ObjectKey, String> {
         match self {
             Self::Inventory => ObjectKey::owner_inventory(owner),
+            Self::Evidence {
+                database_id,
+                event_id,
+                fact,
+            } => {
+                match fact {
+                    AnnouncementKind::Register { stream_tag } => {
+                        hex(stream_tag)?;
+                    }
+                    AnnouncementKind::Snapshot {
+                        generation,
+                        manifest_id,
+                        manifest_sha256,
+                        manifest_bytes,
+                        revision,
+                    } => {
+                        hex(generation)?;
+                        hex(manifest_id)?;
+                        hex(manifest_sha256)?;
+                        nonzero(*revision)?;
+                        if !(1..=relay_protocol::MANIFEST_LIMIT).contains(manifest_bytes) {
+                            return Err("invalid direct R2 snapshot evidence".into());
+                        }
+                    }
+                    AnnouncementKind::Inventory => return Err("invalid direct R2 evidence".into()),
+                }
+                ObjectKey::evidence(owner, database_id, event_id)
+            }
             Self::Latest { database_id } => ObjectKey::latest(owner, database_id),
             Self::Streams { database_id } => ObjectKey::streams(owner, database_id),
             Self::Manifest {
@@ -142,6 +165,46 @@ fn valid_strong_etag(etag: &str) -> bool {
         })
 }
 
+/// Request a server-selected upload URL for exact encrypted cloud-log bytes.
+/// The existing signed database scope authenticates this request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloudLogPut {
+    pub owner_locator: String,
+    pub target: WriteTarget,
+    pub upload_id: String,
+    pub bytes: u64,
+    pub blob_id: String,
+}
+
+impl CloudLogPut {
+    /// # Errors
+    /// Refuses malformed targets, identifiers, sizes, and signed scopes.
+    pub fn validate(&self, signed_scope: &str) -> Result<ObjectKey, String> {
+        if self.target.is_mutable() {
+            return Err("cloud log uploads cannot replace server-owned indexes".into());
+        }
+        WriteBegin {
+            owner_locator: self.owner_locator.clone(),
+            target: self.target.clone(),
+            upload_id: self.upload_id.clone(),
+            bytes: self.bytes,
+            blob_id: self.blob_id.clone(),
+            condition: WriteCondition::CreateOnly,
+        }
+        .validate(signed_scope)
+    }
+}
+
+/// Result of requesting a cloud-log upload URL.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum CloudLogAnswer {
+    Upload { upload: Upload },
+    Committed { receipt: WriteReceipt },
+    BundleConflict,
+}
+
 /// Signed request for an exact conditional PUT, scoped to a paid storage owner.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -164,6 +227,11 @@ impl WriteBegin {
         nonzero(self.bytes)?;
         hex(&self.blob_id)?;
         self.condition.validate(&self.target)?;
+        if let WriteTarget::Evidence { event_id, .. } = &self.target {
+            if event_id != &self.blob_id || !(1..=32768).contains(&self.bytes) {
+                return Err("invalid direct R2 evidence bytes".into());
+            }
+        }
         validate_write_scope(
             &self.owner_locator,
             &self.target,

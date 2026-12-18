@@ -8,8 +8,8 @@ use crate::log_sync::direct_r2::{
 };
 use crate::profile::endpoints::{cloud_api_url_for, environment_for_cloud_api_url, Environment};
 use app_identity_crypto::{hex_lower, SigningKey};
+use cloud_log_storage::{BundleCursor, ObjectKey, WriteTarget, FIRST_BUNDLE_INDEX};
 use mutation_log::{DatabaseId, EntryId, StreamId};
-use relay_protocol::r2_sync::{BundleCursor, ObjectKey, WriteTarget, FIRST_BUNDLE_INDEX};
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::Path;
@@ -190,7 +190,7 @@ impl DevGenesisJournal {
         {
             return Err("fixture owner or device changed".into());
         }
-        let writer = DirectWriter::new(relay, bucket, SigningKey::from_bytes(&seed))?;
+        let writer = DirectWriter::for_proof(relay, bucket, SigningKey::from_bytes(&seed))?;
         let reader = DirectRead::new("https://sync-dev.lastdb.com")?;
         let progress = OwnerProgress::load(&root.join("direct-r2-progress.json"))?;
         let fresh_snapshot = if committed(&progress, &file)? {

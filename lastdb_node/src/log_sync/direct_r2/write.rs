@@ -1,13 +1,16 @@
-//! Exact conditional R2 PUTs brokered by the signed LastDB write-admission path.
+//! Exact encrypted PUTs authorized by the signed cloud-log admission route.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use app_identity_crypto::{hex_lower, SigningKey};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use relay_protocol::r2_sync::{
-    WriteBegin, WriteBeginAnswer, WriteCommit, WriteCommitAnswer, WriteCondition, WriteReceipt,
-    WriteTarget, WRITE_BEGIN_PATH, WRITE_COMMIT_PATH,
+use cloud_log_storage::{
+    directory::AnnouncementKind,
+    legacy_proof::{
+        WriteBeginAnswer, WriteCommit, WriteCommitAnswer, WRITE_BEGIN_PATH, WRITE_COMMIT_PATH,
+    },
+    CloudLogAnswer, CloudLogPut, WriteBegin, WriteCondition, WriteReceipt, WriteTarget,
+    CLOUD_LOG_PUT_PATH,
 };
 use relay_protocol::Upload;
 use relay_transfer::UploadSource;
@@ -18,23 +21,24 @@ use sha2::{Digest, Sha256};
 use super::PreparedBundle;
 
 mod admission;
+mod qualification;
 
-/// Settled write result after create-only or CAS admission. Local staged bytes stay until
-/// [`WriteOutcome::Committed`]; a clone collision never overwrites them.
+/// The result of an exact PUT. Directory publication remains server-owned.
 #[derive(Clone, Debug)]
 pub enum WriteOutcome {
+    /// The server has verified and published the object.
     Committed(WriteReceipt),
-    /// The authoritative store has not confirmed this exact lease yet. Retry identical bytes.
+    /// The server has not yet confirmed this exact lease. Retry identical bytes.
     Pending,
-    /// Another object occupies the create-only key. Preserve the outbox and stop writing.
+    /// Another object occupies the create-only key. Preserve the staged work.
     CloneConflict,
 }
 
 impl WriteOutcome {
-    /// Convert a settled outcome into a receipt, preserving clone conflicts as a typed stop.
+    /// Return the server's receipt after it verifies the stored object.
     ///
     /// # Errors
-    /// Reports pending confirmation or a same-stream clone collision without retiring local work.
+    /// Reports pending confirmation or a same-stream clone collision.
     pub fn into_receipt(self) -> Result<WriteReceipt, String> {
         match self {
             Self::Committed(receipt) => Ok(receipt),
@@ -48,10 +52,10 @@ impl WriteOutcome {
     }
 }
 
-/// A client explicitly configured for one admission origin and one dedicated S3 bucket path.
+/// The signed relay grants a URL for each individual upload.
 pub struct DirectWriter {
     admission: Admission,
-    bucket: Url,
+    proof: Option<qualification::ProofScope>,
     transfer: reqwest::Client,
     owner_locator: String,
 }
@@ -69,39 +73,28 @@ impl DirectWriter {
         &self.owner_locator
     }
 
-    /// Configure the write authority. The bucket must be a dedicated HTTPS S3 path-style endpoint.
+    /// Configure the signed admission origin.
     ///
     /// # Errors
     /// Refuses a malformed endpoint or client configuration.
-    pub fn new(relay: &str, bucket: &str, signing_key: SigningKey) -> Result<Self, String> {
-        let mut bucket = endpoint(bucket)?;
-        if bucket.path().trim_matches('/').split('/').count() != 1 || bucket.path() == "/" {
-            return Err(
-                "direct R2 requires an admission origin and one exact S3 bucket path".into(),
-            );
-        }
-        if !bucket.path().ends_with('/') {
-            let path = format!("{}/", bucket.path());
-            bucket.set_path(&path);
-        }
-        let owner_locator = relay_protocol::r2_sync::owner_locator(&signing_key.to_bytes());
+    pub fn new(relay: &str, signing_key: SigningKey) -> Result<Self, String> {
+        let owner_locator = cloud_log_storage::owner_locator(&signing_key.to_bytes());
         let admission = Admission::new(relay, signing_key)?;
         let transfer = relay_transfer::upload_client_with_resolver(Some(
             super::super::blob_transfer::dns_resolver(relay),
         ))?;
         Ok(Self {
             admission,
-            bucket,
+            proof: None,
             transfer,
             owner_locator,
         })
     }
 
-    /// Require a matching exact-key receipt. The caller advances only after a durable local commit.
+    /// Upload a staged bundle without allowing a different object key.
     ///
     /// # Errors
-    /// Refuses a mismatched target or transport/admission failure. Preserve the outbox on error
-    /// and on [`WriteOutcome::CloneConflict`].
+    /// Refuses a mismatched target or transport failure.
     pub async fn put_bundle(
         &self,
         target: WriteTarget,
@@ -121,11 +114,10 @@ impl DirectWriter {
         .await
     }
 
-    /// Upload exact staged bytes with a persistent request ID and an explicit condition.
+    /// Upload exact staged bytes with a persistent request ID.
     ///
     /// # Errors
-    /// Transport and admission failures leave work pending. A create-only collision is
-    /// [`WriteOutcome::CloneConflict`] and never overwrites the occupied object.
+    /// Refuses mutable targets outside the isolated proof or an invalid lease.
     pub async fn put_exact(
         &self,
         target: WriteTarget,
@@ -143,60 +135,98 @@ impl DirectWriter {
             condition,
         };
         let scope = begin.target.database_id().unwrap_or(&self.owner_locator);
-        let key = begin.validate(scope)?;
-        let commit = WriteCommit {
-            owner_locator: self.owner_locator.clone(),
+        begin.validate(scope)?;
+        if self.proof.is_some() {
+            return self.put_proof(&begin, scope, bytes, &digest).await;
+        }
+        if begin.condition != WriteCondition::CreateOnly || begin.target.is_mutable() {
+            return Err("only the service may publish direct R2 directory objects".into());
+        }
+        let put = CloudLogPut {
+            owner_locator: begin.owner_locator.clone(),
             target: begin.target.clone(),
-            upload_id: upload_id.to_owned(),
+            upload_id: begin.upload_id.clone(),
+            bytes: begin.bytes,
+            blob_id: begin.blob_id.clone(),
         };
-        match self.call(WRITE_BEGIN_PATH, scope, &begin).await? {
-            WriteBeginAnswer::Committed { receipt } => {
-                return Ok(WriteOutcome::Committed(checked_receipt(&begin, receipt)?));
+        put.validate(scope)?;
+        match self.call(CLOUD_LOG_PUT_PATH, scope, &put).await? {
+            CloudLogAnswer::Committed { receipt } => {
+                Ok(WriteOutcome::Committed(checked_receipt(&begin, receipt)?))
             }
-            WriteBeginAnswer::BundleConflict => {
-                if !matches!(&begin.target, WriteTarget::Bundle { .. }) {
-                    return Err("direct R2 bundle conflict on a non-bundle target".into());
+            CloudLogAnswer::BundleConflict => bundle_conflict(&begin),
+            CloudLogAnswer::Upload { upload } => {
+                relay_transfer::validate_presigned_url(self.admission.relay.as_str(), &upload.url)?;
+                let url = Url::parse(&upload.url).map_err(|_| "invalid direct R2 PUT target")?;
+                qualification::validate_lease(&url, &upload, &begin, &STANDARD.encode(digest))?;
+                // A successful or ambiguous PUT must be confirmed by the server.
+                // Signing the identical request again supplies a fresh nonce.
+                self.send_put(upload, bytes).await?;
+                match self
+                    .admission
+                    .call(CLOUD_LOG_PUT_PATH, scope, &put, true)
+                    .await?
+                {
+                    CloudLogAnswer::Committed { receipt } => {
+                        Ok(WriteOutcome::Committed(checked_receipt(&begin, receipt)?))
+                    }
+                    CloudLogAnswer::BundleConflict => bundle_conflict(&begin),
+                    CloudLogAnswer::Upload { .. } => Ok(WriteOutcome::Pending),
                 }
-                return Ok(WriteOutcome::CloneConflict);
-            }
-            WriteBeginAnswer::Upload { upload } => {
-                let path = format!("{}{}", self.bucket.path(), key.as_str());
-                self.send_put(upload, &path, &begin, &STANDARD.encode(digest), bytes)
-                    .await?;
             }
         }
+    }
+
+    async fn put_proof(
+        &self,
+        begin: &WriteBegin,
+        scope: &str,
+        bytes: &[u8],
+        digest: &[u8],
+    ) -> Result<WriteOutcome, String> {
+        let proof = self.proof.as_ref().ok_or("missing direct R2 proof scope")?;
+        match self.call(WRITE_BEGIN_PATH, scope, begin).await? {
+            WriteBeginAnswer::Committed { receipt } => {
+                return Ok(WriteOutcome::Committed(checked_receipt(begin, receipt)?))
+            }
+            WriteBeginAnswer::BundleConflict => return bundle_conflict(begin),
+            WriteBeginAnswer::Upload { upload } => {
+                relay_transfer::validate_presigned_url(self.admission.relay.as_str(), &upload.url)?;
+                proof.check(&upload, begin, digest)?;
+                self.send_put(upload, bytes).await?;
+            }
+        }
+        let commit = WriteCommit {
+            owner_locator: begin.owner_locator.clone(),
+            target: begin.target.clone(),
+            upload_id: begin.upload_id.clone(),
+        };
         match self.call(WRITE_COMMIT_PATH, scope, &commit).await? {
             WriteCommitAnswer::Committed { receipt } => {
-                Ok(WriteOutcome::Committed(checked_receipt(&begin, receipt)?))
+                Ok(WriteOutcome::Committed(checked_receipt(begin, receipt)?))
             }
             WriteCommitAnswer::Pending => Ok(WriteOutcome::Pending),
             WriteCommitAnswer::Conflict => Ok(WriteOutcome::CloneConflict),
         }
     }
 
-    pub(in crate::log_sync) async fn announce(
+    /// Upload one sealed discovery fact as immutable evidence.
+    pub(in crate::log_sync) async fn publish_fact(
         &self,
-        database_id: &str,
-        kind: relay_protocol::r2_sync::directory::AnnouncementKind,
+        database: &str,
+        kind: AnnouncementKind,
         sealed: &[u8],
-    ) -> Result<WriteReceipt, String> {
-        use relay_protocol::r2_sync::directory::{Announcement, ANNOUNCE_PATH};
-        let event = Announcement {
-            database_id: database_id.to_owned(),
-            owner_locator: self.owner_locator.clone(),
-            event_id: hex_lower(&Sha256::digest(sealed)),
-            kind,
-            sealed: STANDARD.encode(sealed),
+    ) -> Result<(), String> {
+        let event_id = hex_lower(&Sha256::digest(sealed));
+        let target = WriteTarget::Evidence {
+            database_id: database.to_owned(),
+            event_id: event_id.clone(),
+            fact: kind,
         };
-        event.validate(database_id)?;
-        let receipt: WriteReceipt = self.call(ANNOUNCE_PATH, database_id, &event).await?;
-        if receipt.bytes != sealed.len() as u64
-            || receipt.blob_id != event.event_id
-            || receipt.etag.is_empty()
-        {
-            return Err("unconfirmed direct R2 announcement".into());
-        }
-        Ok(receipt)
+        self.put_exact(target, WriteCondition::CreateOnly, &event_id, sealed)
+            .await?
+            .into_receipt()?;
+        Ok(())
     }
 
     async fn call<T: Serialize, A: DeserializeOwned>(
@@ -205,69 +235,24 @@ impl DirectWriter {
         scope: &str,
         payload: &T,
     ) -> Result<A, String> {
-        self.admission.call(path, scope, payload).await
+        self.admission.call(path, scope, payload, false).await
     }
 
-    async fn send_put(
-        &self,
-        upload: Upload,
-        path: &str,
-        begin: &WriteBegin,
-        checksum_header: &str,
-        bytes: &[u8],
-    ) -> Result<(), String> {
-        let url = Url::parse(&upload.url).map_err(|_| "invalid direct R2 PUT target")?;
-        if url.origin() != self.bucket.origin()
-            || url.path() != path
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.fragment().is_some()
-        {
-            return Err("direct R2 lease points outside its exact object".into());
-        }
-        validate_lease(&url, &upload, begin, checksum_header)?;
+    async fn send_put(&self, upload: Upload, bytes: &[u8]) -> Result<(), String> {
         let headers = relay_transfer::presigned_headers(&upload.headers, true)?;
-        let upload_source = UploadSource::Bytes(Arc::from(bytes));
-        // Reconcile via signed admission even on timeout, collision, or an ambiguous return.
-        // Never use the provider response alone to retire local work.
+        let source = UploadSource::Bytes(Arc::from(bytes));
         super::metrics::record(super::metrics::Event::Put);
         let _ = relay_transfer::put_presigned(
             &self.transfer,
             &upload.url,
             &headers,
-            &upload_source,
-            begin.bytes,
+            &source,
+            bytes.len() as u64,
             &|_, _| {},
         )
         .await;
         Ok(())
     }
-}
-
-/// Resolve the public DEV provider account using the signed database identity.
-pub(super) async fn resolve_account(
-    relay: &str,
-    database: &str,
-    signing_key: SigningKey,
-) -> Result<String, String> {
-    use relay_protocol::r2_sync::{TargetAnswer, TargetRequest, TARGET_PATH};
-    let admission = Admission::new(relay, signing_key)?;
-    let target: TargetAnswer = admission
-        .call(TARGET_PATH, database, &TargetRequest {})
-        .await?;
-    validate_account(&target.cloudflare_account)?;
-    Ok(target.cloudflare_account)
-}
-
-pub(super) fn validate_account(account: &str) -> Result<(), String> {
-    if account.len() != 32
-        || !account
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-    {
-        return Err("invalid DEV R2 provider account identifier".into());
-    }
-    Ok(())
 }
 
 fn endpoint(value: &str) -> Result<Url, String> {
@@ -284,62 +269,16 @@ fn endpoint(value: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-fn validate_lease(
-    url: &Url,
-    upload: &Upload,
-    begin: &WriteBegin,
-    checksum: &str,
-) -> Result<(), String> {
-    let mut header_names = BTreeSet::new();
-    if !upload
-        .headers
-        .keys()
-        .all(|name| header_names.insert(name.to_ascii_lowercase()))
-    {
-        return Err("direct R2 lease repeats a signed request header".into());
-    }
-    let header = |name: &str| {
-        upload
-            .headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
-    };
-    let (condition, valid_condition) = match &begin.condition {
-        WriteCondition::CreateOnly => (
-            "if-none-match",
-            header("if-none-match") == Some("*") && header("if-match").is_none(),
-        ),
-        WriteCondition::MatchEtag { etag } => (
-            "if-match",
-            header("if-match") == Some(etag.as_str()) && header("if-none-match").is_none(),
-        ),
-    };
-    let mut signed = url
-        .query_pairs()
-        .filter(|(name, _)| name == "X-Amz-SignedHeaders");
-    let (_, signed_headers) = signed
-        .next()
-        .ok_or("direct R2 lease has no signed header list")?;
-    let bound = signed.next().is_none()
-        && ["content-length", "x-amz-checksum-sha256", condition]
-            .iter()
-            .all(|name| signed_headers.split(';').any(|signed| signed == *name));
-    if !bound
-        || !valid_condition
-        || header("content-length").and_then(|value| value.parse::<u64>().ok()) != Some(begin.bytes)
-        || header("x-amz-checksum-sha256") != Some(checksum)
-    {
-        return Err(
-            "direct R2 lease does not bind the requested length, digest and condition".into(),
-        );
-    }
-    Ok(())
-}
-
 fn checked_receipt(begin: &WriteBegin, receipt: WriteReceipt) -> Result<WriteReceipt, String> {
     if receipt.bytes != begin.bytes || receipt.blob_id != begin.blob_id || receipt.etag.is_empty() {
         return Err("direct R2 receipt does not match the staged bytes".into());
     }
     Ok(receipt)
+}
+
+fn bundle_conflict(begin: &WriteBegin) -> Result<WriteOutcome, String> {
+    if !matches!(&begin.target, WriteTarget::Bundle { .. }) {
+        return Err("direct R2 bundle conflict on a non-bundle target".into());
+    }
+    Ok(WriteOutcome::CloneConflict)
 }

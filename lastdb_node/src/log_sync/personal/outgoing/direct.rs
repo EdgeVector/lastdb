@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
+use cloud_log_storage::{BundleCursor, WriteTarget};
 use fold_db::storage::disk_backup::accepted::UploadPosition;
-use relay_protocol::r2_sync::{BundleCursor, WriteTarget};
 
 use super::{commit_head, confirm, next_batch, position, Ctx};
 use crate::log_sync::direct_r2::{DirectWriter, PendingBundle, PreparedBundle};

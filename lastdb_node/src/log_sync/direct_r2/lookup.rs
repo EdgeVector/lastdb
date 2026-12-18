@@ -2,8 +2,8 @@
 //! the inventory, snapshot pointer and writer identities in those publications.
 
 use app_identity_crypto::VerifyingKey;
-use relay_protocol::r2_sync::directory::{stream_tag, AnnouncementKind, Directory};
-use relay_protocol::r2_sync::{
+use cloud_log_storage::directory::{stream_tag, AnnouncementKind, Directory};
+use cloud_log_storage::{
     open_object, owner_locator, verify_metadata, LatestSnapshot, ObjectKey, OwnedDatabase,
     OwnerInventory, StreamRegistry,
 };

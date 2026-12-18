@@ -6,7 +6,7 @@ use crate::log_sync::direct_r2::{
 use crate::log_sync::personal::direct_snapshot::genesis::{final_id, GenesisUpload, GENESIS_LIMIT};
 use crate::log_sync::personal::direct_snapshot::{db_key, SelectedSnapshot};
 use app_identity_crypto::{hex_lower, SigningKey};
-use relay_protocol::r2_sync::{
+use cloud_log_storage::{
     open_object, LatestSnapshot, ObjectKey, OwnedDatabase, WriteCondition, WriteTarget,
 };
 use sha2::{Digest, Sha256};
@@ -239,7 +239,7 @@ impl Exchange<'_> {
             scope.read_metadata(&objects.latest_object.0, &key, &objects.latest_object.1)?;
         plan.push(&scope.locator, target, condition, objects.latest_object)?;
         let signing_key = SigningKey::from_bytes(self.seed);
-        let writer = DirectWriter::new(self.relay, self.bucket, signing_key)?;
+        let writer = DirectWriter::for_proof(self.relay, self.bucket, signing_key)?;
         plan.publish(root, &writer, &reader).await?;
         let selected = scope
             .select(&reader, &owned, Some(&prior.latest))

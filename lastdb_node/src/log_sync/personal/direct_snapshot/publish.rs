@@ -52,7 +52,7 @@ impl SnapshotScope<'_> {
         }
         let manifest = captured.manifest();
         if manifest.cursors.iter().any(|cursor| {
-            cursor.next_bundle_index != relay_protocol::r2_sync::FIRST_BUNDLE_INDEX
+            cursor.next_bundle_index != cloud_log_storage::FIRST_BUNDLE_INDEX
                 || cursor.last_entry_id.is_some()
         }) {
             return Err("direct R2 genesis refuses a cut with published bundles".into());

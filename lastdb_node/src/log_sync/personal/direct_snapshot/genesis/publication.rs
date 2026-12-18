@@ -1,7 +1,7 @@
 //! Ordered publication for one bounded, disposable native snapshot.
 use super::{hex_lower, DevGenesisJournal, ObjectKey};
 use crate::log_sync::direct_r2::{persist_new, DirectRead, DirectWriter, Fetch};
-use relay_protocol::r2_sync::{WriteCondition, WriteTarget};
+use cloud_log_storage::{WriteCondition, WriteTarget};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use app_identity_crypto::{hex_lower, VerifyingKey};
-use relay_protocol::r2_sync::{
+use cloud_log_storage::{
     seal_object, sign_metadata, LatestSnapshot, ObjectKey, RegisteredStream, StreamRegistry,
     WriteCondition, WriteTarget,
 };

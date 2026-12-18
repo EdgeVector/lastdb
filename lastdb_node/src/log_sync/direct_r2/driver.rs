@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use app_identity_crypto::{SigningKey, VerifyingKey};
-use relay_protocol::r2_sync::{RegisteredStream, StreamRegistry, WriteReceipt, WriteTarget};
+use cloud_log_storage::{RegisteredStream, StreamRegistry, WriteReceipt, WriteTarget};
 
 use super::metadata::MetadataIntent;
 use super::navigation::{NavigationCache, RosterUpdate};
@@ -111,7 +111,7 @@ impl DevDriver {
             return Err("invalid direct R2 polling intervals".into());
         }
         let progress = OwnerProgress::load(&config.paths.cursor_file)?;
-        let owner = relay_protocol::r2_sync::owner_locator(&config.signing_key.to_bytes());
+        let owner = cloud_log_storage::owner_locator(&config.signing_key.to_bytes());
         let navigation = NavigationCache::new(
             owner,
             config.database_id.clone(),
@@ -151,7 +151,7 @@ impl DevDriver {
         self.navigation.current().map(|held| &held.roster)
     }
 
-    pub(in crate::log_sync) fn latest(&self) -> Option<&relay_protocol::r2_sync::LatestSnapshot> {
+    pub(in crate::log_sync) fn latest(&self) -> Option<&cloud_log_storage::LatestSnapshot> {
         self.navigation.current()?.latest.as_ref()
     }
 
@@ -191,7 +191,7 @@ impl DevDriver {
                 progress: &self.progress,
             };
             let roster = self.roster().ok_or("missing direct R2 roster")?;
-            request.announce(&journal, &writer, roster).await?;
+            request.publish(&journal, &writer, roster).await?;
         }
         self.resume_writer(writer);
         self.refresh_metadata(true).await

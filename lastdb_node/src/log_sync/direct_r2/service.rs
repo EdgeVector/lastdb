@@ -8,8 +8,8 @@ use super::{
 use crate::host::{cloud_sync::SnapshotState, databases::KeySource, Host};
 use crate::log_sync::{personal, relay::RelayClient};
 use app_identity_crypto::{hex_lower, SigningKey};
+use cloud_log_storage::{RegisteredStream, StreamRegistry};
 use mutation_log::{DatabaseId, SignedEntry};
-use relay_protocol::r2_sync::{RegisteredStream, StreamRegistry};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::{atomic::AtomicBool, Arc};
@@ -95,7 +95,7 @@ fn progress(
 }
 
 // Persist only a digest. It binds readiness to this stream, native creation,
-// generation and authorized endpoints, independently of the mutable cursor.
+// generation, relay and read origin, independently of the mutable cursor.
 fn ready(path: &Path, expected: &str) -> Result<bool, String> {
     let Some(raw) = crate::offline_home::read_private_named(
         path,
@@ -132,7 +132,7 @@ async fn confirm_creation(
     }
 }
 
-/// Resolve the target after confirming creation and pin it before publication.
+/// Confirm the signed creation before requesting the first upload.
 pub(crate) async fn prepare(host: &Host, relay: &str) -> Result<DevDriver, String> {
     if !turns::connected(host, relay) {
         return Err("direct R2 requires an active DEV connection for this home".into());
@@ -161,22 +161,18 @@ pub(crate) async fn prepare(host: &Host, relay: &str) -> Result<DevDriver, Strin
     if !has_ready {
         confirm_creation(host, relay, id, &creation).await?;
     }
-    let target = super::startup::resolve_target(home, relay, id, &signing_key, has_ready).await?;
-    let bucket = target.bucket();
     let encoded = serde_json::to_vec(&(
         id,
         &writer,
         &progress.creation_id,
         &progress.generation,
         relay,
-        &bucket,
         READ_ORIGIN,
     ))
     .map_err(|_| "cannot bind direct R2 enrollment")?;
     let tag = hex_lower(&Sha256::digest(encoded));
     let enrolled = ready(&marker, &tag)?;
-    super::startup::pin_target(home, &target)?;
-    let write = DirectWriter::new(relay, &bucket, signing_key.clone())?;
+    let write = DirectWriter::new(relay, signing_key.clone())?;
     let read = DirectRead::new(READ_ORIGIN)?;
     let restored = !progress.streams.is_empty();
     if !enrolled {

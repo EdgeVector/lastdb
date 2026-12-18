@@ -5,7 +5,7 @@ use std::num::NonZeroU64;
 use mutation_log::{DatabaseId, EntryId, NodeKey, SignedEntry, StreamId};
 use serde::{Deserialize, Serialize};
 
-use crate::{segment_frames, MAX_SEGMENT_BYTES};
+use relay_protocol::{segment_frames, MAX_SEGMENT_BYTES};
 
 /// First physical file in each stream generation, independent of its first mutation sequence.
 pub const FIRST_BUNDLE_INDEX: BundleIndex = BundleIndex(NonZeroU64::MIN);

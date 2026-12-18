@@ -1,6 +1,6 @@
 //! Apply a verified direct-R2 file through the existing atomic mutation path.
 
-use relay_protocol::r2_sync::{BundleCursor, DecodedBundle};
+use cloud_log_storage::{BundleCursor, DecodedBundle};
 
 use super::{apply_entry, Applied, Cursor};
 use crate::log_sync::personal::Ctx;

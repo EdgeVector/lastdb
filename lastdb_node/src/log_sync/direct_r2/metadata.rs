@@ -6,7 +6,7 @@ use std::path::Path;
 
 use app_identity_crypto::hex_lower;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use relay_protocol::r2_sync::{WriteCondition, WriteReceipt, WriteTarget};
+use cloud_log_storage::{WriteCondition, WriteReceipt, WriteTarget};
 use relay_protocol::MANIFEST_LIMIT;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

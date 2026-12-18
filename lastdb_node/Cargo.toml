@@ -45,7 +45,7 @@ sentry-telemetry = ["observability/sentry"]
 # socket server and peer credentials. Default features stay the shipping daemon.
 embedded = ["fold_db/embedded"]
 # DEV owner-device transport, gated to protected proof builds and signed DEV nightlies.
-direct-r2-dev = ["relay_protocol/direct-r2"]
+direct-r2-dev = ["dep:cloud_log_storage"]
 # Proof builds only: the node knows and can sign one extra log label, `log.proof-future`, for
 # the proof that a build without it pauses and a build with it resumes (`log-sync-proofs.yml`,
 # job `pause_resume`). No release build turns this on.
@@ -65,6 +65,7 @@ mutation_log = { path = "../contracts/mutation_log" }
 reference_relay = { path = "../reference_relay" }
 relay_protocol = { path = "../contracts/relay_protocol" }
 relay_transfer = { path = "../relay_transfer" }
+cloud_log_storage = { path = "../cloud_log_storage", optional = true, features = ["node"] }
 shared_record = { path = "../shared_record" }
 zeroize = { workspace = true }
 fold_db = { workspace = true }

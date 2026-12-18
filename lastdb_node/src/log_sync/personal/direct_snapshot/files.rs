@@ -4,8 +4,8 @@ use std::fs::OpenOptions;
 use std::io::{Read, Seek, Write};
 use std::os::unix::fs::OpenOptionsExt;
 
+use cloud_log_storage::snapshot_file_id;
 use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
-use relay_protocol::r2_sync::snapshot_file_id;
 use relay_protocol::SnapshotFileEntry;
 use sha2::Sha256;
 use std::path::Path;

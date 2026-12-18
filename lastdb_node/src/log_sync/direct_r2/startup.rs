@@ -9,9 +9,6 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::{atomic::AtomicBool, Arc};
 
-mod target;
-pub(super) use target::{pin_target, resolve_target};
-
 fn explicit_dev_environment() -> bool {
     ["LASTDB_ENV", "LASTDB_CLOUD_ENV"].iter().all(|name| {
         std::env::var_os(name).is_none_or(|value| {
@@ -175,7 +172,6 @@ pub fn select_home(home: &Path) -> Result<(), String> {
             "direct-r2-metadata.json",
             "direct-r2-registration.json",
             "direct-r2-progress.json.navigation",
-            "direct-r2-target.json",
         ] {
             if !matches!(home.join(file).symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound)
             {

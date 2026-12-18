@@ -8,9 +8,9 @@ use crate::log_sync::direct_r2::{
 };
 use crate::profile::endpoints::Environment;
 use app_identity_crypto::{hex_lower, SigningKey};
+use cloud_log_storage::RegisteredStream;
 use lastdb_cloud_api::scalar::AccountId;
 use mutation_log::DatabaseId;
-use relay_protocol::r2_sync::RegisteredStream;
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
@@ -80,7 +80,11 @@ impl Exchange<'_> {
         DevDriver::open(DevDriverConfig {
             database_id: self.database.to_owned(),
             read: self.permit.reader()?,
-            write: DirectWriter::new(self.relay, self.bucket, SigningKey::from_bytes(self.seed))?,
+            write: DirectWriter::for_proof(
+                self.relay,
+                self.bucket,
+                SigningKey::from_bytes(self.seed),
+            )?,
             attachment_relay: self.relay.to_owned(),
             paths,
             schedule: DevSchedule::default(),

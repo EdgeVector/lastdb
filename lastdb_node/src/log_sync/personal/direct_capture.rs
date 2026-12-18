@@ -3,11 +3,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
-use fold_db::storage::disk_pack::NativeCloudWorkGuard;
-use relay_protocol::r2_sync::{
+use cloud_log_storage::{
     DirectSnapshotManifest, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX,
 };
+use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
+use fold_db::storage::disk_pack::NativeCloudWorkGuard;
 
 use super::{database, direct_snapshot, direct_turn::OwnerProgress, engine, member_streams, Ctx};
 use crate::host::{databases::KeySource, Host};

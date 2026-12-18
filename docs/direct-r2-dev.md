@@ -20,16 +20,26 @@ interrupted publication with the same home.
 
 The DEV service checks the same signed upload permission, eligibility and
 quota as file blobs. Only the database owner may publish its private
-snapshot. The node discovers the upload destination from the service and
-pins it locally. The first upload registers the owner automatically.
+snapshot. The first upload registers the owner automatically.
 No owner review, enrollment file, provider setting or bucket key is needed.
 
-The node registers its signed database creation and uploads immutable
-encrypted objects. It announces an individual writer and completed
-snapshot through the authenticated API. The service maintains the R2
-inventory, `streams` and `latest`. Only the service can replace those
-objects. Readers check each signed fact and its binding to the encrypted
-data. A collision on a bundle preserves unsent data for reconciliation.
+For each upload the node sends a signed cloud-log request with the logical
+object, byte count and checksum. The service applies the file-upload
+authorization and quota checks, chooses the storage location and returns
+a presigned URL and headers. The node uses the file-upload URL and network
+safeguards to send the encrypted bytes. After a successful or ambiguous
+PUT, it signs the identical cloud-log request again. Only a matching
+server receipt advances the local work. If confirmation is unavailable,
+the node preserves the staged bytes for retry. It never saves the upload
+URL or needs a bucket key. File blobs continue through their existing B2
+upload path.
+
+The node uploads signed, encrypted evidence of its writer registration and
+completed snapshot as immutable objects. The service verifies the stored
+bytes before confirming the upload and maintains the R2 inventory,
+`streams` and `latest`. Readers check each signed fact and its binding to
+the encrypted data. A collision on a bundle preserves unsent
+data for reconciliation.
 
 To recover, use `lastdb cloud restore --env dev --sync-mode r2 --into <new-home> --recovery-phrase-stdin` with the
 usual fresh destination and phrase on private stdin. The reader verifies

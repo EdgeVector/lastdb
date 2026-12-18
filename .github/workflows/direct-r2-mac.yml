@@ -14,6 +14,7 @@ on:
       - Cargo.lock
       - rust-toolchain.toml
       - contracts/relay_protocol/**
+      - cloud_log_storage/**
       - lastdb_node/Cargo.toml
       - lastdb_node/build.rs
       - lastdb_node/environments.json
