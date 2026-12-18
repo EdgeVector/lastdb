@@ -14,6 +14,20 @@ use crate::Upload;
 pub const WRITE_BEGIN_PATH: &str = crate::relay_path!("direct-r2/begin");
 /// Exact path for a signed POST to reconcile a lease against the authoritative store.
 pub const WRITE_COMMIT_PATH: &str = crate::relay_path!("direct-r2/commit");
+/// Signed request for a public provider address scoped to the signed database.
+pub const TARGET_PATH: &str = crate::relay_path!("direct-r2/target");
+
+/// The request's signer and database are in the authenticated headers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetRequest {}
+
+/// Public address component only. Each PUT still requires its own authorization.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetAnswer {
+    pub cloudflare_account: String,
+}
 
 /// The object role and its typed key components, not a caller-supplied bucket or URL.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

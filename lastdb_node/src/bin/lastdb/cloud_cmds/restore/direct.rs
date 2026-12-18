@@ -15,13 +15,13 @@ use super::{
 };
 
 pub(super) fn run(source: Option<&Path>, args: &BackupRestoreArgs) -> Result<(), String> {
-    require_dev_build()?;
     if args.sync_mode.as_deref() != Some("r2")
         || args.env.as_deref() != Some("dev")
         || args.relay_url.is_some()
         || !args.databases.is_empty()
         || std::env::var_os("LASTDB_RELAY_URL").is_some()
         || std::env::var_os("LASTDB_DEV_LOCAL_RELAY").is_some()
+        || std::env::var_os("LASTDB_PROD_RELAY_URL").is_some()
         || ["LASTDB_ENV", "LASTDB_CLOUD_ENV"]
             .iter()
             .any(|name| std::env::var_os(name).is_some_and(|value| value != "dev"))
@@ -30,6 +30,10 @@ pub(super) fn run(source: Option<&Path>, args: &BackupRestoreArgs) -> Result<(),
             "direct R2 restore requires --env dev with no database or relay override".into(),
         );
     }
+    if !lastdb_node::profile::endpoints::set_home_environment(Environment::Dev) {
+        return Err("direct R2 restore conflicts with the selected environment".into());
+    }
+    require_dev_build()?;
     let destination = lastdb_node::profile::paths::expand_tilde_path(&args.into)?;
     let parent = destination.parent().ok_or("missing recovery parent")?;
     FreshHome::preflight_empty(&destination)?;

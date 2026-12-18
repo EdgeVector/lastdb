@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Duration;
 
 use app_identity_crypto::{hex_lower, SigningKey};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -12,12 +11,13 @@ use relay_protocol::r2_sync::{
 };
 use relay_protocol::Upload;
 use relay_transfer::UploadSource;
-use reqwest::{StatusCode, Url};
+use reqwest::Url;
 use serde::{de::DeserializeOwned, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::PreparedBundle;
-use crate::log_sync::relay::sign_headers;
+
+mod admission;
 
 /// Settled write result after create-only or CAS admission. Local staged bytes stay until
 /// [`WriteOutcome::Committed`]; a clone collision never overwrites them.
@@ -50,14 +50,18 @@ impl WriteOutcome {
 
 /// A client explicitly configured for one admission origin and one dedicated S3 bucket path.
 pub struct DirectWriter {
+    admission: Admission,
+    bucket: Url,
+    transfer: reqwest::Client,
+    owner_locator: String,
+}
+
+struct Admission {
     relay: Url,
     relay_host: String,
-    bucket: Url,
     signing_key: SigningKey,
     signer: String,
     http: reqwest::Client,
-    transfer: reqwest::Client,
-    owner_locator: String,
 }
 
 impl DirectWriter {
@@ -70,12 +74,8 @@ impl DirectWriter {
     /// # Errors
     /// Refuses a malformed endpoint or client configuration.
     pub fn new(relay: &str, bucket: &str, signing_key: SigningKey) -> Result<Self, String> {
-        let relay_url = endpoint(relay)?;
         let mut bucket = endpoint(bucket)?;
-        if relay_url.path() != "/"
-            || bucket.path().trim_matches('/').split('/').count() != 1
-            || bucket.path() == "/"
-        {
+        if bucket.path().trim_matches('/').split('/').count() != 1 || bucket.path() == "/" {
             return Err(
                 "direct R2 requires an admission origin and one exact S3 bucket path".into(),
             );
@@ -84,27 +84,14 @@ impl DirectWriter {
             let path = format!("{}/", bucket.path());
             bucket.set_path(&path);
         }
-        let relay_host = relay_protocol::request_host(relay)
-            .ok_or("direct R2 admission origin has no signing host")?;
-        let signer = hex_lower(&signing_key.verifying_key().to_bytes());
         let owner_locator = relay_protocol::r2_sync::owner_locator(&signing_key.to_bytes());
-        // trace-egress: public — signed node requests to the configured LastDB admission origin.
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| "cannot build direct R2 admission client")?;
+        let admission = Admission::new(relay, signing_key)?;
         let transfer = relay_transfer::upload_client_with_resolver(Some(
             super::super::blob_transfer::dns_resolver(relay),
         ))?;
         Ok(Self {
-            relay: relay_url,
-            relay_host,
+            admission,
             bucket,
-            signing_key,
-            signer,
-            http,
             transfer,
             owner_locator,
         })
@@ -218,58 +205,7 @@ impl DirectWriter {
         scope: &str,
         payload: &T,
     ) -> Result<A, String> {
-        let raw = serde_json::to_vec(payload).map_err(|_| "cannot encode direct R2 admission")?;
-        let headers = sign_headers(
-            &self.signing_key,
-            &self.signer,
-            &self.relay_host,
-            scope,
-            path,
-            &raw,
-        );
-        let mut url = self.relay.clone();
-        url.set_path(path);
-        // trace-egress: public — signed route on the explicitly configured LastDB admission origin.
-        let mut request = self.http.post(url).body(raw);
-        for (name, value) in headers {
-            request = request.header(name, value);
-        }
-        super::metrics::record(if path == WRITE_BEGIN_PATH {
-            super::metrics::Event::Begin
-        } else {
-            super::metrics::Event::Commit
-        });
-        let mut response = request
-            .send()
-            .await
-            .map_err(|_| "direct R2 admission unavailable")?;
-        let status = response.status();
-        if !matches!(status, StatusCode::OK | StatusCode::FORBIDDEN) {
-            return Err(format!("direct R2 admission returned HTTP {status}"));
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| "cannot read direct R2 admission reply")?
-        {
-            if body.len().saturating_add(chunk.len()) > relay_protocol::MAX_ANSWER_BYTES {
-                return Err("direct R2 admission answer exceeded its size limit".into());
-            }
-            body.extend_from_slice(&chunk);
-        }
-        if status == StatusCode::FORBIDDEN {
-            if let Ok(answer) = serde_json::from_slice::<relay_protocol::ErrorAnswer>(&body) {
-                if answer.is_payment_failed() {
-                    return Err(crate::cloud::PAYMENT_FAILED_MESSAGE.into());
-                }
-                if answer.code == relay_protocol::ErrorCode::PaymentRequired {
-                    return Err(crate::cloud::PAYMENT_REQUIRED_MESSAGE.into());
-                }
-            }
-            return Err(format!("direct R2 admission returned HTTP {status}"));
-        }
-        serde_json::from_slice(&body).map_err(|_| "invalid direct R2 admission answer".into())
+        self.admission.call(path, scope, payload).await
     }
 
     async fn send_put(
@@ -306,6 +242,32 @@ impl DirectWriter {
         .await;
         Ok(())
     }
+}
+
+/// Resolve the public DEV provider account using the signed database identity.
+pub(super) async fn resolve_account(
+    relay: &str,
+    database: &str,
+    signing_key: SigningKey,
+) -> Result<String, String> {
+    use relay_protocol::r2_sync::{TargetAnswer, TargetRequest, TARGET_PATH};
+    let admission = Admission::new(relay, signing_key)?;
+    let target: TargetAnswer = admission
+        .call(TARGET_PATH, database, &TargetRequest {})
+        .await?;
+    validate_account(&target.cloudflare_account)?;
+    Ok(target.cloudflare_account)
+}
+
+pub(super) fn validate_account(account: &str) -> Result<(), String> {
+    if account.len() != 32
+        || !account
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err("invalid DEV R2 provider account identifier".into());
+    }
+    Ok(())
 }
 
 fn endpoint(value: &str) -> Result<Url, String> {

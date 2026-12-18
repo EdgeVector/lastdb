@@ -1,4 +1,4 @@
-name: Direct R2 DEV CLI and daemon for Apple silicon
+name: Direct R2 DEV CLI and daemon
 
 # Build only. PR artifacts are offline. The product checks the protected
 # manual main build context before it allows DEV enrollment or recovery.
@@ -52,10 +52,28 @@ jobs:
         github.event.pull_request.head.repo.full_name == github.repository) ||
        (github.event_name == 'workflow_dispatch' &&
         github.ref == 'refs/heads/main' && github.ref_protected))
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+            target: aarch64-apple-darwin
+            artifact: mac
+          - os: ubuntu-24.04
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
+            artifact: linux-x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+            target: aarch64-unknown-linux-gnu
+            artifact: linux-aarch64
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
       SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      NATIVE_ARCH: ${{ matrix.arch }}
+      NATIVE_TARGET: ${{ matrix.target }}
       CARGO_BUILD_JOBS: "3"
       CARGO_PROFILE_DEV_DEBUG: "0"
       LASTDB_TELEMETRY: "off"
@@ -69,40 +87,44 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test -z "$(git status --porcelain)"
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = "$NATIVE_ARCH"
       - uses: ./.github/actions/setup-rust
-      - name: Build the DEV CLI and daemon and hash both ad hoc signed binaries
+      - name: Build and verify the native DEV CLI and daemon
         env:
           FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ env.SOURCE_SHA }}-direct-r2-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "$NATIVE_TARGET"
           cargo build --locked -p lastdb_node --features direct-r2-dev --bin lastdb --bin lastdbd
-          mkdir "$RUNNER_TEMP/direct-r2-mac"
-          cp target/debug/lastdb target/debug/lastdbd "$RUNNER_TEMP/direct-r2-mac/"
-          cd "$RUNNER_TEMP/direct-r2-mac"
+          mkdir "$RUNNER_TEMP/direct-r2-dev"
+          cp target/debug/lastdb target/debug/lastdbd "$RUNNER_TEMP/direct-r2-dev/"
+          cd "$RUNNER_TEMP/direct-r2-dev"
           for binary in lastdb lastdbd; do
-            test "$(lipo -archs "$binary")" = arm64
-            codesign --force --sign - "$binary"
-            codesign --verify --strict "$binary"
+            if [ "$RUNNER_OS" = macOS ]; then
+              test "$(lipo -archs "$binary")" = arm64
+              codesign --force --sign - "$binary"
+              codesign --verify --strict "$binary"
+            fi
+            "./$binary" --version | grep -F -- "$FOLDDB_BUILD_VERSION_OVERRIDE"
           done
           digest=$(shasum -a 256 lastdbd | awk '{print $1}')
           cli_digest=$(shasum -a 256 lastdb | awk '{print $1}')
           [[ "$digest" =~ ^[0-9a-f]{64}$ && "$cli_digest" =~ ^[0-9a-f]{64}$ ]]
-          jq -n --arg sha "$SOURCE_SHA" --arg hash "$digest" --arg cli "$cli_digest" \
+          jq -n --arg target "$NATIVE_TARGET" --arg sha "$SOURCE_SHA" --arg hash "$digest" --arg cli "$cli_digest" \
             --arg version "$FOLDDB_BUILD_VERSION_OVERRIDE" \
             --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
             '{source_sha: $sha, run_id: $run, run_attempt: $attempt,
-              binary_sha256: $hash, cli_sha256: $cli, target: "aarch64-apple-darwin",
+              binary_sha256: $hash, cli_sha256: $cli, target: $target,
               build_version: $version}' > manifest.json
           sed 's/^/    /' manifest.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         id: upload
         with:
-          name: direct-r2-mac-${{ env.SOURCE_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: direct-r2-${{ matrix.artifact }}-${{ env.SOURCE_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/direct-r2-mac/lastdb
-            ${{ runner.temp }}/direct-r2-mac/lastdbd
-            ${{ runner.temp }}/direct-r2-mac/manifest.json
+            ${{ runner.temp }}/direct-r2-dev/lastdb
+            ${{ runner.temp }}/direct-r2-dev/lastdbd
+            ${{ runner.temp }}/direct-r2-dev/manifest.json
           if-no-files-found: error
           retention-days: 1
       - name: Record the download and archive checksum

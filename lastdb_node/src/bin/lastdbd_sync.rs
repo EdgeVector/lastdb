@@ -27,6 +27,8 @@ enum SyncMode {
     Relay,
     #[cfg(feature = "direct-r2-dev")]
     Direct,
+    #[cfg(feature = "direct-r2-dev")]
+    Automatic,
 }
 
 impl Cli {
@@ -35,8 +37,68 @@ impl Cli {
         if self.sync_mode.is_some() {
             return SyncMode::Direct;
         }
-        SyncMode::Relay
+        #[cfg(feature = "direct-r2-dev")]
+        {
+            SyncMode::Automatic
+        }
+        #[cfg(not(feature = "direct-r2-dev"))]
+        {
+            SyncMode::Relay
+        }
     }
+}
+
+#[cfg(feature = "direct-r2-dev")]
+fn relay_override() -> bool {
+    [
+        "LASTDB_RELAY_URL",
+        "LASTDB_PROD_RELAY_URL",
+        "LASTDB_DEV_LOCAL_RELAY",
+    ]
+    .iter()
+    .any(|name| std::env::var_os(name).is_some())
+}
+
+#[cfg(feature = "direct-r2-dev")]
+fn absent(home: &Path, name: &str) -> Result<bool, String> {
+    match home.join(name).symlink_metadata() {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(_) => Err("cannot inspect the home transport state".into()),
+    }
+}
+
+#[cfg(feature = "direct-r2-dev")]
+fn automatic_mode(home: &Path) -> Result<SyncMode, String> {
+    // Called under the home lock, before any store opens. A marked home must
+    // always use R2, even when its connection or build is no longer eligible.
+    if !absent(home, host::R2_MODE)? {
+        return Ok(SyncMode::Direct);
+    }
+    // Reference relays and local-only development keep their chosen transport.
+    if relay_override() || log_sync::direct_r2::require_dev_build().is_err() {
+        return Ok(SyncMode::Relay);
+    }
+    // Existing relay databases and interrupted local state require an explicit
+    // migration. Never silently change the transport of their spool.
+    if !absent(home, disk_format::layout::DATABASES_DIR)? {
+        return Ok(SyncMode::Relay);
+    }
+    let Some(saved) = cloud::load_saved_credentials(home)? else {
+        return Ok(SyncMode::Relay);
+    };
+    if saved.connection.is_none() {
+        return Ok(SyncMode::Relay);
+    }
+    let verified =
+        cloud::load_verified_cloud_credentials(home)?.ok_or("saved DEV connection disappeared")?;
+    if verified.env != lastdb_node::profile::endpoints::Environment::Dev
+        || verified.expected_account_id.is_none()
+    {
+        return Ok(SyncMode::Relay);
+    }
+    // select_home validates all remaining state and refuses partial homes.
+    Ok(SyncMode::Direct)
 }
 
 enum SyncTask {
@@ -52,6 +114,8 @@ impl SyncMode {
         home: &Path,
     ) -> Result<Option<(Arc<Host>, SyncTask)>, String> {
         match self {
+            #[cfg(feature = "direct-r2-dev")]
+            Self::Automatic => automatic_mode(home)?.open(rt, home),
             Self::Relay => {
                 if !matches!(home.join(host::R2_MODE).symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound)
                 {
@@ -61,6 +125,9 @@ impl SyncMode {
             }
             #[cfg(feature = "direct-r2-dev")]
             Self::Direct => {
+                if relay_override() {
+                    return Err("direct R2 homes cannot use a relay override".into());
+                }
                 log_sync::direct_r2::select_home(home)?;
                 let host = boot(rt, home)?;
                 let prepared = prepare_direct(rt, Arc::clone(&host));

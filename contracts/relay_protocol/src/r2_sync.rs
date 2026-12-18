@@ -19,8 +19,8 @@ pub use crypto::{
 };
 
 pub use write::{
-    WriteBegin, WriteBeginAnswer, WriteCommit, WriteCommitAnswer, WriteCondition, WriteReceipt,
-    WriteTarget, WRITE_BEGIN_PATH, WRITE_COMMIT_PATH,
+    TargetAnswer, TargetRequest, WriteBegin, WriteBeginAnswer, WriteCommit, WriteCommitAnswer,
+    WriteCondition, WriteReceipt, WriteTarget, TARGET_PATH, WRITE_BEGIN_PATH, WRITE_COMMIT_PATH,
 };
 
 use crate::{is_hex64, validate_entries_structure, SnapshotFileEntry};

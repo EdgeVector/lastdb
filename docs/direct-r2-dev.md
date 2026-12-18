@@ -1,23 +1,28 @@
 # Run LastDB with direct R2 sync in DEV
 
-Use the CLI and daemon together from the protected main Mac build. The
-normal release still uses relay sync. Create a fresh personal DEV home
-with `lastdb admin backup init --env dev --into <home> --recovery-phrase-out <home>/recovery-phrase.txt`.
-Enroll it with `lastdb --data-dir <home> cloud connect --env dev`.
-Keep the private recovery phrase with the owner. The DEV service
-must admit the owner and database. Set `LASTDB_ENV=dev`, configure the
-normal DEV endpoints and set `LASTDB_DIRECT_R2_CF_ACCOUNT` to the DEV
-provider's public account identifier. No storage key belongs on the device.
+Use the matching CLI and daemon from a protected main dispatch of
+`direct-r2-mac.yml` for Apple silicon or 64-bit Linux (x86 or Arm).
+Check the source, run, first attempt, archive digest and both executable
+hashes. Configure the usual DEV endpoints. The regular release and PR
+builds cannot activate direct R2.
 
-Run `lastdbd --data-dir <absolute-home> --sync-mode r2` and use the normal
-owner socket. The daemon persists the transport choice before opening the
-database. It writes the owner's verification key, private lookup locator
-and database identifier to an owner-only `direct-r2-enrollment.json`.
-Use this file privately for DEV admission. Keep it out of logs and Git.
-If admission is pending, resume with the same home and option.
-A standard launch refuses the
-marked home to protect the unsent queue. Existing relay homes cannot be
-converted in place.
+1. Create a new private absolute home with
+   `lastdb admin backup init --env dev --into <home> --recovery-phrase-out <home>/recovery-phrase.txt`.
+   Keep the recovery phrase private and store a protected copy separately.
+2. Run `lastdb --data-dir <home> cloud connect --env dev` before first boot.
+3. Run `lastdbd --data-dir <home>` and use the normal owner socket.
+
+The daemon selects R2 for a new connected personal DEV database and
+remembers the choice across restarts. Use `--sync-mode r2` to explicitly
+require it. Existing relay databases continue on the relay. A marked R2
+home refuses to start on an incompatible build or connection. Resume an
+interrupted publication with the same home.
+
+The DEV service checks the same signed upload permission, eligibility and
+quota as file blobs. Only the database owner may publish its private
+snapshot. The node discovers the upload destination from the service and
+pins it locally. The first upload registers the owner automatically.
+No owner review, enrollment file, provider setting or bucket key is needed.
 
 The node registers its signed database creation and uploads immutable
 encrypted objects. It announces an individual writer and completed
@@ -33,11 +38,13 @@ it reaches a genuine miss. It publishes the new home only after confirming
 the final positions and stable discovery data.
 
 Before connecting the recovered home, inspect its local contents with
-`lastdb --data-dir <new-home> read --restored -`. Supply a normal
+`LASTDB_ENV=dev lastdb --data-dir <new-home> read --restored -`. Supply a normal
 key list or keyed read on stdin. Compare keys, records and revisions
 with the original database. This command takes the home lock and
 starts no sync loop. It refuses enrolled homes and file export.
-Reconnect to DEV only when the recovered home should become a writer.
+To make the recovered home another writer, connect it to DEV and start
+the daemon as in steps 2 and 3. It joins the same database with a distinct
+writer stream. Leave a read-only recovery disconnected.
 
 This mode currently supports a new private default database. Shared
 databases, attachment uploads, conversion of relay history, automatic
