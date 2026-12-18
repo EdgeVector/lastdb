@@ -35,7 +35,7 @@ use recover::{
 #[inline(never)]
 pub(super) fn remote_schema<'a>(
     ctx: &'a Ctx<'_>,
-    client: &'a RelayClient,
+    client: Option<&'a RelayClient>,
     stream: &'a str,
     next: &'a ReplayStreamHead,
     header: &'a EntryHeader,
@@ -49,7 +49,7 @@ pub(super) fn remote_schema<'a>(
 
 async fn remote_schema_inner(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
+    client: Option<&RelayClient>,
     stream: &str,
     next: &ReplayStreamHead,
     header: &EntryHeader,
@@ -63,6 +63,7 @@ async fn remote_schema_inner(
     if let Some(definition) = schema.definition {
         put_schema(ctx, client, stream, next, header, definition).await
     } else {
+        let client = client.ok_or("direct R2 apply does not admit schema drops")?;
         drop_schema(ctx, client, stream, next, header, &schema.name)
             .await
             .map(|()| ApplyOutcome::Applied)
@@ -76,7 +77,7 @@ struct PreparedReconcile {
 
 async fn put_schema(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
+    client: Option<&RelayClient>,
     stream: &str,
     next: &ReplayStreamHead,
     header: &EntryHeader,
@@ -154,11 +155,23 @@ async fn put_schema(
 
 async fn prepare_plan_reconcile(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
+    client: Option<&RelayClient>,
     applying: (&str, u64),
     meta: (&str, &ReplayStamp, &([u8; 32], [u8; 32])),
     plan: &SchemaPlan,
 ) -> Result<Option<PreparedReconcile>, String> {
+    // Direct R2 can commit an ordinary schema put locally. Plans that need
+    // destructive replacement or recovery from remote history require a relay.
+    let Some(client) = client else {
+        return match plan {
+            SchemaPlan::NoOp
+            | SchemaPlan::Load {
+                lowered_window: None,
+                ..
+            } => Ok(None),
+            _ => Err("direct R2 cannot apply schema recovery or replacement".into()),
+        };
+    };
     let (name, stamp, (replace_id, replace_digest)) = meta;
     let fail =
         |error: SchemaError| failed("a schema of another device could not be applied", &error);

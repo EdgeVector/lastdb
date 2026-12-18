@@ -261,7 +261,7 @@ pub(super) async fn apply_file(
     }) {
         return Err("direct R2 DEV restore permits only owner mutations without borrowed files or proposals".into());
     }
-    let applied = incoming::direct::apply_direct_bundle(ctx, None, file).await?;
+    let applied = incoming::direct::apply_direct_bundle(ctx, file).await?;
     if let Some(next) = applied {
         if next != file.next() {
             return Err("native replay confirmed a different direct R2 cursor".into());

@@ -213,7 +213,6 @@ async fn remote_inner(ctx: &Ctx<'_>, entry: RemoteEntry<'_>) -> Result<ApplyOutc
             "an entry that decides a proposal is not a record write",
         )),
         Change::Schema(schema) => {
-            let client = client.ok_or("direct R2 apply does not admit schema recovery traffic")?;
             apply_schema::remote_schema(ctx, client, stream, next, header, *schema).await
         }
     }

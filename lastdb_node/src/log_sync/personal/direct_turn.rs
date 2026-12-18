@@ -14,7 +14,6 @@ use crate::host::databases::KeySource;
 use crate::host::Host;
 use crate::log_sync::direct_r2::metrics::{record, Event};
 use crate::log_sync::direct_r2::{DirectRead, DirectWriter};
-use crate::log_sync::relay::RelayClient;
 
 /// Durable file cursors after a baseline. Signed mutation progress remains in the native store.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -76,7 +75,6 @@ pub struct OwnerTurn<'a> {
     pub database_id: &'a str,
     pub read: &'a DirectRead,
     pub write: &'a DirectWriter,
-    pub attachment_relay: &'a str,
     pub journal: &'a Path,
     pub cursor_file: &'a Path,
 }
@@ -167,7 +165,6 @@ impl OwnerTurn<'_> {
         let seed = Zeroizing::new(host.keypair.secret_key_bytes());
         let key = crate::host::owned::content_encryption_key(&seed, self.database_id)?;
         let owner = relay_protocol::r2_sync::owner_locator(&seed);
-        let relay = RelayClient::for_host(host, self.attachment_relay)?;
         let mut results = Vec::new();
         for stream in &roster.streams {
             if stream.stream != ctx.device_hex && !due(&stream.stream) {
@@ -200,9 +197,7 @@ impl OwnerTurn<'_> {
                 }) {
                     return Err("direct R2 DEV turn does not yet admit attached files".into());
                 }
-                if let Some(next) =
-                    incoming::direct::apply_direct_bundle(&ctx, Some(&relay), &file).await?
-                {
+                if let Some(next) = incoming::direct::apply_direct_bundle(&ctx, &file).await? {
                     save_progress(progress, self.cursor_file, next)?;
                     record(Event::Applied);
                     state = StreamOutcome::Advanced;
