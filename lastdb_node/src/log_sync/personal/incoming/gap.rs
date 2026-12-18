@@ -23,6 +23,17 @@ impl From<String> for ReadFailure {
     }
 }
 
+// Local spool and offline replay have no verified remote gap. Only the
+// network receiver may convert a missing range into a snapshot request.
+impl From<ReadFailure> for String {
+    fn from(error: ReadFailure) -> Self {
+        match error {
+            ReadFailure::Other(message) => message,
+            ReadFailure::Missing(_) => "a log is missing during local replay".to_owned(),
+        }
+    }
+}
+
 pub(in crate::log_sync::personal) struct Gap {
     writer: String,
     device: String,

@@ -245,24 +245,25 @@ async fn apply_entry(
     cursor: &mut Cursor,
     entry: &SignedEntry,
     applied: &mut Applied,
-) -> Result<bool, String> {
+) -> Result<bool, ReadFailure> {
     let head = cursor.head.as_ref().map(super::chain_head).transpose()?;
     let (writer, device) = (&cursor.reader.writer, &cursor.reader.device);
     let cites = cited::load(ctx, &entry.header().seen).await?;
     let hash = match verify::check(ctx, writer, device, head, entry, &cites)? {
         Verdict::Next { hash } => hash,
-        Verdict::Refused(reason) => return pause(ctx, cursor, &reason).await.map(|()| true),
+        Verdict::Refused(reason) => {
+            pause(ctx, cursor, &reason).await?;
+            return Ok(true);
+        }
         Verdict::Wait => return Ok(false),
         Verdict::NotUnderstood(label) => {
-            return wait_at(ctx, cursor, entry, label, applied)
-                .await
-                .map(|()| true)
+            wait_at(ctx, cursor, entry, label, applied).await?;
+            return Ok(true);
         }
     };
     if let Some(wrapper) = hold::unknown_wrapper(entry) {
-        return wait_at(ctx, cursor, entry, wrapper, applied)
-            .await
-            .map(|()| true);
+        wait_at(ctx, cursor, entry, wrapper, applied).await?;
+        return Ok(true);
     }
     let header = entry.header();
     let next = apply::head_of(header, &hash);
@@ -292,9 +293,8 @@ async fn apply_entry(
                 }
                 DataStep::Wait => return Ok(false),
                 DataStep::NotUnderstood(kind) => {
-                    return wait_at(ctx, cursor, entry, kind, applied)
-                        .await
-                        .map(|()| true)
+                    wait_at(ctx, cursor, entry, kind, applied).await?;
+                    return Ok(true);
                 }
             }
         }

@@ -112,8 +112,10 @@ The steps:
 1. **Decide.** Resume any unfinished adoption or replay. Ask for the heads and one
    item of each stream the store is behind on. Recheck an earlier gap in case the
    missing item became readable. If a gap remains, verify the snapshot as described
-   above. If an answer takes more than five seconds, serve the current store and
-   defer checks for other unmarked databases to a later sync turn.
+   above. On the initial check, if an answer takes more than five seconds, serve the
+   current store and defer checks for other unmarked databases to a later sync turn.
+   Rechecking a known gap uses the normal transfer timeouts so a slow segment on one
+   stream cannot repeatedly prevent recovery of another.
 
    The 5 seconds are for one answer, not for all of them. The relay lists the streams of one
    writer in one call, so the question takes one call for the owner and one for each member

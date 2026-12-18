@@ -244,6 +244,7 @@ pub(super) async fn start(
     if let Some(mark) = &found {
         show(host, &id, mark);
     }
+    let limit = found.is_none().then_some(ASK);
     let applying = match found {
         Some(Mark::Applying { through }) => match finish(&ctx, client, through).await {
             // A newer snapshot passed this store too. Its own stream is whole in it.
@@ -272,7 +273,7 @@ pub(super) async fn start(
         None if !*ask => return Ok(()),
         _ => None,
     };
-    let gap = match incoming::reads_behind(&ctx, client, ASK, applying.is_some()).await {
+    let gap = match incoming::reads_behind(&ctx, client, limit, applying.is_some()).await {
         Ok(incoming::Probe::Behind(gap)) => gap,
         Ok(incoming::Probe::Current) => {
             if applying.is_none() && matches!(found, Some(Mark::Behind { .. })) {
@@ -285,6 +286,10 @@ pub(super) async fn start(
             return Ok(());
         }
         Err(error) => {
+            if limit.is_none() {
+                write_mark(host, &id, &pending(applying, error.clone()))?;
+                return Err(error);
+            }
             tracing::warn!(target: "lastdbd::log_sync", database = %id, %error, "could not check for missing logs");
             return Ok(());
         }

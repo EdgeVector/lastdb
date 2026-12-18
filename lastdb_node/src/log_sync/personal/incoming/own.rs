@@ -11,6 +11,15 @@ use crate::log_sync::stream_reader::StreamReader;
 /// The spool is read this many entries at a time.
 const SPOOL_PAGE: u32 = relay_protocol::MAX_BATCH_U32;
 
+/// Only an initial startup probe uses the short deadline. Rechecking a known
+/// gap uses normal relay and object transfer limits, even on a slow link.
+async fn within<F: std::future::Future>(each: Option<Duration>, request: F) -> Option<F::Output> {
+    match each {
+        Some(limit) => tokio::time::timeout(limit, request).await.ok(),
+        None => Some(request.await),
+    }
+}
+
 /// Whether a stream that a turn of this database reads stands below what the relay kept after
 /// a snapshot or is missing a segment. Nothing is applied. It asks for the
 /// stream heads, and for one entry of each stream this store is behind on. The owner's streams
@@ -24,7 +33,7 @@ const SPOOL_PAGE: u32 = relay_protocol::MAX_BATCH_U32;
 pub(in crate::log_sync::personal) async fn reads_behind(
     ctx: &Ctx<'_>,
     client: &RelayClient,
-    each: Duration,
+    each: Option<Duration>,
     include_own: bool,
 ) -> Result<Probe, String> {
     let members = member_streams::members(ctx).await?;
@@ -33,7 +42,7 @@ pub(in crate::log_sync::personal) async fn reads_behind(
         let mut streams = Vec::new();
         for writer in writers {
             let listing = client.streams(&ctx.database_id, writer);
-            let Ok(listed) = tokio::time::timeout(each, listing).await else {
+            let Some(listed) = within(each, listing).await else {
                 return Ok(Probe::TimedOut);
             };
             streams.extend(listed?);
@@ -51,7 +60,7 @@ async fn behind_on(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     streams: &[RelayStream],
-    each: Duration,
+    each: Option<Duration>,
     include_own: bool,
 ) -> Result<Probe, String> {
     let read: Vec<&RelayStream> = streams
@@ -87,10 +96,10 @@ async fn behind_on(
             Some(stream.head_seq),
         );
         let next = reader.fill_page(&ctx.database_id, client, 1);
-        match tokio::time::timeout(each, next).await {
-            Err(_) => return Ok(Probe::TimedOut),
-            Ok(Err(error)) => return Ok(Probe::Behind(Gap::from_read(&reader, error)?)),
-            Ok(Ok(())) => {}
+        match within(each, next).await {
+            None => return Ok(Probe::TimedOut),
+            Some(Err(error)) => return Ok(Probe::Behind(Gap::from_read(&reader, error)?)),
+            Some(Ok(())) => {}
         }
     }
     Ok(Probe::Current)
