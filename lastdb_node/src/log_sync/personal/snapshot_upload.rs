@@ -1,5 +1,5 @@
-//! The uploads of a snapshot: the creation, the files the relay lacks, the manifest, and the check
-//! after the snapshot is named.
+//! The uploads of a snapshot: the creation, the files the relay lacks, the manifest, and the checks
+//! around the snapshot entry.
 
 use std::collections::BTreeMap;
 use std::io::Seek;
@@ -99,8 +99,7 @@ pub(super) struct UploadOpts<'a> {
     pub(super) recovery: &'a [u8],
 }
 
-/// Upload missing files of `cut` and `list`, append the `snapshot` entry, and re-verify on the
-/// relay.
+/// Upload and verify the files before naming the snapshot, then recheck for older relays.
 pub(super) async fn upload_and_name(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -117,6 +116,14 @@ pub(super) async fn upload_and_name(
     let list = later.as_ref().unwrap_or(list);
     let ((uploaded_files, uploaded_bytes), (blob_id, length)) =
         stage_cut_blobs(ctx, client, cut, list, &opts).await?;
+    let named = Named {
+        list,
+        blob_id: &blob_id,
+        bytes: length,
+        first: opts.first,
+        recovery: opts.recovery,
+    };
+    let (before_files, before_bytes) = verify_named(ctx, client, cut, &named).await?;
     let entry = super::snapshot_entry::append_snapshot(
         ctx,
         client,
@@ -126,19 +133,12 @@ pub(super) async fn upload_and_name(
         through,
     )
     .await?;
-    let named = Named {
-        list,
-        blob_id: &blob_id,
-        bytes: length,
-        first: opts.first,
-        recovery: opts.recovery,
-    };
     let (again_files, again_bytes) = verify_named(ctx, client, cut, &named).await?;
     Ok((
         entry,
         blob_id,
-        uploaded_files + again_files,
-        uploaded_bytes + again_bytes,
+        uploaded_files + before_files + again_files,
+        uploaded_bytes + before_bytes + again_bytes,
     ))
 }
 
@@ -272,7 +272,7 @@ async fn put_file(
         })
 }
 
-/// The manifest of a snapshot whose entry is on the relay, with its digest and length.
+/// The manifest to be named, with its digest and length.
 struct Named<'a> {
     list: &'a Manifest,
     blob_id: &'a str,
@@ -281,12 +281,8 @@ struct Named<'a> {
     recovery: &'a [u8],
 }
 
-/// Ask the relay again, after the `snapshot` entry is appended: every file of the manifest and
-/// the manifest itself must be there with its length. A sweep that ran before the entry was
-/// appended may have dropped one, because nothing named it yet. Such a file goes up again from
-/// the cut, which is still pinned. A sweep that runs after the entry keeps them: the entry names
-/// the manifest, and the relay drops nothing once the head of the snapshot stream moved. Returns
-/// how many files and bytes went up again.
+/// Check the manifest and its files on the relay, restoring missing blobs from the pinned cut.
+/// The check also runs after append for older relays. Returns the file uploads made by this call.
 async fn verify_named(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -303,10 +299,23 @@ async fn verify_named(
         files += 1;
         bytes += entry.bytes;
     }
-    if held.get(named.blob_id) != Some(&named.bytes) {
+    let manifest_missing = held.get(named.blob_id) != Some(&named.bytes);
+    if manifest_missing {
         let (blob_id, length) = put_manifest(ctx, client, named.list).await?;
         if blob_id != named.blob_id || length != named.bytes {
-            return Err("the manifest changed after its snapshot entry was signed".into());
+            return Err("the snapshot manifest changed during upload".into());
+        }
+    }
+    if files > 0 || manifest_missing {
+        let held = client.blob_list(&ctx.database_id).await?;
+        if held.get(named.blob_id) != Some(&named.bytes)
+            || named
+                .list
+                .files
+                .iter()
+                .any(|file| held.get(&file.blob_id) != Some(&file.bytes))
+        {
+            return Err("the relay does not list every committed snapshot blob".into());
         }
     }
     if files > 0 {

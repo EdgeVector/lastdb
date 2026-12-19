@@ -632,7 +632,9 @@ the database. Response `{ "blobs": [{ "blob_id", "bytes" }], "next"? }`: the com
 blobs, ascending by digest, at most 1,000 in a page. `next` is present when more
 follow; pass it as `after`. This listing is the truth for "is this file on the
 relay": the node uploads a snapshot file only when the listing lacks its digest and
-length, and asks again after it appended the `snapshot` entry.
+length. After uploading the manifest, the node checks every listed file and the
+manifest before publishing the signed snapshot. It checks again after publication
+for compatibility with older relays.
 
 **`blob.drop`.** Request
 
@@ -685,17 +687,12 @@ length, and asks again after it appended the `snapshot` entry.
   longer charged.
 - Response `{ "dropped", "released_bytes", "absent" }`.
 
-**Why the heads are a condition.** The one danger of a drop is a file that is
-committed and not yet named: a device uploads the sealed file, then appends the
-entry. Two rules close it without a clock. The device that names a file asks for it
-again after it named it (`blob.put` begin answers at once for a committed digest) and
-uploads it when it is gone; the same holds for the files of a snapshot after its
-`snapshot` entry is appended. And the drop is one step with the heads: an entry
-appended before the drop moved a head, so the drop does nothing, and an entry appended
-after it finds its file gone and puts it back. A stream that did not exist when the
-node listed the streams has no head in the call. Its first entry makes it a stream the
-call does not name, so a drop after that entry is refused, and a drop before it is
-covered by the first rule.
+**Why the heads are a condition.** A device can publish a log while another
+one is preparing to retire files. The relay refuses a stale request when a
+stream moves or a new stream appears. An append pins its segment until a
+snapshot covers it. LastDB verifies the files before publishing the snapshot.
+The relay can reject publication if another device removed files during that
+check. The node must then verify the inventory again.
 
 **Counting what a drop released.** One call is one step, so a client that asks again
 after a lost answer gets `absent` for the digests its first try dropped. The node
