@@ -58,7 +58,7 @@ portable_formats = { path = "../contracts/portable_formats" }
 lastdb_cloud_api = { workspace = true }
 encrypted_mailbox = { path = "../contracts/encrypted_mailbox" }
 # Terminal QR code for `lastdb pair qr`. No image or SVG renderers.
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 lastdb_api = { path = "../contracts/lastdb_api", features = ["exhaustive"] }
 usage_events = { path = "../contracts/usage_events" }
 mutation_log = { path = "../contracts/mutation_log" }
