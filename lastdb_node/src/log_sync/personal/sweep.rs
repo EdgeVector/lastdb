@@ -15,9 +15,7 @@
 //! `lastdb cloud sweep` asked for one. It finishes `log.trim` for that snapshot before dropping
 //! any file, and drops nothing while the relay lacks any file of that snapshot or its manifest.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex};
+use std::collections::{BTreeMap, BTreeSet};
 
 use mutation_log::EntryId;
 
@@ -50,10 +48,6 @@ const DROP_CALLS_PER_PASS: usize = 16;
 const REFUSED_TURNS: u32 = 30;
 /// Why the sweep stopped trying, as the status and the answer to a request say it.
 const REFUSED: &str = "the relay refused every drop: a stream of this database kept changing, or it holds an entry above its head. The next snapshot tries again, and so does `lastdb cloud sweep`";
-
-/// Turns in a row that ended with a refused or incomplete pass, for each home and database.
-static REFUSALS: LazyLock<Mutex<HashMap<(PathBuf, String), u32>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 enum Pass {
     Done(Box<SweepStatus>),
@@ -100,7 +94,7 @@ pub(super) async fn run(
     }
     let outcome = sweep(ctx, client, due.as_ref(), request.is_some()).await;
     if !matches!(outcome, Ok(Pass::Refused(_) | Pass::Incomplete { .. })) {
-        refusals().remove(&(home.clone(), database_id.clone()));
+        state::clear_refusals(home, database_id);
     }
     match outcome {
         Ok(Pass::Done(status)) => {
@@ -156,17 +150,10 @@ fn retry_or_stop(
     request: Option<&str>,
     reason: &str,
 ) {
-    let key = (ctx.host.home.clone(), ctx.database_id.clone());
-    let turns = {
-        let mut refusals = refusals();
-        let turns = refusals.entry(key.clone()).or_insert(0);
-        *turns += 1;
-        *turns
-    };
-    if turns < REFUSED_TURNS {
+    if state::next_refusal(&ctx.host.home, &ctx.database_id) < REFUSED_TURNS {
         return;
     }
-    refusals().remove(&key);
+    state::clear_refusals(&ctx.host.home, &ctx.database_id);
     stop(ctx, client, seq, request, reason);
 }
 
@@ -177,12 +164,6 @@ fn stop(ctx: &Ctx<'_>, client: &RelayClient, seq: u64, request: Option<&str>, re
     }
     Counter::reset_totals(&ctx.host.home, &ctx.database_id);
     state::hold(ctx, &client.base, seq, reason);
-}
-
-fn refusals() -> std::sync::MutexGuard<'static, HashMap<(PathBuf, String), u32>> {
-    REFUSALS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 async fn sweep(
@@ -254,6 +235,18 @@ fn other_heads(ctx: &Ctx<'_>, streams: &[RelayStream], fence_members: bool) -> V
         .collect()
 }
 
+async fn reload_member_streams(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    head_id: EntryId,
+) -> Result<Option<Vec<RelayStream>>, String> {
+    let streams = client.all_streams(&ctx.database_id).await?;
+    let same = snapshot_head(ctx, client, &streams)
+        .await?
+        .is_some_and(|(reloaded, _)| reloaded.entry_id == head_id);
+    Ok(same.then_some(streams))
+}
+
 async fn pass(
     ctx: &Ctx<'_>,
     counter: &mut Counter<'_>,
@@ -263,9 +256,9 @@ async fn pass(
     let book = cited::grant_book(&ctx.store).await?;
     // Hosted relays store proposals in segments too, so even a submit-only
     // member can name a blob that the sweep must retain and fence.
-    let fence_members =
+    let mut fence_members =
         book.state().has_writer() || (client.uses_hosted_log_put() && !book.proposers().is_empty());
-    let streams = client
+    let mut streams = client
         .sweep_streams(&ctx.database_id, &ctx.owner_hex, fence_members)
         .await?;
     let Some((head, snapshot)) = snapshot_head(ctx, client, &streams).await? else {
@@ -275,6 +268,13 @@ async fn pass(
         settle_not_due(ctx, counter).await?;
         return Ok(Pass::NotDue);
     };
+    if !fence_members && candidates::covers_member(ctx, &snapshot) {
+        fence_members = true;
+        let Some(reloaded) = reload_member_streams(ctx, client, head.entry_id).await? else {
+            return Ok(Pass::Again);
+        };
+        streams = reloaded;
+    }
     let active = |due: &state::Due| head.seq >= due.seq && due.relay == known::origin(&client.base);
     if !turn.asked && !turn.due.is_some_and(active) {
         settle_not_due(ctx, counter).await?;
@@ -332,16 +332,7 @@ async fn pass(
         tail: &tail,
         listed: &listed,
     };
-    let dead: Vec<String> = turn
-        .candidates
-        .as_ref()
-        .ok_or("missing sweep candidates")?
-        .1
-        .iter()
-        .filter(|digest| listed.contains_key(digest.as_str()))
-        .filter(|digest| !seen.needs(digest.as_str()))
-        .cloned()
-        .collect();
+    let dead = candidates::dead(&turn.candidates, &listed, &seen)?;
     if dead.is_empty() {
         let mut status = seen.status();
         status.dropped_files = Some(counter.files);

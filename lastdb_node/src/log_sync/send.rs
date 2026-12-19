@@ -50,8 +50,13 @@ pub(super) async fn send_batch(
                             .segment_entries_held(database_id, &held.iter().collect::<Vec<_>>())?;
                     }
                     if !unsent.is_empty() {
-                        send_segments(database_id, client, &unsent.iter().collect::<Vec<_>>())
-                            .await?;
+                        send_segments(
+                            database_id,
+                            client,
+                            &unsent.iter().collect::<Vec<_>>(),
+                            &fresh_files,
+                        )
+                        .await?;
                     }
                 } else {
                     append_inline(client, database_id, run, &[], &[]).await?;
@@ -217,36 +222,53 @@ async fn send_segments(
     database_id: &str,
     client: &RelayClient,
     entries: &[&SignedEntry],
+    files: &[(&str, &Path)],
 ) -> Result<(), String> {
     if !client.uses_hosted_log_put() {
-        return send_segment(database_id, client, entries).await;
+        return send_segment(database_id, client, entries, files).await;
     }
-    let mut files = HashSet::new();
+    let mut seen_files = HashSet::new();
     let mut start = 0;
     for (index, entry) in entries.iter().enumerate() {
         let file = match entry {
             SignedEntry::Data { body, .. } => body.file.map(|file| file.to_hex()),
             _ => None,
         };
-        if file.as_ref().is_some_and(|file| !files.contains(file))
-            && files.len() == relay_protocol::MAX_SEGMENT_FILE_REFS
+        if file.as_ref().is_some_and(|file| !seen_files.contains(file))
+            && seen_files.len() == relay_protocol::MAX_SEGMENT_FILE_REFS
         {
-            send_segment(database_id, client, &entries[start..index]).await?;
+            send_segment(database_id, client, &entries[start..index], files).await?;
             start = index;
-            files.clear();
+            seen_files.clear();
         }
-        files.extend(file);
+        seen_files.extend(file);
     }
-    send_segment(database_id, client, &entries[start..]).await
+    send_segment(database_id, client, &entries[start..], files).await
+}
+
+fn segment_files<'a>(entries: &[&SignedEntry], files: &[(&'a str, &'a Path)]) -> FileSlices<'a> {
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let digests: HashSet<String> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            SignedEntry::Data { body, .. } => body.file.map(|file| file.to_hex()),
+            _ => None,
+        })
+        .collect();
+    select_files(files, &digests)
 }
 
 /// Encode `entries` as one segment in memory, put it on the relay, and append the item that names
-/// it. A sweep can drop the blob between the upload and the append, because nothing names it yet;
-/// the relay then answers 404 for `segment.sha256` and the blob goes up once more.
+/// it. A sweep can drop the segment blob or a referenced attachment file between upload and
+/// append; the relay then answers 404 (`segment.blob_id` or `entries.file`) and the missing blob
+/// goes up once more.
 async fn send_segment(
     database_id: &str,
     client: &RelayClient,
     entries: &[&SignedEntry],
+    files: &[(&str, &Path)],
 ) -> Result<(), String> {
     if entries.is_empty() {
         return Ok(());
@@ -271,8 +293,15 @@ async fn send_segment(
                 client.note_own_head(database_id, encoded.append.last_seq);
                 return Ok(());
             }
-            Err(error) if tried < 2 && error.contains("HTTP 404") => {}
-            Err(error) => return Err(error),
+            Err(error) if tried < 2 && is_missing_entry_file(&error) => {
+                let referenced = segment_files(entries, files);
+                if referenced.is_empty() {
+                    return Err(error.message);
+                }
+                put_files(client, database_id, &referenced).await?;
+            }
+            Err(error) if tried < 2 && error.status == Some(404) => {}
+            Err(error) => return Err(error.message),
         }
     }
 }

@@ -17,8 +17,6 @@ use zeroize::Zeroizing;
 
 mod turns;
 
-const READ_ORIGIN: &str = "https://sync-dev.lastdb.com";
-
 fn exists(path: &Path) -> Result<bool, String> {
     match path.symlink_metadata() {
         Ok(meta) if crate::offline_home::is_private_file(&meta) => Ok(true),
@@ -161,19 +159,20 @@ pub(crate) async fn prepare(host: &Host, relay: &str) -> Result<DevDriver, Strin
     if !has_ready {
         confirm_creation(host, relay, id, &creation).await?;
     }
+    let read_origin = super::dev_read_origin()?;
     let encoded = serde_json::to_vec(&(
         id,
         &writer,
         &progress.creation_id,
         &progress.generation,
         relay,
-        READ_ORIGIN,
+        &read_origin,
     ))
     .map_err(|_| "cannot bind direct R2 enrollment")?;
     let tag = hex_lower(&Sha256::digest(encoded));
     let enrolled = ready(&marker, &tag)?;
     let write = DirectWriter::new(relay, signing_key.clone())?;
-    let read = DirectRead::new(READ_ORIGIN)?;
+    let read = DirectRead::new(&read_origin)?;
     let restored = !progress.streams.is_empty();
     if !enrolled {
         if exists(&paths.bundle_journal)? || (restored && exists(&journal)?) {

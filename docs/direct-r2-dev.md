@@ -33,9 +33,12 @@ at their recorded locations. New writes do not move or delete backups.
 
 Homes already marked by the earlier owner-only DEV build keep their own
 history. Use the compatible DEV build and `--sync-mode r2` when restoring
-that history into a fresh home. A normal start of a marked home preserves
-its original transport. Do not remove the marker or use the old flag to
-create a new database. There is no implicit conversion of a backup.
+that history into a fresh home, with `LASTDB_DIRECT_R2_READ_ORIGIN` (or
+`direct_r2_read_origin` in `LASTDB_DEV_ENVIRONMENTS_JSON` /
+`~/.config/lastdb/dev-environments.json`) configured for the DEV read origin.
+A normal start of a marked home preserves its original transport. Do not
+remove the marker or use the old flag to create a new database. There is no
+implicit conversion of a backup.
 
 ## Offline staging and earlier one-shot verification
 
@@ -65,10 +68,10 @@ first encrypted bundle. Closing stdin here ends the operation offline.
 
 For live DEV, configure only the isolated admission API at startup. The
 operator verifies the protected run against the newly staged owner before
-passing the run number, deadline, scope digest, API and R2 account
-identifiers, package digest and nonce on private stdin. The daemon checks
-the protected build, run and approved digest before signing and again
-before publishing. The same operator submits the signed
+passing the run number, deadline, scope digest, API identifier and URL, R2
+account, bucket name, read origin, package digest and nonce on private stdin.
+The daemon checks the protected build, run and approved digest before signing
+and again before publishing. The same operator submits the signed
 creation privately and confirms activation for that run and digest. The node
 never receives a storage key or operator credentials. Keep working files
 private and send no home, binding or signed request to CI.

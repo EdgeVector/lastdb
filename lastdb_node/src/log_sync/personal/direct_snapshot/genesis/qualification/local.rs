@@ -27,13 +27,14 @@ impl DevGenesisJournal {
         root: &Path,
         relay: &str,
         bucket: &str,
+        read_origin: &str,
         approved: &str,
         verify_record: impl std::ops::AsyncFnOnce(&Host) -> Result<(), String>,
     ) -> Result<(), String> {
         let journal = Self::load(&root.join("direct-r2-genesis.json"))?.ok_or("missing genesis")?;
         let writer = Host::boot_for_restore(root).await?;
         let publication = journal
-            .run_first(root, &writer, relay, bucket, approved)
+            .run_first(root, &writer, relay, bucket, read_origin, approved)
             .await;
         writer.shutdown_databases().await?;
         if !publication? {
@@ -58,7 +59,7 @@ impl DevGenesisJournal {
             scope.owner(),
             &binding.owner_locator,
             database,
-            "https://sync-dev.lastdb.com",
+            read_origin,
         )?;
         // The recovery home gets only the identity. Replay must fetch the
         // baseline and first file, then observe the genuine second-file miss.

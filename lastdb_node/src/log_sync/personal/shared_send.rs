@@ -10,6 +10,8 @@ use crate::host::cloud_sync::BlockedUploadStatus;
 use crate::log_sync::publish_state;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
+const GRANT_REFUSED: &str = "the current grant does not permit a queued data entry";
+
 /// A member may send a data segment only when each signed entry is admitted.
 /// Other operations still use the ordinary individual append checks.
 pub(super) async fn authorize_segments(
@@ -21,7 +23,7 @@ pub(super) async fn authorize_segments(
         if matches!(entry, SignedEntry::Data { .. })
             && !ctx.admits(&book, Operation::Deposit(entry))
         {
-            return Err("the current grant does not permit a queued data entry".into());
+            return Err(GRANT_REFUSED.into());
         }
     }
     Ok(())
@@ -82,6 +84,18 @@ pub(super) async fn member(
                 %id,
                 %error,
                 "the relay refused this member's entries; sends wait"
+            );
+            publish_state::note_pending(id, left);
+            publish_state::note_failure(id, &error);
+            publish_state::hold_uploads(id, Some(tip));
+            Ok(())
+        }
+        Err(error) if error == GRANT_REFUSED => {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                %id,
+                %error,
+                "the current grant does not permit queued entries; sends wait"
             );
             publish_state::note_pending(id, left);
             publish_state::note_failure(id, &error);

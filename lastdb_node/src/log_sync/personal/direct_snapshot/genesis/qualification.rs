@@ -143,11 +143,18 @@ impl DevGenesisJournal {
     /// # Errors
     /// Refuses ambient homes, scope drift, occupied keys, and unconfirmed writes.
     pub async fn qualify_first_file(root: &Path) -> Result<bool, String> {
-        let (relay, bucket, approved) = runner_scope(root)?;
+        let runner = runner_scope(root)?;
         let journal = Self::load(&root.join("direct-r2-genesis.json"))?.ok_or("missing genesis")?;
         let host = Host::boot_for_restore(root).await?;
         let result = journal
-            .run_first(root, &host, relay, &bucket, &approved)
+            .run_first(
+                root,
+                &host,
+                runner.relay,
+                &runner.bucket,
+                &runner.read_origin,
+                &runner.digest,
+            )
             .await;
         let closed = host.shutdown_databases().await;
         closed?;
@@ -160,6 +167,7 @@ impl DevGenesisJournal {
         host: &Host,
         relay: &str,
         bucket: &str,
+        read_origin: &str,
         approved: &str,
     ) -> Result<bool, String> {
         let seed = Zeroizing::new(host.keypair.secret_key_bytes());
@@ -191,7 +199,7 @@ impl DevGenesisJournal {
             return Err("fixture owner or device changed".into());
         }
         let writer = DirectWriter::for_proof(relay, bucket, SigningKey::from_bytes(&seed))?;
-        let reader = DirectRead::new("https://sync-dev.lastdb.com")?;
+        let reader = DirectRead::new(read_origin)?;
         let progress = OwnerProgress::load(&root.join("direct-r2-progress.json"))?;
         let fresh_snapshot = if committed(&progress, &file)? {
             false
@@ -271,23 +279,41 @@ async fn confirm_first(
     Ok(fresh)
 }
 
-fn runner_scope(root: &Path) -> Result<(&'static str, String, String), String> {
+pub(super) struct RunnerScope {
+    pub(super) relay: &'static str,
+    pub(super) bucket: String,
+    pub(super) read_origin: String,
+    pub(super) digest: String,
+}
+
+fn runner_scope(root: &Path) -> Result<RunnerScope, String> {
     let setting = |key| std::env::var(key).unwrap_or_default();
     let scratch = std::path::PathBuf::from(setting("RUNNER_TEMP"));
     let relay = cloud_api_url_for(Environment::Dev);
-    // The trusted runner pins the API ID from the reviewed isolated stack.
+    // The trusted runner pins the admission URL from the reviewed isolated stack.
     // The generic DEV endpoint alone must never authorize a proof.
-    let api_id = setting("LASTDB_DIRECT_R2_PROOF_ADMISSION_API_ID");
-    if api_id.len() != 10
-        || !api_id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        || relay.strip_suffix('/').unwrap_or(relay)
-            != format!("https://{api_id}.execute-api.us-west-2.amazonaws.com")
-    {
+    let admission_url = setting("LASTDB_DIRECT_R2_PROOF_ADMISSION_URL");
+    let expected_relay = admission_url.trim().trim_end_matches('/');
+    let valid_admission = reqwest::Url::parse(expected_relay).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && url.path() == "/"
+    });
+    if !valid_admission || relay.strip_suffix('/').unwrap_or(relay) != expected_relay {
         return Err("expected the isolated DEV admission API".into());
     }
     let account = setting("LASTDB_DIRECT_R2_CF_ACCOUNT");
+    let bucket = setting("LASTDB_DIRECT_R2_BUCKET");
+    let valid_bucket = (3..=63).contains(&bucket.len())
+        && !bucket.starts_with('-')
+        && !bucket.ends_with('-')
+        && bucket
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
     let digest = setting("LASTDB_DIRECT_R2_SCOPE_SHA256");
     if setting("GITHUB_ACTIONS") != "true"
         || setting("GITHUB_EVENT_NAME") != "workflow_dispatch"
@@ -314,6 +340,7 @@ fn runner_scope(root: &Path) -> Result<(&'static str, String, String), String> {
         || !matches!(root.join(crate::cloud::CLOUD_CREDENTIALS_FILE).symlink_metadata(),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound)
         || !relay_protocol::is_hex64(&digest)
+        || !valid_bucket
         || account.len() != 32
         || !account
             .bytes()
@@ -344,9 +371,11 @@ fn runner_scope(root: &Path) -> Result<(&'static str, String, String), String> {
     {
         return Err("unapproved scope".into());
     }
-    Ok((
+    let read_origin = crate::log_sync::direct_r2::dev_read_origin()?;
+    Ok(RunnerScope {
         relay,
-        format!("https://{account}.r2.cloudflarestorage.com/lastdb-direct-sync-dev"),
+        bucket: format!("https://{account}.r2.cloudflarestorage.com/{bucket}"),
+        read_origin,
         digest,
-    ))
+    })
 }

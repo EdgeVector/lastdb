@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use mutation_log::{named_blobs, EntryId, SignedEntry, SnapshotBody, SnapshotThrough, StreamHead};
 
 use super::super::sweep_verify::{verify_entry, EntryCheck, Position};
-use super::super::sweep_view::manifest_of;
+use super::super::sweep_view::{manifest_of, Seen};
 use super::super::Ctx;
 use super::SweepTurn;
 use crate::log_sync::relay::{LogReadError, RelayClient, StreamHead as RelayStream};
@@ -21,6 +21,31 @@ struct Capture<'a, 'b> {
     ctx: &'a Ctx<'b>,
     client: &'a RelayClient,
     head: &'a StreamHead,
+}
+
+/// True when `snapshot.through` covers any non-owner stream.
+pub(super) fn covers_member(ctx: &Ctx<'_>, snapshot: &SnapshotBody) -> bool {
+    let owner = ctx.owner_key();
+    snapshot
+        .through
+        .iter()
+        .any(|at| at.seq > 0 && at.stream_id(owner).signer != owner)
+}
+
+/// Listed candidate digests no longer needed by the current snapshot or its tail.
+pub(super) fn dead(
+    candidates: &Option<(EntryId, BTreeSet<String>)>,
+    listed: &BTreeMap<String, u64>,
+    seen: &Seen<'_>,
+) -> Result<Vec<String>, String> {
+    Ok(candidates
+        .as_ref()
+        .ok_or("missing sweep candidates")?
+        .1
+        .iter()
+        .filter(|digest| listed.contains_key(digest.as_str()) && !seen.needs(digest.as_str()))
+        .cloned()
+        .collect())
 }
 
 /// Capture replacement evidence once before the first trim in this sweep.
@@ -124,9 +149,7 @@ pub(super) async fn capture(
     for at in snapshot.through.iter().filter(|at| at.seq > 0) {
         let id = at.stream_id(owner);
         if !fence_members && id.signer != owner {
-            // Only inline, fileless proposals can be outside the fence. Their
-            // positions contribute no files and don't invalidate owner evidence.
-            continue;
+            return Err("the snapshot covers a member stream that this sweep did not fence".into());
         }
         if id.signer == owner && id.stream == ctx.snapshot_device {
             return Err("a snapshot cannot cover its own stream".into());

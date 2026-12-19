@@ -18,7 +18,10 @@ struct Permit {
     run_id: u64,
     scope_sha256: String,
     api_id: String,
+    api_url: String,
     account: String,
+    bucket: String,
+    read_origin: String,
     expires: u64,
     package_sha256: String,
     nonce: String,
@@ -108,17 +111,46 @@ fn lower_hex(value: &str, len: usize) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
+fn valid_https_origin(value: &str) -> Option<reqwest::Url> {
+    let url = reqwest::Url::parse(value.trim_end_matches('/')).ok()?;
+    (url.scheme() == "https"
+        && url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.path() == "/")
+        .then_some(url)
+}
+
+fn valid_bucket_name(value: &str) -> bool {
+    (3..=63).contains(&value.len())
+        && !value.starts_with('-')
+        && !value.ends_with('-')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 impl Permit {
     // These are captured at compilation, never taken from the running node's
     // environment. The private workflow builds after the protected job succeeds.
     // Even the public manual Mac build has no live authorization.
     fn approved_build(&self) -> bool {
+        let Some(read_host) =
+            valid_https_origin(&self.read_origin).and_then(|url| url.host_str().map(str::to_owned))
+        else {
+            return false;
+        };
+        if !valid_bucket_name(&self.bucket) {
+            return false;
+        }
         let client = option_env!("LASTDB_DIRECT_R2_CLIENT").unwrap_or_default();
         let infra = option_env!("GITHUB_SHA").unwrap_or_default();
         let run = self.run_id;
         let bound = format!(
-            "lastdb-direct-r2-local-v1\n{client}\n{infra}\n{}\n{}\n{}\n{}\n{}\nlastdb-direct-sync-dev\nsync-dev.lastdb.com\n",
-            self.package_sha256, self.api_id, self.account, self.expires, self.nonce
+            "lastdb-direct-r2-local-v1\n{client}\n{infra}\n{}\n{}\n{}\n{}\n{}\n{}\n{read_host}\n",
+            self.package_sha256, self.api_id, self.account, self.expires, self.nonce, self.bucket
         );
         let digest = hex_lower(&Sha256::digest(bound.as_bytes()));
         lower_hex(client, 40)
@@ -157,11 +189,15 @@ impl Permit {
             return Err("unconfirmed local DEV scope or deadline".into());
         }
         let api = cloud_api_url_for(Environment::Dev);
-        if api.trim_end_matches('/')
-            != format!(
-                "https://{}.execute-api.us-west-2.amazonaws.com",
-                self.api_id
-            )
+        let expected_api = self.api_url.trim_end_matches('/');
+        let Some(parsed_api) = valid_https_origin(expected_api) else {
+            return Err("incorrect isolated DEV admission API".into());
+        };
+        let host_matches_id = parsed_api
+            .host_str()
+            .is_some_and(|host| host.starts_with(&format!("{}.", self.api_id)));
+        if !host_matches_id
+            || api.trim_end_matches('/') != expected_api
             || environment_for_cloud_api_url(api) != Some(Environment::Dev)
         {
             return Err("incorrect isolated DEV admission API".into());
@@ -244,9 +280,10 @@ pub fn run(root: &Path) -> Result<(), String> {
     }
     let relay = permit.validate(root)?;
     let bucket = format!(
-        "https://{}.r2.cloudflarestorage.com/lastdb-direct-sync-dev",
-        permit.account
+        "https://{}.r2.cloudflarestorage.com/{}",
+        permit.account, permit.bucket
     );
+    let read_origin = permit.read_origin.trim_end_matches('/').to_owned();
     rt.block_on(async {
         tokio::time::timeout(
             Duration::from_secs(420),
@@ -254,6 +291,7 @@ pub fn run(root: &Path) -> Result<(), String> {
                 root,
                 relay,
                 &bucket,
+                &read_origin,
                 &scope,
                 super::verify_local_r2_record,
             ),

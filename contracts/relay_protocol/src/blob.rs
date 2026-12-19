@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// changes the digest or the charge, or overrides a previously bound location.
 pub const RECOVERY_PLACEMENT: (&str, &str) = ("x-lastdb-blob-placement", "recovery");
 
-/// Hosted DEV log and snapshot uploads use the same signed begin and commit
+/// Hosted log and snapshot uploads use the same signed begin and commit
 /// bodies as file uploads. The signature covers this path on both calls.
 pub const CLOUD_LOG_PUT_PATH: &str = crate::relay_path!("log/put");
 
