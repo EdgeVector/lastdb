@@ -84,6 +84,43 @@ impl RelayClient {
             .map_err(|failed| failed.message)
     }
 
+    /// Only a confirmed missing object permits the snapshot writer to rebuild
+    /// its references. Authentication, integrity and transport errors propagate.
+    pub(in crate::log_sync) async fn snapshot_object(
+        &self,
+        database_id: &str,
+        blob_id: &str,
+        expected: u64,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let request = BlobGetRequest {
+            database_id: database_id.to_owned(),
+            blob_id: blob_id.to_owned(),
+        };
+        let meta = match self.call_tracked::<BlobGet>(&request).await {
+            Ok((meta, _)) => meta,
+            Err(e)
+                if e.refusal(404)
+                    .is_some_and(|body| body.code == relay_protocol::ErrorCode::NotFound) =>
+            {
+                return Ok(None)
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if meta.bytes != expected {
+            return Err("the referenced object length changed".into());
+        }
+        url_guard::validate_presigned_url(&self.base, &meta.url)?;
+        let headers = url_guard::presigned_headers(&meta.headers, false)?;
+        match self
+            .fetch_validated(&meta.url, &headers, blob_id, expected, "snapshot object")
+            .await
+        {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.status == Some(reqwest::StatusCode::NOT_FOUND) => Ok(None),
+            Err(e) => Err(e.message),
+        }
+    }
+
     async fn presigned_get(
         &self,
         database_id: &str,

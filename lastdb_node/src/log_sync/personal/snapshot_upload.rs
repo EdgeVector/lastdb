@@ -97,6 +97,7 @@ pub(super) struct UploadOpts<'a> {
     pub(super) cached_held: Option<&'a BTreeMap<String, u64>>,
     pub(super) existing_snap_seq: u64,
     pub(super) recovery: &'a [u8],
+    pub(super) attachments: &'a [u8],
 }
 
 /// Upload and verify the files before naming the snapshot, then recheck for older relays.
@@ -122,6 +123,7 @@ pub(super) async fn upload_and_name(
         bytes: length,
         first: opts.first,
         recovery: opts.recovery,
+        attachments: opts.attachments,
     };
     let (before_files, before_bytes) = verify_named(ctx, client, cut, &named).await?;
     let entry = super::snapshot_entry::append_snapshot(
@@ -208,7 +210,16 @@ async fn upload_files(
     };
     progress(0, 0);
     for entry in &todo {
-        put_file(ctx, client, cut, entry, opts.first, opts.recovery).await?;
+        put_file(
+            ctx,
+            client,
+            cut,
+            entry,
+            opts.first,
+            opts.recovery,
+            opts.attachments,
+        )
+        .await?;
         uploaded_files += 1;
         uploaded_bytes += entry.bytes;
         progress(uploaded_files, uploaded_bytes);
@@ -237,7 +248,18 @@ async fn put_file(
     entry: &FileEntry,
     first: bool,
     recovery: &[u8],
+    attachments: &[u8],
 ) -> Result<(), String> {
+    if entry.path == super::attachment_index::PATH {
+        return client
+            .put_recovery_bytes(&ctx.database_id, &entry.blob_id, attachments)
+            .await;
+    }
+    if entry.path.starts_with(super::attachment_index::PREFIX) {
+        return Err(
+            "a referenced attachment disappeared, retry the snapshot before cleanup".into(),
+        );
+    }
     if entry.path == super::recovery_inventory::PATH {
         return client
             .put_recovery_bytes(&ctx.database_id, &entry.blob_id, recovery)
@@ -279,6 +301,7 @@ struct Named<'a> {
     bytes: u64,
     first: bool,
     recovery: &'a [u8],
+    attachments: &'a [u8],
 }
 
 /// Check the manifest and its files on the relay, restoring missing blobs from the pinned cut.
@@ -295,7 +318,16 @@ async fn verify_named(
         if held.get(&entry.blob_id) == Some(&entry.bytes) {
             continue;
         }
-        put_file(ctx, client, cut, entry, named.first, named.recovery).await?;
+        put_file(
+            ctx,
+            client,
+            cut,
+            entry,
+            named.first,
+            named.recovery,
+            named.attachments,
+        )
+        .await?;
         files += 1;
         bytes += entry.bytes;
     }

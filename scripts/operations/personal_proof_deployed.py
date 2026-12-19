@@ -27,7 +27,7 @@ from personal_proof_deployed_trim import after_trim, before_trim, node_hex
 from personal_proof_blobs import list_blobs
 from personal_proof_sweep import cloud_rounds
 from personal_proof_reconcile import reconcile_deployed
-from personal_proof_snapshot import last_record, views, write_after
+from personal_proof_snapshot import first_uploads, last_record, views, write_after
 from personal_proof_status import swept
 from personal_proof_steps import GAMMA_FIELDS, gamma_body, gamma_create, gamma_replace, gamma_view
 from record_runs import BY_GROUP, definition, require, system_seed
@@ -197,11 +197,11 @@ def snapshot_then_tail(relay, a, b, state, expected, folders):
     wait("A to upload the fence", a.synced_up, seconds=SYNC_SECONDS)
     wait("B to hold the fence", lambda: converged((b,), state), seconds=SYNC_SECONDS)
     early = before_trim(relay, a)
+    held = list_blobs(relay, a, node_hex(a))
     started = time.monotonic()
     first = a.snapshot_now()
     snapshot_seconds = seconds_since(started)
-    require(first["seq"] == 1 and first["uploaded_files"] == first["files"] and first["files"] >= 5,
-            f"first snapshot: {first!r}")
+    first_uploads(a, first, held)
     swept(a, 1, seconds=SYNC_SECONDS)
     trimmed = after_trim(relay, a, early)
     at_snapshot = a.spool_state()["head"]

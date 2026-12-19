@@ -78,6 +78,10 @@ pub const CHECKSUM_SHA256_HEADER: &str = "x-amz-checksum-sha256";
 /// Supported snapshot manifest format version.
 pub const MANIFEST_VERSION: u32 = 1;
 
+/// Native records with an encrypted map to the original attachment objects.
+/// Older readers must refuse this version before opening an incomplete store.
+pub const ATTACHMENT_MANIFEST_VERSION: u32 = 2;
+
 /// Maximum byte length of a snapshot manifest blob read into memory (16 MiB).
 pub const MANIFEST_LIMIT: u64 = 16 * 1024 * 1024;
 

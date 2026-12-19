@@ -35,9 +35,8 @@
 //!    the next clean turn takes a snapshot again, so an incomplete one does not stay the newest.
 //! 6. Mark a trim and sweep as due for this snapshot (`sweep`). Later sync turns first ask the
 //!    relay to drop the entries this snapshot covers, then drop every stored
-//!    file that this snapshot and the entries after it do not name: the files of the snapshot
-//!    before, and the sealed files of the entries the trim dropped. While a new snapshot
-//!    uploads, the relay holds the old and the new one, and at no other time.
+//!    file superseded by this snapshot, except for objects named by the snapshot
+//!    or later entries. The original uploads of live attachments survive log trimming.
 //!
 //! The files are encrypted at rest by the store (the keys come from the node
 //! seed), so they are uploaded as they are. The relay sees file names, lengths
@@ -59,7 +58,7 @@ use super::snapshot_entry::{require_covers_latest, require_empty_for_first, thro
 use super::snapshot_erase as erase_copy;
 use super::snapshot_known as known;
 use super::snapshot_lane as lane;
-use super::snapshot_manifest::{self as manifest, Manifest};
+use super::snapshot_manifest as manifest;
 use super::snapshot_state::{
     clear_unverified, load_last, record_published, unverified, PublishedCut, Report, SNAPSHOT,
 };
@@ -317,8 +316,8 @@ async fn publish_cut(
         started,
         ..
     } = paused;
-    let (cut, mut files) = tokio::task::spawn_blocking(move || {
-        let files = manifest::inventory(&cut)?;
+    let (cut, (mut files, linked)) = tokio::task::spawn_blocking(move || {
+        let files = manifest::cloud_inventory(&cut)?;
         Ok::<_, String>((cut, files))
     })
     .await
@@ -327,13 +326,14 @@ async fn publish_cut(
     let uploading = Instant::now();
     let streams = list_streams(ctx, client).await?.unwrap_or_default();
     let previous = require_covers_latest(ctx, client, &streams, &through).await?;
-    let recovery = super::recovery_inventory::include(
-        ctx,
-        client,
-        previous.as_ref().map(|(_, body)| body),
-        &mut files,
-    )
-    .await?;
+    if first {
+        require_empty_for_first(ctx, client, &streams).await?;
+    }
+    ensure_creation(ctx, client, &streams).await?;
+    let head = previous.as_ref().map(|(_, body)| body);
+    let recovery = super::recovery_inventory::include(ctx, client, head, &mut files).await?;
+    let (cut, attachments) =
+        super::attachment_publish::prepare(ctx, client, cut, head, &mut files, linked).await?;
     let mut cached_held = None;
     if let Some(last) = load_last(&ctx.host.home, &ctx.database_id)?
         .filter(|last| known::same_relay(ctx, &client.base, last.relay.as_deref()))
@@ -345,8 +345,8 @@ async fn publish_cut(
                 clear_unverified(ctx);
                 return Ok((
                     Report {
-                        uploaded_files: 0,
-                        uploaded_bytes: 0,
+                        uploaded_files: attachments.seeded,
+                        uploaded_bytes: attachments.seeded_bytes,
                         capture_ms,
                         upload_ms: 0,
                         ..last.report
@@ -358,11 +358,7 @@ async fn publish_cut(
         }
     }
     let existing_snap_seq = previous.map_or(0, |(head, _)| head.seq);
-    if first {
-        require_empty_for_first(ctx, client, &streams).await?;
-    }
-    ensure_creation(ctx, client, &streams).await?;
-    let list = Manifest::new(uuid::Uuid::new_v4().to_string(), files);
+    let list = manifest::for_publication(files, linked)?;
     let (entry, blob_id, uploaded_files, uploaded_bytes) = upload_and_name(
         ctx,
         client,
@@ -374,6 +370,7 @@ async fn publish_cut(
             cached_held: cached_held.as_ref(),
             existing_snap_seq,
             recovery: &recovery,
+            attachments: &attachments.bytes,
         },
     )
     .await?;
@@ -386,8 +383,8 @@ async fn publish_cut(
             blob_id,
             list,
             through,
-            uploaded_files,
-            uploaded_bytes,
+            uploaded_files: uploaded_files + attachments.seeded,
+            uploaded_bytes: uploaded_bytes + attachments.seeded_bytes,
             capture_ms,
             upload_ms: elapsed_ms(uploading),
         },

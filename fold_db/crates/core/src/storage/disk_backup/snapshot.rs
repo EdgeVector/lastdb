@@ -19,6 +19,10 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+#[path = "file_rows.rs"]
+mod file_rows;
+pub use file_rows::{seal_file_row, FileStoreBuilder};
+
 /// The first snapshot of a home that held data before it began to capture is still to come.
 fn awaits_first_snapshot(status: accepted::Status) -> bool {
     !status.gap && status.snapshot_required && status.head == 0
@@ -40,6 +44,7 @@ pub struct DatabaseSnapshot {
     marker: File,
     main: RunSnapshot,
     files: RunSnapshot,
+    files_root: PathBuf,
     _files_stage: Option<super::files::Stage>,
 }
 
@@ -326,6 +331,7 @@ impl DatabaseSnapshot {
             marker,
             main: physical.home.snapshot().map_err(map)?,
             files: physical.cas.snapshot().map_err(map)?,
+            files_root: physical.cas.path().to_path_buf(),
             _files_stage: None,
         })
     }
@@ -337,15 +343,16 @@ impl DatabaseSnapshot {
     ) -> StorageResult<Self> {
         if let Some((files, stage)) = super::files::capture(physical, &self.files, key)? {
             self.files = files;
+            self.files_root = stage.path().to_path_buf();
             self._files_stage = Some(stage);
         }
         Ok(self)
     }
 
     pub(super) fn source_path(&self, data: &Path, relative: &Path) -> PathBuf {
-        match (&self._files_stage, relative.strip_prefix(CAS_DIR)) {
-            (Some(stage), Ok(file)) => stage.path().join(file),
-            _ => data.join(relative),
+        match relative.strip_prefix(CAS_DIR) {
+            Ok(file) => self.files_root.join(file),
+            Err(_) => data.join(relative),
         }
     }
 

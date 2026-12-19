@@ -20,6 +20,7 @@ use std::path::Path;
 
 use fold_db::storage::disk_pack::LAYOUT_FILE;
 use mutation_log::DatabaseId;
+use zeroize::Zeroizing;
 
 use super::super::snapshot_entry::SnapshotStream;
 use super::super::snapshot_manifest as manifest;
@@ -27,6 +28,7 @@ use super::super::snapshot_restore::install_database_snapshot;
 use super::super::snapshot_state::file_of;
 use super::super::{engine, is_unborn_403, member_creation};
 use super::mark::{read_mark, write_mark, Mark, MARK};
+use crate::host::databases::Entry;
 use crate::host::Host;
 use crate::log_sync::relay::RelayClient;
 
@@ -49,16 +51,16 @@ pub(in crate::log_sync) enum Asked {
 const NO_GRANT: &str = "waiting for a grant: the relay holds no creation of this database that \
                         this node may read";
 
-/// Ask the relay for the creation of `database_id`, whose owner is `owner` (hex) and whose
-/// store, at `store`, is not open. When the relay gives it, install the newest snapshot of
-/// the database beside `store`, when there is one.
+/// Ask the relay for the creation of this waiting database, whose owner is `owner` (hex).
+/// Install the newest snapshot beside the unopened store using its registered key source.
 pub(in crate::log_sync) async fn prepare(
     host: &Host,
     client: &RelayClient,
-    database_id: &str,
+    entry: &Entry,
     owner: &str,
-    store: &Path,
 ) -> Result<Asked, String> {
+    let database_id = entry.id.as_str();
+    let store = &entry.folder;
     let lock = engine::turn_lock(&host.home, database_id);
     let _turn = lock.lock().await;
     // A store that was opened before holds its creation or learns it in its turn. A mark with
@@ -81,11 +83,21 @@ pub(in crate::log_sync) async fn prepare(
         return Ok(Asked::Waits(NO_GRANT.to_owned()));
     };
     let database = DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?;
+    let content_key = {
+        let seed = Zeroizing::new(host.keypair.secret_key_bytes());
+        Zeroizing::new(
+            entry
+                .keys
+                .content_keys(&seed, database_id)?
+                .encryption_key(),
+        )
+    };
     let device = mutation_log::SNAPSHOT_STREAM;
     let device_hex = device.to_hex();
     let stream = SnapshotStream {
         database_id,
         database,
+        content_key: &content_key,
         node_hex: owner,
         signer: creation.header().signer,
         device,

@@ -20,15 +20,15 @@ the same checks run against the reference relay and against a deployed one:
 2. Not above the local store. Stored files plus stored entries are at most the local store's data files
    plus an allowance: the manifest, the stored entries, 29 bytes for each sealed file (its envelope) and
    SLACK_BYTES. The data files are the native files of the writer's store on disk and the files that its
-   records hold by path (`local-file-refs.enc` inside the store folder; a snapshot seals those into its own copy of the
-   file store, so the relay holds them and the store's directory does not). The native files are measured before the snapshot, when
+   records hold by path (`local-file-refs.enc` inside the store folder; their contents are stored separately
+   as encrypted attachments). The native files are measured before the snapshot, when
    two listings a second apart are equal, and again after the sweep. The larger of the two is used,
    because the store may rewrite a file between a measurement and the cut.
 3. No growth without data. From the first round to the last, the relay grew by no more than the local
    files did (the last round's larger measurement less the first round's smaller one, or nothing), plus
    what the allowance grew and SLACK_BYTES.
-4. The sweep dropped. Each round the relay released at least the sealed files that the round's entries
-   named, and from the second round on the manifest of the snapshot before.
+4. Cleanup retains every current file attachment and releases the attachments
+   replaced in each subsequent round along with the previous manifest.
 
 After the last round the writer attaches one more file. A sweep asked with `lastdb cloud sweep --wait`
 keeps it: it is the one sealed file on the relay. A `blob/drop` that the proof signs itself and that leaves
@@ -41,7 +41,6 @@ The node's own account must say what the relay says: the report of `lastdb cloud
 reference relay the proof also reads the relay's disk: every stored object is one the database owns, and
 no pending record of an upload is left after its commit.
 """
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -93,7 +92,7 @@ def attach(device, source, key, text, first):
 
 
 def write_round(writer, other, source, number):
-    """One round. Returns what every device must hold afterwards: key -> fields."""
+    """Return the expected fields and the original files for this round."""
     keys = [f"r{index:04d}" for index in range(RECORDS)]
     texts = {key: f"{number:02d}-" + os.urandom(NOTE_BYTES // 2).hex() for key in keys}
     first = number == 1
@@ -108,13 +107,14 @@ def write_round(writer, other, source, number):
         writer.change([remove(key) for key in again])
         writer.write([record(key, texts[key]) for key in again])
     expected = {key: {"id": key, "note": text} for key, text in texts.items()}
+    originals = {}
     for index in range(FILES):
-        attach(writer, source, f"f{index}", f"file-{number:02d}", first)
+        originals[f"f{index}"] = attach(writer, source, f"f{index}", f"file-{number:02d}", first)
         expected[f"f{index}"] = {"id": f"f{index}", "note": f"file-{number:02d}"}
     wait(f"{other.name} to hold the schema", lambda: other.has_schema(SWEEP), seconds=SYNC_SECONDS)
-    attach(other, source, "o0", f"other-{number:02d}", first)
+    originals["o0"] = attach(other, source, "o0", f"other-{number:02d}", first)
     expected["o0"] = {"id": "o0", "note": f"other-{number:02d}"}
-    return expected
+    return expected, originals
 
 
 def holds(device, expected):
@@ -291,8 +291,8 @@ def check_growth(rounds):
     return {"relay_growth_bytes": grew, "local_growth_bytes": local, "allowance": allowance}
 
 
-def restore_from_swept(relay, writer, device, phrase, expected, path):
-    """A home restored from the phrase installs the last snapshot, replays the entry after it, and reads its file."""
+def restore_from_swept(relay, writer, device, phrase, expected, originals):
+    """Read each snapshot attachment and the later write after a fresh restore."""
     device.stop()
     if device.node.home.exists():
         shutil.rmtree(device.node.home)
@@ -305,12 +305,12 @@ def restore_from_swept(relay, writer, device, phrase, expected, path):
          seconds=SYNC_SECONDS)
     folder = device.out / "sweep-read"
     folder.mkdir(mode=0o700, exist_ok=True)
-    item = v1.point(SWEEP, {"hash": "tail"}, file=True)
-    item["file_dir"] = str(folder)
-    rows = v1.read_items(device.node, [item])[0]["records"]
-    require(rows and rows[0].get("file") and rows[0]["file"].get("path"), f"{device.name} reads no file for the last write: {rows!r}")
-    require(hashlib.sha256(Path(rows[0]["file"]["path"]).read_bytes()).digest() == hashlib.sha256(path.read_bytes()).digest(),
-            f"{device.name} reads another file than {writer.name} wrote after the last snapshot")
+    items = [dict(v1.point(SWEEP, {"hash": key}, file=True), file_dir=str(folder)) for key in originals]
+    replies = v1.read_items(device.node, items)
+    for (key, path), reply in zip(originals.items(), replies, strict=True):
+        rows = reply["records"]
+        require(len(rows) == 1 and Path(rows[0]["file"]["path"]).read_bytes() == path.read_bytes(),
+                f"{device.name} restored different file contents for {key}")
     return {"seq": seq, "replayed": restored["replayed"]}
 
 
@@ -322,18 +322,24 @@ def cloud_rounds(relay, writer, others, phrase, out, rounds=ROUNDS):
         system_seed(writer.node, definition(SWEEP, "Hash", FIELDS, description_prefix="Personal proof ", field_keys=MARKS))
     devices, measured = (writer, *others), []
     for number in range(1, rounds + 1):
-        expected = write_round(writer, others[0], source, number)
+        expected, originals = write_round(writer, others[0], source, number)
         settle(devices, expected, f"round {number}")
         released = released_blobs(writer)
+        held = list_blobs(relay, writer, node_hex(writer))
         before = settled_local(writer)
         snapshot = writer.snapshot_now()
         swept(writer, snapshot["seq"], seconds=SYNC_SECONDS)
         numbers = measure(relay, writer, f"round {number}", before)
         require(numbers["seq"] == snapshot["seq"] and numbers["sealed_files"] == 0,
                 f"round {number}: the relay holds {numbers!r} after snapshot {snapshot['seq']}")
-        # 4. The sealed files of the round's entries went, and from round 2 the manifest before.
+        # All three current file uploads survive. The next round replaces all three.
+        kept = list_blobs(relay, writer, node_hex(writer))
+        current = {key for key, length in kept.items() if length == FILE_BYTES + ENVELOPE_OVERHEAD}
+        require(len(current) == FILES + 1 and current <= held.keys(),
+                "the snapshot did not preserve the original uploads of the current files")
         dropped = released_blobs(writer) - released
-        least = FILES + 1 + (0 if number == 1 else 1)
+        least = len(held.keys() - kept.keys())
+        require(number == 1 or least >= FILES + 2, "superseded attachments or manifest were retained")
         require(dropped >= least, f"round {number}: the sweep released {dropped} files, expected at least {least}")
         measured.append({**numbers, "released_files": dropped})
         print(f"   round {number}: the relay holds {numbers['relay_files']} files ({numbers['relay_file_bytes']} bytes) and "
@@ -342,14 +348,14 @@ def cloud_rounds(relay, writer, others, phrase, out, rounds=ROUNDS):
               f"{dropped} files", flush=True)
     growth = check_growth(measured)
     # A file that an entry after the cut names stays: it is the one sealed file on the relay.
-    path = attach(writer, source, "tail", "after-the-cut", True)
+    originals["tail"] = attach(writer, source, "tail", "after-the-cut", True)
     expected["tail"] = {"id": "tail", "note": "after-the-cut"}
     settle(devices, expected, "the write after the last snapshot")
     tail = measure(relay, writer, "after the last snapshot", local_files(writer))
     require(tail["sealed_files"] == 1 and tail["sealed_bytes"] == FILE_BYTES + ENVELOPE_OVERHEAD,
             f"the relay holds {tail['sealed_files']} sealed files ({tail['sealed_bytes']} bytes) for one file after the cut")
     omitted_stream_refused(relay, writer, relay_view(relay, writer))
-    restored = restore_from_swept(relay, writer, others[-1], phrase, expected, path)
+    restored = restore_from_swept(relay, writer, others[-1], phrase, expected, originals)
     print(f"23. {rounds} rounds of overwrites, deletes and new files with a snapshot each: after every sweep the relay "
           f"holds exactly the newest snapshot, the entries after it and the files they name; it grew by "
           f"{growth['relay_growth_bytes']} bytes from round 1 to round {rounds} (the local files by "

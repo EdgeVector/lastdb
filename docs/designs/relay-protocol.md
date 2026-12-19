@@ -518,14 +518,22 @@ the entry is appended).
   integers big-endian; the entry id is SHA-256 of the frame, as for every label.
 - **Order value:** the normal rule, and above every `time` in `through`. A
   personal snapshot entry cites only the creation in `seen`.
-- **The manifest** is `relay_protocol::SnapshotManifest`, JSON `{ "version": 1, "upload_id":
-  "<uuid>", "files": [ { "path", "bytes", "blob_id" } ] }` (`version` is required; the one
-  exception is a manifest stored before manifests named it, which `SnapshotManifest::read_stored`
-  reads as version 1 and whose stored bytes are kept): the files under the data directory
-  (`laststore-pack-node-v1`, and `disk-run/` and `disk-cas/` with `CURRENT`,
-  `laststore-run-home-v2` and `runs/<uuid>.ldrun`). Each file is a blob named by
-  its own SHA-256. The files are encrypted at rest by the store, so they travel
-  as they are. The relay sees the paths, lengths and digests in the manifest.
+- **The manifest** is `relay_protocol::SnapshotManifest`. It lists the version, upload ID
+  and one path, length and SHA-256 digest per object. Version 1 installs the native
+  record and file stores. Version 2 installs the record store and reconstructs
+  the file store from separately uploaded attachments. An old reader must refuse
+  version 2 before installing anything.
+- **File references.** A write sends the encrypted attachment through the file route before
+  publishing the mutation that names its digest. A version 2 snapshot lists each
+  distinct attachment as `attachments/data/<ordinal>` so cleanup can retain it after
+  the log is trimmed. An encrypted `attachments/index` binds each native file row to
+  its expected digest, attachment digest and length and, for a log upload, the original
+  signer, stream and sequence. It contains no local file paths. The reader checks that
+  the index accounts for exactly the listed attachments and verifies each reconstructed
+  value before installing the database. Files predating sync or lacking a usable upload
+  are sent once as encrypted file rows through the same file route. A missing attachment
+  prevents publication and cleanup. The existing signed snapshot entry, blob routes
+  and database permissions stay unchanged.
 - **A relay must:** accept the kind from the owner, derive the stream head
   from it like any entry, and accept `blob.put` of the files. An entry parser that
   refuses unknown kinds (a 400 on `entries.kind`) must learn this kind, and a

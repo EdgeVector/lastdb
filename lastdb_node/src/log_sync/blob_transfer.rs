@@ -108,6 +108,23 @@ impl RelayClient {
             .await
     }
 
+    /// Seed a missing attachment for an older database on the ordinary file route.
+    pub(super) async fn put_attachment_bytes(
+        &self,
+        database_id: &str,
+        blob_id: &str,
+        data: &[u8],
+    ) -> Result<(), String> {
+        self.put_source(
+            database_id,
+            blob_id,
+            data.len() as u64,
+            RawSource::Bytes(data),
+            None,
+        )
+        .await
+    }
+
     /// In-memory snapshot manifests, snapshot files and signed mutation segments.
     pub(super) async fn put_recovery_bytes(
         &self,

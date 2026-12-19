@@ -1,0 +1,199 @@
+//! The signed manifest lists file objects for retention. Only a database
+//! reader can open their mapping to file-store rows and log positions.
+
+use fold_db::crypto::unified::{log_seal_bound, open, seal};
+use fold_db::storage::disk_pack::snapshot::seal_file_row;
+use mutation_log::{DatabaseId, NodeKey, StreamId};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use zeroize::Zeroizing;
+
+use super::snapshot_manifest::{FileEntry, Manifest, MANIFEST_LIMIT};
+use crate::log_sync::relay::RelayClient;
+
+pub(super) const VERSION: u32 = relay_protocol::ATTACHMENT_MANIFEST_VERSION;
+pub(super) const MAX_BYTES: u64 =
+    fold_db::storage::MAX_RECORD_FILE_BYTES + disk_format::versions::ENVELOPE_OVERHEAD;
+pub(super) const PATH: &str = "attachments/index";
+pub(super) const PREFIX: &str = "attachments/data/";
+const INVALID: &str = "the snapshot attachment references are inconsistent";
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Position {
+    pub(super) signer: String,
+    pub(super) stream: String,
+    pub(super) seq: u64,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Source {
+    pub(super) blob_id: String,
+    pub(super) bytes: u64,
+    /// Absent for a pre-sync file whose encrypted native row was uploaded once.
+    pub(super) position: Option<Position>,
+}
+
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Row {
+    pub(super) path: String,
+    pub(super) sealed_sha256: String,
+    pub(super) source: Source,
+}
+
+pub(super) fn digest(bytes: &[u8]) -> String {
+    app_identity_crypto::hex_lower(&Sha256::digest(bytes))
+}
+
+fn binding(db: &str) -> Vec<u8> {
+    format!("lastdb/snapshot/attachments/v2/{db}").into_bytes()
+}
+
+fn position_data(db: &str, position: &Position) -> Result<Vec<u8>, String> {
+    if position.seq == 0 {
+        return Err(INVALID.into());
+    }
+    let database = DatabaseId::from_hex(db).map_err(|_| INVALID)?;
+    let writer = NodeKey::from_hex(&position.signer).map_err(|_| INVALID)?;
+    let stream = StreamId::from_hex(&position.stream).map_err(|_| INVALID)?;
+    Ok(log_seal_bound(
+        database.as_bytes(),
+        writer.as_bytes(),
+        stream.as_bytes(),
+        position.seq,
+    ))
+}
+
+/// Re-create the exact encrypted native value before accepting it for a record.
+pub(super) fn open_row(
+    db: &str,
+    key: &[u8; 32],
+    row: &Row,
+    bytes: &[u8],
+) -> Result<Vec<u8>, String> {
+    if bytes.len() as u64 != row.source.bytes
+        || row.source.bytes > MAX_BYTES
+        || digest(bytes) != row.source.blob_id
+    {
+        return Err(INVALID.into());
+    }
+    let sealed = if let Some(position) = &row.source.position {
+        let bound = position_data(db, position)?;
+        let plain = Zeroizing::new(open(key, &bound, bytes).map_err(|_| INVALID)?);
+        seal_file_row(key, &plain)?
+    } else {
+        bytes.to_vec()
+    };
+    if digest(&sealed) != row.sealed_sha256 {
+        return Err(INVALID.into());
+    }
+    Ok(sealed)
+}
+
+fn references(db: &str, rows: &[Row]) -> Result<BTreeMap<String, u64>, String> {
+    let mut result = BTreeMap::new();
+    let mut previous = None;
+    for row in rows {
+        let source = &row.source;
+        if !row.path.starts_with(disk_format::kv::RECORD_FILE_PREFIX)
+            || previous.is_some_and(|p: &str| p >= row.path.as_str())
+            || !(disk_format::versions::ENVELOPE_OVERHEAD..=MAX_BYTES).contains(&source.bytes)
+            || mutation_log::Hex32::from_hex(&row.sealed_sha256).is_err()
+            || mutation_log::Hex32::from_hex(&source.blob_id).is_err()
+        {
+            return Err(INVALID.into());
+        }
+        previous = Some(row.path.as_str());
+        if let Some(position) = &source.position {
+            position_data(db, position)?;
+        } else if row.sealed_sha256 != source.blob_id {
+            return Err(INVALID.into());
+        }
+        if result
+            .insert(source.blob_id.clone(), source.bytes)
+            .is_some_and(|n| n != source.bytes)
+        {
+            return Err(INVALID.into());
+        }
+    }
+    Ok(result)
+}
+
+/// Require an exact match with the signed list used by both publication and sweep.
+pub(super) async fn load(
+    client: &RelayClient,
+    db: &str,
+    key: &[u8; 32],
+    list: &Manifest,
+) -> Result<Option<(Vec<Row>, Vec<u8>)>, String> {
+    let entry = list.files.iter().find(|e| e.path == PATH).ok_or(INVALID)?;
+    if list.version != VERSION || entry.bytes > MANIFEST_LIMIT {
+        return Err(INVALID.into());
+    }
+    let Some(bytes) = client
+        .snapshot_object(db, &entry.blob_id, entry.bytes)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let plain = Zeroizing::new(open(key, &binding(db), &bytes).map_err(|_| INVALID)?);
+    let rows: Vec<Row> = serde_json::from_slice(&plain).map_err(|_| INVALID)?;
+    let mut expected = references(db, &rows)?;
+    for item in list.files.iter().filter(|e| e.path.starts_with(PREFIX)) {
+        if expected.remove(&item.blob_id) != Some(item.bytes) {
+            return Err(INVALID.into());
+        }
+    }
+    if !expected.is_empty() {
+        return Err(INVALID.into());
+    }
+    Ok(Some((rows, bytes)))
+}
+
+pub(super) async fn read(
+    client: &RelayClient,
+    db: &str,
+    key: &[u8; 32],
+    list: &Manifest,
+) -> Result<Vec<Row>, String> {
+    Ok(load(client, db, key, list)
+        .await?
+        .ok_or("the snapshot attachment index is missing")?
+        .0)
+}
+
+pub(super) fn include(
+    db: &str,
+    key: &[u8; 32],
+    rows: &[Row],
+    prior: (Vec<Row>, Vec<u8>),
+    files: &mut Vec<FileEntry>,
+) -> Result<Vec<u8>, String> {
+    let objects = references(db, rows)?;
+    let bytes = if !prior.1.is_empty() && prior.0 == rows {
+        prior.1
+    } else {
+        let plain = Zeroizing::new(serde_json::to_vec(rows).map_err(|_| INVALID)?);
+        seal(key, &binding(db), &plain).map_err(|_| INVALID)?
+    };
+    if bytes.len() as u64 > MANIFEST_LIMIT {
+        return Err("attachment index exceeds the snapshot size limit".into());
+    }
+    files.push(FileEntry {
+        path: PATH.into(),
+        blob_id: digest(&bytes),
+        bytes: bytes.len() as u64,
+    });
+    for (n, (blob_id, bytes)) in objects.into_iter().enumerate() {
+        files.push(FileEntry {
+            path: format!("{PREFIX}{n:08x}"),
+            blob_id,
+            bytes,
+        });
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(bytes)
+}

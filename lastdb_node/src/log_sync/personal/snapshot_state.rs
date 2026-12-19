@@ -20,7 +20,7 @@ use crate::host::cloud_sync::{disk_convert, SnapshotState};
 use crate::host::Host;
 use crate::profile::private_fs as disk;
 
-pub(super) const LAST_LIMIT: usize = 8 * 1024 * 1024;
+pub(super) const LAST_LIMIT: usize = relay_protocol::MANIFEST_LIMIT as usize + 1024 * 1024;
 
 /// What a published snapshot looked like. It is also the answer to a request.
 pub(super) use disk_format::dto_sync::SnapshotReportFile as Report;
