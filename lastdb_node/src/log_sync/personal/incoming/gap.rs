@@ -65,14 +65,33 @@ impl Gap {
         ctx: &Ctx<'_>,
         client: &RelayClient,
     ) -> Result<(), String> {
-        let streams = client.streams(&ctx.database_id, &ctx.owner_hex).await?;
-        self.discover(&SnapshotStream::from_ctx(ctx), client, &streams)
+        self.lookup(&SnapshotStream::from_ctx(ctx), client)
             .await
             .map(|_| ())
     }
 
+    /// A trim can commit before its covering snapshot appears in discovery.
+    /// If the direct view cannot bridge the gap, consult the relay once and
+    /// repeat all verification against that single authoritative listing.
+    pub(in crate::log_sync::personal) async fn lookup(
+        &self,
+        stream: &SnapshotStream<'_>,
+        client: &RelayClient,
+    ) -> Result<(Vec<StreamHead>, VerifiedSnapshot), String> {
+        let streams = client.all_streams(stream.database_id).await?;
+        match self.discover(stream, client, &streams).await {
+            Ok(snapshot) => Ok((streams, snapshot)),
+            Err(_) if client.has_discovery(stream.database_id) => {
+                let fresh = client.authoritative_streams(stream.database_id).await?;
+                let snapshot = self.discover(stream, client, &fresh).await?;
+                Ok((fresh, snapshot))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// Startup installs this exact verified entry. Never reselect by a moving head.
-    pub(in crate::log_sync::personal) async fn discover(
+    async fn discover(
         &self,
         stream: &SnapshotStream<'_>,
         client: &RelayClient,

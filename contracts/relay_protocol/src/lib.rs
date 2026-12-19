@@ -43,6 +43,7 @@ mod auth;
 mod blob;
 mod caps;
 mod cleanup;
+pub mod discovery;
 mod error;
 mod fields;
 mod log;

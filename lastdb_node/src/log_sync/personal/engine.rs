@@ -336,7 +336,8 @@ pub(super) async fn list_streams(
     ctx: &Ctx<'_>,
     client: &RelayClient,
 ) -> Result<Option<Vec<RelayStream>>, String> {
-    match client.all_streams(&ctx.database_id).await {
+    // Publishing or erasing a snapshot needs a fresh, authorized relay listing.
+    match client.authoritative_streams(&ctx.database_id).await {
         Ok(streams) => Ok(Some(streams)),
         Err(error) => {
             if unborn(ctx, &error).await? {

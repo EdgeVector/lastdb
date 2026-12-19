@@ -325,9 +325,8 @@ async fn prepare(
     let staged = place.staging();
     manifest::remove_tree(&staged)
         .map_err(|error| format!("remove an earlier restore of this database: {error}"))?;
-    let streams = client.all_streams(id).await?;
     let stream = SnapshotStream::from_ctx(ctx);
-    let verified = gap.discover(&stream, client, &streams).await?;
+    let (streams, verified) = gap.lookup(&stream, client).await?;
     let base = install_verified(&staged, &stream, client, verified, None).await?;
     rollback::refuse_rollback(ctx, &base).await?;
     let relay = streams

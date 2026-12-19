@@ -1,4 +1,4 @@
-//! Optional runner-local accounting for signed relay HTTP API attempts.
+//! Optional runner-local accounting for signed relay attempts and successful direct lookups.
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -25,18 +25,56 @@ pub(super) fn record_attempt(
     request_body_bytes: usize,
     response_body_bytes: usize,
 ) {
+    static STATE: OnceLock<Mutex<WriterState>> = OnceLock::new();
+    record(&STATE, "jsonl", || {
+        serde_json::json!({
+            "version": 1,
+            "run_id": std::env::var("GITHUB_RUN_ID").ok(),
+            "method": "POST",
+            "route": route,
+            "attempt": attempt,
+            "status": status,
+            "request_body_bytes": request_body_bytes,
+            "response_body_bytes": response_body_bytes,
+        })
+    });
+}
+
+/// Keep provider reads separate from signed relay traffic. Never record URLs or database IDs.
+pub(super) fn record_discovery(response_body_bytes: usize, advanced: bool, snapshot: bool) {
+    static STATE: OnceLock<Mutex<WriterState>> = OnceLock::new();
+    record(&STATE, "r2", || {
+        serde_json::json!({
+            "version": 1,
+            "run_id": std::env::var("GITHUB_RUN_ID").ok(),
+            "method": "GET",
+            "route": "r2/discovery",
+            "attempt": 1,
+            "status": 200,
+            "request_body_bytes": 0,
+            "response_body_bytes": response_body_bytes,
+            "advanced": advanced,
+            "snapshot": snapshot,
+        })
+    });
+}
+
+fn record(
+    writer: &OnceLock<Mutex<WriterState>>,
+    extension: &str,
+    make_record: impl FnOnce() -> serde_json::Value,
+) {
     let Some(prefix) =
         std::env::var_os("LASTDB_RELAY_HTTP_METRICS_FILE").filter(|value| !value.is_empty())
     else {
         return;
     };
-    static STATE: OnceLock<Mutex<WriterState>> = OnceLock::new();
-    let mut state = STATE
+    let mut state = writer
         .get_or_init(|| Mutex::new(WriterState::default()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = PathBuf::from(format!(
-        "{}.{}.jsonl",
+        "{}.{}.{extension}",
         prefix.to_string_lossy(),
         std::process::id()
     ));
@@ -59,17 +97,7 @@ pub(super) fn record_attempt(
         return;
     }
 
-    let record = serde_json::json!({
-        "version": 1,
-        "run_id": std::env::var("GITHUB_RUN_ID").ok(),
-        "method": "POST",
-        "route": route,
-        "attempt": attempt,
-        "status": status,
-        "request_body_bytes": request_body_bytes,
-        "response_body_bytes": response_body_bytes,
-    });
-    let Ok(mut line) = serde_json::to_vec(&record) else {
+    let Ok(mut line) = serde_json::to_vec(&make_record()) else {
         return;
     };
     line.push(b'\n');
