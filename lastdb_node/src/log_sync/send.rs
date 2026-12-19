@@ -67,12 +67,12 @@ pub(super) async fn send_batch(
     put_files(client, database_id, &repair_files).await
 }
 
-/// Controls stay inline. Hosted DEV also accepts a member's signed proposals
+/// Controls stay inline. Hosted relays also accept a member's signed proposals
 /// in segments, under the same per-entry admission as direct data.
 fn segment_entry(entry: &SignedEntry, client: &RelayClient) -> Option<StreamKind> {
     match entry {
         SignedEntry::Data { body, .. }
-            if body.stream == StreamKind::Direct || client.uses_dev_log_put() =>
+            if body.stream == StreamKind::Direct || client.uses_hosted_log_put() =>
         {
             Some(body.stream)
         }
@@ -211,14 +211,14 @@ async fn put_files(
     Ok(())
 }
 
-/// Keep each hosted DEV segment within the relay's distinct file-check limit.
+/// Keep each hosted segment within the relay's distinct file-check limit.
 /// Splitting only at entry boundaries preserves the signed stream order.
 async fn send_segments(
     database_id: &str,
     client: &RelayClient,
     entries: &[&SignedEntry],
 ) -> Result<(), String> {
-    if !client.uses_dev_log_put() {
+    if !client.uses_hosted_log_put() {
         return send_segment(database_id, client, entries).await;
     }
     let mut files = HashSet::new();
@@ -251,7 +251,7 @@ async fn send_segment(
     if entries.is_empty() {
         return Ok(());
     }
-    if client.uses_dev_log_put() {
+    if client.uses_hosted_log_put() {
         relay_protocol::validate_data_segment(database_id, entries.iter().copied(), false)
             .map_err(|field| format!("cannot publish a malformed log segment ({field})"))?;
     }

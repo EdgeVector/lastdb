@@ -48,11 +48,10 @@ enum RawSource<'a> {
 }
 
 impl RelayClient {
-    /// Only the configured hosted DEV endpoint uses the log upload route. Explicit
-    /// reference relays and every other environment keep the existing protocol.
-    pub(in crate::log_sync) fn uses_dev_log_put(&self) -> bool {
-        crate::profile::endpoints::environment_for_cloud_api_url(&self.base)
-            == Some(crate::profile::endpoints::Environment::Dev)
+    /// Configured hosted relays use the log upload route. Explicit reference
+    /// relays keep the existing protocol.
+    pub(in crate::log_sync) fn uses_hosted_log_put(&self) -> bool {
+        crate::profile::endpoints::environment_for_cloud_api_url(&self.base).is_some()
     }
 
     /// Put the file at `source` on the relay: `blob.put` begin, the presigned
@@ -146,7 +145,7 @@ impl RelayClient {
             },
             RawSource::Bytes(data) => UploadSource::Bytes(Arc::from(data)),
         };
-        let log_put = placement.is_some() && self.uses_dev_log_put();
+        let log_put = placement.is_some() && self.uses_hosted_log_put();
         let uploaded = self
             .upload_with_retries(&url, &headers, &source, size)
             .await;
@@ -174,7 +173,7 @@ impl RelayClient {
             bytes: size,
             stage: BlobPutStage::Begin,
         };
-        let response = if placement.is_some() && self.uses_dev_log_put() {
+        let response = if placement.is_some() && self.uses_hosted_log_put() {
             self.call_at::<BlobPut>(&request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
                 .await
         } else {

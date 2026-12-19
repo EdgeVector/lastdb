@@ -349,7 +349,7 @@ async fn finish(
         .map(|f| (f.sha256.as_str(), f.path.as_path()))
         .collect();
     let owner = ctx.may(mutation_log::Operation::DepositSegment);
-    let member_segments = !owner && client.uses_dev_log_put();
+    let member_segments = !owner && client.uses_hosted_log_put();
     if member_segments {
         shared_send::authorize_segments(ctx, &batch.entries).await?;
     }
