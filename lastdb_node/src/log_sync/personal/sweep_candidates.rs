@@ -23,6 +23,15 @@ struct Capture<'a, 'b> {
     head: &'a StreamHead,
 }
 
+/// True when `snapshot.through` covers any non-owner stream.
+pub(super) fn covers_member(ctx: &Ctx<'_>, snapshot: &SnapshotBody) -> bool {
+    let owner = ctx.owner_key();
+    snapshot
+        .through
+        .iter()
+        .any(|at| at.seq > 0 && at.stream_id(owner).signer != owner)
+}
+
 /// Capture replacement evidence once before the first trim in this sweep.
 pub(super) async fn cache(
     ctx: &Ctx<'_>,
@@ -124,9 +133,7 @@ pub(super) async fn capture(
     for at in snapshot.through.iter().filter(|at| at.seq > 0) {
         let id = at.stream_id(owner);
         if !fence_members && id.signer != owner {
-            // Only inline, fileless proposals can be outside the fence. Their
-            // positions contribute no files and don't invalidate owner evidence.
-            continue;
+            return Err("the snapshot covers a member stream that this sweep did not fence".into());
         }
         if id.signer == owner && id.stream == ctx.snapshot_device {
             return Err("a snapshot cannot cover its own stream".into());
