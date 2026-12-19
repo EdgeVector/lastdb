@@ -111,10 +111,9 @@ def first_uploads(device, report, held):
     references = [f for f in files if f["path"].startswith("attachments/data/")]
     require(report["seq"] == 1 and report["files"] == len(files) >= 5
             and report["uploaded_files"] == len(files) - len(reused), f"first snapshot: {report!r}")
-    if references:
-        require(manifest["version"] == 2 and references == reused
-                and not any(f["path"].startswith("blobs/") for f in files),
-                "file references were repackaged or do not match the uploaded attachments")
+    require(manifest["version"] == 2 and references and references == reused
+            and not any(f["path"].startswith("blobs/") for f in files),
+            "file references were repackaged or do not match the uploaded attachments")
 
 
 def last_record(device):

@@ -29,7 +29,11 @@ async fn previous(
     if list.version != index::VERSION {
         return Ok(Default::default());
     }
-    index::load(client, &ctx.database_id, ctx.sealer.content_key(), &list).await
+    Ok(
+        index::load(client, &ctx.database_id, ctx.sealer.content_key(), &list)
+            .await?
+            .unwrap_or_default(),
+    )
 }
 
 struct Inventory {
@@ -50,12 +54,30 @@ impl Inventory {
         let sha = index::digest(&sealed);
         let len = sealed.len() as u64;
         let usable = |s: &Source| s.bytes == len && self.held.get(&s.blob_id) == Some(&len);
-        let existing = self
-            .sources
-            .get(&sha)
-            .filter(|s| usable(s))
-            .cloned()
-            .or_else(|| attachment_cache::lookup(ctx, &sha).filter(usable));
+        let existing = self.sources.get(&sha).filter(|s| usable(s)).cloned();
+        // A hint alone cannot authorize removal of a previous snapshot or log.
+        // Check a newly referenced upload on its first inclusion, then carry
+        // that reference forward from the verified, signed snapshot.
+        let existing = if existing.is_some() {
+            existing
+        } else if let Some(hint) = attachment_cache::lookup(ctx, &sha).filter(usable) {
+            let proof = Row {
+                path: path.clone(),
+                sealed_sha256: sha.clone(),
+                source: hint,
+            };
+            if let Some(bytes) = client
+                .snapshot_object(&ctx.database_id, &proof.source.blob_id, len)
+                .await?
+            {
+                index::open_row(&ctx.database_id, ctx.sealer.content_key(), &proof, &bytes)?;
+                Some(proof.source)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let source = if let Some(source) = existing {
             source
         } else {
@@ -131,7 +153,7 @@ pub(super) async fn prepare(
     inventory.publication.bytes = index::include(
         &ctx.database_id,
         ctx.sealer.content_key(),
-        inventory.rows,
+        &inventory.rows,
         prior,
         files,
     )?;

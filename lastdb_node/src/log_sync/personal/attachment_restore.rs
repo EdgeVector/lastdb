@@ -19,6 +19,17 @@ pub(super) async fn restore(
     list: &Manifest,
 ) -> Result<(), String> {
     let rows = attachment_index::read(client, db, key, list).await?;
+    // One object may serve multiple records. The new local store must fit
+    // every row even though the signed list counts each object only once.
+    let needed = rows
+        .iter()
+        .try_fold(0u64, |n, r| n.checked_add(r.source.bytes))
+        .ok_or("attachment size overflow")?;
+    if let Ok(fs) = rustix::fs::statvfs(data) {
+        if fs.f_bavail.saturating_mul(fs.f_frsize) < needed {
+            return Err("not enough space to reconstruct the snapshot attachments".into());
+        }
+    }
     let destination = data.to_path_buf();
     let store_key = Zeroizing::new(*key);
     let mut builder = blocking(move || FileStoreBuilder::new(&destination, &store_key)).await?;

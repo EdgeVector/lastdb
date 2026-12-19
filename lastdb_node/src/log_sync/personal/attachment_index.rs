@@ -128,14 +128,17 @@ pub(super) async fn load(
     db: &str,
     key: &[u8; 32],
     list: &Manifest,
-) -> Result<(Vec<Row>, Vec<u8>), String> {
+) -> Result<Option<(Vec<Row>, Vec<u8>)>, String> {
     let entry = list.files.iter().find(|e| e.path == PATH).ok_or(INVALID)?;
     if list.version != VERSION || entry.bytes > MANIFEST_LIMIT {
         return Err(INVALID.into());
     }
-    let bytes = client
-        .blob_get_bytes(db, &entry.blob_id, entry.bytes)
-        .await?;
+    let Some(bytes) = client
+        .snapshot_object(db, &entry.blob_id, entry.bytes)
+        .await?
+    else {
+        return Ok(None);
+    };
     let plain = Zeroizing::new(open(key, &binding(db), &bytes).map_err(|_| INVALID)?);
     let rows: Vec<Row> = serde_json::from_slice(&plain).map_err(|_| INVALID)?;
     let mut expected = references(db, &rows)?;
@@ -147,7 +150,7 @@ pub(super) async fn load(
     if !expected.is_empty() {
         return Err(INVALID.into());
     }
-    Ok((rows, bytes))
+    Ok(Some((rows, bytes)))
 }
 
 pub(super) async fn read(
@@ -156,21 +159,24 @@ pub(super) async fn read(
     key: &[u8; 32],
     list: &Manifest,
 ) -> Result<Vec<Row>, String> {
-    Ok(load(client, db, key, list).await?.0)
+    Ok(load(client, db, key, list)
+        .await?
+        .ok_or("the snapshot attachment index is missing")?
+        .0)
 }
 
 pub(super) fn include(
     db: &str,
     key: &[u8; 32],
-    rows: Vec<Row>,
+    rows: &[Row],
     prior: (Vec<Row>, Vec<u8>),
     files: &mut Vec<FileEntry>,
 ) -> Result<Vec<u8>, String> {
-    let objects = references(db, &rows)?;
+    let objects = references(db, rows)?;
     let bytes = if !prior.1.is_empty() && prior.0 == rows {
         prior.1
     } else {
-        let plain = Zeroizing::new(serde_json::to_vec(&rows).map_err(|_| INVALID)?);
+        let plain = Zeroizing::new(serde_json::to_vec(rows).map_err(|_| INVALID)?);
         seal(key, &binding(db), &plain).map_err(|_| INVALID)?
     };
     if bytes.len() as u64 > MANIFEST_LIMIT {

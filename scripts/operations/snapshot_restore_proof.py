@@ -36,6 +36,7 @@ import subprocess
 import sys
 import time
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
@@ -43,6 +44,10 @@ from personal_proof_nodes import (  # noqa: E402
     ALPHA, BETA, FIELDS, SCHEMAS, DeployedRelay, Device, Relay, converged, create, expect, wait)
 from pause_resume_relay import audit, keep_reading, sweep, watch  # noqa: E402
 from personal_proof_deployed_trim import node_hex  # noqa: E402
+from personal_proof_blobs import list_blobs  # noqa: E402
+from personal_proof_snapshot import last_record  # noqa: E402
+from personal_proof_trim import relay_post  # noqa: E402
+import v1_records as v1  # noqa: E402
 from personal_proof_read import snapshot_visible  # noqa: E402
 from personal_proof_status import sweep_now  # noqa: E402
 from harness import parse_accepted_home, read_home_marker  # noqa: E402
@@ -113,6 +118,36 @@ def catch_up_of(device):
     return ((sync.get("databases") or {}).get(device.database) or {}).get("catch_up") if isinstance(sync, dict) else None
 
 
+def verify_attachment(relay, a, b, before, original, out):
+    """Check the real upload, reference, storage destination and restored file after trim."""
+    manifest = last_record(a)["manifest"]
+    files = manifest["files"]
+    require(manifest["version"] == 2 and not any(f["path"].startswith("blobs/") for f in files),
+            "snapshot contains a native attachment store")
+    data = [f for f in files if f["path"].startswith("attachments/data/")]
+    index = [f for f in files if f["path"] == "attachments/index"]
+    require(len(data) == len(index) == 1 and before.get(data[0]["blob_id"]) == data[0]["bytes"],
+            "snapshot failed to reuse the file uploaded with the mutation")
+    if relay.deployed:
+        for obj, suffix in ((data[0], ".backblazeb2.com"), (index[0], ".r2.cloudflarestorage.com")):
+            request = {"database_id": a.database, "blob_id": obj["blob_id"]}
+            status, answer = relay_post(relay, a, a.database, node_hex(a), "/relay/v5/blob/get", request)
+            require(status == 200, "the referenced object could not be located after cleanup")
+            url = urlsplit(answer["url"])
+            require(url.scheme == "https" and (url.hostname or "").endswith(suffix),
+                    "the attachment or file index used the wrong storage provider")
+    folder = out / "restored-attachment"
+    folder.mkdir(mode=0o700)
+    item = v1.point(ALPHA, create(ALPHA, "one", "one")["key"], file=True)
+    item["file_dir"] = str(folder)
+    rows = v1.read_items(b.node, [item])[0]["records"]
+    require(len(rows) == 1 and Path(rows[0]["file"]["path"]).read_bytes() == original,
+            "restored attachment differs from the original")
+    print("   The original attachment survived cleanup and restored byte for byte"
+          + (" (B2 file, R2 index)" if relay.deployed else ""), flush=True)
+    return {"original_upload_reused": True, "restored_bytes": len(original), "storage_checked": relay.deployed}
+
+
 def prove(args, relay, out):
     report, state = {}, {}
     proof = SimpleNamespace(daemon=args.proof_daemon, cli=args.cli, revision=args.revision)
@@ -128,11 +163,18 @@ def prove(args, relay, out):
     with keep_reading(relay, [a.snapshot]):
         for schema in SCHEMAS:
             system_seed(a.node, definition(schema, "Hash", FIELDS, description_prefix="Snapshot proof "))
-        a.write([create(ALPHA, "one", "one"), create(ALPHA, "two", "two"), create(BETA, "three", "three")])
+        original = os.urandom(4096)
+        source = out / "attachment.bin"
+        source.write_bytes(original)
+        one = create(ALPHA, "one", "one")
+        one["file"] = {"path": str(source.resolve()), "name": source.name, "media_type": "application/octet-stream"}
+        a.write([one, create(ALPHA, "two", "two"), create(BETA, "three", "three")])
         for schema, key, value in ((ALPHA, "one", "one"), (ALPHA, "two", "two"), (BETA, "three", "three")):
             expect(state, schema, key, value)
 
         # 1. Publish.
+        wait("A to upload the attachment before the snapshot", a.synced_up)
+        before = list_blobs(relay, a, node_hex(a))
         first = publish(args, relay, a, state, "published-1")
         report["publish"] = {"seq": first, "relay_snapshots": snapshot_seqs(args, relay)}
         print(f"1. A wrote {len(state)} records and published snapshot {first}; the relay holds the snapshot "
@@ -151,6 +193,7 @@ def prove(args, relay, out):
         require(b.database == a.database, "B has another database than A")
         with keep_reading(relay, [b.snapshot]):
             wait("B to hold what A wrote", lambda: converged((a, b), state))
+        report["attachment"] = verify_attachment(relay, a, b, before, original, out)
         layout_a, layout_b = (a.store_dir() / "layout").read_bytes(), (b.store_dir() / "layout").read_bytes()
         require(layout_a == layout_b, f"B's layout marker {layout_b!r} is not A's {layout_a!r}")
         accepted = subprocess.run([args.daemon, "--accepted-home-format"], capture_output=True, check=True).stdout

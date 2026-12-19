@@ -35,9 +35,8 @@
 //!    the next clean turn takes a snapshot again, so an incomplete one does not stay the newest.
 //! 6. Mark a trim and sweep as due for this snapshot (`sweep`). Later sync turns first ask the
 //!    relay to drop the entries this snapshot covers, then drop every stored
-//!    file that this snapshot and the entries after it do not name: the files of the snapshot
-//!    before, and the sealed files of the entries the trim dropped. While a new snapshot
-//!    uploads, the relay holds the old and the new one, and at no other time.
+//!    file superseded by this snapshot, except for objects named by the snapshot
+//!    or later entries. The original uploads of live attachments survive log trimming.
 //!
 //! The files are encrypted at rest by the store (the keys come from the node
 //! seed), so they are uploaded as they are. The relay sees file names, lengths
