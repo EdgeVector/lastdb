@@ -5,7 +5,7 @@ use super::attachment_index::{self as index, Row};
 use super::attachment_publish::{self, Publication};
 use super::recovery_inventory;
 use super::snapshot_manifest::{self as manifest, Manifest, MANIFEST_LIMIT};
-use super::snapshot_receipt::{Attempts, Receipt};
+use super::snapshot_receipt::{self, Attempts, Receipt};
 use super::snapshot_state::file_of;
 use super::Ctx;
 use crate::log_sync::relay::RelayClient;
@@ -13,13 +13,14 @@ use crate::profile::private_fs as disk;
 use fold_db::crypto::unified::{derive, open, open_to_key, seal};
 use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
 use mutation_log::SnapshotThrough;
+use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use zeroize::Zeroizing;
 
 const PURPOSE: &str = "snapshot-pending-v1";
-// A manifest and its encrypted index, plus the positions and recovery inventory.
-const LIMIT: usize = 3 * MANIFEST_LIMIT as usize + 3 * 1024 * 1024;
+// Manifest, index, attempted uploads, positions, owner inventory and receipt.
+const LIMIT: usize = 3 * MANIFEST_LIMIT as usize + 3 * 1024 * 1024 + snapshot_receipt::LIMIT;
 const INVALID: &str = "invalid encrypted snapshot retry plan";
 
 /// A manual retry would normally recut the initial snapshot, changing its
@@ -46,57 +47,79 @@ pub(super) fn keep_initial(
 
 pub(super) struct Plan {
     attempts: Attempts,
+    receipt: Vec<u8>,
+    carried: Option<Attempts>,
     pub(super) list: Manifest,
     through: Vec<SnapshotThrough>,
     pub(super) recovery: Vec<u8>,
     pub(super) attachments: (Vec<Row>, Vec<u8>),
 }
 
+enum Previous {
+    Same(Attempts),
+    Changed(Attempts, Option<Attempts>),
+}
+
 pub(super) struct Prepared {
-    previous: Option<(bool, Attempts)>,
+    previous: Option<Previous>,
     pub(super) cache: Cache,
     pub(super) list: Manifest,
     pub(super) recovery: Vec<u8>,
+    pub(super) receipt: Vec<u8>,
     pub(super) attachments: Publication,
 }
 
+fn same_files(a: &Manifest, b: &Manifest) -> bool {
+    let data = |f: &&manifest::FileEntry| f.path != snapshot_receipt::PATH;
+    a.version == b.version && a.files.iter().filter(data).eq(b.files.iter().filter(data))
+}
+
 impl Prepared {
+    /// An optional receipt does not change the database. An outstanding
+    /// retry, however, can be cleared only by its exact published manifest.
+    pub(super) fn same_data(&self, last: &Manifest) -> bool {
+        match &self.previous {
+            Some(Previous::Same(_)) => self.list == *last,
+            Some(Previous::Changed(..)) => false,
+            None => same_files(&self.list, last),
+        }
+    }
+
     pub(super) async fn stage(
         mut self,
         ctx: &Ctx<'_>,
         client: &RelayClient,
         cut: DatabaseSnapshot,
         through: &[SnapshotThrough],
-        cached: Option<std::collections::BTreeMap<String, u64>>,
-    ) -> Result<
-        (
-            DatabaseSnapshot,
-            Self,
-            std::collections::BTreeMap<String, u64>,
-        ),
-        String,
-    > {
+        cached: Option<BTreeMap<String, u64>>,
+    ) -> Result<(DatabaseSnapshot, Self, BTreeMap<String, u64>), String> {
         let held = match cached {
             Some(held) => held,
             None => client.blob_list(&ctx.database_id).await?,
         };
-        let receipt = Receipt::new(ctx, client);
         let through = through.to_vec();
         let (mut ready, held) = tokio::task::spawn_blocking(move || {
-            let same = match self.previous.take() {
-                Some((true, attempts)) => Some(attempts),
-                Some((false, prior)) => {
-                    receipt.bind(&mut self.list, &through, &held, prior)?;
-                    None
+            let reusable = match self.previous.take() {
+                Some(Previous::Same(attempts)) => Some(attempts),
+                Some(Previous::Changed(mut prior, carried)) => {
+                    self.receipt = self.cache.receipt.include(
+                        &mut self.list,
+                        &through,
+                        &held,
+                        &mut prior,
+                        carried,
+                    )?;
+                    Some(prior)
                 }
                 None => None,
             };
-            let attempts = Attempts::begin(&self.list, &through, &held, same)?;
+            let attempts = Attempts::begin(&self.list, &through, &held, reusable)?;
             self.cache.save(
                 &self.list,
                 &through,
                 &attempts,
                 &self.recovery,
+                &self.receipt,
                 &self.attachments.bytes,
             )?;
             Ok::<_, String>((self, held))
@@ -135,9 +158,15 @@ pub(super) async fn prepare(
         attachment_publish::prepare(ctx, client, cut, head, &mut files, linked, pending.as_mut())
             .await?;
     let mut list = manifest::for_publication(files, linked)?;
+    let mut receipt = Vec::new();
     let previous = pending.map(|plan| {
-        plan.reuse(&mut list, through);
-        (list.upload_id == plan.list.upload_id, plan.attempts)
+        if plan.through == through && same_files(&plan.list, &list) {
+            list = plan.list;
+            receipt = plan.receipt;
+            Previous::Same(plan.attempts)
+        } else {
+            Previous::Changed(plan.attempts, plan.carried)
+        }
     });
     Ok((
         cut,
@@ -146,6 +175,7 @@ pub(super) async fn prepare(
             cache,
             list,
             recovery,
+            receipt,
             attachments,
         },
     ))
@@ -165,23 +195,13 @@ impl Plan {
                 .map(Zeroizing::new)
                 .is_ok()
     }
-
-    /// Retain the upload identity only for the identical cut, including all
-    /// stream positions, native files and encrypted supplementary objects.
-    pub(super) fn reuse(&self, list: &mut Manifest, through: &[SnapshotThrough]) {
-        if self.through == through
-            && self.list.version == list.version
-            && self.list.files == list.files
-        {
-            list.upload_id.clone_from(&self.list.upload_id);
-        }
-    }
 }
 
 pub(super) struct Cache {
     path: PathBuf,
     key: Zeroizing<[u8; 32]>,
     binding: String,
+    receipt: Receipt,
 }
 
 impl Cache {
@@ -197,6 +217,7 @@ impl Cache {
             path: file_of(&ctx.host.home, &ctx.database_id, &name),
             key: derive(ctx.sealer.content_key(), PURPOSE, ctx.database.as_bytes()),
             binding,
+            receipt: Receipt::new(ctx),
         }
     }
 
@@ -236,12 +257,12 @@ impl Cache {
         let (list, through, attempts): (Manifest, Vec<SnapshotThrough>, Attempts) =
             serde_json::from_slice(header).map_err(|_| INVALID)?;
         manifest::validate_native(&list)?;
-        if (uuid::Uuid::parse_str(&list.upload_id).is_err()
-            && !relay_protocol::is_hex64(&list.upload_id))
+        if uuid::Uuid::parse_str(&list.upload_id).is_err()
             || list.upload_bytes()?.len() as u64 > MANIFEST_LIMIT
         {
             return Err(INVALID.into());
         }
+        attempts.validate(&list, &through)?;
         let recovery = list
             .files
             .iter()
@@ -253,6 +274,17 @@ impl Cache {
         if recovery.is_some_and(|file| index::digest(recovery_bytes) != file.blob_id) {
             return Err(INVALID.into());
         }
+        let receipt = list
+            .files
+            .iter()
+            .find(|file| file.path == snapshot_receipt::PATH);
+        let n = receipt.map_or(0, |file| file.bytes);
+        let (receipt_bytes, bytes) = bytes
+            .split_at_checked(usize::try_from(n).map_err(|_| INVALID)?)
+            .ok_or(INVALID)?;
+        let carried = receipt
+            .map(|file| self.receipt.verify(&list, file, &through, receipt_bytes))
+            .transpose()?;
         let attachments = if list.version == index::VERSION {
             let rows = index::verify(db, key, &list, bytes)?;
             (rows, bytes.to_vec())
@@ -263,6 +295,8 @@ impl Cache {
         };
         Ok(Plan {
             attempts,
+            receipt: receipt_bytes.to_vec(),
+            carried,
             list,
             through,
             recovery: recovery_bytes.to_vec(),
@@ -271,13 +305,14 @@ impl Cache {
     }
 
     /// Persist before the first PUT. Keep binary ciphertext out of JSON arrays:
-    /// a length-prefixed manifest and positions, then recovery and index bytes.
+    /// a length-prefixed header, then recovery, optional receipt and index bytes.
     pub(super) fn save(
         &self,
         list: &Manifest,
         through: &[SnapshotThrough],
         attempts: &Attempts,
         recovery: &[u8],
+        receipt: &[u8],
         attachments: &[u8],
     ) -> Result<(), String> {
         let mut plain = Zeroizing::new(vec![0; 4]);
@@ -285,6 +320,7 @@ impl Cache {
         let len = u32::try_from(plain.len() - 4).map_err(|_| INVALID)?;
         plain[..4].copy_from_slice(&len.to_be_bytes());
         plain.extend_from_slice(recovery);
+        plain.extend_from_slice(receipt);
         plain.extend_from_slice(attachments);
         let sealed = seal(&self.key, self.binding.as_bytes(), &plain).map_err(|_| INVALID)?;
         if sealed.len() > LIMIT {

@@ -659,10 +659,10 @@ acknowledge.
 - If an interrupted upload is replaced by a different cut, LastDB checks
   the earlier stream positions and the committed lengths and digests of
   previously absent snapshot objects. It excludes file attachments. The
-  unique upload ID in the new signed manifest can be the digest of an
-  encrypted local receipt for these objects, `snapshot-replaced-v1-<digest>`.
-  Only a subsequent covering snapshot can use that receipt to retire them,
-  after saving the evidence and excluding the live snapshot and its tail.
+  new signed manifest may include `recovery/replaced-v1`, an encrypted list
+  of those objects. Any owner device can use it once another signed snapshot
+  covers this one. The reader skips it during restore. If the list cannot
+  fit, backup continues and cleanup leaves unproven objects in place.
 - A private `.snapshot-files-<uuid>` directory holds temporary file data.
   Its writer locks a marker tied to the directory's name and filesystem
   identity. A later snapshot can reclaim the directory after an interruption

@@ -66,14 +66,9 @@ pub(super) async fn cache(
     {
         return super::state::remember_candidates(ctx, client, &turn.candidates);
     }
-    let (found, receipt) =
-        capture(ctx, client, head, snapshot, streams, fence_members, listed).await?;
+    let found = capture(ctx, client, head, snapshot, streams, fence_members, listed).await?;
     turn.candidates = Some((head.entry_id, found));
-    super::state::remember_candidates(ctx, client, &turn.candidates)?;
-    if let Some(id) = receipt {
-        super::super::snapshot_receipt::Receipt::new(ctx, client).saved(&id);
-    }
-    Ok(())
+    super::state::remember_candidates(ctx, client, &turn.candidates)
 }
 
 /// Read the previous signed snapshot and the current entry that supersedes it.
@@ -153,7 +148,7 @@ pub(super) async fn capture(
     streams: &[RelayStream],
     fence_members: bool,
     listed: &BTreeMap<String, u64>,
-) -> Result<(BTreeSet<String>, Option<String>), String> {
+) -> Result<BTreeSet<String>, String> {
     let mut capture = Capture {
         ctx,
         client,
@@ -162,7 +157,7 @@ pub(super) async fn capture(
     };
     let mut current = snapshot.clone();
     let mut candidates = BTreeSet::new();
-    let mut receipt = None;
+    let mut interrupted = BTreeSet::new();
     loop {
         let prior = match previous(&capture).await? {
             Previous::First => None,
@@ -180,10 +175,16 @@ pub(super) async fn capture(
         )
         .await?;
         let Some((older, body)) = prior else { break };
-        // A recovery object must predate the snapshot being replaced.
-        // Never use the receipt of the current snapshot to drop its uploads.
-        let saved = add_previous_files(ctx, client, &body, listed, &mut candidates).await?;
-        receipt = receipt.or(saved);
+        // Only a superseded signed snapshot can release its interrupted uploads.
+        add_previous_files(
+            ctx,
+            client,
+            &body,
+            listed,
+            &mut candidates,
+            &mut interrupted,
+        )
+        .await?;
         let mut outstanding = None;
         super::state::resume_candidates(ctx, client, older.entry_id, &mut outstanding);
         if let Some((_, saved)) = outstanding {
@@ -194,7 +195,10 @@ pub(super) async fn capture(
         capture.older = true;
         current = body;
     }
-    Ok((candidates, receipt))
+    // Give the verified logs and manifests priority over optional cleanup.
+    let room = super::state::MAX_CACHED_DIGESTS.saturating_sub(candidates.len());
+    candidates.extend(interrupted.into_iter().take(room));
+    Ok(candidates)
 }
 
 /// An earlier trim can leave some streams unavailable. Prove each interval
@@ -246,10 +250,11 @@ async fn add_previous_files(
     old: &SnapshotBody,
     listed: &BTreeMap<String, u64>,
     candidates: &mut BTreeSet<String>,
-) -> Result<Option<String>, String> {
+    interrupted: &mut BTreeSet<String>,
+) -> Result<(), String> {
     let manifest = old.manifest_blob_id.to_hex();
     if listed.get(&manifest) != Some(&old.manifest_bytes) {
-        return Ok(None);
+        return Ok(());
     }
     // Another sweep can finish deleting this superseded manifest after
     // listing. A confirmed absence yields no file evidence for this cut.
@@ -257,23 +262,28 @@ async fn add_previous_files(
         .snapshot_object(&ctx.database_id, &manifest, old.manifest_bytes)
         .await?
     else {
-        return Ok(None);
+        return Ok(());
     };
     let files = Manifest::read_stored(&raw).map_err(|_| "the previous manifest is invalid")?;
     validate_native(&files)?;
-    let receipt = super::super::snapshot_receipt::Receipt::new(ctx, client).collect(
-        &files,
-        &old.through,
-        listed,
-        candidates,
-    );
+    if interrupted.len() < super::state::MAX_CACHED_DIGESTS {
+        super::super::snapshot_receipt::collect(
+            ctx,
+            client,
+            &files,
+            &old.through,
+            listed,
+            interrupted,
+        )
+        .await?;
+    }
     candidates.insert(manifest);
     for file in files.files {
         if listed.get(&file.blob_id) == Some(&file.bytes) {
             candidates.insert(file.blob_id);
         }
     }
-    Ok(receipt)
+    Ok(())
 }
 
 /// Scan only the interval since the previous signed snapshot. The boundary can
