@@ -7,10 +7,13 @@
 //! `lastdb status` shows. A request of `lastdb cloud sweep` uses the request files of
 //! `snapshot_state`. None of them is part of the store, so a restored device starts with none.
 
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 pub(super) use disk_format::dto_sync::SweepDueFile as Due;
 use disk_format::dto_sync::SweepLastFile;
+use mutation_log::EntryId;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
@@ -24,6 +27,107 @@ use crate::profile::private_fs as disk;
 const DUE: &str = disk_format::layout::LOG_SYNC_SWEEP_DUE_FILE;
 const LAST: &str = disk_format::layout::LOG_SYNC_SWEEP_LAST_FILE;
 const LIMIT: usize = 64 * 1024;
+
+/// Replacement evidence exists only until the sweep finishes or its snapshot is superseded.
+/// Never evict an unfinished sweep to make room for another after its source rows were trimmed.
+const MAX_CACHED_SWEEPS: usize = 32;
+const MAX_CACHED_DIGESTS: usize = 262_144;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct CandidateScope {
+    home: PathBuf,
+    database: String,
+    relay: String,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct CandidateKey {
+    scope: CandidateScope,
+    snapshot: EntryId,
+}
+
+pub(super) type Candidates = (EntryId, BTreeSet<String>);
+static CANDIDATES: LazyLock<Mutex<HashMap<CandidateKey, BTreeSet<String>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn candidate_scope(ctx: &Ctx<'_>, client: &RelayClient) -> CandidateScope {
+    CandidateScope {
+        home: ctx.host.home.clone(),
+        database: ctx.database_id.clone(),
+        // Keep the complete base, including any path that identifies a different relay.
+        relay: client.base.clone(),
+    }
+}
+
+fn candidates() -> std::sync::MutexGuard<'static, HashMap<CandidateKey, BTreeSet<String>>> {
+    CANDIDATES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Restore evidence only for the exact signed snapshot whose source rows were read.
+pub(super) fn resume_candidates(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    snapshot: EntryId,
+    current: &mut Option<Candidates>,
+) {
+    if current.as_ref().is_some_and(|(id, _)| *id == snapshot) {
+        return;
+    }
+    let key = CandidateKey {
+        scope: candidate_scope(ctx, client),
+        snapshot,
+    };
+    *current = candidates().get(&key).cloned().map(|ids| (snapshot, ids));
+}
+
+/// Keep evidence across normal yields before permitting the trim that removes its source.
+pub(super) fn remember_candidates(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    current: &Option<Candidates>,
+) -> Result<(), String> {
+    let (snapshot, ids) = current.as_ref().ok_or("missing sweep candidates")?;
+    let scope = candidate_scope(ctx, client);
+    let key = CandidateKey {
+        scope: scope.clone(),
+        snapshot: *snapshot,
+    };
+    let mut saved = candidates();
+    if saved.contains_key(&key) {
+        return Ok(());
+    }
+    if ids.iter().any(|id| !relay_protocol::is_hex64(id)) {
+        return Err("sweep evidence contains an invalid digest; no log was trimmed".into());
+    }
+    // Capture has already carried forward any verified predecessor. Keep
+    // that cache intact until the replacement fits within both limits.
+    let others = saved.iter().filter(|(key, _)| key.scope != scope);
+    let count = others.clone().count();
+    let total = others
+        .map(|(_, set)| set)
+        .fold(ids.len(), |n, set| n.saturating_add(set.len()));
+    if count >= MAX_CACHED_SWEEPS || total > MAX_CACHED_DIGESTS {
+        return Err("sweep evidence cache is full; no additional log was trimmed".into());
+    }
+    saved.retain(|key, _| key.scope != scope);
+    saved.insert(key, ids.clone());
+    Ok(())
+}
+
+/// A finished sweep no longer needs the evidence retained across its turns.
+fn forget_candidates(ctx: &Ctx<'_>, client: &RelayClient) {
+    let scope = candidate_scope(ctx, client);
+    candidates().retain(|key, _| key.scope != scope);
+}
+
+/// Finish the sweep and release its in-memory evidence.
+pub(super) fn finish(ctx: &Ctx<'_>, client: &RelayClient, status: &SweepStatus) {
+    forget_candidates(ctx, client);
+    clear_due(ctx);
+    record_last(ctx, status);
+}
 
 /// True while a sweep request or an unheld due mark waits to run.
 pub(super) fn pending(home: &Path, database_id: &str) -> bool {

@@ -1,7 +1,9 @@
 //! Log segments on the relay (`docs/designs/relay-protocol.md`, "Log segments"): the append of
 //! one, and a `log.read` whose segments are fetched and opened in place.
 
-use mutation_log::SignedEntry;
+use std::collections::BTreeSet;
+
+use mutation_log::{named_blobs, SignedEntry};
 use relay_protocol::{
     decode_segment, error_fields, ErrorCode, LogAppend, LogAppendRequest, LogRead, LogReadAnswer,
     LogReadRequest, ReadItem, SegmentAppend, SegmentEntries, SegmentRef, MAX_SEGMENT_BYTES,
@@ -68,6 +70,8 @@ pub(in crate::log_sync) struct ReadEntry {
     pub(in crate::log_sync) entry: SignedEntry,
     /// Stored JSON byte length when returned inline; `0` when unpacked from a segment blob.
     pub(in crate::log_sync) inline_bytes: u64,
+    /// Last position of the containing segment, or this entry for inline storage.
+    pub(in crate::log_sync) stored_through: u64,
 }
 
 /// One page of a `log.read`.
@@ -75,10 +79,33 @@ pub(in crate::log_sync) struct Page {
     /// The entries in stream order, those of a segment in its place.
     pub(in crate::log_sync) entries: Vec<ReadEntry>,
     pub(in crate::log_sync) cursor: Option<String>,
-    /// The digests of the segment blobs that held entries of this page.
-    pub(in crate::log_sync) segments: Vec<String>,
+    /// Last position and digest of each segment on this page.
+    pub(in crate::log_sync) segments: Vec<(u64, String)>,
+    /// Blobs named by the omitted prefix of the first segment. That segment
+    /// can remain stored when a snapshot ends inside it.
+    pub(in crate::log_sync) omitted_named: BTreeSet<String>,
+    /// An omitted segment entry has a label or level this node cannot interpret.
+    pub(in crate::log_sync) omitted_unknown: bool,
     /// Wait for an upgrade at this position, even if the relay lists a later head.
     pub(in crate::log_sync) unsupported: bool,
+}
+
+impl Page {
+    /// Files from a skipped prefix are still live while the segment crosses the snapshot.
+    fn add_segment_entry(&mut self, entry: SignedEntry, from: u64, last_seq: u64) {
+        if entry.header().seq >= from {
+            self.entries.push(ReadEntry {
+                entry,
+                inline_bytes: 0,
+                stored_through: last_seq,
+            });
+        } else {
+            self.omitted_unknown |=
+                entry.needs_newer().is_some() || entry.not_understood_label().is_some();
+            self.omitted_named
+                .extend(named_blobs(&entry).iter().map(mutation_log::Hex32::to_hex));
+        }
+    }
 }
 
 impl RelayClient {
@@ -144,6 +171,8 @@ impl RelayClient {
             entries: Vec::with_capacity(items.len()),
             cursor: next,
             segments: Vec::new(),
+            omitted_named: BTreeSet::new(),
+            omitted_unknown: false,
             unsupported: false,
         };
         let fetches: Vec<_> = items
@@ -160,6 +189,7 @@ impl RelayClient {
                 ReadItem::Entry { entry } => {
                     let inline_bytes = entry.frame().len() as u64;
                     page.entries.push(ReadEntry {
+                        stored_through: entry.header().seq,
                         entry: *entry,
                         inline_bytes,
                     });
@@ -174,14 +204,9 @@ impl RelayClient {
                         0
                     };
                     for entry in opened.entries {
-                        if entry.header().seq >= from {
-                            page.entries.push(ReadEntry {
-                                entry,
-                                inline_bytes: 0,
-                            });
-                        }
+                        page.add_segment_entry(entry, from, segment.last_seq);
                     }
-                    page.segments.push(segment.blob_id);
+                    page.segments.push((segment.last_seq, segment.blob_id));
                     // A frame of a format this build does not know: the stream waits there, as
                     // at an item of an unknown kind.
                     if let Some(format) = opened.stopped_at_format {

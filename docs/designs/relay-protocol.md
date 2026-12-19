@@ -493,7 +493,7 @@ floor stops at the item before it. A segment is a sealed item: it may go whereve
 
 **`blob.drop`.** A segment's blob is needed while its item is stored. The node reads the
 items after the newest snapshot and names their blobs as needed, like the files their
-entries name. After a trim drops an item, its blob is unnamed and the next sweep drops it.
+entries name. Only a published snapshot covering the whole segment permits retirement of its blob.
 
 ### The `snapshot` entry
 
@@ -618,20 +618,23 @@ which file and how large it is. The node does this for snapshot files (see
 
 ### `blob.list` / `blob.drop`
 
-After a snapshot is named and trimmed, the relay of a database holds the
-files and the manifest of the newest snapshot, the entries after its positions, and
-the sealed files those entries name. Every other stored file is dropped and its bytes
-are released. The relay owns what is stored and what is charged. The owner's
-node owns what is needed. The relay reads no manifest and no file: it drops only the
-digests the owner names, and only while the streams it was told about are as it
-was told.
+Only the owner's node requests file retirement during ordinary sync. After publishing
+a snapshot, it verifies the new manifest and the entries after each covered position.
+Before trimming it records which files belonged to the previous snapshot or to the
+signed entries covered by the new one. It excludes files still needed by the new
+snapshot, later entries and segments that cross the boundary. If a stream cannot be
+read safely, the node leaves the files in place. A listing alone never authorizes
+deletion. An interrupted operation can leave files behind when the signed history
+needed to prove coverage is no longer available.
 
 **`blob.list`.** Request `{ "database_id", "after"? }`, from any node that may read
 the database. Response `{ "blobs": [{ "blob_id", "bytes" }], "next"? }`: the committed
 blobs, ascending by digest, at most 1,000 in a page. `next` is present when more
 follow; pass it as `after`. This listing is the truth for "is this file on the
 relay": the node uploads a snapshot file only when the listing lacks its digest and
-length, and asks again after it appended the `snapshot` entry.
+length. After uploading the manifest, the node checks every listed file and the
+manifest before publishing the signed snapshot. It checks again after publication
+for compatibility with older relays.
 
 **`blob.drop`.** Request
 
@@ -684,17 +687,12 @@ length, and asks again after it appended the `snapshot` entry.
   longer charged.
 - Response `{ "dropped", "released_bytes", "absent" }`.
 
-**Why the heads are a condition.** The one danger of a drop is a file that is
-committed and not yet named: a device uploads the sealed file, then appends the
-entry. Two rules close it without a clock. The device that names a file asks for it
-again after it named it (`blob.put` begin answers at once for a committed digest) and
-uploads it when it is gone; the same holds for the files of a snapshot after its
-`snapshot` entry is appended. And the drop is one step with the heads: an entry
-appended before the drop moved a head, so the drop does nothing, and an entry appended
-after it finds its file gone and puts it back. A stream that did not exist when the
-node listed the streams has no head in the call. Its first entry makes it a stream the
-call does not name, so a drop after that entry is refused, and a drop before it is
-covered by the first rule.
+**Why the heads are a condition.** A device can publish a log while another
+one is preparing to retire files. The relay refuses a stale request when a
+stream moves or a new stream appears. An append pins its segment until a
+snapshot covers it. LastDB verifies the files before publishing the snapshot.
+The relay can reject publication if another device removed files during that
+check. The node must then verify the inventory again.
 
 **Counting what a drop released.** One call is one step, so a client that asks again
 after a lost answer gets `absent` for the digests its first try dropped. The node
@@ -822,7 +820,7 @@ platform set that number. Once app text moved into ~44 KB entries, every full
 | Public `grant#any` reads | Any **signed** caller may read when `grant#any`/`read` is active |
 | Relay list | Owner-signed `relays` + People |
 | Log GC | Never, except product erase via delete/deactivate and `log.trim` (personal or shared; never the creation) |
-| Blob GC | After valid chain `blob_delete`, product erase, or `blob.drop` (personal or shared; the files the newest snapshot and the entries after it do not name) |
+| Blob GC | After valid chain `blob_delete`, product erase, or `blob.drop` (personal or shared; only files proven replaced by the published snapshot and no longer referenced) |
 | Bundle blob max | 64 MiB / 10_000 changes (node-enforced) |
 | Download | Presigned URL only |
 | Fork recovery | New `stream` (paused stream; no resolve) |
