@@ -124,7 +124,7 @@ impl RelayClient {
         self.call_at::<E>(request, E::ROUTE.path(), placement).await
     }
 
-    /// Sign the request for the actual path used, including the DEV log upload route.
+    /// Sign the request for the actual path used, including the hosted log upload route.
     pub(in crate::log_sync) async fn call_at<E: Endpoint>(
         &self,
         request: &E::Request,

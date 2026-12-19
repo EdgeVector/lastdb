@@ -278,7 +278,7 @@ impl TailReader<'_, '_> {
                         hash: Some(hash),
                         time: Some(time),
                     };
-                    if self.client.uses_dev_log_put()
+                    if self.client.uses_hosted_log_put()
                         || !matches!(
                             &item.entry,
                             SignedEntry::Data { body, .. } if body.stream == StreamKind::Proposal

@@ -378,7 +378,7 @@ stream. The relay stores one reference to the segment. Its bytes are the
 `LDBSEG01` magic followed by length-prefixed frames from
 `relay_protocol::encode_segment`. The signed payloads are already sealed.
 
-On hosted DEV, the same relay handles personal and shared databases.
+The configured hosted relay handles personal, organization and shared databases.
 The node sends snapshots, manifests and per-stream log segments to
 `/relay/v5/log/put` with the existing `BlobPutRequest` and `BlobPutAnswer`
 types. Both begin and commit are signed for that path. A begin returns a
@@ -388,7 +388,7 @@ segment reference. Attachments continue through `blob.put`. The relay
 retains the original object binding on a retry.
 
 Direct and proposal data are grouped separately. Grants, creation and
-decisions keep their individual admission checks. Other relay deployments
+decisions keep their individual admission checks. Explicit local relays
 retain owner segments and inline member entries.
 
 **`log.append` of a segment.** The body carries `segment` in place of `entries`:
