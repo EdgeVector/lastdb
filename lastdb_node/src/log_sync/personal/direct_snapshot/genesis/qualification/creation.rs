@@ -53,10 +53,12 @@ impl DevGenesisJournal {
     /// # Errors
     /// Refuses scope drift, an invalid native creation or an existing request.
     pub async fn prepare_creation(root: &Path) -> Result<(), String> {
-        let (relay, _, approved) = runner_scope(root)?;
+        let runner = runner_scope(root)?;
         let journal = Self::load(&root.join("direct-r2-genesis.json"))?.ok_or("missing genesis")?;
         let host = Host::boot_for_restore(root).await?;
-        let result = journal.sign_creation(root, &host, relay, &approved).await;
+        let result = journal
+            .sign_creation(root, &host, runner.relay, &runner.digest)
+            .await;
         host.shutdown_databases().await?;
         result
     }

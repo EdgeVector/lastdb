@@ -159,19 +159,24 @@ impl DirectWriter {
                 relay_transfer::validate_presigned_url(self.admission.relay.as_str(), &upload.url)?;
                 let url = Url::parse(&upload.url).map_err(|_| "invalid direct R2 PUT target")?;
                 qualification::validate_lease(&url, &upload, &begin, &STANDARD.encode(digest))?;
+                let headers = relay_transfer::presigned_headers(&upload.headers, true)?;
                 // A successful or ambiguous PUT must be confirmed by the server.
                 // Signing the identical request again supplies a fresh nonce.
-                self.send_put(upload, bytes).await?;
+                let uploaded = self.send_put(&upload.url, &headers, bytes).await;
                 match self
                     .admission
                     .call(CLOUD_LOG_PUT_PATH, scope, &put, true)
-                    .await?
+                    .await
                 {
-                    CloudLogAnswer::Committed { receipt } => {
+                    Ok(CloudLogAnswer::Committed { receipt }) => {
                         Ok(WriteOutcome::Committed(checked_receipt(&begin, receipt)?))
                     }
-                    CloudLogAnswer::BundleConflict => bundle_conflict(&begin),
-                    CloudLogAnswer::Upload { .. } => Ok(WriteOutcome::Pending),
+                    Ok(CloudLogAnswer::BundleConflict) => bundle_conflict(&begin),
+                    Ok(CloudLogAnswer::Upload { .. }) => {
+                        uploaded?;
+                        Ok(WriteOutcome::Pending)
+                    }
+                    Err(error) => Err(uploaded.err().unwrap_or(error)),
                 }
             }
         }
@@ -185,7 +190,7 @@ impl DirectWriter {
         digest: &[u8],
     ) -> Result<WriteOutcome, String> {
         let proof = self.proof.as_ref().ok_or("missing direct R2 proof scope")?;
-        match self.call(WRITE_BEGIN_PATH, scope, begin).await? {
+        let uploaded = match self.call(WRITE_BEGIN_PATH, scope, begin).await? {
             WriteBeginAnswer::Committed { receipt } => {
                 return Ok(WriteOutcome::Committed(checked_receipt(begin, receipt)?))
             }
@@ -193,20 +198,25 @@ impl DirectWriter {
             WriteBeginAnswer::Upload { upload } => {
                 relay_transfer::validate_presigned_url(self.admission.relay.as_str(), &upload.url)?;
                 proof.check(&upload, begin, digest)?;
-                self.send_put(upload, bytes).await?;
+                let headers = relay_transfer::presigned_headers(&upload.headers, true)?;
+                self.send_put(&upload.url, &headers, bytes).await
             }
-        }
+        };
         let commit = WriteCommit {
             owner_locator: begin.owner_locator.clone(),
             target: begin.target.clone(),
             upload_id: begin.upload_id.clone(),
         };
-        match self.call(WRITE_COMMIT_PATH, scope, &commit).await? {
-            WriteCommitAnswer::Committed { receipt } => {
+        match self.call(WRITE_COMMIT_PATH, scope, &commit).await {
+            Ok(WriteCommitAnswer::Committed { receipt }) => {
                 Ok(WriteOutcome::Committed(checked_receipt(begin, receipt)?))
             }
-            WriteCommitAnswer::Pending => Ok(WriteOutcome::Pending),
-            WriteCommitAnswer::Conflict => Ok(WriteOutcome::CloneConflict),
+            Ok(WriteCommitAnswer::Pending) => {
+                uploaded?;
+                Ok(WriteOutcome::Pending)
+            }
+            Ok(WriteCommitAnswer::Conflict) => Ok(WriteOutcome::CloneConflict),
+            Err(error) => Err(uploaded.err().unwrap_or(error)),
         }
     }
 
@@ -238,19 +248,34 @@ impl DirectWriter {
         self.admission.call(path, scope, payload, false).await
     }
 
-    async fn send_put(&self, upload: Upload, bytes: &[u8]) -> Result<(), String> {
-        let headers = relay_transfer::presigned_headers(&upload.headers, true)?;
+    async fn send_put(
+        &self,
+        url: &str,
+        headers: &[(reqwest::header::HeaderName, reqwest::header::HeaderValue)],
+        bytes: &[u8],
+    ) -> Result<(), String> {
         let source = UploadSource::Bytes(Arc::from(bytes));
         super::metrics::record(super::metrics::Event::Put);
-        let _ = relay_transfer::put_presigned(
+        let uploaded = relay_transfer::put_presigned(
             &self.transfer,
-            &upload.url,
-            &headers,
+            url,
+            headers,
             &source,
             bytes.len() as u64,
             &|_, _| {},
         )
-        .await;
+        .await
+        .map_err(|failed| failed.message)?;
+        let status = uploaded.status;
+        if status.is_redirection() {
+            return Err(format!(
+                "direct R2 upload unexpected redirect HTTP {status}"
+            ));
+        }
+        relay_transfer::validate_presigned_url(self.admission.relay.as_str(), &uploaded.final_url)?;
+        if !status.is_success() {
+            return Err(format!("direct R2 upload HTTP {status}"));
+        }
         Ok(())
     }
 }

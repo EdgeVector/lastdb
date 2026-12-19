@@ -38,7 +38,7 @@ impl DevGenesisJournal {
         if !Self::qualify_first_file(root).await? {
             return Err("cannot qualify a delayed first-file readback".into());
         }
-        let (relay, bucket, _) = runner_scope(root)?;
+        let runner = runner_scope(root)?;
         let journal = Self::load(&root.join("direct-r2-genesis.json"))?.ok_or("no baseline")?;
         let first = Host::boot_for_restore(root).await?;
         let result = async {
@@ -51,14 +51,14 @@ impl DevGenesisJournal {
                 scope.owner(),
                 &binding.owner_locator,
                 DatabaseId::from_hex(binding.database).map_err(|_| "invalid fixture database")?,
-                "https://sync-dev.lastdb.com",
+                &runner.read_origin,
             )?;
             let run = Exchange {
                 advance_snapshot,
                 seed: &seed,
                 database: binding.database,
-                relay,
-                bucket: &bucket,
+                relay: runner.relay,
+                bucket: &runner.bucket,
                 permit,
             };
             run.exchange(&first, root, &edit).await

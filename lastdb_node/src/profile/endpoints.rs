@@ -246,6 +246,14 @@ pub fn mailbox_origin_for(env: Environment) -> &'static str {
     }
 }
 
+#[must_use]
+pub fn direct_r2_read_origin_for(env: Environment) -> &'static str {
+    match env {
+        Environment::Dev => super::dev_endpoints::get().map_or("", |d| d.direct_r2_read_origin),
+        Environment::Prod => "",
+    }
+}
+
 /// Field and rule that caused the runtime DEV config to be discarded.
 ///
 /// `None` when that config was absent or accepted. The text names a field and
