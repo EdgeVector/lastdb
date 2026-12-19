@@ -70,6 +70,8 @@ pub(in crate::log_sync) struct ReadEntry {
     pub(in crate::log_sync) entry: SignedEntry,
     /// Stored JSON byte length when returned inline; `0` when unpacked from a segment blob.
     pub(in crate::log_sync) inline_bytes: u64,
+    /// Last position of the containing segment, or this entry for inline storage.
+    pub(in crate::log_sync) stored_through: u64,
 }
 
 /// One page of a `log.read`.
@@ -77,8 +79,8 @@ pub(in crate::log_sync) struct Page {
     /// The entries in stream order, those of a segment in its place.
     pub(in crate::log_sync) entries: Vec<ReadEntry>,
     pub(in crate::log_sync) cursor: Option<String>,
-    /// The digests of the segment blobs that held entries of this page.
-    pub(in crate::log_sync) segments: Vec<String>,
+    /// Last position and digest of each segment on this page.
+    pub(in crate::log_sync) segments: Vec<(u64, String)>,
     /// Blobs named by the omitted prefix of the first segment. That segment
     /// can remain stored when a snapshot ends inside it.
     pub(in crate::log_sync) omitted_named: BTreeSet<String>,
@@ -169,6 +171,7 @@ impl RelayClient {
                 ReadItem::Entry { entry } => {
                     let inline_bytes = entry.frame().len() as u64;
                     page.entries.push(ReadEntry {
+                        stored_through: entry.header().seq,
                         entry: *entry,
                         inline_bytes,
                     });
@@ -187,15 +190,17 @@ impl RelayClient {
                             page.entries.push(ReadEntry {
                                 entry,
                                 inline_bytes: 0,
+                                stored_through: segment.last_seq,
                             });
                         } else {
                             page.omitted_unknown |= entry.needs_newer().is_some()
                                 || entry.not_understood_label().is_some();
-                            page.omitted_named
-                                .extend(named_blobs(&entry).iter().map(|id| id.to_hex()));
+                            page.omitted_named.extend(
+                                named_blobs(&entry).iter().map(mutation_log::Hex32::to_hex),
+                            );
                         }
                     }
-                    page.segments.push(segment.blob_id);
+                    page.segments.push((segment.last_seq, segment.blob_id));
                     // A frame of a format this build does not know: the stream waits there, as
                     // at an item of an unknown kind.
                     if let Some(format) = opened.stopped_at_format {

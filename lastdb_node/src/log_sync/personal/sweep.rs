@@ -104,8 +104,7 @@ pub(super) async fn run(
     }
     match outcome {
         Ok(Pass::Done(status)) => {
-            state::clear_due(ctx);
-            state::record_last(ctx, &status);
+            state::finish(ctx, client, &status);
             tracing::info!(target: "lastdbd::log_sync", seq = ?status.seq, files = ?status.cloud_files, dropped = ?status.dropped_files, "sweep done");
             match &request {
                 Some(nonce) => SWEEP.finish(
@@ -315,7 +314,9 @@ async fn pass(
     let Some(tail) = read_tail(ctx, client, target, turn.tail.take()).await? else {
         return Ok(Pass::Again);
     };
+    state::resume_candidates(ctx, client, head.entry_id, &mut turn.candidates);
     candidates::cache(ctx, client, turn, target, &listed).await?;
+    state::remember_candidates(ctx, client, &turn.candidates)?;
     if turn.trimmed_seq != Some(head.seq) {
         if !trim_before_sweep(ctx, client, head.seq).await? {
             return Ok(Pass::Again);

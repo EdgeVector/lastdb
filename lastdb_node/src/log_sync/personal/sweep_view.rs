@@ -218,7 +218,9 @@ impl TailReader<'_, '_> {
                     stream.row()
                 ));
             }
-            self.tail.named.extend(page.segments);
+            self.tail
+                .named
+                .extend(page.segments.into_iter().map(|(_, digest)| digest));
             self.tail.named.extend(page.omitted_named);
             if page.entries.is_empty() {
                 if let Some(advance) = page.cursor.filter(|c| {

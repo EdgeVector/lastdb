@@ -167,8 +167,8 @@ async fn add_previous_files(
     Ok(())
 }
 
-/// Scan only the interval since the previous signed snapshot. A page that crosses
-/// the new boundary is left out because its last segment may survive trimming.
+/// Scan only the interval since the previous signed snapshot. The boundary can
+/// fall inside a page or a segment. Retire only whole storage items.
 async fn scan(
     capture: &Capture<'_, '_>,
     stream: &RelayStream,
@@ -204,14 +204,18 @@ async fn scan(
                 stream.row()
             ));
         }
-        let whole_page = page
-            .entries
-            .last()
-            .is_some_and(|e| e.entry.header().seq <= through.seq);
-        if whole_page {
-            candidates.extend(page.segments);
+        if page
+            .segments
+            .first()
+            .is_some_and(|(end, _)| *end <= through.seq)
+        {
             candidates.extend(page.omitted_named);
         }
+        candidates.extend(
+            page.segments
+                .into_iter()
+                .filter_map(|(end, digest)| (end <= through.seq).then_some(digest)),
+        );
         for item in page.entries {
             if pos.seq >= through.seq {
                 break;
@@ -229,8 +233,12 @@ async fn scan(
                         hash: Some(hash),
                         time: Some(time),
                     };
-                    if whole_page {
-                        candidates.extend(named_blobs(&item.entry).iter().map(|id| id.to_hex()));
+                    if item.stored_through <= through.seq {
+                        candidates.extend(
+                            named_blobs(&item.entry)
+                                .iter()
+                                .map(mutation_log::Hex32::to_hex),
+                        );
                     }
                 }
                 EntryCheck::InvalidMember(reason) => {
