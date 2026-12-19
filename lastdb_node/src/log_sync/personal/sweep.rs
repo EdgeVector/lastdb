@@ -235,6 +235,18 @@ fn other_heads(ctx: &Ctx<'_>, streams: &[RelayStream], fence_members: bool) -> V
         .collect()
 }
 
+async fn reload_member_streams(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    head_id: EntryId,
+) -> Result<Option<Vec<RelayStream>>, String> {
+    let streams = client.all_streams(&ctx.database_id).await?;
+    let same = snapshot_head(ctx, client, &streams)
+        .await?
+        .is_some_and(|(reloaded, _)| reloaded.entry_id == head_id);
+    Ok(same.then_some(streams))
+}
+
 async fn pass(
     ctx: &Ctx<'_>,
     counter: &mut Counter<'_>,
@@ -257,16 +269,11 @@ async fn pass(
         return Ok(Pass::NotDue);
     };
     if !fence_members && candidates::covers_member(ctx, &snapshot) {
-        // A covered member stream may hold segments or files from a former write
-        // or hosted-proposal grant even when the local grant book lacks it.
         fence_members = true;
-        streams = client.all_streams(&ctx.database_id).await?;
-        let Some((reloaded, _)) = snapshot_head(ctx, client, &streams).await? else {
+        let Some(reloaded) = reload_member_streams(ctx, client, head.entry_id).await? else {
             return Ok(Pass::Again);
         };
-        if reloaded.entry_id != head.entry_id {
-            return Ok(Pass::Again);
-        }
+        streams = reloaded;
     }
     let active = |due: &state::Due| head.seq >= due.seq && due.relay == known::origin(&client.base);
     if !turn.asked && !turn.due.is_some_and(active) {
@@ -325,16 +332,7 @@ async fn pass(
         tail: &tail,
         listed: &listed,
     };
-    let dead: Vec<String> = turn
-        .candidates
-        .as_ref()
-        .ok_or("missing sweep candidates")?
-        .1
-        .iter()
-        .filter(|digest| listed.contains_key(digest.as_str()))
-        .filter(|digest| !seen.needs(digest.as_str()))
-        .cloned()
-        .collect();
+    let dead = candidates::dead(&turn.candidates, &listed, &seen)?;
     if dead.is_empty() {
         let mut status = seen.status();
         status.dropped_files = Some(counter.files);

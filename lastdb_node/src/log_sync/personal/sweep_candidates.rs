@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use mutation_log::{named_blobs, EntryId, SignedEntry, SnapshotBody, SnapshotThrough, StreamHead};
 
 use super::super::sweep_verify::{verify_entry, EntryCheck, Position};
-use super::super::sweep_view::manifest_of;
+use super::super::sweep_view::{manifest_of, Seen};
 use super::super::Ctx;
 use super::SweepTurn;
 use crate::log_sync::relay::{LogReadError, RelayClient, StreamHead as RelayStream};
@@ -30,6 +30,22 @@ pub(super) fn covers_member(ctx: &Ctx<'_>, snapshot: &SnapshotBody) -> bool {
         .through
         .iter()
         .any(|at| at.seq > 0 && at.stream_id(owner).signer != owner)
+}
+
+/// Listed candidate digests no longer needed by the current snapshot or its tail.
+pub(super) fn dead(
+    candidates: &Option<(EntryId, BTreeSet<String>)>,
+    listed: &BTreeMap<String, u64>,
+    seen: &Seen<'_>,
+) -> Result<Vec<String>, String> {
+    Ok(candidates
+        .as_ref()
+        .ok_or("missing sweep candidates")?
+        .1
+        .iter()
+        .filter(|digest| listed.contains_key(digest.as_str()) && !seen.needs(digest.as_str()))
+        .cloned()
+        .collect())
 }
 
 /// Capture replacement evidence once before the first trim in this sweep.
