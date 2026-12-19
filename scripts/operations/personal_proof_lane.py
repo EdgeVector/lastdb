@@ -34,7 +34,9 @@ from personal_proof_status import status_lines, swept
 from personal_proof_steps import gamma_create
 from personal_proof_uplink import home_with_file
 
-LANE_BYTES_PER_SECOND = 24 * 1024
+# The relay throttles the initial log segment too. Its 1.55 MB upload
+# must finish within the client's 30 s wait for an answer after sending.
+LANE_BYTES_PER_SECOND = 64 * 1024
 LANE_FILE_BYTES = 500_000
 LANE_RECORDS = 32
 SLOW_UPLOAD_MS = 5000
@@ -155,8 +157,8 @@ def prove_lane(args):
         return {"cut": cut, "head": head, "replayed": restored["replayed"], "slow_uploads_ms": slow,
                 "files_done_first": first, "files_done_second": second, "secs": round(seconds)}
     except Exception:
-        print("Completed relay uploads:", [line.split("upload_ms=")[1] for line in relay.lines()
-                                           if "upload_ms=" in line][-12:], flush=True)
+        print("Completed relay uploads:", [line for line in relay.lines()
+                                           if re.fullmatch(r"relay upload_bytes=\d+ upload_ms=\d+", line)][-12:], flush=True)
         for device in (w, x, y):
             print(f"{device.name} sync status: {device.sync_status()}", flush=True)
             print("\n".join(device.warnings()), flush=True)
