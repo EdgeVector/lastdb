@@ -334,6 +334,11 @@ impl Directory {
             disk(file.write_all(bytes))?;
             disk(file.sync_all())?;
             self.check()?;
+            // A user may have saved an edit while the replacement was syncing.
+            // New files already use NOREPLACE below.
+            if expected.is_some() && self.read(name)?.as_deref().map(Vec::as_slice) != expected {
+                return Err(io::Error::other(CHANGED_ERR));
+            }
             let rflags = expected.map_or(fs::RenameFlags::NOREPLACE, |_| fs::RenameFlags::empty());
             disk(fs::renameat_with(
                 &self.file,

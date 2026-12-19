@@ -205,8 +205,16 @@ On the main local LastDB home, setup and app installs or upgrades register
 three built-in skills in the personal skill directories for Codex and Claude
 Code. `lastdb-apps` discovers workflow skills from the current app releases.
 `lastdb-data` covers selecting databases and reading records by key.
-`lastdb-dev` covers isolated development and release preflight. Setup
-preserves existing skill files at these paths.
+`lastdb-dev` covers isolated development and release preflight.
+
+Setup and app installs fill missing files. After a successful manual or
+automatic LastDB upgrade, the new CLI refreshes each unmodified built-in
+under `~/.agents/skills` and `~/.claude/skills` independently. It recognizes
+older bundled copies by their exact content. New copies carry the build and
+a checksum in a Markdown comment. The updater leaves local edits in place
+and skips files it cannot recognize. To resume updates, move your
+edited `SKILL.md` aside and run `lastdb setup` to install the bundled copy.
+The updater leaves symlinks and app-provided workflows alone.
 
 ## Publish a release
 

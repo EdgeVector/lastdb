@@ -277,9 +277,9 @@ def step_good(host, base, good, note, results):
     results.extend(f"  {line}" for line in timing)
 
 
-def new_host():
+def new_host(*, default_home=False):
     """A fresh home with its own apps root, so `lastdb upgrade` finds the apps of this home."""
-    host = Host()
+    host = Host(default_home=default_home)
     host.apps = host.root / "apps"
     host.env["LASTDB_APPS_ROOT"] = str(host.apps)
     return host
@@ -343,14 +343,30 @@ def cmd_run(args):
     except BaseException:
         summary("### Upgrade and installed apps: FAILED\n\n" + "\n".join(f"- {r}" for r in results))
         raise
-    host = new_host()
+    host = new_host(default_home=True)
     try:
         host.prepare()
         note = step_current(host, args.base, results)
+        stock = host.root / ".agents/skills/lastdb-data/SKILL.md"
+        edited = host.root / ".claude/skills/lastdb-data/SKILL.md"
+        missing = host.root / ".agents/skills/lastdb-dev/SKILL.md"
+        legacy = host.root / ".claude/skills/lastdb-dev/SKILL.md"
+        original = stock.read_bytes()
+        local = edited.read_bytes().replace(b"\n# ", b"\nLocal instructions\n\n# ", 1)
+        require(local != original, "could not edit the installed skill")
+        edited.write_bytes(local)
+        legacy.write_bytes(legacy.read_bytes().rsplit(b"\n<!-- LastDB ", 1)[0])
+        missing.unlink()
         if args.next_format is not None:
             prove_format_guard(host, args.base, args.good, args.next_format, note, results)
         step_bad(host, args.base, args.bad, note, results)
+        require(stock.read_bytes() == original and edited.read_bytes() == local and not missing.exists(),
+                "a refused upgrade changed agent skills")
         step_good(host, args.base, args.good, note, results)
+        version = version_of(host, args.good).encode()
+        require(all(version in path.read_bytes() for path in (stock, legacy, missing)) and edited.read_bytes() == local,
+                "skill refresh or local edit preservation failed")
+        results.append("The CLI refreshed stock and legacy skills, restored a missing one and kept the edited copy.")
     except BaseException:
         host.diagnostics()
         summary("### Upgrade and installed apps: FAILED\n\n" + "\n".join(f"- {r}" for r in results))
