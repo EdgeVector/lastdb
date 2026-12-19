@@ -10,7 +10,6 @@ import sys
 import tempfile
 import time
 
-from launchd_labels import label_for
 from node_updater_cleanup import OwnedCleanup
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -203,18 +202,24 @@ def running_build(sock, *, legacy=False):
 
 
 class Host:
-    def __init__(self):
+    def __init__(self, *, default_home=False):
         require(os.environ.get("GITHUB_ACTIONS") == "true", "the updater operation runs only in CI")
         require(sys.platform == "darwin", "the updater proof runs on macOS, the one release target")
-        self.owned_cleanup = OwnedCleanup()
         self.root = Path(tempfile.mkdtemp(prefix="lu-", dir="/tmp")).resolve()
-        self.home = self.root / "home"
+        try:
+            self.owned_cleanup = OwnedCleanup(self.root if default_home else None)
+        except BaseException:
+            self.root.rmdir()
+            raise
+        self.home = self.root / (".lastdb" if default_home else "home")
         self.owned_cleanup.bind(self.root, self.home)
         try:
             self.home.mkdir()
             keep_lastdb = ("LASTDB_DEV_ENVIRONMENTS_JSON", "LASTDB_DEV_ENVIRONMENTS_FILE")
             self.env = {k: v for k, v in os.environ.items()
                         if k in keep_lastdb or not k.startswith(("LASTDB", "FOLD"))}
+            if default_home:
+                self.env["HOME"] = str(self.root)
             # Registry reads also write a signed-list cache. Keep that real
             # client state inside the owned root, separate from the optional
             # poll job's HOME-based state directory.
@@ -311,7 +316,8 @@ class Host:
                     print(f"== {name}")
                     print("\n".join(path.read_text(errors="replace").splitlines()[-40:]))
             print("== home top level:", sorted(p.name for p in self.home.iterdir()) if self.home.is_dir() else "missing")
-            done = self.manager("/bin/launchctl", "print", f"gui/{os.getuid()}/{label_for(LABEL, self.home)}")
+            label = self.owned_cleanup.labels[LABEL][-1]
+            done = self.manager("/bin/launchctl", "print", f"gui/{os.getuid()}/{label}")
             print(f"== launchctl print: exit {done.returncode}; raw environment output omitted")
         except Exception as error:
             print(f"diagnostics unavailable: {type(error).__name__}; original failure retained")

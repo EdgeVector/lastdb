@@ -196,6 +196,11 @@ fn after(home: &Path, args: &AfterArgs) -> UpgradeStepReply {
             return with_pid(answer("soak", false, format!("soak: {e}")));
         }
     }
+    // The driver can still be the old CLI. Only the verified destination
+    // has the new skills. Recovery checks use --readable and skip this.
+    if args.must_differ && args.apps && !args.readable {
+        crate::agent_skill_setup::refresh_after_upgrade(home);
+    }
     with_pid(answer(
         "ok",
         true,
