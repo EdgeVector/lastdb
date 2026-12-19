@@ -117,12 +117,14 @@ impl RelayClient {
         database_id: &str,
         segment: &SegmentAppend,
         entries: &[&SignedEntry],
-    ) -> Result<(u64, u64), String> {
+    ) -> Result<(u64, u64), CallError> {
         let request = LogAppendRequest::segment(database_id.to_owned(), segment.clone());
-        let answer = self.call::<LogAppend>(&request).await?;
+        let (answer, _) = self.call_tracked::<LogAppend>(&request).await?;
         let (stored, duplicate) = append_counts(answer, entries.len() as u64);
         if let Some(usage) = &self.usage {
-            usage.entries_accepted(database_id, entries, stored.saturating_add(duplicate), true)?;
+            usage
+                .entries_accepted(database_id, entries, stored.saturating_add(duplicate), true)
+                .map_err(CallError::text)?;
         }
         Ok((stored, duplicate))
     }
