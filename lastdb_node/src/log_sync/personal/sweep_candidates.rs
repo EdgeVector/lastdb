@@ -123,7 +123,9 @@ pub(super) async fn capture(
     for at in snapshot.through.iter().filter(|at| at.seq > 0) {
         let id = at.stream_id(owner);
         if !fence_members && id.signer != owner {
-            return Ok(BTreeSet::new());
+            // Only inline, fileless proposals can be outside the fence. Their
+            // positions contribute no files and don't invalidate owner evidence.
+            continue;
         }
         if id.signer == owner && id.stream == ctx.snapshot_device {
             return Err("a snapshot cannot cover its own stream".into());
