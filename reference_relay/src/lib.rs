@@ -44,7 +44,7 @@ use relay_protocol::Route;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
-use blob_api::{blob_get, blob_put};
+use blob_api::{blob_get, blob_put, log_put};
 use blob_http::{blob_bytes, blob_upload};
 use blob_sweep::{blob_drop, blob_list};
 use handlers::{log_append, log_changed, log_read, log_streams, AppState};
@@ -108,6 +108,9 @@ struct Cli {
     /// serve ranges. Only the proof uses it.
     #[arg(long)]
     download_ignore_range: bool,
+    /// Match hosted relay behavior for submit-only `blob.drop` member fencing.
+    #[arg(long)]
+    hosted_log_put: bool,
 }
 
 /// Run the independent reference-relay program with its full CLI.
@@ -186,6 +189,7 @@ async fn serve(
         download_slow_connections: cli.download_slow_connections,
         downloads_seen: std::sync::atomic::AtomicU64::new(0),
         download_ignore_range: cli.download_ignore_range,
+        hosted_log_put: cli.hosted_log_put,
     });
     let refusals = refusal::Refusals::parse(&cli.refuse_first)?;
     let app = protocol_routes(Router::new())
@@ -234,6 +238,10 @@ fn protocol_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
         .route(
             path(Route::BlobPut),
             post(blob_put).layer(middleware::from_fn(run_detached)),
+        )
+        .route(
+            relay_protocol::CLOUD_LOG_PUT_PATH,
+            post(log_put).layer(middleware::from_fn(run_detached)),
         )
         .route(path(Route::BlobGet), post(blob_get))
         .route(path(Route::BlobList), post(blob_list))

@@ -10,7 +10,9 @@ import time
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from shared_database_proof import Member, converge, dump, wait  # noqa: E402
-from shared_proof_relay import enroll_publisher, prove_cleaned, require_dev_account_scope, stream_head  # noqa: E402
+from shared_proof_relay import (  # noqa: E402
+    enroll_publisher, held_entries, prove_cleaned, require_dev_account_scope, stream_head,
+)
 from shared_proof_restore import cli  # noqa: E402
 from record_runs import definition, require  # noqa: E402
 import v1_records as v1  # noqa: E402
@@ -182,6 +184,10 @@ def main():
         settled = wait("publisher to settle the receiver proposal", proposal_status, WAIT_SECONDS)
         require(settled == "published", f"receiver proposal was {settled!r}, expected published")
         converge((pub, receiver), "receiver-write", "accepted", receiver.key, receiver.key)
+        if os.environ.get("LASTDB_HOSTED_LOG_PUT") == "1":
+            _, receiver_segments = held_entries(relay, receiver, db)
+            require(bool(receiver_segments),
+                    "expected submit-only receiver proposal to be stored in a hosted segment")
         outcomes["initial_snapshot"] = {"sequence": snapshot_seq, "streams": published["streams"],
                                          "reclaim": reclaim}
         outcomes["receiver"] = {"installed_snapshot_sequence": installed["seq"],
@@ -240,6 +246,10 @@ def main():
                 print(f"{member.name}: owned node cleanup failed: {error}", file=sys.stderr)
     try:
         outcomes["relay_http_metrics"] = collect_metrics(args.metrics_prefix)
+        if os.environ.get("LASTDB_HOSTED_LOG_PUT") == "1":
+            routes = outcomes["relay_http_metrics"]["routes"]
+            require(routes.get("/relay/v5/log/put", 0) > 0,
+                    f"expected /relay/v5/log/put calls in relay metrics: {routes!r}")
     except Exception as error:  # noqa: BLE001 missing/truncated measurement is a proof failure
         cleanup_failure = cleanup_failure or error
         print(f"relay HTTP metric verification failed: {error}", file=sys.stderr)
