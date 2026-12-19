@@ -532,7 +532,15 @@ the entry is appended).
   the index accounts for exactly the listed attachments and verifies each reconstructed
   value before installing the database. Files predating sync or lacking a usable upload
   are sent once as encrypted file rows through the same file route. A missing attachment
-  prevents publication and cleanup. The existing signed snapshot entry, blob routes
+  prevents publication and cleanup. Before trimming, the owner reads the encrypted
+  index back, checks its digest, opens it and verifies the file paths, lengths
+  and exact attachment references. The owner collects replacement evidence
+  across consecutive signed snapshots before trimming their entries.
+  For a changed retry, an opaque upload ID can bind a local encrypted
+  receipt for interrupted snapshot files. It can be used only once a later
+  signed snapshot replaces this one. The normal head checks and protections
+  for the newest files and subsequent writes still apply.
+  The existing signed snapshot entry, blob routes
   and database permissions stay unchanged.
 - **A relay must:** accept the kind from the owner, derive the stream head
   from it like any entry, and accept `blob.put` of the files. An entry parser that
@@ -691,8 +699,10 @@ for compatibility with older relays.
   are released from the owner's stored bytes once. A digest with no committed record
   is counted as `absent`, is not an error, and its pending record is left alone.
 - **After the step** the relay deletes the stored objects for good (every version; a
-  hide marker is not a delete). An object that could not be deleted is logged; it is no
-  longer charged.
+  hide marker is insufficient). A hosted relay records the precise keys in
+  the same transaction as the drop. It attempts deletion immediately, then
+  retries after outstanding upload permissions and in-flight transfers have
+  had time to expire. Released bytes stay off the owner's bill.
 - Response `{ "dropped", "released_bytes", "absent" }`.
 
 **Why the heads are a condition.** A device can publish a log while another
@@ -710,6 +720,10 @@ next `blob.list` no longer has it, with the length the earlier listing gave.
 **`blob.put` and the pending record.** A relay that keeps a record of an upload that
 began keeps it from begin to commit only: begin writes it only while the digest is not
 committed, and the commit deletes it in the same step that records the blob.
+When a retry replaces a pending upload with a new storage key, the hosted relay
+records the old key for cleanup in the same step. The old key must be detached
+from both pending and committed records before deletion. A listing alone
+never authorizes deletion.
 
 **The reference relay** serves both routes with the same answers. It keeps no stored
 bytes counter. A drop holds the lock that `log.append` holds for its whole call, so

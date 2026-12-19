@@ -49,7 +49,7 @@ from personal_proof_snapshot import last_record  # noqa: E402
 from personal_proof_trim import relay_post  # noqa: E402
 import v1_records as v1  # noqa: E402
 from personal_proof_read import snapshot_visible  # noqa: E402
-from personal_proof_status import sweep_now  # noqa: E402
+from personal_proof_status import snapshot_object, sweep_now  # noqa: E402
 from harness import parse_accepted_home, read_home_marker  # noqa: E402
 from record_runs import definition, require, system_seed  # noqa: E402
 from shared_proof_relay import enroll_publisher  # noqa: E402
@@ -148,6 +148,18 @@ def verify_attachment(relay, a, b, before, original, out):
     return {"original_upload_reused": True, "restored_bytes": len(original), "storage_checked": relay.deployed}
 
 
+def verify_replacements(relay, device, old):
+    """After successive published snapshots, read the actual remote inventory again."""
+    held = list_blobs(relay, device, node_hex(device))
+    current = snapshot_object(device)["manifest_blob_id"]
+    require(current in held and not old.intersection(held), "incorrect manifest retained after cleanup")
+    for item in last_record(device)["manifest"]["files"]:
+        require(held.get(item["blob_id"]) == item["bytes"], "cleanup removed a current snapshot file")
+    require(not any(device.log_dir().glob("snapshot-pending-v1-*")), "completed snapshot left retry state")
+    require(not any(device.store_dir().glob(".snapshot-files-*")), "completed snapshot left staged files")
+    print("   Verified all three previous manifests retired and every current file retained", flush=True)
+
+
 def prove(args, relay, out):
     report, state = {}, {}
     proof = SimpleNamespace(daemon=args.proof_daemon, cli=args.cli, revision=args.revision)
@@ -176,6 +188,7 @@ def prove(args, relay, out):
         wait("A to upload the attachment before the snapshot", a.synced_up)
         before = list_blobs(relay, a, node_hex(a))
         first = publish(args, relay, a, state, "published-1")
+        older = {snapshot_object(a)["manifest_blob_id"]}
         report["publish"] = {"seq": first, "relay_snapshots": snapshot_seqs(args, relay)}
         print(f"1. A wrote {len(state)} records and published snapshot {first}; the relay holds the snapshot "
               f"entry {first}", flush=True)
@@ -215,6 +228,7 @@ def prove(args, relay, out):
         # 4. A snapshot of a newer layout needs a newer LastDB.
         ask(a, LATER_LAYOUT)
         later = publish(args, relay, a, state, "published-later-layout")
+        older.add(snapshot_object(a)["manifest_blob_id"])
         unask(a, LATER_LAYOUT)
         fresh = Device("device-fresh", normal, out, relay)
         devices.append(fresh)
@@ -229,6 +243,7 @@ def prove(args, relay, out):
         print(f"4. A published snapshot {later} naming a later layout marker; a fresh device of the normal build "
               f"refused to restore it and installed nothing: {line}", flush=True)
         ordinary = publish(args, relay, a, state, "published-again")
+        older.add(snapshot_object(a)["manifest_blob_id"])
         report["needs_newer"]["next_seq"] = ordinary
 
         # 5. Rollback.
@@ -243,6 +258,7 @@ def prove(args, relay, out):
         expect(state, BETA, "while-c-away", "later")
         newest = publish(args, relay, a, state, "published-while-c-away")
         sweep_now(a)
+        verify_replacements(relay, a, older)
         wait("the relay to trim past C's position", lambda: floors(args, relay).get(a.device_id(), 0) > floor_before or None)
         claimed = newest + 1000
         ask(c, KNOWN_SNAPSHOT, str(claimed))

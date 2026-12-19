@@ -112,6 +112,7 @@ def prove_lane(args):
         require(any(line.startswith("Snapshot uploading: uploaded ") for line in lines), f"status: {lines!r}")
         first = write_during_upload(relay, w, x, ["l1", "l2", "l3"], "during-first")
         w.crash()
+        require(len(list(w.log_dir().glob("snapshot-pending-v1-*"))) == 1, "no unique retry plan after interruption")
         w.start()
 
         # The restart finds the request and freezes a new cut. Nothing was added since the kill.
@@ -123,6 +124,8 @@ def prove_lane(args):
         wait("W to upload", w.synced_up, seconds=60)
         # The lane then asks the relay to drop what the snapshot covers, and the next turns sweep.
         swept(w, 1)
+        require(not any(w.log_dir().glob("snapshot-pending-v1-*")), "retry plan remained after publication")
+        require(not any(w.store_dir().glob(".snapshot-files-*")), "snapshot staging remained after restart")
 
         # What the snapshot says, and what the relay holds.
         seq, entry = newest_snapshot_entry(relay, w.database)

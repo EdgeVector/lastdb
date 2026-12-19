@@ -651,6 +651,22 @@ acknowledge.
 - `log-sync/<database>/attachment-hints/` holds expendable, encrypted references
   to acknowledged uploads. Missing hints can cause an extra file upload.
   Hints never authorize deletion and never enter the snapshot.
+- Before uploading, LastDB saves an encrypted retry plan under
+  `log-sync/<database>/snapshot-pending-v1-<digest>`. It binds the plan to
+  this database, its creation entry and the relay. An identical retry reuses
+  the manifest and encrypted indexes. A changed database gets a fresh plan.
+  Successful publication clears the plan. The plan cannot authorize deletion.
+- If an interrupted upload is replaced by a different cut, LastDB checks
+  the earlier stream positions and the committed lengths and digests of
+  previously absent snapshot objects. It excludes file attachments. The
+  unique upload ID in the new signed manifest can be the digest of an
+  encrypted local receipt for these objects, `snapshot-replaced-v1-<digest>`.
+  Only a subsequent covering snapshot can use that receipt to retire them,
+  after saving the evidence and excluding the live snapshot and its tail.
+- A private `.snapshot-files-<uuid>` directory holds temporary file data.
+  Its writer locks a marker tied to the directory's name and filesystem
+  identity. A later snapshot can reclaim the directory after an interruption
+  only when that marker matches and the lock is available.
 - A signed `snapshot` entry that names the manifest and, for each device
   stream, the last entry the files hold. Those positions are the head rows as
   they were at the same instant.
@@ -661,10 +677,10 @@ acknowledge.
   that states both sizes: a file the snapshot cannot carry is never accepted.
 - A restore installs the files with no store open, checks that the head rows
   equal the positions in the entry, and reads each stream after its position.
-- The relay keeps one snapshot. After a snapshot is named, the node asks the
-  relay to drop the entries it covers and the older snapshot entries, and then
-  to drop every stored file that this snapshot and the entries after it do not
-  name. The relay then holds what the store holds.
+- Before trimming covered entries, LastDB reads and checks the current
+  manifest and its encrypted attachment index. It saves the objects that
+  verified earlier snapshots, bound receipts and covered entries named. Only these objects
+  can be retired, and the current snapshot and later entries take priority.
 
 ## Names
 

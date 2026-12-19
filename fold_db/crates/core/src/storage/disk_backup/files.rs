@@ -11,21 +11,26 @@ use std::io::Write;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
+#[path = "stage_lease.rs"]
+mod lease;
+
 pub(super) const BATCH_BYTES: usize = 16 << 20;
 pub(super) const BATCH_ROWS: usize = 1024;
 
 pub(super) struct Stage {
     path: PathBuf,
+    _lease: File,
     _space: SpaceReservation,
 }
 
 impl Stage {
     fn create(parent: &Path, bytes: u64) -> StorageResult<Self> {
+        lease::reclaim(parent);
         let space = reserve_space(parent, &SpacePolicy::default(), bytes).map_err(map)?;
-        let path = parent.join(format!(".snapshot-files-{}", uuid::Uuid::new_v4()));
-        admit::create_private_dir(&path)?;
+        let (path, guard) = lease::create(parent)?;
         Ok(Self {
             path,
+            _lease: guard,
             _space: space,
         })
     }
@@ -54,6 +59,7 @@ pub(super) fn capture(
         .ok_or_else(|| StorageError::invalid("snapshot data root"))?;
     let main_frontier = physical.home.current_root().frontier();
     let Some(bytes) = local_file_ref::snapshot_budget(data, content_key, main_frontier)? else {
+        lease::reclaim(data);
         return Ok(None);
     };
     let stage = Stage::create(data, bytes)?;

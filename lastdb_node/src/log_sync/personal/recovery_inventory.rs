@@ -82,8 +82,17 @@ pub(super) async fn previous_manifest(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     head: &mutation_log::SnapshotBody,
+    pending: Option<&super::snapshot_pending::Plan>,
 ) -> Result<Manifest, String> {
     let digest = head.manifest_blob_id.to_hex();
+    if let Some(plan) = pending {
+        let raw = plan.list.upload_bytes()?;
+        if raw.len() as u64 == head.manifest_bytes
+            && app_identity_crypto::hex_lower(&Sha256::digest(&raw)) == digest
+        {
+            return Ok(plan.list.clone());
+        }
+    }
     if let Some(last) = super::snapshot_state::load_last(&ctx.host.home, &ctx.database_id)? {
         let raw = last.manifest.upload_bytes()?;
         if raw.len() as u64 == head.manifest_bytes
@@ -142,6 +151,7 @@ pub(super) async fn include(
     client: &RelayClient,
     previous: Option<&mutation_log::SnapshotBody>,
     files: &mut Vec<FileEntry>,
+    pending: Option<&super::snapshot_pending::Plan>,
 ) -> Result<Vec<u8>, String> {
     let default = ctx.host.owned.default_id();
     if ctx.database_id != default {
@@ -149,7 +159,7 @@ pub(super) async fn include(
     }
     let key = &ctx.identity.signing_key;
     let (mut rows, mut bytes) = if let Some(head) = previous {
-        let list = previous_manifest(ctx, client, head).await?;
+        let list = previous_manifest(ctx, client, head, pending).await?;
         read_or_rebuild(client, default, key, &list).await?
     } else {
         (Inventory::new(), Vec::new())
@@ -185,12 +195,23 @@ pub(super) async fn include(
         let plain = Zeroizing::new(
             serde_json::to_vec(&rows).map_err(|_| "cannot encode recovery inventory")?,
         );
-        bytes = seal_to_key(
-            &key.verifying_key().to_bytes(),
-            binding(default).as_bytes(),
-            &plain,
-        )
-        .map_err(|_| "cannot seal recovery inventory")?;
+        let bound = binding(default);
+        let retry = pending.map(|p| p.recovery.as_slice()).unwrap_or_default();
+        let same = if retry.is_empty() {
+            false
+        } else {
+            let held = Zeroizing::new(
+                open_to_key(key, bound.as_bytes(), retry)
+                    .map_err(|_| "cannot open the pending recovery inventory")?,
+            );
+            held.as_slice() == plain.as_slice()
+        };
+        bytes = if same {
+            retry.to_vec()
+        } else {
+            seal_to_key(&key.verifying_key().to_bytes(), bound.as_bytes(), &plain)
+                .map_err(|_| "cannot seal recovery inventory")?
+        };
     }
     if bytes.len() as u64 > LIMIT || files.len() >= relay_protocol::MAX_MANIFEST_FILES {
         return Err("the recovery inventory does not fit the snapshot".into());

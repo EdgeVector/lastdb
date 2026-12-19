@@ -7,6 +7,7 @@ use mutation_log::{
     named_blobs, EntryId, Hex32, SignedEntry, SnapshotBody, StreamHead, StreamKind,
 };
 
+use super::attachment_index;
 use super::snapshot_manifest::Manifest;
 use super::snapshot_restore::fetch_manifest;
 use super::snapshot_state::SNAPSHOT;
@@ -49,6 +50,23 @@ pub(super) async fn manifest_of(
         snapshot.manifest_bytes,
     )
     .await
+}
+
+/// A listing cannot prove that the index opens and accounts for every file.
+/// Verify the current snapshot before retiring any history. This reads the
+/// index only, without downloading the referenced attachments.
+pub(super) async fn verify_attachments(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    list: &Manifest,
+) -> Result<(), String> {
+    if list.version == attachment_index::VERSION {
+        drop(
+            attachment_index::read(client, &ctx.database_id, ctx.sealer.content_key(), list)
+                .await?,
+        );
+    }
+    Ok(())
 }
 
 /// Read from the relay every entry after the positions of `snapshot`, up to the listed heads,
