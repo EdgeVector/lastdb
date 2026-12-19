@@ -90,6 +90,24 @@ pub(in crate::log_sync) struct Page {
     pub(in crate::log_sync) unsupported: bool,
 }
 
+impl Page {
+    /// Files from a skipped prefix are still live while the segment crosses the snapshot.
+    fn add_segment_entry(&mut self, entry: SignedEntry, from: u64, last_seq: u64) {
+        if entry.header().seq >= from {
+            self.entries.push(ReadEntry {
+                entry,
+                inline_bytes: 0,
+                stored_through: last_seq,
+            });
+        } else {
+            self.omitted_unknown |=
+                entry.needs_newer().is_some() || entry.not_understood_label().is_some();
+            self.omitted_named
+                .extend(named_blobs(&entry).iter().map(mutation_log::Hex32::to_hex));
+        }
+    }
+}
+
 impl RelayClient {
     /// Append a log segment of `entries`, consecutive entries of this node's stream, whose bytes
     /// the caller put on the relay as the blob the segment names. Answers `(stored, duplicate)`
@@ -186,19 +204,7 @@ impl RelayClient {
                         0
                     };
                     for entry in opened.entries {
-                        if entry.header().seq >= from {
-                            page.entries.push(ReadEntry {
-                                entry,
-                                inline_bytes: 0,
-                                stored_through: segment.last_seq,
-                            });
-                        } else {
-                            page.omitted_unknown |= entry.needs_newer().is_some()
-                                || entry.not_understood_label().is_some();
-                            page.omitted_named.extend(
-                                named_blobs(&entry).iter().map(mutation_log::Hex32::to_hex),
-                            );
-                        }
+                        page.add_segment_entry(entry, from, segment.last_seq);
                     }
                     page.segments.push((segment.last_seq, segment.blob_id));
                     // A frame of a format this build does not know: the stream waits there, as
