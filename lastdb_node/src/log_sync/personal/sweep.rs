@@ -1,8 +1,8 @@
 //! The sweep: drop only objects positively identified as replaced by a signed snapshot.
 //!
-//! Before trimming, identify the previous snapshot's files and the objects named by entries
-//! wholly covered by this snapshot. Keep anything the current snapshot or its retained tail
-//! names. Unnamed uploads and unproven history are left alone.
+//! Before trimming, verify the current attachment index and walk signed predecessors to
+//! identify replaced files and objects named by wholly covered entries. Keep anything the
+//! current snapshot or its retained tail names. Unproven history and unnamed uploads stay.
 //!
 //! The relay owns what is stored: `blob.list` is the truth. This node owns what is needed: the
 //! manifest that the newest `snapshot` entry names, and the entries after its positions, read
@@ -62,7 +62,8 @@ enum Pass {
 struct SweepTurn<'a> {
     due: Option<&'a state::Due>,
     asked: bool,
-    trimmed_seq: Option<u64>,
+    /// Exact signed snapshot already checked and trimmed in this turn.
+    trimmed: Option<EntryId>,
     /// The entries after the snapshot that an earlier pass read; the next pass reads on from them.
     tail: Option<Tail>,
     /// Replacement evidence captured before the trim removed its source entries.
@@ -176,7 +177,7 @@ async fn sweep(
     let mut turn = SweepTurn {
         due,
         asked,
-        trimmed_seq: None,
+        trimmed: None,
         tail: None,
         candidates: None,
     };
@@ -310,18 +311,20 @@ async fn pass(
             files: missing_files,
         });
     }
+    if turn.trimmed != Some(head.entry_id) {
+        super::sweep_view::verify_attachments(ctx, client, &list).await?;
+    }
     let target = (&streams[..], &head, &snapshot, fence_members);
     let Some(tail) = read_tail(ctx, client, target, turn.tail.take()).await? else {
         return Ok(Pass::Again);
     };
     state::resume_candidates(ctx, client, head.entry_id, &mut turn.candidates);
     candidates::cache(ctx, client, turn, target, &listed).await?;
-    state::remember_candidates(ctx, client, &turn.candidates)?;
-    if turn.trimmed_seq != Some(head.seq) {
+    if turn.trimmed != Some(head.entry_id) {
         if !trim_before_sweep(ctx, client, head.seq).await? {
             return Ok(Pass::Again);
         }
-        turn.trimmed_seq = Some(head.seq);
+        turn.trimmed = Some(head.entry_id);
     }
     let seen = Seen {
         seq: head.seq,

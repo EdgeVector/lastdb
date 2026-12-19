@@ -1,31 +1,15 @@
 //! Take a snapshot of the personal database, or of a shared database on an owner device, and
 //! name it on the relay. A shared database has one snapshot, on its own snapshot stream.
 //!
-//! A snapshot is the checkpoint of the signed log. It is the native files of the
-//! store, paused at one write boundary, and the stream positions that the store
-//! holds at that boundary. A new device installs the files and reads each stream
-//! after its position, so it does not replay the history.
-//!
-//! The steps, in the order that a crash leaves nothing half named:
-//!
-//! 1. Pause. The store holds its write gate, checks that every accepted write is
-//!    acknowledged by the relay and settled, pins the files, and reads the head
-//!    rows of the streams. No commit runs in between, so the cut is exact. This is the
-//!    only step that needs a quiet instant, and it runs inside a sync turn. The pinned
-//!    files and the positions stay valid however many writes follow.
-//!
-//! Steps 2 to 5 are slow and run in the snapshot lane (`snapshot_lane`), so entries are still
-//! sent and acknowledged and the other devices are still read while they run. Steps 6 and 7 run
-//! in later sync turns through the persisted sweep mark. The first
-//! snapshot of a home that held data before it began to capture runs them inside the turn,
-//! because the spool is not sent until that snapshot is named.
-//!
-//! 2. Hash the files of the cut.
-//! 3. Ask the relay what it holds (`blob.list`), upload each file of the manifest that it lacks
-//!    by digest and length, then the manifest. The relay is the truth for what is stored: a
-//!    record of this device is not asked.
-//! 4. Sign a `snapshot` entry on the snapshot stream and append it. Only now does the relay
-//!    name the snapshot.
+//! 1. Under the write gate, pin the store and each stream's position together once
+//!    accepted writes have settled. Later commits cannot change this cut.
+//! 2. Hash the record files and prepare the attachment references. Steps 2–5
+//!    run in the snapshot lane while sync continues. The first snapshot instead
+//!    runs inside its turn because it must precede the spool.
+//! 3. Save the encrypted retry plan. Ask the relay which files it holds, then
+//!    upload missing objects and the manifest. The plan never proves presence.
+//! 4. Sign and append the snapshot, or recognize the exact verified head when
+//!    the previous response was lost.
 //! 5. Verify: ask the relay again. Every file of the manifest and the manifest are there with
 //!    the right length, and one that is gone is uploaded again from the cut, which stays pinned
 //!    until here. Only then is the snapshot recorded as published. A sweep that ran before the
@@ -59,6 +43,7 @@ use super::snapshot_erase as erase_copy;
 use super::snapshot_known as known;
 use super::snapshot_lane as lane;
 use super::snapshot_manifest as manifest;
+use super::snapshot_pending;
 use super::snapshot_state::{
     clear_unverified, load_last, record_published, unverified, PublishedCut, Report, SNAPSHOT,
 };
@@ -247,7 +232,13 @@ async fn run_first_inner(
     recut: bool,
     request: Option<&str>,
 ) -> Result<Report, String> {
+    let retry = if recut && snapshot_pending::keep_initial(ctx, client, request)? {
+        pause(ctx, true).await?
+    } else {
+        None
+    };
     if recut
+        && retry.is_none()
         && super::cited::grant_book(&ctx.store)
             .await?
             .newest()
@@ -260,8 +251,11 @@ async fn run_first_inner(
             .await
             .map_err(|error| format!("cannot recut initial snapshot: {error}"))?;
     }
-    let Some(paused) = pause(ctx, true).await? else {
-        return Err("the preserved files of the first snapshot are missing".into());
+    let paused = match retry {
+        Some(paused) => paused,
+        None => pause(ctx, true)
+            .await?
+            .ok_or("the preserved files of the first snapshot are missing")?,
     };
     let (report, _) = publish_cut(ctx, client, paused, true).await?;
     let opened = ctx.runtime.accepted_status().opened_frontier;
@@ -316,7 +310,7 @@ async fn publish_cut(
         started,
         ..
     } = paused;
-    let (cut, (mut files, linked)) = tokio::task::spawn_blocking(move || {
+    let (cut, (files, linked)) = tokio::task::spawn_blocking(move || {
         let files = manifest::cloud_inventory(&cut)?;
         Ok::<_, String>((cut, files))
     })
@@ -331,22 +325,22 @@ async fn publish_cut(
     }
     ensure_creation(ctx, client, &streams).await?;
     let head = previous.as_ref().map(|(_, body)| body);
-    let recovery = super::recovery_inventory::include(ctx, client, head, &mut files).await?;
-    let (cut, attachments) =
-        super::attachment_publish::prepare(ctx, client, cut, head, &mut files, linked).await?;
+    let (cut, prepared) =
+        snapshot_pending::prepare(ctx, client, cut, head, &through, files, linked).await?;
     let mut cached_held = None;
     if let Some(last) = load_last(&ctx.host.home, &ctx.database_id)?
         .filter(|last| known::same_relay(ctx, &client.base, last.relay.as_deref()))
-        .filter(|last| last.manifest.files == files && last.through == through)
+        .filter(|last| last.manifest.files == prepared.list.files && last.through == through)
     {
         match check_unchanged(ctx, client, &streams, &last).await? {
             UnchangedCheck::Verified => {
                 sweep::ensure_due_unless_swept(ctx, &client.base, last.report.seq);
                 clear_unverified(ctx);
+                prepared.cache.clear();
                 return Ok((
                     Report {
-                        uploaded_files: attachments.seeded,
-                        uploaded_bytes: attachments.seeded_bytes,
+                        uploaded_files: 0,
+                        uploaded_bytes: 0,
                         capture_ms,
                         upload_ms: 0,
                         ..last.report
@@ -358,19 +352,21 @@ async fn publish_cut(
         }
     }
     let existing_snap_seq = previous.map_or(0, |(head, _)| head.seq);
-    let list = manifest::for_publication(files, linked)?;
-    let (entry, blob_id, uploaded_files, uploaded_bytes) = upload_and_name(
+    let (cut, prepared, held) = prepared
+        .stage(ctx, client, cut, &through, cached_held)
+        .await?;
+    let (head, blob_id, uploaded_files, uploaded_bytes) = upload_and_name(
         ctx,
         client,
         &cut,
-        &list,
+        &prepared.list,
         &through,
         UploadOpts {
             first,
-            cached_held: cached_held.as_ref(),
+            cached_held: (prepared.attachments.seeded == 0).then_some(&held),
             existing_snap_seq,
-            recovery: &recovery,
-            attachments: &attachments.bytes,
+            recovery: &prepared.recovery,
+            attachments: &prepared.attachments.bytes,
         },
     )
     .await?;
@@ -379,17 +375,18 @@ async fn publish_cut(
         ctx,
         &client.base,
         PublishedCut {
-            entry,
+            head,
             blob_id,
-            list,
+            list: prepared.list,
             through,
-            uploaded_files: uploaded_files + attachments.seeded,
-            uploaded_bytes: uploaded_bytes + attachments.seeded_bytes,
+            uploaded_files: uploaded_files + prepared.attachments.seeded,
+            uploaded_bytes: uploaded_bytes + prepared.attachments.seeded_bytes,
             capture_ms,
             upload_ms: elapsed_ms(uploading),
         },
     )?;
     sweep::mark_due(ctx, &client.base, report.seq);
     clear_unverified(ctx);
+    prepared.cache.clear();
     Ok((report, true))
 }

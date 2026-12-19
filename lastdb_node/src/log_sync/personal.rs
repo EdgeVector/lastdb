@@ -80,6 +80,8 @@ mod snapshot_erase;
 mod snapshot_known;
 mod snapshot_lane;
 mod snapshot_manifest;
+mod snapshot_pending;
+mod snapshot_receipt;
 mod snapshot_restore;
 mod snapshot_state;
 mod snapshot_upload;

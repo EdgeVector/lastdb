@@ -2,7 +2,7 @@
 //! reader can open their mapping to file-store rows and log positions.
 
 use fold_db::crypto::unified::{log_seal_bound, open, seal};
-use fold_db::storage::disk_pack::snapshot::seal_file_row;
+use fold_db::storage::disk_pack::snapshot::{seal_file_row, FileStoreBuilder};
 use mutation_log::{DatabaseId, NodeKey, StreamId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -93,12 +93,12 @@ pub(super) fn open_row(
     Ok(sealed)
 }
 
-fn references(db: &str, rows: &[Row]) -> Result<BTreeMap<String, u64>, String> {
+fn references<'a>(db: &str, rows: &'a [Row]) -> Result<BTreeMap<&'a str, &'a Row>, String> {
     let mut result = BTreeMap::new();
     let mut previous = None;
     for row in rows {
         let source = &row.source;
-        if !row.path.starts_with(disk_format::kv::RECORD_FILE_PREFIX)
+        if !FileStoreBuilder::supports_path(&row.path)
             || previous.is_some_and(|p: &str| p >= row.path.as_str())
             || !(disk_format::versions::ENVELOPE_OVERHEAD..=MAX_BYTES).contains(&source.bytes)
             || mutation_log::Hex32::from_hex(&row.sealed_sha256).is_err()
@@ -112,9 +112,12 @@ fn references(db: &str, rows: &[Row]) -> Result<BTreeMap<String, u64>, String> {
         } else if row.sealed_sha256 != source.blob_id {
             return Err(INVALID.into());
         }
+        // Reused content must reconstruct exactly the same value at every path.
         if result
-            .insert(source.blob_id.clone(), source.bytes)
-            .is_some_and(|n| n != source.bytes)
+            .insert(source.blob_id.as_str(), row)
+            .is_some_and(|other| {
+                other.source != row.source || other.sealed_sha256 != row.sealed_sha256
+            })
         {
             return Err(INVALID.into());
         }
@@ -122,35 +125,61 @@ fn references(db: &str, rows: &[Row]) -> Result<BTreeMap<String, u64>, String> {
     Ok(result)
 }
 
-/// Require an exact match with the signed list used by both publication and sweep.
+fn index_entry(list: &Manifest) -> Result<&FileEntry, String> {
+    let entry = list.files.iter().find(|e| e.path == PATH).ok_or(INVALID)?;
+    if list.version != VERSION || entry.bytes == 0 || entry.bytes > MANIFEST_LIMIT {
+        return Err(INVALID.into());
+    }
+    Ok(entry)
+}
+
+/// Missing bytes allow a publisher to rebuild the index. Readers and cleanup
+/// must instead require the authenticated copy named by the snapshot.
 pub(super) async fn load(
     client: &RelayClient,
     db: &str,
     key: &[u8; 32],
     list: &Manifest,
 ) -> Result<Option<(Vec<Row>, Vec<u8>)>, String> {
-    let entry = list.files.iter().find(|e| e.path == PATH).ok_or(INVALID)?;
-    if list.version != VERSION || entry.bytes > MANIFEST_LIMIT {
-        return Err(INVALID.into());
-    }
+    let entry = index_entry(list)?;
     let Some(bytes) = client
         .snapshot_object(db, &entry.blob_id, entry.bytes)
         .await?
     else {
         return Ok(None);
     };
-    let plain = Zeroizing::new(open(key, &binding(db), &bytes).map_err(|_| INVALID)?);
+    let rows = verify(db, key, list, &bytes)?;
+    Ok(Some((rows, bytes)))
+}
+
+/// Check downloaded or locally staged bytes against the exact manifest before
+/// trusting any reference, including the set of objects retained after trim.
+pub(super) fn verify(
+    db: &str,
+    key: &[u8; 32],
+    list: &Manifest,
+    bytes: &[u8],
+) -> Result<Vec<Row>, String> {
+    let entry = index_entry(list)?;
+    if bytes.len() as u64 != entry.bytes || digest(bytes) != entry.blob_id {
+        return Err(INVALID.into());
+    }
+    let plain = Zeroizing::new(open(key, &binding(db), bytes).map_err(|_| INVALID)?);
     let rows: Vec<Row> = serde_json::from_slice(&plain).map_err(|_| INVALID)?;
     let mut expected = references(db, &rows)?;
     for item in list.files.iter().filter(|e| e.path.starts_with(PREFIX)) {
-        if expected.remove(&item.blob_id) != Some(item.bytes) {
+        if expected
+            .remove(item.blob_id.as_str())
+            .map(|r| r.source.bytes)
+            != Some(item.bytes)
+        {
             return Err(INVALID.into());
         }
     }
     if !expected.is_empty() {
         return Err(INVALID.into());
     }
-    Ok(Some((rows, bytes)))
+    Ok(rows)
 }
 
 pub(super) async fn read(
@@ -187,11 +216,11 @@ pub(super) fn include(
         blob_id: digest(&bytes),
         bytes: bytes.len() as u64,
     });
-    for (n, (blob_id, bytes)) in objects.into_iter().enumerate() {
+    for (n, (blob_id, row)) in objects.into_iter().enumerate() {
         files.push(FileEntry {
             path: format!("{PREFIX}{n:08x}"),
-            blob_id,
-            bytes,
+            blob_id: blob_id.to_owned(),
+            bytes: row.source.bytes,
         });
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));

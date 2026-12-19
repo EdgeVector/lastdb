@@ -255,22 +255,12 @@ pub(super) async fn require_covers_latest(
 }
 
 /// Sign the `snapshot` entry as the next entry of the snapshot stream.
-async fn sign(
+fn sign(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
-    streams: &[RelayStream],
+    head: Option<StreamHead>,
     manifest: (&str, u64),
-    expected_seq: u64,
     through: &[SnapshotThrough],
 ) -> Result<SignedEntry, String> {
-    let head = require_covers_latest(ctx, client, streams, through)
-        .await?
-        .map(|(head, _)| head);
-    if head.as_ref().map_or(0, |h| h.seq) != expected_seq {
-        return Err(
-            "snapshot head moved while uploading; retry with its recovery inventory".into(),
-        );
-    }
     let (manifest_blob_id, manifest_bytes) = manifest;
     // The order value of the entry is above every position it covers and above the
     // previous snapshot entry, so a reader sees it as made after them.
@@ -307,12 +297,29 @@ pub(super) async fn append_snapshot(
     manifest: (&str, u64),
     expected_seq: u64,
     through: &[SnapshotThrough],
-) -> Result<SignedEntry, String> {
+) -> Result<StreamHead, String> {
     let streams = super::list_streams(ctx, client).await?.unwrap_or_default();
     if first {
         require_empty_for_first(ctx, client, &streams).await?;
     }
-    let entry = sign(ctx, client, &streams, manifest, expected_seq, through).await?;
+    let previous = require_covers_latest(ctx, client, &streams, through).await?;
+    if let Some((head, body)) = &previous {
+        // An interrupted append can already be the verified owner head. Do not
+        // advance the stream twice for the same manifest and positions.
+        if body.manifest_blob_id.to_hex() == manifest.0
+            && body.manifest_bytes == manifest.1
+            && body.through == through
+        {
+            return Ok(*head);
+        }
+    }
+    let head = previous.map(|(head, _)| head);
+    if head.as_ref().map_or(0, |h| h.seq) != expected_seq {
+        return Err(
+            "snapshot head moved while uploading; retry with its recovery inventory".into(),
+        );
+    }
+    let entry = sign(ctx, head, manifest, through)?;
     super::snapshot_state::mark_unverified(ctx)?;
     let stored = match client
         .append(&ctx.database_id, std::slice::from_ref(&entry))
@@ -329,5 +336,9 @@ pub(super) async fn append_snapshot(
     if stored.0 + stored.1 != 1 {
         return Err("the relay did not take the snapshot entry".into());
     }
-    Ok(entry)
+    Ok(StreamHead {
+        entry_id: entry.id(),
+        seq: entry.header().seq,
+        time: entry.header().time_ms,
+    })
 }

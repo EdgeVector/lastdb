@@ -108,7 +108,7 @@ pub(super) async fn upload_and_name(
     list: &Manifest,
     through: &[mutation_log::SnapshotThrough],
     opts: UploadOpts<'_>,
-) -> Result<(mutation_log::SignedEntry, String, usize, u64), String> {
+) -> Result<(mutation_log::StreamHead, String, usize, u64), String> {
     // A proof build names a later layout marker when the proof asks (`log_sync::proof_future`).
     #[cfg(feature = "proof-future-label")]
     let later = crate::log_sync::proof_future::later_layout(ctx.host, &ctx.database_id)
@@ -126,7 +126,7 @@ pub(super) async fn upload_and_name(
         attachments: opts.attachments,
     };
     let (before_files, before_bytes) = verify_named(ctx, client, cut, &named).await?;
-    let entry = super::snapshot_entry::append_snapshot(
+    let head = super::snapshot_entry::append_snapshot(
         ctx,
         client,
         opts.first,
@@ -137,7 +137,7 @@ pub(super) async fn upload_and_name(
     .await?;
     let (again_files, again_bytes) = verify_named(ctx, client, cut, &named).await?;
     Ok((
-        entry,
+        head,
         blob_id,
         uploaded_files + before_files + again_files,
         uploaded_bytes + before_bytes + again_bytes,
@@ -161,7 +161,7 @@ async fn stage_cut_blobs(
         &fetched
     };
     let uploaded = upload_files(ctx, client, cut, &list.files, held, opts).await?;
-    let manifest = put_manifest(ctx, client, list).await?;
+    let manifest = put_manifest(ctx, client, list, held).await?;
     Ok((uploaded, manifest))
 }
 
@@ -170,13 +170,22 @@ async fn put_manifest(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     list: &Manifest,
+    held: &BTreeMap<String, u64>,
 ) -> Result<(String, u64), String> {
     let bytes = list.upload_bytes()?;
     let blob_id = app_identity_crypto::hex_lower(&Sha256::digest(&bytes));
+    let len = bytes.len() as u64;
+    if held.get(&blob_id) == Some(&len) {
+        client
+            .snapshot_object(&ctx.database_id, &blob_id, len)
+            .await?
+            .ok_or("the relay lists the pending manifest but its bytes are missing")?;
+        return Ok((blob_id, len));
+    }
     client
         .put_recovery_bytes(&ctx.database_id, &blob_id, &bytes)
         .await?;
-    Ok((blob_id, bytes.len() as u64))
+    Ok((blob_id, len))
 }
 
 /// Upload each file of the cut that the relay does not hold with that digest and length, as a
@@ -333,7 +342,7 @@ async fn verify_named(
     }
     let manifest_missing = held.get(named.blob_id) != Some(&named.bytes);
     if manifest_missing {
-        let (blob_id, length) = put_manifest(ctx, client, named.list).await?;
+        let (blob_id, length) = put_manifest(ctx, client, named.list, &held).await?;
         if blob_id != named.blob_id || length != named.bytes {
             return Err("the snapshot manifest changed during upload".into());
         }

@@ -129,6 +129,11 @@ pub struct FileStoreBuilder {
 }
 
 impl FileStoreBuilder {
+    /// Check an attachment key using the same rules as the restore writer.
+    pub fn supports_path(path: &str) -> bool {
+        supported_path(path)
+    }
+
     /// Create a fresh native file store. Refuse to open or replace an existing store.
     pub fn new(destination: &Path, content_key: &[u8; 32]) -> Result<Self, String> {
         let root = destination.join(CAS_DIR);

@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use mutation_log::{GrantState, Operation, SignedEntry, SnapshotThrough};
+use mutation_log::{GrantState, Operation, SnapshotThrough, StreamHead};
 
 use super::snapshot_disk_codec::{last_from_disk, last_to_disk};
 use super::snapshot_known::{self as known, Taken};
@@ -329,7 +329,7 @@ pub(super) fn load_last(home: &Path, database_id: &str) -> Result<Option<Last>, 
 }
 
 pub(super) struct PublishedCut {
-    pub(super) entry: SignedEntry,
+    pub(super) head: StreamHead,
     pub(super) blob_id: String,
     pub(super) list: Manifest,
     pub(super) through: Vec<SnapshotThrough>,
@@ -351,7 +351,7 @@ pub(super) fn record_published(
         .find(|position| position.owner_stream() == Some(ctx.identity.stream))
         .map_or(0, |position| position.seq);
     let report = Report {
-        seq: published.entry.header().seq,
+        seq: published.head.seq,
         files: published.list.files.len(),
         snapshot_bytes: published.list.bytes(),
         uploaded_files: published.uploaded_files,
@@ -383,7 +383,7 @@ pub(super) fn record_published(
         &Taken {
             state: SnapshotState::Published,
             relay_base,
-            taken_at_ms: published.entry.header().time_ms,
+            taken_at_ms: published.head.time,
             files: last.manifest.files.len(),
             bytes: last.manifest.bytes(),
             manifest_blob_id: &published.blob_id,
