@@ -33,6 +33,7 @@ pub(super) struct DevEndpoints {
     pub(super) registry_list_keys: &'static [&'static str],
     pub(super) node_index: &'static str,
     pub(super) mailbox_origin: &'static str,
+    pub(super) direct_r2_read_origin: &'static str,
     pub(super) node_release_keys: &'static [&'static str],
 }
 
@@ -47,6 +48,7 @@ struct RawDevEndpoints {
     registry_list_key_shared_with_prod: bool,
     node_index: Option<String>,
     mailbox_origin: Option<String>,
+    direct_r2_read_origin: Option<String>,
     node_release_keys: Vec<String>,
 }
 
@@ -286,6 +288,10 @@ fn validate_parsed_dev_endpoints(parsed: &RawDevEndpoints) -> Result<(), String>
         ("registry_api", parsed.registry_api.as_deref()),
         ("node_index", parsed.node_index.as_deref()),
         ("mailbox_origin", parsed.mailbox_origin.as_deref()),
+        (
+            "direct_r2_read_origin",
+            parsed.direct_r2_read_origin.as_deref(),
+        ),
     ] {
         validate_dev_url(field, url)?;
     }
@@ -378,6 +384,7 @@ fn parse_dev_endpoints(raw: &str) -> ParsedDev {
         registry_list_keys: leak_release_keys(&parsed.registry_list_keys),
         node_index: leak_normalized_url(parsed.node_index.as_deref()),
         mailbox_origin: leak_normalized_url(parsed.mailbox_origin.as_deref()),
+        direct_r2_read_origin: leak_normalized_url(parsed.direct_r2_read_origin.as_deref()),
         node_release_keys: leak_release_keys(&parsed.node_release_keys),
     })
 }

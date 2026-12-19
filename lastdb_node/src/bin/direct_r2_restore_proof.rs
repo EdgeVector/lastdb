@@ -6,7 +6,9 @@ use std::path::PathBuf;
 
 use lastdb_cloud_api::scalar::AccountId;
 use lastdb_node::host::IDENTITY_KEY_FILE;
-use lastdb_node::log_sync::direct_r2::{restore_dev_through, DevRestorePermit, OwnerProgress};
+use lastdb_node::log_sync::direct_r2::{
+    dev_read_origin, restore_dev_through, DevRestorePermit, OwnerProgress,
+};
 use lastdb_node::profile::endpoints::Environment;
 use mutation_log::{DatabaseId, NodeKey};
 use serde::{Deserialize, Serialize};
@@ -112,8 +114,9 @@ fn inputs() -> Result<Scope, String> {
 
 async fn run() -> Result<(), String> {
     let scope = inputs()?;
-    if scope.read_origin != "https://sync-dev.lastdb.com" {
-        return Err("direct R2 proof requires the dedicated LastDB DEV read origin".into());
+    let expected_origin = dev_read_origin()?;
+    if scope.read_origin.trim_end_matches('/') != expected_origin.trim_end_matches('/') {
+        return Err("direct R2 proof requires the configured LastDB DEV read origin".into());
     }
     let permit = DevRestorePermit::new(
         Environment::Dev,

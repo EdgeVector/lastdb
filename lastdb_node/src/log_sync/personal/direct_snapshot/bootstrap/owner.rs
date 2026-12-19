@@ -12,10 +12,8 @@ use mutation_log::DatabaseId;
 use super::tail::{self, DevRestoredTail};
 use super::{install, DevRestorePermit, DevRestoredBase, SnapshotScope};
 use crate::host::{owned, Host};
-use crate::log_sync::direct_r2::{DirectRead, NavigationCache};
+use crate::log_sync::direct_r2::{dev_read_origin, DirectRead, NavigationCache};
 use crate::profile::endpoints::Environment;
-
-const READ_ORIGIN: &str = "https://sync-dev.lastdb.com";
 
 /// Read the one private DEV database derived from the phrase. The caller must
 /// own the lock on a fresh, unpublished home containing the matching identity.
@@ -32,13 +30,14 @@ pub async fn restore_dev_owner(
     let scope = SnapshotScope::from_seed(seed);
     let id = crate::personal_identity::database_id(seed);
     let database = DatabaseId::from_hex(&id).map_err(|_| "invalid personal database id")?;
+    let read_origin = dev_read_origin()?;
     let permit = DevRestorePermit::new(
         Environment::Dev,
         account,
         scope.owner(),
         &owner_locator(seed),
         database,
-        READ_ORIGIN,
+        &read_origin,
     )?;
     let (mut base, latest, snapshot) = install(home, &scope, &permit, true).await?;
     let reader = permit.reader()?;
