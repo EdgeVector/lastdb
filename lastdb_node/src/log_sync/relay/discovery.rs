@@ -64,6 +64,10 @@ impl RelayClient {
         leases().remove(&self.discovery_scope(database_id));
     }
 
+    pub(in crate::log_sync) fn has_discovery(&self, database_id: &str) -> bool {
+        leases().contains_key(&self.discovery_scope(database_id))
+    }
+
     /// Only ordinary reads may use discovery. A listing that fences cleanup,
     /// publication or reset always asks the relay and drops any older snapshot.
     pub(super) async fn stream_listing(
@@ -71,27 +75,41 @@ impl RelayClient {
         request: &LogStreamsRequest,
         use_discovery: bool,
     ) -> Result<Vec<StreamHead>, String> {
-        if !self.hosted_discovery() {
-            return Ok(self.call::<LogStreams>(request).await?.streams);
-        }
         let id = &request.database_id;
-        if use_discovery && request.check().is_ok() {
-            if let Some(mut index) = self.discover(id, true).await {
-                if let Some(signer) = &request.signer {
-                    index
-                        .streams
-                        .retain(|head| head.signer.as_ref() == Some(signer));
-                }
-                return Ok(index.streams);
-            }
-        }
-        self.forget_discovery(id);
-        if request.signer.is_some() {
+        if !use_discovery || !self.hosted_discovery() || request.check().is_err() {
+            self.forget_discovery(id);
             return Ok(self.call::<LogStreams>(request).await?.streams);
         }
+        let mut streams = if let Some(index) = self.discover(id, true).await {
+            index.streams
+        } else {
+            // A restore or a new member starts with one writer. All active v5
+            // readers can list the database. Use that listing to get the URL,
+            // then read the signed snapshot directly before selecting the writer.
+            let signed = self.bootstrap_discovery(id).await?;
+            if request.signer.is_some() {
+                self.discover(id, true)
+                    .await
+                    .map_or(signed, |index| index.streams)
+            } else {
+                signed
+            }
+        };
+        if let Some(signer) = &request.signer {
+            streams.retain(|head| head.signer.as_ref() == Some(signer));
+        }
+        Ok(streams)
+    }
+
+    async fn bootstrap_discovery(&self, id: &str) -> Result<Vec<StreamHead>, String> {
+        self.forget_discovery(id);
+        let request = LogStreamsRequest {
+            database_id: id.to_owned(),
+            signer: None,
+        };
         let until = Instant::now() + LEASE;
         let (answer, _, header) = self
-            .call_with_discovery::<LogStreams>(request, LogStreams::ROUTE.path(), Some(REQUEST))
+            .call_with_discovery::<LogStreams>(&request, LogStreams::ROUTE.path(), Some(REQUEST))
             .await?;
         if let Some(url) = header.as_ref().and_then(|h| self.discovery_url(h)) {
             let mut grants = leases();
@@ -202,8 +220,8 @@ impl RelayClient {
         seq: u64,
     ) -> Option<SignedEntry> {
         let stream = stream?;
-        let mut grants = leases();
-        let lease = grants.get_mut(&self.discovery_scope(database_id))?;
+        let grants = leases();
+        let lease = grants.get(&self.discovery_scope(database_id))?;
         let (seen, frame) = lease.snapshot.as_ref()?;
         let head = frame.header();
         if seen.elapsed() > LOOKUP_TIMEOUT
@@ -214,6 +232,8 @@ impl RelayClient {
         {
             return None;
         }
-        lease.snapshot.take().map(|(_, entry)| entry)
+        // The creation search can also examine entry 1 of the snapshot
+        // stream. Keep the same matching frame for the installation step.
+        Some(frame.clone())
     }
 }
