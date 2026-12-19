@@ -251,6 +251,21 @@ impl Store {
         Ok(())
     }
 
+    /// Read a completed staged upload for `(database_id, blob_id)` when one exists.
+    pub(crate) async fn read_staged_blob(
+        &self,
+        database_id: &str,
+        blob_id: &str,
+    ) -> ApiResult<Option<Vec<u8>>> {
+        let Some(path) = self.find_staging(database_id, blob_id).await? else {
+            return Ok(None);
+        };
+        fs::read(&path)
+            .await
+            .map(Some)
+            .map_err(|_| ApiError::not_found(error_fields::BLOB_ID))
+    }
+
     /// Find a completed staging file for `(database_id, blob_id)` if one exists.
     async fn find_staging(&self, database_id: &str, blob_id: &str) -> ApiResult<Option<PathBuf>> {
         let dir = self.staging_dir(database_id);

@@ -91,9 +91,13 @@ pub(crate) async fn blob_drop(
     let _blob_guard = state.blob_lock.lock().await;
     let grants = state.grants.lock().await;
     gate::admit(&grants, &db, &verified.signer, Operation::BlobDrop)?;
-    let fence_members = grants
-        .grants(&db)
-        .is_some_and(mutation_log::GrantState::has_writer);
+    let fence_members = grants.grants(&db).is_some_and(|grants| {
+        grants.has_writer()
+            || (state.hosted_log_put
+                && grants
+                    .members()
+                    .any(|(_, role)| matches!(role, mutation_log::Role::Submit)))
+    });
     let tokens = collect_fence_tokens(&state.store, &req, &writer, fence_members)?;
     let snapshot = snapshot_entry(
         &state.store,

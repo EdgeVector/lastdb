@@ -97,6 +97,9 @@ class Member:
         metrics_file = os.environ.get("LASTDB_RELAY_HTTP_METRICS_FILE")
         if metrics_file:
             environment["LASTDB_RELAY_HTTP_METRICS_FILE"] = metrics_file
+        hosted_log_put = os.environ.get("LASTDB_HOSTED_LOG_PUT")
+        if hosted_log_put:
+            environment["LASTDB_HOSTED_LOG_PUT"] = hosted_log_put
         self.node = Node(Path(args.daemon), args.revision, out, environment=environment,
                          version_marker=getattr(args, "version_marker", None))
         self.sock = Path(self.node.socket).with_name("apps.sock")

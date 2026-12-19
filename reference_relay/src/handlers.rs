@@ -61,6 +61,8 @@ pub(crate) struct AppState {
     pub(crate) downloads_seen: std::sync::atomic::AtomicU64,
     /// Proof only: answer a `Range` request with HTTP 200 and the whole file.
     pub(crate) download_ignore_range: bool,
+    /// Proof only: match hosted relay behavior for submit-only `blob.drop` member fencing.
+    pub(crate) hosted_log_put: bool,
 }
 
 impl AppState {
@@ -72,6 +74,17 @@ impl AppState {
     pub(crate) async fn check_blob_put(&self, db: &DatabaseId, caller: &NodeKey) -> ApiResult<()> {
         let grants = self.grants.lock().await;
         gate::admit(&grants, db, caller, Operation::BlobPut)
+    }
+
+    /// Admit `/relay/v5/log/put`: owner and `write` members get full recovery uploads (`false`);
+    /// `submit`-only members may stage and commit proposal segments only (`true`).
+    pub(crate) async fn check_log_put(&self, db: &DatabaseId, caller: &NodeKey) -> ApiResult<bool> {
+        let grants = self.grants.lock().await;
+        if gate::admit(&grants, db, caller, Operation::BlobPut).is_ok() {
+            return Ok(false);
+        }
+        gate::admit(&grants, db, caller, Operation::Propose)?;
+        Ok(true)
     }
 }
 
@@ -107,7 +120,7 @@ pub(crate) async fn log_append(
 }
 
 /// Reject future-dated member entries outside the protocol's clock allowance.
-fn check_member_time(
+pub(crate) fn check_member_time(
     creation: Option<Creation>,
     caller: &NodeKey,
     entries: &[SignedEntry],

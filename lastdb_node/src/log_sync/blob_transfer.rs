@@ -48,10 +48,12 @@ enum RawSource<'a> {
 }
 
 impl RelayClient {
-    /// Configured hosted relays use the log upload route. Explicit reference
-    /// relays keep the existing protocol.
+    /// Configured hosted relays use the log upload route. Explicit loopback
+    /// reference relays opt in for proof runs with `LASTDB_HOSTED_LOG_PUT=1`.
     pub(in crate::log_sync) fn uses_hosted_log_put(&self) -> bool {
         crate::profile::endpoints::environment_for_cloud_api_url(&self.base).is_some()
+            || (crate::cloud::is_loopback_http_url(&self.base)
+                && std::env::var("LASTDB_HOSTED_LOG_PUT").ok().as_deref() == Some("1"))
     }
 
     /// Put the file at `source` on the relay: `blob.put` begin, the presigned
