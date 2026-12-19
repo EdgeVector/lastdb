@@ -25,24 +25,26 @@ pub(super) struct Memory {
     active_hidden: u64,
 }
 
-fn combine(newer: &Segment, older: &Segment) -> Segment {
+// The newly committed segment is private until publication. Move its
+// entries on each merge. Readers can still hold the older segment.
+fn combine(newer: Segment, older: &Segment) -> Segment {
     let mut out = Vec::with_capacity(newer.len() + older.len());
-    let (mut a, mut b) = (newer.iter().peekable(), older.iter().peekable());
+    let (mut a, mut b) = (newer.into_iter().peekable(), older.iter().peekable());
     loop {
         let next = match (a.peek(), b.peek()) {
             (Some(x), Some(y)) => match x.0.cmp(&y.0) {
                 Ordering::Less => a.next(),
-                Ordering::Greater => b.next(),
+                Ordering::Greater => b.next().cloned(),
                 Ordering::Equal => {
                     b.next();
                     a.next()
                 }
             },
             (Some(_), None) => a.next(),
-            (None, Some(_)) => b.next(),
+            (None, Some(_)) => b.next().cloned(),
             (None, None) => return out,
         };
-        out.extend(next.cloned());
+        out.extend(next);
     }
 }
 
@@ -98,7 +100,7 @@ impl Memory {
             .is_some_and(|older| older.len() <= seg.len())
         {
             let older = self.active.remove(0);
-            seg = combine(&seg, &older);
+            seg = combine(seg, &older);
         }
         self.active.insert(0, Arc::new(seg));
         self.active_commits += 1;

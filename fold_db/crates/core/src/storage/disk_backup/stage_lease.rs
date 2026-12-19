@@ -41,7 +41,12 @@ fn mark(path: &Path, id: uuid::Uuid, guard: &mut File) -> io::Result<()> {
 }
 
 pub(super) fn reclaim(parent: &Path) {
-    if !matches!(admit::private_dir_status(parent), Ok(Some(true))) {
+    // A normal database can create data/ with mode 0755. The staging
+    // child and marker must still be private and owned by the same user.
+    let Ok(root) = fs::symlink_metadata(parent) else {
+        return;
+    };
+    if !root.is_dir() || root.mode() & 0o022 != 0 {
         return;
     }
     let Ok(entries) = fs::read_dir(parent) else {
@@ -57,12 +62,12 @@ pub(super) fn reclaim(parent: &Path) {
         };
         if id.to_string() == value {
             // Leave markerless, busy and unfamiliar directories untouched.
-            let _ = remove_abandoned(&entry.path(), id);
+            let _ = remove_abandoned(&entry.path(), id, root.uid());
         }
     }
 }
 
-fn remove_abandoned(path: &Path, id: uuid::Uuid) -> io::Result<()> {
+fn remove_abandoned(path: &Path, id: uuid::Uuid, owner: u32) -> io::Result<()> {
     if admit::private_dir_status(path)? != Some(true) {
         return Ok(());
     }
@@ -77,7 +82,11 @@ fn remove_abandoned(path: &Path, id: uuid::Uuid) -> io::Result<()> {
     }
     let dir = fs::symlink_metadata(path)?;
     let expected = identity(id, &dir);
-    if !dir.is_dir() || !admit::is_private_meta(&dir) || info.len() != expected.len() as u64 {
+    if !dir.is_dir()
+        || dir.uid() != owner
+        || !admit::is_private_meta(&dir)
+        || info.len() != expected.len() as u64
+    {
         return Ok(());
     }
     let mut bytes = vec![0; expected.len()];
