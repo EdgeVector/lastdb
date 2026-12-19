@@ -95,7 +95,9 @@ def prove_lane(args):
         home_with_file(w, LANE_FILE_BYTES)
         phrase = (w.node.home / "recovery-phrase.txt").read_text().strip()
         wait("W to upload the record with its file", w.synced_up, seconds=180)
-        w.write([gamma_create(f"body{i}", "grp-b", os.urandom(9000).hex()) for i in range(LANE_RECORDS)])
+        # Keep a run above the relay's 256 KiB threshold even after the store
+        # compresses the hex text and splits the batch across record files.
+        w.write([gamma_create(f"body{i}", "grp-b", os.urandom(24_000).hex()) for i in range(LANE_RECORDS)])
         wait("W to upload the batch of records", w.synced_up, seconds=180)
         x.restore(phrase)
         x.start()
@@ -153,6 +155,8 @@ def prove_lane(args):
         return {"cut": cut, "head": head, "replayed": restored["replayed"], "slow_uploads_ms": slow,
                 "files_done_first": first, "files_done_second": second, "secs": round(seconds)}
     except Exception:
+        print("Completed relay uploads:", [line.split("upload_ms=")[1] for line in relay.lines()
+                                           if "upload_ms=" in line][-12:], flush=True)
         for device in (w, x, y):
             print(f"{device.name} sync status: {device.sync_status()}", flush=True)
             print("\n".join(device.warnings()), flush=True)
