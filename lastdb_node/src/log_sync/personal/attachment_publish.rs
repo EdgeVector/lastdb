@@ -85,15 +85,15 @@ impl Inventory {
                 client
                     .put_attachment_bytes(&ctx.database_id, &sha, &sealed)
                     .await?;
-                // Before replacing a legacy backup, read the newly seeded object
-                // using the ordinary verified download path.
-                let read = client.blob_get_bytes(&ctx.database_id, &sha, len).await?;
-                if read != sealed {
-                    return Err("attachment verification failed".into());
-                }
                 self.held.insert(sha.clone(), len);
                 self.publication.seeded += 1;
                 self.publication.seeded_bytes += len;
+            }
+            // A prior attempt may have committed the upload and then failed
+            // during readback. A listing alone cannot verify a new reference.
+            let read = client.blob_get_bytes(&ctx.database_id, &sha, len).await?;
+            if read != sealed {
+                return Err("attachment verification failed".into());
             }
             Source {
                 blob_id: sha.clone(),

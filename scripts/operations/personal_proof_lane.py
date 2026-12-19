@@ -4,9 +4,9 @@ A snapshot of a home uploads tens of megabytes. On a slow uplink that takes minu
 run inside the sync turn, so no entry was sent or acknowledged and no other device was read until
 it ended. Now a turn freezes the files, and the upload runs in a lane beside the turns.
 
-The reference relay reads an upload of 256 KiB or more at LANE_BYTES_PER_SECOND. Device W holds a
-record with a file of LANE_FILE_BYTES, so its snapshot has one large file. Device X restored from
-the phrase and follows W.
+The reference relay reads an upload of 256 KiB or more at LANE_BYTES_PER_SECOND. W writes enough
+record data in one batch for the snapshot itself to take time. The attachment travels separately
+with its write and stays out of the snapshot. Device X restores from the phrase and follows W.
 
     while the snapshot uploads: W writes. The spool of W is acknowledged, X reads the writes, and the
         relay holds no snapshot entry yet. `lastdb status` says the snapshot is uploading and how far.
@@ -22,6 +22,7 @@ Not proven here: a stop of the daemon (not a kill) while the lane uploads. The c
 of the lane at an await, which kill -9 covers in its effect on disk and on the relay.
 """
 from pathlib import Path
+import os
 import re
 import subprocess
 import time
@@ -35,6 +36,7 @@ from personal_proof_uplink import home_with_file
 
 LANE_BYTES_PER_SECOND = 24 * 1024
 LANE_FILE_BYTES = 500_000
+LANE_RECORDS = 32
 SLOW_UPLOAD_MS = 5000
 
 
@@ -93,9 +95,11 @@ def prove_lane(args):
         home_with_file(w, LANE_FILE_BYTES)
         phrase = (w.node.home / "recovery-phrase.txt").read_text().strip()
         wait("W to upload the record with its file", w.synced_up, seconds=180)
+        w.write([gamma_create(f"body{i}", "grp-b", os.urandom(9000).hex()) for i in range(LANE_RECORDS)])
+        wait("W to upload the batch of records", w.synced_up, seconds=180)
         x.restore(phrase)
         x.start()
-        wait("X to hold the record with the file", lambda: "f1" in (records_of(x) or {}))
+        wait("X to hold the records and attachment", lambda: len(records_of(x) or {}) == LANE_RECORDS + 1)
 
         # First upload: writes go on, then kill -9.
         request_snapshot(w)
@@ -135,7 +139,7 @@ def prove_lane(args):
         y.start()
         wait("Y to equal W", lambda: records_of(y) == records_of(w) and records_of(y) is not None)
         wait("X to equal W", lambda: records_of(x) == records_of(w))
-        require(len(records_of(w)) == 7, f"W holds {sorted(records_of(w))!r}")
+        require(len(records_of(w)) == LANE_RECORDS + 7, f"W holds {sorted(records_of(w))!r}")
 
         slow = [int(line.split("upload_ms=")[1]) for line in relay.lines() if "upload_ms=" in line]
         slow = [ms for ms in slow if ms >= SLOW_UPLOAD_MS]
