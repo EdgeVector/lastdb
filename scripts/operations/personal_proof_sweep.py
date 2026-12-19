@@ -27,8 +27,8 @@ the same checks run against the reference relay and against a deployed one:
 3. No growth without data. From the first round to the last, the relay grew by no more than the local
    files did (the last round's larger measurement less the first round's smaller one, or nothing), plus
    what the allowance grew and SLACK_BYTES.
-4. The sweep dropped. Each round the relay released at least the sealed files that the round's entries
-   named, and from the second round on the manifest of the snapshot before.
+4. Cleanup retains every current file attachment and releases the attachments
+   replaced in each subsequent round along with the previous manifest.
 
 After the last round the writer attaches one more file. A sweep asked with `lastdb cloud sweep --wait`
 keeps it: it is the one sealed file on the relay. A `blob/drop` that the proof signs itself and that leaves
@@ -325,15 +325,21 @@ def cloud_rounds(relay, writer, others, phrase, out, rounds=ROUNDS):
         expected = write_round(writer, others[0], source, number)
         settle(devices, expected, f"round {number}")
         released = released_blobs(writer)
+        held = list_blobs(relay, writer, node_hex(writer))
         before = settled_local(writer)
         snapshot = writer.snapshot_now()
         swept(writer, snapshot["seq"], seconds=SYNC_SECONDS)
         numbers = measure(relay, writer, f"round {number}", before)
         require(numbers["seq"] == snapshot["seq"] and numbers["sealed_files"] == 0,
                 f"round {number}: the relay holds {numbers!r} after snapshot {snapshot['seq']}")
-        # 4. The sealed files of the round's entries went, and from round 2 the manifest before.
+        # All three current file uploads survive. The next round replaces all three.
+        kept = list_blobs(relay, writer, node_hex(writer))
+        current = {key for key, length in kept.items() if length == FILE_BYTES + ENVELOPE_OVERHEAD}
+        require(len(current) == FILES + 1 and current <= held.keys(),
+                "the snapshot did not preserve the original uploads of the current files")
         dropped = released_blobs(writer) - released
-        least = FILES + 1 + (0 if number == 1 else 1)
+        least = len(held.keys() - kept.keys())
+        require(number == 1 or least >= FILES + 2, "superseded attachments or manifest were retained")
         require(dropped >= least, f"round {number}: the sweep released {dropped} files, expected at least {least}")
         measured.append({**numbers, "released_files": dropped})
         print(f"   round {number}: the relay holds {numbers['relay_files']} files ({numbers['relay_file_bytes']} bytes) and "

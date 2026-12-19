@@ -54,14 +54,7 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
     let owner = entry.owner_hex(NodeKey::from_bytes(host.keypair.public_key_bytes()));
     let asked = match client_of(host, database_id) {
         Ok(client) => {
-            let result = Box::pin(personal::prepare_join(
-                host,
-                &client,
-                database_id,
-                &owner,
-                &entry.folder,
-            ))
-            .await;
+            let result = Box::pin(personal::prepare_join(host, &client, &entry, &owner)).await;
             if let Some(reason) = client.take_upgrade(database_id) {
                 host.databases.still_waits(database_id, reason);
                 return Waited::NeedsUpgrade;

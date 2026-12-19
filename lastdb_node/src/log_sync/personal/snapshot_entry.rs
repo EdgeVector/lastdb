@@ -13,6 +13,7 @@ use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 pub(super) struct SnapshotStream<'a> {
     pub(super) database_id: &'a str,
     pub(super) database: DatabaseId,
+    pub(super) content_key: &'a [u8; 32],
     pub(super) node_hex: &'a str,
     pub(super) signer: NodeKey,
     pub(super) device: StreamId,
@@ -25,6 +26,7 @@ impl<'a> SnapshotStream<'a> {
         Self {
             database_id: &ctx.database_id,
             database: ctx.database,
+            content_key: ctx.sealer.content_key(),
             node_hex: &ctx.owner_hex,
             signer: ctx.creation_entry.header().signer,
             device: ctx.snapshot_device,

@@ -365,6 +365,9 @@ async fn finish(
         },
     )
     .await?;
+    if owner && !batch.files.is_empty() {
+        super::attachment_cache::sent(ctx, batch).await;
+    }
     let last = batch.entries.last().ok_or("a batch holds no entry")?;
     *relay_head = (*relay_head).max(last.header().seq);
     commit_head(ctx, last).await?;

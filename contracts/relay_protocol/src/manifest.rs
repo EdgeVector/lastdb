@@ -80,7 +80,10 @@ impl SnapshotManifest {
     ///
     /// Returns a descriptive message when the manifest violates any structural invariant.
     pub fn validate_structure(&self) -> Result<(), String> {
-        if self.version != MANIFEST_VERSION {
+        if !matches!(
+            self.version,
+            MANIFEST_VERSION | crate::ATTACHMENT_MANIFEST_VERSION
+        ) {
             return Err(format!(
                 "the snapshot manifest has version {}; this snapshot needs a newer LastDB",
                 self.version
@@ -99,7 +102,11 @@ impl SnapshotManifest {
 /// the manifest by its byte length.
 pub fn validate_entries_structure(files: &[SnapshotFileEntry]) -> Result<(), String> {
     let mut paths = BTreeSet::new();
+    let mut total = 0u64;
     for entry in files {
+        total = total
+            .checked_add(entry.bytes)
+            .ok_or("the total snapshot size overflows")?;
         if entry.path.is_empty() || !paths.insert(entry.path.as_str()) {
             return Err("a snapshot lists an unexpected or repeated file".into());
         }

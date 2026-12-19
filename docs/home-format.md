@@ -640,8 +640,17 @@ acknowledge.
 ## What a snapshot is
 
 - The files marked `[S]` above, pinned at one instant (after sealing
-  `records/commit-log/` into `.run` + `CURRENT`), each uploaded as one blob
-  named by its SHA-256, and a manifest that lists them.
+  `records/commit-log/` into `.run` + `CURRENT`). The signed manifest records
+  the objects needed to restore this exact state.
+- When the file store has runs, the version 2 cloud snapshot omits the
+  `blobs/` tree. It lists the individual encrypted attachments already uploaded
+  with the writes and includes an encrypted index for rebuilding that tree.
+  The reader verifies the resulting file rows before installing the store.
+  Version 1 snapshots continue to install both native trees. Older LastDB
+  releases require an upgrade to restore a version 2 snapshot.
+- `log-sync/<database>/attachment-hints/` holds expendable, encrypted references
+  to acknowledged uploads. Missing hints can cause an extra file upload.
+  Hints never authorize deletion and never enter the snapshot.
 - A signed `snapshot` entry that names the manifest and, for each device
   stream, the last entry the files hold. Those positions are the head rows as
   they were at the same instant.

@@ -1,0 +1,220 @@
+//! Snapshot file references use the existing sealed file rows. Run boundaries,
+//! home identity and compaction history stay local to each file store.
+
+use super::super::files;
+use super::DatabaseSnapshot;
+use crate::storage::disk_pack::{admit, run_node};
+use crate::storage::format::{metadata, CAS_COLLECTION, CAS_DIR, RECORD_FILE_PREFIX};
+use disk_format::versions::{ENVELOPE_VERSION, MIN_ENVELOPE_SIZE};
+use lastdb_model::field_key_id::is_canonical_field_key_id;
+use lastdb_model::portable_mutation::StreamId;
+use laststore::disk_run::home::{HomeMutation, ReadBudget, RunHome};
+use laststore::disk_run::MAX_RUN_VALUE_BYTES;
+use laststore::space::{reserve_space, SpacePolicy};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use zeroize::Zeroizing;
+
+/// Produce the file row that a native write of this attachment would store.
+pub fn seal_file_row(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
+    if plain.len() as u64 > crate::storage::MAX_RECORD_FILE_BYTES {
+        return Err("snapshot attachment exceeds the native file limit".into());
+    }
+    metadata::seal_row(key, plain)
+        .map(|(_, row)| row)
+        .map_err(|error| error.to_string())
+}
+
+impl DatabaseSnapshot {
+    /// Visit every live sealed attachment once in storage-key order. Linked
+    /// files are already sealed in this cut. Never reopen their source paths.
+    pub fn visit_file_rows(
+        &self,
+        content_key: &[u8; 32],
+        visit: impl FnMut(&str, &[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let (home, _stage) = files::open_pinned(&self.files_root, &self.files, content_key)
+            .map_err(|error| error.to_string())?;
+        visit_rows(&home, visit)
+    }
+}
+
+/// File rows are keyed by record space, record digest and file version.
+/// No part of this key is ever interpreted as a filesystem path.
+fn supported_path(path: &str) -> bool {
+    let Some(key) = path.strip_prefix(RECORD_FILE_PREFIX) else {
+        return false;
+    };
+    let mut parts = key.split(':');
+    let (Some(space), Some(hash), Some(stream), Some(seq), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    is_canonical_field_key_id(space)
+        && hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        && stream.len() == 36
+        && stream.parse::<StreamId>().is_ok()
+        && seq.len() == 20
+        && seq.bytes().all(|b| b.is_ascii_digit())
+        && seq.parse::<u64>().is_ok_and(|n| n > 0)
+}
+
+fn validate_row(last: &str, path: &str, sealed: &[u8]) -> Result<(), String> {
+    if path <= last || !supported_path(path) {
+        return Err("snapshot file key is invalid, duplicated or out of order".into());
+    }
+    if !(MIN_ENVELOPE_SIZE..=MAX_RUN_VALUE_BYTES).contains(&sealed.len())
+        || sealed.first() != Some(&ENVELOPE_VERSION)
+    {
+        return Err("snapshot file has an invalid sealed envelope".into());
+    }
+    Ok(())
+}
+
+/// Hold one publication across read budgets. A yielding page may have
+/// consumed only tombstones, so resume at the cursor's last examined key.
+fn visit_rows(
+    home: &RunHome,
+    mut visit: impl FnMut(&str, &[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let root = home.current_root();
+    let mut start = Vec::new();
+    let mut last = String::new();
+    loop {
+        let mut read = home.read_root(&root, ReadBudget::new(48 << 20, 4096));
+        let mut cursor = read
+            .administrative_range(CAS_COLLECTION, &start, &[0xff])
+            .map_err(|error| error.to_string())?;
+        let page = cursor
+            .next_page_yielding(4096, 0, 1)
+            .map_err(|error| error.to_string())?;
+        let resume = page
+            .resume
+            .or_else(|| page.records.last().map(|(key, _)| key.clone()));
+        for (path, sealed) in page.records {
+            validate_row(&last, &path, &sealed)?;
+            visit(&path, &sealed)?;
+            last = path;
+        }
+        if page.exhausted {
+            return Ok(());
+        }
+        let Some(next) = resume else {
+            return Err("snapshot file cursor stopped without a position".into());
+        };
+        start = next.into_bytes();
+        start.push(0);
+    }
+}
+
+/// Build only in the private, uninstalled restore directory. The caller
+/// verifies each sealed row against the signed snapshot before passing it in.
+/// Discard the restore directory on any error.
+pub struct FileStoreBuilder {
+    home: RunHome,
+    key: Zeroizing<[u8; 32]>,
+    pending: Vec<HomeMutation>,
+    bytes: usize,
+    last: String,
+    expected: Sha256,
+    failed: bool,
+}
+
+impl FileStoreBuilder {
+    /// Create a fresh native file store. Refuse to open or replace an existing store.
+    pub fn new(destination: &Path, content_key: &[u8; 32]) -> Result<Self, String> {
+        let root = destination.join(CAS_DIR);
+        if admit::private_dir_status(destination).map_err(|error| error.to_string())? != Some(true)
+            || admit::private_dir_status(&root)
+                .map_err(|error| error.to_string())?
+                .is_some()
+        {
+            return Err("restore needs a private destination without a file store".into());
+        }
+        let key = run_node::cas_key(content_key);
+        let home = RunHome::create(&root, &key).map_err(|error| error.to_string())?;
+        Ok(Self {
+            home,
+            key,
+            pending: Vec::new(),
+            bytes: 0,
+            last: String::new(),
+            expected: Sha256::new(),
+            failed: false,
+        })
+    }
+
+    /// Insert one sealed attachment, in strictly increasing storage-key order.
+    pub fn put(&mut self, path: &str, sealed: &[u8]) -> Result<(), String> {
+        if std::mem::replace(&mut self.failed, true) {
+            return Err("the snapshot file restore already failed".into());
+        }
+        validate_row(&self.last, path, sealed)?;
+        let size = path.len() + sealed.len();
+        if self.pending.len() >= files::BATCH_ROWS || self.bytes + size > files::BATCH_BYTES {
+            self.flush()?;
+        }
+        hash_row(&mut self.expected, path, sealed);
+        self.pending.push(HomeMutation::new(
+            CAS_COLLECTION,
+            path,
+            Some(sealed.to_vec()),
+        ));
+        self.bytes += size;
+        path.clone_into(&mut self.last);
+        self.failed = false;
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), String> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let policy = SpacePolicy::default();
+        let space = reserve_space(self.home.path(), &policy, self.bytes as u64)
+            .map_err(|error| error.to_string())?;
+        self.home
+            .commit(std::mem::take(&mut self.pending))
+            .map_err(|error| error.to_string())?;
+        self.bytes = 0;
+        drop(space);
+        files::bound_inputs(&self.home).map_err(|error| error.to_string())
+    }
+
+    /// Flush, reopen with the file-store key and compare the ordered bytes of
+    /// every live row with the exact input before the caller installs this cut.
+    pub fn finish(mut self) -> Result<(), String> {
+        if self.failed {
+            return Err("the snapshot file restore already failed".into());
+        }
+        self.flush()?;
+        let path = self.home.path().to_path_buf();
+        laststore::flush_drive(&path).map_err(|error| error.to_string())?;
+        drop(self.home);
+        let home = RunHome::open(&path, &self.key).map_err(|error| error.to_string())?;
+        let mut actual = Sha256::new();
+        visit_rows(&home, |key, sealed| {
+            hash_row(&mut actual, key, sealed);
+            Ok(())
+        })?;
+        if actual.finalize() != self.expected.finalize() {
+            return Err("restored file store differs from the snapshot".into());
+        }
+        Ok(())
+    }
+}
+
+fn hash_row(digest: &mut Sha256, path: &str, sealed: &[u8]) {
+    for bytes in [path.as_bytes(), sealed] {
+        digest.update((bytes.len() as u64).to_be_bytes());
+        digest.update(bytes);
+    }
+}

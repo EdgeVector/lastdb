@@ -78,7 +78,7 @@ pub(super) fn disambiguate(rows: &mut Inventory, default: &str) {
 
 // A matching local copy lets an unchanged snapshot repair a missing manifest
 // on the relay. Trust only the exact length and SHA-256 in the verified entry.
-async fn previous_manifest(
+pub(super) async fn previous_manifest(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     head: &mutation_log::SnapshotBody,

@@ -1,14 +1,9 @@
 //! Install the newest snapshot of a database into a new home.
 //!
-//! A restore lists the owner's streams on the relay. When the snapshot stream has
-//! an entry, the newest one is read and checked (the relay keeps that one only): its signature is the owner's, it
-//! is on the snapshot stream of this database, and it cites the creation. The
-//! manifest it names is fetched and checked against the digest and length in the
-//! entry, and each file is fetched and checked against the digest and length in
-//! the manifest. The files go into the data directory of the new home while no
-//! store is open on it. The home itself is staged by the caller and published by
-//! one rename, so a kill at any point leaves no home at the destination or a
-//! complete one, never a mix.
+//! Check the owner's signed snapshot stream and creation citation, then verify the
+//! manifest and each download by digest and length. Version 1 installs both native
+//! stores. Version 2 installs the record store and rebuilds the file store from
+//! authenticated references. The caller publishes the staged home by one rename.
 //!
 //! After the store opens on the installed files, [`adopt`] gives it its own
 //! author stream and checks that its head rows are exactly the positions the
@@ -22,11 +17,11 @@ use app_identity_crypto::SigningKey;
 use fold_db::storage::disk_backup::accepted::OwnStream;
 use mutation_log::{DatabaseId, NodeKey, SnapshotThrough};
 
-use super::member_creation;
 use super::snapshot_entry::{read_verified_head, SnapshotStream, VerifiedSnapshot};
 use super::snapshot_known::{self as known, Taken};
 use super::snapshot_manifest::{self as manifest, Manifest, MANIFEST_LIMIT};
 use super::Ctx;
+use super::{attachment_index, attachment_restore, member_creation};
 use crate::host::cloud_sync::SnapshotState;
 use crate::log_sync::device;
 use crate::log_sync::relay::RelayClient;
@@ -75,11 +70,9 @@ impl SnapshotBase {
     }
 }
 
-/// Fetch the newest snapshot of the database `database_id` of the node with `seed` and
-/// install its files into `home/databases/<id>/data`. The creation comes from the relay and is
-/// verified: signed by the database key, owned by this node's key. The caller compares its hash
-/// with the creation the database runs with ([`SnapshotBase::creation_entry_id`]). `None` when the relay holds no creation or no
-/// snapshot of it, and then nothing is written. The store of the database must not be open.
+/// Install the newest owned snapshot into an unopened store. The caller compares the
+/// verified [`SnapshotBase::creation_entry_id`] with its local creation. No creation
+/// or snapshot on the relay means `None` and no writes.
 pub(super) async fn install_newest_snapshot(
     home: &Path,
     seed: &[u8; 32],
@@ -105,9 +98,11 @@ pub(super) async fn install_newest_snapshot(
     };
     let snapshot_device = mutation_log::SNAPSHOT_STREAM;
     let snapshot_device_hex = snapshot_device.to_hex();
+    let content_key = crate::host::owned::content_encryption_key(seed, database_id)?;
     let stream = SnapshotStream {
         database_id,
         database,
+        content_key: &content_key,
         node_hex: &node_hex,
         signer: creation.header().signer,
         device: snapshot_device,
@@ -189,7 +184,7 @@ pub(super) async fn install_verified(
     // created by this attempt, even when another restore selected the same destination.
     manifest::reserve_destination(data)
         .map_err(|error| format!("reserve snapshot destination: {error}"))?;
-    if let Err(error) = install_files(client, stream.database_id, data, &list).await {
+    if let Err(error) = install_files(client, stream, data, &list).await {
         let _ = manifest::remove_tree(data);
         return Err(error);
     }
@@ -259,29 +254,33 @@ async fn check_layout(
     }
 }
 
-/// Fetch every file of the manifest into `data`, checking length and digest.
+/// Install native files and, for version 2, rebuild the file store before syncing it.
 async fn install_files(
     client: &RelayClient,
-    database_id: &str,
+    stream: &SnapshotStream<'_>,
     data: &Path,
     list: &Manifest,
 ) -> Result<(), String> {
-    check_layout(client, database_id, list).await?;
-    manifest::create_layout(data).map_err(|error| error.to_string())?;
-    // S4: a file this build does not know is skipped; the manifest still names it.
-    for file in list
-        .files
-        .iter()
-        .filter(|file| manifest::is_native(&file.path))
-    {
+    let db = stream.database_id;
+    check_layout(client, db, list).await?;
+    let rebuild = list.version == attachment_index::VERSION;
+    if rebuild {
+        manifest::create_record_layout(data)
+    } else {
+        manifest::create_layout(data)
+    }
+    .map_err(|error| error.to_string())?;
+    // validate_native already refused a native file store in a version 2 manifest.
+    for file in &list.files {
+        if !manifest::is_native(&file.path) {
+            continue;
+        }
         client
-            .blob_get(
-                database_id,
-                &file.blob_id,
-                file.bytes,
-                &data.join(&file.path),
-            )
+            .blob_get(db, &file.blob_id, file.bytes, &data.join(&file.path))
             .await?;
+    }
+    if rebuild {
+        attachment_restore::restore(client, db, stream.content_key, data, list).await?;
     }
     manifest::sync_layout(data).map_err(|error| error.to_string())
 }
