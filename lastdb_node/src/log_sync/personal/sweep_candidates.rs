@@ -13,7 +13,7 @@ use crate::log_sync::relay::{LogReadError, RelayClient, StreamHead as RelayStrea
 /// The previous snapshot is unavailable after its stream has been trimmed.
 enum Previous {
     First,
-    Found(SnapshotBody),
+    Found(EntryId, SnapshotBody),
     Trimmed,
 }
 
@@ -85,13 +85,14 @@ async fn previous(capture: &Capture<'_, '_>) -> Result<Previous, String> {
     {
         return Err("the previous snapshot does not chain to the current snapshot".into());
     }
+    let old_id = old.id();
     let SignedEntry::Snapshot { body, .. } = old else {
         return Err("the previous entry is not a snapshot".into());
     };
     if !matches!(current, SignedEntry::Snapshot { .. }) {
         return Err("the current entry is not a snapshot".into());
     }
-    Ok(Previous::Found(body))
+    Ok(Previous::Found(old_id, body))
 }
 
 /// Collect candidates while their signed entries still exist. Missing trimmed history
@@ -108,11 +109,11 @@ pub(super) async fn capture(
     let capture = Capture { ctx, client, head };
     let previous = match previous(&capture).await? {
         Previous::First => None,
-        Previous::Found(body) => Some(body),
+        Previous::Found(id, body) => Some((id, body)),
         Previous::Trimmed => return Ok(BTreeSet::new()),
     };
     let owner = ctx.owner_key();
-    if let Some(old) = &previous {
+    if let Some((_, old)) = &previous {
         for position in &old.through {
             if !snapshot.through.iter().any(|at| at.covers(position, owner)) {
                 return Err("the current snapshot does not cover the previous snapshot".into());
@@ -136,12 +137,20 @@ pub(super) async fn capture(
             .ok_or("the relay lacks a snapshot-covered stream")?;
         let before = previous
             .as_ref()
-            .and_then(|old| old.through.iter().find(|pos| pos.stream_id(owner) == id));
+            .and_then(|(_, old)| old.through.iter().find(|pos| pos.stream_id(owner) == id));
         if !scan(&capture, stream, before, at, &mut candidates).await? {
             return Ok(BTreeSet::new());
         }
     }
-    if let Some(old) = previous {
+    if let Some((id, old)) = previous {
+        // A new snapshot can interrupt drops after trim. Reuse only evidence
+        // from its verified direct predecessor with fully covered positions.
+        // The current manifest and retained tail still protect every digest.
+        let mut outstanding = None;
+        super::state::resume_candidates(ctx, client, id, &mut outstanding);
+        if let Some((_, ids)) = outstanding {
+            candidates.extend(ids);
+        }
         add_previous_files(ctx, client, &old, listed, &mut candidates).await?;
     }
     Ok(candidates)

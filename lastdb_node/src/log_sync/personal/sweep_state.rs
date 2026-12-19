@@ -101,14 +101,17 @@ pub(super) fn remember_candidates(
     if ids.iter().any(|id| !relay_protocol::is_hex64(id)) {
         return Err("sweep evidence contains an invalid digest; no log was trimmed".into());
     }
-    // A new signed snapshot cannot use the old snapshot's evidence.
-    saved.retain(|key, _| key.scope != scope);
-    let total = saved
-        .values()
+    // Capture has already carried forward any verified predecessor. Keep
+    // that cache intact until the replacement fits within both limits.
+    let others = saved.iter().filter(|(key, _)| key.scope != scope);
+    let count = others.clone().count();
+    let total = others
+        .map(|(_, set)| set)
         .fold(ids.len(), |n, set| n.saturating_add(set.len()));
-    if saved.len() >= MAX_CACHED_SWEEPS || total > MAX_CACHED_DIGESTS {
+    if count >= MAX_CACHED_SWEEPS || total > MAX_CACHED_DIGESTS {
         return Err("sweep evidence cache is full; no additional log was trimmed".into());
     }
+    saved.retain(|key, _| key.scope != scope);
     saved.insert(key, ids.clone());
     Ok(())
 }
