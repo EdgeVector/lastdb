@@ -135,16 +135,14 @@ impl Entry {
     }
 }
 
-/// How long a local read makes a personal database active.
-pub(crate) const READ_ACTIVITY_WINDOW: Duration = Duration::from_secs(30);
-/// Minimum interval between read-triggered wakes on an active shared database.
-pub(crate) const SHARED_READ_ACTIVITY_WINDOW: Duration = Duration::from_secs(2);
+/// Coalesce explicit foreground refresh requests from all apps on a database.
+const REFRESH_WINDOW: Duration = Duration::from_secs(30);
 
 /// One open database.
 pub(crate) struct Database {
     pub(crate) id: String,
     pub(crate) store: Arc<FoldDB>,
-    last_read: Mutex<Option<Instant>>,
+    last_refresh: Mutex<Option<Instant>>,
     shared: std::sync::atomic::AtomicBool,
     /// The folder of the store.
     pub(crate) folder: PathBuf,
@@ -153,20 +151,19 @@ pub(crate) struct Database {
 }
 
 impl Database {
-    /// Record a local read. The first read after a quiet period can wake sync.
-    pub(crate) fn note_read(&self) -> bool {
+    /// Only an explicit change-feed refresh can call this. Passive reads never
+    /// postpone the next refresh or change the relay's quiet deadline.
+    pub(crate) fn begin_refresh(&self) -> bool {
         let mut last = self
-            .last_read
+            .last_refresh
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();
-        let window = if self.is_shared() {
-            SHARED_READ_ACTIVITY_WINDOW
-        } else {
-            READ_ACTIVITY_WINDOW
-        };
-        last.replace(now)
-            .is_none_or(|at| now.saturating_duration_since(at) >= window)
+        if last.is_none_or(|at| now.saturating_duration_since(at) >= REFRESH_WINDOW) {
+            *last = Some(now);
+            return true;
+        }
+        false
     }
 
     pub(crate) fn is_shared(&self) -> bool {
@@ -177,21 +174,6 @@ impl Database {
         self.shared
             .store(shared, std::sync::atomic::Ordering::Release);
     }
-
-    pub(crate) fn last_read(&self) -> Option<Instant> {
-        *self
-            .last_read
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn read_active(&self, now: Instant) -> bool {
-        self.last_read().is_some_and(|at| recent_read(at, now))
-    }
-}
-
-fn recent_read(at: Instant, now: Instant) -> bool {
-    now.saturating_duration_since(at) < READ_ACTIVITY_WINDOW
 }
 
 /// Why a database did not open.
@@ -329,7 +311,7 @@ pub(crate) async fn open(
     Ok(Arc::new(Database {
         id,
         store,
-        last_read: Mutex::new(None),
+        last_refresh: Mutex::new(None),
         shared: std::sync::atomic::AtomicBool::new(is_link),
         folder,
         keys,

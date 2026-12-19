@@ -162,13 +162,6 @@ async fn read(
     view: View,
 ) -> Result<DatabasesReply, HostError> {
     let selector = database_id(database, host)?;
-    if let Ok(id) = host.database_id(&selector) {
-        if let Some(Ok(database)) = host.databases.find(&id) {
-            if database.note_read() {
-                crate::log_sync::wake_for_read();
-            }
-        }
-    }
     chain_read::read(host, &selector, view)
         .await
         .map_err(|error| refuse(&error))

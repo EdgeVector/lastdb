@@ -3,6 +3,7 @@
 //! Each database keeps its own poll and retry deadline. A protocol upgrade refusal holds only that
 //! database until the next daemon start or relay change. Its spool and error stay in place.
 
+mod batch;
 mod changed;
 mod retry;
 pub use changed::{note_write, sync_changed, Versions};
@@ -211,7 +212,12 @@ async fn run_turn_and_pause(
     }
     host.cloud_sync.clear_turn_error();
     retries.begin_round(host);
-    one_turn(host, cached, retries, &BTreeSet::new()).await;
+    let mut versions = batch::reconcile(host, cached, retries).await;
+    for id in one_turn(host, cached, retries, &BTreeSet::new()).await {
+        if let Some(version) = versions.remove(&id) {
+            retries.remember(&id, version);
+        }
+    }
     if !crate::soft_restart::requested() {
         wake::pause_unless_wake(&host.home, retries.pause()).await;
     }
@@ -341,8 +347,6 @@ async fn run_database_turn(
                 immediate: one.ready(host),
                 fast_proof,
                 had_activity: outcome.received || one.progressed(host),
-                read_active: one.database.read_active(checked_at),
-                last_read: one.database.last_read(),
                 shared: outcome.shared,
                 has_active_submitters: outcome.has_active_submitters,
                 has_pending_proposals: outcome.has_pending_proposals,

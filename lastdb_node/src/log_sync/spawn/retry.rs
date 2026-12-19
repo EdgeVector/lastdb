@@ -3,20 +3,11 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use super::{IDLE_POLL, RETRY_BASE};
-use crate::host::databases::{READ_ACTIVITY_WINDOW, SHARED_READ_ACTIVITY_WINDOW};
 use crate::host::Host;
 
 const MAX_IDLE_POLL: Duration = Duration::from_secs(24 * 60 * 60);
-/// Progressive active polling cadence for shared databases after activity or a fresh read.
-const SHARED_ACTIVE_STEPS: [Duration; 4] = [
-    Duration::from_secs(2),
-    Duration::from_secs(2),
-    Duration::from_secs(5),
-    Duration::from_secs(15),
-];
-const SHARED_PENDING_PROPOSAL_POLL: Duration = Duration::from_secs(15);
-const SHARED_SUBMIT_IDLE_BASE: Duration = Duration::from_secs(30);
-const SHARED_SUBMIT_IDLE_MAX: Duration = Duration::from_secs(60);
+const AFTER_ACTIVITY: Duration = Duration::from_secs(30);
+const PROPOSAL_MAX: Duration = Duration::from_secs(60);
 
 const TRANSIENT_MAX: Duration = Duration::from_secs(60);
 /// A database that waits for its creation or grant asks again after 2, 4, 8, 16 s and then every
@@ -40,8 +31,6 @@ pub(super) struct PollPlan {
     pub(super) immediate: bool,
     pub(super) fast_proof: bool,
     pub(super) had_activity: bool,
-    pub(super) read_active: bool,
-    pub(super) last_read: Option<Instant>,
     pub(super) shared: bool,
     pub(super) has_active_submitters: bool,
     pub(super) has_pending_proposals: bool,
@@ -56,9 +45,11 @@ enum Until {
 
 struct Poll {
     at: Instant,
-    checked_at: Instant,
     quiet_wait: Option<Duration>,
-    active_step: usize,
+    // Only quiet shared checks may be replaced with a version comparison.
+    batch: bool,
+    full_by: Instant,
+    version: Option<String>,
 }
 
 impl Retries {
@@ -89,21 +80,8 @@ impl Retries {
         };
         self.relays.retain(|id, _| alive(id));
         self.blocked.retain(|id, until| {
-            if let Until::Poll(poll) = until {
-                let Some(database) = host.databases.get(id) else {
-                    return false;
-                };
-                // A read since this check can wake its database even if another
-                // database kept the loop busy longer than the activity window.
-                if database.last_read().is_some_and(|at| at >= poll.checked_at) {
-                    let window = if database.is_shared() {
-                        SHARED_READ_ACTIVITY_WINDOW
-                    } else {
-                        READ_ACTIVITY_WINDOW
-                    };
-                    poll.at = poll.at.min(poll.checked_at + window);
-                }
-                return true;
+            if matches!(until, Until::Poll(_)) {
+                return host.databases.get(id).is_some();
             }
             !matches!(until, Until::Retry(at) if *at <= now) && alive(id)
         });
@@ -120,27 +98,50 @@ impl Retries {
 
     pub(super) fn poll_after(&mut self, id: &str, plan: &PollPlan) {
         self.streaks.remove(id);
-        let (prev_checked_at, prev_quiet, prev_step) =
-            if let Some(Until::Poll(poll)) = self.blocked.get(id) {
-                (Some(poll.checked_at), poll.quiet_wait, poll.active_step)
-            } else {
-                (None, None, 0)
-            };
-        let fresh_read = plan
-            .last_read
-            .is_some_and(|at| prev_checked_at.is_none_or(|prev_at| at >= prev_at));
-        let (wait, quiet_wait, active_step) =
-            next_poll_wait(plan, prev_quiet, prev_step, fresh_read);
-        let wait = plan.due_after.map_or(wait, |due| wait.min(due));
+        let previous = match self.blocked.get(id) {
+            Some(Until::Poll(poll)) => poll.quiet_wait,
+            _ => None,
+        };
+        let (wait, quiet_wait) = next_poll_wait(plan, previous);
+        let batch = plan.shared && quiet_wait == Some(IDLE_POLL);
+        let full_after = plan
+            .due_after
+            .map_or(MAX_IDLE_POLL, |due| due.min(MAX_IDLE_POLL));
         self.blocked.insert(
             id.to_owned(),
             Until::Poll(Poll {
-                at: plan.checked_at + wait,
-                checked_at: plan.checked_at,
+                at: plan.checked_at + wait.min(full_after),
                 quiet_wait,
-                active_step,
+                batch,
+                full_by: plan.checked_at + full_after,
+                version: None,
             }),
         );
+    }
+
+    /// Include nearby deadlines in a single signed request. Only a due
+    /// deadline starts a batch. Never advance a retry or delay maintenance.
+    pub(super) fn batch_ready(&self, id: &str, now: Instant) -> bool {
+        matches!(self.blocked.get(id), Some(Until::Poll(poll))
+            if poll.batch && poll.at <= now + Duration::from_secs(5) && now < poll.full_by)
+    }
+
+    pub(super) fn unchanged(&mut self, id: &str, version: &str) -> bool {
+        let Some(Until::Poll(poll)) = self.blocked.get_mut(id) else {
+            return false;
+        };
+        let now = Instant::now();
+        if !poll.batch || now >= poll.full_by || poll.version.as_deref() != Some(version) {
+            return false;
+        }
+        poll.at = (now + IDLE_POLL).min(poll.full_by);
+        true
+    }
+
+    pub(super) fn remember(&mut self, id: &str, version: String) {
+        if let Some(Until::Poll(poll)) = self.blocked.get_mut(id) {
+            poll.version = Some(version);
+        }
     }
 
     /// Local work wakes its own databases without interrupting any error backoff.
@@ -150,7 +151,7 @@ impl Retries {
             if let Some(Until::Poll(poll)) = self.blocked.get_mut(id) {
                 poll.at = now;
                 poll.quiet_wait = None;
-                poll.active_step = 0;
+                poll.batch = false;
             }
         }
     }
@@ -222,46 +223,28 @@ impl Retries {
     }
 }
 
-fn next_poll_wait(
-    plan: &PollPlan,
-    prev_quiet: Option<Duration>,
-    prev_step: usize,
-    fresh_read: bool,
-) -> (Duration, Option<Duration>, usize) {
+fn next_poll_wait(plan: &PollPlan, previous: Option<Duration>) -> (Duration, Option<Duration>) {
     if plan.immediate {
-        return (Duration::ZERO, None, 0);
+        return (Duration::ZERO, None);
     }
     if plan.fast_proof {
-        return (RETRY_BASE, None, 0);
+        return (RETRY_BASE, None);
     }
-    if plan.shared {
-        let settled = SHARED_ACTIVE_STEPS.len();
-        if plan.had_activity || fresh_read {
-            return (SHARED_ACTIVE_STEPS[0], None, 1);
-        }
-        if let Some(&step) = SHARED_ACTIVE_STEPS.get(prev_step) {
-            return (step, None, prev_step + 1);
-        }
-        if plan.has_pending_proposals {
-            return (SHARED_PENDING_PROPOSAL_POLL, None, settled);
-        }
-        if plan.read_active {
-            return (SHARED_ACTIVE_STEPS[settled - 1], None, settled);
-        }
-        if plan.has_active_submitters {
-            let wait = prev_quiet.map_or(SHARED_SUBMIT_IDLE_BASE, |w| {
-                (w * 2).min(SHARED_SUBMIT_IDLE_MAX)
-            });
-            return (wait, Some(wait), settled);
-        }
-        let wait = prev_quiet.map_or(IDLE_POLL, |w| (w * 2).max(IDLE_POLL).min(MAX_IDLE_POLL));
-        return (wait, Some(wait), settled);
+    if plan.had_activity {
+        return (AFTER_ACTIVITY, None);
     }
-    if plan.had_activity || plan.read_active {
-        return (READ_ACTIVITY_WINDOW, None, 0);
-    }
-    let wait = prev_quiet.map_or(IDLE_POLL, |w| (w * 2).max(IDLE_POLL).min(MAX_IDLE_POLL));
-    (wait, Some(wait), 0)
+    // A grant alone must not keep an idle database on a fast timer. Allow
+    // a bounded settlement window, then reconcile shared stores in batches.
+    let wait = if plan.has_pending_proposals {
+        previous.map_or(AFTER_ACTIVITY, |w| (w * 2).min(PROPOSAL_MAX))
+    } else if plan.shared && plan.has_active_submitters {
+        previous.map_or(AFTER_ACTIVITY, |w| (w * 2).min(IDLE_POLL))
+    } else if plan.shared {
+        IDLE_POLL
+    } else {
+        previous.map_or(IDLE_POLL, |w| (w * 2).clamp(IDLE_POLL, MAX_IDLE_POLL))
+    };
+    (wait, Some(wait))
 }
 
 pub(super) fn fast_proof_relay(base: &str) -> bool {

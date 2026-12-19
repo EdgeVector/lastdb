@@ -24,11 +24,6 @@ pub(super) async fn write_status(
         .into());
     };
     let target = super::app_api::target(Some(selector), host)?;
-    if let Some(Ok(database)) = host.databases.find(&target.id) {
-        if database.note_read() {
-            crate::log_sync::wake_for_read();
-        }
-    }
     let status = crate::log_sync::write_status(host, &target.id, &id)
         .await
         .map_err(|_| HostError::new(lastdb_api::ErrorCode::Busy, "write status is unavailable"))?;

@@ -48,7 +48,7 @@ def idle_turn_reads_nothing(relay, a):
 
 
 def wake_on_read(relay, a, b):
-    """8b. An idle replica wakes for record reads and foreground change feeds."""
+    """8b. Passive reads stay local. Explicit refresh requests share one turn."""
     a.stop()
     b.stop()
     # Keep the traffic on the loopback reference relay while selecting the normal scheduler
@@ -68,7 +68,7 @@ def wake_idle_replica(relay, a, b, name, *, foreground_feed):
     mark = len(relay.lines())
     b.start()
     wait("B's first relay check", lambda: count_turns(relay, mark), seconds=10)
-    time.sleep(32)
+    time.sleep(32)  # Beyond the previous read-triggered refresh window.
 
     def head(*, refresh=None):
         request = {"limit": 0}
@@ -94,23 +94,25 @@ def wake_idle_replica(relay, a, b, name, *, foreground_feed):
     def read():
         return v1.read_items(b.node, [point])[0]["records"]
 
-    if foreground_feed:
-        wait("a foreground change feed to refresh B", lambda: head(refresh=True) > previous, seconds=10)
-        for _ in range(8):
-            require(head(refresh=True) > previous, "the change head went back after refresh")
-        rows = read()
-    else:
-        rows = wait("a local read to refresh B", read, seconds=10)
-        for _ in range(8):
-            require(read() == rows, "a repeated local read returned different data")
+    for _ in range(8):
+        if foreground_feed:
+            require(head(refresh=False) == previous, "the passive feed changed")
+        else:
+            require(not read(), "the remote record appeared before refresh")
+        time.sleep(0.5)
+    require(count_turns(relay, mark) == 0 and not relay.requests_since(mark, "log/changed"),
+            "passive activity contacted the relay")
+    wait("an explicit change feed refresh", lambda: head(refresh=True) > previous, seconds=10)
+    for _ in range(8):
+        require(head(refresh=True) > previous, "the change head went back after refresh")
+    rows = read()
     require(rows and rows[0]["record"] == record, "B fetched a different record")
 
     time.sleep(2)
     turns = count_turns(relay, mark)
     require(turns == 1, f"local requests made {turns} relay checks instead of sharing one")
     b.stop()
-    mode = "A foreground change feed" if foreground_feed else "A record read"
-    print(f"8b. {mode} woke B and repeated requests shared one relay check", flush=True)
+    print("8b. Passive reads stayed local and explicit refreshes shared one relay check", flush=True)
     return turns
 
 
