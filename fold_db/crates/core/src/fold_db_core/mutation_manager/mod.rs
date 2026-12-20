@@ -135,13 +135,19 @@ impl MutationManager {
         keys: Vec<KeyValue>,
     ) -> Result<ResidentCommitReceipt, SchemaError> {
         fill_local_writer(&self.writer_id, &mut mutations)?;
+        // Only request data is needed for these steps. A previous commit can
+        // still be syncing while we prepare the canonical groups.
+        for (mutation, key) in mutations.iter_mut().zip(keys) {
+            mutation.key_value = key;
+        }
+        let grouped = Self::group_write_keys(&mutations);
+        let explicit_ms: Vec<Option<u64>> = mutations
+            .iter()
+            .map(|m| m.imported_written_at.map(|ns| ns / 1_000_000))
+            .collect();
         let runtime = self.db_ops.native_runtime();
         let (mutation_ids, record_revisions) = transaction::scope(Arc::clone(&runtime), async {
-            let explicit_ms: Vec<Option<u64>> = mutations
-                .iter()
-                .map(|m| m.imported_written_at.map(|ns| ns / 1_000_000))
-                .collect();
-            let groups = self.prepare_write_groups(&mut mutations, &keys);
+            let groups = self.prepare_write_groups(&mutations, grouped?);
             let groups = phases::step(Step::OldRecords, groups).await?;
             let captured = accepted::capture_enabled(&runtime);
             let replaying = accepted::is_replaying(&runtime);

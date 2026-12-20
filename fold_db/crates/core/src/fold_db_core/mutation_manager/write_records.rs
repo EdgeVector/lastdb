@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use lastdb_model::portable_mutation::Stamp;
 use lastdb_model::record_replacement::RecordReplacement;
+use lastdb_model::record_space::record_space_uuid;
 use lastdb_model::record_value::StoredRecord;
 
 use super::replace::{build_replacement, check_expectation, finish_record, read_write_preimages};
@@ -100,31 +101,36 @@ impl MutationManager {
         Self::canonical_primary_key(schema, &mutation.key_value)
     }
 
-    pub(super) async fn prepare_write_groups(
-        &self,
-        mutations: &mut [Mutation],
-        keys: &[KeyValue],
-    ) -> Result<Vec<PreparedGroup>, SchemaError> {
+    pub(super) fn group_write_keys(
+        mutations: &[Mutation],
+    ) -> Result<Vec<(String, Vec<usize>)>, SchemaError> {
         let mut grouped: Vec<(String, Vec<usize>)> = Vec::new();
-        let mut seen: HashMap<String, (usize, HashSet<KeyValue>)> = HashMap::new();
-        for (idx, (mutation, key)) in mutations.iter().zip(keys).enumerate() {
-            let name = &mutation.schema_name;
-            if !seen.contains_key(name) {
-                seen.insert(name.clone(), (grouped.len(), HashSet::new()));
-                grouped.push((name.clone(), Vec::new()));
-            }
-            let (group_idx, seen_keys) = seen.get_mut(name).expect("inserted schema group");
-            if !seen_keys.insert(key.clone()) {
+        let mut seen = HashMap::new();
+        for (idx, mutation) in mutations.iter().enumerate() {
+            let name = mutation.schema_name.as_str();
+            let (group_idx, seen_keys) = seen.entry(name).or_insert_with(|| {
+                grouped.push((name.to_owned(), Vec::new()));
+                (grouped.len() - 1, HashSet::new())
+            });
+            if !seen_keys.insert(&mutation.key_value) {
                 return Err(SchemaError::InvalidData(
                     "a batch cannot replace the same record twice".into(),
                 ));
             }
             grouped[*group_idx].1.push(idx);
         }
+        Ok(grouped)
+    }
+
+    pub(super) async fn prepare_write_groups(
+        &self,
+        mutations: &[Mutation],
+        grouped: Vec<(String, Vec<usize>)>,
+    ) -> Result<Vec<PreparedGroup>, SchemaError> {
         let mut out = Vec::with_capacity(grouped.len());
         for (schema_name, indices) in grouped {
             out.push(
-                self.prepare_write_group(&schema_name, &indices, mutations, keys)
+                self.prepare_write_group(&schema_name, &indices, mutations)
                     .await?,
             );
         }
@@ -135,17 +141,17 @@ impl MutationManager {
         &self,
         schema_name: &str,
         indices: &[usize],
-        mutations: &mut [Mutation],
-        keys: &[KeyValue],
+        mutations: &[Mutation],
     ) -> Result<PreparedGroup, SchemaError> {
         let schema = self.load_schema_for_delta(schema_name).await?;
         let records = self.db_ops.records();
+        let codec = records.primary_codec(&schema)?;
+        let space = record_space_uuid(&schema.name);
         let mut addrs = Vec::with_capacity(indices.len());
         let mut purges = Vec::with_capacity(indices.len());
         for &idx in indices {
-            let mutation = &mut mutations[idx];
-            mutation.key_value = keys[idx].clone();
-            addrs.push(records.record_address(&schema, &mutation.key_value)?);
+            let mutation = &mutations[idx];
+            addrs.push(RecordAddress::new(&codec, &space, &mutation.key_value)?);
             purges.push(mutation.mutation_type == MutationType::Purge);
         }
         let stored = read_write_preimages(records, &addrs, &purges).await?;
