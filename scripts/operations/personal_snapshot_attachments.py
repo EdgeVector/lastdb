@@ -1,4 +1,4 @@
-"""A linked file disappears before Cloud enrollment and returns after a fresh restore."""
+"""Linked files disappear before enrollment and return while a restored device is offline."""
 import hashlib
 import http.client
 import os
@@ -6,7 +6,8 @@ from pathlib import Path
 
 from personal_proof_blobs import list_blobs
 from personal_proof_deployed_trim import node_hex
-from personal_proof_nodes import ALPHA, ENVELOPE_OVERHEAD, FIELDS, SCHEMAS, create, expect, wait
+from personal_proof_nodes import (
+    ALPHA, ENVELOPE_OVERHEAD, FIELDS, SCHEMAS, DeployedRelay, converged, create, delete, expect, replace, wait)
 from personal_proof_snapshot import last_record
 from personal_proof_status import sweep_now
 from record_runs import definition, require, system_seed
@@ -14,16 +15,26 @@ from shared_proof_relay import enroll_publisher
 import v1_records as v1
 
 
+RETURNING, REMOVED = "returning", "removed-offline"
+
+
+def read_links(device, records, **options):
+    reads = [v1.point(ALPHA, create(ALPHA, key, key)["key"], **options) for key in records]
+    result = {}
+    for key, page in zip(records, v1.read_items(device.node, reads)):
+        rows = page["records"]
+        require(len(rows) == 1 and rows[0].get("file"), f"{key} lost its attachment")
+        result[key] = rows[0]["file"]
+    return result
+
+
 def read_link(device, **options):
-    key = create(ALPHA, "returning", "returning")["key"]
-    rows = v1.read_items(device.node, [v1.point(ALPHA, key, **options)])[0]["records"]
-    require(len(rows) == 1 and rows[0].get("file"), "the returning attachment lost its record")
-    return rows[0]["file"]
+    return read_links(device, [RETURNING], **options)[RETURNING]
 
 
-def missing(device):
-    info = read_link(device)
-    return info.get("missing") is True and info.get("local") is None
+def missing(device, records=(RETURNING, REMOVED)):
+    return all(info.get("missing") is True and info.get("local") is None
+               for info in read_links(device, records).values())
 
 
 def enroll_with_link(a, state, out):
@@ -31,36 +42,60 @@ def enroll_with_link(a, state, out):
     a.start()
     for schema in SCHEMAS:
         system_seed(a.node, definition(schema, "Hash", FIELDS, description_prefix="Snapshot proof "))
-    source = out.resolve() / "returning.bin"
-    held = os.urandom(256 * 1024)
-    with source.open("xb") as stream:
-        stream.write(held)
-    item = create(ALPHA, "returning", "returning")
-    item["file"] = {"path": str(source), "name": source.name, "media_type": "application/octet-stream"}
-    a.write([item])
-    expect(state, ALPHA, "returning", "returning")
-    require(read_link(a)["local"] == str(source), "file was not linked before enrollment")
+    links, items = {}, []
+    for record, size in ((RETURNING, 256 * 1024), (REMOVED, 8192)):
+        source, held = out.resolve() / f"{record}.bin", os.urandom(size)
+        with source.open("xb") as stream:
+            stream.write(held)
+        links[record] = source, held
+        item = create(ALPHA, record, record)
+        item["file"] = {"path": str(source), "name": source.name, "media_type": "application/octet-stream"}
+        items.append(item)
+        expect(state, ALPHA, record, record)
+    a.write(items)
+    metadata = read_links(a, links)
+    for record, (source, _) in links.items():
+        require(metadata[record]["local"] == str(source), "file was not linked before enrollment")
     a.stop()
-    source.unlink()
+    for source, _ in links.values():
+        source.unlink()
     a.node.environment["LASTDB_RELAY_URL"] = relay
     a.start()
     enroll_publisher(a)
-    wait("the first snapshot and signed missing notice",
+    wait("the first snapshot and signed missing notices",
          lambda: a.synced_up() and not a.spool_state()["snapshot_required"] and missing(a), seconds=300)
     require(not any(f["path"].startswith("attachments/data/") for f in last_record(a)["manifest"]["files"]),
             "a missing file was advertised as downloadable")
-    print("   First backup completed and the missing file update reached the relay", flush=True)
-    return source, held
+    print("   First backup completed and both missing file updates reached the relay", flush=True)
+    return links
 
 
-def receiver_metadata(device, process):
+def edit_offline(b):
+    """B's two edits predate either repair but cannot reach the relay until both repairs finish."""
+    b.node.environment["LASTDB_RELAY_URL"] = DeployedRelay.OFFLINE_URL
+    b.start()
+    require(missing(b), "B must start offline with both files marked missing")
+    expected = b.snapshot()
+    edit, removal = replace(ALPHA, RETURNING, "edited-offline"), delete(ALPHA, REMOVED)
+    expect(expected, ALPHA, RETURNING, "edited-offline")
+    del expected[(ALPHA, removal["key"]["hash"])]
+    b.change([edit, removal])
+    spool = b.spool_state()
+    require(spool["head"] == spool["acked"] + 2 and b.snapshot() == expected and missing(b, [RETURNING]),
+            "B did not retain the unsent fields edit and deletion")
+    b.stop()
+    b.node.environment["LASTDB_RELAY_URL"] = b.relay.url
+    return spool["head"]
+
+
+def receiver_metadata(device, process, records):
     """A covering snapshot can restart the owner socket inside the same process."""
     require(device.node.process is process and process.poll() is None, "receiving node exited during catch-up")
     pending = device.log_dir() / "restore-pending"
     if pending.exists():
         return None
     try:
-        info = read_link(device)
+        info = read_links(device, records)
     except FileNotFoundError as error:
         # AF_UNIX connect has no filename. A filesystem error must stay visible.
         if error.filename is not None:
@@ -71,37 +106,96 @@ def receiver_metadata(device, process):
     return None if pending.exists() else info
 
 
-def recover_original(a, c, source, held, gets):
+def recover_original(a, c, links, gets):
     process = c.node.process
-    earlier = wait("C's socket after catch-up", lambda: receiver_metadata(c, process))
-    require(earlier.get("missing") is True and earlier["local"] is None,
+    earlier = wait("C's socket after catch-up", lambda: receiver_metadata(c, process, links))
+    require(all(info.get("missing") is True and info["local"] is None for info in earlier.values()),
             "a missing file changed status during catch-up")
-    with source.open("xb") as stream:
-        stream.write(held)
+    for source, held in links.values():
+        with source.open("xb") as stream:
+            stream.write(held)
     a.snapshot_now()
     wait("the writer to acknowledge the repair", a.synced_up)
     sweep_now(a)
 
     def repaired():
         before = gets(c)
-        info = receiver_metadata(c, process)
-        if info is None or info.get("missing"):
+        metadata = receiver_metadata(c, process, links)
+        if metadata is None or any(info.get("missing") for info in metadata.values()):
             return False
-        require(info["local"] is None and gets(c) == before, "repair fetched the file before it was opened")
+        for record, (_, payload) in links.items():
+            info = metadata[record]
+            require(info["size"] == len(payload) and info["local"] is None and gets(c) == before,
+                    "repair changed the file size or downloaded bytes before opening")
         return True
 
     wait("C to serve the repaired file metadata after cleanup", repaired)
-    before = gets(c)
-    folder = (c.out / "recovered").resolve()
+    open_repaired(c, links[RETURNING][1], gets)
+    print("   The next snapshot repaired both files and C downloaded the first only on request", flush=True)
+
+
+def open_repaired(device, held, gets):
+    before = gets(device)
+    folder = (device.out / "recovered").resolve()
     folder.mkdir(mode=0o700)
-    saved = read_link(c, file=True, file_dir=str(folder))
+    saved = read_link(device, file=True, file_dir=str(folder))
     path = folder / hashlib.sha256(held).hexdigest()
     require(Path(saved["path"]) == path and not path.is_symlink() and path.read_bytes() == held
-            and gets(c) > before, "could not open the repaired file after cleanup")
-    print("   The next snapshot repaired the file and C downloaded it only on request", flush=True)
+            and gets(device) > before, f"{device.name} could not open the repaired file after cleanup")
 
 
-def after_repair(relay, a, c, source, held, named, verify_storage):
+def reconnect_after_repair(relay, a, b, c, links, state, head, gets):
+    """Make both automatic repairs observable before the earlier user edits can reach A."""
+    files = last_record(a)["manifest"]["files"]
+    data = [item for item in files if item["path"].startswith("attachments/data/")]
+    removed_size = len(links[REMOVED][1]) + ENVELOPE_OVERHEAD
+    removed = [item["blob_id"] for item in data if item["bytes"] == removed_size]
+    require(len(data) == 3 and len(removed) == 1 and converged((a, c), state),
+            "A and C must first have both repaired records and the original photo")
+    require(list_blobs(relay, a, node_hex(a)).get(removed[0]) == removed_size,
+            "the repaired attachment to be deleted was not on the relay")
+    expect(state, ALPHA, RETURNING, "edited-offline")
+    del state[(ALPHA, delete(ALPHA, REMOVED)["key"]["hash"])]
+    b.start()
+    process = b.node.process
+
+    def sent():
+        spool = b.spool_state()
+        return spool is not None and spool["head"] == spool["acked"] >= head
+
+    def merged():
+        # An upload acknowledgement alone does not show B installed A's newer snapshot.
+        received = receiver_metadata(b, process, [RETURNING])
+        if not received or received[RETURNING].get("missing") or not converged((a, b, c), state):
+            return False
+        for device in (a, b, c):
+            info = read_link(device)
+            require(not info.get("missing") and info["size"] == len(links[RETURNING][1]),
+                    f"{device.name} lost the repaired file when accepting the offline edit")
+        return True
+
+    wait("B to send its two offline changes", sent)
+    wait("the offline edit and deletion on all three devices", merged)
+    open_repaired(b, links[RETURNING][1], gets)
+    verify_link_storage(a, c, *links[RETURNING])
+    b.stop()
+    c.stop()
+    a.snapshot_now()
+    sweep_now(a)
+    require(a.snapshot() == state and removed[0] not in list_blobs(relay, a, node_hex(a)),
+            "the covering snapshot did not retain the edits and retire the deleted attachment")
+    print("   Both repairs arrived before B reconnected. All nodes kept B's edit and deletion.", flush=True)
+
+
+def verify_repair(relay, a, b, c, links, state, gets, named, verify_storage):
+    head = edit_offline(b)
+    recover_original(a, c, links, gets)
+    reconnect_after_repair(relay, a, b, c, links, state, head, gets)
+    after_repair(relay, a, links, named, verify_storage)
+    return {"missing_notice_repaired": True, "offline_edit_preserved": True, "offline_delete_preserved": True}
+
+
+def verify_link_storage(a, c, source, held):
     """A file replacement can seal a deletion marker for the prior version."""
     require(source.read_bytes() == held and read_link(a, file=True)["path"] == str(source),
             "the writer no longer uses the original after repair")
@@ -119,6 +213,10 @@ def after_repair(relay, a, c, source, held, named, verify_storage):
         size = sum(path.stat().st_size for path in files if path.is_file())
         require(size < len(held), "repair kept a second copy in the native file store")
         print(f"   {device.name} file-store runs total {size} bytes after repairing {len(held)} bytes", flush=True)
+
+
+def after_repair(relay, a, links, named, verify_storage):
+    _, held = links[RETURNING]
     objects = list_blobs(relay, a, node_hex(a))
     files = last_record(a)["manifest"]["files"]
     data = [item for item in files if item["path"].startswith("attachments/data/")]

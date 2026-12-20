@@ -1,20 +1,16 @@
-"""Publish a signed snapshot, trim, then restore a linked photo on demand.
+"""Publish, restore and repair linked files on the reference relay or LastDB Cloud DEV.
 
-A writes and replaces snapshots on the reference relay or LastDB Cloud DEV.
-B uses the normal release build. Only the proof build publishes a future layout
-and lets C exercise the rollback refusal before catching up.
+B runs the normal build. A and C can also exercise future layout and rollback refusals.
 """
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import time
 from types import SimpleNamespace
-from urllib.parse import unquote, urlsplit
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
@@ -23,16 +19,15 @@ from personal_proof_nodes import (  # noqa: E402
 from pause_resume_relay import audit, keep_reading, sweep, watch  # noqa: E402
 from personal_proof_deployed_trim import node_hex  # noqa: E402
 from personal_proof_blobs import list_blobs  # noqa: E402
-from personal_proof_segments import store_download  # noqa: E402
 from personal_proof_snapshot import last_record  # noqa: E402
-from personal_proof_trim import relay_post  # noqa: E402
 import v1_records as v1  # noqa: E402
 from personal_proof_reconcile import read_stream  # noqa: E402
 from personal_proof_read import snapshot_visible  # noqa: E402
 from personal_proof_status import snapshot_object, sweep_now  # noqa: E402
 from harness import parse_accepted_home, read_home_marker  # noqa: E402
 from record_runs import require  # noqa: E402
-from personal_snapshot_attachments import after_repair, enroll_with_link, missing, recover_original  # noqa: E402
+from personal_local_retirement import verify_local_retirement, verify_storage  # noqa: E402
+from personal_snapshot_attachments import enroll_with_link, missing, verify_repair  # noqa: E402
 
 LATER_LAYOUT = "proof-snapshot-layout"
 KNOWN_SNAPSHOT = "proof-known-snapshot"
@@ -161,32 +156,6 @@ def upload_photo(relay, a, state, out):
     return original, (None, ids[0], size)
 
 
-def verify_storage(relay, device, obj, suffix, named=None):
-    request = {"database_id": device.database, "blob_id": obj["blob_id"]}
-    status, answer = relay_post(relay, device, device.database, node_hex(device), "/relay/v5/blob/get", request)
-    require(status == 200 and answer.get("blob_id") == obj["blob_id"] and answer.get("bytes") == obj["bytes"],
-            "the referenced object could not be located after cleanup")
-    try:
-        url = urlsplit(answer["url"])
-    except (KeyError, TypeError, ValueError):
-        raise RuntimeError("invalid storage download grant") from None
-    require(url.scheme == "https" and (url.hostname or "").endswith(suffix),
-            "the attachment or file index used the wrong storage provider")
-    if named is None:
-        return
-    name, digest, size = named
-    leaf = unquote(url.path.rsplit("/", 1)[-1])
-    require((obj["blob_id"], obj["bytes"]) == (digest, size) and re.fullmatch("[0-9a-f]{64}", leaf)
-            and leaf != digest and name in (None, leaf), "B2 changed the signed upload or private file name")
-    try:
-        data = store_download(answer["url"], answer.get("headers"), "encrypted attachment")
-    except Exception:  # noqa: BLE001 never include a signed URL in an error
-        raise RuntimeError("could not download the referenced storage object") from None
-    require(len(data) == size and hashlib.sha256(data).hexdigest() == digest,
-            "the encrypted bytes stored in B2 differ from the original upload")
-    return leaf, digest, size
-
-
 def verify_attachment(relay, a, b, original, named):
     manifest = last_record(a)["manifest"]
     files = manifest["files"]
@@ -242,8 +211,9 @@ def prove(args, relay, out, devices):
         device.node.environment["LASTDB_RELAY_HTTP_METRICS_FILE"] = str((device.out / "attachment").resolve())
         if not relay.deployed:
             device.node.environment["LASTDB_NAMED_FILES_LOCAL"] = "1"
+    a.node.environment["RUST_LOG"] = "info"
     phrase = a.init()
-    source, held = enroll_with_link(a, state, out)
+    links = enroll_with_link(a, state, out)
     watch(relay, a.database, [(a, node_hex(a))])
     with keep_reading(relay, [a.snapshot]):
         initial = snapshot_object(a)["manifest_blob_id"]
@@ -315,9 +285,10 @@ def prove(args, relay, out, devices):
 
         rollback(args, relay, a, c, state, report, phrase, older, named)
         no_copy(c)
-        recover_original(a, c, source, held, gets)
-        after_repair(relay, a, c, source, held, named, verify_storage)
-        report["attachment"]["missing_notice_repaired"] = True
+        report["attachment"].update(verify_repair(relay, a, b, c, links, state, gets, named, verify_storage))
+        if relay.deployed:
+            verify_local_retirement(relay, a, named, links, out)
+            report["attachment"]["local_retirement"] = True
     print("Linked photo proof passed with lazy restore and local export reuse", flush=True)
     return report
 

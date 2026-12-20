@@ -55,8 +55,9 @@ pub(super) fn for_change(
 
 /// The spool has verified the signed frame and its identity. Authenticate the
 /// encrypted change before deriving a name for the file it names.
-pub(super) fn for_entry(sealer: &Sealer, entry: &SignedEntry) -> Result<String, String> {
-    Ok(address(sealer, entry)?.name)
+pub(super) fn for_entry(sealer: &Sealer, entry: &SignedEntry) -> Result<(String, u64), String> {
+    let address = address(sealer, entry)?;
+    Ok((address.name, address.bytes))
 }
 
 struct Address {

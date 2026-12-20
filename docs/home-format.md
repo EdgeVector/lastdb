@@ -1,4 +1,4 @@
-# The format 43 home
+# The format 44 home
 
 > **Non-normative guide.** The canonical machine-checked disk format contract lives
 > in [`contracts/disk_format/`](../contracts/disk_format/) (versions, binary headers,
@@ -100,6 +100,12 @@ cleanup phase, snapshot state, and tarball entries require a known value. A
 reader refuses an unknown tag with a newer-LastDB error. Snapshot status and
 operation results are preserved when their existing contents cannot be read.
 These reader protections leave the bytes and home format unchanged.
+Format 44 keeps the original file edit in the replay row. A signed repair of
+that exact missing attachment adds a separate `repair_source` for reading
+the encrypted bytes. Only databases that use this feature require reader 44.
+The repair leaves the record's fields, edit order and deletion history alone.
+Restoring a snapshot with these rows protects the database before it opens.
+
 Format 43 adds a local, optional `log-sync/disabled` marker. It does not change
 the database data or minimum reader. Earlier daemons ignore this preference
 and can resume transfers if you downgrade. Keep a format 43 or newer daemon
@@ -230,7 +236,7 @@ not decided (`designs/one-database-type.md`, section 9).
                              database, one this node made and one it received differ only in their ids
       data/                  the store
         layout                   [S] 15 bytes `lastdb-store 1\n`: the snapshot layout, never the home format
-        home-format                  `writer=43\nmin_reader=40\n` for an ordinary database.
+        home-format                  `writer=44\nmin_reader=40\n` for an ordinary database.
                                      A database with deferred attachments requires reader 41.
                                      Later `name=value` lines are preserved. The marker stays local.
                                      A restore writes its own marker in the staged database.
@@ -484,10 +490,12 @@ access, verifies the encrypted and plaintext digests, and returns bytes or
 writes the requested export. It never overwrites a changed original.
 
 An owner keeps bounded, encrypted cleanup evidence in `sweep-attachments-v1`.
-After a replacement snapshot covers a file and the relay confirms its removal,
-the owner checks a fresh listing and the retained snapshot and logs. Only a
-matching private copy can be removed. An unfinished upload or snapshot defers
-removal. Source files and the native record store remain untouched.
+After a replacement snapshot covers a file, LastDB checks the retained
+snapshot, later changes and local references. It can remove an obsolete
+private copy before it asks Lambda to remove the cloud copy. There is no
+need for a cloud deletion receipt. The private name, size and digest must
+match. Unfinished uploads, busy files and pending snapshots defer removal.
+Linked originals and the native record store remain untouched.
 
 ### Sync positions and last writer (`metadata`)
 
@@ -496,7 +504,7 @@ removal. Source files and the native record store remain untouched.
 | `signed-replay-winner:record:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest write of a record's fields. An incoming entry replaces the fields only if its stamp is higher. |
 | `signed-replay-fields:record:<hash>` | `fields`, `writer`, `created_by`, `meta`, `time_ms`, `inline_file` | Winning record payload held while a `file_required` record awaits its file. Any other member is refused. |
 | `signed-replay-fields:schema:<space>:<hash>` | Empty marker. | Indexes pending `signed-replay-fields:record:<hash>` rows by schema space so dropping a `file_required` schema sweeps them and their replay stamps even when no record or applied-delete row was materialized yet. |
-| `signed-replay-file-winner:record:<hash>`, `-inline-winner:record:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest write that set or cleared a record's file, or its inline file. A delete is a write of both. |
+| `signed-replay-file-winner:record:<hash>`, `-inline-winner:record:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest write that set or cleared a record's file, or its inline file. A delete is a write of both. The file row can carry the signed repair source separately. |
 | `signed-replay-delete-winner:record:<hash>` | `time_ms`, `signer`, `stream`, `seq` | The stamp of the newest delete of a record. A write at or below it is not part of the record's current life. |
 | `signed-replay-created:record:<hash>` | `stamp` (the four stamp fields), `created_by` | The first write of the record's current life: the lowest stamp of a write above its newest delete, and the writer the record names as `created_by`. |
 | `signed-replay-created:schema:<hash>` | `stamp` (the four stamp fields; `created_by` omitted) | The first declaration stamp of a schema's current live epoch (above its newest drop fence), cleared when the schema is dropped. |
@@ -765,7 +773,7 @@ Only the first one is the disk format; the complete canonical table lives in
 
 | Number | Where | What it versions |
 |---|---|---|
-| 42 (`min_reader` 40 by default) | `HOME_FORMAT`, `HOME_MIN_READER` and `DEFERRED_FILE_MIN_READER`, the `home-format` file, `lastdb status` | Each database records its highest writer and the oldest reader allowed to open it. A format 40 build can still read an ordinary database. Deferred attachments require format 41. |
+| 44 (`min_reader` 40 by default) | `HOME_FORMAT`, `HOME_MIN_READER` and `DEFERRED_FILE_MIN_READER`, the `home-format` file, `lastdb status` | Each database records its highest writer and the oldest reader allowed to open it. A format 40 build can still read an ordinary database. Deferred attachments require format 41, missing markers require 42 and repairs require 44. |
 | v2 | `store`, `.run` | The run file engine (laststore) |
 | v1 | `layout` | The name of the marker file |
 | 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |

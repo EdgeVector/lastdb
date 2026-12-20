@@ -5,11 +5,11 @@
 //! current snapshot or its retained tail names. Unproven history and unnamed uploads stay.
 //!
 //! The node checks the manifest and retained streams against `blob.list`. The relay
-//! drops the requested digests only while the listed heads match. A later listing
-//! confirms absence before the node can retire a local attachment.
+//! drops the requested digests only while the listed heads match. The node
+//! retires its private copies independently, using the same verified history.
 //!
 //! An automatic or requested sweep runs after send. It finishes `log.trim`
-//! before dropping files and requires the complete replacement snapshot.
+//! before dropping cloud files and requires the complete replacement snapshot.
 
 use std::collections::BTreeMap;
 
@@ -319,6 +319,7 @@ async fn pass(
     state::resume_candidates(ctx, client, head.entry_id, &mut turn.candidates);
     candidates::cache(ctx, client, turn, target, &listed).await?;
     let seen = Seen {
+        through: &snapshot.through,
         seq: head.seq,
         manifest_blob_id,
         manifest_bytes: snapshot.manifest_bytes,
@@ -341,9 +342,17 @@ async fn complete(
     heads: &[HeadAt],
 ) -> Result<Pass, String> {
     let dead = candidates::dead(&turn.candidates, seen.listed, seen)?;
-    if let Some(outcome) =
-        dispatch::advance(ctx, counter, seen, entry, heads, &dead, &mut turn.local).await?
-    {
+    if counter.client.uses_hosted_snapshot_files() {
+        let files = dispatch::missing(ctx, counter.client, seen).await?;
+        if files > 0 {
+            return Ok(Pass::Incomplete {
+                seq: seen.seq,
+                files,
+            });
+        }
+    }
+    turn.local.settle(ctx, counter.client, seen).await;
+    if let Some(outcome) = dispatch::advance(ctx, counter, seen, entry, heads, &dead).await? {
         return Ok(outcome);
     }
     if turn.trimmed != Some(entry) {
@@ -352,14 +361,12 @@ async fn complete(
         }
         turn.trimmed = Some(entry);
     }
-    turn.local.settle(ctx, counter.client, seen).await;
     if dead.is_empty() {
-        turn.local.finish();
         let mut status = seen.status();
         status.dropped_files = Some(counter.files);
         status.released_bytes = Some(counter.bytes);
         counter.finish()?;
         return Ok(Pass::Done(Box::new(status)));
     }
-    dispatch::drop_batches(ctx, counter, seen, heads, &dead, &mut turn.local).await
+    dispatch::drop_batches(ctx, counter, seen, heads, &dead).await
 }

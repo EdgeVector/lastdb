@@ -160,9 +160,21 @@ pub fn record_plain(
         definition_id: mutation.definition_id.as_deref(),
     };
     let mut body = record_body(mutation, &parts);
-    if let Some(file) = body.file.as_mut().filter(|section| section.missing) {
+    if let Some(file) = body
+        .file
+        .as_mut()
+        .filter(|section| section.missing || mutation.missing_notice)
+    {
         file.missing_at.clone_from(&mutation.missing_at);
-        body.crit.push(Cow::Borrowed("file.missing"));
+        let critical = if file.missing {
+            "file.missing"
+        } else {
+            // The local replacement keeps the receiver's own fields. Never
+            // transmit a stale copy of those fields as part of a repair.
+            body.fields = Some(Cow::Owned(Default::default()));
+            "file.repaired"
+        };
+        body.crit.push(Cow::Borrowed(critical));
     }
     plain(&body)
 }

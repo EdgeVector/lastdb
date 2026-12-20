@@ -531,8 +531,13 @@ the entry is appended).
   signer, stream and sequence. It contains no local file paths. The reader checks that
   the index accounts for exactly the listed attachments and verifies each reconstructed
   value before installing the database. Files predating sync or lacking a usable upload
-  are sent once as encrypted file rows through the same file route. A missing attachment
-  prevents publication and cleanup. Before trimming, the owner reads the encrypted
+  are sent once as encrypted file rows through the same file route. A confirmed
+  absence on disk and in storage marks just that file as missing. The snapshot can
+  proceed. An inconclusive storage error still stops publication. When the original
+  returns, a signed repair binds the encrypted upload to that file version without
+  rewriting the other fields or reviving a deleted record. LastDB can retire a
+  covered private copy after checking live references, independently of Lambda's
+  removal of the cloud copy. Before trimming, the owner reads the encrypted
   index back, checks its digest, opens it and verifies the file paths, lengths
   and exact attachment references. The owner collects replacement evidence
   across consecutive signed snapshots before trimming their entries.

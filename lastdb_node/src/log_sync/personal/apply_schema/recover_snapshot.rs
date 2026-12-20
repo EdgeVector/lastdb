@@ -127,7 +127,8 @@ async fn read_temp_snapshot(
     let mut extracted = extracted?;
     query
         .notices
-        .annotate_snapshot(&mut extracted.0, &mut selected);
+        .annotate_snapshot(ctx, client, &mut extracted.0, &mut selected)
+        .await?;
     preserve_files(ctx, client, index, selected).await?;
     Ok(extracted)
 }
@@ -147,6 +148,7 @@ async fn preserve_files(
     let mut wanted = Vec::with_capacity(selected.len());
     for (path, marker, stamp) in selected {
         let row = index.remove(&path).ok_or(INVALID)?;
+        let stamp = stamp.file_source()?;
         let position = (stamp.seq > 0).then_some(Position {
             signer: stamp.signer,
             stream: stamp.stream,

@@ -155,6 +155,17 @@ fn encode_file_change(
     let prev = before.and_then(|record| record.file_version.as_ref());
     let next = change.after.file_version.as_ref();
     if prev == next {
+        if let Some(FileWrite::Deferred(file)) = &change.write {
+            let mut expected = before
+                .and_then(|r| r.file.clone())
+                .ok_or_else(|| schema_inv("repair needs an existing attachment"))?;
+            expected.missing = false;
+            return (issuer.admit_deferred(file)
+                && file.marker() == &expected
+                && change.after.file.as_ref() == Some(&expected))
+            .then_some(())
+            .ok_or_else(|| schema_inv("repair changed the file identity"));
+        }
         if matches!(change.write, Some(FileWrite::Missing)) {
             let mut marker = before
                 .and_then(|r| r.file.clone())

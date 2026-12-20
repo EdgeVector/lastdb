@@ -4,8 +4,8 @@
 use super::{DatabaseSnapshot, FileStoreBuilder, PackRuntime, StorageResult};
 use crate::schema::types::KeyValue;
 use crate::storage::current_keys::{self, families::record_file_path};
-use crate::storage::disk_pack::{self, run_node, RUN_DIR};
-use crate::storage::format::{metadata, MAIN_NAMESPACE, RECORDS_COLLECTION};
+use crate::storage::disk_pack::{self, native_routing, run_node, RUN_DIR};
+use crate::storage::format::{metadata, MAIN_NAMESPACE, METADATA_NAMESPACE, RECORDS_COLLECTION};
 use lastdb_model::kind_partition::exact_prefix_bounds;
 use lastdb_model::record_space::RECORD_PREFIX;
 use lastdb_model::record_value::{FileMarker, StoredRecord};
@@ -42,6 +42,34 @@ impl LiveFileRef {
 }
 
 impl PackRuntime {
+    /// Read every live file marker, including missing files, and its source
+    /// from one published root. No snapshot, flush or write gate is needed.
+    pub fn retirement_file_refs(&self, frontier: u64) -> Result<Vec<LiveFileRef>, String> {
+        let home = &self.physical.home;
+        let root = self
+            .view
+            .try_read()
+            .map_err(|_| "busy file inventory")?
+            .root
+            .clone();
+        if self.requires_recovery() || root.frontier() != frontier {
+            return Err("file inventory changed before cleanup".into());
+        }
+        let rows = live_rows(home, &root.main)?;
+        let stamps = DatabaseSnapshot::file_stamps_at(home, &root.main, &rows)?;
+        if rows.len() != stamps.len() {
+            return Err("incomplete local file metadata".into());
+        }
+        Ok(rows
+            .into_iter()
+            .zip(stamps)
+            .map(|((_, mut item), stamp)| {
+                item.stamp = stamp;
+                item
+            })
+            .collect())
+    }
+
     /// Pin a complete native publication, including linked file bytes.
     pub async fn capture_synced_snapshot(
         self: &Arc<Self>,
@@ -68,11 +96,24 @@ impl DatabaseSnapshot {
         run_node::admit_stopped_home(data, key).map_err(|e| e.to_string())?;
         let root = data.join(RUN_DIR);
         let key = run_node::home_key(key);
-        let missing = scan_records(
-            |budget| RunRead::open_existing(&root, &key, budget).map_err(|e| e.to_string()),
-            |_, record| Ok(record.file.is_some_and(|file| file.missing)),
+        let open = |budget| RunRead::open_existing(&root, &key, budget).map_err(|e| e.to_string());
+        // Inspect the persisted file winner before resolving it into the
+        // upload it points to. The marker itself never travels in a snapshot.
+        let repaired = scan_prefix(
+            native_routing::collection_for_namespace(METADATA_NAMESPACE),
+            metadata::FILE_SLOT,
+            open,
+            |_, bytes| {
+                let stamp: metadata::ReplayStamp =
+                    serde_json::from_slice(bytes).map_err(|_| "invalid snapshot file winner")?;
+                Ok(stamp.has_repair_source())
+            },
         )?;
-        if missing {
+        if repaired {
+            disk_pack::require_repaired_file_reader(data).map_err(|e| e.to_string())?;
+        } else if scan_records(open, |_, record| {
+            Ok(record.file.is_some_and(|file| file.missing))
+        })? {
             disk_pack::require_missing_file_reader(data).map_err(|e| e.to_string())?;
         }
         Ok(())
@@ -158,14 +199,32 @@ impl DatabaseSnapshot {
 // Bound each page independently. A restore reopens the same private
 // publication read-only, without doing the cleanup of a normal home open.
 fn scan_records(
-    mut page_reader: impl FnMut(ReadBudget) -> Result<RunRead, String>,
+    page_reader: impl FnMut(ReadBudget) -> Result<RunRead, String>,
     mut visit: impl FnMut(String, StoredRecord) -> Result<bool, String>,
 ) -> Result<bool, String> {
-    let (mut start, end) = exact_prefix_bounds(RECORD_PREFIX);
+    scan_prefix(
+        RECORDS_COLLECTION,
+        RECORD_PREFIX,
+        page_reader,
+        |key, bytes| {
+            let record = StoredRecord::decode(bytes)
+                .map_err(|_| "invalid record in snapshot attachment inventory")?;
+            visit(key, record)
+        },
+    )
+}
+
+fn scan_prefix(
+    collection: &str,
+    prefix: &str,
+    mut page_reader: impl FnMut(ReadBudget) -> Result<RunRead, String>,
+    mut visit: impl FnMut(String, &[u8]) -> Result<bool, String>,
+) -> Result<bool, String> {
+    let (mut start, end) = exact_prefix_bounds(prefix);
     loop {
         let mut read = page_reader(ReadBudget::new(48 << 20, 4096))?;
         let mut cursor = read
-            .administrative_range(RECORDS_COLLECTION, start.as_bytes(), end.as_bytes())
+            .administrative_range(collection, start.as_bytes(), end.as_bytes())
             .map_err(|error| error.to_string())?;
         let page = cursor
             .next_page_yielding(4096, 0, 1)
@@ -174,9 +233,7 @@ fn scan_records(
             .resume
             .or_else(|| page.records.last().map(|(key, _)| key.clone()));
         for (key, bytes) in page.records {
-            let record = StoredRecord::decode(&bytes)
-                .map_err(|_| "invalid record in snapshot attachment inventory")?;
-            if visit(key, record)? {
+            if visit(key, &bytes)? {
                 return Ok(true);
             }
         }

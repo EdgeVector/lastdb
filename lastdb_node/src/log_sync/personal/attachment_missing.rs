@@ -34,6 +34,11 @@ pub(super) async fn mark(ctx: &Ctx<'_>, item: &LiveFileRef) -> Result<bool, Stri
     commit(ctx, &name, item, None).await
 }
 
+pub(super) fn protect_repair(ctx: &Ctx<'_>) -> Result<(), String> {
+    let data = crate::host::owned::Tables::data_dir(&ctx.host.home, &ctx.database_id);
+    fold_db::storage::disk_pack::require_repaired_file_reader(&data).map_err(|e| e.to_string())
+}
+
 async fn commit(
     ctx: &Ctx<'_>,
     name: &str,
@@ -50,6 +55,9 @@ async fn commit(
         || !ctx.host.databases.is_serving(&database)
     {
         return Ok(false);
+    }
+    if repair.is_some() {
+        protect_repair(ctx)?;
     }
     ctx.store
         .mutation_manager()

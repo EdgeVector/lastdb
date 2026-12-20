@@ -4,6 +4,8 @@
 //! All of these rows reside inside `records` (`metadata`, `records`, `schema_states`)
 //! and travel in snapshots.
 
+mod repair;
+
 use std::collections::BTreeMap;
 
 #[cfg(feature = "schema")]

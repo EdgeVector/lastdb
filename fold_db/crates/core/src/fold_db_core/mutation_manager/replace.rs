@@ -204,7 +204,11 @@ pub(super) fn finish_record(
     };
     let live_before = before.filter(|r| r.is_live());
     let mut stored = StoredRecord::replacement(replacement, stamp, live_before, keep_file);
-    if matches!(mutation.file_write, Some(FileWrite::Missing)) {
+    if mutation.missing_notice && matches!(mutation.file_write, Some(FileWrite::Deferred(_))) {
+        // A repair can arrive before the notice. Keep this device's native
+        // bytes or linked original even when it had no local outage.
+        stored.file_version = live_before.and_then(|old| old.file_version.clone());
+    } else if matches!(mutation.file_write, Some(FileWrite::Missing)) {
         if let Some(old) = live_before.filter(|old| {
             old.file.as_ref().is_some_and(|file| {
                 let mut expected = file.clone();

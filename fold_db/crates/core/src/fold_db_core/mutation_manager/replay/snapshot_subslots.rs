@@ -109,7 +109,21 @@ impl MutationManager {
             by_stamp.insert(w_stamp.clone(), template.clone());
         }
         let f_stamp_opt = if fields_compatible {
-            Some(meta.file.clone().unwrap_or_else(|| w_stamp.clone()))
+            // The synthetic slot of a repaired pre-sync original has no
+            // replay order. Keep the same fallback as an unsigned original
+            // while carrying the signed repair through snapshot selection.
+            let mut file = meta.file.clone().unwrap_or_else(|| w_stamp.clone());
+            if file.seq == 0 && file.time_ms == 0 && file.has_repair_source() {
+                file = w_stamp
+                    .with_repair_source(
+                        &file.file_source().map_err(SchemaError::InvalidData)?,
+                        file.repair_target()
+                            .map_err(SchemaError::InvalidData)?
+                            .as_ref(),
+                    )
+                    .map_err(SchemaError::InvalidData)?;
+            }
+            Some(file)
         } else {
             meta.file.clone().filter(|s| s != &w_stamp)
         };
@@ -118,9 +132,14 @@ impl MutationManager {
                 .extract_snapshot_file(address, live, &f_stamp, &meta, ctx)
                 .await?
             {
-                let entry = by_stamp.entry(f_stamp).or_insert_with(|| template.clone());
+                // BTreeMap keeps the old key on an equal insert. The fields
+                // winner can have identical order without the file's repair binding.
+                let mut entry = by_stamp
+                    .remove(&f_stamp)
+                    .unwrap_or_else(|| template.clone());
                 entry.file = fm;
                 entry.file_write = Some(fw);
+                by_stamp.insert(f_stamp, entry);
             }
         }
         let i_stamp_opt = if fields_compatible {
@@ -169,14 +188,15 @@ impl MutationManager {
                 let records = target_manager.db_ops.records();
                 // Pre-enrollment records can have only the snapshot's local
                 // fallback stamp. Their reference is bound to this record.
-                let write = if stamp.seq == 0
+                let source = stamp.file_source().map_err(SchemaError::InvalidData)?;
+                let write = if source.seq == 0
                     && *stamp == fallback_stamp(live)
                     && marker.has_valid_hash()
                     && marker.size_bytes <= crate::storage::MAX_RECORD_FILE_BYTES
                 {
                     records.format.defer_replay_file(marker, stamp)
                 } else {
-                    records.defer_replay_file(marker, stamp)?
+                    records.defer_replay_file(marker, &source)?
                 };
                 selected.push((path, marker.clone(), stamp.clone()));
                 return Ok(Some((Some(marker.clone()), write)));

@@ -27,6 +27,7 @@ pub(crate) struct SchemaChange {
     pub(crate) definition: Option<Schema>,
 }
 
+#[derive(Clone)]
 pub(crate) struct RecordChange {
     pub(crate) mutation: Mutation,
     pub(crate) file: RecordFile,
@@ -34,6 +35,7 @@ pub(crate) struct RecordChange {
 }
 
 /// What a record write does to the external file.
+#[derive(Clone)]
 pub(crate) enum RecordFile {
     /// The write does not touch the file.
     Keep,
@@ -104,13 +106,20 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<AcceptedBody, String> {
 
 /// The change of a body: a schema change or a record write.
 pub(crate) fn classify(body: &AcceptedBody) -> Result<Change, String> {
+    let repair = body.crit.iter().any(|c| c == "file.repaired");
     if body.schema.is_empty()
+        || (repair
+            && (body.kind != accepted_kind::FILE
+                || body.action != "replace"
+                || body.file.is_none()
+                || body.inline_file.is_some()
+                || body.fields.as_ref().is_none_or(|f| !f.is_empty())))
         || body.crit.iter().any(|c| c == "file.missing")
             != body.file.as_ref().is_some_and(|file| file.missing)
         || body
             .file
             .as_ref()
-            .is_some_and(|file| file.missing_at.is_some() && !file.missing)
+            .is_some_and(|file| file.missing_at.is_some() && !file.missing && !repair)
     {
         return Err(BAD.into());
     }
@@ -181,7 +190,7 @@ fn record_change(body: &AcceptedBody) -> Result<RecordChange, String> {
         CasExpectation::Absent,
     );
     mutation.definition_id = body.definition_id.as_deref().map(str::to_owned);
-    if matches!(file, RecordFile::Missing(_)) {
+    if matches!(file, RecordFile::Missing(_)) || body.crit.iter().any(|c| c == "file.repaired") {
         mutation.missing_at = body.file.as_ref().and_then(|f| f.missing_at.clone());
         mutation.missing_notice = true;
     }
@@ -213,17 +222,19 @@ fn record_file(body: &AcceptedBody) -> Result<RecordFile, String> {
             Err(BAD.into())
         };
     }
+    if section.missing_at.as_ref().is_some_and(|at| {
+        at.seq == 0
+            || !relay_protocol::is_hex64(&at.signer)
+            || !relay_protocol::is_hex64(&at.stream)
+            || !at.extra.is_empty()
+    }) {
+        return Err(BAD.into());
+    }
     if section.missing {
         if body.kind != accepted_kind::RECORD
             || body.action != "replace"
             || section.sealed_sha256.is_some()
             || body.inline_file.is_some()
-            || section.missing_at.as_ref().is_some_and(|at| {
-                at.seq == 0
-                    || !relay_protocol::is_hex64(&at.signer)
-                    || !relay_protocol::is_hex64(&at.stream)
-                    || !at.extra.is_empty()
-            })
         {
             return Err(BAD.into());
         }

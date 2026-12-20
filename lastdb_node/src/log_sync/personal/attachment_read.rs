@@ -141,9 +141,11 @@ async fn referenced_bytes(
     let key = read_key(host, database)?;
     let path = view.path.clone();
     let position = signed_position(view);
+    let repaired = view.repaired;
     let expected = view.marker.size_bytes + files::ENVELOPE_OVERHEAD;
     let (key, local) = tokio::task::spawn_blocking(move || {
-        let Some(row) = attachment_links::lookup(&home, &id, &key, &path, position.as_ref())?
+        let Some(row) =
+            attachment_links::lookup(&home, &id, &key, &path, position.as_ref(), repaired)?
         else {
             return Ok((key, None));
         };

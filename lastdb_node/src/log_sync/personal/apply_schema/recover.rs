@@ -42,13 +42,13 @@ pub(super) struct RecoveryScope<'a> {
     digests: Option<&'a BTreeSet<String>>,
 }
 
+#[derive(Clone)]
 pub(super) struct Candidate {
     pub(super) digest: String,
     pub(super) header: EntryHeader,
     pub(super) file_sha256: Option<String>,
     pub(super) record: RecordChange,
-    /// The member proposal this owner write accepts. Its signer is the writer of the record.
-    pub(super) accepted: Option<EntryId>,
+    pub(super) accepted: Option<EntryId>, // proposal whose signer is the record writer
     pub(super) spooled_file: Option<PathBuf>,
     pub(super) snapshot_covered: bool,
 }
@@ -162,7 +162,7 @@ async fn collect_materialized(
     )
     .await?;
     collect_from_spool(ctx, scope, &mut candidates).await?;
-    let notices = super::recover_blob::Notices::extract(&mut candidates);
+    let notices = super::recover_blob::Notices::extract(&mut candidates)?;
     name_proposers(ctx, &mut candidates).await?;
     let (mut snap_entries, snap_tombstones) = if has_snapshot || used_snapshot {
         let mut all_known_keys = known_keys.clone();
@@ -341,10 +341,12 @@ pub(super) fn consider_entry(
     else {
         return;
     };
-    if record.mutation.schema_name != scope.target.name {
+    let by_owner = header.signer == ctx.owner_key();
+    if record.mutation.schema_name != scope.target.name
+        || record.mutation.missing_notice && !by_owner
+    {
         return;
     }
-    let by_owner = header.signer == ctx.owner_key();
     if !by_owner {
         record.mutation.writer = Some(header.signer.to_hex());
     }

@@ -18,6 +18,8 @@ pub struct RecordFileView {
     pub path: String,
     pub marker: FileMarker,
     pub position: Option<ReplayStamp>,
+    /// A newer signed upload is bound to the same logical file version.
+    pub repaired: bool,
     /// Only a candidate. Consumers must verify the bytes before use.
     pub linked: Option<PathBuf>,
 }
@@ -47,11 +49,16 @@ impl FoldDB {
                 return Ok(None);
             };
             let path = record_file_path(&rk, version)?;
-            let position = self
+            let slot = self
                 .db_ops
                 .metadata()
                 .replay_slot_winner(ReplayTarget::Record(&rk), FILE_SLOT)
                 .await?;
+            let repaired = slot.as_ref().is_some_and(ReplayStamp::has_repair_source);
+            let position = slot
+                .map(|s| s.file_source())
+                .transpose()
+                .map_err(SchemaError::InvalidData)?;
             let linked = crate::storage::local_file_ref::referenced_path(
                 &self.db_ops.native_runtime(),
                 &path,
@@ -62,6 +69,7 @@ impl FoldDB {
                 path,
                 marker: marker.clone(),
                 position,
+                repaired,
                 linked,
             }))
         })
