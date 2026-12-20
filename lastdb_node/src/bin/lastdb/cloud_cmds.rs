@@ -8,6 +8,9 @@ use zeroize::Zeroizing;
 
 #[path = "cloud_cmds/account.rs"]
 mod account;
+#[path = "cloud_cmds/preference.rs"]
+mod preference;
+pub(crate) use preference::deletion_warning;
 #[path = "cloud_cmds/databases.rs"]
 mod databases;
 #[path = "cloud_cmds/dev_key_cmds.rs"]

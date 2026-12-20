@@ -150,16 +150,21 @@ fn connect(
     let seed = dir.seed()?;
     let (pair, account_id) = account_from_seed_bytes(seed.as_ref())?;
     let emit = |registered: bool, api_key: Option<Zeroizing<String>>| -> Result<(), String> {
-        let restart_required = wake_and_check_restart(data_dir_explicit, home);
+        let enabled = lastdb_node::cloud::sync_enabled(home);
+        let restart_required = enabled && wake_and_check_restart(data_dir_explicit, home);
         lastdb_node::log_sync::request_wake(home);
-        let payment = prod_payment_guidance(env, &account_id, api_key, json);
+        let payment = if enabled {
+            prod_payment_guidance(env, &account_id, api_key, json)
+        } else {
+            PaymentGuidance::default()
+        };
         let out = CloudConnectJson {
             schema: CLOUD_CONNECT_SCHEMA.to_owned(),
             environment: env.as_str().to_owned(),
             account_id: account_id.as_str().to_owned(),
             home: home.to_string_lossy().into_owned(),
             credential_file: CLOUD_CREDENTIALS_FILE.to_owned(),
-            cloud_sync_off: false,
+            cloud_sync_off: !enabled,
             local_store_opened: false,
             local_store_read_only: false,
             database_writer_opened: false,
@@ -167,7 +172,7 @@ fn connect(
             credentials_saved: true,
             api_key_output: false,
             restored_home: false,
-            automatic_backup_enabled: !restart_required,
+            automatic_backup_enabled: enabled && !restart_required,
             restart_required: restart_required.then_some(true),
             subscription_status: payment.subscription_status,
             payment_required: payment.payment_required,
@@ -175,6 +180,9 @@ fn connect(
         };
         print_backup(&out, json)?;
         print_connect_guidance(restart_required, json);
+        if !json && !enabled {
+            println!("Cloud sync remains off. Resume with 'lastdb cloud sync on'.");
+        }
         Ok(())
     };
     if dir.finish_saved_credentials(env, &account_id)? {
@@ -257,15 +265,20 @@ fn connect_existing(
         &encoded,
     )
     .map_err(|e| e.to_string())?;
-    let restart_required = wake_and_check_restart(data_dir_explicit, home);
+    let enabled = lastdb_node::cloud::sync_enabled(home);
+    let restart_required = enabled && wake_and_check_restart(data_dir_explicit, home);
     lastdb_node::log_sync::request_wake(home);
-    let payment = prod_payment_guidance(env, &account_id, Some(api_key), json);
+    let payment = if enabled {
+        prod_payment_guidance(env, &account_id, Some(api_key), json)
+    } else {
+        PaymentGuidance::default()
+    };
     let out = CloudConnectExistingJson {
         environment: env.as_str().to_owned(),
         account_id: account_id.as_str().to_owned(),
         credentials_saved: true,
         registration_attempted: false,
-        automatic_backup_enabled: !restart_required,
+        automatic_backup_enabled: enabled && !restart_required,
         restart_required: restart_required.then_some(true),
         subscription_status: payment.subscription_status,
         payment_required: payment.payment_required,
@@ -273,6 +286,9 @@ fn connect_existing(
     };
     print_backup(&out, json)?;
     print_connect_guidance(restart_required, json);
+    if !json && !enabled {
+        println!("Cloud sync remains off. Resume with 'lastdb cloud sync on'.");
+    }
     Ok(())
 }
 
@@ -314,13 +330,14 @@ fn prod_payment_guidance(
             lastdb_cloud_api::route::PaymentsStatusRoute,
         >(code, &body)
         .ok()?;
-        Some((parsed.status, parsed.configured))
+        Some((parsed.status, parsed.configured, parsed.payment_failed))
     });
-    let (sub_status, payment_required) = status.map_or((None, true), |(sub, configured)| {
-        let active = !configured || sub == lastdb_cloud_api::auth::SubscriptionStatus::Active;
-        (Some(sub.as_str().to_owned()), !active)
-    });
-    let guidance = if failed_payment(sub_status.as_deref()) {
+    let (sub_status, payment_required, failed) =
+        status.map_or((None, true, false), |(sub, configured, failed)| {
+            let active = !configured || sub == lastdb_cloud_api::auth::SubscriptionStatus::Active;
+            (Some(sub.as_str().to_owned()), !active || failed, failed)
+        });
+    let guidance = if failed || failed_payment(sub_status.as_deref()) {
         lastdb_node::cloud::PAYMENT_FAILED_MESSAGE
     } else {
         lastdb_node::cloud::PAYMENT_REQUIRED_MESSAGE

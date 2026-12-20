@@ -5,7 +5,7 @@
 
 mod changed;
 mod retry;
-pub use changed::{note_write, sync_changed, Versions};
+pub use changed::{note_write, sync_changed, sync_once, Versions};
 use retry::Retries;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,14 +69,6 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
     )
 }
 
-/// One sync turn for every database, with no pause. The embedded node calls
-/// this. The daemon loop does not.
-pub async fn sync_once(host: &Arc<Host>) {
-    let mut retries = Retries::default();
-    let mut cached = BTreeMap::new();
-    one_turn(host, &mut cached, &mut retries, &BTreeSet::new()).await;
-}
-
 /// Resolves once the stop flag or a soft-restart request is set.
 async fn stopped(shutdown: &AtomicBool) {
     while !shutdown.load(Ordering::Acquire) && !crate::soft_restart::requested() {
@@ -121,6 +113,13 @@ async fn one_round(
             .cloud_sync
             .wake_or_restart_if_uncaptured(host, host.has_open_uncaptured_owned())
     {
+        return;
+    }
+    if !crate::cloud::sync_enabled(&host.home) {
+        cached.clear();
+        retries.clear_timers();
+        super::personal::stop_snapshot_lanes_for_home(&host.home).await;
+        wake::pause_while_off(&host.home).await;
         return;
     }
     note_unconnected_waiting(host);
@@ -213,7 +212,8 @@ async fn run_turn_and_pause(
     retries.begin_round(host);
     one_turn(host, cached, retries, &BTreeSet::new()).await;
     if !crate::soft_restart::requested() {
-        wake::pause_unless_wake(&host.home, retries.pause()).await;
+        let pause = host.cloud_sync.billing_pause(retries.pause());
+        wake::pause_unless_wake(&host.home, pause).await;
     }
 }
 
@@ -263,7 +263,7 @@ async fn one_turn(
     let mut databases = host.databases.all();
     databases.sort_by_key(|database| database.id != host.owned.default_id());
     for database in databases {
-        if crate::soft_restart::requested() {
+        if crate::soft_restart::requested() || !crate::cloud::sync_enabled(&host.home) {
             return ran;
         }
         let base = super::database_relay_url_by_id(host, &database.id);
@@ -295,6 +295,9 @@ async fn one_turn(
         if run_database_turn(host, client, database, retries, fast, owned).await {
             ran.push(id);
         }
+    }
+    if let Some(base) = home_base {
+        let _ = host.cloud_sync.recheck_billing(&base).await;
     }
     ran
 }

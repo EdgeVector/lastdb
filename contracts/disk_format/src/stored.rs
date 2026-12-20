@@ -93,6 +93,7 @@ const HOME: &[Stored] = &[
     plain!("home", "databases/<id>/.signed-initial-snapshot{,-staging}/*", "a copy of the snapshot files of `data`, and `source-frontier` (text: one number)"),
     own!("home", "databases/<id>/.signed-initial-snapshot{,-staging}/local-file-refs.enc", "sealed json", ops::LocalFileRefsCatalogFile),
     plain!("home", "log-sync/device-id", "text: 64 lowercase hex characters"),
+    plain!("home", "log-sync/disabled", "marker"),
     plain!("home", "log-sync/wake", "marker"),
     own!("home", "log-sync/pairing-session", "json", home::PairingSessionFile),
     plain!("home", "log-sync/pairing-new-stores", "text: one database id per line"),

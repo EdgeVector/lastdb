@@ -267,6 +267,8 @@ fn bound_list(
     bound: Option<&str>,
 ) -> lastdb_api::DatabasesListReply {
     if let Some(bound) = bound {
+        // A database grant never conveys the home owner's billing status.
+        reply.sync_notice = None;
         reply.databases.retain(|row| row.id == bound);
         if let Some(row) = reply.databases.first_mut() {
             row.default = Some(true);

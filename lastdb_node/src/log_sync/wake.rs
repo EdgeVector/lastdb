@@ -114,6 +114,15 @@ fn wake_pending(home: &Path) -> bool {
     PENDING.load(Ordering::Acquire) != 0 || wake_path(home).is_file()
 }
 
+/// Consume local wakes while opted out. Recheck after consuming to avoid
+/// missing a concurrent re-enable that also created the wake marker.
+pub(super) async fn pause_while_off(home: &Path) {
+    let _ = consume_wake(home);
+    if !crate::cloud::sync_enabled(home) {
+        pause_unless_wake(home, Duration::from_secs(5)).await;
+    }
+}
+
 /// Sleep up to `limit`, returning early when a wake arrives.
 pub(super) async fn pause_unless_wake(home: &Path, limit: Duration) {
     let deadline = Instant::now() + limit;

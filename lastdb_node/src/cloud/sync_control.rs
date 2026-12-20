@@ -1,0 +1,76 @@
+//! The sync preference belongs to this installation, outside snapshots and credentials.
+use std::io::ErrorKind;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::Path;
+use std::time::Duration;
+
+use disk_format::layout::{LOG_SYNC_DIR, LOG_SYNC_DISABLED_FILE};
+use lastdb_cloud_api::auth::{PaymentStatusResponse, MAX_AUTH_JSON_BYTES, PAYMENTS_STATUS_PATH};
+
+use crate::cloud_backup_client::{build_shared_http_client, https, read_bounded_bytes};
+use crate::profile::private_fs;
+
+/// Only an absent marker enables transfers. Keep capture and credentials intact while off.
+#[must_use]
+pub fn sync_enabled(home: &Path) -> bool {
+    matches!(home.join(LOG_SYNC_DIR).join(LOG_SYNC_DISABLED_FILE).symlink_metadata(),
+        Err(e) if e.kind() == ErrorKind::NotFound)
+}
+
+/// Persist a device-local preference and wake the daemon without restarting it.
+///
+/// # Errors
+/// Refuses an unsafe home or a preference that cannot be made durable.
+pub fn set_sync_enabled(home: &Path, enabled: bool) -> Result<(), String> {
+    let root = home
+        .canonicalize()
+        .map_err(|_| "cannot open the LastDB home")?;
+    crate::offline_home::require_owned_directory(&crate::offline_home::open_directory(&root)?)?;
+    let dir = root.join(LOG_SYNC_DIR);
+    if let Err(e) = std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        if e.kind() != ErrorKind::AlreadyExists {
+            return Err("cannot create the sync directory".into());
+        }
+    }
+    crate::offline_home::require_owned_directory(&crate::offline_home::open_directory(&dir)?)?;
+    let marker = dir.join(LOG_SYNC_DISABLED_FILE);
+    if enabled {
+        private_fs::remove_private(&marker)
+    } else {
+        private_fs::write_private(&marker, &[])
+    }
+    .map_err(|e| format!("cannot save the cloud sync preference: {e}"))?;
+    crate::log_sync::request_wake(&root);
+    Ok(())
+}
+
+/// One bounded attempt per home. Never forward a saved bearer token to a custom relay.
+pub(crate) async fn refresh_billing(home: &Path, relay: &str) -> Option<PaymentStatusResponse> {
+    let saved = super::load_verified_cloud_credentials(home).ok()??;
+    let owner = saved.expected_account_id?;
+    let api = saved.api_url.trim_end_matches('/');
+    if api != relay.trim_end_matches('/') || !sync_enabled(home) {
+        return None;
+    }
+    let url = https(&format!("{api}{PAYMENTS_STATUS_PATH}")).ok()?;
+    let response = build_shared_http_client()
+        .ok()?
+        .get(url.clone())
+        .timeout(Duration::from_secs(10))
+        .bearer_auth(saved.api_key.as_str())
+        .send()
+        .await
+        .ok()?;
+    if response.url() != &url || !response.status().is_success() {
+        return None;
+    }
+    let status = response.status().as_u16();
+    let bytes = read_bounded_bytes(response, MAX_AUTH_JSON_BYTES as u64)
+        .await
+        .ok()?;
+    let answer = lastdb_cloud_api::decode::decode_json_reply::<
+        lastdb_cloud_api::route::PaymentsStatusRoute,
+    >(status, &bytes)
+    .ok()?;
+    (answer.configured && answer.account_id == owner).then_some(answer)
+}

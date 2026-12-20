@@ -260,6 +260,7 @@ not decided (`designs/one-database-type.md`, section 9).
     pairing-new-stores         optional mode-0600 list of derived databases whose stores this
                                device may create after pairing. An id is removed once its store
                                exists. Not in a snapshot.
+    disabled                   local sync opt-out, survives restart and stays outside snapshots
     wake                       wakes the daemon's sync loop from the `lastdb` command
     <database id>/
       creation.json            creation salt, signature, and author time for an owned shareable database.

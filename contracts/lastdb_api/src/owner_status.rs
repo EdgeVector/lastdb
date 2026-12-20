@@ -1,13 +1,11 @@
 //! Owner Socket API status types: `GET /api/v2/status`, the database rows it shares with
 //! prepare-stop, and the cloud sync report.
 
-use std::collections::BTreeMap;
-
-use serde::{Deserialize, Serialize};
-
 use crate::define_literal_tag;
 #[cfg(feature = "schema")]
 use crate::types::Nullable;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Worker pool snapshot of one Unix socket listener (`status.uds` for the owner socket, `status.app_socket` for the app socket).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -378,10 +376,23 @@ pub struct StatusCloudSync {
     pub environment: Option<String>,
     pub captures_accepted: bool,
     pub payment_hold: bool,
+    #[serde(default = "sync_default")]
+    pub sync_enabled: bool,
+    #[serde(default)]
+    pub payment_failed: bool,
+    #[serde(default)]
+    pub billing_unavailable: bool,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
+    pub billing_after_ms: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub last_error: Option<String>,
     /// Sync progress by database id.
     pub databases: BTreeMap<String, StatusCloudSyncDatabase>,
     pub snapshot: StatusSnapshot,
     pub sweep: StatusSweep,
+}
+fn sync_default() -> bool {
+    true
 }

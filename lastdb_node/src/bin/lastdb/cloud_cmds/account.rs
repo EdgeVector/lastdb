@@ -1,6 +1,6 @@
 //! Pseudonymous Stripe payment commands and shared cloud session client for a LastDB home.
 use super::{dev_keys, print_pretty_json, CloudAccountCommand, CloudPaymentCommand};
-use lastdb_api::cli::cloud::{CloudPaymentStatusJson, CloudPaymentUrlJson};
+use lastdb_api::cli::cloud::CloudPaymentUrlJson;
 use lastdb_cloud_api::route::{
     PaymentsCheckoutRoute, PaymentsPortalRoute, PaymentsStatusRoute, Route,
 };
@@ -31,6 +31,10 @@ pub(crate) fn cloud_account_command(
     let data_dir_explicit = data_dir.is_some();
     let home = lastdb_node::host::resolve_home(data_dir)?;
     match action {
+        CloudAccountCommand::Sync {
+            mode,
+            manage_subscription,
+        } => super::preference::change(&home, data_dir_explicit, mode == "on", manage_subscription),
         CloudAccountCommand::Databases(args) => super::databases::run(&home, &args),
         CloudAccountCommand::Payment(cmd) => {
             run_payment(&home, data_dir_explicit, &load_cloud_session(&home)?, &cmd)
@@ -70,7 +74,7 @@ struct HostedUrlSpec<'a, B> {
     origin_app: Option<&'a str>,
 }
 
-fn run_payment(
+pub(super) fn run_payment(
     home: &Path,
     data_dir_explicit: bool,
     session: &CloudSession,
@@ -197,37 +201,14 @@ fn payment_status(
     {
         return Err("payment status returned a different account than this home's identity".into());
     }
-    let configured = parsed.configured;
-    let sub_status = parsed.status.as_str().to_owned();
-    let can_checkout = parsed.can_checkout;
-    let can_manage = parsed.can_manage;
-    let review_required = parsed.review_required;
-    if !configured || parsed.status == lastdb_cloud_api::auth::SubscriptionStatus::Active {
-        lastdb_node::log_sync::request_wake(home);
-        super::setup::poke_running_daemon(data_dir_explicit, home);
-    }
-    if json {
-        print_pretty_json(&CloudPaymentStatusJson {
-            account_id,
-            environment: session.env.as_str().to_owned(),
-            configured,
-            status: sub_status,
-            can_checkout,
-            can_manage,
-            review_required,
-        });
-        return Ok(());
-    }
-    println!("Account:         {account_id}");
-    println!("Environment:     {}", session.env.as_str());
-    println!("Configured:      {configured}");
-    println!("Status:          {sub_status}");
-    if configured && super::setup::failed_payment(Some(&sub_status)) {
-        println!("{}", lastdb_node::cloud::PAYMENT_FAILED_MESSAGE);
-    }
-    println!("Can checkout:    {can_checkout}");
-    println!("Can manage:      {can_manage}");
-    println!("Review required: {review_required}");
+    super::preference::report(
+        home,
+        data_dir_explicit,
+        parsed,
+        account_id,
+        session.env.as_str(),
+        json,
+    );
     Ok(())
 }
 

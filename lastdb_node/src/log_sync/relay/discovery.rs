@@ -181,6 +181,9 @@ impl RelayClient {
     /// Compare against the last accepted heads under the lock. A slower GET
     /// cannot replace a newer listing or outlive a reset or a grant renewal.
     pub(super) async fn discover(&self, id: &str, for_listing: bool) -> Option<Index> {
+        if self.usage.as_ref().is_some_and(|home| !home.sync_enabled()) {
+            return None;
+        }
         let scope = self.discovery_scope(id);
         let url = Arc::clone(&leases().get(&scope)?.url);
         let read = self.fetch_index(&url, id).await;

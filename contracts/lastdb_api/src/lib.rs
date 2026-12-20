@@ -76,7 +76,7 @@ pub use databases_reply::{
     DatabasesGrantReply, DatabasesGrantsReply, DatabasesHead, DatabasesHeadsReply,
     DatabasesListItem, DatabasesListReply, DatabasesMay, DatabasesPublish, DatabasesPublishAttempt,
     DatabasesRelaysReply, DatabasesReply, DatabasesShareLinkReply, DatabasesStatusReply,
-    GrantPublicationState, PendingWriteState,
+    DatabasesSyncNotice, GrantPublicationState, PendingWriteState,
 };
 pub use databases_req::{
     DatabasesAcceptLinkRequest, DatabasesBootstrapRelayRequest, DatabasesCreateRequest,

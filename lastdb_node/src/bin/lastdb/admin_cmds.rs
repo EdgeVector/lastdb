@@ -6,8 +6,9 @@ use lastdb_api::route::{
     StatusRoute,
 };
 use lastdb_api::{
-    CreateDatabaseRequest, DatabaseName, DatabaseRowState, DatabaseScopeQuery, DatabasesListItem, DatabasesListReply, DbCleanupPhase,
-    DbCleanupReply, DbCleanupRequest, DbCleanupStatus, NodeStatusBody, StatusCloudSync,
+    CreateDatabaseRequest, DatabaseName, DatabaseRowState, DatabaseScopeQuery, DatabasesListItem,
+    DatabasesListReply, DbCleanupPhase, DbCleanupReply, DbCleanupRequest, DbCleanupStatus,
+    NodeStatusBody, StatusCloudSync,
 };
 use lastdb_node::lastdb_uds::{admin_handler_timeout_override, DEFAULT_CLI_UDS_TIMEOUT_SECS};
 use std::path::{Path, PathBuf};
@@ -116,8 +117,7 @@ pub(super) fn status(
         }
         _ => None,
     };
-    let status_val: Option<NodeStatusBody> =
-        reply.and_then(Result::ok).map(|reply| reply.status);
+    let status_val: Option<NodeStatusBody> = reply.and_then(Result::ok).map(|reply| reply.status);
     let daemon_build = status_val.as_ref().map(|s| s.build.version.as_str());
     let cloud_sync = status_val.as_ref().map(|s| s.cloud_sync.clone());
     let warm = super::status_lines::warm_set(running, &socket, budget);
@@ -191,6 +191,9 @@ pub(super) fn status(
 }
 
 fn format_cloud_sync_line(sync: &StatusCloudSync) -> Option<String> {
+    if !sync.sync_enabled {
+        return Some("Cloud sync: off — local changes stay on this device. Resume with 'lastdb cloud sync on'.".into());
+    }
     let last_error = sync.last_error.as_deref();
     if !sync.connected && !sync.payment_hold && last_error.is_none() {
         return None;
@@ -205,9 +208,23 @@ fn format_cloud_sync_line(sync: &StatusCloudSync) -> Option<String> {
     } else {
         String::from("disconnected")
     };
-    if sync.payment_hold {
+    if sync.payment_failed {
+        let warning = super::cloud_cmds::deletion_warning(sync.billing_after_ms);
+        let pending = if sync.billing_unavailable {
+            " Billing verification unavailable. Retrying automatically."
+        } else {
+            ""
+        };
+        Some(format!("Cloud sync: STOPPED — payment hold: {}{warning}{pending} Turn off with 'lastdb cloud sync off'.", lastdb_node::cloud::PAYMENT_FAILED_MESSAGE))
+    } else if sync.billing_unavailable {
+        Some(
+            "Cloud sync: billing verification unavailable. LastDB will retry automatically.".into(),
+        )
+    } else if sync.payment_hold {
         let detail = last_error.unwrap_or(lastdb_node::cloud::PAYMENT_REQUIRED_MESSAGE);
-        Some(format!("Cloud sync: {base} — payment hold: {detail}"))
+        Some(format!(
+            "Cloud sync: {base} — payment hold: {detail} Turn off with 'lastdb cloud sync off'."
+        ))
     } else if let Some(err) = last_error {
         Some(format!("Cloud sync: {base} — error: {err}"))
     } else {

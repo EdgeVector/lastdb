@@ -46,6 +46,12 @@ async fn work(host: &Host, mut driver: DevDriver) -> Result<(), String> {
     let mut deadline = Instant::now();
     let mut retry = None;
     loop {
+        if !crate::cloud::sync_enabled(&host.home) {
+            wake::pause_while_off(&host.home).await;
+            deadline = Instant::now();
+            retry = None;
+            continue;
+        }
         let (local, reset) = match wake::consume_wake(&host.home) {
             wake::Wake::Explicit => (false, true),
             wake::Wake::Databases { work, reset } => (work.contains(id), reset.contains(id)),
@@ -91,6 +97,11 @@ async fn work(host: &Host, mut driver: DevDriver) -> Result<(), String> {
                 wait
             }
         };
+        let wait = host
+            .cloud_sync
+            .recheck_billing(driver.relay())
+            .await
+            .map_or(wait, |until| until.min(wait));
         deadline = Instant::now() + wait;
         wake::pause_unless_wake(&host.home, wait).await;
     }

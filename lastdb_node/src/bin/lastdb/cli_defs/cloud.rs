@@ -4,6 +4,14 @@ use super::*;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CloudAccountCommand {
+    /// Control background sync on this home. Subscription and cloud copies are independent.
+    Sync {
+        #[arg(value_parser = ["on", "off"])]
+        mode: String,
+        /// Also open the billing management flow to cancel a subscription.
+        #[arg(long)]
+        manage_subscription: bool,
+    },
     /// List cloud backups owned by this account or manage their deletion.
     Databases(CloudDatabasesArgs),
     /// Inspect or manage the pseudonymous Stripe subscription for this home.

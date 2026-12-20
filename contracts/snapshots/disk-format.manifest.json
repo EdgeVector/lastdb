@@ -252,6 +252,7 @@
     "LOG_SYNC_CREATION_FILE": "creation.json",
     "LOG_SYNC_DEVICE_FILE": "device-id",
     "LOG_SYNC_DIR": "log-sync",
+    "LOG_SYNC_DISABLED_FILE": "disabled",
     "LOG_SYNC_INCOMING_DIR": "incoming",
     "LOG_SYNC_PAIRING_NEW_STORES_FILE": "pairing-new-stores",
     "LOG_SYNC_PAIRING_SESSION_FILE": "pairing-session",
@@ -4276,6 +4277,11 @@
     {
       "at": "log-sync/device-id",
       "encoding": "text: 64 lowercase hex characters",
+      "root": "home"
+    },
+    {
+      "at": "log-sync/disabled",
+      "encoding": "marker",
       "root": "home"
     },
     {

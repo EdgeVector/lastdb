@@ -113,7 +113,7 @@ fn spool_and_cloud(socket: &Path) -> Result<Spool, String> {
         .map_err(|error| format!("status: {}", describe(&error)))?
         .status;
     let sync = &status.cloud_sync;
-    let connected = sync.connected;
+    let connected = sync.sync_enabled && sync.connected;
     let configured = connected || sync.environment.is_some() || sync.last_error.is_some();
     let (head, acked) = match &status.spool {
         Some(spool) => (spool.head, spool.acked),

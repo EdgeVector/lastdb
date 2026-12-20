@@ -141,6 +141,9 @@ pub(crate) fn has_any_relay(host: &crate::host::Host) -> bool {
 /// not finish: the error of the default database as it is, and the error of any other database
 /// after its id.
 pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
+    if !crate::cloud::sync_enabled(&host.home) {
+        return Err("cloud sync is off".to_owned());
+    }
     #[cfg(feature = "direct-r2-dev")]
     if host.direct_r2 {
         return direct_r2::flush(host).await;

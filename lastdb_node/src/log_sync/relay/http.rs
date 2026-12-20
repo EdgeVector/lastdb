@@ -154,6 +154,10 @@ impl RelayClient {
         let url = format!("{}{path}", self.base);
         let mut retried = 0;
         loop {
+            // Stop between requests. Let an in-flight turn finish local bookkeeping.
+            if self.usage.as_ref().is_some_and(|home| !home.sync_enabled()) {
+                return Err(CallError::text("cloud sync is off"));
+            }
             // Every try is signed again: the relay consumes the nonce of a request it refuses,
             // and it rejects a replayed nonce and a request issued too long ago.
             let headers = signing::with_file(

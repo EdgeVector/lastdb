@@ -1,5 +1,8 @@
 //! Account identity, saved cloud/developer credentials, and explicit backup enrollment.
 mod enrollment;
+mod sync_control;
+pub(crate) use sync_control::refresh_billing;
+pub use sync_control::{set_sync_enabled, sync_enabled};
 
 pub use enrollment::{
     account_from_phrase, app_publisher_signing_key, canonical_backup_endpoint,
@@ -24,7 +27,7 @@ pub const DEVELOPER_API_KEY_FILE: &str = disk_format::layout::DEVELOPER_API_KEY_
 /// Largest saved credential file this home reads.
 const CONTROL_JSON_MAX_BYTES: u64 = 256 * 1024;
 pub const PAYMENT_FAILED_MESSAGE: &str =
-    "Payment failed. Cloud uploads and downloads are paused. Local changes stay queued. The owner can run 'lastdb cloud payment portal' to pay, or 'lastdb cloud payment checkout' if the subscription ended. Then run 'lastdb cloud payment status'.";
+    "Payment failed. Cloud uploads and downloads are paused. Local changes stay queued. Cloud copies may be permanently deleted after 30 days of nonpayment. The owner can run 'lastdb cloud payment portal' to pay, or 'lastdb cloud payment checkout' if the subscription ended. Then run 'lastdb cloud payment status'.";
 pub const PAYMENT_REQUIRED_MESSAGE: &str =
     "active paid cloud subscription required — run 'lastdb cloud payment checkout' first";
 

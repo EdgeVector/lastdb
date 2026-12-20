@@ -61,6 +61,8 @@ manifest_consts! {
     pub const LOG_SYNC_DIR: &str = "log-sync";
     /// Device ID file inside `log-sync/`.
     pub const LOG_SYNC_DEVICE_FILE: &str = "device-id";
+    /// Local opt-out from automatic cloud transfers.
+    pub const LOG_SYNC_DISABLED_FILE: &str = "disabled";
     /// Wake trigger file inside `log-sync/`.
     pub const LOG_SYNC_WAKE_FILE: &str = "wake";
     /// Pairing one-time session file inside `log-sync/`.
