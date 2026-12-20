@@ -7,7 +7,7 @@ use super::commit_log::timing::{Activity, Append, Step};
 use super::commit_log::{self, CommitLog, CommitLogStats, MAX_PAYLOAD};
 use super::manifest::{Manifest, RunFile};
 use super::{unpoison, RunHome, LOG};
-use crate::disk_run::codec::put_record;
+use crate::disk_run::codec::{put_record, record_len};
 use crate::disk_run::{Found, RunWriter};
 use crate::frame::encode_frame;
 use crate::{Error, Result};
@@ -110,18 +110,27 @@ impl RunHome {
     /// Each record is `(key, body, logical bytes the tombstone hides)`.
     pub(super) fn commit_logged(&self, records: LoggedRecords) -> Result<()> {
         let mut clock = Append::start();
-        let mut payload = Vec::new();
         let mut prev: &[u8] = &[];
+        let mut size = 0;
         for (key, body, _) in &records {
-            put_record(&mut payload, prev, key, body.as_deref());
-            prev = key.as_slice();
+            size += record_len(prev, key, body.as_deref());
+            prev = key;
+            if size > MAX_PAYLOAD {
+                break;
+            }
         }
         let log = self.log.as_ref().expect("an open commit log");
-        if payload.len() > MAX_PAYLOAD || self.held().mem.bytes() > MAX_MEMORY_BYTES {
+        if size > MAX_PAYLOAD || self.held().mem.bytes() > MAX_MEMORY_BYTES {
             let _seal = unpoison(&self.seal_mutex);
             let _commit = self.commit_lock()?;
             self.seal_now()?;
             return self.commit_run(&as_records(records));
+        }
+        let mut payload = Vec::with_capacity(size);
+        let mut prev: &[u8] = &[];
+        for (key, body, _) in &records {
+            put_record(&mut payload, prev, key, body.as_deref());
+            prev = key.as_slice();
         }
         let commit = clock.measure(Step::Lock, || self.commit_lock())?;
         if log.is_closed() {

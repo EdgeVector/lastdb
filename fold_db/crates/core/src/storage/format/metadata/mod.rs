@@ -14,8 +14,8 @@ pub(in crate::storage::format) use files::{encode_files, FileChange};
 pub(in crate::storage::format) use replay::saved_fields_schema_prefix;
 pub use replay::{FieldMetaStamps, ReplayStamp, SchemaReplayFieldWinners};
 pub(crate) use replay::{
-    ReplayCreation, ReplayTarget, SavedReplayFields, SchemaReplayDrop, DELETE_SLOT, DROP_SLOT,
-    FILE_SLOT, INLINE_SLOT,
+    LocalWriteState, ReplayCreation, ReplayTarget, SavedReplayFields, SchemaReplayDrop,
+    DELETE_SLOT, DROP_SLOT, FILE_SLOT, INLINE_SLOT,
 };
 pub use replay_stream::ReplayStreamHead;
 pub use signed_log::{SIGNED_FRAME_PAGE, SIGNED_LOG_PAGE_MAX};
@@ -322,6 +322,7 @@ impl Metadata {
         &self,
         records: &[ChangedKey<'_>],
         imported_ms: &[Option<u64>],
+        mut state: LocalAuthor,
     ) -> StorageResult<Vec<Stamp>> {
         self.require_scope()?;
         if records.is_empty() {
@@ -331,12 +332,6 @@ impl Metadata {
             .duration_since(UNIX_EPOCH)
             .map_err(invalid_author)
             .and_then(|d| u64::try_from(d.as_millis()).map_err(invalid_author))?;
-        let mut state = decode_author(
-            self.store
-                .get(LOCAL_AUTHOR_KEY.as_bytes())
-                .await?
-                .as_deref(),
-        )?;
         let mut stamps = Vec::with_capacity(records.len());
         for (_, &imported) in records.iter().zip(imported_ms) {
             let sequence = state

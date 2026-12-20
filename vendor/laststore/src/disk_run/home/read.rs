@@ -313,7 +313,13 @@ impl RunRead {
             .iter()
             .map(|k| k.as_ref().ok().and_then(|k| self.manifest.mem.get(k)))
             .collect();
+        // A tombstone also resolves a key. Once all keys have a result,
+        // no older run can change the answer, even for a staged metadata read.
+        let mut unresolved = found.iter().filter(|hit| hit.is_none()).count();
         for slot in 0..self.runs.len() {
+            if unresolved == 0 {
+                break;
+            }
             let meta = &self.runs[slot].0.meta;
             let open: Vec<usize> = (0..wanted.len())
                 .filter(|&i| found[i].is_none() && matches!(&wanted[i], Ok(k) if meta.covers(k)))
@@ -327,7 +333,10 @@ impl RunRead {
                 let hits =
                     reader.get_many_with(&keys, |rd, n, sc| self.metadata.read(rd, n, sc))?;
                 for (i, hit) in open.into_iter().zip(hits) {
-                    found[i] = hit;
+                    if hit.is_some() {
+                        unresolved -= 1;
+                        found[i] = hit;
+                    }
                 }
             }
         }
