@@ -449,7 +449,7 @@ The directory name says content-addressed. A record's file is addressed by its
 record and by the write that made it, not by its content. The blobs on the
 relay are the ones named by content (the SHA-256 of the stored bytes).
 
-When a DEV database backs up a linked file, the node sends the encrypted
+When a database on LastDB Cloud backs up a linked file, the node sends the encrypted
 upload directly from its pending queue. The local link keeps pointing to
 the original. After confirmation the node saves a small encrypted reference
 in `log-sync/<database id>/attachment-versions` before releasing the queue.
@@ -457,14 +457,15 @@ The name uses the full primary key and the original signed file version.
 The device's filesystem path stays private. Owned files can use
 `log-sync/<database id>/file-blobs/<file_name>` for encrypted transfers.
 
-A DEV restore keeps the authenticated encrypted index at
+A restore from LastDB Cloud keeps the authenticated encrypted index at
 `data/blobs/attachment-index-v2` with the matching database generation.
 Before installing a snapshot with deferred attachments or applying the
 first deferred log entry, LastDB durably raises `data/home-format` to
 `min_reader=41`. A failure stops the operation before the new records
 become visible. Opening the database again preserves the higher minimum,
 even after every file has been read. Other databases keep their own markers.
-It can open the database and publish another snapshot without fetching
+Install a build that supports named files on each device that will restore
+these snapshots. The device can publish another snapshot without fetching
 the photos. Incoming file changes retain the signed version and a verified
 upload reference. An explicit read verifies the original or existing export
 first. If neither matches, it requests the file through normal database

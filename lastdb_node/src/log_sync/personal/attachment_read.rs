@@ -142,10 +142,10 @@ async fn referenced_bytes(
     let path = view.path.clone();
     let position = signed_position(view);
     let expected = view.marker.size_bytes + files::ENVELOPE_OVERHEAD;
-    let local = tokio::task::spawn_blocking(move || {
+    let (key, local) = tokio::task::spawn_blocking(move || {
         let Some(row) = attachment_links::lookup(&home, &id, &key, &path, position.as_ref())?
         else {
-            return Ok(None);
+            return Ok((key, None));
         };
         if row.path != path
             || row.source.bytes != expected
@@ -155,30 +155,34 @@ async fn referenced_bytes(
             return Err(UNAVAILABLE.to_owned());
         }
         let cached = cached_bytes(&snapshot_state::dir(&home, &id), &row);
-        Ok(Some((row, key, cached)))
+        Ok((key, Some((row, cached))))
     })
     .await
     .map_err(|_| UNAVAILABLE)??;
-    let Some((mut row, key, cached)) = local else {
-        return Ok(None);
-    };
-    let bytes = if let Some(bytes) = cached {
-        bytes
-    } else {
-        if !host.databases.is_serving(database) {
-            return Err(CHANGED.into());
+    let Some((row, bytes)) = (match local {
+        Some((row, Some(bytes))) => Some((row, bytes)),
+        // Older homes kept the original path but no local upload reference.
+        // Only a linked file whose original failed verification needs this lookup.
+        None if view.linked.is_none() => return Ok(None),
+        source => {
+            if !host.databases.is_serving(database) {
+                return Err(CHANGED.into());
+            }
+            let client = RelayClient::for_host(host, &base).map_err(|_| UNAVAILABLE)?;
+            remote_bytes(host, database, &client, view, source.map(|(row, _)| row))
+                .await
+                .map_err(|error| {
+                    if crate::host::cloud_sync::is_payment_refusal(&error)
+                        || super::is_retired(&error)
+                    {
+                        super::normalize_error(&error)
+                    } else {
+                        UNAVAILABLE.to_owned()
+                    }
+                })?
         }
-        let client = RelayClient::for_host(host, &base).map_err(|_| UNAVAILABLE)?;
-        remote_bytes(host, database, &client, view, &mut row)
-            .await
-            .map_err(|error| {
-                if crate::host::cloud_sync::is_payment_refusal(&error) || super::is_retired(&error)
-                {
-                    super::normalize_error(&error)
-                } else {
-                    UNAVAILABLE.to_owned()
-                }
-            })?
+    }) else {
+        return Ok(None);
     };
     let id = db.clone();
     let marker = view.marker.clone();
@@ -189,33 +193,49 @@ async fn referenced_bytes(
     .map_err(|_| UNAVAILABLE)?
 }
 
-/// A later owner snapshot may have replaced the log upload with a native
-/// file object. Only a confirmed absence warrants looking up a replacement.
+/// Resolve a missing linked reference or a confirmed missing upload against
+/// the latest signed snapshot. Never substitute on transport or integrity errors.
 async fn remote_bytes(
     host: &Host,
     database: &Database,
     client: &RelayClient,
     view: &RecordFileView,
-    row: &mut Row,
-) -> Result<Vec<u8>, String> {
+    previous: Option<Row>,
+) -> Result<Option<(Row, Vec<u8>)>, String> {
     let db = &database.id;
-    if let Some(bytes) = client
-        .snapshot_object(db, &row.source.blob_id, row.source.bytes)
-        .await?
-    {
-        return Ok(bytes);
-    }
-    let creation = held_creation(host, database).await?.ok_or(UNAVAILABLE)?;
+    // Missing coverage of an older link retains the app's NotFound result.
+    // A confirmed upload that disappeared is still an error.
+    let absent = if previous.is_some() {
+        Err(UNAVAILABLE.to_owned())
+    } else {
+        Ok(None)
+    };
+    let previous = if let Some(row) = previous {
+        if let Some(bytes) = client
+            .snapshot_object(db, &row.source.blob_id, row.source.bytes)
+            .await?
+        {
+            return Ok(Some((row, bytes)));
+        }
+        Some(row)
+    } else {
+        None
+    };
+    let Some(creation) = held_creation(host, database).await? else {
+        return absent;
+    };
     let ctx = Ctx {
         host,
         target: Arc::new(SyncDatabase::of(host, database, creation)?),
     };
     let streams = client.authoritative_streams(db).await?;
-    let (_, snapshot) = snapshot_entry::snapshot_head(&ctx, client, &streams)
-        .await?
-        .ok_or(UNAVAILABLE)?;
+    let Some((_, snapshot)) = snapshot_entry::snapshot_head(&ctx, client, &streams).await? else {
+        return absent;
+    };
     let position = signed_position(view);
-    let expected = position.as_ref().or(row.source.position.as_ref());
+    let expected = position
+        .as_ref()
+        .or_else(|| previous.as_ref().and_then(|r| r.source.position.as_ref()));
     if expected.is_some_and(|pos| {
         !snapshot.through.iter().any(|at| {
             let id = at.stream_id(ctx.owner_key());
@@ -224,9 +244,12 @@ async fn remote_bytes(
                 && at.seq >= pos.seq
         })
     }) {
-        return Err(UNAVAILABLE.into());
+        return absent;
     }
     let list = sweep_view::manifest_of(&ctx, client, &snapshot).await?;
+    if list.version != attachment_index::VERSION {
+        return absent;
+    }
     let rows = attachment_index::read(client, db, ctx.sealer.content_key(), &list).await?;
     // The final stream and counter in a native file path are local to its
     // writer. Only the record space and canonical record digest are portable.
@@ -234,16 +257,24 @@ async fn remote_bytes(
     let mut candidates = rows
         .into_iter()
         .filter(|r| record_address(&r.path) == Some(address));
-    let replacement = candidates.next().ok_or(UNAVAILABLE)?;
+    let Some(replacement) = candidates.next() else {
+        return absent;
+    };
+    // Older snapshots deduplicated equal content across log positions. Only
+    // an exact native path in that legacy index can use another position.
+    let exact = replacement.path == view.path;
+    let legacy = exact && attachment_links::legacy(&replacement);
     if candidates.next().is_some()
-        || (expected.is_none() && replacement.path != view.path)
+        || (position.is_none() && !exact)
         || replacement
             .source
             .position
             .as_ref()
-            .is_some_and(|p| Some(p) != expected)
-        || replacement.source.blob_id == row.source.blob_id
-        || replacement.source.bytes != row.source.bytes
+            .is_some_and(|p| Some(p) != expected && !legacy)
+        || previous
+            .as_ref()
+            .is_some_and(|row| replacement.source.blob_id == row.source.blob_id)
+        || replacement.source.bytes != view.marker.size_bytes + files::ENVELOPE_OVERHEAD
         || replacement
             .content_sha256
             .as_ref()
@@ -254,10 +285,10 @@ async fn remote_bytes(
     }
     // Keep the installed generation intact. The caller opens the replacement
     // with this record's marker and rechecks the current file version.
-    *row = replacement;
-    client
-        .blob_get_bytes(db, &row.source.blob_id, row.source.bytes)
-        .await
+    let bytes = client
+        .blob_get_bytes(db, &replacement.source.blob_id, replacement.source.bytes)
+        .await?;
+    Ok(Some((replacement, bytes)))
 }
 
 fn record_address(path: &str) -> Option<&str> {

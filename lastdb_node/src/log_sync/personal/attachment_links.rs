@@ -68,7 +68,20 @@ fn restored(home: &Path, db: &str, key: &[u8; 32]) -> Result<BTreeMap<String, Ro
     Ok(rows.into_iter().map(|r| (r.path.clone(), r)).collect())
 }
 
+pub(super) fn legacy(row: &Row) -> bool {
+    row.source.file_name.is_none()
+        && row.content_sha256.is_none()
+        && relay_protocol::is_hex64(&row.sealed_sha256)
+}
+
 fn matches(row: &Row, position: Option<&Position>) -> bool {
+    // Callers have already matched the exact versioned record path. Older
+    // snapshots reused one upload for identical encrypted rows. Its position
+    // identifies the bytes to open, not necessarily this record's own write.
+    // The authenticated native checksum and live file marker still apply.
+    if legacy(row) {
+        return true;
+    }
     row.source
         .position
         .as_ref()
