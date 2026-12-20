@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mutation_log::{named_blobs, EntryId, SignedEntry, SnapshotBody, SnapshotThrough, StreamHead};
 
+use super::super::attachment_retirement::Covered;
 use super::super::snapshot_manifest::{validate_native, Manifest, MANIFEST_LIMIT};
 use super::super::sweep_verify::{verify_entry, EntryCheck, Position};
 use super::super::sweep_view::Seen;
@@ -23,6 +24,7 @@ struct Capture<'a, 'b> {
     client: &'a RelayClient,
     head: StreamHead,
     older: bool,
+    listed: &'a BTreeMap<String, u64>,
 }
 
 /// True when `snapshot.through` covers any non-owner stream.
@@ -64,10 +66,12 @@ pub(super) async fn cache(
         .as_ref()
         .is_some_and(|(id, _)| *id == head.entry_id)
     {
+        turn.local.resume(ctx, client, head.entry_id);
         return super::state::remember_candidates(ctx, client, &turn.candidates);
     }
     let found = capture(ctx, client, head, snapshot, streams, fence_members, listed).await?;
-    turn.candidates = Some((head.entry_id, found));
+    let ids = turn.local.capture(ctx, client, head.entry_id, found);
+    turn.candidates = Some((head.entry_id, ids));
     super::state::remember_candidates(ctx, client, &turn.candidates)
 }
 
@@ -148,15 +152,16 @@ pub(super) async fn capture(
     streams: &[RelayStream],
     fence_members: bool,
     listed: &BTreeMap<String, u64>,
-) -> Result<BTreeSet<String>, String> {
+) -> Result<Covered, String> {
     let mut capture = Capture {
         ctx,
         client,
         head: *head,
         older: false,
+        listed,
     };
     let mut current = snapshot.clone();
-    let mut candidates = BTreeSet::new();
+    let mut candidates = Covered::default();
     let mut interrupted = BTreeSet::new();
     loop {
         let prior = match previous(&capture).await? {
@@ -188,7 +193,7 @@ pub(super) async fn capture(
         let mut outstanding = None;
         super::state::resume_candidates(ctx, client, older.entry_id, &mut outstanding);
         if let Some((_, saved)) = outstanding {
-            candidates.extend(saved);
+            candidates.merge(Covered::saved(ctx, client, older.entry_id, saved));
             break;
         }
         capture.head = older;
@@ -196,8 +201,10 @@ pub(super) async fn capture(
         current = body;
     }
     // Give the verified logs and manifests priority over optional cleanup.
-    let room = super::state::MAX_CACHED_DIGESTS.saturating_sub(candidates.len());
-    candidates.extend(interrupted.into_iter().take(room));
+    let room = super::state::MAX_CACHED_DIGESTS.saturating_sub(candidates.digests.len());
+    candidates
+        .digests
+        .extend(interrupted.into_iter().take(room));
     Ok(candidates)
 }
 
@@ -210,7 +217,7 @@ async fn covered(
     previous: Option<&SnapshotBody>,
     streams: &[RelayStream],
     fence_members: bool,
-    candidates: &mut BTreeSet<String>,
+    candidates: &mut Covered,
 ) -> Result<(), String> {
     let ctx = capture.ctx;
     let owner = ctx.owner_key();
@@ -235,9 +242,9 @@ async fn covered(
             .ok_or("the relay lacks a snapshot-covered stream")?;
         let before =
             previous.and_then(|old| old.through.iter().find(|pos| pos.stream_id(owner) == id));
-        let mut interval = BTreeSet::new();
+        let mut interval = Covered::default();
         if scan(capture, stream, before, at, &mut interval).await? {
-            candidates.extend(interval);
+            candidates.merge(interval);
         }
     }
     Ok(())
@@ -249,7 +256,7 @@ async fn add_previous_files(
     client: &RelayClient,
     old: &SnapshotBody,
     listed: &BTreeMap<String, u64>,
-    candidates: &mut BTreeSet<String>,
+    candidates: &mut Covered,
     interrupted: &mut BTreeSet<String>,
 ) -> Result<(), String> {
     let manifest = old.manifest_blob_id.to_hex();
@@ -266,6 +273,7 @@ async fn add_previous_files(
     };
     let files = Manifest::read_stored(&raw).map_err(|_| "the previous manifest is invalid")?;
     validate_native(&files)?;
+    candidates.manifest(ctx, client, &files, listed).await;
     if interrupted.len() < super::state::MAX_CACHED_DIGESTS {
         super::super::snapshot_receipt::collect(
             ctx,
@@ -277,10 +285,10 @@ async fn add_previous_files(
         )
         .await?;
     }
-    candidates.insert(manifest);
+    candidates.digests.insert(manifest);
     for file in files.files {
         if listed.get(&file.blob_id) == Some(&file.bytes) {
-            candidates.insert(file.blob_id);
+            candidates.digests.insert(file.blob_id);
         }
     }
     Ok(())
@@ -293,7 +301,7 @@ async fn scan(
     stream: &RelayStream,
     before: Option<&SnapshotThrough>,
     through: &SnapshotThrough,
-    candidates: &mut BTreeSet<String>,
+    candidates: &mut Covered,
 ) -> Result<bool, String> {
     let mut pos = Position {
         seq: before.map_or(0, |at| at.seq),
@@ -329,9 +337,9 @@ async fn scan(
             .first()
             .is_some_and(|(end, _)| *end <= through.seq)
         {
-            candidates.extend(page.omitted_named);
+            candidates.digests.extend(page.omitted_named);
         }
-        candidates.extend(
+        candidates.digests.extend(
             page.segments
                 .into_iter()
                 .filter_map(|(end, digest)| (end <= through.seq).then_some(digest)),
@@ -354,7 +362,10 @@ async fn scan(
                         time: Some(time),
                     };
                     if item.stored_through <= through.seq {
-                        candidates.extend(
+                        if capture.client.uses_named_files() {
+                            candidates.entry(capture.ctx, &item.entry, capture.listed);
+                        }
+                        candidates.digests.extend(
                             named_blobs(&item.entry)
                                 .iter()
                                 .map(mutation_log::Hex32::to_hex),

@@ -59,14 +59,16 @@ pub(super) async fn verify_attachments(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     list: &Manifest,
-) -> Result<(), String> {
+) -> Result<BTreeSet<String>, String> {
     if list.version == attachment_index::VERSION {
-        drop(
-            attachment_index::read(client, &ctx.database_id, ctx.sealer.content_key(), list)
-                .await?,
-        );
+        let rows = attachment_index::read(client, &ctx.database_id, ctx.sealer.content_key(), list)
+            .await?;
+        return Ok(rows
+            .into_iter()
+            .filter_map(|row| row.source.file_name)
+            .collect());
     }
-    Ok(())
+    Ok(BTreeSet::new())
 }
 
 /// Read from the relay every entry after the positions of `snapshot`, up to the listed heads,

@@ -121,6 +121,8 @@ pub mod headers {
     pub const NONCE: &str = "X-LastDB-Nonce";
     /// Ed25519 signature of [`crate::signed_message`] by the signer, base64url without padding.
     pub const SIGNATURE: &str = "X-LastDB-Signature";
+    /// Optional signed attachment path hash on both stages of a named file upload.
+    pub const FILE_NAME: &str = "X-LastDB-File-Name";
 }
 
 /// The `User-Agent` a LastDB node sends on every relay request: `lastdb/<build version>`. It is

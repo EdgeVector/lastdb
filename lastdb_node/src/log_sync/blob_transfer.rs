@@ -48,6 +48,18 @@ enum RawSource<'a> {
 }
 
 impl RelayClient {
+    /// Keep existing requests for relays outside DEV and local development.
+    pub(in crate::log_sync) fn uses_named_files(&self) -> bool {
+        Self::named_files_at(&self.base)
+    }
+
+    pub(in crate::log_sync) fn named_files_at(base: &str) -> bool {
+        use crate::profile::endpoints::{environment_for_cloud_api_url, Environment};
+        environment_for_cloud_api_url(base) == Some(Environment::Dev)
+            || (crate::cloud::is_loopback_http_url(base)
+                && std::env::var("LASTDB_NAMED_FILES_LOCAL").as_deref() == Ok("1"))
+    }
+
     /// Configured hosted relays use the log upload route. Explicit loopback
     /// reference relays opt in for proof runs with `LASTDB_HOSTED_LOG_PUT=1`.
     pub(in crate::log_sync) fn uses_hosted_log_put(&self) -> bool {
@@ -67,7 +79,20 @@ impl RelayClient {
         let file = fs::File::open(source)
             .await
             .map_err(|e| format!("blob file: {e}"))?;
-        self.put_file(database_id, blob_id, file, None).await
+        let name = if self.uses_named_files()
+            && source.parent().is_some_and(|p| p.ends_with("file-blobs"))
+        {
+            Some(
+                source
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|n| relay_protocol::is_hex64(n))
+                    .ok_or("invalid stored attachment filename")?,
+            )
+        } else {
+            None
+        };
+        self.put_file(database_id, blob_id, file, None, name).await
     }
 
     /// Snapshot files are already open. Record attachments use the default placement.
@@ -82,6 +107,7 @@ impl RelayClient {
             blob_id,
             file,
             Some(relay_protocol::RECOVERY_PLACEMENT),
+            None,
         )
         .await
     }
@@ -92,6 +118,7 @@ impl RelayClient {
         blob_id: &str,
         mut file: fs::File,
         placement: Option<(&'static str, &'static str)>,
+        name: Option<&str>,
     ) -> Result<(), String> {
         let len = file
             .metadata()
@@ -104,7 +131,7 @@ impl RelayClient {
             .map_err(|e| format!("blob file: {e}"))?;
         let size = len.saturating_sub(start);
         let source = RawSource::File(file, start);
-        self.put_source(database_id, blob_id, size, source, placement)
+        self.put_source(database_id, blob_id, size, source, placement, name)
             .await
     }
 
@@ -120,6 +147,7 @@ impl RelayClient {
             blob_id,
             data.len() as u64,
             RawSource::Bytes(data),
+            None,
             None,
         )
         .await
@@ -138,6 +166,7 @@ impl RelayClient {
             data.len() as u64,
             RawSource::Bytes(data),
             Some(relay_protocol::RECOVERY_PLACEMENT),
+            None,
         )
         .await
     }
@@ -149,9 +178,10 @@ impl RelayClient {
         size: u64,
         raw: RawSource<'_>,
         placement: Option<(&'static str, &'static str)>,
+        name: Option<&str>,
     ) -> Result<(), String> {
         let upload = self
-            .begin_upload(database_id, blob_id, size, placement)
+            .begin_upload(database_id, blob_id, size, placement, name)
             .await?;
         let Some((url, headers)) = upload else {
             return Ok(());
@@ -173,7 +203,10 @@ impl RelayClient {
         }
         // A lost PUT response can follow a successful upload. The server's commit
         // check resolves that ambiguity before any spool entry is acknowledged.
-        match self.commit_blob(database_id, blob_id, size, log_put).await {
+        match self
+            .commit_blob(database_id, blob_id, size, log_put, name)
+            .await
+        {
             Ok(()) => Ok(()),
             Err(error) => Err(uploaded.err().unwrap_or(error)),
         }
@@ -185,6 +218,7 @@ impl RelayClient {
         blob_id: &str,
         size: u64,
         placement: Option<(&'static str, &'static str)>,
+        name: Option<&str>,
     ) -> Result<Option<(String, Vec<(HeaderName, HeaderValue)>)>, String> {
         let request = BlobPutRequest {
             database_id: database_id.to_owned(),
@@ -196,7 +230,8 @@ impl RelayClient {
             self.call_at::<BlobPut>(&request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
                 .await
         } else {
-            self.call_with_placement::<BlobPut>(&request, placement)
+            let header = name.map(|value| (relay_protocol::headers::FILE_NAME, value));
+            self.call_with_placement::<BlobPut>(&request, header.or(placement))
                 .await
         };
         let begin = response.map(|(answer, _)| answer).map_err(|error| {
@@ -217,6 +252,12 @@ impl RelayClient {
         }
         let upload = begin.upload.ok_or("blob.put begin has no upload.url")?;
         url_guard::validate_presigned_url(&self.base, &upload.url)?;
+        if let Some(expected) = name.filter(|_| !crate::cloud::is_loopback_http_url(&self.base)) {
+            let url = reqwest::Url::parse(&upload.url).map_err(|_| "invalid attachment URL")?;
+            if url.path().rsplit('/').next() != Some(expected) {
+                return Err("the relay changed the attachment filename".into());
+            }
+        }
         let headers = url_guard::presigned_headers(&upload.headers, true)?;
         Ok(Some((upload.url, headers)))
     }
@@ -260,6 +301,7 @@ impl RelayClient {
         blob_id: &str,
         size: u64,
         log_put: bool,
+        name: Option<&str>,
     ) -> Result<(), String> {
         let request = BlobPutRequest {
             database_id: database_id.to_owned(),
@@ -274,7 +316,8 @@ impl RelayClient {
             self.call_at::<BlobPut>(&request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
                 .await
         } else {
-            self.call_tracked::<BlobPut>(&request).await
+            let header = name.map(|value| (relay_protocol::headers::FILE_NAME, value));
+            self.call_with_placement::<BlobPut>(&request, header).await
         };
         match answer {
             Ok((answer, _))

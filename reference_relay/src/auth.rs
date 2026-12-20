@@ -41,7 +41,12 @@ pub(crate) fn verify_request(
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    Ok(relay_protocol::verify_request(
-        &hdrs, host, path, body, now_secs,
+    Ok(relay_protocol::verify_request_with_file(
+        &hdrs,
+        host,
+        path,
+        body,
+        now_secs,
+        get(headers::FILE_NAME),
     )?)
 }

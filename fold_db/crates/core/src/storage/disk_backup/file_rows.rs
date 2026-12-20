@@ -3,8 +3,10 @@
 
 use super::super::files;
 use super::DatabaseSnapshot;
-use crate::storage::disk_pack::{admit, run_node};
-use crate::storage::format::{metadata, CAS_COLLECTION, CAS_DIR, RECORD_FILE_PREFIX};
+use crate::storage::disk_pack::{admit, native_routing, run_node};
+use crate::storage::format::{
+    metadata, CAS_COLLECTION, CAS_DIR, METADATA_NAMESPACE, RECORD_FILE_PREFIX,
+};
 use disk_format::versions::{ENVELOPE_VERSION, MIN_ENVELOPE_SIZE};
 use lastdb_model::field_key_id::is_canonical_field_key_id;
 use lastdb_model::portable_mutation::StreamId;
@@ -31,11 +33,67 @@ impl DatabaseSnapshot {
     pub fn visit_file_rows(
         &self,
         content_key: &[u8; 32],
-        visit: impl FnMut(&str, &[u8]) -> Result<(), String>,
+        mut visit: impl FnMut(&str, &[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
         let (home, _stage) = files::open_pinned(&self.files_root, &self.files, content_key)
             .map_err(|error| error.to_string())?;
-        visit_rows(&home, visit)
+        visit_rows(&home, None, |path, sealed, _| visit(path, sealed))
+    }
+
+    /// Include the original signed file write, even when subsequent writes
+    /// changed other fields. Pre-capture files have no signed position.
+    pub fn visit_versioned_file_rows(
+        &self,
+        content_key: &[u8; 32],
+        visit: impl FnMut(&str, &[u8], Option<metadata::ReplayStamp>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let (home, _stage) = files::open_pinned(&self.files_root, &self.files, content_key)
+            .map_err(|error| error.to_string())?;
+        visit_rows(&home, Some(self), visit)
+    }
+
+    /// record_file_path and ReplayTarget::Record use the same SHA-256 of
+    /// the canonical record address. The tail of the native path is a local
+    /// changes-list position and can differ on every replica.
+    fn file_stamps(
+        &self,
+        rows: &[(String, Vec<u8>)],
+    ) -> Result<Vec<Option<metadata::ReplayStamp>>, String> {
+        let Some((home, root)) = &self.file_winners else {
+            return Ok(vec![None; rows.len()]);
+        };
+        let collection = native_routing::collection_for_namespace(METADATA_NAMESPACE);
+        let mut stamps = Vec::with_capacity(rows.len());
+        for batch in rows.chunks(128) {
+            let mut coords = Vec::with_capacity(batch.len());
+            for (path, _) in batch {
+                let address = path
+                    .strip_prefix(RECORD_FILE_PREFIX)
+                    .and_then(|key| key.split(':').nth(1))
+                    .ok_or("invalid snapshot file key")?;
+                let key = format!("{}record:{address}", metadata::FILE_SLOT);
+                coords.push((
+                    collection.to_owned(),
+                    native_routing::encode(key.as_bytes()),
+                ));
+            }
+            let mut read = home.read_root(root, ReadBudget::new(8 << 20, 4096));
+            let values = read
+                .get_many_bounded(&coords, 1 << 20)
+                .map_err(|e| e.to_string())?;
+            if values.len() != batch.len() {
+                return Err("incomplete snapshot file metadata".into());
+            }
+            for value in values {
+                let stamp = value
+                    .map_err(|e| e.to_string())?
+                    .map(|bytes| serde_json::from_slice::<metadata::ReplayStamp>(&bytes))
+                    .transpose()
+                    .map_err(|_| "invalid snapshot file metadata")?;
+                stamps.push(stamp.filter(|s| s.seq != 0));
+            }
+        }
+        Ok(stamps)
     }
 }
 
@@ -83,7 +141,8 @@ fn validate_row(last: &str, path: &str, sealed: &[u8]) -> Result<(), String> {
 /// consumed only tombstones, so resume at the cursor's last examined key.
 fn visit_rows(
     home: &RunHome,
-    mut visit: impl FnMut(&str, &[u8]) -> Result<(), String>,
+    snapshot: Option<&DatabaseSnapshot>,
+    mut visit: impl FnMut(&str, &[u8], Option<metadata::ReplayStamp>) -> Result<(), String>,
 ) -> Result<(), String> {
     let root = home.current_root();
     let mut start = Vec::new();
@@ -99,10 +158,17 @@ fn visit_rows(
         let resume = page
             .resume
             .or_else(|| page.records.last().map(|(key, _)| key.clone()));
+        for (path, sealed) in &page.records {
+            validate_row(&last, path, sealed)?;
+            last.clone_from(path);
+        }
+        let mut stamps = snapshot
+            .map(|cut| cut.file_stamps(&page.records))
+            .transpose()?
+            .unwrap_or_default()
+            .into_iter();
         for (path, sealed) in page.records {
-            validate_row(&last, &path, &sealed)?;
-            visit(&path, &sealed)?;
-            last = path;
+            visit(&path, &sealed, stamps.next().flatten())?;
         }
         if page.exhausted {
             return Ok(());
@@ -206,7 +272,7 @@ impl FileStoreBuilder {
         drop(self.home);
         let home = RunHome::open(&path, &self.key).map_err(|error| error.to_string())?;
         let mut actual = Sha256::new();
-        visit_rows(&home, |key, sealed| {
+        visit_rows(&home, None, |key, sealed, _| {
             hash_row(&mut actual, key, sealed);
             Ok(())
         })?;

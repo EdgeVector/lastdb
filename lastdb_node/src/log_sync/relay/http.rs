@@ -1,16 +1,17 @@
 //! Request signing, bounded response reading, and retry classification for [`super::RelayClient`].
 
 mod refusal;
+mod signing;
+
+#[cfg(feature = "direct-r2-dev")]
+pub(in crate::log_sync) use signing::sign_headers;
 
 use refusal::is_permanent_refusal;
 use std::time::{Duration, Instant};
 
 use super::http_metrics::record_attempt;
 
-use app_identity_crypto::{hex_lower, SigningKey};
-use relay_protocol::{
-    sign_request_headers, Endpoint, ErrorAnswer, ErrorCode, LogRead, LogReadRequest, SignInput,
-};
+use relay_protocol::{Endpoint, ErrorAnswer, ErrorCode, LogRead, LogReadRequest};
 
 use super::RelayClient;
 
@@ -119,7 +120,7 @@ impl RelayClient {
     pub(in crate::log_sync) async fn call_with_placement<E: Endpoint>(
         &self,
         request: &E::Request,
-        placement: Option<(&'static str, &'static str)>,
+        placement: Option<(&'static str, &str)>,
     ) -> Result<(E::Answer, bool), CallError> {
         self.call_at::<E>(request, E::ROUTE.path(), placement).await
     }
@@ -129,7 +130,7 @@ impl RelayClient {
         &self,
         request: &E::Request,
         path: &'static str,
-        placement: Option<(&'static str, &'static str)>,
+        placement: Option<(&'static str, &str)>,
     ) -> Result<(E::Answer, bool), CallError> {
         self.call_with_discovery::<E>(request, path, placement)
             .await
@@ -141,7 +142,7 @@ impl RelayClient {
         &self,
         request: &E::Request,
         path: &'static str,
-        placement: Option<(&'static str, &'static str)>,
+        placement: Option<(&'static str, &str)>,
     ) -> Result<(E::Answer, bool, Option<reqwest::header::HeaderValue>), CallError> {
         let database_id = E::database_id(request);
         self.permanent
@@ -155,13 +156,17 @@ impl RelayClient {
         loop {
             // Every try is signed again: the relay consumes the nonce of a request it refuses,
             // and it rejects a replayed nonce and a request issued too long ago.
-            let headers = sign_headers(
+            let headers = signing::with_file(
                 &self.signing_key,
                 &self.signer_hex,
                 &self.host,
                 database_id,
                 path,
                 &raw,
+                match placement {
+                    Some((relay_protocol::headers::FILE_NAME, name)) => Some(name),
+                    _ => None,
+                },
             );
             let mut req = self.http.post(&url).body(raw.clone());
             if let Some((name, value)) = placement {
@@ -354,37 +359,4 @@ fn retry_wait(retried: u32) -> Duration {
     let full = RETRY_BASE * 2u32.pow(retried);
     let low = full / 2;
     rand::thread_rng().gen_range(low..=full)
-}
-
-pub(in crate::log_sync) fn sign_headers(
-    key: &SigningKey,
-    signer: &str,
-    host: &str,
-    database_id: &str,
-    path: &str,
-    body: &[u8],
-) -> [(&'static str, String); 7] {
-    let issued_at_secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let nonce = hex_lower(&rand_32());
-    sign_request_headers(
-        key,
-        &SignInput {
-            signer,
-            host,
-            database_id,
-            path,
-            body,
-            issued_at_secs,
-            nonce: &nonce,
-        },
-    )
-}
-
-fn rand_32() -> [u8; 32] {
-    use rand::RngCore;
-    let mut out = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut out);
-    out
 }

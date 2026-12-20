@@ -1,16 +1,11 @@
 //! Send the entries of the spool to the relay: the personal database's, those
 //! of each shared database this node owns, and the proposals of each replica.
 //!
-//! Every commit lands in the spool before the caller is told, and it lands
-//! there finished: the store made the write the next entry of this device's
-//! stream in the transaction that committed it, sealed with the database read
-//! key and signed with the node key (`crate::database_author`). A file that an
-//! entry names is in the spool beside it, sealed. The sender changes nothing in
-//! the store and signs nothing. It reads the entries past the acknowledged
-//! position, sends their files and then the entries as one log segment (`send`), asks the relay for each
-//! file again (a sweep drops a file that no entry named yet, and such a file goes
-//! up again), writes the head row of its own stream, and tells the spool to
-//! retire them.
+//! A commit spools a signed entry and its sealed file together. After grant
+//! checks, relays supporting named files get the same bytes from a staged
+//! path. The sender uploads the files before their entries, confirms them
+//! again after append to handle concurrent sweeps, then advances the head
+//! and retires the acknowledged spool entries.
 //!
 //! An entry is the same bytes however often it is read, so a retry sends what
 //! the first try sent, and the relay counts an entry it already holds as a
@@ -343,16 +338,22 @@ async fn finish(
         super::account::label(ctx, client).await;
         *creation_known = true;
     }
-    let files: Vec<_> = batch
-        .files
-        .iter()
-        .map(|f| (f.sha256.as_str(), f.path.as_path()))
-        .collect();
     let owner = ctx.may(mutation_log::Operation::DepositSegment);
     let member_segments = !owner && client.uses_hosted_log_put();
     if member_segments {
         shared_send::authorize_segments(ctx, &batch.entries).await?;
     }
+    let staged;
+    let sources = if !batch.files.is_empty() && client.uses_named_files() {
+        staged = super::attachment_name::stage(ctx, batch).await?;
+        &staged
+    } else {
+        &batch.files
+    };
+    let files: Vec<_> = sources
+        .iter()
+        .map(|f| (f.sha256.as_str(), f.path.as_path()))
+        .collect();
     send::send_batch(
         client,
         &ctx.database_id,
@@ -366,7 +367,7 @@ async fn finish(
     )
     .await?;
     if owner && !batch.files.is_empty() {
-        super::attachment_cache::sent(ctx, batch).await;
+        super::attachment_cache::sent(ctx, batch, sources).await;
     }
     let last = batch.entries.last().ok_or("a batch holds no entry")?;
     *relay_head = (*relay_head).max(last.header().seq);

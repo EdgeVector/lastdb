@@ -7,6 +7,7 @@ use fold_db::crypto::unified::{derive, open, seal};
 use fold_db::storage::disk_pack::snapshot::seal_file_row;
 use mutation_log::{EntryHeader, Hex32, SealOpener, SignedEntry};
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 use super::attachment_index::{Position, Source};
 use super::{files, outgoing::Batch, snapshot_state::file_of, Ctx};
@@ -24,13 +25,44 @@ fn path(dir: &Path, digest: Hex32) -> PathBuf {
     dir.join(&hex[..2]).join(hex)
 }
 
-pub(super) fn lookup(ctx: &Ctx<'_>, sealed_sha256: &str) -> Option<Source> {
+/// A native row can occur in more than one signed write. A content-only
+/// hint would replace both of their addresses with whichever arrived last.
+fn hint_key(digest: Hex32, position: &Position) -> Hex32 {
+    let mut hash = Sha256::new();
+    hash.update(b"lastdb/attachment-hint/v1");
+    hash.update(digest.as_bytes());
+    hash.update(position.signer.as_bytes());
+    hash.update(position.stream.as_bytes());
+    hash.update(position.seq.to_be_bytes());
+    Hex32::from_bytes(hash.finalize().into())
+}
+
+pub(super) async fn lookup(
+    ctx: &Ctx<'_>,
+    sealed_sha256: &str,
+    position: Option<&Position>,
+) -> Option<Source> {
     let digest = Hex32::from_hex(sealed_sha256).ok()?;
+    let position = position.cloned();
     let dir = file_of(&ctx.host.home, &ctx.database_id, DIRECTORY);
-    let stored = disk::read_limited(&path(&dir, digest), MAX_HINT).ok()??;
     let key = derive(ctx.sealer.content_key(), DIRECTORY, ctx.database.as_bytes());
-    let bytes = open(&key, digest.as_bytes(), &stored).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    tokio::task::spawn_blocking(move || {
+        let read = |id: Hex32| -> Option<Source> {
+            let stored = disk::read_limited(&path(&dir, id), MAX_HINT).ok()??;
+            let bytes = open(&key, id.as_bytes(), &stored).ok()?;
+            serde_json::from_slice(&bytes).ok()
+        };
+        match position {
+            Some(expected) => read(hint_key(digest, &expected))
+                // Older homes wrote one hint per content digest.
+                .or_else(|| read(digest))
+                .filter(|s| s.position.as_ref() == Some(&expected)),
+            None => read(digest),
+        }
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 fn remember(
@@ -39,10 +71,19 @@ fn remember(
     header: &EntryHeader,
     blob_id: String,
     bytes: u64,
-    plain: &[u8],
+    file_name: Option<String>,
+    digest: Hex32,
 ) -> Option<()> {
-    let row = seal_file_row(sealer.content_key(), plain).ok()?;
-    let digest = Hex32::from_bytes(Sha256::digest(row).into());
+    let position = Position {
+        signer: header.signer.to_hex(),
+        stream: header.stream.to_hex(),
+        seq: header.seq,
+    };
+    let digest = if file_name.is_some() {
+        hint_key(digest, &position)
+    } else {
+        digest
+    };
     let target = path(dir, digest);
     if !target.exists()
         && std::fs::read_dir(target.parent()?)
@@ -53,11 +94,8 @@ fn remember(
     let source = Source {
         blob_id,
         bytes,
-        position: Some(Position {
-            signer: header.signer.to_hex(),
-            stream: header.stream.to_hex(),
-            seq: header.seq,
-        }),
+        file_name,
+        position: Some(position),
     };
     let bytes = serde_json::to_vec(&source).ok()?;
     let key = derive(
@@ -72,35 +110,78 @@ fn remember(
     disk::write_private_with(&target, &hint, disk::Flush::None).ok()
 }
 
-/// The receiver has opened the envelope and checked its signed file marker.
-pub(super) fn received(ctx: &Ctx<'_>, header: &EntryHeader, sealed: &[u8], plain: &[u8]) {
+/// The receiver has checked the signed marker and already sealed the native
+/// row for this write. Hash that exact row without sealing the file again.
+pub(super) fn received(
+    ctx: &Ctx<'_>,
+    header: &EntryHeader,
+    change: &crate::accepted_body::RecordChange,
+    sealed: &[u8],
+    native: &[u8],
+) -> Result<(), String> {
     let dir = file_of(&ctx.host.home, &ctx.database_id, DIRECTORY);
+    let digest = files::sha256_hex(sealed);
+    let file_name = if crate::log_sync::database_relay_url_by_id(ctx.host, &ctx.database_id)
+        .is_some_and(|url| crate::log_sync::relay::RelayClient::named_files_at(&url))
+    {
+        let name = super::attachment_name::for_change(&ctx.sealer, header, change)?;
+        let root = super::attachment_name::ensure_root(&ctx.host.home, &ctx.database_id)?;
+        super::file_store::keep(&root, &name, &digest, sealed)?;
+        Some(name)
+    } else {
+        None
+    };
     let _ = remember(
         &dir,
         &ctx.sealer,
         header,
-        files::sha256_hex(sealed),
+        digest,
         sealed.len() as u64,
-        plain,
+        file_name,
+        Hex32::from_bytes(Sha256::digest(native).into()),
     );
+    Ok(())
+}
+
+/// Capture signs the native digest for an owned row. A linked file has no
+/// native row until snapshot creation, so only that case needs to compute it.
+fn native_digest(sealer: &Sealer, entry: &SignedEntry, sealed: Vec<u8>) -> Option<Hex32> {
+    let SignedEntry::Data { header, body } = entry else {
+        return None;
+    };
+    let payload = Zeroizing::new(sealer.open(header, &body.payload)?);
+    let file = crate::accepted_body::parse(&payload).ok()?.file?;
+    drop(payload);
+    if file.cleared || file.size?.checked_add(files::ENVELOPE_OVERHEAD)? != sealed.len() as u64 {
+        return None;
+    }
+    if let Some(id) = file.sealed_sha256.as_deref() {
+        return Hex32::from_hex(id).ok();
+    }
+    let plain = Zeroizing::new(sealer.open(header, &sealed)?);
+    drop(sealed);
+    let row = seal_file_row(sealer.content_key(), &plain).ok()?;
+    Some(Hex32::from_bytes(Sha256::digest(row).into()))
 }
 
 /// The sender's spool retires its sealed files immediately after this batch.
-/// Read and open them one at a time off the async worker before confirmation.
-pub(super) async fn sent(ctx: &Ctx<'_>, batch: &Batch) {
+/// Check one at a time off the async worker before confirmation.
+pub(super) async fn sent(
+    ctx: &Ctx<'_>,
+    batch: &Batch,
+    sources: &[fold_db::storage::disk_backup::accepted::EntryFile],
+) {
     let dir = file_of(&ctx.host.home, &ctx.database_id, DIRECTORY);
     let sealer = ctx.sealer.clone();
     let pending: Vec<_> = batch
         .entries
         .iter()
-        .filter_map(|entry| match entry {
-            SignedEntry::Data { body, .. } if body.file.is_some() => Some(entry.header().clone()),
-            _ => None,
-        })
-        .zip(batch.files.iter().cloned())
+        .filter(|entry| matches!(entry, SignedEntry::Data { body, .. } if body.file.is_some()))
+        .cloned()
+        .zip(sources.iter().cloned())
         .collect();
     let _ = tokio::task::spawn_blocking(move || {
-        for (header, file) in pending {
+        for (entry, file) in pending {
             if file.bytes > fold_db::storage::MAX_RECORD_FILE_BYTES + files::ENVELOPE_OVERHEAD {
                 continue;
             }
@@ -110,9 +191,22 @@ pub(super) async fn sent(ctx: &Ctx<'_>, batch: &Batch) {
             if sealed.len() as u64 != file.bytes || files::sha256_hex(&sealed) != file.sha256 {
                 continue;
             }
-            if let Some(plain) = sealer.open(&header, &sealed) {
-                drop(sealed);
-                let _ = remember(&dir, &sealer, &header, file.sha256, file.bytes, &plain);
+            if let Some(digest) = native_digest(&sealer, &entry, sealed) {
+                let name = file
+                    .path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| relay_protocol::is_hex64(s))
+                    .map(str::to_owned);
+                let _ = remember(
+                    &dir,
+                    &sealer,
+                    entry.header(),
+                    file.sha256,
+                    file.bytes,
+                    name,
+                    digest,
+                );
             }
         }
     })

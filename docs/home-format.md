@@ -444,6 +444,23 @@ The directory name says content-addressed. A record's file is addressed by its
 record and by the write that made it, not by its content. The blobs on the
 relay are the ones named by content (the SHA-256 of the stored bytes).
 
+For named file transfers in DEV and local development, LastDB keeps
+`log-sync/<database id>/file-blobs/<file_name>` outside the database snapshot.
+The file holds the original sealed attachment from the accepted write. The
+sender streams it unchanged, and a fresh restore saves the identical encrypted
+bytes under the identical name after checking the signed reference. The
+logical path uses the full primary key and original signed version. Each
+device can assign its own local changes-list number. An attachment already
+present before capture uses its pinned snapshot row path for the first upload.
+The device's external file path stays private. The existing native record
+store and file exports still serve application reads.
+
+An owner keeps bounded, encrypted cleanup evidence in `sweep-attachments-v1`.
+After a replacement snapshot covers a file and the relay confirms its removal,
+the owner checks a fresh listing and the retained snapshot and logs. Only a
+matching private copy can be removed. An unfinished upload or snapshot defers
+removal. Source files and the native record store remain untouched.
+
 ### Sync positions and last writer (`metadata`)
 
 | Key | Value | Purpose |

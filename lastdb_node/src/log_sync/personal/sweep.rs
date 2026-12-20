@@ -4,24 +4,22 @@
 //! identify replaced files and objects named by wholly covered entries. Keep anything the
 //! current snapshot or its retained tail names. Unproven history and unnamed uploads stay.
 //!
-//! The relay owns what is stored: `blob.list` is the truth. This node owns what is needed: the
-//! manifest that the newest `snapshot` entry names, and the entries after its positions, read
-//! back from the relay. The relay reads no manifest and no file. It drops only the digests this
-//! node names, and only while the stream heads this node listed are still the heads
-//! (`blob.drop`).
+//! The node checks the manifest and retained streams against `blob.list`. The relay
+//! drops the requested digests only while the listed heads match. A later listing
+//! confirms absence before the node can retire a local attachment.
 //!
-//! A sweep runs inside a sync turn, after the send step, when the snapshot lane marked one as due
-//! on this relay and the newest snapshot on the relay is at or past it, or when
-//! `lastdb cloud sweep` asked for one. It finishes `log.trim` for that snapshot before dropping
-//! any file, and drops nothing while the relay lacks any file of that snapshot or its manifest.
+//! An automatic or requested sweep runs after send. It finishes `log.trim`
+//! before dropping files and requires the complete replacement snapshot.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use mutation_log::EntryId;
+use relay_protocol::MAX_DROP_HEADS;
 
 #[path = "sweep_candidates.rs"]
 mod candidates;
 
+use super::attachment_retirement::Retirement;
 use super::snapshot_entry::snapshot_head;
 use super::snapshot_known as known;
 use super::snapshot_lane as lane;
@@ -59,6 +57,7 @@ enum Pass {
     Incomplete { seq: u64, files: usize },
 }
 
+#[derive(Default)]
 struct SweepTurn<'a> {
     due: Option<&'a state::Due>,
     asked: bool,
@@ -67,7 +66,8 @@ struct SweepTurn<'a> {
     /// The entries after the snapshot that an earlier pass read; the next pass reads on from them.
     tail: Option<Tail>,
     /// Replacement evidence captured before the trim removed its source entries.
-    candidates: Option<(EntryId, BTreeSet<String>)>,
+    candidates: Option<state::Candidates>,
+    local: Retirement,
 }
 
 /// Run the sweep when one is due or asked for. The caller is a sync turn, after its send step.
@@ -177,15 +177,15 @@ async fn sweep(
     let mut turn = SweepTurn {
         due,
         asked,
-        trimmed: None,
-        tail: None,
-        candidates: None,
+        ..Default::default()
     };
     for _ in 0..PASSES {
         if SNAPSHOT.waiting(&ctx.host.home, &ctx.database_id).is_some() {
             return Ok(Pass::Again);
         }
-        match pass(ctx, &mut counter, &mut turn).await? {
+        let result = pass(ctx, &mut counter, &mut turn).await;
+        turn.local.save(ctx, client);
+        match result? {
             Pass::Dropped => {}
             other => return Ok(other),
         }
@@ -255,8 +255,7 @@ async fn pass(
 ) -> Result<Pass, String> {
     let client = counter.client;
     let book = cited::grant_book(&ctx.store).await?;
-    // Hosted relays store proposals in segments too, so even a submit-only
-    // member can name a blob that the sweep must retain and fence.
+    // Hosted proposals can name segments even from submit-only members.
     let mut fence_members =
         book.state().has_writer() || (client.uses_hosted_log_put() && !book.proposers().is_empty());
     let mut streams = client
@@ -281,10 +280,9 @@ async fn pass(
         settle_not_due(ctx, counter).await?;
         return Ok(Pass::NotDue);
     }
-    let limit = relay_protocol::MAX_DROP_HEADS;
     let heads = other_heads(ctx, &streams, fence_members);
-    if heads.len() > limit {
-        return Ok(Pass::TooManyStreams(head.seq, limit));
+    if heads.len() > MAX_DROP_HEADS {
+        return Ok(Pass::TooManyStreams(head.seq, MAX_DROP_HEADS));
     }
     let listed = client.blob_list(&ctx.database_id).await?;
     counter.settle(&listed)?;
@@ -312,7 +310,7 @@ async fn pass(
         });
     }
     if turn.trimmed != Some(head.entry_id) {
-        super::sweep_view::verify_attachments(ctx, client, &list).await?;
+        turn.local.live = super::sweep_view::verify_attachments(ctx, client, &list).await?;
     }
     let target = (&streams[..], &head, &snapshot, fence_members);
     let Some(tail) = read_tail(ctx, client, target, turn.tail.take()).await? else {
@@ -336,25 +334,29 @@ async fn pass(
         listed: &listed,
     };
     let dead = candidates::dead(&turn.candidates, &listed, &seen)?;
+    turn.local.settle(ctx, client, &seen).await;
     if dead.is_empty() {
+        turn.local.finish();
         let mut status = seen.status();
         status.dropped_files = Some(counter.files);
         status.released_bytes = Some(counter.bytes);
         counter.finish()?;
         return Ok(Pass::Done(Box::new(status)));
     }
+    let result = drop_batches(ctx, counter, &seen, &heads, &dead, &mut turn.local).await;
     turn.tail = Some(tail);
-    drop_batches(ctx, counter, head.seq, &heads, &listed, &dead).await
+    result
 }
 
 async fn drop_batches(
     ctx: &Ctx<'_>,
     counter: &mut Counter<'_>,
-    seq: u64,
+    seen: &Seen<'_>,
     heads: &[HeadAt],
-    listed: &BTreeMap<String, u64>,
     dead: &[String],
+    local: &mut Retirement,
 ) -> Result<Pass, String> {
+    let (seq, listed) = (seen.seq, seen.listed);
     let at = HeadAt {
         signer: None,
         stream: ctx.snapshot_device_hex.clone(),
@@ -380,6 +382,9 @@ async fn drop_batches(
             .blob_drop(&ctx.database_id, &at, heads, batch)
             .await?;
         let refused = answer.is_none();
+        if let Some((dropped, _)) = answer {
+            local.accepted(batch, listed, dropped);
+        }
         counter.answered(batch, answer, had_prior)?;
         if refused {
             return Ok(Pass::Refused(seq));

@@ -100,6 +100,7 @@ pub(super) async fn install_newest_snapshot(
     let snapshot_device_hex = snapshot_device.to_hex();
     let content_key = crate::host::owned::content_encryption_key(seed, database_id)?;
     let stream = SnapshotStream {
+        home,
         database_id,
         database,
         content_key: &content_key,
@@ -280,7 +281,7 @@ async fn install_files(
             .await?;
     }
     if rebuild {
-        attachment_restore::restore(client, db, stream.content_key, data, list).await?;
+        attachment_restore::restore(client, stream, data, list).await?;
     }
     manifest::sync_layout(data).map_err(|error| error.to_string())
 }

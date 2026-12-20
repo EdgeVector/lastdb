@@ -142,10 +142,14 @@ pub(in crate::log_sync::personal) fn prepare(
                 .records()
                 .seal_record_file(&plain, marker.name.clone(), marker.media_type.clone())
                 .map_err(|error| format!("a record file could not be sealed: {error}"))?;
+            drop(plain);
             if !matches!(&write, FileWrite::Put(sealed) if sealed.marker() == marker) {
                 return Ok(Some("the file marker of a record is not canonical"));
             }
-            super::super::attachment_cache::received(ctx, header, &sealed, &plain);
+            let native = write
+                .sealed_row()
+                .ok_or("the prepared file has no native row")?;
+            super::super::attachment_cache::received(ctx, header, change, &sealed, native)?;
             change.mutation.file = Some(marker.clone());
             change.mutation.file_write = Some(write);
         }
