@@ -30,15 +30,15 @@ pub(super) fn require_support(ctx: &Ctx<'_>, named: bool) -> Result<(), String> 
     let home = &ctx.host.home;
     let db = &ctx.database_id;
     let data = crate::host::owned::Tables::data_dir(home, db);
-    for path in [
-        file(&data),
-        super::snapshot_state::file_of(home, db, "attachment-versions"),
-    ] {
-        if path.try_exists().map_err(|_| INVALID)? {
-            return Err(
-                "the configured relay does not support this home's attachment references".into(),
-            );
-        }
+    let path = data.join(disk_format::layout::HOME_FORMAT_FILE);
+    let bytes = disk::read_file_limited(&path, disk_format::versions::HOME_MARKER_MAX_BYTES, false)
+        .map_err(|_| INVALID)?
+        .ok_or(INVALID)?;
+    let marker = disk_format::versions::read_home_marker(&bytes).ok_or(INVALID)?;
+    if marker.min_reader >= disk_format::versions::DEFERRED_FILE_MIN_READER {
+        return Err(
+            "the configured relay does not support this home's attachment references".into(),
+        );
     }
     Ok(())
 }

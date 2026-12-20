@@ -41,14 +41,17 @@ pub(super) async fn restore(
     if stream.defer_files && client.uses_named_files() {
         // Only the signed index travels during restore. Store it with this
         // exact generation so rollback restores the earlier references too.
-        let (_, index) = attachment_index::load(client, db, key, list)
+        let (rows, index) = attachment_index::load(client, db, key, list)
             .await?
             .ok_or("the snapshot attachment index is missing")?;
         let destination = data.to_owned();
         let key = Zeroizing::new(*key);
         return blocking(move || {
             FileStoreBuilder::new(&destination, &key)?.finish()?;
-            super::attachment_links::install(&destination, &index)
+            if !rows.is_empty() {
+                super::attachment_links::install(&destination, &index)?;
+            }
+            Ok(())
         })
         .await;
     }
