@@ -10,18 +10,11 @@ use relay_protocol::snapshot_cleanup::{
 };
 use sha2::{Digest, Sha256};
 
-use super::{state, Counter, Ctx, HeadAt, Pass, RelayClient, Retirement, Seen};
-use crate::profile::endpoints::{environment_for_cloud_api_url, Environment};
-
-use super::SNAPSHOT;
+use super::{state, Counter, Ctx, HeadAt, Pass, RelayClient, Retirement, Seen, SNAPSHOT};
 use crate::log_sync::blob_transfer::DROP_BATCH;
 
 /// Bounded `blob.drop` calls per pass (`400` blobs) so a large backlog yields to writes and cuts.
 const DROP_CALLS_PER_PASS: usize = 16;
-
-fn enabled(client: &RelayClient) -> bool {
-    environment_for_cloud_api_url(&client.base) == Some(Environment::Dev)
-}
 
 /// The relay receives no secrets. Only another device with the same owner
 /// signing key can reproduce the selection bound to this database incarnation.
@@ -165,7 +158,7 @@ pub(super) async fn advance(
     local: &mut Retirement,
 ) -> Result<Option<Pass>, String> {
     let client = counter.client;
-    if !enabled(client) {
+    if !client.uses_hosted_snapshot_files() {
         return Ok(None);
     }
     let files = missing(ctx, client, seen).await?;

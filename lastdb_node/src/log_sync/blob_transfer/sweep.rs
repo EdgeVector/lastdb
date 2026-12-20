@@ -45,16 +45,18 @@ impl RelayClient {
         Ok(self.inventory(database_id, false).await?.available)
     }
 
+    /// Only configured LastDB Cloud endpoints verify stored files and accept
+    /// snapshot cleanup handoffs. Local file and log upload flags do not opt in.
+    pub(in crate::log_sync) fn uses_hosted_snapshot_files(&self) -> bool {
+        crate::profile::endpoints::environment_for_cloud_api_url(&self.base).is_some()
+    }
+
     pub(in crate::log_sync) async fn snapshot_inventory(
         &self,
         database_id: &str,
     ) -> Result<FileInventory, String> {
-        use crate::profile::endpoints::{environment_for_cloud_api_url, Environment};
-        self.inventory(
-            database_id,
-            environment_for_cloud_api_url(&self.base) == Some(Environment::Dev),
-        )
-        .await
+        self.inventory(database_id, self.uses_hosted_snapshot_files())
+            .await
     }
 
     async fn inventory(&self, database_id: &str, verify: bool) -> Result<FileInventory, String> {
