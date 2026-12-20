@@ -70,6 +70,8 @@ fn sources(rows: &[Row], named: bool) -> BTreeMap<SourceKey, Source> {
 
 struct Inventory {
     held: BTreeMap<String, u64>,
+    unavailable: BTreeMap<String, Option<String>>,
+    contents: BTreeMap<String, String>,
     sources: BTreeMap<SourceKey, Source>,
     hints: BTreeMap<SourceKey, Source>,
     native_names: BTreeMap<(String, u64), String>,
@@ -93,15 +95,18 @@ impl Inventory {
         let key = source_key(&sha, &path, position.as_ref(), named);
         let usable = |s: &Source| s.bytes == len && self.held.get(&s.blob_id) == Some(&len);
         let mut existing = self.sources.get(&key).filter(|s| usable(s)).cloned();
-        // A hint alone cannot authorize removal of a previous snapshot or log.
-        // Check a newly referenced upload on its first inclusion, then carry
-        // that reference forward from the verified, signed snapshot.
         if existing.is_none() {
             let mut hint = self.hints.remove(&key).filter(usable);
             if hint.is_none() && (!named || position.is_some()) {
-                hint = attachment_cache::lookup(ctx, &sha, position.as_ref(), named)
-                    .await
-                    .filter(usable);
+                hint = attachment_cache::lookup(
+                    ctx,
+                    &sha,
+                    position.as_ref(),
+                    named,
+                    self.contents.get(&path),
+                )
+                .await
+                .filter(usable);
             }
             if let Some(source) = hint {
                 let proof = Row {
@@ -110,7 +115,9 @@ impl Inventory {
                     content_sha256: None,
                     source,
                 };
-                if let Some(bytes) = client
+                if named {
+                    existing = Some(proof.source);
+                } else if let Some(bytes) = client
                     .snapshot_object(&ctx.database_id, &proof.source.blob_id, len)
                     .await?
                 {
@@ -131,37 +138,7 @@ impl Inventory {
         let mut source = if let Some(source) = existing {
             source
         } else {
-            // One native ciphertext can serve multiple records in the same
-            // database. Preserve its first authenticated name across cuts.
-            // Signed positions above always retain their independent versions.
-            let file_name = if self.held.get(&sha) == Some(&len) {
-                let read = client.blob_get_bytes(&ctx.database_id, &sha, len).await?;
-                if read != sealed {
-                    return Err("attachment verification failed".into());
-                }
-                self.native_names.get(&(sha.clone(), len)).cloned()
-            } else if let Some(name) = self.publication.missing.get(&sha) {
-                name.clone()
-            } else {
-                // Stage one upload per digest only after the index and manifest fit.
-                let name = if named {
-                    Some(super::attachment_name::for_snapshot(
-                        ctx.sealer.content_key(),
-                        &ctx.database_id,
-                        &path,
-                    )?)
-                } else {
-                    None
-                };
-                self.publication.missing.insert(sha.clone(), name.clone());
-                name
-            };
-            Source {
-                blob_id: sha.clone(),
-                bytes: len,
-                file_name,
-                position: None,
-            }
+            self.native_source(ctx, &path, &sha, len, named)?
         };
         if !named {
             source.file_name = None;
@@ -173,6 +150,47 @@ impl Inventory {
             sealed_sha256: sha,
             content_sha256: None,
             source,
+        })
+    }
+
+    fn native_source(
+        &mut self,
+        ctx: &Ctx<'_>,
+        path: &str,
+        sha: &str,
+        len: u64,
+        named: bool,
+    ) -> Result<Source, String> {
+        // One native ciphertext can serve multiple records in the same
+        // database. Preserve its first authenticated name across cuts.
+        // Signed positions above always retain their independent versions.
+        let file_name = if self.held.get(sha) == Some(&len) {
+            self.native_names.get(&(sha.to_owned(), len)).cloned()
+        } else if let Some(name) = self.publication.missing.get(sha) {
+            name.clone()
+        } else {
+            // Stage one upload per digest only after the index and manifest fit.
+            let name = if let Some(original) = self.unavailable.get(sha) {
+                original.clone()
+            } else if named {
+                Some(super::attachment_name::for_snapshot(
+                    ctx.sealer.content_key(),
+                    &ctx.database_id,
+                    path,
+                )?)
+            } else {
+                None
+            };
+            self.publication
+                .missing
+                .insert(sha.to_owned(), name.clone());
+            name
+        };
+        Ok(Source {
+            blob_id: sha.to_owned(),
+            bytes: len,
+            file_name,
+            position: None,
         })
     }
 
@@ -212,8 +230,16 @@ pub(super) async fn prepare(
         .map(|p| std::mem::take(&mut p.attachments))
         .unwrap_or_default();
     let named = client.uses_named_files();
+    let checked = client.snapshot_inventory(&ctx.database_id).await?;
     let mut inventory = Inventory {
-        held: client.blob_list(&ctx.database_id).await?,
+        held: checked.available,
+        unavailable: checked.missing,
+        contents: links
+            .live
+            .iter()
+            .flatten()
+            .map(|item| (item.path.clone(), item.marker.sha256.clone()))
+            .collect(),
         sources: sources(&prior.0, named),
         hints: sources(&retry.0, named),
         native_names: prior
@@ -245,10 +271,15 @@ pub(super) async fn prepare(
     if let Some(live) = links.live {
         inventory.rows = super::attachment_links::complete(
             ctx,
+            client,
             live,
             inventory.rows,
             prior.0.clone(),
-            inventory.held,
+            crate::log_sync::blob_transfer::FileInventory {
+                available: inventory.held,
+                missing: inventory.unavailable,
+            },
+            head,
         )
         .await?;
     }
@@ -274,6 +305,10 @@ fn progress(ctx: &Ctx<'_>, message: String) {
 /// The second pass is necessary only when the snapshot must seed missing
 /// attachment bytes. Read them again from the same immutable publication.
 impl Publication {
+    pub(super) fn needs_upload(&self) -> bool {
+        !self.missing.is_empty()
+    }
+
     pub(super) async fn seed(
         &mut self,
         ctx: &Ctx<'_>,
@@ -298,28 +333,12 @@ impl Publication {
                 format!("uploading attachment {} of {total}", self.seeded + 1),
             );
             let len = sealed.len() as u64;
-            let original = if let Some(name) = name {
-                let home = ctx.host.home.clone();
-                let db = ctx.database_id.clone();
-                let id = sha.clone();
-                let (source, original) = tokio::task::spawn_blocking(move || {
-                    let root = super::attachment_name::ensure_root(&home, &db)?;
-                    let source = super::file_store::keep(&root, &name, &id, &sealed)?;
-                    Ok::<_, String>((source, sealed))
-                })
-                .await
-                .map_err(|_| "the file staging worker stopped")??;
-                client.blob_put(&ctx.database_id, &sha, &source).await?;
-                original
-            } else {
-                client
-                    .put_attachment_bytes(&ctx.database_id, &sha, &sealed)
-                    .await?;
-                sealed
-            };
-            if client.blob_get_bytes(&ctx.database_id, &sha, len).await? != original {
-                return Err("attachment verification failed".into());
-            }
+            // The pinned cut already carries these sealed bytes. Stream one
+            // row at a time without leaving a second file on the source disk.
+            client
+                .put_attachment_bytes(&ctx.database_id, &sha, &sealed, name.as_deref())
+                .await?;
+            client.check_attachment(&ctx.database_id, &sha, len).await?;
             self.seeded += 1;
             self.seeded_bytes += len;
             progress(

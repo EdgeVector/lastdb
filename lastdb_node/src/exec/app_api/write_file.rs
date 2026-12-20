@@ -61,6 +61,7 @@ pub(super) fn link_inline(
     let real = outside_home(host, path)?;
     let plain = read_inline_nofollow(&real, MAX_INLINE_FILE_BYTES)?;
     let marker = FileMarker {
+        missing: false,
         name,
         media_type,
         size_bytes: plain.len() as u64,

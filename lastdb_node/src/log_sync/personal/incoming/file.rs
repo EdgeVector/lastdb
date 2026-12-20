@@ -1,12 +1,11 @@
-//! Fetch and validate the sealed file blob named by a remote direct record entry.
+//! Check signed file references during replay. Only legacy relays need a file copy.
 
 use std::path::PathBuf;
 
 use fold_db::fold_db_core::mutation_manager::{ReplayAttachmentSlots, ReplayStamp};
 use fold_db::schema::types::{Mutation, SchemaError};
-use mutation_log::{DataBody, EntryHeader, SealOpener};
+use mutation_log::{DataBody, EntryHeader};
 use relay_protocol::{ErrorAnswer, ErrorCode};
-use zeroize::Zeroizing;
 
 use super::super::apply;
 use super::super::body::{Change, RecordFile};
@@ -120,9 +119,19 @@ pub(super) fn invalid_file_reason(data: &DataBody, change: &Change) -> Option<&'
     let Change::Record(record) = change else {
         return None;
     };
+    if let RecordFile::Missing(marker) = &record.file {
+        return (data.file.is_some()
+            || !marker.missing
+            || !marker.has_valid_hash()
+            || marker.size_bytes > fold_db::storage::MAX_RECORD_FILE_BYTES)
+            .then_some("an unavailable file must have a valid marker and no upload");
+    }
     let RecordFile::Put(marker) = &record.file else {
         return None;
     };
+    if marker.missing || !marker.has_valid_hash() {
+        return Some("a record file marker is invalid");
+    }
     if data.file.is_none() {
         return Some("a record sets a file that its entry does not name");
     }
@@ -132,7 +141,7 @@ pub(super) fn invalid_file_reason(data: &DataBody, change: &Change) -> Option<&'
     None
 }
 
-/// Fetch the sealed blob of the file a record write sets, into a file.
+/// Verify the reference before accepting the record. A signed entry alone is insufficient.
 pub(super) async fn fetch(
     ctx: &Ctx<'_>,
     client: Option<&RelayClient>,
@@ -144,6 +153,11 @@ pub(super) async fn fetch(
     let Change::Record(record) = change else {
         return Ok(FetchedFile::Ready(None));
     };
+    if matches!(&record.file, RecordFile::Missing(_)) && header.signer != ctx.owner_key() {
+        return Ok(FetchedFile::InvalidEntry(
+            "only the owner can mark a file unavailable",
+        ));
+    }
     let RecordFile::Put(marker) = &record.file else {
         return Ok(FetchedFile::Ready(None));
     };
@@ -171,36 +185,13 @@ pub(super) async fn fetch(
         .ok_or_else(|| "direct R2 apply has no relay for external record files".to_owned())?;
     if client.uses_named_files() {
         let bytes = marker.size_bytes + files::ENVELOPE_OVERHEAD;
-        if header.signer == ctx.owner_key() {
-            // An owner's authenticated reference needs no file transfer during replay.
-            if let Err(error) = client
-                .check_attachment(&ctx.database_id, &sha256, bytes)
-                .await
-            {
-                return classify_fetch_error(ctx, client, cursor, header, error).await;
-            }
-        } else {
-            // A member cannot displace a working file with a bad reference. Verify once
-            // in memory before allowing the record to replace the current version.
-            let sealed = match client
-                .blob_get_bytes(&ctx.database_id, &sha256, bytes)
-                .await
-            {
-                Ok(value) => value,
-                Err(error) => {
-                    return classify_fetch_error(ctx, client, cursor, header, error).await
-                }
-            };
-            let Some(plain) = ctx.sealer.open(header, &sealed) else {
-                return Ok(FetchedFile::InvalidEntry(
-                    "a record file blob does not open",
-                ));
-            };
-            if !files::is_file_of(&Zeroizing::new(plain), marker) {
-                return Ok(FetchedFile::InvalidEntry(
-                    "the file of a record does not match its entry",
-                ));
-            }
+        // For every admitted writer check the relay binding and length here.
+        // The explicit read checks the encrypted bytes, then the signed plaintext digest.
+        if let Err(error) = client
+            .check_attachment(&ctx.database_id, &sha256, bytes)
+            .await
+        {
+            return classify_fetch_error(ctx, client, cursor, header, error).await;
         }
         super::super::attachment_links::defer(ctx, header, record, sha256, bytes).await?;
         return Ok(FetchedFile::Ready(None));

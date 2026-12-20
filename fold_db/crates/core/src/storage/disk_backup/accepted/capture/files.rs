@@ -58,6 +58,17 @@ pub(super) async fn external_file<'a>(
         return Ok(External::absent());
     };
     match write {
+        FileWrite::Missing => {
+            let marker = mutation
+                .file
+                .as_ref()
+                .filter(|m| m.missing)
+                .ok_or_else(|| invalid("a missing file update needs its original marker"))?;
+            Ok(External {
+                marker: Some(marker),
+                ..External::absent()
+            })
+        }
         FileWrite::Clear if mutation.file.is_some() => {
             Err(invalid("accepted file clear still carries a marker"))
         }
@@ -135,7 +146,7 @@ fn file_marker<'a>(mutation: &'a Mutation, write: &'a FileWrite) -> StorageResul
         FileWrite::Put(file) => file.marker(),
         FileWrite::LocalPath(file) => file.marker(),
         FileWrite::Deferred(_) => return Err(invalid("a local write cannot defer an attachment")),
-        FileWrite::Clear => return Err(invalid("accepted file clear has no marker")),
+        FileWrite::Clear | FileWrite::Missing => return Err(invalid("no file payload expected")),
     };
     if mutation
         .file

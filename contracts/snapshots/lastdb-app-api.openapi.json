@@ -2116,6 +2116,10 @@
               "null"
             ]
           },
+          "missing": {
+            "description": "True when this version was confirmed missing locally and in cloud backup.",
+            "type": "boolean"
+          },
           "name": {
             "type": [
               "string",

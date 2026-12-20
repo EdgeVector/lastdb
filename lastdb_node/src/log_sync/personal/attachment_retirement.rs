@@ -224,6 +224,12 @@ impl Retirement {
         if answer.dropped.checked_add(answer.absent) != Some(batch.len() as u64) {
             return;
         }
+        self.confirmed(batch, listed);
+    }
+
+    /// Digests explicitly acknowledged by a fenced drop, including a batch
+    /// the hosted relay completed in the same call as the authorized trim.
+    pub(super) fn confirmed(&mut self, batch: &[String], listed: &BTreeMap<String, u64>) {
         for digest in batch {
             if let Some(file) = self.files.get_mut(digest) {
                 file.dropped = listed.get(digest) == Some(&file.bytes);

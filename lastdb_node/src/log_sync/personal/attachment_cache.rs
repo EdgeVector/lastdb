@@ -3,7 +3,7 @@
 //! The snapshot publisher checks the relay inventory before accepting either.
 
 mod positions;
-pub(super) use positions::{by_position, keep_position};
+pub(super) use positions::{by_position, keep_position, keep_recovered, recovered};
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -48,8 +48,10 @@ pub(super) async fn lookup(
     sealed_sha256: &str,
     position: Option<&Position>,
     named: bool,
+    expected_content: Option<&String>,
 ) -> Option<Source> {
     let digest = Hex32::from_hex(sealed_sha256).ok()?;
+    let content = expected_content.cloned();
     let position = position.cloned();
     let home = ctx.host.home.clone();
     let db = ctx.database_id.clone();
@@ -58,8 +60,10 @@ pub(super) async fn lookup(
     let key = derive(ctx.sealer.content_key(), DIRECTORY, ctx.database.as_bytes());
     tokio::task::spawn_blocking(move || {
         if let Some(expected) = position.as_ref().filter(|_| named) {
-            if let Ok(Some((_, source))) = by_position(&home, &db, &secret, expected) {
-                return Some(source);
+            if let Ok(Some((sha, source))) = by_position(&home, &db, &secret, expected) {
+                return (content.as_ref() == Some(&sha)
+                    && source.position.as_ref() == Some(expected))
+                .then_some(source);
             }
         }
         let read = |id: Hex32| -> Option<Source> {

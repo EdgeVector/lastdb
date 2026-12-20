@@ -38,7 +38,12 @@ impl MutationManager {
             && parts.file
             && matches!(
                 mutation.file_write,
-                Some(FileWrite::Put(_) | FileWrite::LocalPath(_) | FileWrite::Deferred(_))
+                Some(
+                    FileWrite::Put(_)
+                        | FileWrite::LocalPath(_)
+                        | FileWrite::Deferred(_)
+                        | FileWrite::Missing
+                )
             );
         let puts_inline = !deletes
             && parts.inline

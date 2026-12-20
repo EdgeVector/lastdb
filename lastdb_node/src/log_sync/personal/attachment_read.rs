@@ -161,6 +161,9 @@ async fn referenced_bytes(
     .map_err(|_| UNAVAILABLE)??;
     let Some((row, bytes)) = (match local {
         Some((row, Some(bytes))) => Some((row, bytes)),
+        // A different device may still hold an intact original, native
+        // file or verified local cache. Never fetch a known missing copy.
+        _ if view.marker.missing => return Ok(None),
         // Older homes kept the original path but no local upload reference.
         // Only a linked file whose original failed verification needs this lookup.
         None if view.linked.is_none() => return Ok(None),

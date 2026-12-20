@@ -119,25 +119,43 @@ fn parse_catalog(bytes: &[u8]) -> StorageResult<Catalog> {
 }
 
 fn read_file_nofollow(path: &Path) -> StorageResult<Option<Vec<u8>>> {
-    let mut file = match admit::open_nofollow_read(path) {
+    let file = match admit::open_nofollow_read(path) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     };
+    let held = file.metadata()?;
+    if !held.is_file() {
+        return Err(invalid(
+            "local file reference catalog must be a regular file",
+        ));
+    }
     let mut raw = Vec::new();
-    file.read_to_end(&mut raw)?;
+    file.take(held.len().saturating_add(1))
+        .read_to_end(&mut raw)?;
+    if raw.len() as u64 != held.len() {
+        return Err(invalid("local file reference catalog changed during read"));
+    }
     Ok(Some(raw))
 }
 
 pub(super) fn load_catalog(node: &Path, key: &[u8; 32]) -> StorageResult<Catalog> {
+    read_catalog(node, key).map(|(catalog, _)| catalog)
+}
+
+/// Keep the exact authenticated envelope when preserving a first cut.
+pub(super) fn read_catalog(
+    node: &Path,
+    key: &[u8; 32],
+) -> StorageResult<(Catalog, Option<Vec<u8>>)> {
     let Some(raw) = read_file_nofollow(&node.join(CATALOG_FILE))? else {
-        return Ok(empty_catalog());
+        return Ok((empty_catalog(), None));
     };
     let plain = Zeroizing::new(
         decrypt_envelope_with_aad(key, CATALOG_AAD, &raw)
             .map_err(|e| invalid(format!("local file reference catalog decrypt: {e}")))?,
     );
-    parse_catalog(&plain)
+    Ok((parse_catalog(&plain)?, Some(raw)))
 }
 
 fn remove_if_exists(path: &Path) -> StorageResult<()> {

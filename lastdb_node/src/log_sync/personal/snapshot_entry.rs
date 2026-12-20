@@ -11,7 +11,6 @@ use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
 /// Expected owner, stream, and creation citation of a personal snapshot stream.
 pub(super) struct SnapshotStream<'a> {
-    pub(super) defer_files: bool,
     pub(super) database_id: &'a str,
     pub(super) database: DatabaseId,
     pub(super) content_key: &'a [u8; 32],
@@ -25,7 +24,6 @@ pub(super) struct SnapshotStream<'a> {
 impl<'a> SnapshotStream<'a> {
     pub(super) fn from_ctx(ctx: &'a Ctx<'_>) -> Self {
         Self {
-            defer_files: true,
             database_id: &ctx.database_id,
             database: ctx.database,
             content_key: ctx.sealer.content_key(),

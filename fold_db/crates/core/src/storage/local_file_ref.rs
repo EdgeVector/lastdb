@@ -81,6 +81,30 @@ fn node_dir(runtime: &PackRuntime) -> StorageResult<PathBuf> {
         .ok_or_else(|| invalid("no node dir"))
 }
 
+pub(super) type Originals = std::collections::BTreeMap<String, Entry>;
+
+/// Pin only the encrypted sidecar. Later writes may replace it or prune
+/// entries before the first publication completes.
+pub(super) fn initial_catalog(
+    node: &Path,
+    content_key: &[u8; 32],
+) -> StorageResult<Option<Vec<u8>>> {
+    catalog::read_catalog(node, &run_node::local_refs_key(content_key)).map(|(_, raw)| raw)
+}
+
+/// The catalog uses the records frontier, not the combined records/files frontier.
+pub(super) fn initial_originals(
+    cut: &Path,
+    content_key: &[u8; 32],
+    main_frontier: u64,
+) -> StorageResult<Originals> {
+    let mut catalog = load_catalog(cut, &run_node::local_refs_key(content_key))?;
+    catalog
+        .files
+        .retain(|_, entry| entry.is_live_at(main_frontier));
+    Ok(catalog.files)
+}
+
 /// The space a snapshot needs to seal every local file reference into a private
 /// copy of the files store, or `None` when the home keeps no local reference.
 pub(super) fn snapshot_budget(

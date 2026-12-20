@@ -44,6 +44,7 @@ fn marker(
     sha256: String,
 ) -> FileMarker {
     FileMarker {
+        missing: false,
         name,
         media_type,
         size_bytes,

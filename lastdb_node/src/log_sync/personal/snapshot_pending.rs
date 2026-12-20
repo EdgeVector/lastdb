@@ -78,6 +78,9 @@ impl Prepared {
     /// An optional receipt does not change the database. An outstanding
     /// retry, however, can be cleared only by its exact published manifest.
     pub(super) fn same_data(&self, last: &Manifest) -> bool {
+        if self.attachments.needs_upload() {
+            return false;
+        }
         match &self.previous {
             Some(Previous::Same(_)) => self.list == *last,
             Some(Previous::Changed(..)) => false,

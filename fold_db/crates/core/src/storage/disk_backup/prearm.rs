@@ -6,6 +6,7 @@ use crate::storage::disk_pack::{
     admit, cas_delete, map, physical::V2Home, run_node, PackRuntime, CAS_DIR, RUN_DIR,
 };
 use crate::storage::error::{StorageError, StorageResult};
+use crate::storage::local_file_ref;
 use laststore::disk_run::home::{RunHome, LOCK, RUNS};
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -80,12 +81,15 @@ fn stage_fresh(runtime: &PackRuntime, log: &Log, key: &[u8; 32]) -> StorageResul
     let data_root = data(physical)?;
     let ready = checkpoint_path(physical, READY)?;
     cas_delete::require_clear(physical)?;
-    let _references = crate::storage::local_file_ref::catalog_lock(runtime)?;
-    let cut =
-        DatabaseSnapshot::from_roots(physical, Vec::new())?.with_local_files(physical, key)?;
+    // Read the sidecar under the same gate as both roots. Original files
+    // are verified individually at upload and never staged here.
+    let (cut, catalog) = {
+        let _references = local_file_ref::catalog_lock(runtime)?;
+        let cut = DatabaseSnapshot::from_roots(physical, Vec::new())?;
+        (cut, local_file_ref::initial_catalog(data_root, key)?)
+    };
     let frontier = cut.native_frontier;
-    drop(_references);
-    stage(data_root, &ready, &cut)?;
+    stage(data_root, &ready, &cut, catalog.as_deref())?;
     pin_frontier(runtime, log, frontier)
 }
 
@@ -116,6 +120,8 @@ pub(super) fn open(physical: &V2Home, key: &[u8; 32]) -> StorageResult<Option<Da
     }
     let pinned = V2Home::new(std::sync::Arc::new(main), std::sync::Arc::new(files));
     let mut cut = DatabaseSnapshot::from_roots(&pinned, Vec::new())?;
+    cut.originals =
+        local_file_ref::initial_originals(&ready, key, pinned.home.current_root().frontier())?;
     match fs::read_to_string(ready.join(SOURCE_FRONTIER)) {
         Ok(value) => cut.native_frontier = value.trim().parse().map_err(|_| unavailable())?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -140,7 +146,12 @@ pub(super) fn release(physical: &V2Home) -> StorageResult<()> {
     Ok(())
 }
 
-fn stage(data: &Path, ready: &Path, cut: &DatabaseSnapshot) -> StorageResult<()> {
+fn stage(
+    data: &Path,
+    ready: &Path,
+    cut: &DatabaseSnapshot,
+    catalog: Option<&[u8]>,
+) -> StorageResult<()> {
     let files = cut.files()?;
     if files.len() > MAX_FILES || files.iter().any(|(_, size)| *size > MAX_FILE_BYTES) {
         return Err(StorageError::invalid(
@@ -152,7 +163,9 @@ fn stage(data: &Path, ready: &Path, cut: &DatabaseSnapshot) -> StorageResult<()>
         .iter()
         .filter(|(path, _)| !is_run_file(path))
         .map(|(_, size)| size)
-        .sum();
+        .sum::<u64>()
+        .checked_add(catalog.map_or(0, |raw| raw.len() as u64))
+        .ok_or_else(unavailable)?;
     let _space = laststore::space::reserve_space(
         data,
         &laststore::space::SpacePolicy::default(),
@@ -164,7 +177,7 @@ fn stage(data: &Path, ready: &Path, cut: &DatabaseSnapshot) -> StorageResult<()>
         fs::remove_dir_all(&staging)?;
     }
     admit::create_private_dir(&staging)?;
-    let result = stage_files(data, &staging, cut, files)
+    let result = stage_files(data, &staging, cut, files, catalog)
         .and_then(|()| fs::rename(&staging, ready).map_err(Into::into));
     if result.is_err() {
         let _ = fs::remove_dir_all(&staging);
@@ -179,6 +192,7 @@ fn stage_files(
     staging: &Path,
     cut: &DatabaseSnapshot,
     files: Vec<(PathBuf, u64)>,
+    catalog: Option<&[u8]>,
 ) -> StorageResult<()> {
     for root in [RUN_DIR, CAS_DIR] {
         let root = staging.join(root);
@@ -210,6 +224,14 @@ fn stage_files(
             }
             destination.sync_all()?;
         }
+    }
+    // Local paths belong only to this private checkpoint. The cloud
+    // inventory is built exclusively from DatabaseSnapshot::files().
+    if let Some(raw) = catalog {
+        let target = staging.join(disk_format::layout::LOCAL_FILE_REFS_FILE);
+        let mut file = admit::open_private_write(&target, true)?;
+        file.write_all(raw)?;
+        file.sync_all()?;
     }
     let mut frontier = admit::open_private_write(&staging.join(SOURCE_FRONTIER), true)?;
     writeln!(frontier, "{}", cut.native_frontier)?;

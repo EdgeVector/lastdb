@@ -100,6 +100,8 @@ pub(super) fn file_section<'a>(
     cleared: bool,
 ) -> FileSection<'a> {
     FileSection {
+        missing: marker.is_some_and(|m| m.missing),
+        missing_at: None,
         content_sha256: marker.map(|marker| Cow::Borrowed(marker.sha256.as_str())),
         sealed_sha256: sealed.map(Cow::Borrowed),
         size: marker.map(|marker| marker.size_bytes),
@@ -146,7 +148,7 @@ pub fn record_plain(
 ) -> StorageResult<Vec<u8>> {
     let inline_file = super::capture::inline_section(mutation)?;
     let parts = RecordParts {
-        kind: kind_name(marker.is_some(), inline_file.is_some()),
+        kind: kind_name(marker.is_some_and(|m| !m.missing), inline_file.is_some()),
         action: action_name(mutation.mutation_type),
         fields: mutation
             .record_fields
@@ -157,7 +159,12 @@ pub fn record_plain(
         inline_file,
         definition_id: mutation.definition_id.as_deref(),
     };
-    plain(&record_body(mutation, &parts))
+    let mut body = record_body(mutation, &parts);
+    if let Some(file) = body.file.as_mut().filter(|section| section.missing) {
+        file.missing_at.clone_from(&mutation.missing_at);
+        body.crit.push(Cow::Borrowed("file.missing"));
+    }
+    plain(&body)
 }
 
 /// Canonical plaintext for a signed schema declaration.

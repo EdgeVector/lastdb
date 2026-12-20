@@ -363,6 +363,7 @@ fn records_page(page: QueryPage) -> Result<RecordsPage, HostError> {
             .as_ref()
             .and_then(|m| m.file.as_ref())
             .map(|marker| FileInfo {
+                missing: marker.missing,
                 name: marker.name.clone(),
                 media_type: marker.media_type.clone(),
                 size: marker.size_bytes,

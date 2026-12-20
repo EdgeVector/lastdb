@@ -41,6 +41,8 @@ pub(crate) enum RecordFile {
     Clear,
     /// The write sets a file. The bytes travel as a sealed blob.
     Put(FileMarker),
+    /// Owner notice about an exact file version. It carries no payload.
+    Missing(FileMarker),
 }
 
 const BAD: &str = "a sealed entry holds a body that is not an accepted write";
@@ -102,7 +104,14 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<AcceptedBody, String> {
 
 /// The change of a body: a schema change or a record write.
 pub(crate) fn classify(body: &AcceptedBody) -> Result<Change, String> {
-    if body.schema.is_empty() {
+    if body.schema.is_empty()
+        || body.crit.iter().any(|c| c == "file.missing")
+            != body.file.as_ref().is_some_and(|file| file.missing)
+        || body
+            .file
+            .as_ref()
+            .is_some_and(|file| file.missing_at.is_some() && !file.missing)
+    {
         return Err(BAD.into());
     }
     match body.kind.as_ref() {
@@ -172,6 +181,10 @@ fn record_change(body: &AcceptedBody) -> Result<RecordChange, String> {
         CasExpectation::Absent,
     );
     mutation.definition_id = body.definition_id.as_deref().map(str::to_owned);
+    if matches!(file, RecordFile::Missing(_)) {
+        mutation.missing_at = body.file.as_ref().and_then(|f| f.missing_at.clone());
+        mutation.missing_notice = true;
+    }
     Ok(RecordChange {
         mutation,
         file,
@@ -188,7 +201,8 @@ fn record_file(body: &AcceptedBody) -> Result<RecordFile, String> {
         };
     };
     if section.cleared {
-        let bare = section.content_sha256.is_none()
+        let bare = !section.missing
+            && section.content_sha256.is_none()
             && section.sealed_sha256.is_none()
             && section.size.is_none()
             && section.name.is_none()
@@ -199,10 +213,25 @@ fn record_file(body: &AcceptedBody) -> Result<RecordFile, String> {
             Err(BAD.into())
         };
     }
-    if body.kind != accepted_kind::FILE {
+    if section.missing {
+        if body.kind != accepted_kind::RECORD
+            || body.action != "replace"
+            || section.sealed_sha256.is_some()
+            || body.inline_file.is_some()
+            || section.missing_at.as_ref().is_some_and(|at| {
+                at.seq == 0
+                    || !relay_protocol::is_hex64(&at.signer)
+                    || !relay_protocol::is_hex64(&at.stream)
+                    || !at.extra.is_empty()
+            })
+        {
+            return Err(BAD.into());
+        }
+    } else if body.kind != accepted_kind::FILE {
         return Err(BAD.into());
     }
     let marker = FileMarker {
+        missing: section.missing,
         name: section.name.as_deref().map(str::to_owned),
         media_type: section.media_type.as_deref().map(str::to_owned),
         size_bytes: section.size.ok_or(BAD)?,
@@ -211,7 +240,11 @@ fn record_file(body: &AcceptedBody) -> Result<RecordFile, String> {
     if marker.has_valid_hash()
         && marker.size_bytes <= fold_db::storage_policy::native_write::LOCAL_FILE_INPUT_MEMORY_BYTES
     {
-        Ok(RecordFile::Put(marker))
+        Ok(if marker.missing {
+            RecordFile::Missing(marker)
+        } else {
+            RecordFile::Put(marker)
+        })
     } else {
         Err(BAD.into())
     }

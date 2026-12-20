@@ -155,6 +155,15 @@ fn encode_file_change(
     let prev = before.and_then(|record| record.file_version.as_ref());
     let next = change.after.file_version.as_ref();
     if prev == next {
+        if matches!(change.write, Some(FileWrite::Missing)) {
+            let mut marker = before
+                .and_then(|r| r.file.clone())
+                .ok_or_else(|| schema_inv("missing update needs a file"))?;
+            marker.missing = true;
+            return (change.after.file.as_ref() == Some(&marker))
+                .then_some(())
+                .ok_or_else(|| schema_inv("missing update changed the file identity"));
+        }
         return (before.and_then(|record| record.file.as_ref()) == change.after.file.as_ref())
             .then_some(())
             .ok_or_else(|| schema_inv("a retained file version has a different marker"));
@@ -205,7 +214,9 @@ fn encode_file_change(
             }
             Ok(())
         }
-        Some(FileWrite::Clear) | None => {
+        // Recovery from a snapshot can install a missing marker with no prior local version.
+        Some(FileWrite::Missing) if marker.missing => Ok(()),
+        Some(FileWrite::Missing | FileWrite::Clear) | None => {
             Err(schema_inv("selected file needs payload or local ref"))
         }
     }

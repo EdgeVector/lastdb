@@ -194,6 +194,9 @@ impl RecordMetadataRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct FileMarkerRow {
+    /// The owner confirmed this file version unavailable. Preserve its identity.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -217,7 +220,8 @@ impl FileMarkerRow {
     #[must_use]
     pub fn fits_inline(&self) -> bool {
         let ok = |s: &Option<String>| s.as_ref().is_none_or(|l| l.len() <= MAX_INLINE_LABEL_BYTES);
-        self.has_valid_hash()
+        !self.missing
+            && self.has_valid_hash()
             && ok(&self.name)
             && ok(&self.media_type)
             && usize::try_from(self.size_bytes).is_ok_and(|n| n <= MAX_INLINE_FILE_BYTES)
