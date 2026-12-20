@@ -10,6 +10,23 @@ pub enum Environment {
     Prod,
 }
 
+/// The DEV portal is supplied by the same private profile as its API.
+#[must_use]
+pub fn dev_billing_page() -> Option<&'static str> {
+    let page = super::dev_endpoints::get()?.billing_page;
+    let url = reqwest::Url::parse(page).ok()?;
+    (url.scheme() == "https"
+        && url.host_str()?.ends_with(".lastdb.com")
+        && url.host_str()? != "cloud.lastdb.com"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/billing"
+        && url.fragment().is_none()
+        && url.query().is_none())
+    .then_some(page)
+}
+
 static EXPLICIT_ENV: OnceLock<Option<Environment>> = OnceLock::new();
 static HOME_ENV: OnceLock<Environment> = OnceLock::new();
 

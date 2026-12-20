@@ -123,6 +123,15 @@ pub(super) fn print_portal_link(session: &account::CloudSession) -> Result<bool,
     struct Link {
         ticket: String,
     }
+    let page = match session.env {
+        lastdb_node::profile::endpoints::Environment::Dev => {
+            let Some(url) = lastdb_node::profile::endpoints::dev_billing_page() else {
+                return Ok(false);
+            };
+            url
+        }
+        lastdb_node::profile::endpoints::Environment::Prod => cloud::PAYMENT_HELP_URL,
+    };
     let (status, body) = crate::block_on(
         "payment portal",
         account::exchange(
@@ -147,7 +156,6 @@ pub(super) fn print_portal_link(session: &account::CloudSession) -> Result<bool,
     if link.ticket.len() != 64 || !link.ticket.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Invalid billing link".into());
     }
-    let page = cloud::billing_page(Some(session.env.as_str()));
     eprintln!("Private link for this home. Open it within five minutes. Do not share it.");
     println!("{page}#{}", link.ticket);
     Ok(true)

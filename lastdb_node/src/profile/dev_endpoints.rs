@@ -28,6 +28,7 @@ const REASON_FIELD_TYPES: &str = "invalid_field_types";
 
 pub(super) struct DevEndpoints {
     pub(super) cloud_api: &'static str,
+    pub(super) billing_page: &'static str,
     pub(super) registry_index: &'static str,
     pub(super) registry_api: &'static str,
     pub(super) registry_list_keys: &'static [&'static str],
@@ -41,6 +42,7 @@ pub(super) struct DevEndpoints {
 #[serde(default)]
 struct RawDevEndpoints {
     cloud_api: Option<String>,
+    billing_page: Option<String>,
     registry_index: Option<String>,
     registry_api: Option<String>,
     registry_list_keys: Vec<String>,
@@ -284,6 +286,7 @@ fn validate_dev_url(field: &str, value: Option<&str>) -> Result<(), String> {
 fn validate_parsed_dev_endpoints(parsed: &RawDevEndpoints) -> Result<(), String> {
     for (field, url) in [
         ("cloud_api", parsed.cloud_api.as_deref()),
+        ("billing_page", parsed.billing_page.as_deref()),
         ("registry_index", parsed.registry_index.as_deref()),
         ("registry_api", parsed.registry_api.as_deref()),
         ("node_index", parsed.node_index.as_deref()),
@@ -379,6 +382,7 @@ fn parse_dev_endpoints(raw: &str) -> ParsedDev {
     }
     ParsedDev::Ready(DevEndpoints {
         cloud_api: leak_normalized_url(parsed.cloud_api.as_deref()),
+        billing_page: leak_normalized_url(parsed.billing_page.as_deref()),
         registry_index: leak_normalized_url(parsed.registry_index.as_deref()),
         registry_api: leak_normalized_url(parsed.registry_api.as_deref()),
         registry_list_keys: leak_release_keys(&parsed.registry_list_keys),

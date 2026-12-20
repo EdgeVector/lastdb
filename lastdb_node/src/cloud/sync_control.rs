@@ -20,7 +20,7 @@ pub const PAYMENT_HELP_URL: &str = payment_help!();
 #[must_use]
 pub fn billing_page(environment: Option<&str>) -> &'static str {
     if environment == Some("dev") {
-        "https://dev.cloud.lastdb.com/billing"
+        crate::profile::endpoints::dev_billing_page().unwrap_or(PAYMENT_HELP_URL)
     } else {
         PAYMENT_HELP_URL
     }
