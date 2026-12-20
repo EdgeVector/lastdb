@@ -100,6 +100,7 @@ impl CloudSyncTracker {
             return Some(lastdb_api::DatabasesSyncNotice {
                 state: "off".to_owned(),
                 billing_after_ms: None,
+                billing_environment: None,
             });
         }
         let reason = if state.payment_failure() {
@@ -114,6 +115,12 @@ impl CloudSyncTracker {
         Some(lastdb_api::DatabasesSyncNotice {
             state: reason.to_owned(),
             billing_after_ms: state.billing.after_ms.filter(|_| state.payment_failure()),
+            billing_environment: match (reason, state.environment.as_deref()) {
+                ("payment_failed" | "payment_required", Some(env @ ("prod" | "dev"))) => {
+                    Some(env.to_owned())
+                }
+                _ => None,
+            },
         })
     }
 

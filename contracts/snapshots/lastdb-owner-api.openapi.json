@@ -3052,6 +3052,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "billing_environment": {
+            "description": "Billing environment (dev or prod) for owner payment actions, when known.",
+            "type": "string"
+          },
           "state": {
             "description": "off, payment_failed, payment_required or unavailable. Ignore unknown values.",
             "type": "string"
