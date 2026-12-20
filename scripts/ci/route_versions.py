@@ -49,8 +49,6 @@ SIGNED_TREES = {
 
 # Deliberate mentions outside the API surface. (path glob, regex, reason).
 EXCEPTIONS = [
-    ("docs/home-format-change.md", r"/relay/v1/",
-     "describes the relay protocol 1 that an old node speaks during a home move"),
     ("docs/designs/node-self-update.md", r"legacy `/v1/node` tree",
      "documents when to retire the legacy node tree"),
     ("scripts/release/node_list_read.py", r'^LEGACY_NODE_TREE = "/v1/node"$',

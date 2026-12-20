@@ -261,7 +261,8 @@ sockets swapped to list them first.
 
 A move from home format 16 (the one-time script) skips this section: every database of the new
 home has a new id, so its first backup does not meet the old one, and nothing is erased. The old
-backup stays until you delete it.
+backup stays in storage. Once Relay v1 retires, a client that requires v1 cannot access that backup through LastDB Cloud.
+Keep the local source home and verify a restore from the new backup.
 
 For a move between two later formats: if the old home backs up to LastDB Cloud, the new home takes over that backup
 once, after the copy and before it writes anything new:
@@ -311,9 +312,8 @@ The steps above handle the default database. Every other owned database has a ne
   cannot be read there any more. The erase cannot be undone; the copy on the new home is the one that remains.
 - **A shared database keeps its old copy.** If you copied a database that has members with `--accept-new-id`, its
   old copy is kept, because the members still read it. Remove it after they have moved to the new database.
-- **Old nodes and relays.** The old node must be a build that has this erase; an older one refuses with
-  `the source node is too old`. The old node speaks relay protocol 1 (`/relay/v1/`), which LastDB Cloud still serves
-  for released builds; a relay that refuses the erase leaves the old copy. In both cases the copy itself is complete, and the old copy stays until you run the erase with a
-  newer build.
+- **Old nodes and relays.** An old node without erase support refuses with
+  `the source node is too old`. If the relay no longer serves that node's protocol, it cannot
+  erase the old backup either. The copy is complete in both cases and the old backup remains stored.
 
 Homes with no cloud connection can follow every step above.

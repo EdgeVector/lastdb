@@ -2,12 +2,12 @@
 """Move day, rehearsed: a home of the old protocol moves to the build under test by the one-time copy.
 
 Step 8 of the unified protocol. The source is a published build of the old protocol (home format 16, API 55): the
-stable release 0.23.104 that the alpha install runs, or the pinned nightly f42f42d8d that the primary runs. The target
+stable release 0.23.104 or the pinned nightly f42f42d8d. The old home stays offline throughout. The target
 is a fresh home of the build under test with the same `identity.key`. Synthetic data only.
 
 1. The old build makes a home: the personal database (a hash schema with a marked field, a hash+range schema, a
    schema whose records hold files), a second owned database (records and a file), and a third owned database shared
-   with a member (a read grant). With `--relay-url` (LastDB Cloud DEV) the old home also backs up to DEV first.
+   with a member (a read grant).
 2. `scripts/one-time/strict_move.py` (the move-day command): precheck; a copy without --accept-new-id refuses the
    shared database by name and its dependent bindings; a copy with it copies the shared one too, prints VERIFIED and writes
    the id map. Every database has a new id; the id map names each old id, new id and the member with its role.
@@ -17,11 +17,10 @@ is a fresh home of the build under test with the same `identity.key`. Synthetic 
 5. The new home connects to a relay (a reference relay, or LastDB Cloud DEV) and publishes the first snapshot of
    each database under its new id. A fresh home of the build under test restores all of them from the recovery
    phrase alone and equals the new home. On a reference relay, the relay holds nothing under an old id.
-   On DEV, a fresh home of the OLD build restores the old backup from the phrase after the move and equals the old
-   home: the old backup is untouched.
+   Compare the restored databases directly with the offline source, including files and author information.
 
-With `--cloud prod` (lastdb-infra `prod-move-rehearsal.yml`) the relay is LastDB Cloud PROD and the old home never
-connects (no steps 1b and 7). The new home reconnects to a synthetic account provisioned before copying (PROD
+With `--cloud prod` (lastdb-infra `prod-move-rehearsal.yml`) the relay is LastDB Cloud PROD.
+The new home reconnects to a synthetic account provisioned before copying (PROD
 takes writes only from a paid account). Step 8 erases every database of the run (`database/reset`) and reads back that
 the relay holds nothing of them. The PROD part is `home_move_prod.py`.
 
@@ -44,7 +43,7 @@ _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent), str(_OPS.parent / "release"), str(_OPS.parent / "lib")]
 import app_namespace  # noqa: E402
 from harness import append_step_summary, send_unix_request  # noqa: E402
-from personal_proof_nodes import DeployedRelay, Device, Relay, require, wait  # noqa: E402
+from personal_proof_nodes import DeployedRelay, Device, Relay, require  # noqa: E402
 from previous_build import PreviousBuildNode  # noqa: E402
 from shared_proof_relay import enroll_publisher, pending_owner_request, require_dev_account_scope  # noqa: E402
 import home_copy_proof  # noqa: E402
@@ -158,23 +157,21 @@ def prove(args, relay, out, work, run):
     print(f"0. the old build: {previous['tag']} ({previous['version']}, commit {previous['source_git_oid'][:12]})", flush=True)
     old_args = argparse.Namespace(daemon=str(previous["daemon"]), cli=str(previous["cli"]), revision=previous["source_git_oid"],
                                   version_marker=previous["version"])
-    old_online = relay.deployed and args.cloud == "dev"  # on PROD the old home never connects
-    old_relay = relay if old_online else argparse.Namespace(url=DeployedRelay.OFFLINE_URL)
+    old_relay = argparse.Namespace(url=DeployedRelay.OFFLINE_URL)
     old = Device("old-home", old_args, out, old_relay, node_class=PreviousBuildNode)
     new = Device("new-home", args, out, relay)
     restored = Device("restored-new", args, out, relay)
     devices = [old, new, restored]
     run["devices"] = devices
+    old.node.environment["LASTDB_DEV_ENVIRONMENTS_JSON"] = SYNTHETIC_DEV_ENV
     if not relay.deployed or args.cloud == "prod":
-        for device in devices:
+        for device in (new, restored):
             device.node.environment["LASTDB_DEV_ENVIRONMENTS_JSON"] = SYNTHETIC_DEV_ENV
     report = {"source": previous["tag"], "revision": args.revision, "version": args.version_marker, "cloud": cloud_name(args, relay)}
     report["offline_author_check"] = check_author_reassignment(previous, args, work)
     phrase = old.init()
     old.start()
     require(old.node.api_version == 55, f"the old build speaks API {old.node.api_version}, not 55")
-    if old_online:
-        enroll_publisher(old)
     media = work / "media"
     media.mkdir(mode=0o700)
     seeded = {"(default)": seed(old.node, media)}
@@ -187,11 +184,6 @@ def prove(args, relay, out, work, run):
     total = sum(sum(v.values()) for v in seeded.values())
     print(f"1. the old home holds {total} records in {sum(len(v) for v in seeded.values())} schemas of 3 databases "
           f"{ {k: v[:12] for k, v in old_ids.items()} }; {SHARED} is shared with member {member[:12]} (read)", flush=True)
-    old_backup = None
-    if old_online:
-        wait("the old home to upload", old.synced_up, seconds=600)
-        old_backup = old.snapshot_now()
-        print(f"1b. the old home backed up to DEV with the old protocol: snapshot {old_backup.get('snapshot_seq')}", flush=True)
 
     existing = home_move_prod.prepare(new, old, args, work) if args.cloud == "prod" else None
     # 2. The new home: the same identity, a fresh home of the build under test, no relay while it is filled.
@@ -262,7 +254,7 @@ def prove(args, relay, out, work, run):
     else:
         new.node.environment["LASTDB_RELAY_URL"] = url
     new.start()
-    if old_online:
+    if relay.deployed and args.cloud == "dev":
         enroll_publisher(new)
     published = {}
     # Snapshot Personal first so its snapshot cannot be required to discover later backups.
@@ -291,16 +283,10 @@ def prove(args, relay, out, work, run):
     report["restored"] = again_counts
     print(f"6. a fresh home restored the new backup from the recovery phrase alone and equals the new home: {again_counts}",
           flush=True)
-    if old_online:
-        from_old = Device("restored-old", old_args, out, relay, node_class=PreviousBuildNode)
-        devices.append(from_old)
-        from_old.restore(phrase, id_field="database_id")
-        from_old.start()
-        untouched = equal_homes(old.node, from_old.node, {"(default)": old_ids["(default)"]}, {"(default)": old_ids["(default)"]},
-                                work, "restore of the old backup")
-        report["old_backup"] = untouched
-        print(f"7. after the move a fresh home of the old build restored the OLD backup from DEV and equals the old home: "
-              f"the old backup is untouched: {untouched}", flush=True)
+    source_counts = equal_homes(old.node, restored.node, old_ids, new_ids, work, "offline source and phrase restore")
+    require(source_counts == expected, f"unexpected counts against the offline source: {source_counts}")
+    report["offline_source_verified"] = source_counts
+    print(f"7. every restored database matches the offline source: {source_counts}", flush=True)
     return report, devices
 
 
@@ -314,7 +300,7 @@ def main():
     where.add_argument("--relay-bin", help="run a reference_relay of this binary")
     where.add_argument("--relay-url", help="LastDB Cloud DEV (or PROD with --cloud prod), through its routes only")
     parser.add_argument("--cloud", choices=("dev", "prod"), default="dev",
-                        help="which LastDB Cloud --relay-url is; prod: the old home never connects, the run erases itself")
+                        help="which LastDB Cloud --relay-url is; prod: the run erases its synthetic databases")
     parser.add_argument("--verify-dev-account", action="store_true")
     parser.add_argument("--after-connect", help="with --cloud prod: a command run with the account id once the new home connects")
     parser.add_argument("--output", required=True, type=Path)
