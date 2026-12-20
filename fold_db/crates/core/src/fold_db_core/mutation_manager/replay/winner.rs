@@ -6,7 +6,8 @@ use crate::schema::types::{KeyValue, Mutation, MutationType};
 use crate::schema::SchemaError;
 use crate::storage::disk_pack::transaction;
 use crate::storage::format::metadata::{
-    ReplayStamp, ReplayTarget, SchemaReplayFieldWinners, DELETE_SLOT, FILE_SLOT, INLINE_SLOT,
+    ReplayStamp, ReplayTarget, SchemaReplayFieldWinners, DELETE_SLOT, DROP_SLOT, FILE_SLOT,
+    INLINE_SLOT,
 };
 use std::sync::Arc;
 
@@ -177,37 +178,31 @@ impl MutationManager {
         groups: &[PreparedGroup],
         mutations: &[Mutation],
     ) -> Result<Option<u64>, SchemaError> {
-        let metadata = self.db_ops.metadata();
-        let mut floor: Option<u64> = None;
-        let mut bump = |stamp: Option<ReplayStamp>| {
-            if let Some(held) = stamp {
-                floor = Some(floor.map_or(held.time_ms, |cur| cur.max(held.time_ms)));
-            }
-        };
+        let mut rows = Vec::with_capacity(groups.len() + mutations.len());
         let mut seen_schemas = std::collections::HashSet::new();
         for group in groups {
             if seen_schemas.insert(group.schema.name.as_str()) {
-                bump(metadata.replay_drop_winner(&group.schema.name).await?);
+                rows.push((ReplayTarget::Schema(&group.schema.name), Some(DROP_SLOT)));
             }
             for rec in &group.records {
                 let target = ReplayTarget::Record(rec.address.as_str());
                 let mutation = &mutations[rec.index];
-                bump(metadata.replay_winner(target).await?);
+                rows.push((target, None));
                 let slots = slots_of(mutation);
                 if slots.file {
-                    bump(metadata.replay_slot_winner(target, FILE_SLOT).await?);
+                    rows.push((target, Some(FILE_SLOT)));
                 }
                 if slots.inline {
-                    bump(metadata.replay_slot_winner(target, INLINE_SLOT).await?);
+                    rows.push((target, Some(INLINE_SLOT)));
                 }
                 if matches!(
                     mutation.mutation_type,
                     MutationType::Delete | MutationType::Purge
                 ) {
-                    bump(metadata.replay_slot_winner(target, DELETE_SLOT).await?);
+                    rows.push((target, Some(DELETE_SLOT)));
                 }
             }
         }
-        Ok(floor)
+        self.db_ops.metadata().replay_winner_floor(&rows).await
     }
 }

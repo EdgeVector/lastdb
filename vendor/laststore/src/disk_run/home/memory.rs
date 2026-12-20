@@ -132,6 +132,15 @@ impl Memory {
         }
     }
 
+    /// Install an active part assembled under the commit mutex while keeping
+    /// the frozen state of the latest publication.
+    pub(super) fn replace_active(&mut self, prepared: Self) {
+        self.active = prepared.active;
+        self.active_commits = prepared.active_commits;
+        self.active_bytes = prepared.active_bytes;
+        self.active_hidden = prepared.active_hidden;
+    }
+
     fn newest_first(&self) -> impl DoubleEndedIterator<Item = &Arc<Segment>> {
         self.active.iter().chain(&self.frozen)
     }

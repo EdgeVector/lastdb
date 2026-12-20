@@ -134,6 +134,8 @@ fn plan_mutations(
     }
     deletes.sort();
     deletes.dedup();
+    // Only Delete needs a prior length. Keep tracking intervening writes
+    // for those coordinates, without building a second map of pure puts.
     let bodies = rt.raw_many(ctx, &deletes, pending)?;
     let lengths = |body: &Option<Vec<u8>>| body.as_ref().map(|v| v.len() as u64);
     let mut present: BTreeMap<_, _> = deletes
@@ -145,18 +147,22 @@ fn plan_mutations(
         let coord = coordinate(namespace, mutation.key());
         match mutation {
             KvMutation::Put { value, .. } => {
-                present.insert(coord.clone(), Some(value.len() as u64));
+                if let Some(length) = present.get_mut(&coord) {
+                    *length = Some(value.len() as u64);
+                }
                 out.push(HomeMutation::new(coord.0, coord.1, Some(value)));
             }
             KvMutation::Delete { .. } => {
-                if let Some(hides) = present.insert(coord.clone(), None).flatten() {
+                if let Some(hides) = present.get_mut(&coord).and_then(Option::take) {
                     out.push(HomeMutation::new(coord.0, coord.1, None).with_hides(hides));
                 }
             }
             // No existence read: a delete of an absent key is one tombstone, and no read or
             // range returns a tombstone as a value.
             KvMutation::Trim { hides, .. } => {
-                present.insert(coord.clone(), None);
+                if let Some(length) = present.get_mut(&coord) {
+                    *length = None;
+                }
                 out.push(HomeMutation::new(coord.0, coord.1, None).with_hides(hides));
             }
         }
@@ -226,8 +232,19 @@ impl PackKvStore {
             let ctx = ReadContext::current(&rt).await?;
             let pending = transaction::PendingBatch::current(&rt);
             let (ns, plan_rt) = (self.namespace.clone(), Arc::clone(&rt));
+            // For small put/trim batches, raw_many checks the scope and
+            // budget but has no keys to fetch. Avoid a blocking handoff.
+            let in_memory = mutations.len() <= 16
+                && mutations
+                    .iter()
+                    .all(|m| !matches!(m, KvMutation::Delete { .. }));
             let work = move || plan_mutations(&plan_rt, &ctx, pending.as_ref(), &ns, mutations);
-            rt.mutate(run_blocking(work).await?).await
+            let ops = if in_memory {
+                work()?
+            } else {
+                run_blocking(work).await?
+            };
+            rt.mutate(ops).await
         })
         .await
     }

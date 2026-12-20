@@ -267,7 +267,14 @@ impl PackRuntime {
             runtime: Arc::clone(&self),
             armed: true,
         };
-        let prep = Arc::clone(&self.prepare_gate).lock_owned().await;
+        let mut prep = Arc::clone(&self.prepare_gate).lock_owned().await;
+        if !self.lock_queue().sealed {
+            // Give writers already waiting on the FIFO gate one chance to
+            // join this append. Reacquisition is immediate if uncontended.
+            // Never loop for new arrivals or reopen an explicit seal.
+            drop(prep);
+            prep = Arc::clone(&self.prepare_gate).lock_owned().await;
+        }
         self.seal_queue();
         let gate = Arc::clone(&self.write_gate).lock_owned().await;
         let rt = Arc::clone(&self);

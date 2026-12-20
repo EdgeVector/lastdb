@@ -47,6 +47,7 @@ const CREATED_CTX: &str = dk::REPLAY_CREATED_PREFIX;
 const STAMP_HIDES_BYTES: u64 = 160;
 
 mod creation;
+mod floor;
 mod saved;
 mod schema_fence;
 mod schema_fields;

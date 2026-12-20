@@ -152,19 +152,16 @@ impl PackRuntime {
         }
         if !hidden.is_empty() || !reqs.is_empty() || !records.is_empty() {
             let mut core = self.core.lock().expect("committed warm records");
-            if reqs.is_empty() {
-                core.invalidate_records(hidden);
-            } else {
-                for req in reqs {
-                    core.invalidate_records(&req.changed_coordinates());
-                }
-            }
+            // The prefix already contains the coordinates in request order.
+            core.invalidate_records(hidden);
             if !records.is_empty() {
                 core.admit_records(records);
             }
         }
-        view.root = cur;
+        // Releasing the final reference can unlink retired run files.
+        let retired = std::mem::replace(&mut view.root, cur);
         drop(view);
+        drop(retired);
         self.adopt_merged_root()
     }
 }
