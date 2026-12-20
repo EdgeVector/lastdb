@@ -170,14 +170,13 @@ impl MutationManager {
             .max()
     }
 
-    /// Greatest `time_ms` among existing replay-winner rows (including schema
+    /// Targets for reading the greatest `time_ms` among replay-winner rows (including schema
     /// `drop-winner` floors) that a local write batch will stamp, so local writes
     /// advance strictly above any existing LWW winner or schema drop floor.
-    pub(in crate::fold_db_core::mutation_manager) async fn existing_winner_floor(
-        &self,
-        groups: &[PreparedGroup],
+    pub(in crate::fold_db_core::mutation_manager) fn winner_targets<'a>(
+        groups: &'a [PreparedGroup],
         mutations: &[Mutation],
-    ) -> Result<Option<u64>, SchemaError> {
+    ) -> Vec<(ReplayTarget<'a>, Option<&'static str>)> {
         let mut rows = Vec::with_capacity(groups.len() + mutations.len());
         let mut seen_schemas = std::collections::HashSet::new();
         for group in groups {
@@ -203,6 +202,6 @@ impl MutationManager {
                 }
             }
         }
-        self.db_ops.metadata().replay_winner_floor(&rows).await
+        rows
     }
 }

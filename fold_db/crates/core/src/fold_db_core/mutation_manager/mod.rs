@@ -149,27 +149,24 @@ impl MutationManager {
             let captured = accepted::capture_enabled(&runtime);
             let replaying = accepted::is_replaying(&runtime);
             let (previous, replay, stamps) = phases::step(Step::Stamps, async {
-                let previous = if captured {
-                    self.db_ops
-                        .metadata()
-                        .local_replay_head(&self.writer_id)
-                        .await?
+                let targets = if replaying {
+                    Vec::new()
                 } else {
-                    None
+                    Self::winner_targets(&groups, &mutations)
                 };
-                let existing_floor = if replaying {
-                    None
-                } else {
-                    self.existing_winner_floor(&groups, &mutations).await?
-                };
+                let metadata = self.db_ops.metadata();
+                let mut inputs = metadata
+                    .local_write_state(&self.writer_id, captured, &targets)
+                    .await?;
+                drop(targets);
                 self.prepare_mutation_author_clocks(
                     &mut mutations,
-                    previous.as_ref(),
-                    existing_floor,
+                    &mut inputs,
                     captured,
                     replaying,
                 )
                 .await?;
+                let previous = inputs.previous;
                 let replay =
                     self.local_replay_stamps(&mutations, previous.as_ref(), captured, replaying)?;
                 let listed: Vec<_> = mutations
@@ -180,10 +177,8 @@ impl MutationManager {
                         (m.schema_name.as_str(), &m.key_value, deleted)
                     })
                     .collect();
-                let stamps = self
-                    .db_ops
-                    .metadata()
-                    .stage_local_stamps(&listed, &explicit_ms)
+                let stamps = metadata
+                    .stage_local_stamps(&listed, &explicit_ms, inputs.author)
                     .await?;
                 Ok::<_, SchemaError>((previous, replay, stamps))
             })

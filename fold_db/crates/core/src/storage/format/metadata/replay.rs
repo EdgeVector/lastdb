@@ -48,6 +48,7 @@ const STAMP_HIDES_BYTES: u64 = 160;
 
 mod creation;
 mod floor;
+pub(crate) use floor::LocalWriteState;
 mod saved;
 mod schema_fence;
 mod schema_fields;
@@ -189,31 +190,8 @@ impl Metadata {
             .get(chain_key(device).as_bytes())
             .await
             .map_err(read_err)?;
-        if let Some(bytes) = held {
-            return serde_json::from_slice(&bytes).map(Some).map_err(read_err);
-        }
-        let spool = self.runtime.accepted_status();
-        let stream = format!("{}:{device}", writer_hex(writer)?);
-        match self.replay_stream_head(&stream).await? {
-            Some(sent) if sent.seq == spool.head && spool.acked == spool.head => {
-                Ok(Some(LocalEntry {
-                    seq: sent.seq,
-                    hash: sent.hash,
-                    time: sent.time_ms,
-                }))
-            }
-            // No entry of this device's stream is in this home: the stream starts here. A spool
-            // that holds a position then came with the files of another device's snapshot, and
-            // the restore empties it before this device captures a write. (A spool of this
-            // device's own writes is committed with its chain row, so it is never in this arm.)
-            None => Ok(None),
-            Some(_) => Err(SchemaError::Blocked(
-                "the spool holds writes that an older build made and did not send, and this \
-                 build cannot send them; start the build that made them, wait until it has \
-                 sent them, then start this build"
-                    .into(),
-            )),
-        }
+        self.resolve_local_head(writer, device, held.as_deref())
+            .await
     }
 
     /// Refuse a home whose spool holds writes that an older build left unsigned.
