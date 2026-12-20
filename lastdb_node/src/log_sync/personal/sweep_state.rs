@@ -37,7 +37,7 @@ const CANDIDATES_LIMIT: usize = 20 * 1024 * 1024;
 /// Replacement evidence exists only until the sweep finishes or its snapshot is superseded.
 /// Never evict an unfinished sweep to make room for another after its source rows were trimmed.
 const MAX_CACHED_SWEEPS: usize = 32;
-const MAX_CACHED_DIGESTS: usize = 262_144;
+pub(super) const MAX_CACHED_DIGESTS: usize = 262_144;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct CandidateScope {

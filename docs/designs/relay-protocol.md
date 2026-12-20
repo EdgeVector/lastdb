@@ -536,10 +536,12 @@ the entry is appended).
   index back, checks its digest, opens it and verifies the file paths, lengths
   and exact attachment references. The owner collects replacement evidence
   across consecutive signed snapshots before trimming their entries.
-  For a changed retry, an opaque upload ID can bind a local encrypted
-  receipt for interrupted snapshot files. It can be used only once a later
-  signed snapshot replaces this one. The normal head checks and protections
-  for the newest files and subsequent writes still apply.
+  On a changed retry, an optional encrypted file at `recovery/replaced-v1`
+  records previously missing snapshot objects now present at the expected
+  digest and length. The signed manifest binds that file. An owner device
+  reads it only when replacing this snapshot, verifies the database and
+  stream positions and protects the newest files and subsequent writes.
+  File attachments stay outside this list.
   The existing signed snapshot entry, blob routes
   and database permissions stay unchanged.
 - **A relay must:** accept the kind from the owner, derive the stream head
@@ -637,7 +639,8 @@ which file and how large it is. The node does this for snapshot files (see
 Only the owner's node requests file retirement during ordinary sync. After publishing
 a snapshot, it verifies the new manifest and the entries after each covered position.
 Before trimming it records which files belonged to the previous snapshot or to the
-signed entries covered by the new one. It excludes files still needed by the new
+signed entries covered by the new one, including verified cleanup receipts
+for interrupted snapshot uploads. It excludes files still needed by the new
 snapshot, later entries and segments that cross the boundary. If a stream cannot be
 read safely, the node leaves the files in place. A listing alone never authorizes
 deletion. An interrupted operation can leave files behind when the signed history

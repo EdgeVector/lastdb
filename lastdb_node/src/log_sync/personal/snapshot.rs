@@ -330,7 +330,7 @@ async fn publish_cut(
     let mut cached_held = None;
     if let Some(last) = load_last(&ctx.host.home, &ctx.database_id)?
         .filter(|last| known::same_relay(ctx, &client.base, last.relay.as_deref()))
-        .filter(|last| last.manifest.files == prepared.list.files && last.through == through)
+        .filter(|last| prepared.same_data(&last.manifest) && last.through == through)
     {
         match check_unchanged(ctx, client, &streams, &last).await? {
             UnchangedCheck::Verified => {
@@ -359,14 +359,12 @@ async fn publish_cut(
         ctx,
         client,
         &cut,
-        &prepared.list,
         &through,
         UploadOpts {
             first,
             cached_held: (prepared.attachments.seeded == 0).then_some(&held),
             existing_snap_seq,
-            recovery: &prepared.recovery,
-            attachments: &prepared.attachments.bytes,
+            prepared: &prepared,
         },
     )
     .await?;

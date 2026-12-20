@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::snapshot_entry::snapshot_head;
 use super::snapshot_manifest::{FileEntry, Manifest};
+use super::snapshot_pending::Prepared;
 use super::snapshot_state::Last;
 use super::Ctx;
 use crate::host::cloud_sync::SnapshotState;
@@ -96,8 +97,7 @@ pub(super) struct UploadOpts<'a> {
     pub(super) first: bool,
     pub(super) cached_held: Option<&'a BTreeMap<String, u64>>,
     pub(super) existing_snap_seq: u64,
-    pub(super) recovery: &'a [u8],
-    pub(super) attachments: &'a [u8],
+    pub(super) prepared: &'a Prepared,
 }
 
 /// Upload and verify the files before naming the snapshot, then recheck for older relays.
@@ -105,10 +105,10 @@ pub(super) async fn upload_and_name(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     cut: &DatabaseSnapshot,
-    list: &Manifest,
     through: &[mutation_log::SnapshotThrough],
     opts: UploadOpts<'_>,
 ) -> Result<(mutation_log::StreamHead, String, usize, u64), String> {
+    let list = &opts.prepared.list;
     // A proof build names a later layout marker when the proof asks (`log_sync::proof_future`).
     #[cfg(feature = "proof-future-label")]
     let later = crate::log_sync::proof_future::later_layout(ctx.host, &ctx.database_id)
@@ -121,9 +121,7 @@ pub(super) async fn upload_and_name(
         list,
         blob_id: &blob_id,
         bytes: length,
-        first: opts.first,
-        recovery: opts.recovery,
-        attachments: opts.attachments,
+        opts: &opts,
     };
     let (before_files, before_bytes) = verify_named(ctx, client, cut, &named).await?;
     let head = super::snapshot_entry::append_snapshot(
@@ -219,16 +217,7 @@ async fn upload_files(
     };
     progress(0, 0);
     for entry in &todo {
-        put_file(
-            ctx,
-            client,
-            cut,
-            entry,
-            opts.first,
-            opts.recovery,
-            opts.attachments,
-        )
-        .await?;
+        put_file(ctx, client, cut, entry, opts).await?;
         uploaded_files += 1;
         uploaded_bytes += entry.bytes;
         progress(uploaded_files, uploaded_bytes);
@@ -255,24 +244,24 @@ async fn put_file(
     client: &RelayClient,
     cut: &DatabaseSnapshot,
     entry: &FileEntry,
-    first: bool,
-    recovery: &[u8],
-    attachments: &[u8],
+    opts: &UploadOpts<'_>,
 ) -> Result<(), String> {
-    if entry.path == super::attachment_index::PATH {
+    let prepared = opts.prepared;
+    let auxiliary = match entry.path.as_str() {
+        super::attachment_index::PATH => Some(&prepared.attachments.bytes),
+        super::recovery_inventory::PATH => Some(&prepared.recovery),
+        super::snapshot_receipt::PATH => Some(&prepared.receipt),
+        _ => None,
+    };
+    if let Some(bytes) = auxiliary {
         return client
-            .put_recovery_bytes(&ctx.database_id, &entry.blob_id, attachments)
+            .put_recovery_bytes(&ctx.database_id, &entry.blob_id, bytes)
             .await;
     }
     if entry.path.starts_with(super::attachment_index::PREFIX) {
         return Err(
             "a referenced attachment disappeared, retry the snapshot before cleanup".into(),
         );
-    }
-    if entry.path == super::recovery_inventory::PATH {
-        return client
-            .put_recovery_bytes(&ctx.database_id, &entry.blob_id, recovery)
-            .await;
     }
     #[cfg(feature = "proof-future-label")]
     if entry.path == disk_format::layout::LAYOUT_FILE {
@@ -296,7 +285,7 @@ async fn put_file(
         .await
         .map_err(|error| {
             if error.starts_with(SIZE_REFUSED) {
-                too_large(client, entry, first)
+                too_large(client, entry, opts.first)
             } else {
                 error
             }
@@ -308,9 +297,7 @@ struct Named<'a> {
     list: &'a Manifest,
     blob_id: &'a str,
     bytes: u64,
-    first: bool,
-    recovery: &'a [u8],
-    attachments: &'a [u8],
+    opts: &'a UploadOpts<'a>,
 }
 
 /// Check the manifest and its files on the relay, restoring missing blobs from the pinned cut.
@@ -327,16 +314,7 @@ async fn verify_named(
         if held.get(&entry.blob_id) == Some(&entry.bytes) {
             continue;
         }
-        put_file(
-            ctx,
-            client,
-            cut,
-            entry,
-            named.first,
-            named.recovery,
-            named.attachments,
-        )
-        .await?;
+        put_file(ctx, client, cut, entry, named.opts).await?;
         files += 1;
         bytes += entry.bytes;
     }
