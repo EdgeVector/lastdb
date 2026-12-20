@@ -16,8 +16,8 @@ mod app_run_bind;
 use crate::app_registry_index::{dependency_state, launch};
 use crate::app_sandbox::{self, SandboxSpec};
 use crate::uds_client::{self, Client};
-use app_run_bind::utf8;
 use crate::AppCommand;
+use app_run_bind::utf8;
 
 pub(crate) const ENV_BOUND_APP_SOCKETS: &str =
     lastdb_api::LaunchEnvironment::LASTDB_BOUND_APP_SOCKETS;
@@ -66,6 +66,7 @@ pub(crate) fn run_if_app_command() -> Option<String> {
         Ok(home) => home,
         Err(error) => return Some(error),
     };
+    crate::payment_warning::interactive(Some(home.clone()), None);
     Some(run(&home, &app, &name, args.collect(), None))
 }
 

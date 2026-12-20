@@ -10,10 +10,17 @@ use lastdb_cloud_api::auth::{PaymentStatusResponse, MAX_AUTH_JSON_BYTES, PAYMENT
 use crate::cloud_backup_client::{build_shared_http_client, https, read_bounded_bytes};
 use crate::profile::private_fs;
 
-pub const PAYMENT_FAILED_MESSAGE: &str =
-    "Payment failed. Cloud uploads and downloads are paused. Local changes stay queued. Cloud copies may be permanently deleted after 30 days of nonpayment. The owner can run 'lastdb cloud payment portal' to pay, or 'lastdb cloud payment checkout' if the subscription ended. Then run 'lastdb cloud payment status'.";
-pub const PAYMENT_REQUIRED_MESSAGE: &str =
-    "active paid cloud subscription required — run 'lastdb cloud payment checkout' first";
+// Never put an authenticated payment session URL in ordinary responses.
+macro_rules! payment_help {
+    () => {
+        "https://github.com/EdgeVector/lastdb/blob/main/docs/payment.md"
+    };
+}
+pub const PAYMENT_HELP_URL: &str = payment_help!();
+pub const PAYMENT_FAILED_MESSAGE: &str = concat!(
+    "Payment failed. Cloud uploads and downloads are paused. Local changes stay queued. Cloud copies may be permanently deleted after 30 days of nonpayment. The owner can run 'lastdb cloud payment portal' to pay, or 'lastdb cloud payment checkout' if the subscription ended. Then run 'lastdb cloud payment status'. Payment help: ", payment_help!());
+pub const PAYMENT_REQUIRED_MESSAGE: &str = concat!(
+    "active paid cloud subscription required — run 'lastdb cloud payment checkout' first. Payment help: ", payment_help!());
 
 /// Only an absent marker enables transfers. Keep capture and credentials intact while off.
 #[must_use]

@@ -2506,6 +2506,10 @@
           "payment_failed": {
             "type": "boolean"
           },
+          "payment_help_url": {
+            "description": "Public recovery instructions while sync is paused for nonpayment.",
+            "type": "string"
+          },
           "review_required": {
             "type": "boolean"
           },

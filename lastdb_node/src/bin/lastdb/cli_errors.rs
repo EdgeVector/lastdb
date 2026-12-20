@@ -11,6 +11,7 @@ pub(crate) fn parse_cli() -> Cli {
     match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {
+            crate::payment_warning::interactive(crate::data_dir_from_args(), None);
             let kind = error.kind();
             let _ = error.print();
             if kind == ErrorKind::InvalidSubcommand {

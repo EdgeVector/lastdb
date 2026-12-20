@@ -120,6 +120,7 @@ pub(super) fn status(
     let status_val: Option<NodeStatusBody> = reply.and_then(Result::ok).map(|reply| reply.status);
     let daemon_build = status_val.as_ref().map(|s| s.build.version.as_str());
     let cloud_sync = status_val.as_ref().map(|s| s.cloud_sync.clone());
+    crate::payment_warning::status(cloud_sync.as_ref());
     let warm = super::status_lines::warm_set(running, &socket, budget);
     let daemon_status = health.as_ref().map_or_else(
         |e| format!("lastdbd: not reachable — {e}"),
@@ -208,6 +209,9 @@ fn format_cloud_sync_line(sync: &StatusCloudSync) -> Option<String> {
     } else {
         String::from("disconnected")
     };
+    if sync.payment_failed && crate::payment_warning::shown_on_terminal() {
+        return Some("Cloud sync: STOPPED — payment hold".into());
+    }
     if sync.payment_failed {
         let warning = super::cloud_cmds::deletion_warning(sync.billing_after_ms);
         let pending = if sync.billing_unavailable {

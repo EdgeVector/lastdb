@@ -77,6 +77,22 @@ impl CloudSyncTracker {
             .map_or(pause, |at| pause.min(at.saturating_duration_since(now)))
     }
 
+    /// Only check the local opt-out marker when a confirmed failure is outstanding.
+    pub(crate) fn append_payment_headers(&self, headers: &mut Vec<(String, String)>) {
+        let state = self.lock();
+        if !state.payment_failure() || !sync_enabled(&state.home) {
+            return;
+        }
+        headers.push(("LastDB-Cloud-Sync".into(), "payment_failed".into()));
+        headers.push((
+            "LastDB-Payment-Help".into(),
+            crate::cloud::PAYMENT_HELP_URL.into(),
+        ));
+        if let Some(ms) = state.billing.after_ms {
+            headers.push(("LastDB-Billing-After-Ms".into(), ms.to_string()));
+        }
+    }
+
     /// No account IDs, database details or provider errors on an app socket.
     pub(crate) fn billing_notice(&self) -> Option<lastdb_api::DatabasesSyncNotice> {
         let state = self.lock();
