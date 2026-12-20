@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from personal_proof_blobs import list_blobs
+from personal_file_age import prepare_age
 from personal_proof_deployed_trim import node_hex
 from personal_proof_nodes import (
     ALPHA, ENVELOPE_OVERHEAD, FIELDS, SCHEMAS, DeployedRelay, converged, create, delete, expect, replace, wait)
@@ -16,6 +17,7 @@ import v1_records as v1
 
 
 RETURNING, REMOVED = "returning", "removed-offline"
+PRE_SYNC = "before-sync"
 
 
 def read_links(device, records, **options):
@@ -43,7 +45,7 @@ def enroll_with_link(a, state, out):
     for schema in SCHEMAS:
         system_seed(a.node, definition(schema, "Hash", FIELDS, description_prefix="Snapshot proof "))
     links, items = {}, []
-    for record, size in ((RETURNING, 256 * 1024), (REMOVED, 8192)):
+    for record, size in ((RETURNING, 256 * 1024), (REMOVED, 8192), (PRE_SYNC, 16384)):
         source, held = out.resolve() / f"{record}.bin", os.urandom(size)
         with source.open("xb") as stream:
             stream.write(held)
@@ -56,6 +58,8 @@ def enroll_with_link(a, state, out):
     metadata = read_links(a, links)
     for record, (source, _) in links.items():
         require(metadata[record]["local"] == str(source), "file was not linked before enrollment")
+    original, payload = links.pop(PRE_SYNC)
+    age = prepare_age(a, out)
     a.stop()
     for source, _ in links.values():
         source.unlink()
@@ -64,10 +68,40 @@ def enroll_with_link(a, state, out):
     enroll_publisher(a)
     wait("the first snapshot and signed missing notices",
          lambda: a.synced_up() and not a.spool_state()["snapshot_required"] and missing(a), seconds=300)
-    require(not any(f["path"].startswith("attachments/data/") for f in last_record(a)["manifest"]["files"]),
-            "a missing file was advertised as downloadable")
+    data = [f for f in last_record(a)["manifest"]["files"] if f["path"].startswith("attachments/data/")]
+    require(len(data) == 1 and data[0]["bytes"] == len(payload) + ENVELOPE_OVERHEAD,
+            "the first snapshot must include only the available pre-sync file")
+    a.change([replace(ALPHA, PRE_SYNC, "new caption")])
+    expect(state, ALPHA, PRE_SYNC, "new caption")
+    wait("the caption change to reach the relay", a.synced_up)
     print("   First backup completed and both missing file updates reached the relay", flush=True)
-    return links
+    return links, (original, payload, data[0]["blob_id"]), age
+
+
+def verify_pre_sync(b, state, pre_sync, gets):
+    """The file and the edited caption have different versions in the same snapshot."""
+    original, payload, _ = pre_sync
+    before = gets(b)
+    metadata = read_links(b, [PRE_SYNC])[PRE_SYNC]
+    require(not metadata.get("missing") and metadata["local"] is None and metadata["size"] == len(payload)
+            and gets(b) == before and b.snapshot() == state, "caption edit lost or fetched the pre-sync file")
+    folder = (b.out / "pre-sync").resolve()
+    folder.mkdir(mode=0o700)
+    saved = read_links(b, [PRE_SYNC], file=True, file_dir=str(folder))[PRE_SYNC]
+    expected = folder / hashlib.sha256(payload).hexdigest()
+    require(Path(saved["path"]) == expected and not expected.is_symlink() and expected.read_bytes() == payload
+            and gets(b) > before and original.read_bytes() == payload,
+            "the pre-sync file no longer opens after a caption edit")
+    print("   B restored the edited caption and opened the unchanged pre-sync file on demand.", flush=True)
+
+
+def remove_pre_sync(a, c, state):
+    # A deletion can add a tombstone to the native file store. Keep the file
+    # live through the earlier empty-store checks on A and the fresh restore.
+    removal = delete(ALPHA, PRE_SYNC)
+    a.change([removal])
+    del state[(ALPHA, removal["key"]["hash"])]
+    wait("the pre-sync deletion on A and C", lambda: a.synced_up() and converged((a, c), state))
 
 
 def edit_offline(b):

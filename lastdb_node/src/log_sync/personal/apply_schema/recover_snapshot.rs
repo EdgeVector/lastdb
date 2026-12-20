@@ -125,6 +125,7 @@ async fn read_temp_snapshot(
     let _ = snap_store.shutdown().await;
     drop(snap_store);
     let mut extracted = extracted?;
+    verify_snapshot_files(&index, &selected)?;
     query
         .notices
         .annotate_snapshot(ctx, client, &mut extracted.0, &mut selected)
@@ -133,8 +134,42 @@ async fn read_temp_snapshot(
     Ok(extracted)
 }
 
-/// Transfer authenticated references to the live database, never the contents.
-/// If a source is missing, fail recovery before any affected record is replayed.
+fn file_position(stamp: &ReplayStamp) -> Result<Option<Position>, String> {
+    let source = stamp.file_source()?;
+    Ok((source.seq > 0).then_some(Position {
+        signer: source.signer,
+        stream: source.stream,
+        seq: source.seq,
+    }))
+}
+
+/// Verify each original file before a later notice can replace its carrier.
+/// For pre-sync files the exact versioned path in this snapshot is the binding.
+fn verify_snapshot_files(
+    index: &BTreeMap<String, Row>,
+    selected: &[(String, FileMarker, ReplayStamp)],
+) -> Result<(), String> {
+    const INVALID: &str = "a recovery snapshot file differs from its signed reference";
+    for (path, marker, stamp) in selected {
+        let row = index.get(path).ok_or(INVALID)?;
+        let position = file_position(stamp)?;
+        if marker.size_bytes.checked_add(files::ENVELOPE_OVERHEAD) != Some(row.source.bytes)
+            || row
+                .content_sha256
+                .as_ref()
+                .is_some_and(|hash| hash != &marker.sha256)
+            || row.source.position.as_ref().is_some_and(|source| {
+                Some(source) != position.as_ref() && !attachment_links::legacy(row)
+            })
+        {
+            return Err(INVALID.into());
+        }
+    }
+    Ok(())
+}
+
+/// Only check remote availability for references still needed after notices.
+/// Persist them before replay without downloading the file contents.
 async fn preserve_files(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -144,27 +179,12 @@ async fn preserve_files(
     if selected.is_empty() {
         return Ok(());
     }
-    const INVALID: &str = "a recovery snapshot file differs from its signed reference";
     let mut wanted = Vec::with_capacity(selected.len());
-    for (path, marker, stamp) in selected {
-        let row = index.remove(&path).ok_or(INVALID)?;
-        let stamp = stamp.file_source()?;
-        let position = (stamp.seq > 0).then_some(Position {
-            signer: stamp.signer,
-            stream: stamp.stream,
-            seq: stamp.seq,
-        });
-        if marker.size_bytes.checked_add(files::ENVELOPE_OVERHEAD) != Some(row.source.bytes)
-            || row
-                .content_sha256
-                .as_ref()
-                .is_some_and(|hash| hash != &marker.sha256)
-            || row.source.position.as_ref().is_some_and(|source| {
-                Some(source) != position.as_ref() && !attachment_links::legacy(&row)
-            })
-        {
-            return Err(INVALID.into());
-        }
+    for (path, _, stamp) in selected {
+        let row = index
+            .remove(&path)
+            .ok_or("invalid recovery snapshot file selection")?;
+        let position = file_position(&stamp)?;
         client
             .check_attachment(&ctx.database_id, &row.source.blob_id, row.source.bytes)
             .await?;

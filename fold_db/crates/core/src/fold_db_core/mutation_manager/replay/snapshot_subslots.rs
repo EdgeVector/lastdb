@@ -190,11 +190,16 @@ impl MutationManager {
                 let path = record_file_path(address, ver)
                     .map_err(|err| SchemaError::InvalidData(err.to_string()))?;
                 let records = target_manager.db_ops.records();
-                // Pre-enrollment records can have only the snapshot's local
-                // fallback stamp. Their reference is bound to this record.
+                // A text edit advances the record stamp but leaves a pre-sync
+                // file at its own, unsigned slot. Only use the record fallback
+                // if the snapshot has no file slot. The caller must verify the
+                // exact versioned path against this snapshot's attachment index.
                 let source = stamp.file_source().map_err(SchemaError::InvalidData)?;
                 let write = if source.seq == 0
-                    && *stamp == fallback_stamp(live)
+                    && meta
+                        .file
+                        .as_ref()
+                        .map_or_else(|| *stamp == fallback_stamp(live), |slot| slot == stamp)
                     && marker.has_valid_hash()
                     && marker.size_bytes <= crate::storage::MAX_RECORD_FILE_BYTES
                 {

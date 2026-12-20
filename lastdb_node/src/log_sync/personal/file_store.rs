@@ -72,6 +72,51 @@ pub(super) fn present<'a>(
     Ok(found)
 }
 
+/// A page of names is only a lookup hint. No file is opened for removal
+/// without separately authenticating the upload and rechecking the inode.
+pub(super) struct Scan {
+    dir: disk::DirInode,
+    entries: std::fs::ReadDir,
+}
+
+impl Scan {
+    pub(super) fn page(
+        root: &Path,
+        previous: Option<Self>,
+    ) -> Result<(Vec<String>, Option<Self>), String> {
+        let Some(dir) = store(root, false)? else {
+            return Ok((Vec::new(), None));
+        };
+        dir.try_lock().map_err(|_| DISK)?;
+        let identity = disk::DirInode::of_file(&dir).map_err(|_| DISK)?;
+        let path = root.join(DIRECTORY);
+        let mut scan = match previous {
+            Some(scan) if scan.dir == identity => scan,
+            Some(_) => return Err(CHANGED.into()),
+            None => Self {
+                dir: identity,
+                entries: std::fs::read_dir(&path).map_err(|_| DISK)?,
+            },
+        };
+        let mut names = Vec::new();
+        let mut more = true;
+        for _ in 0..256 {
+            let Some(entry) = scan.entries.next() else {
+                more = false;
+                break;
+            };
+            let name = entry.map_err(|_| DISK)?.file_name();
+            if let Some(name) = name.to_str().filter(|s| relay_protocol::is_hex64(s)) {
+                names.push(name.to_owned());
+            }
+        }
+        if !identity.matches_dir(&path) || !disk::same_inode(&directory(root)?, DIRECTORY, &dir) {
+            return Err(CHANGED.into());
+        }
+        Ok((names, more.then_some(scan)))
+    }
+}
+
 /// Remove only an exact immutable attachment, never the linked file, spool,
 /// a replacement inode or even the writer's temporary file. Return false
 /// when no such private copy was present.
