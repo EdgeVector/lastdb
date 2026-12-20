@@ -19,6 +19,7 @@
 //!   the spool position. The next turn sends the entries once more, the relay
 //!   answers with duplicates, and the spool confirms.
 
+mod boundary;
 #[cfg(feature = "direct-r2-dev")]
 pub(in crate::log_sync::personal) mod direct;
 use std::sync::Arc;
@@ -178,6 +179,9 @@ async fn drain(
             .entries
             .first()
             .map(|entry| (entry.header().seq, Some(entry.header().time_ms)));
+        let batch = boundary::resume_or_save(ctx, client, batch)
+            .await
+            .map_err(|err| (err, first))?;
         finish(ctx, client, &batch, &mut creation_known, &mut relay_head)
             .await
             .map_err(|err| (err, first))?;
