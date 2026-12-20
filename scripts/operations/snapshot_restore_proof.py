@@ -32,7 +32,7 @@ from personal_proof_read import snapshot_visible  # noqa: E402
 from personal_proof_status import snapshot_object, sweep_now  # noqa: E402
 from harness import parse_accepted_home, read_home_marker  # noqa: E402
 from record_runs import require  # noqa: E402
-from personal_snapshot_attachments import enroll_with_link, missing, recover_original  # noqa: E402
+from personal_snapshot_attachments import after_repair, enroll_with_link, missing, recover_original  # noqa: E402
 
 LATER_LAYOUT = "proof-snapshot-layout"
 KNOWN_SNAPSHOT = "proof-known-snapshot"
@@ -227,7 +227,7 @@ def verify_replacements(relay, device, old, named):
         verify_storage(relay, device, data[0], ".backblazeb2.com", named)
     require(not any(device.log_dir().glob("snapshot-pending-v1-*")), "completed snapshot left retry state")
     require(not any(device.store_dir().glob(".snapshot-files-*")), "completed snapshot left staged files")
-    print("   Verified all three previous manifests retired and every current file retained", flush=True)
+    print("   Verified all previous manifests retired and every current file retained", flush=True)
 
 
 def prove(args, relay, out, devices):
@@ -246,9 +246,10 @@ def prove(args, relay, out, devices):
     source, held = enroll_with_link(a, state, out)
     watch(relay, a.database, [(a, node_hex(a))])
     with keep_reading(relay, [a.snapshot]):
+        initial = snapshot_object(a)["manifest_blob_id"]
         original, named = upload_photo(relay, a, state, out)
         first = publish(args, relay, a, state, "published-1")
-        older = {snapshot_object(a)["manifest_blob_id"]}
+        older = {initial, snapshot_object(a)["manifest_blob_id"]}
         report["publish"] = {"seq": first, "relay_snapshots": snapshot_seqs(args, relay)}
         print(f"1. A wrote {len(state)} records and published snapshot {first}; the relay holds the snapshot "
               f"entry {first}", flush=True)
@@ -315,8 +316,7 @@ def prove(args, relay, out, devices):
         rollback(args, relay, a, c, state, report, phrase, older, named)
         no_copy(c)
         recover_original(a, c, source, held, gets)
-        no_copy(a)
-        no_copy(c)
+        after_repair(relay, a, c, source, held, named, verify_storage)
         report["attachment"]["missing_notice_repaired"] = True
     print("Linked photo proof passed with lazy restore and local export reuse", flush=True)
     return report
