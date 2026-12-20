@@ -1,6 +1,7 @@
 use app_identity_crypto::{hex_lower, SigningKey};
 use relay_protocol::{sign_request_headers_with_file, SignInput};
 
+#[cfg(feature = "direct-r2-dev")]
 pub(in crate::log_sync) fn sign_headers(
     key: &SigningKey,
     signer: &str,

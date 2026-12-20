@@ -3,6 +3,7 @@
 mod refusal;
 mod signing;
 
+#[cfg(feature = "direct-r2-dev")]
 pub(in crate::log_sync) use signing::sign_headers;
 
 use refusal::is_permanent_refusal;
