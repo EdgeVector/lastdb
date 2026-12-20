@@ -171,7 +171,7 @@ pub fn record_plain(
         } else {
             // The local replacement keeps the receiver's own fields. Never
             // transmit a stale copy of those fields as part of a repair.
-            body.fields = Some(Cow::Owned(Default::default()));
+            body.fields = Some(Cow::Owned(BTreeMap::new()));
             "file.repaired"
         };
         body.crit.push(Cow::Borrowed(critical));

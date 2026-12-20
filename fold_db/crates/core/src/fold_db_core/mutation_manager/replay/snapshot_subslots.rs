@@ -36,6 +36,28 @@ pub(super) struct SnapshotScanCtx<'a> {
     pub(super) target_manager: &'a MutationManager,
 }
 
+fn snapshot_file_stamp(
+    meta: &SnapshotRecordMeta,
+    winner: &ReplayStamp,
+    compatible: bool,
+) -> Result<Option<ReplayStamp>, SchemaError> {
+    if !compatible {
+        return Ok(meta.file.clone().filter(|s| s != winner));
+    }
+    let file = meta.file.clone().unwrap_or_else(|| winner.clone());
+    // An unsigned original still uses its previous fallback for ordering.
+    // The signed repair supplies only the position used to open its bytes.
+    if file.seq == 0 && file.time_ms == 0 && file.has_repair_source() {
+        let source = file.file_source().map_err(SchemaError::InvalidData)?;
+        let target = file.repair_target().map_err(SchemaError::InvalidData)?;
+        return winner
+            .with_repair_source(&source, target.as_ref())
+            .map(Some)
+            .map_err(SchemaError::InvalidData);
+    }
+    Ok(Some(file))
+}
+
 impl MutationManager {
     pub(super) async fn read_snapshot_record_meta(
         &self,
@@ -108,25 +130,7 @@ impl MutationManager {
         if fields_compatible && in_bounds(&w_stamp, ctx.bounds) {
             by_stamp.insert(w_stamp.clone(), template.clone());
         }
-        let f_stamp_opt = if fields_compatible {
-            // The synthetic slot of a repaired pre-sync original has no
-            // replay order. Keep the same fallback as an unsigned original
-            // while carrying the signed repair through snapshot selection.
-            let mut file = meta.file.clone().unwrap_or_else(|| w_stamp.clone());
-            if file.seq == 0 && file.time_ms == 0 && file.has_repair_source() {
-                file = w_stamp
-                    .with_repair_source(
-                        &file.file_source().map_err(SchemaError::InvalidData)?,
-                        file.repair_target()
-                            .map_err(SchemaError::InvalidData)?
-                            .as_ref(),
-                    )
-                    .map_err(SchemaError::InvalidData)?;
-            }
-            Some(file)
-        } else {
-            meta.file.clone().filter(|s| s != &w_stamp)
-        };
+        let f_stamp_opt = snapshot_file_stamp(&meta, &w_stamp, fields_compatible)?;
         if let Some(f_stamp) = f_stamp_opt.filter(|s| in_bounds(s, ctx.bounds)) {
             if let Some((fm, fw)) = self
                 .extract_snapshot_file(address, live, &f_stamp, &meta, ctx)

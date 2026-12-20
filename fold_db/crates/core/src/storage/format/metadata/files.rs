@@ -144,6 +144,36 @@ pub(in crate::storage::format) fn encode_files(
     Ok((staged.cas_puts, retired, staged.sidecar))
 }
 
+fn validate_retained_file(
+    change: &FileChange,
+    issuer: &FileWriteIssuer,
+) -> Result<(), SchemaError> {
+    let before = change.before.as_deref();
+    if let Some(FileWrite::Deferred(file)) = &change.write {
+        let mut expected = before
+            .and_then(|r| r.file.clone())
+            .ok_or_else(|| schema_inv("repair needs an existing attachment"))?;
+        expected.missing = false;
+        return (issuer.admit_deferred(file)
+            && file.marker() == &expected
+            && change.after.file.as_ref() == Some(&expected))
+        .then_some(())
+        .ok_or_else(|| schema_inv("repair changed the file identity"));
+    }
+    if matches!(change.write, Some(FileWrite::Missing)) {
+        let mut marker = before
+            .and_then(|r| r.file.clone())
+            .ok_or_else(|| schema_inv("missing update needs a file"))?;
+        marker.missing = true;
+        return (change.after.file.as_ref() == Some(&marker))
+            .then_some(())
+            .ok_or_else(|| schema_inv("missing update changed the file identity"));
+    }
+    (before.and_then(|record| record.file.as_ref()) == change.after.file.as_ref())
+        .then_some(())
+        .ok_or_else(|| schema_inv("a retained file version has a different marker"))
+}
+
 fn encode_file_change(
     change: FileChange,
     issuer: &FileWriteIssuer,
@@ -155,29 +185,7 @@ fn encode_file_change(
     let prev = before.and_then(|record| record.file_version.as_ref());
     let next = change.after.file_version.as_ref();
     if prev == next {
-        if let Some(FileWrite::Deferred(file)) = &change.write {
-            let mut expected = before
-                .and_then(|r| r.file.clone())
-                .ok_or_else(|| schema_inv("repair needs an existing attachment"))?;
-            expected.missing = false;
-            return (issuer.admit_deferred(file)
-                && file.marker() == &expected
-                && change.after.file.as_ref() == Some(&expected))
-            .then_some(())
-            .ok_or_else(|| schema_inv("repair changed the file identity"));
-        }
-        if matches!(change.write, Some(FileWrite::Missing)) {
-            let mut marker = before
-                .and_then(|r| r.file.clone())
-                .ok_or_else(|| schema_inv("missing update needs a file"))?;
-            marker.missing = true;
-            return (change.after.file.as_ref() == Some(&marker))
-                .then_some(())
-                .ok_or_else(|| schema_inv("missing update changed the file identity"));
-        }
-        return (before.and_then(|record| record.file.as_ref()) == change.after.file.as_ref())
-            .then_some(())
-            .ok_or_else(|| schema_inv("a retained file version has a different marker"));
+        return validate_retained_file(&change, issuer);
     }
     if let Some(version) = prev {
         let path = record_file_path(record_key, version)?;
