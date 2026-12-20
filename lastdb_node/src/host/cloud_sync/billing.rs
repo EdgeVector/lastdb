@@ -19,7 +19,7 @@ pub(super) struct Billing {
 
 impl TrackerState {
     pub(super) fn unavailable(&self) -> bool {
-        self.billing.unavailable || self.owned_errors().any(unavailable)
+        (self.payment_failure() && self.billing.unavailable) || self.owned_errors().any(unavailable)
     }
 
     pub(super) fn payment_failure(&self) -> bool {
@@ -53,9 +53,6 @@ impl TrackerState {
     pub(super) fn refresh_payment_hold(&mut self) {
         let hold = self.owned_errors().any(is_payment_refusal);
         self.payment_hold = hold;
-        if !self.payment_failure() {
-            self.billing = Billing::default();
-        }
     }
 }
 
@@ -100,7 +97,7 @@ impl CloudSyncTracker {
         };
         Some(lastdb_api::DatabasesSyncNotice {
             state: reason.to_owned(),
-            billing_after_ms: state.billing.after_ms,
+            billing_after_ms: state.billing.after_ms.filter(|_| state.payment_failure()),
         })
     }
 
@@ -108,7 +105,13 @@ impl CloudSyncTracker {
     pub(crate) async fn recheck_billing(&self, relay: &str) -> Option<Duration> {
         let home = {
             let mut state = self.lock();
-            if !state.payment_failure() || !sync_enabled(&state.home) {
+            // Assess recovery after a complete turn. In-flight updates of a
+            // single database must never reset the account retry budget.
+            if !state.payment_failure() {
+                state.billing = Billing::default();
+                return None;
+            }
+            if !sync_enabled(&state.home) {
                 return None;
             }
             let now = Instant::now();
@@ -133,7 +136,6 @@ impl CloudSyncTracker {
         if let Some(reply) = answer {
             state.billing.after_ms = (reply.billing_after_ms > 0).then_some(reply.billing_after_ms);
             if reply.status == SubscriptionStatus::Active && !reply.payment_failed {
-                crate::log_sync::wake_retry_now();
                 return Some(Duration::ZERO);
             }
         }

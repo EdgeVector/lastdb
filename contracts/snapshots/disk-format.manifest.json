@@ -4849,8 +4849,8 @@
   "versions": {
     "ACCEPTED_BODY_VERSION": 1,
     "ACCEPTED_HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d34320a",
-      "utf8": "format=42\n"
+      "hex": "666f726d61743d34330a",
+      "utf8": "format=43\n"
     },
     "APP_GRANTS_VERSION": 2,
     "AT_REST_ENC_BINARY_PREFIX": "ENB:",
@@ -4861,10 +4861,10 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 42,
+    "HOME_FORMAT": 43,
     "HOME_FORMAT_BYTES": {
-      "hex": "7772697465723d34320a6d696e5f7265616465723d34300a",
-      "utf8": "writer=42\nmin_reader=40\n"
+      "hex": "7772697465723d34330a6d696e5f7265616465723d34300a",
+      "utf8": "writer=43\nmin_reader=40\n"
     },
     "HOME_MARKER_MAX_BYTES": 4096,
     "HOME_MIN_READER": 40,

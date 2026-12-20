@@ -297,7 +297,9 @@ async fn one_turn(
         }
     }
     if let Some(base) = home_base {
-        let _ = host.cloud_sync.recheck_billing(&base).await;
+        if host.cloud_sync.recheck_billing(&base).await == Some(Duration::ZERO) {
+            wake::wake_retry_now();
+        }
     }
     ran
 }

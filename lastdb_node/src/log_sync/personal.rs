@@ -192,6 +192,16 @@ fn refusal_403(error: &str) -> Option<relay_protocol::ErrorAnswer> {
         .filter(|body| body.code == relay_protocol::ErrorCode::Forbidden)
 }
 
+/// A standalone attachment read or snapshot upload can be the first signal
+/// between scheduled turns. Never attribute another owner's bill to this one.
+fn note_billing_error(host: &Host, id: &str, owned: bool, error: &str) {
+    if owned && is_payment_refusal(error) {
+        host.cloud_sync
+            .record_turn(id, Some(normalize_error(error)), true);
+        super::wake::wake_loop(id);
+    }
+}
+
 pub(super) fn normalize_error(error: &str) -> String {
     if error.contains(crate::cloud::PAYMENT_FAILED_MESSAGE) {
         crate::cloud::PAYMENT_FAILED_MESSAGE.to_owned()

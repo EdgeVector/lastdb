@@ -175,6 +175,12 @@ async fn referenced_bytes(
             remote_bytes(host, database, &client, view, source.map(|(row, _)| row))
                 .await
                 .map_err(|error| {
+                    super::note_billing_error(
+                        host,
+                        db,
+                        matches!(database.keys, KeySource::SeedAndId),
+                        &error,
+                    );
                     if crate::host::cloud_sync::is_payment_refusal(&error)
                         || super::is_retired(&error)
                     {

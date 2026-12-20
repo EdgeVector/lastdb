@@ -1,4 +1,4 @@
-# The format 42 home
+# The format 43 home
 
 > **Non-normative guide.** The canonical machine-checked disk format contract lives
 > in [`contracts/disk_format/`](../contracts/disk_format/) (versions, binary headers,
@@ -100,6 +100,11 @@ cleanup phase, snapshot state, and tarball entries require a known value. A
 reader refuses an unknown tag with a newer-LastDB error. Snapshot status and
 operation results are preserved when their existing contents cannot be read.
 These reader protections leave the bytes and home format unchanged.
+Format 43 adds a local, optional `log-sync/disabled` marker. It does not change
+the database data or minimum reader. Earlier daemons ignore this preference
+and can resume transfers if you downgrade. Keep a format 43 or newer daemon
+to honor the opt-out.
+
 Format 42 keeps the default minimum reader at 40. Only a database recording
 a missing file needs reader 42 to preserve its missing status. A signed
 missing notice names the version of the file. It leaves other fields alone
@@ -225,7 +230,7 @@ not decided (`designs/one-database-type.md`, section 9).
                              database, one this node made and one it received differ only in their ids
       data/                  the store
         layout                   [S] 15 bytes `lastdb-store 1\n`: the snapshot layout, never the home format
-        home-format                  `writer=42\nmin_reader=40\n` for an ordinary database.
+        home-format                  `writer=43\nmin_reader=40\n` for an ordinary database.
                                      A database with deferred attachments requires reader 41.
                                      Later `name=value` lines are preserved. The marker stays local.
                                      A restore writes its own marker in the staged database.

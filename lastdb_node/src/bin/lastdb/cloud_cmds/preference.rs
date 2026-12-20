@@ -20,6 +20,7 @@ pub(super) fn change(
     lastdb_node::offline_home::Directory::open(&home).map_err(|e| e.to_string())?;
     let changed = cloud::sync_enabled(&home) != enabled;
     cloud::set_sync_enabled(&home, enabled)?;
+    lastdb_node::log_sync::request_wake(&home);
     setup::poke_running_daemon(explicit, &home);
     if enabled {
         println!("Cloud sync enabled for this home. Run 'lastdb status' to check the connection.");
@@ -57,7 +58,7 @@ pub(crate) fn deletion_warning(deadline: Option<u64>) -> String {
 pub(super) fn report(
     home: &Path,
     explicit: bool,
-    parsed: lastdb_cloud_api::auth::PaymentStatusResponse,
+    parsed: &lastdb_cloud_api::auth::PaymentStatusResponse,
     account_id: String,
     environment: &str,
     json: bool,

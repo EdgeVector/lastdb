@@ -154,12 +154,8 @@ impl RelayClient {
         let url = format!("{}{path}", self.base);
         let mut retried = 0;
         loop {
-            // Stop between requests. Let an in-flight turn finish local bookkeeping.
-            if self.usage.as_ref().is_some_and(|home| !home.sync_enabled()) {
-                return Err(CallError::text("cloud sync is off"));
-            }
-            // Every try is signed again: the relay consumes the nonce of a request it refuses,
-            // and it rejects a replayed nonce and a request issued too long ago.
+            self.require_enabled()?;
+            // Every try needs a fresh signature because refusal consumes the nonce.
             let headers = signing::with_file(
                 &self.signing_key,
                 &self.signer_hex,
@@ -240,6 +236,13 @@ impl RelayClient {
             }
             return Err(self.refusal_error(database_id, path, status, &text, answer));
         }
+    }
+
+    fn require_enabled(&self) -> Result<(), CallError> {
+        if self.usage.as_ref().is_some_and(|home| !home.sync_enabled()) {
+            return Err(CallError::text("cloud sync is off"));
+        }
+        Ok(())
     }
 
     fn refusal_error(

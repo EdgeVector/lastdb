@@ -10,6 +10,11 @@ use lastdb_cloud_api::auth::{PaymentStatusResponse, MAX_AUTH_JSON_BYTES, PAYMENT
 use crate::cloud_backup_client::{build_shared_http_client, https, read_bounded_bytes};
 use crate::profile::private_fs;
 
+pub const PAYMENT_FAILED_MESSAGE: &str =
+    "Payment failed. Cloud uploads and downloads are paused. Local changes stay queued. Cloud copies may be permanently deleted after 30 days of nonpayment. The owner can run 'lastdb cloud payment portal' to pay, or 'lastdb cloud payment checkout' if the subscription ended. Then run 'lastdb cloud payment status'.";
+pub const PAYMENT_REQUIRED_MESSAGE: &str =
+    "active paid cloud subscription required — run 'lastdb cloud payment checkout' first";
+
 /// Only an absent marker enables transfers. Keep capture and credentials intact while off.
 #[must_use]
 pub fn sync_enabled(home: &Path) -> bool {
@@ -17,7 +22,7 @@ pub fn sync_enabled(home: &Path) -> bool {
         Err(e) if e.kind() == ErrorKind::NotFound)
 }
 
-/// Persist a device-local preference and wake the daemon without restarting it.
+/// Persist a device-local preference. The caller wakes the daemon.
 ///
 /// # Errors
 /// Refuses an unsafe home or a preference that cannot be made durable.
@@ -40,7 +45,6 @@ pub fn set_sync_enabled(home: &Path, enabled: bool) -> Result<(), String> {
         private_fs::write_private(&marker, &[])
     }
     .map_err(|e| format!("cannot save the cloud sync preference: {e}"))?;
-    crate::log_sync::request_wake(&root);
     Ok(())
 }
 

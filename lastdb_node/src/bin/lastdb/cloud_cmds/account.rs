@@ -204,7 +204,7 @@ fn payment_status(
     super::preference::report(
         home,
         data_dir_explicit,
-        parsed,
+        &parsed,
         account_id,
         session.env.as_str(),
         json,
