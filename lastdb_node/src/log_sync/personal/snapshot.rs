@@ -110,8 +110,7 @@ pub(super) async fn run(
     Ok(())
 }
 
-/// The lane hashes, uploads, names and verifies one paused snapshot, then persists the work that
-/// remains for later sync turns. It returns nothing, because no turn waits for it.
+/// The lane publishes and verifies one cut and saves unfinished work for later turns.
 async fn upload(ctx: &Ctx<'_>, base: String, paused: Paused, request: Option<String>) {
     let prior = paused.prior.clone();
     let host = ctx.host;
@@ -154,6 +153,7 @@ async fn upload(ctx: &Ctx<'_>, base: String, paused: Paused, request: Option<Str
             }
         }
         Err(error) => {
+            super::note_billing_error(host, &ctx.database_id, super::outgoing::owned(ctx), &error);
             if !error.starts_with(TOO_LARGE) {
                 known::mark(ctx, prior.0, prior.1);
                 tracing::warn!(target: "lastdbd::log_sync", %error, "snapshot failed");
@@ -167,9 +167,7 @@ async fn upload(ctx: &Ctx<'_>, base: String, paused: Paused, request: Option<Str
 /// ends. A relay limit is not a failed turn: entries and writes go on, and the status names
 /// the problem. No new automatic attempt starts for a while.
 ///
-/// The status is recorded before the error file exists. `lastdb cloud snapshot --wait`
-/// returns as soon as that file is there, and a reader of `/api/v2/status` in that moment
-/// must already see `blocked` rather than the state from before the attempt.
+/// Set status before writing the error file so `--wait` sees `blocked` on return.
 fn failed(ctx: &Ctx<'_>, request: Option<&str>, error: String) -> Result<(), String> {
     if error.starts_with(TOO_LARGE) {
         known::refused(ctx, &error);

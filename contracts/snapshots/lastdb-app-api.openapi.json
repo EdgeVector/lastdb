@@ -1240,6 +1240,10 @@
               "string",
               "null"
             ]
+          },
+          "sync_notice": {
+            "$ref": "#/components/schemas/DatabasesSyncNotice",
+            "description": "Omitted on bound sockets and when the node has no notice."
           }
         },
         "required": [
@@ -1709,6 +1713,27 @@
         "required": [
           "mutation_id",
           "status"
+        ],
+        "type": "object"
+      },
+      "DatabasesSyncNotice": {
+        "additionalProperties": true,
+        "description": "Local cloud sync notice for an unbound database list. It contains no account identifiers or payment credentials.",
+        "properties": {
+          "billing_after_ms": {
+            "description": "Earliest eligibility for deletion after continuous nonpayment, in Unix milliseconds, when known.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "description": "off, payment_failed, payment_required or unavailable. Ignore unknown values.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
         ],
         "type": "object"
       },

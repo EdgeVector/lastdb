@@ -26,6 +26,9 @@ pub use register::{
 
 /// Device self-registration endpoint (`POST`).
 pub const CLI_REGISTER_PATH: &str = cloud_path!("/auth/cli/register");
+/// Earliest eligibility for retirement after a verified failed renewal.
+/// Requires continuous nonpayment and a fresh check before the claim.
+pub const NONPAYMENT_RETENTION_MS: u64 = 30 * 86_400_000;
 /// Subscription status endpoint (`GET`).
 pub const PAYMENTS_STATUS_PATH: &str = cloud_path!("/auth/payments/status");
 /// Stripe hosted checkout session endpoint (`POST`).
@@ -253,6 +256,12 @@ pub struct PaymentStatusResponse {
     pub can_manage: bool,
     /// Whether a person must review this account before it can pay.
     pub review_required: bool,
+    /// Cloud transfers are suspended for nonpayment, even during a replacement checkout.
+    #[serde(default)]
+    pub payment_failed: bool,
+    /// Earliest cloud deletion eligibility in Unix milliseconds, or zero without a known deadline.
+    #[serde(default)]
+    pub billing_after_ms: u64,
 }
 
 /// 2xx response body for `POST /v5/auth/payments/checkout` and `POST /v5/auth/payments/portal`.

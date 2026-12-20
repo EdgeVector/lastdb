@@ -61,6 +61,12 @@ async fn backup_snapshot_post(
     body: BackupSnapshotRequest,
     host: &Host,
 ) -> Result<BackupSnapshotPostReply, HostError> {
+    if !crate::cloud::sync_enabled(&host.home) {
+        return Err(HostError::new(
+            lastdb_api::ErrorCode::InvalidRequest,
+            "Cloud sync is off. Run 'lastdb cloud sync on' before requesting a snapshot or sweep.",
+        ));
+    }
     host.require_relay_database_management()?;
     if body.sweep && body.erase_old_backup {
         return Err(HostError::new(

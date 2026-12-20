@@ -1064,6 +1064,11 @@
             "description": "32 lowercase hex account id.",
             "type": "string"
           },
+          "billing_after_ms": {
+            "description": "Earliest cloud deletion eligibility in Unix milliseconds, or zero without a known deadline.",
+            "minimum": 0,
+            "type": "integer"
+          },
           "can_checkout": {
             "description": "Whether a Checkout may start now.",
             "type": "boolean"
@@ -1074,6 +1079,10 @@
           },
           "configured": {
             "description": "Whether payments are configured in this environment.",
+            "type": "boolean"
+          },
+          "payment_failed": {
+            "description": "Cloud transfers are suspended for nonpayment, even during a replacement checkout.",
             "type": "boolean"
           },
           "review_required": {

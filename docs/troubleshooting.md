@@ -170,8 +170,9 @@ that key in the error.
 | no `Cloud sync:` line | The home has never been connected. Local use works. Run `lastdb cloud connect --env prod` to back up and sync. |
 | `Cloud sync: connected (prod)` | Syncing. |
 | `Cloud sync: connected (prod, local capture pending restart)` | Connected. Local capture starts after the daemon restarts. |
+| `Cloud sync: off` | Background transfers and billing reminders are off for this home. Run `lastdb cloud sync on` to resume. |
 | `Cloud sync: disconnected` | Credentials are saved but the connection is down. If an `error:` follows, read it. Run `lastdb cloud connect` again. |
-| `Cloud sync: ... — payment hold: Payment failed.` | Uploads and downloads are paused. The owner can run `lastdb cloud payment portal` to pay, or `lastdb cloud payment checkout` if the subscription ended. Then run `lastdb cloud payment status`. Queued changes sync when payment is current. |
+| `Cloud sync: ... — payment hold: Payment failed.` | Uploads and downloads are paused. The owner can run `lastdb cloud payment portal` to pay, or `lastdb cloud payment checkout` if the subscription ended. Then run `lastdb cloud payment status`. LastDB automatically retries while sync is on. After 30 days of continuous verified nonpayment, cloud copies may be permanently deleted. Local copies remain. Run `lastdb cloud sync off` to work locally without reminders. This leaves the subscription and any deletion deadline in place. To also manage billing, use `lastdb cloud sync off --manage-subscription` and complete cancellation in the portal. |
 | `Cloud sync: ... — payment hold: active paid cloud subscription required — run 'lastdb cloud payment checkout' first` | The subscription lapsed or never started. Run `lastdb cloud payment checkout`. |
 | `Cloud sync: ... — error: <message>` | The last sync attempt failed. The message says why. |
 | `Snapshot: none yet, the first snapshot of this home is in progress` | The first upload is running. Wait. |

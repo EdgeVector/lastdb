@@ -2485,6 +2485,12 @@
           "account_id": {
             "type": "string"
           },
+          "billing_after_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "can_checkout": {
             "type": "boolean"
           },
@@ -2496,6 +2502,9 @@
           },
           "environment": {
             "type": "string"
+          },
+          "payment_failed": {
+            "type": "boolean"
           },
           "review_required": {
             "type": "boolean"
@@ -2814,6 +2823,10 @@
               "string",
               "null"
             ]
+          },
+          "sync_notice": {
+            "$ref": "#/components/schemas/DatabasesSyncNotice",
+            "description": "Omitted on bound sockets and when the node has no notice."
           }
         },
         "required": [
@@ -3021,6 +3034,27 @@
         "required": [
           "name",
           "record_keys"
+        ],
+        "type": "object"
+      },
+      "DatabasesSyncNotice": {
+        "additionalProperties": true,
+        "description": "Local cloud sync notice for an unbound database list. It contains no account identifiers or payment credentials.",
+        "properties": {
+          "billing_after_ms": {
+            "description": "Earliest eligibility for deletion after continuous nonpayment, in Unix milliseconds, when known.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "description": "off, payment_failed, payment_required or unavailable. Ignore unknown values.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
         ],
         "type": "object"
       },
@@ -7606,6 +7640,15 @@
         "additionalProperties": true,
         "description": "`status.cloud_sync` of `GET /api/v2/status`. `snapshot` and `sweep` are the default (personal) database's.",
         "properties": {
+          "billing_after_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "billing_unavailable": {
+            "type": "boolean"
+          },
           "captures_accepted": {
             "type": "boolean"
           },
@@ -7631,6 +7674,9 @@
               "null"
             ]
           },
+          "payment_failed": {
+            "type": "boolean"
+          },
           "payment_hold": {
             "type": "boolean"
           },
@@ -7639,6 +7685,9 @@
           },
           "sweep": {
             "$ref": "#/components/schemas/StatusSweep"
+          },
+          "sync_enabled": {
+            "type": "boolean"
           }
         },
         "required": [

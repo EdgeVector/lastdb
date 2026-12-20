@@ -165,6 +165,25 @@ pub struct DatabasesListReply {
     /// Always null. This action returns the whole list and accepts no cursor.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub next_cursor: Option<String>,
+    /// Omitted on bound sockets and when the node has no notice.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabasesSyncNotice"))]
+    pub sync_notice: Option<DatabasesSyncNotice>,
+}
+
+/// Local cloud sync notice for an unbound database list. It contains no account identifiers or payment credentials.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct DatabasesSyncNotice {
+    /// off, payment_failed, payment_required or unavailable. Ignore unknown values.
+    pub state: String,
+    /// Earliest eligibility for deletion after continuous nonpayment, in Unix milliseconds, when known.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
+    pub billing_after_ms: Option<u64>,
 }
 
 /// create and accept. database is the owner row.

@@ -150,6 +150,10 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 impl Ledger {
+    pub(super) fn sync_enabled(&self) -> bool {
+        crate::cloud::sync_enabled(&self.home)
+    }
+
     pub(super) fn new(home: &Path, spool_acked: HashMap<String, u64>) -> Self {
         Self {
             home: home.to_owned(),

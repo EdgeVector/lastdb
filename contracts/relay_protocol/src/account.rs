@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 pub const ACCOUNT_NAME_KEY: &str = "account.name.v1";
 pub const ACCOUNT_PAGE: usize = 64;
 pub const OWNER_RECOVERY_MS: u64 = 30 * 86_400_000;
-pub const BILLING_GRACE_MS: u64 = 7 * 86_400_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +24,7 @@ pub struct AccountDatabase {
     pub sealed_name: String,
     pub state: String,
     pub delete_after_ms: u64,
+    // Advisory only. The billing service owns the verified nonpayment deadline.
     pub billing_after_ms: u64,
 }
 
@@ -86,35 +86,5 @@ impl AccountDatabasesRequest {
             _ => return Err(Refusal::invalid("action")),
         }
         Ok(())
-    }
-}
-
-/// A lapse only starts a countdown after the paid period ends. A recoverable
-/// payment failure may never authorize erasure on its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BillingRetention {
-    Hold,
-    Grace,
-    Expired,
-}
-
-/// A verified subscription event and the deadline of that same event.
-/// A missing deadline means this is a new lapse.
-#[must_use]
-pub fn billing_retention(
-    status: &str,
-    period_end_secs: u64,
-    now_ms: u64,
-    deadline_ms: u64,
-) -> BillingRetention {
-    if period_end_secs == 0 || period_end_secs > now_ms / 1000 {
-        return BillingRetention::Hold;
-    }
-    match status {
-        "unpaid" | "canceled" if deadline_ms != 0 && deadline_ms <= now_ms => {
-            BillingRetention::Expired
-        }
-        "past_due" | "unpaid" | "canceled" => BillingRetention::Grace,
-        _ => BillingRetention::Hold,
     }
 }

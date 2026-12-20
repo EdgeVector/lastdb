@@ -45,6 +45,10 @@ pub struct CloudPaymentStatusJson {
     pub can_checkout: bool,
     pub can_manage: bool,
     pub review_required: bool,
+    #[serde(default)]
+    pub payment_failed: bool,
+    #[serde(default)]
+    pub billing_after_ms: u64,
 }
 
 /// `lastdb cloud payment checkout --json` and `lastdb cloud payment portal --json`: the hosted

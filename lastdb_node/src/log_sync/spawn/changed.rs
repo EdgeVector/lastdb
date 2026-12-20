@@ -44,6 +44,17 @@ fn take_written(home: &Path) -> BTreeSet<String> {
         .collect()
 }
 
+/// One sync turn for every database, with no pause. The embedded node calls
+/// this. The daemon loop does not.
+pub async fn sync_once(host: &Arc<Host>) {
+    if !crate::cloud::sync_enabled(&host.home) {
+        return;
+    }
+    let mut retries = Retries::default();
+    let mut cached = BTreeMap::new();
+    one_turn(host, &mut cached, &mut retries, &BTreeSet::new()).await;
+}
+
 /// One sync turn like [`sync_once`], for an embedded node that keeps `versions` between turns.
 /// One `log.changed` request asks the version of every database, and a database whose version
 /// did not move since its last clean turn, with no local work, skips its turn for up to
@@ -51,6 +62,10 @@ fn take_written(home: &Path) -> BTreeSet<String> {
 ///
 /// Returns the databases whose turn ran: the ones that may have changed.
 pub async fn sync_changed(host: &Arc<Host>, versions: &mut Versions) -> Vec<String> {
+    if !crate::cloud::sync_enabled(&host.home) {
+        versions.seen.clear();
+        return Vec::new();
+    }
     let mut retries = Retries::default();
     let mut cached = BTreeMap::new();
     let observed = observe_versions(host, &mut cached).await;

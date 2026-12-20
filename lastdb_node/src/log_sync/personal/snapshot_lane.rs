@@ -102,7 +102,6 @@ pub(crate) async fn stop() {
 }
 
 /// End every active lane belonging to `home` and wait until each is gone.
-#[cfg(feature = "embedded")]
 pub(crate) async fn stop_for_home(home: &Path) {
     let prefix = home.join("log-sync");
     let tasks: Vec<JoinHandle<()>> = {

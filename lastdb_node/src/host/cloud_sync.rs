@@ -3,6 +3,7 @@
 //! Upload, download, snapshot, cleanup, and turn-wide errors are tracked independently so a
 //! successful pull never overwrites or clears an unresolved upload failure or blocked queue.
 
+mod billing;
 pub(crate) mod disk_convert;
 mod tracker;
 pub(crate) mod types;
@@ -36,6 +37,7 @@ impl CloudSyncTracker {
                 connected,
                 environment,
                 payment_hold,
+                billing: billing::Billing::default(),
                 boot_error,
                 turn_error: None,
                 personal_database_id,
@@ -248,6 +250,9 @@ impl CloudSyncTracker {
     /// exists. A database that ran no turn has no entry, and gets none here.
     pub(crate) fn attach_maintenance(&self, status: &mut CloudSyncStatus) {
         self.lock().attach_rows(&mut status.databases);
+        if !status.sync_enabled {
+            types::hide_billing(status);
+        }
     }
 
     /// The status of the node. The snapshot and the sweep at its top are the ones of the
@@ -263,11 +268,19 @@ impl CloudSyncTracker {
             .and_then(|id| guard.maintenance.get(id))
             .cloned()
             .unwrap_or_default();
+        let sync_enabled = crate::cloud::sync_enabled(&guard.home);
         cloud_sync_status(CloudSyncFacts {
             connected: guard.connected,
             environment: guard.environment.clone(),
             captures_accepted,
-            payment_hold: guard.payment_hold,
+            sync_enabled,
+            payment_hold: sync_enabled && guard.payment_hold,
+            payment_failed: sync_enabled && guard.payment_failure(),
+            billing_after_ms: guard
+                .billing
+                .after_ms
+                .filter(|_| sync_enabled && guard.payment_failure()),
+            billing_unavailable: sync_enabled && guard.unavailable(),
             last_error: guard.effective_last_error(),
             databases,
             snapshot: default.snapshot,

@@ -89,6 +89,7 @@ pub(super) async fn list(host: &Host) -> Result<DatabasesListReply, Error> {
         databases.push(describe_entry(host, entry).await);
     }
     Ok(DatabasesListReply {
+        sync_notice: host.cloud_sync.billing_notice(),
         next_cursor: None,
         databases,
     })

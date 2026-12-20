@@ -23,7 +23,9 @@ fn prepare_stop_state(host: &Host, detail: &str) -> PrepareStopReply {
         let status = database.store.db_ops().native_runtime().accepted_status();
         status.acked >= status.head
     });
-    let cloud = if !host.direct_r2 && !crate::log_sync::has_any_relay(host) {
+    let cloud = if !crate::cloud::sync_enabled(&host.home)
+        || (!host.direct_r2 && !crate::log_sync::has_any_relay(host))
+    {
         "off"
     } else if acked >= head && all_drained {
         "current"
