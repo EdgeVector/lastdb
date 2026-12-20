@@ -3,6 +3,7 @@
 //!
 //! Lock order: merge, seal, commit, publish. Only a seal changes the frozen part.
 
+use super::commit_log::timing::{Activity, Append, Step};
 use super::commit_log::{self, CommitLog, CommitLogStats, MAX_PAYLOAD};
 use super::manifest::{Manifest, RunFile};
 use super::{unpoison, RunHome, LOG};
@@ -108,6 +109,7 @@ impl RunHome {
     /// Commit sorted records with unique keys through the commit log.
     /// Each record is `(key, body, logical bytes the tombstone hides)`.
     pub(super) fn commit_logged(&self, records: LoggedRecords) -> Result<()> {
+        let mut clock = Append::start();
         let mut payload = Vec::new();
         let mut prev: &[u8] = &[];
         for (key, body, _) in &records {
@@ -121,7 +123,7 @@ impl RunHome {
             self.seal_now()?;
             return self.commit_run(&as_records(records));
         }
-        let _commit = self.commit_lock()?;
+        let commit = clock.measure(Step::Lock, || self.commit_lock())?;
         if log.is_closed() {
             return self.commit_run(&as_records(records));
         }
@@ -131,20 +133,28 @@ impl RunHome {
             .checked_add(held.mem.commits())
             .and_then(|n| n.checked_add(1))
             .ok_or_else(full)?;
-        let frame = encode_frame(&self.key, Uuid::new_v4(), ctr, &payload)?;
-        if let Err(err) = log.append(&frame, ctr) {
+        let frame = clock.measure(Step::Encode, || {
+            encode_frame(&self.key, Uuid::new_v4(), ctr, &payload)
+        })?;
+        if let Err(err) = log.append(&frame, ctr, &mut clock) {
             self.poisoned.store(true, Ordering::Release);
             return Err(err);
         }
-        let hidden = tombstone_hidden(&held, &records);
-        let found = records
-            .into_iter()
-            .map(|(key, body, _)| (key, body.map_or(Found::Tombstone, Found::Value)))
-            .collect();
-        let mut cur = self.current.write().map_err(|_| self.poisoned_lock())?;
-        let mut next = (**cur).clone();
-        next.mem.push(found, frame.len() as u64, hidden);
-        *cur = Arc::new(next);
+        clock.measure(Step::Memory, || {
+            let hidden = tombstone_hidden(&held, &records);
+            let found = records
+                .into_iter()
+                .map(|(key, body, _)| (key, body.map_or(Found::Tombstone, Found::Value)))
+                .collect();
+            let mut cur = self.current.write().map_err(|_| self.poisoned_lock())?;
+            let mut next = (**cur).clone();
+            next.mem.push(found, frame.len() as u64, hidden);
+            *cur = Arc::new(next);
+            Ok::<_, Error>(())
+        })?;
+        drop(held);
+        drop(commit);
+        clock.finish(ctr, frame.len());
         Ok(())
     }
 
@@ -200,6 +210,7 @@ impl RunHome {
         if !held.mem.has_frozen() {
             return Ok(());
         }
+        let _activity = Activity::start("seal");
         let mut writer = RunWriter::open(&self.runs_dir, &self.key, None)?;
         for (key, body) in held.mem.frozen_records() {
             writer.push(&key, body.as_deref())?;

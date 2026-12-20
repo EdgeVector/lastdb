@@ -6,6 +6,7 @@
 //! whose commits CURRENT then holds are removed.
 
 mod replay;
+pub(super) mod timing;
 pub(super) use replay::replay;
 
 use super::memory::Memory;
@@ -86,6 +87,7 @@ fn file_path(dir: &Path, seq: u64) -> PathBuf {
 /// Create one empty log file. It grows with each append; a frame cut short by a crash is the
 /// end of the file at replay. Files are not preallocated: an idle home holds no empty log bytes.
 fn create_file(dir: &Path, seq: u64, cap: u64) -> Result<LogFile> {
+    let _activity = timing::Activity::start("log_create");
     let path = file_path(dir, seq);
     let file = OpenOptions::new()
         .read(true)
@@ -145,32 +147,39 @@ impl CommitLog {
     }
 
     /// Append the frame of commit `ctr` and flush it in order. The caller holds the commit lock.
-    pub(super) fn append(&self, frame: &[u8], ctr: u64) -> Result<()> {
+    pub(super) fn append(&self, frame: &[u8], ctr: u64, clock: &mut timing::Append) -> Result<()> {
         let len = frame.len() as u64;
         let mut st = unpoison(&self.state);
         if st.active.as_ref().is_none_or(|a| a.used + len > a.cap) {
-            let min_seq = st.active.as_ref().map_or(0, |a| a.seq);
-            let fresh = match st.spare.take() {
-                Some(spare) if spare.cap >= len && spare.seq > min_seq => spare,
-                other => {
-                    st.retired.extend(other.map(|f| (f.seq, 0)));
-                    self.new_file(len.max(FILE_BYTES))?
-                }
-            };
-            if let Some(old) = st.active.replace(fresh) {
-                st.retired.push((old.seq, old.last_ctr));
-            }
+            clock.measure(timing::Step::Switch, || self.rotate(&mut st, len))?;
         }
         let active = st.active.as_mut().expect("an active log file");
         let start = Instant::now();
-        active.file.write_all_at(frame, active.used)?;
-        sync_dirty_file(&active.file)?;
+        clock.measure(timing::Step::Write, || {
+            active.file.write_all_at(frame, active.used)
+        })?;
+        clock.measure(timing::Step::Sync, || sync_dirty_file(&active.file))?;
         active.used += len;
         active.last_ctr = ctr;
         let nanos = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
         self.flushes.fetch_add(1, Ordering::Relaxed);
         self.flush_nanos.fetch_add(nanos, Ordering::Relaxed);
         self.slowest_nanos.fetch_max(nanos, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn rotate(&self, st: &mut LogState, len: u64) -> Result<()> {
+        let min_seq = st.active.as_ref().map_or(0, |a| a.seq);
+        let fresh = match st.spare.take() {
+            Some(spare) if spare.cap >= len && spare.seq > min_seq => spare,
+            other => {
+                st.retired.extend(other.map(|f| (f.seq, 0)));
+                self.new_file(len.max(FILE_BYTES))?
+            }
+        };
+        if let Some(old) = st.active.replace(fresh) {
+            st.retired.push((old.seq, old.last_ctr));
+        }
         Ok(())
     }
 
@@ -201,6 +210,7 @@ impl CommitLog {
 
     /// Send later appends to the spare file. The caller holds the commit lock.
     pub(super) fn switch_to_spare(&self) {
+        let _activity = timing::Activity::start("switch");
         let mut st = unpoison(&self.state);
         if let Some(fresh) = st.spare.take() {
             if st.active.as_ref().is_some_and(|a| fresh.seq <= a.seq) {

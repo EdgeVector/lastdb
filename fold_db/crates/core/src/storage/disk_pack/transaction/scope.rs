@@ -226,7 +226,7 @@ pub(crate) async fn scope<T, E: From<StorageError>>(
         return future.await;
     }
     let asked = Instant::now();
-    let (gate, held_from) = (runtime.enter_prepare().await, Instant::now());
+    let ((gate, sealed), held_from) = (runtime.enter_prepare().await, Instant::now());
     let gate_wait = held_from.duration_since(asked);
     let pending = Arc::new(PendingBatch::new(&runtime));
     let (read_rt, write_pend) = (Arc::clone(&runtime), Arc::clone(&pending));
@@ -296,6 +296,14 @@ pub(crate) async fn scope<T, E: From<StorageError>>(
     drop((pub_gate, gate));
     runtime.wait_for_queue(sequence).await?;
     let queue = queued.duration_since(staged).saturating_sub(pub_wait);
+    crate::storage::disk_pack::run_commit::timing::request(
+        sequence,
+        asked,
+        gate_wait,
+        sealed,
+        pub_wait,
+        staged.duration_since(held_from),
+    );
     pending
         .clock
         .add_commit_parts(queue, queued, Instant::now());

@@ -9,8 +9,9 @@ import hashlib, json, os, re, signal, sys, threading, time
 from pathlib import Path
 from statistics import median
 
+from commit_timing import capture_timing
 from node import Node, file_hash, publish_summary, save
-from phases import capture_phases, read_ops
+from phases import capture_phases, log_lines, read_snapshot
 from process_counters import counter_delta, read_counters
 from run import host_details, interrupted
 from workload import FIELDS, HASH, SCHEMA, Workload, describe, encoded, fields, key, read_rows, seed_schema
@@ -85,15 +86,16 @@ class Writers:
             rows = []
             barrier.wait(timeout=30)
             for body, request_id, numbers in jobs[client]:
-                result, elapsed, _ = self.node.call("/app/write", body, request_id=request_id)
+                transport = {}
+                result, elapsed, _ = self.node.call("/app/write", body, request_id=request_id, transport=transport)
                 Workload.validate_write(result, len(numbers))
                 rows.append({"case": name, "kind": "write", "client": client, "records": len(numbers),
                              "request_id": request_id, "request_sha256": hashlib.sha256(body).hexdigest(),
-                             "elapsed_ms": elapsed, "resident_stages_us": result.get("resident_stages_us")})
+                             "elapsed_ms": elapsed, "resident_stages_us": result.get("resident_stages_us"), **transport})
             return rows
 
         status = self.node.call("/api/status")[0]["status"]
-        ops_before = read_ops(self.node)
+        snapshot = read_snapshot(self.node, status)
         with ThreadPoolExecutor(max_workers=clients) as pool:
             futures = [pool.submit(worker, client) for client in range(clients)]
             before = {"daemon": read_counters(self.node.process.pid), "client": read_counters(os.getpid())}
@@ -116,7 +118,7 @@ class Writers:
             if cpu is None or not observation["process_identity_same"]:
                 raise ValueError(f"Missing stable {label} CPU observations")
             observation["average_cpu_cores"] = cpu / observation["elapsed_ns"]
-        coverage = capture_phases(self.node, self.node.output, name, self.sequence, rows, ops_before)
+        coverage = capture_phases(self.node, self.node.output, name, self.sequence, rows, snapshot)
         result["phase_coverage"] = coverage
         result["write_phases"] = coverage.get("write_phases")
         self.sequence += 1
@@ -163,7 +165,7 @@ def measure_home(args, label, pair):
         if pair == 2:
             node.stop()
             node.native_timing = True
-            node.environment["LASTDBD_STDIO_LOG_ROTATION"] = "0"
+            node.environment.update(LASTDB_COMMIT_TIMING="1", LASTDBD_STDIO_LOG_ROTATION="0")
             node.start()
             writes.verify()
             home["cases"].append(writes.measure("native-16", 16))
@@ -172,6 +174,8 @@ def measure_home(args, label, pair):
     finally:
         node.close()
     diagnostics(directory, home["cases"])
+    if pair == 2:
+        capture_timing(directory, [case for case in home["cases"] if case["native_timing"]])
     home["complete"] = True
     return home
 
@@ -184,19 +188,18 @@ def render_report(output):
              f"Driver: `{data['driver_revision']}`. Each fresh home has {data['records']} generated records.",
              "Six fresh homes form three alternating base/candidate pairs on this runner.",
              "Every client owns different keys in one schema and one hash.",
-             "Each case completes 2,048 single-record durable RPCs and verifies the final values.",
-             "Request phase means come from `GET /api/ops` (`write_phases`) per committed write request.",
-             "Concurrent queued requests record shared commit turn timings on each request; distinct physical commits are unreported.",
-             "Dotted sub-phases overlap their parent phase; missing instrumentation is unreported, not zero.", "",
+             "Each case completes 2,048 durable single-record updates including revision reads and verifies the final values.",
+             "Per-request phase means use aggregate changes in `/api/ops`. Dotted sub-phases overlap their parent.", "",
              "| Home / case | P95 ms | Records/s | Daemon CPU cores | Prepare mean ms | Request commit mean ms | Handler mean ms |",
              "|---|---:|---:|---:|---:|---:|---:|"]
-    ordinary, detail = {label: [] for label in ("baseline", "candidate")}, []
+    ordinary, detail, cases = {label: [] for label in ("baseline", "candidate")}, [], []
     for home in data["homes"]:
         cleanup = json.loads((output / home["directory"] / "cleanup.json").read_text())
         if not cleanup["daemon_stopped"] or not cleanup["removed"]:
             raise ValueError("A generated writer home lacks complete cleanup")
         for case in home["cases"]:
             metrics = case["metrics"]
+            cases.append((f"{home['directory']} / {case['name']}", case["phase_coverage"]))
             if case["name"] == "ordinary-16":
                 ordinary[home["label"]].append(metrics)
             fmt = lambda name: f"{val:.3f}" if (val := _phase_mean_ms(case, name)) is not None else "unreported"
@@ -214,7 +217,7 @@ def render_report(output):
         lines.append(f"| {field} | {base:.3f} | {cand:.3f} | {(cand / base - 1) * 100:+.1f}% |")
     lines.extend(["", "Speed changes remain advisory. Completion and verified uploads remain required.",
                   "Fresh homes and the focused history do not replay the full nightly workload."])
-    return "\n".join(lines + detail) + "\n"
+    return "\n".join(lines + log_lines(cases) + detail) + "\n"
 
 
 def main():
