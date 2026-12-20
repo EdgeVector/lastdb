@@ -10,7 +10,7 @@ On the affected device, run this in a terminal as the owner. If you use multiple
 lastdb cloud payment portal
 ```
 
-Open the private Stripe link printed in your terminal. Update the payment method and pay any outstanding invoice. Keep the link private. Never paste a payment link, key or recovery phrase into chat.
+Open the private link printed in your terminal within five minutes. LastDB exchanges it once and redirects you to Stripe. Older releases print the Stripe link directly. Update the payment method and pay any outstanding invoice. Keep the link private. Never paste a payment link, key or recovery phrase into chat.
 
 If your subscription already ended, start a new one with `lastdb cloud payment checkout`.
 

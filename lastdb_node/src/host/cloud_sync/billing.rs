@@ -86,7 +86,7 @@ impl CloudSyncTracker {
         headers.push(("LastDB-Cloud-Sync".into(), "payment_failed".into()));
         headers.push((
             "LastDB-Payment-Help".into(),
-            crate::cloud::PAYMENT_HELP_URL.into(),
+            crate::cloud::billing_page(state.environment.as_deref()).into(),
         ));
         if let Some(ms) = state.billing.after_ms {
             headers.push(("LastDB-Billing-After-Ms".into(), ms.to_string()));

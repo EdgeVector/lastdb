@@ -9,7 +9,7 @@ pub use enrollment::{
 };
 pub(crate) use sync_control::refresh_billing;
 pub use sync_control::{
-    set_sync_enabled, sync_enabled, PAYMENT_FAILED_MESSAGE, PAYMENT_HELP_URL,
+    billing_page, set_sync_enabled, sync_enabled, PAYMENT_FAILED_MESSAGE, PAYMENT_HELP_URL,
     PAYMENT_REQUIRED_MESSAGE,
 };
 

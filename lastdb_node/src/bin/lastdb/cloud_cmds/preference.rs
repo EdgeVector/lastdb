@@ -84,10 +84,12 @@ pub(super) fn report(
         review_required: parsed.review_required,
         billing_after_ms: parsed.billing_after_ms,
         payment_failed: failed,
-        payment_help_url: (enabled && failed).then(|| cloud::PAYMENT_HELP_URL.to_owned()),
+        payment_help_url: (enabled && failed)
+            .then(|| cloud::billing_page(Some(environment)).to_owned()),
     };
     if enabled && failed {
         crate::payment_warning::Warning {
+            page: cloud::billing_page(Some(environment)),
             after_ms: (report.billing_after_ms > 0).then_some(report.billing_after_ms),
         }
         .print();
@@ -111,4 +113,42 @@ pub(super) fn report(
     println!("Can checkout:    {}", report.can_checkout);
     println!("Can manage:      {}", report.can_manage);
     println!("Review required: {}", report.review_required);
+}
+
+/// Return false for older servers so the original authenticated Stripe route
+/// remains usable during a staged deployment.
+pub(super) fn print_portal_link(session: &account::CloudSession) -> Result<bool, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Link {
+        ticket: String,
+    }
+    let (status, body) = crate::block_on(
+        "payment portal",
+        account::exchange(
+            session,
+            reqwest::Method::POST,
+            "/api/billing/start",
+            Some(&lastdb_cloud_api::auth::EmptyRequest {}),
+        ),
+    )?;
+    if status == 404 {
+        return Ok(false);
+    }
+    if status == 409 {
+        return Err("No subscription to manage. Run 'lastdb cloud payment status' and use 'lastdb cloud payment checkout' if your subscription ended.".into());
+    }
+    if status != 200 {
+        return Err(format!(
+            "Cannot start billing (HTTP {status}). Run 'lastdb cloud payment status'."
+        ));
+    }
+    let link: Link = serde_json::from_slice(&body).map_err(|_| "Invalid billing link")?;
+    if link.ticket.len() != 64 || !link.ticket.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid billing link".into());
+    }
+    let page = cloud::billing_page(Some(session.env.as_str()));
+    eprintln!("Private link for this home. Open it within five minutes. Do not share it.");
+    println!("{page}#{}", link.ticket);
+    Ok(true)
 }
