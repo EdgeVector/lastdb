@@ -169,6 +169,7 @@ pub(super) fn verify_entry(
 
 /// What one pass saw: the newest snapshot, the entries after it, and the listing of the relay.
 pub(super) struct Seen<'a> {
+    pub(super) through: &'a [mutation_log::SnapshotThrough],
     pub(super) seq: u64,
     pub(super) manifest_blob_id: String,
     pub(super) manifest_bytes: u64,

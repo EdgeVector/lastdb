@@ -94,6 +94,14 @@ impl DatabaseSnapshot {
         rows: &[(String, T)],
     ) -> Result<Vec<Option<metadata::ReplayStamp>>, String> {
         let (home, root) = &self.record_view;
+        Self::file_stamps_at(home, root, rows)
+    }
+
+    pub(super) fn file_stamps_at<T>(
+        home: &RunHome,
+        root: &RunRoot,
+        rows: &[(String, T)],
+    ) -> Result<Vec<Option<metadata::ReplayStamp>>, String> {
         let collection = native_routing::collection_for_namespace(METADATA_NAMESPACE);
         let mut stamps = Vec::with_capacity(rows.len());
         let mut remaining = super::live_file_refs::MAX_REFERENCE_BYTES;
@@ -128,7 +136,8 @@ impl DatabaseSnapshot {
                             .map_err(|_| "invalid snapshot file metadata")
                     })
                     .transpose()?;
-                stamps.push(stamp.filter(|s| s.seq != 0));
+                let source = stamp.map(|s| s.file_source()).transpose()?;
+                stamps.push(source.filter(|s| s.seq != 0));
             }
         }
         Ok(stamps)

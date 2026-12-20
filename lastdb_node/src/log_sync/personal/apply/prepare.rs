@@ -123,6 +123,12 @@ pub(in crate::log_sync::personal) fn prepare(
             return Ok(Some("the inline file of a record is invalid"));
         }
     }
+    if change.mutation.missing_notice && matches!(change.file, RecordFile::Put(_)) {
+        if header.signer != ctx.owner_key() {
+            return Ok(Some("only an owner can repair a file"));
+        }
+        super::super::attachment_missing::protect_repair(ctx)?;
+    }
     match &change.file {
         RecordFile::Keep => {}
         RecordFile::Clear => change.mutation.file_write = Some(FileWrite::Clear),

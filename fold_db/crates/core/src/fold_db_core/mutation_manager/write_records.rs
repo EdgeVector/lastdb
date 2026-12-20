@@ -222,6 +222,12 @@ impl MutationManager {
             addrs.push(rec.address.clone());
             // Availability is conditional on an existing file. It must not
             // outrank a real file replacement or a concurrent fields edit.
+            if mutation.missing_notice && mutation.file.as_ref().is_some_and(|file| !file.missing) {
+                if let Some(stamp) = &replay {
+                    self.bind_repair(rec.address.as_str(), stamp, mutation.missing_at.as_ref())
+                        .await?;
+                }
+            }
             local_replays.push((replay.filter(|_| !mutation.missing_notice), slots, creation));
             keys.push(mutation.key_value.clone());
             changes.push(RecordChange {

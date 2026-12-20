@@ -51,13 +51,13 @@ fn same(at: Option<&ReplayStamp>, expected: Option<&ReplayStamp>) -> bool {
 }
 
 impl MutationManager {
-    async fn file_position(&self, address: &str) -> Result<Option<ReplayStamp>, SchemaError> {
+    async fn file_slot(&self, address: &str) -> Result<ReplayStamp, SchemaError> {
         Ok(self
             .db_ops
             .metadata()
             .replay_slot_winner(ReplayTarget::Record(address), FILE_SLOT)
             .await?
-            .filter(|stamp| stamp.seq != 0))
+            .unwrap_or_else(|| ReplayStamp::new(0, String::new(), "local".into(), 0)))
     }
 
     /// Only the owner's snapshot path calls this. Absence produces a
@@ -85,7 +85,9 @@ impl MutationManager {
             let Some(version) = &row.file_version else {
                 return Ok(None);
             };
-            let at = self.file_position(&address).await?;
+            let slot = self.file_slot(&address).await?;
+            let active = slot.file_source().map_err(SchemaError::InvalidData)?;
+            let at = (active.seq != 0).then_some(active);
             if !row.is_live()
                 || row.file.as_ref() != Some(&item.marker)
                 || stamp_revision(&row.stamp) != item.revision
@@ -94,7 +96,12 @@ impl MutationManager {
             {
                 return Ok(None);
             }
-            Ok::<_, SchemaError>(patch(schema_name, &row, at))
+            let target = if repair.is_some() {
+                slot.repair_target().map_err(SchemaError::InvalidData)?
+            } else {
+                at
+            };
+            Ok::<_, SchemaError>(patch(schema_name, &row, target))
         })
         .await?;
         let Some(mut update) = update else {
@@ -117,8 +124,8 @@ impl MutationManager {
                     "repair differs from missing file".into(),
                 ));
             }
-            update.missing_notice = false;
-            update.missing_at = None;
+            // Keep the availability notice and its original target. This
+            // is a new encryption position, not another user file edit.
             update.file = Some(expected);
             update.file_write = Some(write);
         }
@@ -129,31 +136,92 @@ impl MutationManager {
         }
     }
 
+    /// Called inside the same transaction as the availability change. The
+    /// old ordering coordinates continue to arbitrate edits and deletes.
+    pub(super) async fn bind_repair(
+        &self,
+        address: &str,
+        source: &ReplayStamp,
+        previous: Option<&ReplayStamp>,
+    ) -> Result<(), SchemaError> {
+        let metadata = self.db_ops.metadata();
+        let target = ReplayTarget::Record(address);
+        let slot = self.file_slot(address).await?;
+        let slot = slot
+            .with_repair_source(source, previous)
+            .map_err(SchemaError::InvalidData)?;
+        metadata
+            .stage_replay_stamps([(target, Some(FILE_SLOT), &slot)])
+            .await
+    }
+
+    // Use the same condition before looking up a remote upload and again
+    // inside the replay transaction. Covered repairs may already be retired.
+    pub(super) async fn repair_superseded(
+        &self,
+        address: &str,
+        original: Option<&ReplayStamp>,
+        stamp: &ReplayStamp,
+    ) -> Result<bool, SchemaError> {
+        let slot = self.file_slot(address).await?;
+        let target = slot.repair_target().map_err(SchemaError::InvalidData)?;
+        Ok(!same(target.as_ref(), original)
+            || slot.has_repair_source()
+                && stamp <= &slot.file_source().map_err(SchemaError::InvalidData)?)
+    }
+
     pub(super) async fn apply_missing_notice(
         &self,
         schema: &Schema,
         address: &str,
         mutation: Mutation,
+        stamp: &ReplayStamp,
     ) -> Result<(), SchemaError> {
         let Some(row) = self.replay_preimage(address).await? else {
             return Ok(());
         };
-        let at = self.file_position(address).await?;
-        if !row.is_live()
-            || row.file.as_ref().is_some_and(|m| m.missing)
-            || !matches!(mutation.file_write, Some(FileWrite::Missing))
-            || !same(at.as_ref(), mutation.missing_at.as_ref())
-        {
+        if !row.is_live() {
             return Ok(());
         }
-        let Some(mut update) = patch(&schema.name, &row, at) else {
+        let repaired = match &mutation.file_write {
+            Some(FileWrite::Missing) if !row.file.as_ref().is_some_and(|m| m.missing) => false,
+            Some(FileWrite::Deferred(_) | FileWrite::Put(_)) => true,
+            _ => return Ok(()),
+        };
+        let previous = mutation.missing_at.as_ref();
+        if repaired {
+            if self.repair_superseded(address, previous, stamp).await? {
+                return Ok(());
+            }
+        } else {
+            let active = self
+                .file_slot(address)
+                .await?
+                .file_source()
+                .map_err(SchemaError::InvalidData)?;
+            if !same((active.seq != 0).then_some(&active), previous) {
+                return Ok(());
+            }
+        }
+        let Some(mut update) = patch(&schema.name, &row, previous.cloned()) else {
             return Ok(());
         };
+        if repaired {
+            // The repair can precede the notice on a different device
+            // stream. Match the exact target even when still shown present.
+            if let Some(marker) = update.file.as_mut() {
+                marker.missing = false;
+            }
+            update.file_write = mutation.file_write;
+        }
         if update.file != mutation.file {
             return Ok(());
         }
         update.imported_written_at = row.written_at();
         self.write_record_batch(vec![update]).await?;
+        if repaired {
+            self.bind_repair(address, stamp, previous).await?;
+        }
         Ok(())
     }
 }

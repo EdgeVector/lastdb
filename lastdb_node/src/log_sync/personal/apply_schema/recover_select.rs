@@ -153,24 +153,25 @@ fn merge_same_stamp(
     stamp: ReplayStamp,
     stream_mut: Mutation,
 ) {
-    if let Some(existing) = by_stamp.get_mut(&stamp) {
-        let keep_file = (stream_mut.file_write.is_none() && existing.file_write.is_some())
-            || matches!(existing.file_write, Some(FileWrite::Missing));
-        let keep_inline = stream_mut.inline_write.is_none() && existing.inline_write.is_some();
-        let prev_file = existing.file.take();
-        let prev_file_write = existing.file_write.take();
-        let prev_inline_write = existing.inline_write.take();
-        *existing = stream_mut;
-        if keep_file {
-            existing.file = prev_file;
-            existing.file_write = prev_file_write;
+    let mut stamp = stamp;
+    let mut merged = stream_mut;
+    if let Some((snap_stamp, existing)) = by_stamp.remove_entry(&stamp) {
+        // An equal ordering stamp can carry a different binding. The
+        // snapshot has already been annotated with later repairs.
+        if existing.file_write.is_some()
+            && (merged.file_write.is_none()
+                || snap_stamp.has_repair_source()
+                || matches!(existing.file_write, Some(FileWrite::Missing)))
+        {
+            merged.file = existing.file;
+            merged.file_write = existing.file_write;
+            stamp = snap_stamp;
         }
-        if keep_inline {
-            existing.inline_write = prev_inline_write;
+        if merged.inline_write.is_none() {
+            merged.inline_write = existing.inline_write;
         }
-    } else {
-        by_stamp.insert(stamp, stream_mut);
     }
+    by_stamp.insert(stamp, merged);
 }
 
 #[derive(Default)]
@@ -334,6 +335,12 @@ pub(super) fn protect_missing(
     out: &super::recover::RecoveredRecords,
 ) -> Result<(), String> {
     if out
+        .values()
+        .flatten()
+        .any(|(stamp, _)| stamp.has_repair_source())
+    {
+        super::super::attachment_missing::protect_repair(ctx)?;
+    } else if out
         .values()
         .flatten()
         .any(|(_, m)| m.file.as_ref().is_some_and(|file| file.missing))

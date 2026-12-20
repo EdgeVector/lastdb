@@ -49,6 +49,11 @@ impl MutationManager {
             let Some(address) = self.replay_compatible_address(&schema_def, mutation) else {
                 return Ok(true);
             };
+            if mutation.missing_notice {
+                return self
+                    .repair_superseded(&address, mutation.missing_at.as_ref(), stamp)
+                    .await;
+            }
             let target = ReplayTarget::Record(&address);
             if metadata
                 .replay_winner(target)
@@ -130,12 +135,9 @@ impl MutationManager {
         stamp: &ReplayStamp,
     ) -> Result<(), SchemaError> {
         let metadata = self.db_ops.metadata();
-        if mutation.missing_notice {
-            return self.apply_missing_notice(schema, address, mutation).await;
-        }
         if let Some(write @ FileWrite::Deferred(file)) = &mutation.file_write {
             if !self.db_ops.records().format.admits_deferred(write)
-                || !file.matches_position(stamp)
+                || !file.matches_position(&stamp.file_source().map_err(SchemaError::InvalidData)?)
                 || mutation.file.as_ref() != Some(file.marker())
                 || matches!(
                     mutation.mutation_type,
@@ -147,6 +149,16 @@ impl MutationManager {
                 ));
             }
         }
+        if mutation.missing_notice {
+            return self
+                .apply_missing_notice(schema, address, mutation, stamp)
+                .await;
+        }
+        let file_stamp = stamp;
+        let ordinary = stamp
+            .has_repair_source()
+            .then(|| stamp.without_repair_source());
+        let stamp = ordinary.as_ref().unwrap_or(stamp);
         mutation.imported_written_at = Some(stamp.time_ms.saturating_mul(1_000_000));
         let target = ReplayTarget::Record(address);
         let slots = slots_of(&mutation);
@@ -190,7 +202,7 @@ impl MutationManager {
         };
         if parts.file {
             metadata
-                .accept_replay_slot(target, FILE_SLOT, stamp)
+                .accept_replay_slot(target, FILE_SLOT, file_stamp)
                 .await?;
         }
         if parts.inline {

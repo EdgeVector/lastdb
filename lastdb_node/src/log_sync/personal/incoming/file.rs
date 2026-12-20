@@ -42,6 +42,7 @@ pub(super) async fn pre_fetch(
         inline: record.inline.is_some(),
     };
     if matches!(record.file, RecordFile::Put(_))
+        && (!record.mutation.missing_notice || header.signer == ctx.owner_key())
         && is_superseded(ctx, &record.mutation, &stamp, slots).await?
     {
         return Ok(PreFetch::Skip);
@@ -153,9 +154,9 @@ pub(super) async fn fetch(
     let Change::Record(record) = change else {
         return Ok(FetchedFile::Ready(None));
     };
-    if matches!(&record.file, RecordFile::Missing(_)) && header.signer != ctx.owner_key() {
+    if record.mutation.missing_notice && header.signer != ctx.owner_key() {
         return Ok(FetchedFile::InvalidEntry(
-            "only the owner can mark a file unavailable",
+            "only the owner can change file availability",
         ));
     }
     let RecordFile::Put(marker) = &record.file else {

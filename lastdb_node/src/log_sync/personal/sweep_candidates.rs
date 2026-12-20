@@ -24,7 +24,6 @@ struct Capture<'a, 'b> {
     client: &'a RelayClient,
     head: StreamHead,
     older: bool,
-    listed: &'a BTreeMap<String, u64>,
 }
 
 /// True when `snapshot.through` covers any non-owner stream.
@@ -158,7 +157,6 @@ pub(super) async fn capture(
         client,
         head: *head,
         older: false,
-        listed,
     };
     let mut current = snapshot.clone();
     let mut candidates = Covered::default();
@@ -190,10 +188,11 @@ pub(super) async fn capture(
             &mut interrupted,
         )
         .await?;
+        candidates.resume_local(ctx, client, older.entry_id);
         let mut outstanding = None;
         super::state::resume_candidates(ctx, client, older.entry_id, &mut outstanding);
         if let Some((_, saved)) = outstanding {
-            candidates.merge(Covered::saved(ctx, client, older.entry_id, saved));
+            candidates.digests.extend(saved);
             break;
         }
         capture.head = older;
@@ -273,7 +272,7 @@ async fn add_previous_files(
     };
     let files = Manifest::read_stored(&raw).map_err(|_| "the previous manifest is invalid")?;
     validate_native(&files)?;
-    candidates.manifest(ctx, client, &files, listed).await;
+    candidates.manifest(ctx, client, &files).await;
     if interrupted.len() < super::state::MAX_CACHED_DIGESTS {
         super::super::snapshot_receipt::collect(
             ctx,
@@ -363,7 +362,7 @@ async fn scan(
                     };
                     if item.stored_through <= through.seq {
                         if capture.client.uses_named_files() {
-                            candidates.entry(capture.ctx, &item.entry, capture.listed);
+                            candidates.entry(capture.ctx, &item.entry);
                         }
                         candidates.digests.extend(
                             named_blobs(&item.entry)

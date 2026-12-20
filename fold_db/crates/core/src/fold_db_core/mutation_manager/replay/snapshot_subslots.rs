@@ -36,6 +36,28 @@ pub(super) struct SnapshotScanCtx<'a> {
     pub(super) target_manager: &'a MutationManager,
 }
 
+fn snapshot_file_stamp(
+    meta: &SnapshotRecordMeta,
+    winner: &ReplayStamp,
+    compatible: bool,
+) -> Result<Option<ReplayStamp>, SchemaError> {
+    if !compatible {
+        return Ok(meta.file.clone().filter(|s| s != winner));
+    }
+    let file = meta.file.clone().unwrap_or_else(|| winner.clone());
+    // An unsigned original still uses its previous fallback for ordering.
+    // The signed repair supplies only the position used to open its bytes.
+    if file.seq == 0 && file.time_ms == 0 && file.has_repair_source() {
+        let source = file.file_source().map_err(SchemaError::InvalidData)?;
+        let target = file.repair_target().map_err(SchemaError::InvalidData)?;
+        return winner
+            .with_repair_source(&source, target.as_ref())
+            .map(Some)
+            .map_err(SchemaError::InvalidData);
+    }
+    Ok(Some(file))
+}
+
 impl MutationManager {
     pub(super) async fn read_snapshot_record_meta(
         &self,
@@ -108,19 +130,20 @@ impl MutationManager {
         if fields_compatible && in_bounds(&w_stamp, ctx.bounds) {
             by_stamp.insert(w_stamp.clone(), template.clone());
         }
-        let f_stamp_opt = if fields_compatible {
-            Some(meta.file.clone().unwrap_or_else(|| w_stamp.clone()))
-        } else {
-            meta.file.clone().filter(|s| s != &w_stamp)
-        };
+        let f_stamp_opt = snapshot_file_stamp(&meta, &w_stamp, fields_compatible)?;
         if let Some(f_stamp) = f_stamp_opt.filter(|s| in_bounds(s, ctx.bounds)) {
             if let Some((fm, fw)) = self
                 .extract_snapshot_file(address, live, &f_stamp, &meta, ctx)
                 .await?
             {
-                let entry = by_stamp.entry(f_stamp).or_insert_with(|| template.clone());
+                // BTreeMap keeps the old key on an equal insert. The fields
+                // winner can have identical order without the file's repair binding.
+                let mut entry = by_stamp
+                    .remove(&f_stamp)
+                    .unwrap_or_else(|| template.clone());
                 entry.file = fm;
                 entry.file_write = Some(fw);
+                by_stamp.insert(f_stamp, entry);
             }
         }
         let i_stamp_opt = if fields_compatible {
@@ -169,14 +192,15 @@ impl MutationManager {
                 let records = target_manager.db_ops.records();
                 // Pre-enrollment records can have only the snapshot's local
                 // fallback stamp. Their reference is bound to this record.
-                let write = if stamp.seq == 0
+                let source = stamp.file_source().map_err(SchemaError::InvalidData)?;
+                let write = if source.seq == 0
                     && *stamp == fallback_stamp(live)
                     && marker.has_valid_hash()
                     && marker.size_bytes <= crate::storage::MAX_RECORD_FILE_BYTES
                 {
                     records.format.defer_replay_file(marker, stamp)
                 } else {
-                    records.defer_replay_file(marker, stamp)?
+                    records.defer_replay_file(marker, &source)?
                 };
                 selected.push((path, marker.clone(), stamp.clone()));
                 return Ok(Some((Some(marker.clone()), write)));

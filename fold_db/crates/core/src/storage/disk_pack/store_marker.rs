@@ -93,6 +93,12 @@ pub fn require_missing_file_reader(data: &Path) -> StorageResult<()> {
     raise_marker(data, disk_format::versions::MISSING_FILE_MIN_READER)
 }
 
+/// A repaired file can use a different upload from the edit that owns it.
+/// Older readers would use the wrong upload when opening that file.
+pub fn require_repaired_file_reader(data: &Path) -> StorageResult<()> {
+    raise_marker(data, disk_format::versions::REPAIRED_FILE_MIN_READER)
+}
+
 fn raise_marker(root: &Path, floor: u32) -> StorageResult<()> {
     // Serialize with creation and every other marker raise. Reread under
     // the lock so a concurrent ordinary open cannot lower a lazy floor.

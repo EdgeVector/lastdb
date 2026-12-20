@@ -31,83 +31,163 @@ pub(super) fn verified_marker(
     Ok(Some(marker))
 }
 
-/// An owner notice annotates only an exact earlier file. Never select the
-/// notice itself as a fields, creator or attachment winner during recovery.
+/// Owner-signed availability entries can replace a payload, but never a
+/// record or the order of its original file edit. Repairs address the original
+/// file edit and missing notices address one particular upload.
 #[derive(Default)]
 pub(super) struct Notices {
-    records: BTreeMap<String, Vec<(Option<ReplayStamp>, FileMarker)>>,
+    records: BTreeMap<String, Updates>,
+}
+
+type Position = Option<(String, String, u64)>;
+type Updates = BTreeMap<Position, Vec<(ReplayStamp, Candidate)>>;
+
+fn preferred<'a>(
+    updates: &'a Updates,
+    target: &Position,
+    marker: &FileMarker,
+    missing: bool,
+) -> Option<&'a (ReplayStamp, Candidate)> {
+    let mut wanted = marker.clone();
+    wanted.missing = missing;
+    // Candidates came from a BTreeMap in signed order.
+    updates
+        .get(target)?
+        .iter()
+        .rev()
+        .find(|(_, change)| match &change.record.file {
+            RecordFile::Put(file) | RecordFile::Missing(file) => *file == wanted,
+            _ => false,
+        })
+}
+
+fn position(stamp: &ReplayStamp) -> Position {
+    (stamp.seq != 0).then(|| (stamp.signer.clone(), stamp.stream.clone(), stamp.seq))
 }
 
 impl Notices {
-    pub(super) fn extract(entries: &mut BTreeMap<ReplayStamp, Candidate>) -> Self {
+    pub(super) fn extract(entries: &mut BTreeMap<ReplayStamp, Candidate>) -> Result<Self, String> {
         let mut notices = Self::default();
-        entries.retain(|_, candidate| {
-            let RecordFile::Missing(marker) = &candidate.record.file else {
-                return true;
-            };
-            notices
-                .records
-                .entry(candidate.digest.clone())
-                .or_default()
-                .push((candidate.record.mutation.missing_at.take(), marker.clone()));
-            false
-        });
-        if !notices.records.is_empty() {
-            for (stamp, candidate) in entries {
-                if let RecordFile::Put(marker) = &candidate.record.file {
-                    if let Some(missing) = notices.annotation(&candidate.digest, stamp, marker) {
-                        candidate.record.file = RecordFile::Missing(missing.clone());
+        let mut originals = Vec::new();
+        for (stamp, candidate) in std::mem::take(entries) {
+            let mutation = &candidate.record.mutation;
+            if mutation.missing_notice {
+                let target = mutation.missing_at.as_ref().and_then(position);
+                notices
+                    .records
+                    .entry(candidate.digest.clone())
+                    .or_default()
+                    .entry(target)
+                    .or_default()
+                    .push((stamp, candidate));
+            } else {
+                originals.push((stamp, candidate));
+            }
+        }
+        for (mut stamp, mut candidate) in originals {
+            if let RecordFile::Put(marker) = &candidate.record.file {
+                if let Some(change) = notices.annotation(&candidate.digest, &mut stamp, marker)? {
+                    candidate.record.file = change.record.file.clone();
+                    if matches!(change.record.file, RecordFile::Put(_)) {
+                        // The original fields, inline slot and creator stay at
+                        // their original stamp. Only file opening uses this header.
+                        candidate.header = change.header.clone();
+                        candidate.file_sha256.clone_from(&change.file_sha256);
+                        candidate.spooled_file.clone_from(&change.spooled_file);
+                        candidate.snapshot_covered = change.snapshot_covered;
                     }
                 }
             }
+            entries.insert(stamp, candidate);
         }
-        notices
+        Ok(notices)
     }
 
     fn annotation(
         &self,
         digest: &str,
-        stamp: &ReplayStamp,
+        stamp: &mut ReplayStamp,
         marker: &FileMarker,
-    ) -> Option<&FileMarker> {
-        let entries = self.records.get(digest)?;
-        let mut missing = marker.clone();
-        missing.missing = true;
-        entries.iter().find_map(|(target, expected)| {
-            let same = match target {
-                None => stamp.seq == 0,
-                Some(at) => {
-                    at.signer == stamp.signer && at.stream == stamp.stream && at.seq == stamp.seq
-                }
-            };
-            (same && expected == &missing).then_some(expected)
-        })
+    ) -> Result<Option<&Candidate>, String> {
+        let Some(entries) = self.records.get(digest) else {
+            return Ok(None);
+        };
+        let mut found = None;
+        let original = stamp.repair_target()?;
+        let target = original.as_ref().and_then(position);
+        if let Some((at, change)) = preferred(entries, &target, marker, false) {
+            if !stamp.has_repair_source() || at > &stamp.file_source()? {
+                *stamp = stamp.with_repair_source(at, original.as_ref())?;
+                found = Some(change);
+            }
+        }
+        let active = position(&stamp.file_source()?);
+        Ok(preferred(entries, &active, marker, true)
+            .map(|(_, change)| change)
+            .or(found))
     }
 
-    pub(super) fn annotate_snapshot(
+    pub(super) async fn annotate_snapshot(
         &self,
+        ctx: &Ctx<'_>,
+        client: &RelayClient,
         records: &mut super::recover::RecoveredRecords,
         selected: &mut Vec<(String, FileMarker, ReplayStamp)>,
-    ) {
+    ) -> Result<(), String> {
         if self.records.is_empty() {
-            return;
+            return Ok(());
         }
+        let mut replaced = std::collections::BTreeSet::new();
         for (digest, versions) in records {
             for (stamp, mutation) in versions {
-                if let Some(marker) = &mutation.file {
-                    if let Some(missing) = self.annotation(digest, stamp, marker) {
+                let Some(marker) = &mutation.file else {
+                    continue;
+                };
+                let Some(change) = self.annotation(digest, stamp, marker)? else {
+                    continue;
+                };
+                match &change.record.file {
+                    RecordFile::Missing(missing) => {
                         mutation.file = Some(missing.clone());
                         mutation.file_write = Some(FileWrite::Missing);
                     }
+                    RecordFile::Put(_) => {
+                        let mut repair = (stamp.file_source()?, change.clone());
+                        let CandidateBlob::Ready(path, remove) =
+                            fetch_candidate_blob(ctx, client, &mut repair, &[]).await?
+                        else {
+                            return Err("a recovered repair has no matching upload".into());
+                        };
+                        let ready = super::super::apply::prepare(
+                            ctx,
+                            &mut repair.1.record,
+                            &repair.1.header,
+                            path.as_deref(),
+                        );
+                        if remove {
+                            if let Some(path) = &path {
+                                let _ = disk::remove_private(path);
+                            }
+                        }
+                        if ready?.is_some() {
+                            return Err("invalid repair in schema recovery".into());
+                        }
+                        mutation.file = repair.1.record.mutation.file;
+                        mutation.file_write = repair.1.record.mutation.file_write;
+                    }
+                    _ => continue,
                 }
+                replaced.insert((digest.clone(), stamp.clone()));
             }
         }
-        // Native file keys end in record digest, writer-local stream and counter.
-        selected.retain(|(path, marker, stamp)| {
+        // Only the replaced carrier is obsolete. Keep every other signed
+        // snapshot reference and verify it in the ordinary recovery path.
+        selected.retain(|(path, _, stamp)| {
             path.rsplit(':')
                 .nth(2)
-                .is_none_or(|digest| self.annotation(digest, stamp, marker).is_none())
+                .is_none_or(|digest| !replaced.contains(&(digest.to_owned(), stamp.clone())))
         });
+        Ok(())
     }
 }
 

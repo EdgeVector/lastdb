@@ -52,22 +52,43 @@ pub(super) fn find(
     expected.existing(root, &dir)
 }
 
+/// Probe only the names from verified history. An empty store is common
+/// for linked files, and needs no scan of the database's current records.
+pub(super) fn present<'a>(
+    root: &Path,
+    names: impl Iterator<Item = &'a str>,
+) -> Result<std::collections::BTreeSet<String>, String> {
+    let mut found = std::collections::BTreeSet::new();
+    let Some(dir) = store(root, false)? else {
+        return Ok(found);
+    };
+    dir.try_lock().map_err(|_| DISK)?;
+    for name in names {
+        Hex32::from_hex(name).map_err(|_| INVALID)?;
+        if disk::entry_present(&dir, name)? {
+            found.insert(name.to_owned());
+        }
+    }
+    Ok(found)
+}
+
 /// Remove only an exact immutable attachment, never the linked file, spool,
-/// a replacement inode or even the writer's temporary file.
+/// a replacement inode or even the writer's temporary file. Return false
+/// when no such private copy was present.
 pub(super) fn retire(
     root: &Path,
     name: &str,
     digest: &str,
     len: u64,
     idle: impl FnOnce() -> bool,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let expected = Expected::new(name, digest, len)?;
     let Some(dir) = store(root, false)? else {
-        return Ok(());
+        return Ok(false);
     };
     dir.try_lock().map_err(|_| DISK)?;
     let Some(file) = open(&dir, OsStr::new(name), len)? else {
-        return Ok(());
+        return Ok(false);
     };
     file.try_lock().map_err(|_| DISK)?;
     expected.verify(&file, io::sink())?;
@@ -77,7 +98,8 @@ pub(super) fn retire(
     disk::require_mode_0700_directory(&dir, DISK)?;
     expected.checked_path(root, &dir, &file)?;
     fs::unlinkat(&dir, name, AtFlags::empty()).map_err(|_| DISK)?;
-    dir.sync_all().map_err(|_| DISK.into())
+    dir.sync_all().map_err(|_| DISK)?;
+    Ok(true)
 }
 
 fn directory(path: &Path) -> Result<File, String> {

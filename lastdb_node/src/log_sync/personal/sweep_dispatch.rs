@@ -10,7 +10,7 @@ use relay_protocol::snapshot_cleanup::{
 };
 use sha2::{Digest, Sha256};
 
-use super::{state, Counter, Ctx, HeadAt, Pass, RelayClient, Retirement, Seen, SNAPSHOT};
+use super::{state, Counter, Ctx, HeadAt, Pass, RelayClient, Seen, SNAPSHOT};
 use crate::log_sync::blob_transfer::DROP_BATCH;
 
 /// Bounded `blob.drop` calls per pass (`400` blobs) so a large backlog yields to writes and cuts.
@@ -85,7 +85,11 @@ async fn recover(ctx: &Ctx<'_>, client: &RelayClient) -> Result<BTreeMap<String,
 
 /// Counts started from the billable listing. The verified listing is only
 /// evidence of physical presence, never a basis for releasing storage.
-async fn missing(ctx: &Ctx<'_>, client: &RelayClient, seen: &Seen<'_>) -> Result<usize, String> {
+pub(super) async fn missing(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    seen: &Seen<'_>,
+) -> Result<usize, String> {
     let physical = client.snapshot_inventory(&ctx.database_id).await?.available;
     let missing = seen
         .listed
@@ -155,18 +159,10 @@ pub(super) async fn advance(
     entry: mutation_log::EntryId,
     heads: &[HeadAt],
     dead: &[String],
-    local: &mut Retirement,
 ) -> Result<Option<Pass>, String> {
     let client = counter.client;
     if !client.uses_hosted_snapshot_files() {
         return Ok(None);
-    }
-    let files = missing(ctx, client, seen).await?;
-    if files > 0 {
-        return Ok(Some(Pass::Incomplete {
-            seq: seen.seq,
-            files,
-        }));
     }
     let view = view(ctx, entry, seen.seq, heads.to_vec());
     let scope = view
@@ -205,7 +201,6 @@ pub(super) async fn advance(
             {
                 return Err("snapshot cleanup returned an unrequested removal".into());
             }
-            local.confirmed(&removed, seen.listed);
             Ok(Some(if trim.done {
                 Pass::Dropped
             } else {
@@ -234,7 +229,6 @@ pub(super) async fn drop_batches(
     seen: &Seen<'_>,
     heads: &[HeadAt],
     dead: &[String],
-    local: &mut Retirement,
 ) -> Result<Pass, String> {
     let (seq, listed) = (seen.seq, seen.listed);
     let at = HeadAt {
@@ -262,9 +256,6 @@ pub(super) async fn drop_batches(
             .blob_drop(&ctx.database_id, &at, heads, batch)
             .await?;
         let refused = answer.is_none();
-        if let Some((dropped, _)) = answer {
-            local.accepted(batch, listed, dropped);
-        }
         counter.answered(batch, answer, had_prior)?;
         if refused {
             return Ok(Pass::Refused(seq));

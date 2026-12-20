@@ -23,6 +23,7 @@ mod run_commit;
 pub(in crate::storage) mod run_node;
 pub(in crate::storage) use run_node as admit;
 mod store_marker;
+pub use store_marker::require_repaired_file_reader;
 pub use store_marker::{require_deferred_file_reader, require_missing_file_reader};
 pub(crate) mod transaction;
 mod user_data;

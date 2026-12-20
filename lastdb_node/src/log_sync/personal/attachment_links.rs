@@ -128,12 +128,23 @@ pub(super) fn lookup(
     key: &[u8; 32],
     path: &str,
     position: Option<&Position>,
+    repaired: bool,
 ) -> Result<Option<Row>, String> {
+    if repaired {
+        // An older installed index can still point to the pre-repair
+        // native seed at this same path. A verified signed repair wins.
+        if let Some(row) = signed(home, db, key, path, position)? {
+            return Ok(Some(row));
+        }
+    }
     if let Some(row) = restored(home, db, key)?
         .remove(path)
         .filter(|row| matches(row, position))
     {
         return Ok(Some(row));
+    }
+    if repaired {
+        return Ok(None);
     }
     signed(home, db, key, path, position)
 }
