@@ -203,6 +203,18 @@ pub(super) async fn complete(
                     }
                 }
             }
+            if !references.iter().any(available) {
+                if let Some(seed) =
+                    attachment_cache::seed_for(&home, &db, &key, path, &item.marker.sha256)?
+                {
+                    if !valid(&seed) {
+                        return Err(INVALID.into());
+                    }
+                    if !references.contains(&seed) {
+                        references.push(seed);
+                    }
+                }
+            }
             if let Some(at) = references.iter().position(available) {
                 current.push(references.remove(at));
             } else {

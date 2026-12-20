@@ -171,6 +171,23 @@ fn encode_file_change(
     if let Some(version) = prev {
         let path = record_file_path(record_key, version)?;
         staged.retired.insert(path.clone());
+        // A peer may have repaired the same file. Use its fresh version
+        // and signed position for cloud lookup. Only an identical marker
+        // can carry the local path over to that new version.
+        if let (Some(next), Some(old), Some(FileWrite::Deferred(file))) =
+            (next, before.and_then(|r| r.file.as_ref()), &change.write)
+        {
+            let mut expected = old.clone();
+            expected.missing = false;
+            if file.marker() == &expected {
+                staged.sidecar.ops.push(SidecarOp::Inherit {
+                    from: path.clone(),
+                    to: record_file_path(record_key, next)?,
+                    sha256: expected.sha256,
+                    size_bytes: expected.size_bytes,
+                });
+            }
+        }
         staged.sidecar.ops.push(SidecarOp::Remove(path));
     }
     let Some(version) = next else { return Ok(()) };

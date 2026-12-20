@@ -32,7 +32,7 @@ from personal_proof_read import snapshot_visible  # noqa: E402
 from personal_proof_status import snapshot_object, sweep_now  # noqa: E402
 from harness import parse_accepted_home, read_home_marker  # noqa: E402
 from record_runs import require  # noqa: E402
-from snapshot_attachments import enroll_with_link, missing, recover_original  # noqa: E402
+from personal_snapshot_attachments import enroll_with_link, missing, recover_original  # noqa: E402
 
 LATER_LAYOUT = "proof-snapshot-layout"
 KNOWN_SNAPSHOT = "proof-known-snapshot"

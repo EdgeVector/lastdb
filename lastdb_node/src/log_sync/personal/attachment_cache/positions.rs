@@ -192,6 +192,10 @@ pub(in crate::log_sync::personal) fn keep_recovered(
         }
     }
     let address = recovery_address(db, key, &row.path, position)?;
+    save(home, db, &address, row)
+}
+
+fn save(home: &Path, db: &str, address: &Address, row: &Row) -> Result<(), String> {
     let dir = directory(home, db, true)?.ok_or(DISK)?;
     let existing = dir.read(&address.name).map_err(|_| DISK)?;
     let bytes = Zeroizing::new(serde_json::to_vec(row).map_err(|_| INVALID)?);
@@ -209,4 +213,52 @@ pub(in crate::log_sync::personal) fn keep_recovered(
         &sealed,
     )
     .map_err(|_| DISK.into())
+}
+
+/// The catalog authenticates this exact local record version and digest.
+/// A saved upload target alone says nothing about remote availability.
+fn seed_address(db: &str, key: &[u8; 32], path: &str, digest: &str) -> Result<Address, String> {
+    let bound =
+        serde_json::to_vec(&("linked-snapshot-seed-v1", db, path, digest)).map_err(|_| INVALID)?;
+    Ok(Address::bound(key, bound))
+}
+
+pub(in crate::log_sync::personal) fn keep_seed(
+    home: &Path,
+    db: &str,
+    key: &[u8; 32],
+    digest: &str,
+    row: &Row,
+) -> Result<(), String> {
+    let address = seed_address(db, key, &row.path, digest)?;
+    save(home, db, &address, row)
+}
+
+pub(in crate::log_sync::personal) fn seed_for(
+    home: &Path,
+    db: &str,
+    key: &[u8; 32],
+    path: &str,
+    digest: &str,
+) -> Result<Option<Row>, String> {
+    let Some(dir) = directory(home, db, false)? else {
+        return Ok(None);
+    };
+    let address = seed_address(db, key, path, digest)?;
+    let Some(stored) = dir.read(&address.name).map_err(|_| DISK)? else {
+        return Ok(None);
+    };
+    if stored.len() > MAX_HINT {
+        return Err(INVALID.into());
+    }
+    let bytes = Zeroizing::new(open(&address.key, &address.bound, &stored).map_err(|_| INVALID)?);
+    let row: Row = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+    if row.path != path
+        || row.source.position.is_some()
+        || row.source.blob_id != row.sealed_sha256
+        || !relay_protocol::is_hex64(&row.sealed_sha256)
+    {
+        return Err(INVALID.into());
+    }
+    Ok(Some(row))
 }

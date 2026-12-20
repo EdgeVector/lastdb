@@ -280,6 +280,31 @@ pub(super) fn apply_plan_ops(
     let mut has_removals = false;
     for op in &plan.ops {
         match op {
+            SidecarOp::Inherit {
+                from,
+                to,
+                sha256,
+                size_bytes,
+            } => {
+                // Only a local link can be inherited. Never take a path
+                // from a peer. The read path verifies the actual bytes
+                // and falls back to the new signed source if necessary.
+                let Some(entry) = catalog.files.get(from).filter(|entry| {
+                    entry.removed_after_head.is_none()
+                        && &entry.blob_id == sha256
+                        && &entry.size_bytes == size_bytes
+                        && Path::new(&entry.path).is_absolute()
+                }) else {
+                    continue;
+                };
+                if catalog.files.contains_key(to) {
+                    return Err(invalid("a repaired file already has a local reference"));
+                }
+                let mut next = entry.clone();
+                next.added_after_head = Some(before_main_frontier);
+                catalog.files.insert(to.clone(), next);
+                changed = true;
+            }
             SidecarOp::Remove(key) => {
                 if let Some(entry) = catalog.files.get_mut(key) {
                     if entry.added_after_head == Some(before_main_frontier) {

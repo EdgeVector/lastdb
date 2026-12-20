@@ -3,7 +3,9 @@
 //! The snapshot publisher checks the relay inventory before accepting either.
 
 mod positions;
-pub(super) use positions::{by_position, keep_position, keep_recovered, recovered};
+pub(super) use positions::{
+    by_position, keep_position, keep_recovered, keep_seed, recovered, seed_for,
+};
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

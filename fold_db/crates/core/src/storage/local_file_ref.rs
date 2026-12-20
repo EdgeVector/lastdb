@@ -36,6 +36,12 @@ pub(crate) struct SidecarAddition {
 
 pub(crate) enum SidecarOp {
     Add(SidecarAddition),
+    Inherit {
+        from: String,
+        to: String,
+        sha256: String,
+        size_bytes: u64,
+    },
     Remove(String),
 }
 

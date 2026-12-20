@@ -205,6 +205,17 @@ pub(super) async fn finish(
                 continue;
             }
         };
+        // Save a private binding before issuing the PUT. A retry must
+        // rediscover it even if the linked source disappeared after commit.
+        if row.source.position.is_none() {
+            super::attachment_cache::keep_seed(
+                &ctx.host.home,
+                &ctx.database_id,
+                ctx.sealer.content_key(),
+                &pending.item.marker.sha256,
+                &row,
+            )?;
+        }
         let source = &row.source;
         if inventory.available.get(&source.blob_id) != Some(&source.bytes) {
             let name = inventory
