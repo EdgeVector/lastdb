@@ -21,6 +21,23 @@ Sustained diagnostics also retain the private `write_reads` event as a separate 
 Its four numeric reuse/retention counters and lifecycle bounds receive strict validation.
 The report does not infer a duration or invent phase timings for this event.
 
+## Compare the two update clients
+
+Select `compare_clients` in the manual historical comparison with `standard` or `nightly`.
+The additional `clients` job uses one verified candidate binary and its default workers.
+Four alternating pairs run the complete speed recipe. Each side has a fresh generated database.
+The baseline reads the records before editing. The candidate keeps the 256 complete point reads
+from the existing warm-up and advances them with each applied write. All requested reads
+still go to the node. Both timers include the client work and every revision read and retry.
+Compare within this job to isolate client behavior. Ordinary product comparisons use the same
+client for both program revisions and retain the existing gates and confirmation rules.
+
+The job counts physical requests, verifies the revisions of the retained records after restart
+and compares the final content of all eight databases. A separate two-writer workload edits
+different fields on 256 shared keys from independent snapshots. It times competing writes
+and verifies both edits survived restart. The artifact includes the raw timings, summary,
+client counts, readback digests and cleanup receipts.
+
 ## Cost of reading before a write
 
 On the manual historical comparison, `write_paths` adds `paths10` and `paths100` for the verified candidate with default workers.
@@ -39,7 +56,7 @@ Three alternating pairs each use a fresh 100,000-record home, one schema, one ha
 Each ordinary case completes 2,048 single-record durable writes and verifies the final values.
 The final pair records native clocks after a restart. Only ordinary runs contribute to the latency comparison.
 The summary compares median p95 and throughput and reports physical log appends separately from request phases.
-Each `*-samples.json` includes the revision reads and write RPCs involved in a logical update.
+Each `*-samples.json` includes the write RPCs and any revision reads involved in a logical update.
 All generated daemons stop and their owned homes are removed.
 Speed changes remain advisory. Required standard speed, growth, disk/delete and upload checks still run.
 The additional job uses the same source revisions and programs, without another build or local operation.
@@ -468,7 +485,7 @@ Linux runners flush much faster than a Mac; the macOS capture lane stays advisor
 Cold means a LastDB warm-set miss. The operating system file cache stays uncontrolled.
 The workflow does not claim a physical-device cold read.
 Each physical RPC measures socket dispatch through receipt of the complete response.
-Logical updates include revision reads and client work as described below.
+Logical updates include all required revision reads and client work as described below.
 Throughput includes client validation and scheduler costs. It does not prove maximum daemon throughput.
 The workload uses a closed loop. It sends each client's next request after the prior response.
 Memory samples occur every 200 ms during a case. They exclude seed and startup.
@@ -482,10 +499,15 @@ The workload has no cloud, external file blobs, or crash-recovery phase.
 
 Benchmark drivers explicitly opt into `RecordProtocol` in `node.py` (`record_protocol=True`). Operational
 proofs do not use this adapter.
-Current declarations carry explicit key definitions. Partial-edit benchmark
-workloads perform a batched client read, edit the complete record, and condition
-the replacement on its revision. The timer includes these reads, serialization,
-conflicts, and up to eight CAS retries. Physical RPC IDs and byte counts accompany
+Current declarations carry explicit key definitions. The speed and 16-writer workloads supply the complete
+records and revisions from their existing hot-key reads. Each successful replacement
+advances the record and revision together. Drafts without a supplied record use point
+reads in groups of at most 64. Disk and growth cases retain their read-first workload.
+An edit always sends a complete replacement conditioned on its revision. Only an
+edit expressed only as changed fields can be rebuilt after a revision conflict. The client fetches
+the current row and reapplies the original edit. Explicit revision conditions, creates,
+deletes and other errors never trigger that refresh. The timer includes required reads,
+merging, serialization, conflicts, and up to eight revision refreshes. Physical RPC IDs and byte counts accompany
 the sample; `client-protocol.json` retains totals.
 No payload cache, retry suppression, or write-interface compatibility path is added
 to the engine. Speed advisories and disk/completion gates retain their existing rules.

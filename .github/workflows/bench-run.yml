@@ -19,6 +19,7 @@ on:
         type: boolean
         default: false
       write_paths: {type: boolean, default: false}
+      compare_clients: {type: boolean, default: false}
       writer16:
         type: boolean
         default: false
@@ -60,10 +61,11 @@ jobs:
       fail-fast: false
       matrix:
         lane: >-
-          ${{ fromJSON(format('["disk", "growth"{0}{1}{2}]',
+          ${{ fromJSON(format('["disk", "growth"{0}{1}{2}{3}]',
               !inputs.resource_only && ', "speed", "capture"' || '',
               !inputs.resource_only && inputs.writer16 && ', "writers"' || '',
-              inputs.write_paths && ', "paths10", "paths100"' || '')) }}
+              inputs.write_paths && ', "paths10", "paths100"' || '',
+              inputs.compare_clients && ', "clients"' || '')) }}
     env:
       BENCH_PROFILE: ${{ matrix.lane == 'paths100' && 'nightly' || inputs.profile }}
       BENCH_INVESTIGATION: ${{ inputs.investigation }}
@@ -179,6 +181,13 @@ jobs:
               --output "$work"
           mkdir -p "$BENCH_OUTPUT/capture"
           cp "$work/capture-cost.json" "$BENCH_OUTPUT/capture/"
+
+      - name: Compare read-first and revision reuse with the same verified candidate
+        if: matrix.lane == 'clients'
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate }}
+          DRIVER_SHA: ${{ inputs.driver }}
+        run: timeout --signal=TERM --kill-after=120s 75m python3 driver/scripts/benchmarks/client_comparison.py
 
       - name: Compare three write paths on the verified candidate
         if: matrix.lane == 'paths10' || matrix.lane == 'paths100'

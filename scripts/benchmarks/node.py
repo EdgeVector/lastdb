@@ -26,55 +26,11 @@ from harness import (  # noqa: E402
     poll_until, read_shutdown_receipt, save_json as save, send_unix_request,
     stop_process, verify_shutdown_receipt,
 )
-import v1_records as v1  # noqa: E402
+from benchmarks.drafts import MAX_RETRIES, has_drafts, write_drafts  # noqa: E402
 from v1_records import contract  # noqa: E402
 
 CATEGORIES = ("database", "other_home")
 SIZES = ("logical_bytes", "allocated_bytes")
-
-
-def has_drafts(body):
-    """A /app/write body with a replace or delete that has no revision yet."""
-    mutations = body.get("mutations") if isinstance(body, dict) else None
-    return bool(mutations) and any(item["op"] != "create" and "revision" not in item for item in mutations)
-
-
-def fill_revisions(send, mutations):
-    """Read the current record of each replace or delete draft and fill its revision.
-
-    A replace draft carries only the changed fields; they are laid over the
-    current record. The reads are /app/read requests of at most 64 items.
-    """
-    drafts = [index for index, item in enumerate(mutations) if item["op"] != "create" and "revision" not in item]
-    reads = [v1.point(mutations[index]["schema"], mutations[index]["key"]) for index in drafts]
-    current = []
-    for start in range(0, len(reads), v1.READ_LIMIT):
-        request = contract.read_request(reads[start:start + v1.READ_LIMIT])
-        reply = v1.reply_body(send(contract.route("read")["path"], request, receipt=True))
-        for index, page in enumerate(contract.check_reply("read", 200, reply, request)["results"]):
-            if "error" in page:
-                raise RuntimeError(f"/app/read item {index}: {page['error']}")
-            current.append(page["records"])
-    filled = [dict(item) for item in mutations]
-    for index, rows in zip(drafts, current):
-        if len(rows) != 1:
-            raise RuntimeError("a benchmark replace or delete names a key that is not one record")
-        filled[index]["revision"] = rows[0]["revision"]
-        if filled[index]["op"] == "replace":
-            filled[index]["record"] = {**rows[0]["record"], **filled[index]["record"]}
-    return contract.write_request(filled)
-
-
-def write_drafts(send, mutations, on_conflict):
-    """One /app/write of drafts. The elapsed time of `send` includes the revision reads."""
-    for attempt in range(9):
-        try:
-            return send("/app/write", fill_revisions(send, mutations))
-        except RuntimeError as error:
-            if getattr(error, "status", None) != 409 or attempt == 8:
-                raise
-            on_conflict()
-    raise RuntimeError("benchmark write did not commit")
 
 
 class RecordProtocol:
@@ -86,10 +42,10 @@ class RecordProtocol:
     def status(self):
         with self.lock:
             return {"client": "benchmark /v1 write adapter", "totals": dict(self.totals),
-                    "payload_cache": False, "retry_limit": 8,
+                    "payload_cache": bool(self.totals["edits_with_rows"]), "retry_limit": MAX_RETRIES,
                     "mutation_timing_includes_all_client_work": True}
 
-    def call(self, exchange, path, body, *, transport=None, **options):
+    def call(self, exchange, path, body, *, transport=None, known_rows=None, **options):
         started, physical = time.perf_counter_ns(), []
 
         def send(route, value, **overrides):
@@ -110,7 +66,10 @@ class RecordProtocol:
                 def on_conflict():
                     with self.lock:
                         self.totals.update(conflicts=1, retries=1)
-                result = write_drafts(send, decoded["mutations"], on_conflict)
+                result = write_drafts(send, decoded, known_rows, on_conflict)
+                if known_rows is not None:
+                    with self.lock:
+                        self.totals.update(edits_with_rows=1)
             else:
                 return send(path, body)
             return result[0], (time.perf_counter_ns() - started) / 1e6, result[2]
@@ -221,7 +180,7 @@ class Node:
         return Node(self.binary, self.revision, output, version_marker=self.version_marker, **options)
 
     def call(self, path, body=None, receipt=False, request_id=None, transport=None, timeout=60, *,
-             method=None, check=True):
+             method=None, check=True, known_rows=None):
         """One owner-socket call checked against the contract. Return (reply, elapsed_ms, receipt).
 
         Pass method="POST" for a bodyless POST. check=False sends a request that breaks the
@@ -231,7 +190,9 @@ class Node:
         options = {"receipt": receipt, "request_id": request_id, "transport": transport, "timeout": timeout,
                    "method": method, "check": check}
         if self.record_protocol is not None:
-            return self.record_protocol.call(self._exchange, path, body, **options)
+            return self.record_protocol.call(self._exchange, path, body, known_rows=known_rows, **options)
+        if known_rows is not None:
+            raise ValueError("Partial edits require the record protocol")
         return self._exchange(path, body, **options)
 
     def read_version(self):
@@ -287,6 +248,9 @@ class Node:
         if status != 200:
             error = RuntimeError(f"{wire_path}: HTTP {status}: {raw[:600]!r}")
             error.status = status
+            detail = result.get("error", {}) if isinstance(result, dict) else {}
+            error.revision_conflict = (path == "/app/write" and status == 409
+                                       and detail.get("code") == "conflict" and detail.get("reason") == "revision")
             raise error
         return result, elapsed, json.loads(cost) if cost else None
 

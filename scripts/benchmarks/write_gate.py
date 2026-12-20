@@ -11,6 +11,7 @@ from statistics import median
 
 from commit_timing import capture_timing
 from node import Node, file_hash, publish_summary, save
+from benchmarks.drafts import KnownRows
 from phases import capture_phases, log_lines, read_snapshot
 from process_counters import counter_delta, read_counters
 from run import host_details, interrupted
@@ -25,6 +26,7 @@ class Writers:
     def __init__(self, node):
         self.node = node
         self.versions = {}
+        self.known = KnownRows(256)
         self.sequence = 0
 
     @staticmethod
@@ -63,6 +65,7 @@ class Writers:
             actual = {(r["key"]["hash"], r["key"]["range"]): r["record"] for r in rows}
             if len(rows) != len(selected) or actual != expected:
                 raise ValueError("A known-key read differs from the last durable write")
+            self.known.remember(SCHEMA, [r for r in rows if r["key"]["range"] >= key(RECORDS - 256)])
 
     def jobs(self, name, clients, batch, requests):
         jobs = [[] for _ in range(clients)]
@@ -88,7 +91,8 @@ class Writers:
             barrier.wait(timeout=30)
             for body, request_id, numbers in jobs[client]:
                 transport = {}
-                result, elapsed, _ = self.node.call("/app/write", body, request_id=request_id, transport=transport)
+                result, elapsed, _ = self.node.call(
+                    "/app/write", body, request_id=request_id, transport=transport, known_rows=self.known)
                 Workload.validate_write(result, len(numbers))
                 rows.append({"case": name, "kind": "write", "client": client, "records": len(numbers),
                              "request_id": request_id, "request_sha256": hashlib.sha256(body).hexdigest(),
@@ -189,7 +193,7 @@ def render_report(output):
              f"Driver: `{data['driver_revision']}`. Each fresh home has {data['records']} generated records.",
              "Six fresh homes form three alternating base/candidate pairs on this runner.",
              "Every client owns different keys in one schema and one hash.",
-             "Each case completes 2,048 durable single-record updates including revision reads and verifies the final values.",
+             "Each case completes 2,048 durable single-record updates with known revisions and verifies the final values.",
              "Per-request phase means use aggregate changes in `/api/ops`. Dotted sub-phases overlap their parent.", "",
              "| Home / case | P95 ms | Records/s | Daemon CPU cores | Prepare mean ms | Request commit mean ms | Handler mean ms |",
              "|---|---:|---:|---:|---:|---:|---:|"]

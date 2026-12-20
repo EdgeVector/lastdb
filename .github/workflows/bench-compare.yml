@@ -25,6 +25,10 @@ on:
         description: Capture native phases in a separate generated-data pass
         type: boolean
         default: false
+      compare_clients:
+        description: Compare read-first and revision reuse on the same candidate for the selected speed profile
+        type: boolean
+        default: false
       write_paths:
         description: Measure inserts, known-revision updates and read-modify-write on the candidate at 10K and 100K
         type: boolean
@@ -58,9 +62,9 @@ jobs:
       driver: ${{ steps.plan.outputs.driver }}
     steps:
       - name: Refuse incompatible measurement selections
-        if: inputs.write_paths && inputs.resource_only
+        if: (inputs.write_paths && inputs.resource_only) || (inputs.compare_clients && (inputs.resource_only || inputs.profile == 'batch-insert'))
         run: |
-          echo "::error::Write paths require speed measurements. Clear resource_only."
+          echo "::error::Write paths require speed measurements. Client comparisons require standard or nightly."
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -85,11 +89,12 @@ jobs:
       investigation: ${{ inputs.investigation }}
       writer16: ${{ inputs.writer16 }}
       write_paths: ${{ inputs.write_paths }}
+      compare_clients: ${{ inputs.compare_clients }}
       baseline_workers: ${{ inputs.baseline_workers }}
       candidate_workers: ${{ inputs.candidate_workers }}
 
   missing-write-paths:
-    if: inputs.write_paths && needs.comparison.outputs.baseline_compiled == 'false'
+    if: (inputs.write_paths || inputs.compare_clients) && needs.comparison.outputs.baseline_compiled == 'false'
     needs: comparison
     runs-on: ubuntu-24.04
     steps:
