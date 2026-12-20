@@ -14,7 +14,7 @@ use crate::storage::error::{StorageError, StorageResult};
 use crate::storage::format::metadata::{Metadata, ReplayStreamHead};
 use crate::storage::format::METADATA_NAMESPACE;
 use lastdb_model::kind_partition::exact_prefix_bounds;
-use laststore::disk_run::home::RunSnapshot;
+use laststore::disk_run::home::{RunHome, RunRoot, RunSnapshot};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -43,6 +43,7 @@ pub struct DatabaseSnapshot {
     pub heads: Vec<(String, ReplayStreamHead)>,
     marker: File,
     main: RunSnapshot,
+    file_winners: Option<(Arc<RunHome>, RunRoot)>,
     files: RunSnapshot,
     files_root: PathBuf,
     _files_stage: Option<super::files::Stage>,
@@ -182,9 +183,12 @@ impl PackRuntime {
             // machine, so the drive is flushed to the medium first.
             laststore::flush_drive(runtime.physical.path()).map_err(map)?;
             let _references = crate::storage::local_file_ref::catalog_lock(&runtime)?;
-            DatabaseSnapshot::from_roots(&runtime.physical, heads)?
-                .with_local_files(&runtime.physical, &key)
-                .map(Some)
+            let mut cut = DatabaseSnapshot::from_roots(&runtime.physical, heads)?;
+            // Pin the signed file winners under the same write gate as both
+            // snapshots. A preserved initial cut predates signed uploads.
+            let main = &runtime.physical.home;
+            cut.file_winners = Some((Arc::clone(main), main.current_root()));
+            cut.with_local_files(&runtime.physical, &key).map(Some)
         })
         .await
     }
@@ -330,6 +334,7 @@ impl DatabaseSnapshot {
             heads,
             marker,
             main: physical.home.snapshot().map_err(map)?,
+            file_winners: None,
             files: physical.cas.snapshot().map_err(map)?,
             files_root: physical.cas.path().to_path_buf(),
             _files_stage: None,

@@ -224,14 +224,14 @@ impl RelayClient {
             database_id: database_id.to_owned(),
             blob_id: blob_id.to_owned(),
             bytes: size,
-            file_name: name.map(str::to_owned),
             stage: BlobPutStage::Begin,
         };
         let response = if placement.is_some() && self.uses_hosted_log_put() {
             self.call_at::<BlobPut>(&request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
                 .await
         } else {
-            self.call_with_placement::<BlobPut>(&request, placement)
+            let header = name.map(|value| (relay_protocol::headers::FILE_NAME, value));
+            self.call_with_placement::<BlobPut>(&request, header.or(placement))
                 .await
         };
         let begin = response.map(|(answer, _)| answer).map_err(|error| {
@@ -307,7 +307,6 @@ impl RelayClient {
             database_id: database_id.to_owned(),
             blob_id: blob_id.to_owned(),
             bytes: size,
-            file_name: name.map(str::to_owned),
             stage: BlobPutStage::Commit,
         };
         if let Some(usage) = &self.usage {
@@ -317,7 +316,8 @@ impl RelayClient {
             self.call_at::<BlobPut>(&request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
                 .await
         } else {
-            self.call_tracked::<BlobPut>(&request).await
+            let header = name.map(|value| (relay_protocol::headers::FILE_NAME, value));
+            self.call_with_placement::<BlobPut>(&request, header).await
         };
         match answer {
             Ok((answer, _))

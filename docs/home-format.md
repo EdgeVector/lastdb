@@ -455,6 +455,12 @@ present before capture uses its pinned snapshot row path for the first upload.
 The device's external file path stays private. The existing native record
 store and file exports still serve application reads.
 
+An owner keeps bounded, encrypted cleanup evidence in `sweep-attachments-v1`.
+After a replacement snapshot covers a file and the relay confirms its removal,
+the owner checks a fresh listing and the retained snapshot and logs. Only a
+matching private copy can be removed. An unfinished upload or snapshot defers
+removal. Source files and the native record store remain untouched.
+
 ### Sync positions and last writer (`metadata`)
 
 | Key | Value | Purpose |

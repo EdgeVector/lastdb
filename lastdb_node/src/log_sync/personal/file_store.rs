@@ -52,6 +52,34 @@ pub(super) fn find(
     expected.existing(root, &dir)
 }
 
+/// Remove only an exact immutable attachment, never the linked file, spool,
+/// a replacement inode or even the writer's temporary file.
+pub(super) fn retire(
+    root: &Path,
+    name: &str,
+    digest: &str,
+    len: u64,
+    idle: impl FnOnce() -> bool,
+) -> Result<(), String> {
+    let expected = Expected::new(name, digest, len)?;
+    let Some(dir) = store(root, false)? else {
+        return Ok(());
+    };
+    dir.try_lock().map_err(|_| DISK)?;
+    let Some(file) = open(&dir, OsStr::new(name), len)? else {
+        return Ok(());
+    };
+    file.try_lock().map_err(|_| DISK)?;
+    expected.verify(&file, io::sink())?;
+    if !idle() || file.metadata().map_err(|_| DISK)?.mode() & 0o7777 != 0o600 {
+        return Err(CHANGED.into());
+    }
+    disk::require_mode_0700_directory(&dir, DISK)?;
+    expected.checked_path(root, &dir, &file)?;
+    fs::unlinkat(&dir, name, AtFlags::empty()).map_err(|_| DISK)?;
+    dir.sync_all().map_err(|_| DISK.into())
+}
+
 fn directory(path: &Path) -> Result<File, String> {
     let path = std::path::absolute(path).map_err(|_| DISK)?;
     let dir = disk::open_directory(&path).map_err(|_| DISK)?;

@@ -330,6 +330,10 @@ impl Cache {
             .map_err(|_| "cannot persist the snapshot retry plan".into())
     }
 
+    pub(super) fn is_pending(&self) -> bool {
+        self.path.try_exists().unwrap_or(true)
+    }
+
     pub(super) fn clear(&self) {
         if disk::remove_private(&self.path).is_err() {
             tracing::warn!(target: "lastdbd::log_sync", "could not retire the completed snapshot retry plan");

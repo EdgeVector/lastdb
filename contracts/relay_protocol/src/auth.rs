@@ -40,6 +40,17 @@ pub fn sign_request_headers(
     key: &SigningKey,
     input: &SignInput<'_>,
 ) -> [(&'static str, String); 7] {
+    sign_request_headers_with_file(key, input, None)
+}
+
+/// Sign the usual headers, binding the optional file header to this exact request.
+/// The caller sends the same value in [`headers::FILE_NAME`] alongside these headers.
+#[must_use]
+pub fn sign_request_headers_with_file(
+    key: &SigningKey,
+    input: &SignInput<'_>,
+    file_name: Option<&str>,
+) -> [(&'static str, String); 7] {
     let protocol = PROTOCOL;
     let issued_at_secs = input.issued_at_secs.to_string();
     let body_hash = hex_lower(&Sha256::digest(input.body));
@@ -54,7 +65,7 @@ pub fn sign_request_headers(
             input.nonce,
         ],
     );
-    let sig = sign(key, &labelled(&message));
+    let sig = sign(key, &labelled(&message, file_name));
     let signature = URL_SAFE_NO_PAD.encode(sig);
     [
         (headers::PROTOCOL, protocol.to_owned()),
@@ -102,11 +113,17 @@ pub fn request_host(base_url: &str) -> Option<String> {
 }
 
 /// The bytes a request signature covers: `label ‖ 0x00 ‖ message`, the Unified signing rule.
-fn labelled(message: &str) -> Vec<u8> {
+fn labelled(message: &str, file_name: Option<&str>) -> Vec<u8> {
     let mut signed = Vec::with_capacity(REQUEST_LABEL.len() + 1 + message.len());
     signed.extend_from_slice(REQUEST_LABEL.as_bytes());
     signed.push(0);
     signed.extend_from_slice(message.as_bytes());
+    if let Some(name) = file_name {
+        signed.push(b'\n');
+        signed.extend_from_slice(headers::FILE_NAME.as_bytes());
+        signed.push(b':');
+        signed.extend_from_slice(name.as_bytes());
+    }
     signed
 }
 
@@ -176,6 +193,25 @@ pub fn verify_request(
     body: &[u8],
     now_secs: u64,
 ) -> Result<VerifiedCaller, Refusal> {
+    verify_request_with_file(hdrs, host, path, body, now_secs, None)
+}
+
+/// Verify the request including the optional [`headers::FILE_NAME`] header.
+///
+/// # Errors
+///
+/// As for [`verify_request`], also rejecting a malformed filename or a different route.
+pub fn verify_request_with_file(
+    hdrs: &RequestHeaders<'_>,
+    host: &str,
+    path: &str,
+    body: &[u8],
+    now_secs: u64,
+    file_name: Option<&str>,
+) -> Result<VerifiedCaller, Refusal> {
+    if file_name.is_some_and(|name| path != crate::Route::BlobPut.path() || !is_hex64(name)) {
+        return Err(Refusal::invalid(error_fields::FILE_NAME));
+    }
     let served = PROTOCOL;
     let protocol = hdrs
         .protocol
@@ -216,7 +252,7 @@ pub fn verify_request(
         path,
         [signer, database_id, &body_hash, issued_at_secs, nonce],
     );
-    verify(&vk, &sig, &labelled(&message))
+    verify(&vk, &sig, &labelled(&message, file_name))
         .map_err(|_| Refusal::unauthorized(error_fields::SIGNATURE))?;
 
     Ok(VerifiedCaller {

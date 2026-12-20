@@ -37,9 +37,6 @@ pub struct BlobPutRequest {
     /// The length of the blob. A relay that holds a limit on one blob answers a larger begin with
     /// 400 `invalid_request`, field `bytes`.
     pub bytes: u64,
-    /// File attachments only. The opaque filename is a 64-character lowercase hex path hash.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file_name: Option<String>,
     /// Begin or commit.
     pub stage: BlobPutStage,
 }

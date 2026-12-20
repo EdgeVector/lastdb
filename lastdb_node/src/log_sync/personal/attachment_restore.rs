@@ -51,50 +51,67 @@ pub(super) async fn restore(
         None
     };
     for row in rows {
-        let source = &row.source;
-        if source.bytes == 0 || source.bytes > MAX_BYTES {
-            return Err("a snapshot file has an invalid sealed length".into());
-        }
-        // blob_get_bytes verifies the exact length and SHA-256 of the downloaded
-        // object. open_row checks that it reconstructs the expected local row.
-        let named = root.clone().zip(source.file_name.clone());
-        let local = if let Some((dir, name)) = named.clone() {
-            let id = source.blob_id.clone();
-            let len = source.bytes;
-            blocking(move || {
-                let Some(path) = file_store::find(&dir, &name, &id, len)? else {
-                    return Ok(None);
-                };
-                crate::profile::private_fs::read_limited(&path, len as usize)
-                    .map_err(|_| "cannot read the stored attachment".to_owned())
-            })
-            .await?
-        } else {
-            None
-        };
-        let downloaded = local.is_none();
-        let bytes = match local {
-            Some(bytes) => bytes,
-            None => {
-                client
-                    .blob_get_bytes(db, &source.blob_id, source.bytes)
-                    .await?
-            }
-        };
-        let database_id = db.to_owned();
-        let row_key = Zeroizing::new(*key);
+        let path = row.path.clone();
+        let sealed = verified_row(client, db, key, root.clone(), row).await?;
         builder = blocking(move || {
-            let sealed = attachment_index::open_row(&database_id, &row_key, &row, &bytes)?;
-            if let Some((dir, name)) = named.filter(|_| downloaded) {
-                file_store::keep(&dir, &name, &row.source.blob_id, &bytes)?;
-            }
-            drop(bytes);
-            builder.put(&row.path, &sealed)?;
+            builder.put(&path, &sealed)?;
             Ok(builder)
         })
         .await?;
     }
     blocking(move || builder.finish()).await
+}
+
+/// Recover the original encrypted file first. Only a verified native value
+/// can reach the typed FileStoreBuilder in the caller.
+async fn verified_row(
+    client: &RelayClient,
+    db: &str,
+    key: &[u8; 32],
+    root: Option<std::path::PathBuf>,
+    row: attachment_index::Row,
+) -> Result<Vec<u8>, String> {
+    let source = &row.source;
+    if source.bytes == 0 || source.bytes > MAX_BYTES {
+        return Err("a snapshot file has an invalid sealed length".into());
+    }
+    // blob_get_bytes verifies the exact length and SHA-256 of the downloaded
+    // object. open_row checks that it reconstructs the expected local row.
+    let named = root.zip(source.file_name.clone());
+    let local = if let Some((dir, name)) = named.clone() {
+        let id = source.blob_id.clone();
+        let len = source.bytes;
+        blocking(move || {
+            let Some(path) = file_store::find(&dir, &name, &id, len)? else {
+                return Ok(None);
+            };
+            crate::profile::private_fs::read_limited(&path, len as usize)
+                .map_err(|_| "cannot read the stored attachment".to_owned())
+        })
+        .await?
+    } else {
+        None
+    };
+    let downloaded = local.is_none();
+    let bytes = match local {
+        Some(bytes) => bytes,
+        None => {
+            client
+                .blob_get_bytes(db, &source.blob_id, source.bytes)
+                .await?
+        }
+    };
+    let database_id = db.to_owned();
+    let row_key = Zeroizing::new(*key);
+    blocking(move || {
+        let sealed = attachment_index::open_row(&database_id, &row_key, &row, &bytes)?;
+        if let Some((dir, name)) = named.filter(|_| downloaded) {
+            file_store::keep(&dir, &name, &row.source.blob_id, &bytes)?;
+        }
+        drop(bytes);
+        Ok(sealed)
+    })
+    .await
 }
 
 async fn blocking<T: Send + 'static>(

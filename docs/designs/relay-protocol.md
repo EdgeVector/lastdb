@@ -613,14 +613,20 @@ blob again to the same presigned PUT; a relay's store must take a second PUT to 
 whose first PUT was abandoned, as it must after a connection that closed.
 
 **Attachment filenames.** On a relay supporting named files, the signed
-`blob.put` begin and commit can include the same optional `file_name`. This
+`blob.put` begin and commit can include the same optional `X-LastDB-File-Name` header. This
 64-character lowercase hex string identifies the attachment version privately.
 The client derives it from the database, original signed write, schema and
 complete record key. No local path goes to the relay. Each retry can occupy a
 separate upload directory while keeping the same filename. The relay rejects
 a different name for an existing named upload. The independent `blob_id`
 remains the SHA-256 of the exact encrypted bytes. A snapshot carries the name
-inside its encrypted attachment index. Cloud logs and snapshots omit the field.
+inside its encrypted attachment index. Cloud logs and snapshots omit the header.
+
+For a named upload, the signer appends exactly
+`\nX-LastDB-File-Name:<64 lowercase hex characters>` to the message after the
+nonce on each request. Both sides use the canonical header spelling in that line.
+Adding, removing or changing the header invalidates the signature. With no header
+the signed message stays identical. Both forms use the same JSON body.
 
 **Who verifies the upload.** The relay does not read a large upload to check it. The
 `blob.put` begin answer names the presigned PUT in `upload` with `headers` that include

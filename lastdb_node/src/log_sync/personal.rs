@@ -65,6 +65,7 @@ mod attachment_index;
 mod attachment_name;
 mod attachment_publish;
 mod attachment_restore;
+mod attachment_retirement;
 mod file_store;
 mod incoming;
 mod incoming_kinds;
