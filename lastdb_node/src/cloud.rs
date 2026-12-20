@@ -1,17 +1,16 @@
 //! Account identity, saved cloud/developer credentials, and explicit backup enrollment.
 mod enrollment;
 mod sync_control;
-pub(crate) use sync_control::refresh_billing;
-pub use sync_control::{
-    set_sync_enabled, sync_enabled, PAYMENT_FAILED_MESSAGE, PAYMENT_HELP_URL,
-    PAYMENT_REQUIRED_MESSAGE,
-};
-
 pub use enrollment::{
     account_from_phrase, app_publisher_signing_key, canonical_backup_endpoint,
     encode_connected_credentials, install_usage_credentials_resolver,
     load_verified_cloud_credentials, pin_environment_from_home, recovery_device_id,
     register_native_device, seed_from_phrase, VerifiedHomeCredentials,
+};
+pub(crate) use sync_control::refresh_billing;
+pub use sync_control::{
+    set_sync_enabled, sync_enabled, PAYMENT_FAILED_MESSAGE, PAYMENT_HELP_URL,
+    PAYMENT_REQUIRED_MESSAGE,
 };
 
 use crate::offline_home::read_private_named;
