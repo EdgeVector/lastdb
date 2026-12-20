@@ -24,6 +24,7 @@ Not proven here: a stop of the daemon (not a kill) while the lane uploads. The c
 of the lane at an await, which kill -9 covers in its effect on disk and on the relay.
 """
 from pathlib import Path
+import base64
 import json
 import os
 import re
@@ -39,11 +40,13 @@ from personal_proof_steps import gamma_create
 from personal_proof_trim import blob_names, check_dropped, manifest_files
 from personal_proof_uplink import home_with_file
 
-# Keep each initial segment below the client's 30 s response budget at the
-# same slow rate. The two batches give the snapshot multiple large files.
+# Two records retain at least 288 KiB of random data after compression,
+# above the relay's slow-upload threshold. One batch still fits the client's
+# 30 s response budget at this rate, including the base64 overhead.
 LANE_BYTES_PER_SECOND = 64 * 1024
 LANE_FILE_BYTES = 500_000
-LANE_BATCH = 24
+LANE_RECORD_BYTES = 144 * 1024
+LANE_BATCH = 6
 LANE_RECORDS = 2 * LANE_BATCH
 SLOW_FILE_BYTES = 256 * 1024
 SLOW_UPLOAD_MS = 5000
@@ -151,7 +154,7 @@ def prove_lane(args):
         phrase = (w.node.home / "recovery-phrase.txt").read_text().strip()
         wait("W to upload the record with its file", w.synced_up, seconds=180)
         for start in range(0, LANE_RECORDS, LANE_BATCH):
-            w.write([gamma_create(f"body{i}", "grp-b", os.urandom(24_000).hex())
+            w.write([gamma_create(f"body{i}", "grp-b", base64.b64encode(os.urandom(LANE_RECORD_BYTES)).decode("ascii"))
                      for i in range(start, start + LANE_BATCH)])
             wait("W to upload the batch of records", w.synced_up, seconds=180)
         x.restore(phrase)

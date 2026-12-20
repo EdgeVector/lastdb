@@ -41,11 +41,25 @@ def segment_lines(blob):
     return found
 
 
+class MissingSegment(RuntimeError):
+    """A listed segment disappeared before download. Never retain the signed URL."""
+
+    def __init__(self, segment):
+        self.stream = segment["stream"]
+        self.last_seq = segment["last_seq"]
+        super().__init__(f"HTTP 404 downloading the segment through entry {self.last_seq}")
+
+
 def segment_blob(segment):
     """The bytes of a segment item's blob, fetched from its `url` with its `headers`."""
     digest = segment["blob_id"]
-    return store_download(segment["url"], segment.get("headers") or {},
-                          f"segment blob {digest[:12]}", timeout=60)
+    try:
+        return store_download(segment["url"], segment.get("headers") or {},
+                              f"segment blob {digest[:12]}", timeout=60)
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        raise MissingSegment(segment) from None
 
 
 def stored_items(directory):
