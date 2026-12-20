@@ -144,6 +144,10 @@ def main():
     data["complete"] = True
     save(output / "mixed.json", data)
     report(output, data)
+    if (os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and profile == "standard"
+            and os.environ.get("BENCH_INVESTIGATION") == "true"):
+        from observer_cost import compare
+        compare(output, data, verify)
 
 
 if __name__ == "__main__":

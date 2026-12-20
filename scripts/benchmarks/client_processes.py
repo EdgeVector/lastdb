@@ -1,4 +1,4 @@
-"""Run the same 32 mixed clients in four fresh interpreters on one CI socket."""
+"""Run the same mixed clients in four fresh interpreters on one CI socket."""
 
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -15,7 +15,7 @@ from benchmarks.drafts import KnownRows, identity
 from workload import SCHEMA, Workload, record_key
 
 
-PROCESSES, THREADS = 4, 8
+PROCESSES = 4
 
 
 class _Client(Node):
@@ -49,7 +49,7 @@ def _partitions(jobs):
                 raise ValueError("Process comparison requires single-record operations")
             if kind == "write" and owners.setdefault(numbers[0], client) != client:
                 raise ValueError("A key has more than one writer in the process comparison")
-    return [[n for n, client in owners.items() if client // THREADS == i] for i in range(PROCESSES)]
+    return [[n for n, client in owners.items() if client // (len(jobs) // PROCESSES) == i] for i in range(PROCESSES)]
 
 
 def _records(known, numbers):
@@ -72,11 +72,11 @@ def _run_group(index, endpoint, case, recipe, jobs, numbers, records, gate, resu
         gate.wait(timeout=60)
         gate.wait(timeout=30)
 
-    barrier = threading.Barrier(THREADS, action=ready)
+    barrier = threading.Barrier(len(jobs), action=ready)
     stopped = threading.Event()
-    with ThreadPoolExecutor(max_workers=THREADS) as pool:
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
         futures = [pool.submit(group.worker, items, barrier, stopped, "mixed", client)
-                   for client, items in enumerate(jobs, start=index * THREADS)]
+                   for client, items in enumerate(jobs, start=index * len(jobs))]
         rows = [sample for future in futures for sample in future.result()]
         gate.wait(timeout=180)
     # Result transfer and snapshot reconciliation happen after all four groups finish.
@@ -122,8 +122,8 @@ def _stop(children):
 
 def run_processes(work, jobs, mode):
     """Measure saturated traffic. Keep process startup and result collection outside the clock."""
-    if mode != "mixed" or len(jobs) != PROCESSES * THREADS or work.pace:
-        raise ValueError("The process comparison requires 32 unpaced mixed clients")
+    if mode != "mixed" or len(jobs) not in (4, 16, 32) or work.pace:
+        raise ValueError("The process comparison requires 4, 16 or 32 unpaced mixed clients")
     node = work.node
     if (os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
             or node.owner["pid"] != os.getpid() or not node.owner["generated_data_only"]):
@@ -131,7 +131,8 @@ def run_processes(work, jobs, mode):
     endpoint = (node.socket, node.app_api_version, node.untagged_reads,
                 node.environment.get("LASTDB_COMMIT_TIMING"), getattr(node, "joined", False))
     partitions = _partitions(jobs)
-    batches = [jobs[i:i + THREADS] for i in range(0, len(jobs), THREADS)]
+    count = len(jobs) // PROCESSES
+    batches = [jobs[i:i + count] for i in range(0, len(jobs), count)]
     context = multiprocessing.get_context("spawn")
     gate = context.Barrier(PROCESSES + 1)
     children = []
