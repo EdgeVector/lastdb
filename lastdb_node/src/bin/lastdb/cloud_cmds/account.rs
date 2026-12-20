@@ -91,6 +91,11 @@ pub(super) fn run_payment(
         } => payment_checkout(home, session, origin_app.as_deref(), *no_origin_app, *json),
         CloudPaymentCommand::Portal { json } => {
             let empty = lastdb_cloud_api::auth::EmptyRequest {};
+            // Only an explicit human portal request may mint a private link.
+            // Keep --json on the existing hosted-URL contract.
+            if !json && super::preference::print_portal_link(session)? {
+                return Ok(());
+            }
             payment_hosted_url::<PaymentsPortalRoute, _>(
                 session,
                 &HostedUrlSpec {

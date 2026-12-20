@@ -221,10 +221,7 @@ fn attach_warning(reply: &mut Document, warning: &crate::payment_warning::Warnin
     let mut notice = object([
         ("code", "payment_failed".into()),
         ("message", text.into()),
-        (
-            "payment_help_url",
-            lastdb_node::cloud::PAYMENT_HELP_URL.into(),
-        ),
+        ("payment_help_url", warning.page.into()),
         ("sync_off_command", "lastdb cloud sync off".into()),
         ("payment_command", "lastdb cloud payment portal".into()),
     ]);

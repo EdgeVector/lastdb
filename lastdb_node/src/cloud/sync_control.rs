@@ -13,10 +13,18 @@ use crate::profile::private_fs;
 // Never put an authenticated payment session URL in ordinary responses.
 macro_rules! payment_help {
     () => {
-        "https://github.com/EdgeVector/lastdb/blob/main/docs/payment.md"
+        "https://cloud.lastdb.com/billing"
     };
 }
 pub const PAYMENT_HELP_URL: &str = payment_help!();
+#[must_use]
+pub fn billing_page(environment: Option<&str>) -> &'static str {
+    if environment == Some("dev") {
+        crate::profile::endpoints::dev_billing_page().unwrap_or(PAYMENT_HELP_URL)
+    } else {
+        PAYMENT_HELP_URL
+    }
+}
 pub const PAYMENT_FAILED_MESSAGE: &str = concat!(
     "Payment failed. Cloud uploads and downloads are paused. Local changes stay queued. Cloud copies may be permanently deleted after 30 days of nonpayment. The owner can run 'lastdb cloud payment portal' to pay, or 'lastdb cloud payment checkout' if the subscription ended. Then run 'lastdb cloud payment status'. Payment help: ", payment_help!());
 pub const PAYMENT_REQUIRED_MESSAGE: &str = concat!(

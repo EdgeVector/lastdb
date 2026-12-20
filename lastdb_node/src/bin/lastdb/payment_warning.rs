@@ -1,15 +1,17 @@
 //! One local warning per interactive invocation, including commands that exec.
 use crate::{CloudAccountCommand, CloudCommand, CloudPaymentCommand, Command};
-use lastdb_node::cloud::PAYMENT_HELP_URL;
+use lastdb_node::cloud::billing_page;
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
 pub(crate) struct Warning {
     pub(crate) after_ms: Option<u64>,
+    pub(crate) page: &'static str,
 }
 
 impl Warning {
     pub(crate) fn text(&self) -> String {
+        let page = self.page;
         let deadline = crate::cloud_cmds::deletion_warning(self.after_ms);
         let risk = if deadline.is_empty() {
             " Cloud copies may be deleted after 30 days of nonpayment."
@@ -18,7 +20,7 @@ impl Warning {
         };
         format!(
             "WARNING: Payment failed. CLOUD SYNC PAUSED. Local changes stay queued.{risk}\n\
-             Fix payment: {PAYMENT_HELP_URL}\n\
+             Fix payment: {page}\n\
              Owner: run 'lastdb cloud payment portal' for this home, then 'lastdb cloud payment status'.\n\
              Stop syncing and silence reminders here: 'lastdb cloud sync off' (billing continues)."
         )
@@ -39,6 +41,7 @@ pub(super) fn status(sync: Option<&lastdb_api::StatusCloudSync>) {
     if let Some(sync) = sync.filter(|s| s.sync_enabled && s.payment_failed) {
         Warning {
             after_ms: sync.billing_after_ms,
+            page: billing_page(sync.environment.as_deref()),
         }
         .print();
     }

@@ -133,7 +133,14 @@ impl Client {
         if header("lastdb-cloud-sync")? != "payment_failed" {
             return None;
         }
+        // Accept only compiled-in origins, even when the socket was overridden.
+        let dev = lastdb_node::cloud::billing_page(Some("dev"));
         Some(crate::payment_warning::Warning {
+            page: if header("lastdb-payment-help") == Some(dev) {
+                dev
+            } else {
+                lastdb_node::cloud::PAYMENT_HELP_URL
+            },
             after_ms: header("lastdb-billing-after-ms").and_then(|v| v.parse().ok()),
         })
     }
