@@ -39,11 +39,16 @@ pub(super) struct Source {
     pub(super) position: Option<Position>,
 }
 
-#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Row {
     pub(super) path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(super) sealed_sha256: String,
+    /// Linked and deferred versions never had a native row. Bind them to
+    /// the signed record's content digest inside the encrypted index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) content_sha256: Option<String>,
     pub(super) source: Source,
 }
 
@@ -51,11 +56,11 @@ pub(super) fn digest(bytes: &[u8]) -> String {
     app_identity_crypto::hex_lower(&Sha256::digest(bytes))
 }
 
-fn binding(db: &str) -> Vec<u8> {
+pub(super) fn binding(db: &str) -> Vec<u8> {
     format!("lastdb/snapshot/attachments/v2/{db}").into_bytes()
 }
 
-fn position_data(db: &str, position: &Position) -> Result<Vec<u8>, String> {
+pub(super) fn position_data(db: &str, position: &Position) -> Result<Vec<u8>, String> {
     if position.seq == 0 {
         return Err(INVALID.into());
     }
@@ -68,6 +73,42 @@ fn position_data(db: &str, position: &Position) -> Result<Vec<u8>, String> {
         stream.as_bytes(),
         position.seq,
     ))
+}
+
+/// Open a requested file in memory. Never write a second encrypted copy
+/// simply to read a signed attachment from a record.
+pub(super) fn open_plain(
+    db: &str,
+    key: &[u8; 32],
+    row: &Row,
+    bytes: &[u8],
+    marker: &fold_db::record_value::FileMarker,
+) -> Result<Vec<u8>, String> {
+    if bytes.len() as u64 != row.source.bytes
+        || row.source.bytes > MAX_BYTES
+        || digest(bytes) != row.source.blob_id
+    {
+        return Err(INVALID.into());
+    }
+    if let Some(position) = &row.source.position {
+        let bound = position_data(db, position)?;
+        let mut plain = Zeroizing::new(open(key, &bound, bytes).map_err(|_| INVALID)?);
+        if row
+            .content_sha256
+            .as_ref()
+            .is_some_and(|s| s != &marker.sha256)
+            || plain.len() as u64 != marker.size_bytes
+            || digest(&plain) != marker.sha256
+        {
+            return Err(INVALID.into());
+        }
+        Ok(std::mem::take(&mut *plain))
+    } else {
+        if row.source.blob_id != row.sealed_sha256 {
+            return Err(INVALID.into());
+        }
+        fold_db::storage::disk_pack::snapshot::open_file_row(key, marker, bytes)
+    }
 }
 
 /// Re-create the exact encrypted native value before accepting it for a record.
@@ -86,11 +127,18 @@ pub(super) fn open_row(
     let sealed = if let Some(position) = &row.source.position {
         let bound = position_data(db, position)?;
         let plain = Zeroizing::new(open(key, &bound, bytes).map_err(|_| INVALID)?);
+        if row
+            .content_sha256
+            .as_ref()
+            .is_some_and(|s| *s != digest(&plain))
+        {
+            return Err(INVALID.into());
+        }
         seal_file_row(key, &plain)?
     } else {
         bytes.to_vec()
     };
-    if digest(&sealed) != row.sealed_sha256 {
+    if row.content_sha256.is_none() && digest(&sealed) != row.sealed_sha256 {
         return Err(INVALID.into());
     }
     Ok(sealed)
@@ -101,10 +149,18 @@ fn references<'a>(db: &str, rows: &'a [Row]) -> Result<BTreeMap<&'a str, &'a Row
     let mut previous = None;
     for row in rows {
         let source = &row.source;
-        if !FileStoreBuilder::supports_path(&row.path)
+        let valid_digest = match &row.content_sha256 {
+            Some(sha) => {
+                row.sealed_sha256.is_empty()
+                    && source.position.is_some()
+                    && relay_protocol::is_hex64(sha)
+            }
+            None => mutation_log::Hex32::from_hex(&row.sealed_sha256).is_ok(),
+        };
+        if !valid_digest
+            || !FileStoreBuilder::supports_path(&row.path)
             || previous.is_some_and(|p: &str| p >= row.path.as_str())
             || !(disk_format::versions::ENVELOPE_OVERHEAD..=MAX_BYTES).contains(&source.bytes)
-            || mutation_log::Hex32::from_hex(&row.sealed_sha256).is_err()
             || mutation_log::Hex32::from_hex(&source.blob_id).is_err()
             || source
                 .file_name
@@ -123,7 +179,9 @@ fn references<'a>(db: &str, rows: &'a [Row]) -> Result<BTreeMap<&'a str, &'a Row
         if result
             .insert(source.blob_id.as_str(), row)
             .is_some_and(|other| {
-                other.source != row.source || other.sealed_sha256 != row.sealed_sha256
+                other.source != row.source
+                    || other.sealed_sha256 != row.sealed_sha256
+                    || other.content_sha256 != row.content_sha256
             })
         {
             return Err(INVALID.into());

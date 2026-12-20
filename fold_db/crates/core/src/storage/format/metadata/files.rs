@@ -197,6 +197,14 @@ fn encode_file_change(
             Ok(())
         }
         Some(FileWrite::LocalPath(_)) => Err(schema_inv("local file ref differs from marker")),
+        Some(FileWrite::Deferred(file)) => {
+            // The record and replay winner are durable in this transaction.
+            // Retire the old version above without creating a native file row.
+            if !issuer.admit_deferred(&file) || file.marker() != marker {
+                return Err(schema_inv("foreign or mismatched deferred file reference"));
+            }
+            Ok(())
+        }
         Some(FileWrite::Clear) | None => {
             Err(schema_inv("selected file needs payload or local ref"))
         }

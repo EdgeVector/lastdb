@@ -14,7 +14,7 @@ use crate::db_operations::record_store::RecordChange;
 use crate::db_operations::{DbOperations, RecordDeleteLedgerEntry};
 use crate::schema::types::operations::MutationType;
 use crate::schema::types::schema::DeclarativeSchemaType;
-use crate::schema::types::{KeyValue, Mutation, Schema};
+use crate::schema::types::{FileWrite, KeyValue, Mutation, Schema};
 use crate::schema::{SchemaCore, SchemaError};
 use crate::storage::disk_backup::accepted;
 use crate::storage::disk_pack::transaction;
@@ -84,6 +84,23 @@ impl MutationManager {
     }
 
     pub async fn write_mutations_receipt(
+        &self,
+        mutations: Vec<Mutation>,
+    ) -> Result<ResidentCommitReceipt, SchemaError> {
+        // Even inside a replay transaction the public local-write API cannot
+        // install a reference that skipped the signed entry's winner checks.
+        if mutations
+            .iter()
+            .any(|m| matches!(m.file_write, Some(FileWrite::Deferred(_))))
+        {
+            return Err(SchemaError::InvalidData(
+                "a local write cannot defer an attachment".into(),
+            ));
+        }
+        self.write_record_batch(mutations).await
+    }
+
+    async fn write_record_batch(
         &self,
         mutations: Vec<Mutation>,
     ) -> Result<ResidentCommitReceipt, SchemaError> {

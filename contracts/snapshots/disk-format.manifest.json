@@ -4819,21 +4819,22 @@
   "versions": {
     "ACCEPTED_BODY_VERSION": 1,
     "ACCEPTED_HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d34300a",
-      "utf8": "format=40\n"
+      "hex": "666f726d61743d34310a",
+      "utf8": "format=41\n"
     },
     "APP_GRANTS_VERSION": 2,
     "AT_REST_ENC_BINARY_PREFIX": "ENB:",
     "CAS_DELETE_INTENT_VERSION": 1,
     "CHANGES_KEEP": 250000,
+    "DEFERRED_FILE_MIN_READER": 41,
     "ENVELOPE_NONCE_SIZE": 12,
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 40,
+    "HOME_FORMAT": 41,
     "HOME_FORMAT_BYTES": {
-      "hex": "7772697465723d34300a6d696e5f7265616465723d34300a",
-      "utf8": "writer=40\nmin_reader=40\n"
+      "hex": "7772697465723d34310a6d696e5f7265616465723d34300a",
+      "utf8": "writer=41\nmin_reader=40\n"
     },
     "HOME_MARKER_MAX_BYTES": 4096,
     "HOME_MIN_READER": 40,

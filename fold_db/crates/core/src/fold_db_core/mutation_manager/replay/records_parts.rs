@@ -38,7 +38,7 @@ impl MutationManager {
             && parts.file
             && matches!(
                 mutation.file_write,
-                Some(FileWrite::Put(_) | FileWrite::LocalPath(_))
+                Some(FileWrite::Put(_) | FileWrite::LocalPath(_) | FileWrite::Deferred(_))
             );
         let puts_inline = !deletes
             && parts.inline
@@ -157,7 +157,7 @@ impl MutationManager {
             live.map_or(CasExpectation::Absent, |current| CasExpectation::Revision {
                 revision: lastdb_model::record_value::stamp_revision(&current.stamp),
             });
-        self.write_mutations_receipt(vec![mutation]).await?;
+        self.write_record_batch(vec![mutation]).await?;
         Ok(())
     }
 }

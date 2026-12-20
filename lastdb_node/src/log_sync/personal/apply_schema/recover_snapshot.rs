@@ -29,7 +29,10 @@ pub(super) struct SnapshotQuery<'a> {
 }
 
 pub(super) fn has_snapshot_stream(ctx: &Ctx<'_>, streams: &[RelayStream]) -> bool {
-    let snap_stream = SnapshotStream::from_ctx(ctx);
+    let snap_stream = SnapshotStream {
+        defer_files: false,
+        ..SnapshotStream::from_ctx(ctx)
+    };
     streams
         .iter()
         .any(|s| s.is(snap_stream.node_hex, snap_stream.device_hex) && s.head_seq > 0)
@@ -47,7 +50,10 @@ pub(super) async fn collect_from_snapshot(
     if !has_snapshot_stream(ctx, streams) {
         return Ok((BTreeMap::new(), BTreeMap::new()));
     }
-    let snap_stream = SnapshotStream::from_ctx(ctx);
+    let snap_stream = SnapshotStream {
+        defer_files: false,
+        ..SnapshotStream::from_ctx(ctx)
+    };
     let incoming_dir = ctx
         .host
         .home

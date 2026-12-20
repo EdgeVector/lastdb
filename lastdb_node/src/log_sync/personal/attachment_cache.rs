@@ -1,6 +1,11 @@
-//! Local hints from a native file row to its position-bound upload. A missing hint
-//! costs one upload. The snapshot publisher still checks the relay inventory.
+//! Save an authenticated reference to each confirmed named upload before
+//! releasing its spool. Older uploads use best-effort native row hints.
+//! The snapshot publisher checks the relay inventory before accepting either.
 
+mod positions;
+pub(super) use positions::{by_position, keep_position};
+
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use fold_db::crypto::unified::{derive, open, seal};
@@ -9,7 +14,8 @@ use mutation_log::{EntryHeader, Hex32, SealOpener, SignedEntry};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-use super::attachment_index::{Position, Source};
+use super::attachment_index::{Position, Source, MAX_BYTES};
+use super::attachment_name::Transfer;
 use super::{files, outgoing::Batch, snapshot_state::file_of, Ctx};
 use crate::personal_seal::Sealer;
 use crate::profile::private_fs as disk;
@@ -41,12 +47,21 @@ pub(super) async fn lookup(
     ctx: &Ctx<'_>,
     sealed_sha256: &str,
     position: Option<&Position>,
+    named: bool,
 ) -> Option<Source> {
     let digest = Hex32::from_hex(sealed_sha256).ok()?;
     let position = position.cloned();
-    let dir = file_of(&ctx.host.home, &ctx.database_id, DIRECTORY);
+    let home = ctx.host.home.clone();
+    let db = ctx.database_id.clone();
+    let dir = file_of(&home, &db, DIRECTORY);
+    let secret = Zeroizing::new(*ctx.sealer.content_key());
     let key = derive(ctx.sealer.content_key(), DIRECTORY, ctx.database.as_bytes());
     tokio::task::spawn_blocking(move || {
+        if let Some(expected) = position.as_ref().filter(|_| named) {
+            if let Ok(Some((_, source))) = by_position(&home, &db, &secret, expected) {
+                return Some(source);
+            }
+        }
         let read = |id: Hex32| -> Option<Source> {
             let stored = disk::read_limited(&path(&dir, id), MAX_HINT).ok()??;
             let bytes = open(&key, id.as_bytes(), &stored).ok()?;
@@ -143,9 +158,14 @@ pub(super) fn received(
     Ok(())
 }
 
-/// Capture signs the native digest for an owned row. A linked file has no
-/// native row until snapshot creation, so only that case needs to compute it.
-fn native_digest(sealer: &Sealer, entry: &SignedEntry, sealed: Vec<u8>) -> Option<Hex32> {
+/// A named upload retains the signed plaintext digest and the transfer digest.
+/// Only the legacy snapshot path needs a reconstructed native checksum.
+fn file_digest(
+    sealer: &Sealer,
+    entry: &SignedEntry,
+    sealed: Vec<u8>,
+    named: bool,
+) -> Option<Hex32> {
     let SignedEntry::Data { header, body } = entry else {
         return None;
     };
@@ -155,13 +175,33 @@ fn native_digest(sealer: &Sealer, entry: &SignedEntry, sealed: Vec<u8>) -> Optio
     if file.cleared || file.size?.checked_add(files::ENVELOPE_OVERHEAD)? != sealed.len() as u64 {
         return None;
     }
-    if let Some(id) = file.sealed_sha256.as_deref() {
-        return Hex32::from_hex(id).ok();
+    if !named {
+        if let Some(id) = file.sealed_sha256.as_deref() {
+            return Hex32::from_hex(id).ok();
+        }
     }
     let plain = Zeroizing::new(sealer.open(header, &sealed)?);
     drop(sealed);
+    if file.content_sha256.as_deref()? != files::sha256_hex(&plain) {
+        return None;
+    }
+    if named {
+        return Hex32::from_hex(file.content_sha256.as_deref()?).ok();
+    }
     let row = seal_file_row(sealer.content_key(), &plain).ok()?;
     Some(Hex32::from_bytes(Sha256::digest(row).into()))
+}
+
+fn sent_digest(sealer: &Sealer, entry: &SignedEntry, transfer: &Transfer) -> Option<Hex32> {
+    let file = &transfer.file;
+    if !(files::ENVELOPE_OVERHEAD..=MAX_BYTES).contains(&file.bytes) {
+        return None;
+    }
+    let sealed = disk::read_limited(&file.path, file.bytes as usize).ok()??;
+    if sealed.len() as u64 != file.bytes || files::sha256_hex(&sealed) != file.sha256 {
+        return None;
+    }
+    file_digest(sealer, entry, sealed, transfer.name.is_some())
 }
 
 /// The sender's spool retires its sealed files immediately after this batch.
@@ -169,9 +209,13 @@ fn native_digest(sealer: &Sealer, entry: &SignedEntry, sealed: Vec<u8>) -> Optio
 pub(super) async fn sent(
     ctx: &Ctx<'_>,
     batch: &Batch,
-    sources: &[fold_db::storage::disk_backup::accepted::EntryFile],
-) {
-    let dir = file_of(&ctx.host.home, &ctx.database_id, DIRECTORY);
+    sources: &[Transfer],
+    mut confirmed: HashSet<String>,
+) -> Result<(), String> {
+    const INVALID: &str = "cannot verify the confirmed file from its spool";
+    let home = ctx.host.home.clone();
+    let db = ctx.database_id.clone();
+    let dir = file_of(&home, &db, DIRECTORY);
     let sealer = ctx.sealer.clone();
     let pending: Vec<_> = batch
         .entries
@@ -180,18 +224,36 @@ pub(super) async fn sent(
         .cloned()
         .zip(sources.iter().cloned())
         .collect();
-    let _ = tokio::task::spawn_blocking(move || {
-        for (entry, file) in pending {
-            if file.bytes > fold_db::storage::MAX_RECORD_FILE_BYTES + files::ENVELOPE_OVERHEAD {
+    let required = !confirmed.is_empty();
+    let result = tokio::task::spawn_blocking(move || {
+        for (entry, transfer) in pending {
+            if let Some(name) = &transfer.name {
+                if !confirmed.remove(name) {
+                    // A previous upload of this entry was already trimmed.
+                    continue;
+                }
+                let digest = sent_digest(&sealer, &entry, &transfer).ok_or(INVALID)?;
+                if transfer.linked {
+                    super::attachment_links::protect(&crate::host::owned::Tables::data_dir(
+                        &home, &db,
+                    ))?;
+                }
+                let header = entry.header();
+                let source = Source {
+                    blob_id: transfer.file.sha256,
+                    bytes: transfer.file.bytes,
+                    file_name: transfer.name,
+                    position: Some(Position {
+                        signer: header.signer.to_hex(),
+                        stream: header.stream.to_hex(),
+                        seq: header.seq,
+                    }),
+                };
+                keep_position(&home, &db, sealer.content_key(), &digest.to_hex(), &source)?;
                 continue;
             }
-            let Ok(Some(sealed)) = disk::read_limited(&file.path, file.bytes as usize) else {
-                continue;
-            };
-            if sealed.len() as u64 != file.bytes || files::sha256_hex(&sealed) != file.sha256 {
-                continue;
-            }
-            if let Some(digest) = native_digest(&sealer, &entry, sealed) {
+            if let Some(digest) = sent_digest(&sealer, &entry, &transfer) {
+                let file = transfer.file;
                 let name = file
                     .path
                     .file_name()
@@ -209,6 +271,14 @@ pub(super) async fn sent(
                 );
             }
         }
+        if !confirmed.is_empty() {
+            return Err(INVALID.to_owned());
+        }
+        Ok(())
     })
     .await;
+    if required {
+        result.map_err(|_| "the file confirmation worker stopped")??;
+    }
+    Ok(())
 }

@@ -99,7 +99,7 @@ impl Inventory {
         if existing.is_none() {
             let mut hint = self.hints.remove(&key).filter(usable);
             if hint.is_none() && (!named || position.is_some()) {
-                hint = attachment_cache::lookup(ctx, &sha, position.as_ref())
+                hint = attachment_cache::lookup(ctx, &sha, position.as_ref(), named)
                     .await
                     .filter(usable);
             }
@@ -107,6 +107,7 @@ impl Inventory {
                 let proof = Row {
                     path: path.clone(),
                     sealed_sha256: sha.clone(),
+                    content_sha256: None,
                     source,
                 };
                 if let Some(bytes) = client
@@ -170,6 +171,7 @@ impl Inventory {
         self.push(Row {
             path,
             sealed_sha256: sha,
+            content_sha256: None,
             source,
         })
     }
@@ -198,10 +200,10 @@ pub(super) async fn prepare(
     cut: DatabaseSnapshot,
     head: Option<&mutation_log::SnapshotBody>,
     files: &mut Vec<FileEntry>,
-    linked: bool,
+    links: super::attachment_links::Cut,
     pending: Option<&mut super::snapshot_pending::Plan>,
 ) -> Result<(DatabaseSnapshot, Publication), String> {
-    if !linked {
+    if !links.linked {
         return Ok((cut, Publication::default()));
     }
     progress(ctx, "checking attachment references".into());
@@ -240,6 +242,16 @@ pub(super) async fn prepare(
         );
     }
     let cut = reader.finish().await?;
+    if let Some(live) = links.live {
+        inventory.rows = super::attachment_links::complete(
+            ctx,
+            live,
+            inventory.rows,
+            prior.0.clone(),
+            inventory.held,
+        )
+        .await?;
+    }
     let reuse = if prior.0 == inventory.rows && !prior.1.is_empty() {
         prior
     } else {

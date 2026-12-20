@@ -21,13 +21,14 @@ use crate::storage::disk_pack::{
     record_warm::WarmRecordRead, transaction, PackReadScope, PackRuntime,
 };
 use crate::storage::format::{
+    metadata::ReplayStamp,
     read::ReadStore,
     records::{self as format, RecordAddress, RecordFormat},
 };
 use lastdb_model::{
     field_key_codec::FieldKeyCodec,
     record_space::{record_hash_prefix, record_space_uuid},
-    record_value::StoredRecord,
+    record_value::{FileMarker, StoredRecord},
 };
 use std::future::Future;
 use std::pin::Pin;
@@ -285,6 +286,29 @@ impl RecordStore {
         media_type: Option<String>,
     ) -> Result<FileWrite, FoldDbError> {
         self.format.seal_record_file(plaintext, name, media_type)
+    }
+
+    /// Prepare a file slot for a verified incoming entry. The caller must
+    /// persist the authenticated download reference before applying the entry.
+    /// Only the matching replay can install the marker without local bytes.
+    pub fn defer_replay_file(
+        &self,
+        marker: &FileMarker,
+        stamp: &ReplayStamp,
+    ) -> Result<FileWrite, SchemaError> {
+        let valid_id =
+            |id: &str| id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if !marker.has_valid_hash()
+            || marker.size_bytes > crate::storage::MAX_RECORD_FILE_BYTES
+            || stamp.seq == 0
+            || !valid_id(&stamp.signer)
+            || !valid_id(&stamp.stream)
+        {
+            return Err(invalid(
+                "invalid deferred attachment marker or replay position",
+            ));
+        }
+        Ok(self.format.defer_replay_file(marker, stamp))
     }
 
     pub async fn reference_local_file(

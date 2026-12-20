@@ -76,14 +76,14 @@ pub(super) fn attach_inline(
 }
 
 pub(super) async fn read_original(
+    host: &crate::host::Host,
+    database_id: &str,
     store: &FoldDB,
     schema: &str,
     key: &KeyValue,
 ) -> Result<Vec<u8>, String> {
-    if let Some((_, bytes)) = store
-        .record_file_owned_bytes(schema, key)
-        .await
-        .map_err(|error| error.to_string())?
+    if let Some((_, bytes, _)) =
+        crate::log_sync::read_attachment(host, database_id, store, schema, key, None, true).await?
     {
         return Ok(bytes);
     }

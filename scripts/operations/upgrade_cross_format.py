@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-format upgrade refusal proof: a previous-format home refuses a new-format build."""
+"""Run the refusal operation only for incompatible home formats."""
 import os
 from pathlib import Path
 import shutil
@@ -36,12 +36,12 @@ def accepted_home(daemon: Path) -> tuple[int, int]:
 def needs_cross_format_refuse(previous_daemon: Path, candidate_daemon: Path) -> bool:
     """True when the candidate must not open a home the previous build wrote.
 
-    A raise of `min_reader` above the previous build's format (the writer of a home it
-    creates), or a different format number, is a `lastdb home` move — not an upgrade.
+    The previous daemon creates an ordinary home. Apply the same two bounds
+    as the updater. Compatible writer changes must continue and restore it.
     """
-    prev_format, _prev_min = accepted_home(previous_daemon)
+    prev_format, prev_min = accepted_home(previous_daemon)
     cand_format, cand_min = accepted_home(candidate_daemon)
-    return cand_format != prev_format or cand_min > prev_format
+    return cand_format < prev_min or cand_min > prev_format
 
 
 def _version_of(folder: Path) -> str:

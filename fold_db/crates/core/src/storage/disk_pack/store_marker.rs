@@ -2,15 +2,18 @@
 //! and the local `home-format` file (the home marker: a writer format and a minimum reader
 //! format, `disk_format::versions::HomeMarker`), and the refusal of a retired home.
 
-use super::run_node::{bad_admission, open_nofollow_read};
+use super::run_node::{bad_admission, open_nofollow_read, open_private_write};
 use super::{StorageError, StorageResult};
 use crate::storage::format::{
     HOME_FORMAT, HOME_FORMAT_FILE, HOME_MIN_READER, LAYOUT_FILE, RECORD_PROFILE,
     RETIRED_NODE_MARKER, RETIRED_SHARED_DIR, STAGED_HOME_FORMAT_FILE,
 };
-use disk_format::versions::{read_home_marker, HOME_MARKER_MAX_BYTES};
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use disk_format::versions::{
+    read_home_marker, HomeMarker, DEFERRED_FILE_MIN_READER, HOME_MARKER_MAX_BYTES,
+};
+use std::fs;
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 fn refuse_retired_home(root: &Path) -> StorageResult<()> {
@@ -40,15 +43,7 @@ fn read_marker(path: &Path, what: &str) -> StorageResult<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Admit the home marker of a store this build opens, and raise it to this build.
-///
-/// The marker states a writer format and a minimum reader format. This build opens the home
-/// when its own [`HOME_FORMAT`] is at least the minimum reader format; an older build that is
-/// still a reader of the home (a rollback) opens it too. On open the marker is raised to
-/// `writer = max(writer, HOME_FORMAT)` and `min_reader = max(min_reader, HOME_MIN_READER)`
-/// with a staged write and a rename; nothing lowers either number. The file is local to the
-/// home; a snapshot never holds it.
-pub(super) fn require_home_format(root: &Path) -> StorageResult<()> {
+fn admitted_marker(root: &Path) -> StorageResult<(HomeMarker, Vec<u8>)> {
     refuse_retired_home(root)?;
     let bytes = read_marker(&root.join(HOME_FORMAT_FILE), "home format file")?;
     let Some(marker) = read_home_marker(&bytes) else {
@@ -73,19 +68,66 @@ pub(super) fn require_home_format(root: &Path) -> StorageResult<()> {
             marker.writer
         )));
     }
-    let raised = marker.after_open();
+    Ok((marker, bytes))
+}
+
+/// Ordinary homes retain their existing minimum reader. A newly created
+/// store already has this build's marker and holds the creation lock.
+pub(super) fn require_home_format(root: &Path) -> StorageResult<()> {
+    let (marker, _) = admitted_marker(root)?;
+    if marker != marker.after_open() {
+        raise_marker(root, HOME_MIN_READER)?;
+    }
+    Ok(())
+}
+
+/// Require a reader that accounts for remote-only attachments. The caller
+/// owns the open database or its private staging directory and must wait for
+/// success before applying a deferred write or installing a lazy restore.
+pub fn require_deferred_file_reader(data: &Path) -> StorageResult<()> {
+    raise_marker(data, DEFERRED_FILE_MIN_READER)
+}
+
+fn raise_marker(root: &Path, floor: u32) -> StorageResult<()> {
+    // Serialize with creation and every other marker raise. Reread under
+    // the lock so a concurrent ordinary open cannot lower a lazy floor.
+    let folder = open_nofollow_read(root)?;
+    let directory = folder.metadata()?;
+    if !directory.is_dir() {
+        return Err(bad_admission("the database directory is invalid"));
+    }
+    folder.try_lock().map_err(|error| {
+        bad_admission(&format!("cannot lock the home marker for update: {error}"))
+    })?;
+    let (marker, bytes) = admitted_marker(root)?;
+    read_stopped_node_profile(root)?;
+    let mut raised = marker.after_open();
+    raised.min_reader = raised.min_reader.max(floor);
     if raised != marker {
+        let mut next = raised.to_bytes();
+        // The marker grammar requires canonical decimal lines. Preserve
+        // every optional line supplied by a newer compatible writer.
+        next.extend_from_slice(&bytes[marker.to_bytes().len()..]);
+        if next.len() > HOME_MARKER_MAX_BYTES {
+            return Err(bad_admission("the home marker exceeds its size limit"));
+        }
         let staged = root.join(STAGED_HOME_FORMAT_FILE);
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&staged)?;
-        file.write_all(&raised.to_bytes())?;
+        match fs::symlink_metadata(&staged) {
+            Ok(meta) if meta.is_file() && meta.nlink() == 1 && meta.uid() == directory.uid() => {
+                fs::remove_file(&staged)?;
+            }
+            Ok(_) => return Err(bad_admission("unsafe staged home marker")),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        let mut file = open_private_write(&staged, true)?;
+        file.write_all(&next)?;
         file.sync_all()?;
         fs::rename(&staged, root.join(HOME_FORMAT_FILE))?;
-        File::open(root)?.sync_all()?;
     }
+    // Also finish the fence on retry after a successful rename whose
+    // directory sync failed. No deferred record can precede this flush.
+    folder.sync_all()?;
     Ok(())
 }
 

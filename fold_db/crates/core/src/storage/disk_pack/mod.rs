@@ -23,6 +23,7 @@ mod run_commit;
 pub(in crate::storage) mod run_node;
 pub(in crate::storage) use run_node as admit;
 mod store_marker;
+pub use store_marker::require_deferred_file_reader;
 pub(crate) mod transaction;
 mod user_data;
 pub use user_data::path_holds_user_data;

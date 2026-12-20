@@ -2,8 +2,8 @@
 //! of each shared database this node owns, and the proposals of each replica.
 //!
 //! A commit spools a signed entry and its sealed file together. After grant
-//! checks, relays supporting named files get the same bytes from a staged
-//! path. The sender uploads the files before their entries, confirms them
+//! checks, relays supporting named files get staged owned files and linked
+//! files directly from the spool. The sender uploads before append, confirms
 //! again after append to handle concurrent sweeps, then advances the head
 //! and retires the acknowledged spool entries.
 //!
@@ -343,18 +343,9 @@ async fn finish(
     if member_segments {
         shared_send::authorize_segments(ctx, &batch.entries).await?;
     }
-    let staged;
-    let sources = if !batch.files.is_empty() && client.uses_named_files() {
-        staged = super::attachment_name::stage(ctx, batch).await?;
-        &staged
-    } else {
-        &batch.files
-    };
-    let files: Vec<_> = sources
-        .iter()
-        .map(|f| (f.sha256.as_str(), f.path.as_path()))
-        .collect();
-    send::send_batch(
+    let sources = super::attachment_name::stage(ctx, batch, client.uses_named_files()).await?;
+    let files: Vec<_> = sources.iter().map(|source| source.upload()).collect();
+    let confirmed = send::send_batch(
         client,
         &ctx.database_id,
         &batch.entries,
@@ -366,8 +357,8 @@ async fn finish(
         },
     )
     .await?;
-    if owner && !batch.files.is_empty() {
-        super::attachment_cache::sent(ctx, batch, sources).await;
+    if !confirmed.is_empty() || (owner && !sources.is_empty()) {
+        super::attachment_cache::sent(ctx, batch, &sources, confirmed).await?;
     }
     let last = batch.entries.last().ok_or("a batch holds no entry")?;
     *relay_head = (*relay_head).max(last.header().seq);
