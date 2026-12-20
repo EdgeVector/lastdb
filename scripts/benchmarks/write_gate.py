@@ -14,6 +14,7 @@ from node import Node, file_hash, publish_summary, save
 from phases import capture_phases, log_lines, read_snapshot
 from process_counters import counter_delta, read_counters
 from run import host_details, interrupted
+from writer_volume import compare_volumes, volume_summary
 from workload import FIELDS, HASH, SCHEMA, Workload, describe, encoded, fields, key, read_rows, seed_schema
 import v1_records as v1
 
@@ -149,11 +150,11 @@ def _phase_mean_ms(case, name):
     return None
 
 
-def measure_home(args, label, pair):
+def measure_home(args, label, pair, *, temporary_directory=None):
     revision, binary = getattr(args, f"{label}_revision"), getattr(args, label)
     directory = args.output / f"pair-{pair}-{label}"
     directory.mkdir()
-    node = Node(binary, revision, directory,
+    node = Node(binary, revision, directory, temporary_directory=temporary_directory,
                 environment={"LASTDBD_STDIO_LOG_ROTATION": "1"}, record_protocol=True)
     home = {"label": label, "pair": pair, "revision": revision,
             "directory": directory.name, "complete": False, "cases": []}
@@ -217,7 +218,7 @@ def render_report(output):
         lines.append(f"| {field} | {base:.3f} | {cand:.3f} | {(cand / base - 1) * 100:+.1f}% |")
     lines.extend(["", "Speed changes remain advisory. Completion and verified uploads remain required.",
                   "Fresh homes and the focused history do not replay the full nightly workload."])
-    return "\n".join(lines + log_lines(cases) + detail) + "\n"
+    return "\n".join(lines + log_lines(cases) + volume_summary(output) + detail) + "\n"
 
 
 def main():
@@ -261,6 +262,8 @@ def main():
                 print(json.dumps({"pair": pair, "version": label}), flush=True)
                 manifest["homes"].append(measure_home(args, label, pair))
                 save(args.output / "write-gate.json", manifest)
+        if os.environ.get("BENCH_INVESTIGATION") == "true":
+            compare_volumes(args, programs["candidate"], measure_home)
         manifest["complete"] = True
     except BaseException as error:
         manifest["error"] = f"{type(error).__name__}: {error}"

@@ -34,6 +34,13 @@ All generated daemons stop and their owned homes are removed.
 Speed changes remain advisory. Required standard speed, growth, disk/delete and upload checks still run.
 The additional job uses the same source revisions and programs, without another build or local operation.
 
+Select both `writer16` and `investigation` for a separate storage comparison after the six homes.
+On hosted Linux runners with a second mounted block disk, the candidate program repeats three
+alternating pairs on `/tmp` and `/mnt` with the same durability policy. The job records the devices,
+verified program, clocks and cleanup under `writers/volume-control`. It reports an unavailable
+comparison when the runner lacks a second disk or scratch space. Distinct virtual disks do
+not guarantee distinct physical media. These extra cases never enter the ordinary speed result.
+
 The current 16-writer measurement is `write_gate.py`. The optional comparison is the `writer16` job above.
 
 The `LastDB benchmarks` workflow checks each PR update and merge group.
