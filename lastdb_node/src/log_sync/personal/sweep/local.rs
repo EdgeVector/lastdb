@@ -125,25 +125,22 @@ pub(super) async fn after_sync(ctx: &Ctx<'_>, client: &RelayClient, streams: &[R
             .get_mut(&scope)
             .filter(|p| p.head == listed.head_entry_id)
         {
-            match result {
-                Ok((next, deferred)) => {
-                    progress.next = next;
-                    if progress.next.is_none() {
-                        progress.failures = 0;
-                    }
-                    if deferred {
-                        progress.retry =
-                            !retrying && progress.next.is_none() && progress.deferred_at.is_none();
-                        progress.deferred_at.get_or_insert(frontier);
-                    }
+            if let Ok((next, deferred)) = result {
+                progress.next = next;
+                if progress.next.is_none() {
+                    progress.failures = 0;
                 }
-                Err(_) => {
-                    // A failed page consumed its cursor. Start over on a later
-                    // ordinary turn, even if no new snapshot is published.
-                    let delay = Duration::from_secs(10 << progress.failures);
-                    progress.failures = (progress.failures + 1).min(5);
-                    progress.failed_until = Some(Instant::now() + delay);
+                if deferred {
+                    progress.retry =
+                        !retrying && progress.next.is_none() && progress.deferred_at.is_none();
+                    progress.deferred_at.get_or_insert(frontier);
                 }
+            } else {
+                // A failed page consumed its cursor. Start over on a later
+                // ordinary turn, even if no new snapshot is published.
+                let delay = Duration::from_secs(10 << progress.failures);
+                progress.failures = (progress.failures + 1).min(5);
+                progress.failed_until = Some(Instant::now() + delay);
             }
         }
     }
