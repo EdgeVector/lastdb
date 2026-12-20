@@ -102,8 +102,12 @@ impl MutationManager {
     }
 
     pub(super) fn group_write_keys(
-        mutations: &[Mutation],
+        mutations: &mut [Mutation],
+        keys: Vec<KeyValue>,
     ) -> Result<Vec<(String, Vec<usize>)>, SchemaError> {
+        for (mutation, key) in mutations.iter_mut().zip(keys) {
+            mutation.key_value = key;
+        }
         let mut grouped: Vec<(String, Vec<usize>)> = Vec::new();
         let mut seen = HashMap::new();
         for (idx, mutation) in mutations.iter().enumerate() {

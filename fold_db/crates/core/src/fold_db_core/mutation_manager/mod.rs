@@ -137,10 +137,7 @@ impl MutationManager {
         fill_local_writer(&self.writer_id, &mut mutations)?;
         // Only request data is needed for these steps. A previous commit can
         // still be syncing while we prepare the canonical groups.
-        for (mutation, key) in mutations.iter_mut().zip(keys) {
-            mutation.key_value = key;
-        }
-        let grouped = Self::group_write_keys(&mutations);
+        let grouped = Self::group_write_keys(&mut mutations, keys);
         let explicit_ms: Vec<Option<u64>> = mutations
             .iter()
             .map(|m| m.imported_written_at.map(|ns| ns / 1_000_000))
