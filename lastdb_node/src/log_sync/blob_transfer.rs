@@ -95,6 +95,34 @@ impl RelayClient {
         self.put_file(database_id, blob_id, file, None, name).await
     }
 
+    /// Stream a linked file's encrypted spool before acknowledging its write.
+    pub(super) async fn blob_put_named(
+        &self,
+        database_id: &str,
+        blob_id: &str,
+        source: &Path,
+        name: &str,
+    ) -> Result<(), String> {
+        if !self.uses_named_files() || !relay_protocol::is_hex64(name) {
+            return Err("invalid linked file upload".into());
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(source)
+            .await
+            .map_err(|_| "cannot open the linked file upload")?;
+        let metadata = file
+            .metadata()
+            .await
+            .map_err(|_| "cannot check the linked file upload")?;
+        if !crate::offline_home::is_private_file(&metadata) {
+            return Err("linked file upload is not private".into());
+        }
+        self.put_file(database_id, blob_id, file, None, Some(name))
+            .await
+    }
+
     /// Snapshot files are already open. Record attachments use the default placement.
     pub(super) async fn put_snapshot_file(
         &self,

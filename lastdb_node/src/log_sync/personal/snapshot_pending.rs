@@ -140,8 +140,9 @@ pub(super) async fn prepare(
     head: Option<&mutation_log::SnapshotBody>,
     through: &[SnapshotThrough],
     mut files: Vec<manifest::FileEntry>,
-    linked: bool,
+    links: super::attachment_links::Cut,
 ) -> Result<(DatabaseSnapshot, Prepared), String> {
+    let linked = links.linked;
     let cache = Cache::new(ctx, client);
     let db = ctx.database_id.clone();
     let key = Zeroizing::new(*ctx.sealer.content_key());
@@ -155,7 +156,7 @@ pub(super) async fn prepare(
     let recovery =
         recovery_inventory::include(ctx, client, head, &mut files, pending.as_ref()).await?;
     let (cut, attachments) =
-        attachment_publish::prepare(ctx, client, cut, head, &mut files, linked, pending.as_mut())
+        attachment_publish::prepare(ctx, client, cut, head, &mut files, links, pending.as_mut())
             .await?;
     let mut list = manifest::for_publication(files, linked)?;
     let mut receipt = Vec::new();

@@ -8,7 +8,7 @@
 use super::creator::MergedEntry;
 use super::saved_fields::{as_mutation, has_file, resolve_saved_inline, saved_from_mutation};
 use super::{slots_of, MutationManager};
-use crate::schema::types::{Mutation, MutationType, Schema};
+use crate::schema::types::{FileWrite, Mutation, MutationType, Schema};
 use crate::schema::{SchemaError, SchemaState};
 use crate::storage::disk_pack::transaction;
 use crate::storage::format::metadata::{ReplayStamp, ReplayTarget, FILE_SLOT, INLINE_SLOT};
@@ -130,6 +130,20 @@ impl MutationManager {
         stamp: &ReplayStamp,
     ) -> Result<(), SchemaError> {
         let metadata = self.db_ops.metadata();
+        if let Some(write @ FileWrite::Deferred(file)) = &mutation.file_write {
+            if !self.db_ops.records().format.admits_deferred(write)
+                || !file.matches_position(stamp)
+                || mutation.file.as_ref() != Some(file.marker())
+                || matches!(
+                    mutation.mutation_type,
+                    MutationType::Delete | MutationType::Purge
+                )
+            {
+                return Err(SchemaError::InvalidData(
+                    "deferred attachment does not match its replay entry".into(),
+                ));
+            }
+        }
         mutation.imported_written_at = Some(stamp.time_ms.saturating_mul(1_000_000));
         let target = ReplayTarget::Record(address);
         let slots = slots_of(&mutation);

@@ -56,6 +56,16 @@ pub(super) fn for_change(
 /// The spool has verified the signed frame and its identity. Authenticate the
 /// encrypted change before deriving a name for the file it names.
 pub(super) fn for_entry(sealer: &Sealer, entry: &SignedEntry) -> Result<String, String> {
+    Ok(address(sealer, entry)?.name)
+}
+
+struct Address {
+    name: String,
+    linked: bool,
+    bytes: u64,
+}
+
+fn address(sealer: &Sealer, entry: &SignedEntry) -> Result<Address, String> {
     let SignedEntry::Data { header, body } = entry else {
         return Err(INVALID.into());
     };
@@ -67,7 +77,26 @@ pub(super) fn for_entry(sealer: &Sealer, entry: &SignedEntry) -> Result<String, 
     let Change::Record(change) = accepted_body::classify(&accepted)? else {
         return Err(INVALID.into());
     };
-    for_change(sealer, header, &change)
+    let file = accepted.file.as_ref().ok_or(INVALID)?;
+    let bytes = file
+        .size
+        .and_then(|size| size.checked_add(super::files::ENVELOPE_OVERHEAD))
+        .filter(|len| *len <= super::attachment_index::MAX_BYTES)
+        .ok_or(INVALID)?;
+    if file
+        .sealed_sha256
+        .as_deref()
+        .is_some_and(|sha| !relay_protocol::is_hex64(sha))
+    {
+        return Err(INVALID.into());
+    }
+    // Capture signs the native sealed row digest for an owned file only.
+    // A linked write has a marker and encrypted transfer, but no native row.
+    Ok(Address {
+        name: for_change(sealer, header, &change)?,
+        linked: file.sealed_sha256.is_none(),
+        bytes,
+    })
 }
 
 /// A pre-capture row has no signed write. Its address comes from the native
@@ -107,9 +136,41 @@ pub(super) fn ensure_root(home: &Path, database_id: &str) -> Result<PathBuf, Str
     Ok(snapshot_state::dir(home, database_id))
 }
 
-/// Stage in spool order, including distinct versions with identical bytes.
-/// Leave the original spool intact until relay acknowledgement.
-pub(super) async fn stage(ctx: &Ctx<'_>, batch: &Batch) -> Result<Vec<EntryFile>, String> {
+#[derive(Clone)]
+pub(super) struct Transfer {
+    pub(super) file: EntryFile,
+    pub(super) linked_name: Option<String>,
+}
+
+impl Transfer {
+    pub(super) fn upload(&self) -> crate::log_sync::send::UploadFile<'_> {
+        crate::log_sync::send::UploadFile {
+            blob_id: &self.file.sha256,
+            path: &self.file.path,
+            name: self.linked_name.as_deref(),
+        }
+    }
+}
+
+/// Stage owned files in spool order. Stream a linked file straight from the
+/// sealed spool, keeping the external link as its only permanent local copy.
+pub(super) async fn stage(
+    ctx: &Ctx<'_>,
+    batch: &Batch,
+    named: bool,
+) -> Result<Vec<Transfer>, String> {
+    let mut files: Vec<_> = batch
+        .files
+        .iter()
+        .cloned()
+        .map(|file| Transfer {
+            file,
+            linked_name: None,
+        })
+        .collect();
+    if !named || files.is_empty() {
+        return Ok(files);
+    }
     let home = ctx.host.home.clone();
     let database_id = ctx.database_id.clone();
     let sealer = ctx.sealer.clone();
@@ -119,21 +180,29 @@ pub(super) async fn stage(ctx: &Ctx<'_>, batch: &Batch) -> Result<Vec<EntryFile>
         .filter(|entry| matches!(entry, SignedEntry::Data { body, .. } if body.file.is_some()))
         .cloned()
         .collect();
-    let mut files = batch.files.clone();
     tokio::task::spawn_blocking(move || {
         if entries.len() != files.len() {
             return Err(MISMATCH.to_owned());
         }
         let root = ensure_root(&home, &database_id)?;
-        for (entry, file) in entries.iter().zip(&mut files) {
+        for (entry, transfer) in entries.iter().zip(&mut files) {
+            let file = &mut transfer.file;
             let SignedEntry::Data { body, .. } = entry else {
                 return Err(MISMATCH.into());
             };
             if body.file.as_ref().ok_or(MISMATCH)?.to_hex() != file.sha256 {
                 return Err(MISMATCH.into());
             }
-            let name = for_entry(&sealer, entry)?;
-            file.path = file_store::stage(&root, &name, &file.path, &file.sha256, file.bytes)?;
+            let address = address(&sealer, entry)?;
+            if address.bytes != file.bytes {
+                return Err(MISMATCH.into());
+            }
+            if address.linked {
+                transfer.linked_name = Some(address.name);
+            } else {
+                file.path =
+                    file_store::stage(&root, &address.name, &file.path, &file.sha256, file.bytes)?;
+            }
         }
         Ok(files)
     })

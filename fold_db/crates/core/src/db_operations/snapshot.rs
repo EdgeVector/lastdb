@@ -12,6 +12,16 @@ impl DbOperations {
             .await
     }
 
+    /// Pin the record and file roots without rereading external files. Callers
+    /// must resolve every live file reference before publishing this cut.
+    pub async fn capture_synced_snapshot_for_refs(
+        &self,
+    ) -> StorageResult<Option<DatabaseSnapshot>> {
+        self.runtime
+            .capture_synced_snapshot_for_refs(self.record_store.node_key.clone())
+            .await
+    }
+
     /// Preserve the files of a home that held data before it began to capture writes, as the
     /// cut of its first snapshot. See [`crate::storage::disk_pack::PackRuntime::begin_first_snapshot`].
     pub async fn begin_first_snapshot(&self) -> StorageResult<()> {

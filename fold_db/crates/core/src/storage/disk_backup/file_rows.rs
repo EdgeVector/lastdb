@@ -10,7 +10,8 @@ use crate::storage::format::{
 use disk_format::versions::{ENVELOPE_VERSION, MIN_ENVELOPE_SIZE};
 use lastdb_model::field_key_id::is_canonical_field_key_id;
 use lastdb_model::portable_mutation::StreamId;
-use laststore::disk_run::home::{HomeMutation, ReadBudget, RunHome};
+use lastdb_model::record_value::FileMarker;
+use laststore::disk_run::home::{HomeMutation, ReadBudget, RunHome, RunRoot};
 use laststore::disk_run::MAX_RUN_VALUE_BYTES;
 use laststore::space::{reserve_space, SpacePolicy};
 use sha2::{Digest, Sha256};
@@ -27,9 +28,18 @@ pub fn seal_file_row(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
         .map_err(|error| error.to_string())
 }
 
+/// Authenticate and open an existing native attachment against its record.
+pub fn open_file_row(
+    key: &[u8; 32],
+    marker: &FileMarker,
+    sealed: &[u8],
+) -> Result<Vec<u8>, String> {
+    metadata::decrypt_file_row(key, marker, sealed).map_err(|error| error.to_string())
+}
+
 impl DatabaseSnapshot {
-    /// Visit every live sealed attachment once in storage-key order. Linked
-    /// files are already sealed in this cut. Never reopen their source paths.
+    /// Visit resident sealed rows in storage-key order. Reference-only
+    /// captures may also have live records without a resident file row.
     pub fn visit_file_rows(
         &self,
         content_key: &[u8; 32],
@@ -37,7 +47,9 @@ impl DatabaseSnapshot {
     ) -> Result<(), String> {
         let (home, _stage) = files::open_pinned(&self.files_root, &self.files, content_key)
             .map_err(|error| error.to_string())?;
-        visit_rows(&home, None, |path, sealed, _| visit(path, sealed))
+        visit_rows(&home, &home.current_root(), None, |path, sealed, _| {
+            visit(path, sealed)
+        })
     }
 
     /// Include the original signed file write, even when subsequent writes
@@ -49,21 +61,23 @@ impl DatabaseSnapshot {
     ) -> Result<(), String> {
         let (home, _stage) = files::open_pinned(&self.files_root, &self.files, content_key)
             .map_err(|error| error.to_string())?;
-        visit_rows(&home, Some(self), visit)
+        visit_rows(&home, &home.current_root(), Some(self), visit)
     }
 
     /// record_file_path and ReplayTarget::Record use the same SHA-256 of
     /// the canonical record address. The tail of the native path is a local
     /// changes-list position and can differ on every replica.
-    fn file_stamps(
+    pub(super) fn file_stamps<T>(
         &self,
-        rows: &[(String, Vec<u8>)],
+        rows: &[(String, T)],
     ) -> Result<Vec<Option<metadata::ReplayStamp>>, String> {
-        let Some((home, root)) = &self.file_winners else {
+        if self.initial_cas.is_some() {
             return Ok(vec![None; rows.len()]);
-        };
+        }
+        let (home, root) = &self.record_view;
         let collection = native_routing::collection_for_namespace(METADATA_NAMESPACE);
         let mut stamps = Vec::with_capacity(rows.len());
+        let mut remaining = super::live_file_refs::MAX_REFERENCE_BYTES;
         for batch in rows.chunks(128) {
             let mut coords = Vec::with_capacity(batch.len());
             for (path, _) in batch {
@@ -87,9 +101,14 @@ impl DatabaseSnapshot {
             for value in values {
                 let stamp = value
                     .map_err(|e| e.to_string())?
-                    .map(|bytes| serde_json::from_slice::<metadata::ReplayStamp>(&bytes))
-                    .transpose()
-                    .map_err(|_| "invalid snapshot file metadata")?;
+                    .map(|bytes| {
+                        remaining = remaining
+                            .checked_sub(bytes.len())
+                            .ok_or("snapshot file metadata exceeds its size limit")?;
+                        serde_json::from_slice::<metadata::ReplayStamp>(&bytes)
+                            .map_err(|_| "invalid snapshot file metadata")
+                    })
+                    .transpose()?;
                 stamps.push(stamp.filter(|s| s.seq != 0));
             }
         }
@@ -137,18 +156,42 @@ fn validate_row(last: &str, path: &str, sealed: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Before relying exclusively on staged bytes, require a one-to-one
+/// correspondence with the files named by records in the same first cut.
+pub(super) fn verify_initial(
+    home: &RunHome,
+    root: &RunRoot,
+    rows: &[(String, FileMarker)],
+) -> Result<(), String> {
+    const MISMATCH: &str = "the first snapshot's files differ from its live records";
+    let mut expected = rows.iter();
+    visit_rows(home, root, None, |path, sealed, _| {
+        let (key, marker) = expected.next().ok_or(MISMATCH)?;
+        if path != key
+            || sealed.len() as u64 != marker.size_bytes + disk_format::versions::ENVELOPE_OVERHEAD
+        {
+            return Err(MISMATCH.into());
+        }
+        Ok(())
+    })?;
+    if expected.next().is_some() {
+        return Err("the first snapshot lacks a live record's file".into());
+    }
+    Ok(())
+}
+
 /// Hold one publication across read budgets. A yielding page may have
 /// consumed only tombstones, so resume at the cursor's last examined key.
 fn visit_rows(
     home: &RunHome,
+    root: &RunRoot,
     snapshot: Option<&DatabaseSnapshot>,
     mut visit: impl FnMut(&str, &[u8], Option<metadata::ReplayStamp>) -> Result<(), String>,
 ) -> Result<(), String> {
-    let root = home.current_root();
     let mut start = Vec::new();
     let mut last = String::new();
     loop {
-        let mut read = home.read_root(&root, ReadBudget::new(48 << 20, 4096));
+        let mut read = home.read_root(root, ReadBudget::new(48 << 20, 4096));
         let mut cursor = read
             .administrative_range(CAS_COLLECTION, &start, &[0xff])
             .map_err(|error| error.to_string())?;
@@ -272,7 +315,7 @@ impl FileStoreBuilder {
         drop(self.home);
         let home = RunHome::open(&path, &self.key).map_err(|error| error.to_string())?;
         let mut actual = Sha256::new();
-        visit_rows(&home, None, |key, sealed, _| {
+        visit_rows(&home, &home.current_root(), None, |key, sealed, _| {
             hash_row(&mut actual, key, sealed);
             Ok(())
         })?;

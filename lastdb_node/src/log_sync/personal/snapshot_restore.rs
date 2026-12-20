@@ -100,7 +100,7 @@ pub(super) async fn install_newest_snapshot(
     let snapshot_device_hex = snapshot_device.to_hex();
     let content_key = crate::host::owned::content_encryption_key(seed, database_id)?;
     let stream = SnapshotStream {
-        home,
+        defer_files: true,
         database_id,
         database,
         content_key: &content_key,
@@ -175,10 +175,11 @@ pub(super) async fn install_verified(
         .find(|folder| folder.exists())
         .and_then(|folder| rustix::fs::statvfs(folder).ok())
         .map(|vfs| vfs.f_bavail.saturating_mul(vfs.f_frsize));
-    if free.is_some_and(|free| free < list.bytes()) {
+    let (files, bytes) = attachment_restore::installed_size(client, stream, &list);
+    if free.is_some_and(|free| free < bytes) {
         return Err(format!(
             "not enough free disk space for the snapshot of this database: it holds {} bytes",
-            list.bytes()
+            bytes
         ));
     }
     // Reserve the destination before installing files. Cleanup is confined to a directory
@@ -191,8 +192,8 @@ pub(super) async fn install_verified(
     }
     Ok(SnapshotBase {
         seq: verified.head.seq,
-        files: list.files.len(),
-        bytes: list.bytes(),
+        files,
+        bytes,
         download_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         owner: stream.signer,
         creation_entry_id: stream.creation_entry_id.to_hex(),

@@ -25,16 +25,20 @@ pub(super) fn inventory(cut: &DatabaseSnapshot) -> Result<Vec<FileEntry>, String
 }
 
 /// Never send an encrypted file-store run as part of a cloud snapshot.
-pub(super) fn cloud_inventory(cut: &DatabaseSnapshot) -> Result<(Vec<FileEntry>, bool), String> {
-    let linked = cut
-        .files()
-        .map_err(|error| error.to_string())?
-        .iter()
-        .any(|(path, _)| {
-            path.starts_with(
-                Path::new(disk_format::layout::CAS_DIR).join(disk_format::binary::RUNS_DIR),
-            )
-        });
+pub(super) fn cloud_inventory(
+    cut: &DatabaseSnapshot,
+    has_references: bool,
+) -> Result<(Vec<FileEntry>, bool), String> {
+    let linked = has_references
+        || cut
+            .files()
+            .map_err(|error| error.to_string())?
+            .iter()
+            .any(|(path, _)| {
+                path.starts_with(
+                    Path::new(disk_format::layout::CAS_DIR).join(disk_format::binary::RUNS_DIR),
+                )
+            });
     Ok((collect(cut, linked)?, linked))
 }
 

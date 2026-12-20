@@ -8,8 +8,25 @@ use zeroize::Zeroizing;
 use super::attachment_index::{self, MAX_BYTES};
 use super::snapshot_entry::SnapshotStream;
 use super::snapshot_manifest::Manifest;
-use super::{attachment_name, file_store};
 use crate::log_sync::relay::RelayClient;
+
+pub(super) fn installed_size(
+    client: &RelayClient,
+    stream: &SnapshotStream<'_>,
+    list: &Manifest,
+) -> (usize, u64) {
+    if list.version == attachment_index::VERSION && stream.defer_files && client.uses_named_files()
+    {
+        list.files
+            .iter()
+            .filter(|file| !file.path.starts_with(attachment_index::PREFIX))
+            .fold((0, 0u64), |(count, bytes), file| {
+                (count + 1, bytes.saturating_add(file.bytes))
+            })
+    } else {
+        (list.files.len(), list.bytes())
+    }
+}
 
 /// Rebuild one file at a time. A failed download or write aborts the entire staged
 /// snapshot. Nothing is opened for use until the final store has been synced.
@@ -21,19 +38,26 @@ pub(super) async fn restore(
 ) -> Result<(), String> {
     let db = stream.database_id;
     let key = stream.content_key;
+    if stream.defer_files && client.uses_named_files() {
+        // Only the signed index travels during restore. Store it with this
+        // exact generation so rollback restores the earlier references too.
+        let (_, index) = attachment_index::load(client, db, key, list)
+            .await?
+            .ok_or("the snapshot attachment index is missing")?;
+        let destination = data.to_owned();
+        let key = Zeroizing::new(*key);
+        return blocking(move || {
+            FileStoreBuilder::new(&destination, &key)?.finish()?;
+            super::attachment_links::install(&destination, &index)
+        })
+        .await;
+    }
     let rows = attachment_index::read(client, db, key, list).await?;
     // One object may serve multiple records. The new local store must fit
     // every row even though the signed list counts each object only once.
     let needed = rows
         .iter()
-        .try_fold(0u64, |n, r| {
-            let copies = if client.uses_named_files() && r.source.file_name.is_some() {
-                2
-            } else {
-                1
-            };
-            n.checked_add(r.source.bytes.checked_mul(copies)?)
-        })
+        .try_fold(0u64, |n, r| n.checked_add(r.source.bytes))
         .ok_or("attachment size overflow")?;
     if let Ok(fs) = rustix::fs::statvfs(data) {
         if fs.f_bavail.saturating_mul(fs.f_frsize) < needed {
@@ -43,75 +67,27 @@ pub(super) async fn restore(
     let destination = data.to_path_buf();
     let store_key = Zeroizing::new(*key);
     let mut builder = blocking(move || FileStoreBuilder::new(&destination, &store_key)).await?;
-    let root = if client.uses_named_files() && rows.iter().any(|r| r.source.file_name.is_some()) {
-        let home = stream.home.to_owned();
-        let id = db.to_owned();
-        Some(blocking(move || attachment_name::ensure_root(&home, &id)).await?)
-    } else {
-        None
-    };
     for row in rows {
-        let path = row.path.clone();
-        let sealed = verified_row(client, db, key, root.clone(), row).await?;
+        let source = &row.source;
+        if source.bytes == 0 || source.bytes > MAX_BYTES {
+            return Err("a snapshot file has an invalid sealed length".into());
+        }
+        // blob_get_bytes verifies the exact length and SHA-256 of the downloaded
+        // object. open_row checks that it reconstructs the expected local row.
+        let bytes = client
+            .blob_get_bytes(db, &source.blob_id, source.bytes)
+            .await?;
+        let database_id = db.to_owned();
+        let row_key = Zeroizing::new(*key);
         builder = blocking(move || {
-            builder.put(&path, &sealed)?;
+            let sealed = attachment_index::open_row(&database_id, &row_key, &row, &bytes)?;
+            drop(bytes);
+            builder.put(&row.path, &sealed)?;
             Ok(builder)
         })
         .await?;
     }
     blocking(move || builder.finish()).await
-}
-
-/// Recover the original encrypted file first. Only a verified native value
-/// can reach the typed FileStoreBuilder in the caller.
-async fn verified_row(
-    client: &RelayClient,
-    db: &str,
-    key: &[u8; 32],
-    root: Option<std::path::PathBuf>,
-    row: attachment_index::Row,
-) -> Result<Vec<u8>, String> {
-    let source = &row.source;
-    if source.bytes == 0 || source.bytes > MAX_BYTES {
-        return Err("a snapshot file has an invalid sealed length".into());
-    }
-    // blob_get_bytes verifies the exact length and SHA-256 of the downloaded
-    // object. open_row checks that it reconstructs the expected local row.
-    let named = root.zip(source.file_name.clone());
-    let local = if let Some((dir, name)) = named.clone() {
-        let id = source.blob_id.clone();
-        let len = source.bytes;
-        blocking(move || {
-            let Some(path) = file_store::find(&dir, &name, &id, len)? else {
-                return Ok(None);
-            };
-            crate::profile::private_fs::read_limited(&path, len as usize)
-                .map_err(|_| "cannot read the stored attachment".to_owned())
-        })
-        .await?
-    } else {
-        None
-    };
-    let downloaded = local.is_none();
-    let bytes = match local {
-        Some(bytes) => bytes,
-        None => {
-            client
-                .blob_get_bytes(db, &source.blob_id, source.bytes)
-                .await?
-        }
-    };
-    let database_id = db.to_owned();
-    let row_key = Zeroizing::new(*key);
-    blocking(move || {
-        let sealed = attachment_index::open_row(&database_id, &row_key, &row, &bytes)?;
-        if let Some((dir, name)) = named.filter(|_| downloaded) {
-            file_store::keep(&dir, &name, &row.source.blob_id, &bytes)?;
-        }
-        drop(bytes);
-        Ok(sealed)
-    })
-    .await
 }
 
 async fn blocking<T: Send + 'static>(

@@ -173,9 +173,14 @@ impl MutationManager {
                 )
                 .await
                 .map_err(|err| SchemaError::InvalidData(err.to_string()))?;
-            let Some(plain) = bytes else {
-                return Ok(None);
-            };
+            // A schema predecessor is read from a fully materialized
+            // temporary snapshot. Its reference index will be discarded,
+            // so omitting a missing file here would silently drop the slot.
+            let plain = bytes.ok_or_else(|| {
+                SchemaError::InvalidData(
+                    "the recovery snapshot lacks a required attachment row".into(),
+                )
+            })?;
             let sealed = target_manager
                 .db_ops
                 .records()

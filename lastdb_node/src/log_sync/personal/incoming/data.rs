@@ -87,7 +87,7 @@ pub(super) async fn apply_data(
     next: &ReplayStreamHead,
     (rows, earlier_paused): (&[LogRow], bool),
 ) -> Result<DataStep, ReadFailure> {
-    let change = match open_direct_change(ctx, cursor, header, data, proposer).await? {
+    let mut change = match open_direct_change(ctx, cursor, header, data, proposer).await? {
         Opened::Change(change) => change,
         Opened::Paused => return Ok(DataStep::Stopped),
         Opened::NotUnderstood(kind) => return Ok(DataStep::NotUnderstood(kind)),
@@ -108,7 +108,7 @@ pub(super) async fn apply_data(
             return Ok(DataStep::Wait);
         }
     }
-    let blob = match file::fetch(ctx, client, cursor, header, data, &change).await? {
+    let blob = match file::fetch(ctx, client, cursor, header, data, &mut change).await? {
         file::FetchedFile::Ready(blob) => blob,
         file::FetchedFile::InvalidEntry(reason) => {
             pause(ctx, cursor, reason).await?;

@@ -15,13 +15,24 @@ pub(super) enum Transport {
     SegmentAfter(u64),
 }
 
+/// The signed digest and the actual file to stream. A linked attachment
+/// takes its private remote name from the signed write, never its spool path.
+#[derive(Clone, Copy)]
+pub(super) struct UploadFile<'a> {
+    pub(super) blob_id: &'a str,
+    pub(super) path: &'a Path,
+    pub(super) name: Option<&'a str>,
+}
+
+/// Return the linked names actually confirmed in this turn. A retry after
+/// log trimming can acknowledge old entries without uploading their files.
 pub(super) async fn send_batch(
     client: &RelayClient,
     database_id: &str,
     entries: &[SignedEntry],
-    files: &[(&str, &Path)],
+    files: &[UploadFile<'_>],
     transport: Transport,
-) -> Result<(), String> {
+) -> Result<HashSet<String>, String> {
     let known_head = match transport {
         Transport::Inline => client.known_own_head(database_id).unwrap_or(0),
         Transport::SegmentAfter(head) => head,
@@ -69,7 +80,12 @@ pub(super) async fn send_batch(
     // or a previous turn may have failed after landing an untrimmed entry before repairing its
     // blob. Re-check fresh blobs and untrimmed held blobs, never already-trimmed blobs.
     put_files(client, database_id, &fresh_files).await?;
-    put_files(client, database_id, &repair_files).await
+    put_files(client, database_id, &repair_files).await?;
+    Ok(fresh_files
+        .iter()
+        .chain(&repair_files)
+        .filter_map(|file| file.name.map(str::to_owned))
+        .collect())
 }
 
 /// Controls stay inline. Hosted relays also accept a member's signed proposals
@@ -85,7 +101,7 @@ fn segment_entry(entry: &SignedEntry, client: &RelayClient) -> Option<StreamKind
     }
 }
 
-type FileSlices<'a> = Vec<(&'a str, &'a Path)>;
+type FileSlices<'a> = Vec<UploadFile<'a>>;
 
 /// Partition `files` into blobs named by fresh entries (`seq > known_head`) and blobs
 /// named only by held entries (`seq <= known_head`) that have not been dropped by
@@ -94,7 +110,7 @@ async fn partition_files<'a>(
     client: &RelayClient,
     database_id: &str,
     entries: &[SignedEntry],
-    files: &[(&'a str, &'a Path)],
+    files: &[UploadFile<'a>],
     known_head: u64,
 ) -> Result<(FileSlices<'a>, FileSlices<'a>), String> {
     if files.is_empty() {
@@ -130,14 +146,14 @@ async fn partition_files<'a>(
     Ok((fresh, select_files(files, &repair_digests)))
 }
 
-fn select_files<'a>(files: &[(&'a str, &'a Path)], digests: &HashSet<String>) -> FileSlices<'a> {
+fn select_files<'a>(files: &[UploadFile<'a>], digests: &HashSet<String>) -> FileSlices<'a> {
     if digests.is_empty() {
         return Vec::new();
     }
     files
         .iter()
         .copied()
-        .filter(|(blob_id, _)| digests.contains(*blob_id))
+        .filter(|file| digests.contains(file.blob_id))
         .collect()
 }
 
@@ -179,8 +195,8 @@ async fn append_inline(
     client: &RelayClient,
     database_id: &str,
     entries: &[SignedEntry],
-    fresh_files: &[(&str, &Path)],
-    repair_files: &[(&str, &Path)],
+    fresh_files: &[UploadFile<'_>],
+    repair_files: &[UploadFile<'_>],
 ) -> Result<(), String> {
     let mut tried = 0;
     loop {
@@ -208,10 +224,18 @@ fn is_missing_entry_file(error: &CallError) -> bool {
 async fn put_files(
     client: &RelayClient,
     database_id: &str,
-    files: &[(&str, &Path)],
+    files: &[UploadFile<'_>],
 ) -> Result<(), String> {
-    for (blob_id, path) in files {
-        client.blob_put(database_id, blob_id, path).await?;
+    for file in files {
+        if let Some(name) = file.name {
+            client
+                .blob_put_named(database_id, file.blob_id, file.path, name)
+                .await?;
+        } else {
+            client
+                .blob_put(database_id, file.blob_id, file.path)
+                .await?;
+        }
     }
     Ok(())
 }
@@ -222,7 +246,7 @@ async fn send_segments(
     database_id: &str,
     client: &RelayClient,
     entries: &[&SignedEntry],
-    files: &[(&str, &Path)],
+    files: &[UploadFile<'_>],
 ) -> Result<(), String> {
     if !client.uses_hosted_log_put() {
         return send_segment(database_id, client, entries, files).await;
@@ -246,7 +270,7 @@ async fn send_segments(
     send_segment(database_id, client, &entries[start..], files).await
 }
 
-fn segment_files<'a>(entries: &[&SignedEntry], files: &[(&'a str, &'a Path)]) -> FileSlices<'a> {
+fn segment_files<'a>(entries: &[&SignedEntry], files: &[UploadFile<'a>]) -> FileSlices<'a> {
     if files.is_empty() {
         return Vec::new();
     }
@@ -268,7 +292,7 @@ async fn send_segment(
     database_id: &str,
     client: &RelayClient,
     entries: &[&SignedEntry],
-    files: &[(&str, &Path)],
+    files: &[UploadFile<'_>],
 ) -> Result<(), String> {
     if entries.is_empty() {
         return Ok(());

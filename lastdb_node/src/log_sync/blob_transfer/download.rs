@@ -121,6 +121,17 @@ impl RelayClient {
         }
     }
 
+    pub(in crate::log_sync) async fn check_attachment(
+        &self,
+        database_id: &str,
+        blob_id: &str,
+        bytes: u64,
+    ) -> Result<(), String> {
+        self.presigned_get(database_id, blob_id, bytes)
+            .await
+            .map(|_| ())
+    }
+
     async fn presigned_get(
         &self,
         database_id: &str,

@@ -138,7 +138,7 @@ pub(super) async fn fetch(
     cursor: &Cursor,
     header: &EntryHeader,
     data: &DataBody,
-    change: &Change,
+    change: &mut Change,
 ) -> Result<FetchedFile, ReadFailure> {
     let Change::Record(record) = change else {
         return Ok(FetchedFile::Ready(None));
@@ -168,6 +168,18 @@ pub(super) async fn fetch(
     }
     let client = client
         .ok_or_else(|| "direct R2 apply has no relay for external record files".to_owned())?;
+    if client.uses_named_files() {
+        let bytes = marker.size_bytes + files::ENVELOPE_OVERHEAD;
+        // Confirm the signed object is available, without transferring any file data.
+        if let Err(error) = client
+            .check_attachment(&ctx.database_id, &sha256, bytes)
+            .await
+        {
+            return classify_fetch_error(ctx, client, cursor, header, error).await;
+        }
+        super::super::attachment_links::defer(ctx, header, record, sha256, bytes).await?;
+        return Ok(FetchedFile::Ready(None));
+    }
     match client
         .blob_get(
             &ctx.database_id,

@@ -156,6 +156,14 @@ fn resolve_attachments(
         Some(FileWrite::LocalPath(f)) => {
             Some(mutation.file.clone().unwrap_or_else(|| f.marker().clone()))
         }
+        Some(FileWrite::Deferred(file)) => {
+            if mutation.file.as_ref() != Some(file.marker()) {
+                return Err(SchemaError::InvalidData(
+                    "a deferred file differs from its signed marker".into(),
+                ));
+            }
+            mutation.file.clone()
+        }
         Some(FileWrite::Clear) => {
             if mutation.file.is_some() {
                 return Err(SchemaError::InvalidData(

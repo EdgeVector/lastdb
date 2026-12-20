@@ -123,6 +123,19 @@ impl RecordFormat {
         Ok(self.issuer.issue(file_marker, row))
     }
 
+    pub(crate) fn defer_replay_file(
+        &self,
+        marker: &FileMarker,
+        stamp: &super::metadata::ReplayStamp,
+    ) -> FileWrite {
+        self.issuer.issue_deferred(marker.clone(), stamp)
+    }
+
+    pub(crate) fn admits_deferred(&self, write: &FileWrite) -> bool {
+        crate::storage::disk_backup::accepted::is_replaying(&self.runtime)
+            && matches!(write, FileWrite::Deferred(file) if self.issuer.admit_deferred(file))
+    }
+
     pub(crate) async fn reference_local_file(
         &self,
         path: &Path,

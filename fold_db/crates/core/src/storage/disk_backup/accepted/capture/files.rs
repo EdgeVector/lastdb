@@ -62,6 +62,7 @@ pub(super) async fn external_file<'a>(
             Err(invalid("accepted file clear still carries a marker"))
         }
         FileWrite::Clear => Ok(External::clear()),
+        FileWrite::Deferred(_) => Err(invalid("a local write cannot defer an attachment")),
         FileWrite::Put(_) => owned_row(content_key, mutation, write),
         FileWrite::LocalPath(_) => {
             let marker = file_marker(mutation, write)?;
@@ -133,6 +134,7 @@ fn file_marker<'a>(mutation: &'a Mutation, write: &'a FileWrite) -> StorageResul
     let from_write = match write {
         FileWrite::Put(file) => file.marker(),
         FileWrite::LocalPath(file) => file.marker(),
+        FileWrite::Deferred(_) => return Err(invalid("a local write cannot defer an attachment")),
         FileWrite::Clear => return Err(invalid("accepted file clear has no marker")),
     };
     if mutation

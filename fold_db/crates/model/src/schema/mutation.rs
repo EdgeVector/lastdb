@@ -4,6 +4,7 @@ use super::types::{cas::CasExpectation, key_value::KeyValue};
 use super::SchemaError;
 use crate::portable_mutation::record_replacement::RecordTarget;
 use crate::record_value::FileMarker;
+use disk_format::dto_store_replay::ReplayStampRow;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -57,6 +58,28 @@ impl LocalFileReference {
     }
 }
 
+/// A verified log entry whose attachment is fetched on first use. This
+/// capability stays in memory and can only be admitted by its issuing store.
+#[derive(Clone, PartialEq)]
+pub struct DeferredRecordFile {
+    inner: Arc<Issued<(String, String, u64)>>,
+}
+
+impl DeferredRecordFile {
+    #[must_use]
+    pub fn marker(&self) -> &FileMarker {
+        &self.inner.marker
+    }
+
+    /// The ordering timestamp can be clamped during replay. The signed
+    /// position remains the same.
+    #[must_use]
+    pub fn matches_position(&self, stamp: &ReplayStampRow) -> bool {
+        let (signer, stream, seq) = &self.inner.data;
+        signer == &stamp.signer && stream == &stamp.stream && *seq == stamp.seq
+    }
+}
+
 impl FileWriteIssuer {
     #[must_use]
     pub fn issue(&self, marker: FileMarker, data: Vec<u8>) -> FileWrite {
@@ -81,6 +104,22 @@ impl FileWriteIssuer {
     }
 
     #[must_use]
+    pub fn issue_deferred(&self, marker: FileMarker, stamp: &ReplayStampRow) -> FileWrite {
+        FileWrite::Deferred(DeferredRecordFile {
+            inner: Arc::new(Issued {
+                issuer: Arc::clone(&self.identity),
+                marker,
+                data: (stamp.signer.clone(), stamp.stream.clone(), stamp.seq),
+            }),
+        })
+    }
+
+    #[must_use]
+    pub fn admit_deferred(&self, file: &DeferredRecordFile) -> bool {
+        Arc::ptr_eq(&self.identity, &file.inner.issuer)
+    }
+
+    #[must_use]
     pub fn admit(&self, file: SealedRecordFile) -> Option<Vec<u8>> {
         Arc::ptr_eq(&self.identity, &file.inner.issuer)
             .then(|| Arc::try_unwrap(file.inner).map_or_else(|p| p.data.clone(), |p| p.data))
@@ -96,6 +135,7 @@ impl FileWriteIssuer {
 pub enum FileWrite {
     Put(SealedRecordFile),
     LocalPath(LocalFileReference),
+    Deferred(DeferredRecordFile),
     Clear,
 }
 
@@ -109,7 +149,7 @@ impl FileWrite {
     pub fn sealed_row(&self) -> Option<&[u8]> {
         match self {
             Self::Put(file) => Some(&file.inner.data),
-            Self::LocalPath(_) | Self::Clear => None,
+            Self::LocalPath(_) | Self::Deferred(_) | Self::Clear => None,
         }
     }
 
@@ -117,7 +157,7 @@ impl FileWrite {
     pub fn local_reference(&self) -> Option<&LocalFileReference> {
         match self {
             Self::LocalPath(file) => Some(file),
-            Self::Put(_) | Self::Clear => None,
+            Self::Put(_) | Self::Deferred(_) | Self::Clear => None,
         }
     }
 }
@@ -134,6 +174,7 @@ impl fmt::Debug for FileWrite {
                 .debug_struct("LocalPath")
                 .field("marker", file.marker())
                 .finish_non_exhaustive(),
+            Self::Deferred(_) => f.write_str("Deferred"),
             Self::Clear => f.write_str("Clear"),
         }
     }

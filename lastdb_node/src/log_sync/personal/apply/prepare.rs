@@ -126,6 +126,11 @@ pub(in crate::log_sync::personal) fn prepare(
     match &change.file {
         RecordFile::Keep => {}
         RecordFile::Clear => change.mutation.file_write = Some(FileWrite::Clear),
+        // A verified remote file already has a store-issued replay capability.
+        RecordFile::Put(marker)
+            if blob.is_none()
+                && change.mutation.file.as_ref() == Some(marker)
+                && matches!(change.mutation.file_write, Some(FileWrite::Deferred(_))) => {}
         RecordFile::Put(marker) => {
             let path = blob.ok_or_else(|| "a fetched record file is missing on disk".to_owned())?;
             let sealed = std::fs::read(path)

@@ -21,7 +21,10 @@ use std::sync::Arc;
 
 #[path = "file_rows.rs"]
 mod file_rows;
-pub use file_rows::{seal_file_row, FileStoreBuilder};
+#[path = "live_file_refs.rs"]
+mod live_file_refs;
+pub use file_rows::{open_file_row, seal_file_row, FileStoreBuilder};
+pub use live_file_refs::LiveFileRef;
 
 /// The first snapshot of a home that held data before it began to capture is still to come.
 fn awaits_first_snapshot(status: accepted::Status) -> bool {
@@ -43,7 +46,8 @@ pub struct DatabaseSnapshot {
     pub heads: Vec<(String, ReplayStreamHead)>,
     marker: File,
     main: RunSnapshot,
-    file_winners: Option<(Arc<RunHome>, RunRoot)>,
+    record_view: (Arc<RunHome>, RunRoot),
+    initial_cas: Option<(Arc<RunHome>, RunRoot)>,
     files: RunSnapshot,
     files_root: PathBuf,
     _files_stage: Option<super::files::Stage>,
@@ -146,9 +150,10 @@ impl PackRuntime {
 
     /// Pin both native publications after the local upload queue drains.
     /// `None` means a local edit still needs to be published in the log.
-    pub async fn capture_synced_snapshot(
+    async fn capture_synced_snapshot_inner(
         self: &Arc<Self>,
         key: zeroize::Zeroizing<[u8; 32]>,
+        for_refs: bool,
     ) -> StorageResult<Option<DatabaseSnapshot>> {
         // Settle first without blocking writers, then again under the write gate, where only
         // the commits of that short window remain.
@@ -184,10 +189,11 @@ impl PackRuntime {
             laststore::flush_drive(runtime.physical.path()).map_err(map)?;
             let _references = crate::storage::local_file_ref::catalog_lock(&runtime)?;
             let mut cut = DatabaseSnapshot::from_roots(&runtime.physical, heads)?;
-            // Pin the signed file winners under the same write gate as both
-            // snapshots. A preserved initial cut predates signed uploads.
-            let main = &runtime.physical.home;
-            cut.file_winners = Some((Arc::clone(main), main.current_root()));
+            // Synced snapshots may already have cloud-only attachments.
+            cut.initial_cas = None;
+            if for_refs {
+                return Ok(Some(cut));
+            }
             cut.with_local_files(&runtime.physical, &key).map(Some)
         })
         .await
@@ -334,8 +340,9 @@ impl DatabaseSnapshot {
             heads,
             marker,
             main: physical.home.snapshot().map_err(map)?,
-            file_winners: None,
+            record_view: (Arc::clone(&physical.home), physical.home.current_root()),
             files: physical.cas.snapshot().map_err(map)?,
+            initial_cas: Some((Arc::clone(&physical.cas), physical.cas.current_root())),
             files_root: physical.cas.path().to_path_buf(),
             _files_stage: None,
         })

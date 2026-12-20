@@ -10,22 +10,12 @@
 //!    upload missing objects and the manifest. The plan never proves presence.
 //! 4. Sign and append the snapshot, or recognize the exact verified head when
 //!    the previous response was lost.
-//! 5. Verify: ask the relay again. Every file of the manifest and the manifest are there with
-//!    the right length, and one that is gone is uploaded again from the cut, which stays pinned
-//!    until here. Only then is the snapshot recorded as published. A sweep that ran before the
-//!    entry was appended may have dropped a file that nothing named yet. A sweep after it keeps
-//!    them, because the relay drops nothing once the head of the snapshot stream moved. From the
-//!    append to the record a mark is on disk (`snapshot-unverified`): if the check does not end,
-//!    the next clean turn takes a snapshot again, so an incomplete one does not stay the newest.
-//! 6. Mark a trim and sweep as due for this snapshot (`sweep`). Later sync turns first ask the
-//!    relay to drop the entries this snapshot covers, then drop every stored
-//!    file superseded by this snapshot, except for objects named by the snapshot
-//!    or later entries. The original uploads of live attachments survive log trimming.
-//!
-//! The files are encrypted at rest by the store (the keys come from the node
-//! seed), so they are uploaded as they are. The relay sees file names, lengths
-//! and digests in the manifest, and stream positions in the entry. It sees no
-//! key, value or schema name.
+//! 5. Verify each length and digest before recording the snapshot. Repair
+//!    missing native files from this same pinned cut. If interrupted, the
+//!    next clean turn repeats verification before any trim or sweep.
+//! 6. Retire only objects covered by the snapshot and absent from both
+//!    the current records and the retained streams. A file does not have
+//!    to be downloaded to be part of the pinned record inventory.
 //!
 //! When a snapshot is taken: on request (`lastdb cloud snapshot`), and
 //! automatically once [`AUTO_SNAPSHOT_ENTRIES`] entries have been applied
@@ -96,7 +86,7 @@ pub(super) async fn run(
     {
         return Ok(());
     }
-    let paused = match pause(ctx, false).await {
+    let paused = match pause(ctx, false, client.uses_named_files()).await {
         Ok(Some(paused)) => paused,
         // A write is not yet on the relay or not yet settled. Try again next turn.
         Ok(None) => return Ok(()),
@@ -137,7 +127,17 @@ async fn upload(ctx: &Ctx<'_>, base: String, paused: Paused, request: Option<Str
             return;
         }
     };
-    match publish_cut(ctx, &client, paused, false).await {
+    let mut result = publish_cut(ctx, &client, paused, false).await;
+    if matches!(&result, Err(error) if error == super::attachment_links::NEED_LOCAL) {
+        // A link created before signed capture may only exist on this device.
+        // Recompute both the stream positions and the inventory at a new cut.
+        result = match pause(ctx, false, false).await {
+            Ok(Some(cut)) => publish_cut(ctx, &client, cut, false).await,
+            Ok(None) => Err("a new write must finish before snapshotting".into()),
+            Err(error) => Err(error),
+        };
+    }
+    match result {
         Ok((report, fresh)) => {
             tracing::info!(target: "lastdbd::log_sync", seq = report.seq, files = report.files, uploaded = report.uploaded_files, "snapshot published");
             if !fresh {
@@ -233,7 +233,7 @@ async fn run_first_inner(
     request: Option<&str>,
 ) -> Result<Report, String> {
     let retry = if recut && snapshot_pending::keep_initial(ctx, client, request)? {
-        pause(ctx, true).await?
+        pause(ctx, true, false).await?
     } else {
         None
     };
@@ -253,7 +253,7 @@ async fn run_first_inner(
     }
     let paused = match retry {
         Some(paused) => paused,
-        None => pause(ctx, true)
+        None => pause(ctx, true, false)
             .await?
             .ok_or("the preserved files of the first snapshot are missing")?,
     };
@@ -272,13 +272,15 @@ async fn run_first_inner(
 
 /// Pause the files at one write boundary. `None` when a write is not yet on the relay or not
 /// yet settled, or when the preserved files of a first snapshot are gone.
-async fn pause(ctx: &Ctx<'_>, first: bool) -> Result<Option<Paused>, String> {
+async fn pause(ctx: &Ctx<'_>, first: bool, named: bool) -> Result<Option<Paused>, String> {
     let work = NativeCloudWorkGuard::acquire().map_err(|error| error.to_string())?;
     let started = Instant::now();
     let prior = known::resting_state(&ctx.host.home, &ctx.database_id);
     let db = ctx.store.db_ops();
     let captured = if first {
         db.capture_initial_snapshot().await
+    } else if named {
+        db.capture_synced_snapshot_for_refs().await
     } else {
         db.capture_synced_snapshot().await
     };
@@ -310,9 +312,12 @@ async fn publish_cut(
         started,
         ..
     } = paused;
-    let (cut, (files, linked)) = tokio::task::spawn_blocking(move || {
-        let files = manifest::cloud_inventory(&cut)?;
-        Ok::<_, String>((cut, files))
+    let named = client.uses_named_files();
+    let (cut, files, links) = tokio::task::spawn_blocking(move || {
+        let live = if named { cut.live_file_refs()? } else { None };
+        let (files, linked) =
+            manifest::cloud_inventory(&cut, live.as_ref().is_some_and(|v| !v.is_empty()))?;
+        Ok::<_, String>((cut, files, super::attachment_links::Cut { linked, live }))
     })
     .await
     .map_err(|_| "the snapshot inventory stopped".to_owned())??;
@@ -326,7 +331,7 @@ async fn publish_cut(
     ensure_creation(ctx, client, &streams).await?;
     let head = previous.as_ref().map(|(_, body)| body);
     let (cut, prepared) =
-        snapshot_pending::prepare(ctx, client, cut, head, &through, files, linked).await?;
+        snapshot_pending::prepare(ctx, client, cut, head, &through, files, links).await?;
     let mut cached_held = None;
     if let Some(last) = load_last(&ctx.host.home, &ctx.database_id)?
         .filter(|last| known::same_relay(ctx, &client.base, last.relay.as_deref()))
