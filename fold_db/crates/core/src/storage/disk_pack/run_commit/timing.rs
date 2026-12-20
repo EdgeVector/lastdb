@@ -25,16 +25,17 @@ pub(super) fn turn_start() -> Option<(u128, Instant)> {
 
 pub(super) fn end_turn(timer: Option<(u128, Instant)>, last: u64, count: usize) {
     if let Some((start, clock)) = timer {
+        let duration = clock.elapsed().as_nanos();
         let _ =
             writeln!(std::io::stderr().lock(),
-            "lastdb_commit event=turn start_us={start} duration_ns={} last={last} count={count}",
-            clock.elapsed().as_nanos());
+            "lastdb_commit event=turn start_us={start} duration_ns={duration} last={last} count={count}");
     }
 }
 
 pub(in crate::storage::disk_pack) fn request(
     sequence: u64,
     asked: Instant,
+    resumed: Instant,
     gate: Duration,
     sealed: Duration,
     publication: Duration,
@@ -46,8 +47,8 @@ pub(in crate::storage::disk_pack) fn request(
     let Some(task) = tokio::task::try_id() else {
         return;
     };
-    let elapsed = asked.elapsed();
-    let start = micros().saturating_sub(elapsed.as_micros());
+    let start = micros().saturating_sub(asked.elapsed().as_micros());
+    let elapsed = resumed.duration_since(asked);
     let _ = writeln!(std::io::stderr().lock(),
         "lastdb_commit event=request start_us={start} duration_ns={} task={task} seq={sequence} prepare_ns={} sealed_ns={} publication_ns={} stage_ns={}",
         elapsed.as_nanos(), gate.saturating_sub(sealed).as_nanos(), sealed.as_nanos(),

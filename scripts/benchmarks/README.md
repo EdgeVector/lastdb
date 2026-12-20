@@ -378,6 +378,11 @@ The artifact retains the UTC case bounds, the physical counters and request phas
 The separate `commit-timing.json` contains the available numeric clocks for writes, synchronization,
 lock waits and background maintenance. The final pair of the focused writer comparison uses the
 same opt-in diagnostics for its `native-16` case. Ordinary speed and writer runs leave these clocks off.
+For each diagnostic write, join the client's numeric `diagnostic_id` to the server admission,
+then the task to its queued sequence and the queue turn to its one enclosed append. Read
+`append_index` in the same case's `physical_appends`. Missing or ambiguous data leaves
+`complete` false. Historical binaries without clocks have no case data. `sync_overlap` covers
+the sync itself. A maintenance interval can overlap without causing the stall.
 
 ## Results and limits
 

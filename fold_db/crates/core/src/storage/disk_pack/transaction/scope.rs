@@ -295,24 +295,24 @@ pub(crate) async fn scope<T, E: From<StorageError>>(
     let queued = Instant::now();
     drop((pub_gate, gate));
     runtime.wait_for_queue(sequence).await?;
+    let resumed = Instant::now();
     let queue = queued.duration_since(staged).saturating_sub(pub_wait);
+    pending.clock.add_commit_parts(queue, queued, resumed);
+    phases::add(
+        gate_wait + pub_wait,
+        staged.duration_since(held_from),
+        resumed.duration_since(staged).saturating_sub(pub_wait),
+    );
+    blocked::note(resumed.duration_since(held_from));
     crate::storage::disk_pack::run_commit::timing::request(
         sequence,
         asked,
+        resumed,
         gate_wait,
         sealed,
         pub_wait,
         staged.duration_since(held_from),
     );
-    pending
-        .clock
-        .add_commit_parts(queue, queued, Instant::now());
-    phases::add(
-        gate_wait + pub_wait,
-        staged.duration_since(held_from),
-        staged.elapsed().saturating_sub(pub_wait),
-    );
-    blocked::note(held_from.elapsed());
     Ok(result)
 }
 

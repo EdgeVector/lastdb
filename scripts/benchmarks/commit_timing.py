@@ -1,6 +1,7 @@
 """Attribute generated-home diagnostic writes without counting a shared append twice."""
 
 from collections import defaultdict
+import gzip
 import itertools
 import json
 import re
@@ -85,7 +86,27 @@ def link(turns, requests, admissions, appends):
                    append_index=turn["append_index"], group_size=turn["count"])
 
 
-def describe(case, records):
+def write_ids(output):
+    """Only accept successful client write RPCs, including the write after a revision read."""
+    ids = defaultdict(list)
+
+    def add(sample):
+        for rpc in sample.get("physical_requests", []):
+            if rpc["path"] == "/app/write" and rpc.get("response_status") == 200:
+                ids[sample["case"]].append(rpc.get("diagnostic_id"))
+
+    speed = output / "samples.jsonl.gz"
+    if speed.exists():
+        with gzip.open(speed, "rt") as rows:
+            for line in rows:
+                add(json.loads(line))
+    else:
+        for sample in json.loads((output / "native-16-samples.json").read_text()):
+            add(sample)
+    return ids
+
+
+def describe(case, records, ids):
     start, end = case["case_started_unix_us"], case["case_ended_unix_us"]
     grouped = defaultdict(list)
     for row in records:
@@ -97,12 +118,19 @@ def describe(case, records):
     for row in appends:
         row["overlap"] = sorted({op["event"] for op in maintenance
                                   if op["start_us"] < end_us(row) and end_us(op) > row["start_us"]})
+        sync = row["sync_start_us"]
+        stop = sync + (row["sync_ns"] + 999) // 1000
+        row["sync_overlap"] = sorted({op["event"] for op in maintenance
+                                       if op["start_us"] < stop and end_us(op) > sync})
     requests, turns, admissions = grouped["request"], grouped["turn"], grouped["admission"]
     link(turns, requests, admissions, appends)
     expected = case["phase_coverage"]["write_requests"]
     counter = case["phase_coverage"].get("commit_log")
-    linked = sum("diagnostic_id" in row for row in requests)
+    client_ids = set(ids)
+    client_ids.discard(None)
+    linked = len({row.get("diagnostic_id") for row in requests} & client_ids)
     complete = (linked == len(requests) == len(admissions) == expected
+                and len(ids) == len(client_ids) == expected
                 and sum(t["count"] for t in turns) == expected
                 and counter is not None and counter["flushes"] == len(appends) == len(turns))
     return {"expected_writes": expected, "linked_writes": linked, "complete": complete,
@@ -113,7 +141,8 @@ def describe(case, records):
 def capture_timing(output, cases):
     """Only instrumented runs. Missing clocks on a historical binary stay unreported."""
     records = list(events(output / "node.log"))
-    data = {case["name"]: describe(case, records) for case in cases} if records else None
+    ids = write_ids(output) if records else {}
+    data = {c["name"]: describe(c, records, ids[c["name"]]) for c in cases} if records else None
     (output / "commit-timing.json").write_text(json.dumps({
         "scope": "One append per physical frame. Intervals may overlap. "
                  "Join diagnostic_id to client physical_requests only inside one run.",
