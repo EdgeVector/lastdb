@@ -78,7 +78,7 @@ def enroll_with_link(a, state, out):
     return links, (original, payload, data[0]["blob_id"]), age
 
 
-def verify_pre_sync(a, b, state, pre_sync, gets):
+def verify_pre_sync(b, state, pre_sync, gets):
     """The file and the edited caption have different versions in the same snapshot."""
     original, payload, _ = pre_sync
     before = gets(b)
@@ -92,11 +92,16 @@ def verify_pre_sync(a, b, state, pre_sync, gets):
     require(Path(saved["path"]) == expected and not expected.is_symlink() and expected.read_bytes() == payload
             and gets(b) > before and original.read_bytes() == payload,
             "the pre-sync file no longer opens after a caption edit")
+    print("   B restored the edited caption and opened the unchanged pre-sync file on demand.", flush=True)
+
+
+def remove_pre_sync(a, c, state):
+    # A deletion can add a tombstone to the native file store. Keep the file
+    # live through the earlier empty-store checks on A and the fresh restore.
     removal = delete(ALPHA, PRE_SYNC)
     a.change([removal])
     del state[(ALPHA, removal["key"]["hash"])]
-    wait("the pre-sync record deletion to reach the relay", a.synced_up)
-    print("   B restored the edited caption and opened the unchanged pre-sync file on demand.", flush=True)
+    wait("the pre-sync deletion on A and C", lambda: a.synced_up() and converged((a, c), state))
 
 
 def edit_offline(b):

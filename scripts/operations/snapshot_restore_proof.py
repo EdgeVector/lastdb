@@ -27,7 +27,8 @@ from personal_proof_status import snapshot_object, sweep_now  # noqa: E402
 from harness import parse_accepted_home, read_home_marker  # noqa: E402
 from record_runs import require  # noqa: E402
 from personal_local_retirement import verify_local_retirement, verify_storage  # noqa: E402
-from personal_snapshot_attachments import enroll_with_link, missing, verify_pre_sync, verify_repair  # noqa: E402
+from personal_snapshot_attachments import (  # noqa: E402
+    enroll_with_link, missing, remove_pre_sync, verify_pre_sync, verify_repair)
 from personal_file_age import verify_age  # noqa: E402
 
 LATER_LAYOUT = "proof-snapshot-layout"
@@ -186,7 +187,7 @@ def verify_attachment(relay, a, b, original, named, pre_sync):
     return named
 
 
-def verify_replacements(relay, device, old, named):
+def verify_replacements(relay, device, old, named, pre_sync):
     held = list_blobs(relay, device, node_hex(device))
     current = snapshot_object(device)["manifest_blob_id"]
     require(current in held and not old.intersection(held), "incorrect manifest retained after cleanup")
@@ -194,11 +195,13 @@ def verify_replacements(relay, device, old, named):
     for item in files:
         require(held.get(item["blob_id"]) == item["bytes"], "cleanup removed a current snapshot file")
     data = [f for f in files if f["path"].startswith("attachments/data/")]
-    require(len(data) == 1 and (data[0]["blob_id"], data[0]["bytes"]) == named[1:],
-            "the replacement snapshot lost the original attachment")
+    require(len(data) == 2 and {f["blob_id"]: f["bytes"] for f in data}
+            == {named[1]: named[2], pre_sync[2]: len(pre_sync[1]) + ENVELOPE_OVERHEAD},
+            "the replacement snapshot lost an original attachment")
     no_copy(device)
     if relay.deployed:
-        verify_storage(relay, device, data[0], ".backblazeb2.com", named)
+        photo = next(f for f in data if f["blob_id"] == named[1])
+        verify_storage(relay, device, photo, ".backblazeb2.com", named)
     require(not any(device.log_dir().glob("snapshot-pending-v1-*")), "completed snapshot left retry state")
     require(not any(device.store_dir().glob(".snapshot-files-*")), "completed snapshot left staged files")
     print("   Verified all previous manifests retired and every current file retained", flush=True)
@@ -266,7 +269,7 @@ def prove(args, relay, out, devices):
         print(f"3. B (normal build) restored from the phrase on a fresh home and equals A ({len(state)} records); "
               f"B's layout marker {layout_b.decode().strip()!r} is A's, and its home format file "
               f"{home_format.decode().strip()!r} is its own build's", flush=True)
-        verify_pre_sync(a, b, state, pre_sync, gets)
+        verify_pre_sync(b, state, pre_sync, gets)
         report["attachment"]["pre_sync_edit_restored"] = True
         b.stop()
 
@@ -291,8 +294,9 @@ def prove(args, relay, out, devices):
         older.add(snapshot_object(a)["manifest_blob_id"])
         report["needs_newer"]["next_seq"] = ordinary
 
-        rollback(args, relay, a, c, state, report, phrase, older, named)
+        rollback(args, relay, a, c, state, report, phrase, older, named, pre_sync)
         no_copy(c)
+        remove_pre_sync(a, c, state)
         report["attachment"].update(verify_repair(relay, a, b, c, links, state, gets, named, verify_storage))
         report["attachment"]["expiration_preserved"] = verify_age(a, age)
         if relay.deployed:
@@ -306,7 +310,7 @@ def prove(args, relay, out, devices):
     return report
 
 
-def rollback(args, relay, a, c, state, report, phrase, older, named):
+def rollback(args, relay, a, c, state, report, phrase, older, named, pre_sync):
     # 5. Rollback.
     c.restore(phrase)
     c.start()
@@ -319,7 +323,7 @@ def rollback(args, relay, a, c, state, report, phrase, older, named):
     expect(state, BETA, "while-c-away", "later")
     newest = publish(args, relay, a, state, "published-while-c-away")
     sweep_now(a)
-    verify_replacements(relay, a, older, named)
+    verify_replacements(relay, a, older, named, pre_sync)
     report["attachment"]["encrypted_file_verified_through_replacement"] = relay.deployed
     wait("the relay to trim past C's position", lambda: floors(args, relay).get(a.device_id(), 0) > floor_before or None)
     claimed = newest + 1000

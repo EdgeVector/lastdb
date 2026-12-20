@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use mutation_log::{Operation, SnapshotBody};
 use zeroize::Zeroizing;
@@ -19,10 +20,13 @@ use super::{
     Seen, MAX_DROP_HEADS,
 };
 
+#[derive(Default)]
 struct Progress {
     head: String,
     next: Option<file_store::Scan>,
     retry: bool,
+    failed_until: Option<Instant>,
+    failures: u32,
     deferred_at: Option<u64>,
 }
 
@@ -43,8 +47,16 @@ fn take_page(scope: &Scope, head: &str, frontier: u64) -> Option<(Option<file_st
     let mut scans = SCANS.lock().ok()?;
     if let Some(progress) = scans.get_mut(scope) {
         if progress.head == head {
+            if let Some(until) = progress.failed_until {
+                if Instant::now() < until {
+                    return None;
+                }
+                progress.failed_until = None;
+                return Some((None, false));
+            }
             if progress.retry {
                 progress.retry = false;
+                progress.deferred_at = None;
                 return Some((None, true));
             }
             if let Some(next) = progress.next.take() {
@@ -70,9 +82,7 @@ fn take_page(scope: &Scope, head: &str, frontier: u64) -> Option<(Option<file_st
         scope.clone(),
         Progress {
             head: head.into(),
-            next: None,
-            retry: false,
-            deferred_at: None,
+            ..Progress::default()
         },
     );
     Some((None, false))
@@ -118,13 +128,22 @@ pub(super) async fn after_sync(ctx: &Ctx<'_>, client: &RelayClient, streams: &[R
             match result {
                 Ok((next, deferred)) => {
                     progress.next = next;
+                    if progress.next.is_none() {
+                        progress.failures = 0;
+                    }
                     if deferred {
                         progress.retry =
                             !retrying && progress.next.is_none() && progress.deferred_at.is_none();
                         progress.deferred_at.get_or_insert(frontier);
                     }
                 }
-                Err(_) => progress.retry = !retrying,
+                Err(_) => {
+                    // A failed page consumed its cursor. Start over on a later
+                    // ordinary turn, even if no new snapshot is published.
+                    let delay = Duration::from_secs(10 << progress.failures);
+                    progress.failures = (progress.failures + 1).min(5);
+                    progress.failed_until = Some(Instant::now() + delay);
+                }
             }
         }
     }

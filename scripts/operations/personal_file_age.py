@@ -26,6 +26,7 @@ def set_ttl(device, seconds):
     reply = device.node.call("/api/db/schema-retention",
                              {"action": "set", "schema": SCHEMA, "ttl_ms": seconds * 1000})[0]
     require(reply["retention_policy"]["ttl_ms"] == seconds * 1000, "file age policy was not installed")
+    return reply["anchor"]
 
 
 def records(device, *keys):
@@ -79,7 +80,7 @@ def verify_age(a, age):
     head = wait("the writer's position before expiration", a.spool_state)["head"]
     cutoff = (age.written_before + age.missing_after) // 2
     ttl = int(time.time()) - cutoff
-    set_ttl(a, ttl)
+    anchor = set_ttl(a, ttl)
     try:
         def expired():
             old, kept = records(a, "linked", "newer")
@@ -87,7 +88,8 @@ def verify_age(a, age):
             return not old
 
         wait("the original write to expire after repair", expired, seconds=20)
-        erased = [row for row in ledger(a.node) if row["schema"] == SCHEMA and row["caller"].startswith("ttl-sweep-")]
+        erased = [row for row in ledger(a.node)
+                  if row["schema"] in (SCHEMA, anchor) and row["caller"].startswith("ttl-sweep-")]
         require(len(erased) == 1 and erased[0]["records_erased"] == erased[0]["file_records_erased"] == 1,
                 "the owner's expiration job did not erase exactly the linked record")
         actual_cutoff = erased[0]["at_ms"] // 1000 - ttl
