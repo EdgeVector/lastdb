@@ -612,7 +612,7 @@ replaces an upload connection only when it is that slow in its first 5 seconds, 
 blob again to the same presigned PUT; a relay's store must take a second PUT to an upload URL
 whose first PUT was abandoned, as it must after a connection that closed.
 
-**Attachment filenames.** On a relay supporting named files, the signed
+**Attachment filenames.** On both hosted relays the signed
 `blob.put` begin and commit can include the same optional `X-LastDB-File-Name` header. This
 64-character lowercase hex string identifies the attachment version privately.
 The client derives it from the database, original signed write, schema and
@@ -621,6 +621,12 @@ separate upload directory while keeping the same filename. The relay rejects
 a different name for an existing named upload. The independent `blob_id`
 remains the SHA-256 of the exact encrypted bytes. A snapshot carries the name
 inside its encrypted attachment index. Cloud logs and snapshots omit the header.
+
+Earlier snapshots can reuse an unnamed upload for records with identical
+file bytes. For these entries an exact versioned path in the authenticated
+index selects the file. The upload position tells the reader how to open the
+bytes. The reader verifies the result against the current record before use.
+Named uploads retain the original signed position for each file version.
 
 For a named upload, the signer appends exactly
 `\nX-LastDB-File-Name:<64 lowercase hex characters>` to the message after the

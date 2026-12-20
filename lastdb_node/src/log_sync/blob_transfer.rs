@@ -48,14 +48,14 @@ enum RawSource<'a> {
 }
 
 impl RelayClient {
-    /// Keep existing requests for relays outside DEV and local development.
+    /// Send signed filenames only to a configured LastDB Cloud relay or
+    /// the explicitly opted-in local reference relay.
     pub(in crate::log_sync) fn uses_named_files(&self) -> bool {
         Self::named_files_at(&self.base)
     }
 
     pub(in crate::log_sync) fn named_files_at(base: &str) -> bool {
-        use crate::profile::endpoints::{environment_for_cloud_api_url, Environment};
-        environment_for_cloud_api_url(base) == Some(Environment::Dev)
+        crate::profile::endpoints::environment_for_cloud_api_url(base).is_some()
             || (crate::cloud::is_loopback_http_url(base)
                 && std::env::var("LASTDB_NAMED_FILES_LOCAL").as_deref() == Ok("1"))
     }
