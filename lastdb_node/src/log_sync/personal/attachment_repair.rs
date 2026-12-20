@@ -7,7 +7,7 @@ use crate::log_sync::relay::RelayClient;
 use crate::profile::private_fs as disk;
 use fold_db::storage::disk_pack::snapshot::{seal_file_row, LiveFileRef};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::Path;
 use zeroize::Zeroizing;
 
 pub(super) const RECUT: &str = "a file version changed during snapshot repair";
@@ -26,21 +26,21 @@ enum Local {
 }
 
 fn read_local(
-    root: PathBuf,
-    db: String,
-    key: Zeroizing<[u8; 32]>,
-    original: Option<PathBuf>,
+    root: &Path,
+    db: &str,
+    key: &[u8; 32],
+    original: Option<&Path>,
     pending: &Unavailable,
 ) -> Result<Local, String> {
     let marker = &pending.item.marker;
     for row in &pending.references {
         let source = &row.source;
         if let Some(name) = source.file_name.as_deref() {
-            if let Some(path) = file_store::find(&root, name, &source.blob_id, source.bytes)? {
+            if let Some(path) = file_store::find(root, name, &source.blob_id, source.bytes)? {
                 let bytes = disk::read_limited(&path, source.bytes as usize)
                     .map_err(|_| LOCAL)?
                     .ok_or(LOCAL)?;
-                let _plain = Zeroizing::new(index::open_plain(&db, &key, row, &bytes, marker)?);
+                let _plain = Zeroizing::new(index::open_plain(db, key, row, &bytes, marker)?);
                 return Ok(Local::Stored(Box::new(row.clone()), bytes));
             }
         }
@@ -51,19 +51,19 @@ fn read_local(
         }
         return Ok(Local::Absent);
     };
-    match std::fs::canonicalize(&path) {
+    match std::fs::canonicalize(path) {
         Ok(resolved) if resolved == path => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Local::Absent),
         _ => return Err(LOCAL.into()),
     }
-    let raw = disk::read_file_limited(&path, marker.size_bytes as usize, false)
+    let raw = disk::read_file_limited(path, marker.size_bytes as usize, false)
         .map_err(|_| LOCAL)?
         .ok_or(RECUT)?;
     let plain = Zeroizing::new(raw);
     if !files::is_file_of(&plain, marker) {
         return Err(INVALID.into());
     }
-    Ok(Local::Original(seal_file_row(&key, &plain)?))
+    Ok(Local::Original(seal_file_row(key, &plain)?))
 }
 
 async fn local(ctx: &Ctx<'_>, pending: Unavailable) -> Result<(Unavailable, Local), String> {
@@ -86,7 +86,7 @@ async fn local(ctx: &Ctx<'_>, pending: Unavailable) -> Result<(Unavailable, Loca
     let db = ctx.database_id.clone();
     let key = Zeroizing::new(*ctx.sealer.content_key());
     tokio::task::spawn_blocking(move || {
-        let found = read_local(root, db, key, original, &pending)?;
+        let found = read_local(&root, &db, &key, original.as_deref(), &pending)?;
         Ok((pending, found))
     })
     .await

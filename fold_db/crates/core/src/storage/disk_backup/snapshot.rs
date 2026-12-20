@@ -342,8 +342,8 @@ impl DatabaseSnapshot {
             record_view: (Arc::clone(&physical.home), physical.home.current_root()),
             files: physical.cas.snapshot().map_err(map)?,
             initial_cas: Some((Arc::clone(&physical.cas), physical.cas.current_root())),
-            originals: Default::default(),
-            omitted: Default::default(),
+            originals: std::collections::BTreeMap::new(),
+            omitted: std::sync::OnceLock::new(),
             files_root: physical.cas.path().to_path_buf(),
             _files_stage: None,
         })

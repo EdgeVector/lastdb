@@ -34,7 +34,7 @@ fn proof(ctx: &Ctx<'_>, client: &RelayClient, scope: &str, digest: &str) -> Stri
     );
     let signed = sign_labeled(
         &client.signing_key,
-        "cloud.snapshot.cleanup",
+        relay_protocol::snapshot_cleanup::CLEANUP_LABEL,
         input.as_bytes(),
     );
     hex_lower(&Sha256::digest(signed.as_bytes()))

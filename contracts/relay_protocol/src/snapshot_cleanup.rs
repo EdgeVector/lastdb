@@ -8,6 +8,9 @@ use sha2::{Digest, Sha256};
 
 use crate::{BlobDropRequest, Endpoint, LogTrim, LogTrimAnswer, Route, RouteInfo, StreamPosition};
 
+/// Bind an owner's retirement selection to a database and a snapshot.
+pub const CLEANUP_LABEL: &str = "cloud.snapshot-cleanup";
+
 /// Leave one transaction slot for the publication fence.
 pub const PREPARE_BATCH: usize = 99;
 
