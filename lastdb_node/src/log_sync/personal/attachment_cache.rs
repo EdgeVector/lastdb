@@ -55,7 +55,7 @@ pub(super) async fn lookup(
     let db = ctx.database_id.clone();
     let dir = file_of(&home, &db, DIRECTORY);
     let secret = Zeroizing::new(*ctx.sealer.content_key());
-    let key = derive(&secret, DIRECTORY, ctx.database.as_bytes());
+    let key = derive(ctx.sealer.content_key(), DIRECTORY, ctx.database.as_bytes());
     tokio::task::spawn_blocking(move || {
         if let Some(expected) = position.as_ref().filter(|_| named) {
             if let Ok(Some((_, source))) = by_position(&home, &db, &secret, expected) {
