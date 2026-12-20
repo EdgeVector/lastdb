@@ -106,7 +106,7 @@ impl RelayClient {
             }
             Err(e) => return Err(e.into()),
         };
-        if meta.bytes != expected {
+        if meta.blob_id != blob_id || meta.bytes != expected {
             return Err("the referenced object length changed".into());
         }
         url_guard::validate_presigned_url(&self.base, &meta.url)?;
@@ -118,6 +118,33 @@ impl RelayClient {
             Ok(bytes) => Ok(Some(bytes)),
             Err(e) if e.status == Some(reqwest::StatusCode::NOT_FOUND) => Ok(None),
             Err(e) => Err(e.message),
+        }
+    }
+
+    /// A provider lookup reads only metadata. Retryable, authorization and
+    /// malformed responses are never evidence of a missing attachment.
+    pub(in crate::log_sync) async fn attachment_present(
+        &self,
+        database_id: &str,
+        blob_id: &str,
+        bytes: u64,
+    ) -> Result<bool, String> {
+        let request = BlobGetRequest {
+            database_id: database_id.to_owned(),
+            blob_id: blob_id.to_owned(),
+        };
+        match self.call_tracked::<BlobGet>(&request).await {
+            Ok((answer, _)) if answer.blob_id == blob_id && answer.bytes == bytes => Ok(true),
+            Ok(_) => Err("attachment lookup disagrees with signed reference".into()),
+            Err(err)
+                if err.refusal(404).is_some_and(|answer| {
+                    answer.code == relay_protocol::ErrorCode::NotFound
+                        && answer.field == relay_protocol::error_fields::BLOB_SHA256
+                }) =>
+            {
+                Ok(false)
+            }
+            Err(err) => Err(err.into()),
         }
     }
 
@@ -147,7 +174,7 @@ impl RelayClient {
         let meta = self.call::<BlobGet>(&request).await?;
         url_guard::validate_presigned_url(&self.base, &meta.url)?;
         let headers = url_guard::presigned_headers(&meta.headers, false)?;
-        if meta.bytes != expect_size {
+        if meta.blob_id != blob_id || meta.bytes != expect_size {
             return Err(format!(
                 "blob.get size differs from its entry for {blob_id}"
             ));

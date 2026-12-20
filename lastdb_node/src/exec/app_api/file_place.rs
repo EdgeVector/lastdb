@@ -89,7 +89,7 @@ async fn place_one(
 ) -> Result<(), HostError> {
     let store = host.records()?;
     let local = store.record_file_local_path(schema, key).await?;
-    if !folders.with_paths {
+    if !folders.with_paths && !expected.missing {
         if let Some(link) = &local {
             if link.intact {
                 set_here(file, &link.path, false);
@@ -115,25 +115,25 @@ async fn place_one(
         schema,
         key,
         Some(expected),
-        folders.app.is_some() || folders.owner.is_some(),
+        folders.with_paths && (folders.app.is_some() || folders.owner.is_some()),
     )
     .await
     .map_err(HostError::internal)?;
     let Some((marker, bytes, linked)) = read else {
-        if local.is_some() {
+        if local.is_some() && !expected.missing {
             return Err(HostError::new(
                 lastdb_api::ErrorCode::NotFound,
                 "the linked file is missing or changed",
             ));
         }
-        file.path = Some(None);
+        file.path = folders.with_paths.then_some(None);
         return Ok(());
     };
     if &marker != expected || !bytes_match(&marker, &bytes, size) {
         return Err(HostError::internal("record file differs from its marker"));
     }
     if let Some(path) = linked {
-        set_here(file, &path, true);
+        set_here(file, &path, folders.with_paths);
         return Ok(());
     }
     if let Some(dir) = folders.owner {

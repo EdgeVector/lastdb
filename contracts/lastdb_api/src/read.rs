@@ -228,6 +228,9 @@ pub struct ReadRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct FileInfo {
+    /// True when this version was confirmed missing locally and in cloud backup.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub name: Option<String>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]

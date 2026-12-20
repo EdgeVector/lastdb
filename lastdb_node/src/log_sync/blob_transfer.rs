@@ -16,7 +16,7 @@ mod url_guard;
 
 pub(super) use relay_transfer::describe;
 use relay_transfer::UploadSource;
-pub(super) use sweep::{Dropped, HeadAt, DROP_BATCH};
+pub(super) use sweep::{Dropped, FileInventory, HeadAt, DROP_BATCH};
 pub(super) use url_guard::dns_resolver;
 
 use std::path::Path;
@@ -169,6 +169,7 @@ impl RelayClient {
         database_id: &str,
         blob_id: &str,
         data: &[u8],
+        name: Option<&str>,
     ) -> Result<(), String> {
         self.put_source(
             database_id,
@@ -176,7 +177,7 @@ impl RelayClient {
             data.len() as u64,
             RawSource::Bytes(data),
             None,
-            None,
+            name,
         )
         .await
     }

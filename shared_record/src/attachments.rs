@@ -59,6 +59,7 @@ pub(crate) fn take_file(map: &mut Map<String, Value>) -> Result<FileSection, Str
         .and_then(Value::as_str)
         .map(str::to_owned);
     let marker = FileMarker {
+        missing: false,
         sha256,
         size_bytes,
         name,

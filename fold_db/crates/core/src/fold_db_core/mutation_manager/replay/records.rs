@@ -130,6 +130,9 @@ impl MutationManager {
         stamp: &ReplayStamp,
     ) -> Result<(), SchemaError> {
         let metadata = self.db_ops.metadata();
+        if mutation.missing_notice {
+            return self.apply_missing_notice(schema, address, mutation).await;
+        }
         if let Some(write @ FileWrite::Deferred(file)) = &mutation.file_write {
             if !self.db_ops.records().format.admits_deferred(write)
                 || !file.matches_position(stamp)

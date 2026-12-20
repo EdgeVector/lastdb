@@ -30,27 +30,76 @@ fn heads_moved(error: &CallError) -> bool {
 /// Maximum total blobs accepted across all pages of one `blob.list` scan.
 const MAX_LISTED_BLOBS: usize = 1_000_000;
 
+#[derive(Default)]
+pub(in crate::log_sync) struct FileInventory {
+    pub(in crate::log_sync) available: BTreeMap<String, u64>,
+    pub(in crate::log_sync) missing: BTreeMap<String, Option<String>>,
+}
+
 impl RelayClient {
     /// Every committed blob of the database on the relay, all pages: digest to length.
     pub(in crate::log_sync) async fn blob_list(
         &self,
         database_id: &str,
     ) -> Result<BTreeMap<String, u64>, String> {
-        let mut found = BTreeMap::new();
+        Ok(self.inventory(database_id, false).await?.available)
+    }
+
+    pub(in crate::log_sync) async fn snapshot_inventory(
+        &self,
+        database_id: &str,
+    ) -> Result<FileInventory, String> {
+        use crate::profile::endpoints::{environment_for_cloud_api_url, Environment};
+        self.inventory(
+            database_id,
+            environment_for_cloud_api_url(&self.base) == Some(Environment::Dev),
+        )
+        .await
+    }
+
+    async fn inventory(&self, database_id: &str, verify: bool) -> Result<FileInventory, String> {
+        use relay_protocol::snapshot_files::{Request, SnapshotFiles};
+        let mut found = FileInventory::default();
+        let mut count = 0usize;
         let mut after: Option<String> = None;
         loop {
             let request = BlobListRequest {
                 database_id: database_id.to_owned(),
                 after: after.clone(),
             };
-            let BlobListAnswer { blobs: page, next } = self.call::<BlobList>(&request).await?;
+            let mut missing = BTreeMap::new();
+            let BlobListAnswer { blobs: page, next } = if verify {
+                let checked = self
+                    .call::<SnapshotFiles>(&Request {
+                        verify_files: request,
+                    })
+                    .await?;
+                missing = checked.missing;
+                checked.page
+            } else {
+                self.call::<BlobList>(&request).await?
+            };
             validate_blob_page(&page, after.as_deref())?;
-            if found.len().saturating_add(page.len()) > MAX_LISTED_BLOBS {
+            count = count.saturating_add(page.len());
+            if count > MAX_LISTED_BLOBS {
                 return Err("relay blob.list exceeded 1000000 blobs".into());
             }
             let last_digest = page.last().map(|blob| blob.blob_id.clone());
             for blob in page {
-                found.insert(blob.blob_id, blob.bytes);
+                if let Some(name) = missing.remove(&blob.blob_id) {
+                    if name
+                        .as_ref()
+                        .is_some_and(|name| !relay_protocol::is_hex64(name))
+                    {
+                        return Err("invalid missing attachment name".into());
+                    }
+                    found.missing.insert(blob.blob_id, name);
+                } else {
+                    found.available.insert(blob.blob_id, blob.bytes);
+                }
+            }
+            if !missing.is_empty() {
+                return Err("file inventory names an object outside this page".into());
             }
             let Some(next) = next else {
                 return Ok(found);

@@ -23,7 +23,9 @@ use crate::log_sync::relay::RelayClient;
 use crate::profile::private_fs as disk;
 
 const NAMED: &str = disk_format::layout::LOG_SYNC_SWEEP_NAMED_FILE;
-const LIMIT: usize = 1024 * 1024;
+// A hosted trim can authorize the entire verified selection in one turn.
+// Each JSON member fits a quoted digest plus a u64 and delimiters.
+const LIMIT: usize = super::sweep_state::MAX_CACHED_DIGESTS * 96 + 1024;
 
 fn decode_stored(bytes: &[u8]) -> Result<(BTreeMap<String, u64>, u64, u64), String> {
     let saved: SavedCount = serde_json::from_slice(bytes)

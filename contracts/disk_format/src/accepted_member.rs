@@ -2,7 +2,8 @@
 //! list may hold and still be understood.
 
 /// Every member this build reads.
-pub const ALL: [&str; 12] = [
+pub const ALL: [&str; 13] = [
+    "file.missing",
     "version",
     "mutation_id",
     "kind",

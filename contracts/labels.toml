@@ -69,6 +69,12 @@ at = "contracts/relay_protocol/src/lib.rs"
 const = "REQUEST_LABEL"
 
 [[label]]
+value = 'cloud.snapshot-cleanup'
+use = "sign"
+at = "contracts/relay_protocol/src/snapshot_cleanup.rs"
+const = "CLEANUP_LABEL"
+
+[[label]]
 value = 'cloud.register'
 use = "sign"
 at = "contracts/lastdb_cloud_api/src/auth/register.rs"

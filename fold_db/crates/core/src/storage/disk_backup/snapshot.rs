@@ -1,9 +1,7 @@
 //! Capture the matching main and file roots at one durable write boundary.
 //!
-//! The capture holds the write gate, so no commit starts or finishes while the
-//! roots are pinned and the head rows of the device streams are read. That is
-//! what makes the cut exact: every write the roots hold has its head row, and
-//! every head row names only writes that the roots hold.
+//! The write gate keeps pinned roots and stream heads consistent. A head
+//! covers only the writes present in this cut.
 
 use super::{accepted, prearm};
 use crate::storage::disk_pack::{
@@ -31,8 +29,7 @@ fn awaits_first_snapshot(status: accepted::Status) -> bool {
     !status.gap && status.snapshot_required && status.head == 0
 }
 
-/// The row prefix of the head row of one device stream. The rest of the key
-/// names the stream.
+/// Prefix of each device stream head row.
 const HEAD_PREFIX: &str = disk_format::kv::REPLAY_HEAD_PREFIX;
 /// A snapshot lists every stream it covers in one signed entry, so the number is bounded.
 const MAX_STREAMS: usize = 1024;
@@ -48,7 +45,9 @@ pub struct DatabaseSnapshot {
     main: RunSnapshot,
     record_view: (Arc<RunHome>, RunRoot),
     initial_cas: Option<(Arc<RunHome>, RunRoot)>,
+    pub(super) originals: crate::storage::local_file_ref::Originals,
     files: RunSnapshot,
+    omitted: std::sync::OnceLock<std::collections::BTreeMap<String, LiveFileRef>>,
     files_root: PathBuf,
     _files_stage: Option<super::files::Stage>,
 }
@@ -343,16 +342,14 @@ impl DatabaseSnapshot {
             record_view: (Arc::clone(&physical.home), physical.home.current_root()),
             files: physical.cas.snapshot().map_err(map)?,
             initial_cas: Some((Arc::clone(&physical.cas), physical.cas.current_root())),
+            originals: std::collections::BTreeMap::new(),
+            omitted: std::sync::OnceLock::new(),
             files_root: physical.cas.path().to_path_buf(),
             _files_stage: None,
         })
     }
 
-    pub(super) fn with_local_files(
-        mut self,
-        physical: &V2Home,
-        key: &[u8; 32],
-    ) -> StorageResult<Self> {
+    fn with_local_files(mut self, physical: &V2Home, key: &[u8; 32]) -> StorageResult<Self> {
         if let Some((files, stage)) = super::files::capture(physical, &self.files, key)? {
             self.files = files;
             self.files_root = stage.path().to_path_buf();

@@ -48,6 +48,13 @@ impl DatabaseSnapshot {
         let (home, _stage) = files::open_pinned(&self.files_root, &self.files, content_key)
             .map_err(|error| error.to_string())?;
         visit_rows(&home, &home.current_root(), None, |path, sealed, _| {
+            if self
+                .omitted
+                .get()
+                .is_some_and(|omitted| omitted.contains_key(path))
+            {
+                return Ok(());
+            }
             visit(path, sealed)
         })
     }
@@ -61,7 +68,22 @@ impl DatabaseSnapshot {
     ) -> Result<(), String> {
         let (home, _stage) = files::open_pinned(&self.files_root, &self.files, content_key)
             .map_err(|error| error.to_string())?;
-        visit_rows(&home, &home.current_root(), Some(self), visit)
+        let mut visit = visit;
+        visit_rows(
+            &home,
+            &home.current_root(),
+            Some(self),
+            |path, sealed, stamp| {
+                if self
+                    .omitted
+                    .get()
+                    .is_some_and(|omitted| omitted.contains_key(path))
+                {
+                    return Ok(());
+                }
+                visit(path, sealed, stamp)
+            },
+        )
     }
 
     /// record_file_path and ReplayTarget::Record use the same SHA-256 of
@@ -71,9 +93,6 @@ impl DatabaseSnapshot {
         &self,
         rows: &[(String, T)],
     ) -> Result<Vec<Option<metadata::ReplayStamp>>, String> {
-        if self.initial_cas.is_some() {
-            return Ok(vec![None; rows.len()]);
-        }
         let (home, root) = &self.record_view;
         let collection = native_routing::collection_for_namespace(METADATA_NAMESPACE);
         let mut stamps = Vec::with_capacity(rows.len());
@@ -159,25 +178,33 @@ fn validate_row(last: &str, path: &str, sealed: &[u8]) -> Result<(), String> {
 /// Before relying exclusively on staged bytes, require a one-to-one
 /// correspondence with the files named by records in the same first cut.
 pub(super) fn verify_initial(
+    snapshot: &DatabaseSnapshot,
     home: &RunHome,
     root: &RunRoot,
-    rows: &[(String, FileMarker)],
-) -> Result<(), String> {
+    rows: &[(String, super::LiveFileRef)],
+) -> Result<bool, String> {
     const MISMATCH: &str = "the first snapshot's files differ from its live records";
-    let mut expected = rows.iter();
+    let mut count = 0;
     visit_rows(home, root, None, |path, sealed, _| {
-        let (key, marker) = expected.next().ok_or(MISMATCH)?;
-        if path != key
-            || sealed.len() as u64 != marker.size_bytes + disk_format::versions::ENVELOPE_OVERHEAD
+        if snapshot
+            .omitted
+            .get()
+            .is_some_and(|omitted| omitted.contains_key(path))
+        {
+            return Ok(());
+        }
+        let i = rows
+            .binary_search_by(|(key, _)| key.as_str().cmp(path))
+            .map_err(|_| MISMATCH)?;
+        if sealed.len() as u64
+            != rows[i].1.marker.size_bytes + disk_format::versions::ENVELOPE_OVERHEAD
         {
             return Err(MISMATCH.into());
         }
+        count += 1;
         Ok(())
     })?;
-    if expected.next().is_some() {
-        return Err("the first snapshot lacks a live record's file".into());
-    }
-    Ok(())
+    Ok(count == rows.len())
 }
 
 /// Hold one publication across read budgets. A yielding page may have

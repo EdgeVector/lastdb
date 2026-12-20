@@ -54,6 +54,8 @@ pub mod openapi;
 pub mod presigned;
 mod reset;
 mod segment;
+pub mod snapshot_cleanup;
+pub mod snapshot_files;
 mod stored;
 mod validate;
 

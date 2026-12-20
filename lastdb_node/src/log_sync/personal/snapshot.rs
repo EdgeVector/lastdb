@@ -17,10 +17,9 @@
 //!    the current records and the retained streams. A file does not have
 //!    to be downloaded to be part of the pinned record inventory.
 //!
-//! When a snapshot is taken: on request (`lastdb cloud snapshot`), and
-//! automatically once [`AUTO_SNAPSHOT_ENTRIES`] entries have been applied
-//! across all streams of this database since the last snapshot it took.
+//! Owners publish on request or after [`AUTO_SNAPSHOT_ENTRIES`] entries.
 
+mod initial;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -127,15 +126,17 @@ async fn upload(ctx: &Ctx<'_>, base: String, paused: Paused, request: Option<Str
             return;
         }
     };
-    let mut result = publish_cut(ctx, &client, paused, false).await;
-    if matches!(&result, Err(error) if error == super::attachment_links::NEED_LOCAL) {
-        // A link created before signed capture may only exist on this device.
-        // Recompute both the stream positions and the inventory at a new cut.
-        result = match pause(ctx, false, false).await {
-            Ok(Some(cut)) => publish_cut(ctx, &client, cut, false).await,
-            Ok(None) => Err("a new write must finish before snapshotting".into()),
-            Err(error) => Err(error),
-        };
+    let result = publish_cut(ctx, &client, paused, false).await;
+    if result.as_ref().err().map(String::as_str) == Some(super::attachment_repair::RECUT) {
+        // Leave the waiting request in place. The next owner turn sends the
+        // signed file updates before acquiring a new consistent cut.
+        known::mark(ctx, prior.0, prior.1);
+        if request.is_none() {
+            if let Err(error) = super::snapshot_state::mark_unverified(ctx) {
+                let _ = failed(ctx, None, error);
+            }
+        }
+        return;
     }
     match result {
         Ok((report, fresh)) => {
@@ -257,7 +258,7 @@ async fn run_first_inner(
             .await?
             .ok_or("the preserved files of the first snapshot are missing")?,
     };
-    let (report, _) = publish_cut(ctx, client, paused, true).await?;
+    let report = initial::publish(ctx, client, paused).await?;
     let opened = ctx.runtime.accepted_status().opened_frontier;
     ctx.runtime
         .note_accepted_snapshot(opened)
@@ -315,13 +316,16 @@ async fn publish_cut(
     let named = client.uses_named_files();
     super::attachment_links::require_support(ctx, named)?;
     let (cut, files, links) = tokio::task::spawn_blocking(move || {
-        let live = if named { cut.live_file_refs()? } else { None };
+        let live = initial::references(&cut, first, named)?;
         let (files, linked) =
             manifest::cloud_inventory(&cut, live.as_ref().is_some_and(|v| !v.is_empty()))?;
         Ok::<_, String>((cut, files, super::attachment_links::Cut { linked, live }))
     })
     .await
     .map_err(|_| "the snapshot inventory stopped".to_owned())??;
+    if named && !first {
+        super::attachment_missing::repair(ctx, &cut).await?;
+    }
     let capture_ms = elapsed_ms(started);
     let uploading = Instant::now();
     let streams = list_streams(ctx, client).await?.unwrap_or_default();

@@ -393,9 +393,10 @@ app API. A `FileLink` names `path`, and optionally `name` and `media_type`.
 ```
 
 - A `create` or a `replace` can carry a `file` with the absolute path of a file
-  the caller can read. LastDB keeps a reference to the external file where it is
-  and makes no local copy, so the file must stay where it is. The bytes go up at
-  cloud upload.
+  the caller can read. LastDB keeps the link to the original on this device.
+  With cloud sync enabled, LastDB uploads the encrypted file to B2 with the
+  write. The original stays in place. A restored device starts with the
+  reference and fetches the file on request.
 - `inline_file` takes the same `FileLink` for a second, independent attachment of
   at most 64 KiB. The node reads those bytes into the record; every read that is
   not `keys_only` returns them in `inline_file.data` (standard base64).
@@ -408,16 +409,25 @@ app API. A `FileLink` names `path`, and optionally `name` and `media_type`.
   sealing). A larger file is refused with a 400 that states the file's size and
   the limit.
 - Every record in a read reply has `file`: null, or a `FileInfo` (`name`,
-  `media_type`, `size`, `local`, and `path` when the read set `file`), and
+  `media_type`, `size`, `local`, optional `missing`, and `path` when the read set `file`), and
   `inline_file`: null, or an `InlineFileInfo` (`name`, `media_type`, `size`,
   `blob_id` (the SHA-256 of the bytes), `data`).
 - `local` is the path on this device when this device holds the file as a
   reference and a regular file of the recorded size is still there. It is null
   when that original is gone or has another size, and when the file is not on
   this device.
-- A read item with `"file": true` also gets `path`. For a reference, `path` is
-  that same local path. When the original is gone or has another size, that read
-  item answers `not_found`.
+- A read item with `"file": true` also gets `path`. LastDB checks the contents
+  before returning a local path. When the original is gone or changed, an app
+  with a data folder or an owner supplying `file_dir` can recover a backed-up
+  file. LastDB verifies the downloaded file and exports it to that folder.
+  It leaves the changed original alone and can reuse a verified export.
+  A linked file with no usable original or backup can return `not_found`.
+- `"missing": true` means the device taking the snapshot could find this
+  version neither on disk nor in cloud backup. The record keeps its file
+  information. Another owner device can still read a verified local copy and
+  restore the backup on its next snapshot. With no local copy, both `local`
+  and the requested `path` are null. An unopened file on a restored device
+  does not count as missing.
 - For a file LastDB holds as its own bytes, `local` is null until a copy sits in
   a folder this read may use. On the app socket that folder is `<data>/files`
   when the grant names `data`; the node creates `files` as mode 0700 if it is
@@ -1788,7 +1798,6 @@ directly.
 
 ## Not built yet
 
-- A path for a file that is only in the cloud. Nothing fetches one file from the cloud on a read yet. A file LastDB holds as bytes on this device gets a path on the app socket when the grant names the app's data folder, and on the owner socket when the read names `file_dir`.
 - A limit on which databases an app may name.
 - `keys_only` still loads the records on the node; it only leaves them out of the reply.
 

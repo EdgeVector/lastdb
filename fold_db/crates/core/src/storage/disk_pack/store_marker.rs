@@ -88,6 +88,11 @@ pub fn require_deferred_file_reader(data: &Path) -> StorageResult<()> {
     raise_marker(data, DEFERRED_FILE_MIN_READER)
 }
 
+/// Prevent an older writer from treating a missing attachment as live.
+pub fn require_missing_file_reader(data: &Path) -> StorageResult<()> {
+    raise_marker(data, disk_format::versions::MISSING_FILE_MIN_READER)
+}
+
 fn raise_marker(root: &Path, floor: u32) -> StorageResult<()> {
     // Serialize with creation and every other marker raise. Reread under
     // the lock so a concurrent ordinary open cannot lower a lazy floor.

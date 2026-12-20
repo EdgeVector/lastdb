@@ -2,7 +2,7 @@
 //! by signed version before its only local encrypted upload leaves the spool.
 
 use super::super::{
-    attachment_index::{position_data, MAX_BYTES},
+    attachment_index::{position_data, Row, MAX_BYTES},
     attachment_name,
     snapshot_state::file_of,
 };
@@ -26,13 +26,16 @@ struct Address {
 
 impl Address {
     fn new(db: &str, key: &[u8; 32], position: &Position) -> Result<Self, String> {
-        let bound = position_data(db, position)?;
+        Ok(Self::bound(key, position_data(db, position)?))
+    }
+
+    fn bound(key: &[u8; 32], bound: Vec<u8>) -> Self {
         let name = derive(key, "lastdb/attachment-versions/address/v1", &bound);
-        Ok(Self {
+        Self {
             name: app_identity_crypto::hex_lower(&name[..]),
             key: derive(key, "lastdb/attachment-versions/key/v1", &bound),
             bound,
-        })
+        }
     }
 
     fn read(
@@ -130,4 +133,132 @@ pub(in crate::log_sync::personal) fn keep_position(
     }
     dir.publish(&address.name, None, &stored)
         .map_err(|_| DISK.into())
+}
+
+/// A native snapshot seed has no signed upload position. Some older
+/// snapshots also reused a different write's encrypted content. Preserve
+/// the original source separately from the position of the recovered slot.
+fn recovery_address(
+    db: &str,
+    key: &[u8; 32],
+    path: &str,
+    position: Option<&Position>,
+) -> Result<Address, String> {
+    // The last two components are a changes-list position local to the
+    // snapshot writer. The record address before them is portable.
+    let (prefix, _) = path.rsplit_once(':').ok_or(INVALID)?;
+    let (record, _) = prefix.rsplit_once(':').ok_or(INVALID)?;
+    let bound =
+        serde_json::to_vec(&("snapshot-file-v1", db, record, position)).map_err(|_| INVALID)?;
+    Ok(Address::bound(key, bound))
+}
+
+pub(in crate::log_sync::personal) fn recovered(
+    home: &Path,
+    db: &str,
+    key: &[u8; 32],
+    path: &str,
+    position: Option<&Position>,
+) -> Result<Option<Row>, String> {
+    let Some(dir) = directory(home, db, false)? else {
+        return Ok(None);
+    };
+    let address = recovery_address(db, key, path, position)?;
+    let Some(stored) = dir.read(&address.name).map_err(|_| DISK)? else {
+        return Ok(None);
+    };
+    let plain = Zeroizing::new(open(&address.key, &address.bound, &stored).map_err(|_| INVALID)?);
+    let mut row: Row = serde_json::from_slice(&plain).map_err(|_| INVALID)?;
+    if recovery_address(db, key, &row.path, position)?.bound != address.bound {
+        return Err(INVALID.into());
+    }
+    row.path = path.to_owned();
+    Ok(Some(row))
+}
+
+pub(in crate::log_sync::personal) fn keep_recovered(
+    home: &Path,
+    db: &str,
+    key: &[u8; 32],
+    position: Option<&Position>,
+    row: &Row,
+) -> Result<(), String> {
+    // Existing signed links remain usable without another metadata copy.
+    if let Some(pos) = position {
+        if let Some((digest, source)) = by_position(home, db, key, pos)? {
+            if source == row.source && row.content_sha256.as_ref() == Some(&digest) {
+                return Ok(());
+            }
+        }
+    }
+    let address = recovery_address(db, key, &row.path, position)?;
+    save(home, db, &address, row)
+}
+
+fn save(home: &Path, db: &str, address: &Address, row: &Row) -> Result<(), String> {
+    let dir = directory(home, db, true)?.ok_or(DISK)?;
+    let existing = dir.read(&address.name).map_err(|_| DISK)?;
+    let bytes = Zeroizing::new(serde_json::to_vec(row).map_err(|_| INVALID)?);
+    if let Some(previous) = &existing {
+        let old =
+            Zeroizing::new(open(&address.key, &address.bound, previous).map_err(|_| INVALID)?);
+        if *old == *bytes {
+            return Ok(());
+        }
+    }
+    let sealed = seal(&address.key, &address.bound, &bytes).map_err(|_| INVALID)?;
+    dir.publish(
+        &address.name,
+        existing.as_deref().map(Vec::as_slice),
+        &sealed,
+    )
+    .map_err(|_| DISK.into())
+}
+
+/// The catalog authenticates this exact local record version and digest.
+/// A saved upload target alone says nothing about remote availability.
+fn seed_address(db: &str, key: &[u8; 32], path: &str, digest: &str) -> Result<Address, String> {
+    let bound =
+        serde_json::to_vec(&("linked-snapshot-seed-v1", db, path, digest)).map_err(|_| INVALID)?;
+    Ok(Address::bound(key, bound))
+}
+
+pub(in crate::log_sync::personal) fn keep_seed(
+    home: &Path,
+    db: &str,
+    key: &[u8; 32],
+    digest: &str,
+    row: &Row,
+) -> Result<(), String> {
+    let address = seed_address(db, key, &row.path, digest)?;
+    save(home, db, &address, row)
+}
+
+pub(in crate::log_sync::personal) fn seed_for(
+    home: &Path,
+    db: &str,
+    key: &[u8; 32],
+    path: &str,
+    digest: &str,
+) -> Result<Option<Row>, String> {
+    let Some(dir) = directory(home, db, false)? else {
+        return Ok(None);
+    };
+    let address = seed_address(db, key, path, digest)?;
+    let Some(stored) = dir.read(&address.name).map_err(|_| DISK)? else {
+        return Ok(None);
+    };
+    if stored.len() > MAX_HINT {
+        return Err(INVALID.into());
+    }
+    let bytes = Zeroizing::new(open(&address.key, &address.bound, &stored).map_err(|_| INVALID)?);
+    let row: Row = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+    if row.path != path
+        || row.source.position.is_some()
+        || row.source.blob_id != row.sealed_sha256
+        || !relay_protocol::is_hex64(&row.sealed_sha256)
+    {
+        return Err(INVALID.into());
+    }
+    Ok(Some(row))
 }

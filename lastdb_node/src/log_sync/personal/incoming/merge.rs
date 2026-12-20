@@ -107,7 +107,7 @@ async fn apply_batch(
             body::RecordFile::Clear => {
                 record.mutation.file_write = Some(fold_db::schema::types::FileWrite::Clear);
             }
-            body::RecordFile::Put(_) => return Ok(false),
+            body::RecordFile::Put(_) | body::RecordFile::Missing(_) => return Ok(false),
         }
         record.mutation.inline_write = record.inline.take();
         let next = entry_apply::head_of(entry.header(), &hash);

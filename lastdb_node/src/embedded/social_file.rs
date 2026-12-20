@@ -61,6 +61,7 @@ pub(super) fn attach_inline(
     }
     let file = InlineFile {
         marker: FileMarker {
+            missing: false,
             name,
             media_type,
             size_bytes: bytes.len() as u64,

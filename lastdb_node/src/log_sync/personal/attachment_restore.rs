@@ -10,13 +10,8 @@ use super::snapshot_entry::SnapshotStream;
 use super::snapshot_manifest::Manifest;
 use crate::log_sync::relay::RelayClient;
 
-pub(super) fn installed_size(
-    client: &RelayClient,
-    stream: &SnapshotStream<'_>,
-    list: &Manifest,
-) -> (usize, u64) {
-    if list.version == attachment_index::VERSION && stream.defer_files && client.uses_named_files()
-    {
+pub(super) fn installed_size(client: &RelayClient, list: &Manifest) -> (usize, u64) {
+    if list.version == attachment_index::VERSION && client.uses_named_files() {
         list.files
             .iter()
             .filter(|file| !file.path.starts_with(attachment_index::PREFIX))
@@ -28,8 +23,8 @@ pub(super) fn installed_size(
     }
 }
 
-/// Rebuild one file at a time. A failed download or write aborts the entire staged
-/// snapshot. Nothing is opened for use until the final store has been synced.
+/// Install only the verified index on hosted relays, including temporary
+/// schema recovery. Legacy local relays still need the native file rows.
 pub(super) async fn restore(
     client: &RelayClient,
     stream: &SnapshotStream<'_>,
@@ -38,7 +33,7 @@ pub(super) async fn restore(
 ) -> Result<(), String> {
     let db = stream.database_id;
     let key = stream.content_key;
-    if stream.defer_files && client.uses_named_files() {
+    if client.uses_named_files() {
         // Only the signed index travels during restore. Store it with this
         // exact generation so rollback restores the earlier references too.
         let (rows, index) = attachment_index::load(client, db, key, list)
@@ -91,6 +86,17 @@ pub(super) async fn restore(
         .await?;
     }
     blocking(move || builder.finish()).await
+}
+
+/// A snapshot may already contain a missing-file notice. Protect the
+/// staged home before publication, even when the notice log was trimmed.
+pub(super) async fn protect(data: &Path, key: &[u8; 32]) -> Result<(), String> {
+    let data = data.to_owned();
+    let key = Zeroizing::new(*key);
+    blocking(move || {
+        fold_db::storage::disk_pack::snapshot::DatabaseSnapshot::protect_restored_files(&data, &key)
+    })
+    .await
 }
 
 async fn blocking<T: Send + 'static>(

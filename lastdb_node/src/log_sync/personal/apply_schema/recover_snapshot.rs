@@ -5,15 +5,17 @@ use std::path::Path;
 
 use fold_db::fold_db_core::factory::{create_fold_db_with_options, FoldDbOptions};
 use fold_db::fold_db_core::mutation_manager::ReplayStamp;
+use fold_db::record_value::FileMarker;
 use fold_db::schema::types::{KeyValue, Schema};
 use fold_db::storage::config::DatabaseConfig;
 use zeroize::Zeroizing;
 
 use super::super::apply::failed;
+use super::super::attachment_index::{Position, Row};
 use super::super::snapshot_entry::SnapshotStream;
 use super::super::snapshot_manifest as manifest;
 use super::super::snapshot_restore::install_database_snapshot;
-use super::super::Ctx;
+use super::super::{attachment_cache, attachment_links, files, Ctx};
 use super::recover::RecoveredRecords;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
@@ -22,6 +24,7 @@ const TEMP_SNAP_PREFIX: &str = "recover-snap-";
 pub(super) type SnapshotReplayData = (RecoveredRecords, BTreeMap<String, ReplayStamp>);
 
 pub(super) struct SnapshotQuery<'a> {
+    pub(super) notices: &'a super::recover_blob::Notices,
     pub(super) bounds: (&'a ReplayStamp, Option<&'a ReplayStamp>),
     pub(super) target: &'a Schema,
     pub(super) filter_digests: Option<&'a BTreeSet<String>>,
@@ -29,10 +32,7 @@ pub(super) struct SnapshotQuery<'a> {
 }
 
 pub(super) fn has_snapshot_stream(ctx: &Ctx<'_>, streams: &[RelayStream]) -> bool {
-    let snap_stream = SnapshotStream {
-        defer_files: false,
-        ..SnapshotStream::from_ctx(ctx)
-    };
+    let snap_stream = SnapshotStream::from_ctx(ctx);
     streams
         .iter()
         .any(|s| s.is(snap_stream.node_hex, snap_stream.device_hex) && s.head_seq > 0)
@@ -50,10 +50,7 @@ pub(super) async fn collect_from_snapshot(
     if !has_snapshot_stream(ctx, streams) {
         return Ok((BTreeMap::new(), BTreeMap::new()));
     }
-    let snap_stream = SnapshotStream {
-        defer_files: false,
-        ..SnapshotStream::from_ctx(ctx)
-    };
+    let snap_stream = SnapshotStream::from_ctx(ctx);
     let incoming_dir = ctx
         .host
         .home
@@ -85,6 +82,18 @@ async fn read_temp_snapshot(
     {
         return Ok((BTreeMap::new(), BTreeMap::new()));
     }
+    // This private temporary store carries the verified file index from
+    // the same signed snapshot. Only selected record versions survive it.
+    let index = if client.uses_named_files() {
+        let data = temp_data.to_owned();
+        let db = ctx.database_id.clone();
+        let key = Zeroizing::new(*ctx.sealer.content_key());
+        tokio::task::spawn_blocking(move || attachment_links::restored_at(&data, &db, &key))
+            .await
+            .map_err(|_| "the recovery file index reader stopped")??
+    } else {
+        BTreeMap::new()
+    };
     let database = ctx
         .host
         .databases
@@ -100,10 +109,11 @@ async fn read_temp_snapshot(
     )
     .await
     .map_err(|error| format!("the snapshot store could not be opened for recovery: {error}"))?;
+    let mut selected = Vec::new();
     let extracted = snap_store
         .mutation_manager()
         .extract_snapshot_replay_entries(
-            &query.target.name,
+            (!index.is_empty()).then_some(&mut selected),
             query.bounds,
             query.target,
             query.filter_digests,
@@ -114,7 +124,62 @@ async fn read_temp_snapshot(
         .map_err(|error| failed("a schema snapshot predecessor could not be read", &error));
     let _ = snap_store.shutdown().await;
     drop(snap_store);
-    extracted
+    let mut extracted = extracted?;
+    query
+        .notices
+        .annotate_snapshot(&mut extracted.0, &mut selected);
+    preserve_files(ctx, client, index, selected).await?;
+    Ok(extracted)
+}
+
+/// Transfer authenticated references to the live database, never the contents.
+/// If a source is missing, fail recovery before any affected record is replayed.
+async fn preserve_files(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    mut index: BTreeMap<String, Row>,
+    selected: Vec<(String, FileMarker, ReplayStamp)>,
+) -> Result<(), String> {
+    if selected.is_empty() {
+        return Ok(());
+    }
+    const INVALID: &str = "a recovery snapshot file differs from its signed reference";
+    let mut wanted = Vec::with_capacity(selected.len());
+    for (path, marker, stamp) in selected {
+        let row = index.remove(&path).ok_or(INVALID)?;
+        let position = (stamp.seq > 0).then_some(Position {
+            signer: stamp.signer,
+            stream: stamp.stream,
+            seq: stamp.seq,
+        });
+        if marker.size_bytes.checked_add(files::ENVELOPE_OVERHEAD) != Some(row.source.bytes)
+            || row
+                .content_sha256
+                .as_ref()
+                .is_some_and(|hash| hash != &marker.sha256)
+            || row.source.position.as_ref().is_some_and(|source| {
+                Some(source) != position.as_ref() && !attachment_links::legacy(&row)
+            })
+        {
+            return Err(INVALID.into());
+        }
+        client
+            .check_attachment(&ctx.database_id, &row.source.blob_id, row.source.bytes)
+            .await?;
+        wanted.push((position, row));
+    }
+    let db = ctx.database_id.clone();
+    let home = ctx.host.home.clone();
+    let key = Zeroizing::new(*ctx.sealer.content_key());
+    tokio::task::spawn_blocking(move || {
+        attachment_links::protect(&crate::host::owned::Tables::data_dir(&home, &db))?;
+        for (position, row) in wanted {
+            attachment_cache::keep_recovered(&home, &db, &key, position.as_ref(), &row)?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| "the recovery file reference writer stopped")?
 }
 
 fn clear_stale_temp_snapshots(incoming_dir: &Path) {

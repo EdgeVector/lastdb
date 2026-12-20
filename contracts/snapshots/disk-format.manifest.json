@@ -451,6 +451,20 @@
             "null"
           ]
         },
+        "missing": {
+          "type": "boolean"
+        },
+        "missing_at": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/ReplayStampRow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "File version targeted by a missing notice. Absent for a pre-sync file."
+        },
         "name": {
           "type": [
             "string",
@@ -1260,6 +1274,10 @@
             "string",
             "null"
           ]
+        },
+        "missing": {
+          "description": "The owner confirmed this file version unavailable. Preserve its identity.",
+          "type": "boolean"
         },
         "name": {
           "type": [
@@ -4250,6 +4268,12 @@
       "root": "home"
     },
     {
+      "at": "databases/<id>/.signed-initial-snapshot{,-staging}/local-file-refs.enc",
+      "encoding": "sealed json",
+      "root": "home",
+      "type": "LocalFileRefsCatalogFile"
+    },
+    {
       "at": "log-sync/device-id",
       "encoding": "text: 64 lowercase hex characters",
       "root": "home"
@@ -4819,8 +4843,8 @@
   "versions": {
     "ACCEPTED_BODY_VERSION": 1,
     "ACCEPTED_HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d34310a",
-      "utf8": "format=41\n"
+      "hex": "666f726d61743d34320a",
+      "utf8": "format=42\n"
     },
     "APP_GRANTS_VERSION": 2,
     "AT_REST_ENC_BINARY_PREFIX": "ENB:",
@@ -4831,10 +4855,10 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 41,
+    "HOME_FORMAT": 42,
     "HOME_FORMAT_BYTES": {
-      "hex": "7772697465723d34310a6d696e5f7265616465723d34300a",
-      "utf8": "writer=41\nmin_reader=40\n"
+      "hex": "7772697465723d34320a6d696e5f7265616465723d34300a",
+      "utf8": "writer=42\nmin_reader=40\n"
     },
     "HOME_MARKER_MAX_BYTES": 4096,
     "HOME_MIN_READER": 40,
@@ -4858,6 +4882,7 @@
     "MAX_RECORD_BYTES": 65536,
     "MAX_RECORD_FILE_BYTES": 33554403,
     "MIN_ENVELOPE_SIZE": 29,
+    "MISSING_FILE_MIN_READER": 42,
     "NATIVE_BACKUP_REGISTRATION_VERSION": 1,
     "NODE_CLEANUP_VERSION": 1,
     "PRIVATE_LISTS_VERSION": 1,

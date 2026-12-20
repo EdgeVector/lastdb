@@ -18,6 +18,8 @@ use relay_protocol::MAX_DROP_HEADS;
 
 #[path = "sweep_candidates.rs"]
 mod candidates;
+#[path = "sweep_dispatch.rs"]
+mod dispatch;
 
 use super::attachment_retirement::Retirement;
 use super::snapshot_entry::snapshot_head;
@@ -30,7 +32,7 @@ pub(super) use super::sweep_state::{ensure_due_unless_swept, mark_due, pending};
 use super::sweep_view::{manifest_of, read_tail, Seen, Tail};
 use super::{cited, Ctx};
 use crate::host::cloud_sync::SweepStatus;
-use crate::log_sync::blob_transfer::{HeadAt, DROP_BATCH};
+use crate::log_sync::blob_transfer::HeadAt;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
 /// Passes of one sweep in one turn. A pass that dropped files is followed by one that lists
@@ -39,8 +41,6 @@ use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 const PASSES: usize = 4;
 /// Bounded `log.trim` calls per pass so covered entries are always trimmed before blobs drop.
 const TRIM_CALLS_PER_PASS: usize = 16;
-/// Bounded `blob.drop` calls per pass (`400` blobs) so a large backlog yields to writes and cuts.
-const DROP_CALLS_PER_PASS: usize = 16;
 /// Turns in a row in which the relay may refuse drops or report an incomplete snapshot before the
 /// sweep stops trying and holds the mark.
 const REFUSED_TURNS: u32 = 30;
@@ -318,12 +318,6 @@ async fn pass(
     };
     state::resume_candidates(ctx, client, head.entry_id, &mut turn.candidates);
     candidates::cache(ctx, client, turn, target, &listed).await?;
-    if turn.trimmed != Some(head.entry_id) {
-        if !trim_before_sweep(ctx, client, head.seq).await? {
-            return Ok(Pass::Again);
-        }
-        turn.trimmed = Some(head.entry_id);
-    }
     let seen = Seen {
         seq: head.seq,
         manifest_blob_id,
@@ -333,8 +327,32 @@ async fn pass(
         tail: &tail,
         listed: &listed,
     };
-    let dead = candidates::dead(&turn.candidates, &listed, &seen)?;
-    turn.local.settle(ctx, client, &seen).await;
+    let result = complete(ctx, counter, turn, &seen, head.entry_id, &heads).await;
+    turn.tail = Some(tail);
+    result
+}
+
+async fn complete(
+    ctx: &Ctx<'_>,
+    counter: &mut Counter<'_>,
+    turn: &mut SweepTurn<'_>,
+    seen: &Seen<'_>,
+    entry: EntryId,
+    heads: &[HeadAt],
+) -> Result<Pass, String> {
+    let dead = candidates::dead(&turn.candidates, seen.listed, seen)?;
+    if let Some(outcome) =
+        dispatch::advance(ctx, counter, seen, entry, heads, &dead, &mut turn.local).await?
+    {
+        return Ok(outcome);
+    }
+    if turn.trimmed != Some(entry) {
+        if !trim_before_sweep(ctx, counter.client, seen.seq).await? {
+            return Ok(Pass::Again);
+        }
+        turn.trimmed = Some(entry);
+    }
+    turn.local.settle(ctx, counter.client, seen).await;
     if dead.is_empty() {
         turn.local.finish();
         let mut status = seen.status();
@@ -343,56 +361,5 @@ async fn pass(
         counter.finish()?;
         return Ok(Pass::Done(Box::new(status)));
     }
-    let result = drop_batches(ctx, counter, &seen, &heads, &dead, &mut turn.local).await;
-    turn.tail = Some(tail);
-    result
-}
-
-async fn drop_batches(
-    ctx: &Ctx<'_>,
-    counter: &mut Counter<'_>,
-    seen: &Seen<'_>,
-    heads: &[HeadAt],
-    dead: &[String],
-    local: &mut Retirement,
-) -> Result<Pass, String> {
-    let (seq, listed) = (seen.seq, seen.listed);
-    let at = HeadAt {
-        signer: None,
-        stream: ctx.snapshot_device_hex.clone(),
-        seq,
-    };
-    for (index, batch) in dead
-        .chunks(DROP_BATCH)
-        .take(DROP_CALLS_PER_PASS)
-        .enumerate()
-    {
-        if SNAPSHOT.waiting(&ctx.host.home, &ctx.database_id).is_some() {
-            return Ok(Pass::Again);
-        }
-        if index > 0 {
-            let status = ctx.runtime.accepted_status();
-            if status.head > status.acked {
-                return Ok(Pass::Again);
-            }
-        }
-        let had_prior = counter.naming(batch, listed)?;
-        let answer = counter
-            .client
-            .blob_drop(&ctx.database_id, &at, heads, batch)
-            .await?;
-        let refused = answer.is_none();
-        if let Some((dropped, _)) = answer {
-            local.accepted(batch, listed, dropped);
-        }
-        counter.answered(batch, answer, had_prior)?;
-        if refused {
-            return Ok(Pass::Refused(seq));
-        }
-    }
-    if dead.len() > DROP_CALLS_PER_PASS * DROP_BATCH {
-        Ok(Pass::Again)
-    } else {
-        Ok(Pass::Dropped)
-    }
+    dispatch::drop_batches(ctx, counter, seen, heads, &dead, &mut turn.local).await
 }

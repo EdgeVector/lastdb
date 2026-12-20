@@ -210,7 +210,9 @@ impl MutationManager {
                 inline_write.is_some(),
             );
             addrs.push(rec.address.clone());
-            local_replays.push((replay, slots, creation));
+            // Availability is conditional on an existing file. It must not
+            // outrank a real file replacement or a concurrent fields edit.
+            local_replays.push((replay.filter(|_| !mutation.missing_notice), slots, creation));
             keys.push(mutation.key_value.clone());
             changes.push(RecordChange {
                 key: rec.address,

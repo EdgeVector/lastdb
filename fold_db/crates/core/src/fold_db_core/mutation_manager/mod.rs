@@ -1,6 +1,7 @@
 //! Mutation Manager — public write entry points, commit receipts, and native transaction commits.
 
 mod log_entry;
+mod missing;
 mod replace;
 mod replay;
 mod write_records;
@@ -89,12 +90,16 @@ impl MutationManager {
     ) -> Result<ResidentCommitReceipt, SchemaError> {
         // Even inside a replay transaction the public local-write API cannot
         // install a reference that skipped the signed entry's winner checks.
-        if mutations
-            .iter()
-            .any(|m| matches!(m.file_write, Some(FileWrite::Deferred(_))))
-        {
+        if mutations.iter().any(|m| {
+            matches!(
+                m.file_write,
+                Some(FileWrite::Deferred(_) | FileWrite::Missing)
+            ) || m.file.as_ref().is_some_and(|file| file.missing)
+                || m.missing_at.is_some()
+                || m.missing_notice
+        }) {
             return Err(SchemaError::InvalidData(
-                "a local write cannot defer an attachment".into(),
+                "a local write cannot defer or mark an attachment missing".into(),
             ));
         }
         self.write_record_batch(mutations).await

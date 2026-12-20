@@ -126,6 +126,16 @@ pub(in crate::log_sync::personal) fn prepare(
     match &change.file {
         RecordFile::Keep => {}
         RecordFile::Clear => change.mutation.file_write = Some(FileWrite::Clear),
+        RecordFile::Missing(marker) => {
+            if header.signer != ctx.owner_key() || !marker.missing || blob.is_some() {
+                return Ok(Some(
+                    "only an owner can mark a file unavailable without a blob",
+                ));
+            }
+            change.mutation.file = Some(marker.clone());
+            super::super::attachment_links::protect_missing(ctx)?;
+            change.mutation.file_write = Some(FileWrite::Missing);
+        }
         // A verified remote file already has a store-issued replay capability.
         RecordFile::Put(marker)
             if blob.is_none()

@@ -155,6 +155,15 @@ fn encode_file_change(
     let prev = before.and_then(|record| record.file_version.as_ref());
     let next = change.after.file_version.as_ref();
     if prev == next {
+        if matches!(change.write, Some(FileWrite::Missing)) {
+            let mut marker = before
+                .and_then(|r| r.file.clone())
+                .ok_or_else(|| schema_inv("missing update needs a file"))?;
+            marker.missing = true;
+            return (change.after.file.as_ref() == Some(&marker))
+                .then_some(())
+                .ok_or_else(|| schema_inv("missing update changed the file identity"));
+        }
         return (before.and_then(|record| record.file.as_ref()) == change.after.file.as_ref())
             .then_some(())
             .ok_or_else(|| schema_inv("a retained file version has a different marker"));
@@ -162,6 +171,23 @@ fn encode_file_change(
     if let Some(version) = prev {
         let path = record_file_path(record_key, version)?;
         staged.retired.insert(path.clone());
+        // A peer may have repaired the same file. Use its fresh version
+        // and signed position for cloud lookup. Only an identical marker
+        // can carry the local path over to that new version.
+        if let (Some(next), Some(old), Some(FileWrite::Deferred(file))) =
+            (next, before.and_then(|r| r.file.as_ref()), &change.write)
+        {
+            let mut expected = old.clone();
+            expected.missing = false;
+            if file.marker() == &expected {
+                staged.sidecar.ops.push(SidecarOp::Inherit {
+                    from: path.clone(),
+                    to: record_file_path(record_key, next)?,
+                    sha256: expected.sha256,
+                    size_bytes: expected.size_bytes,
+                });
+            }
+        }
         staged.sidecar.ops.push(SidecarOp::Remove(path));
     }
     let Some(version) = next else { return Ok(()) };
@@ -205,7 +231,9 @@ fn encode_file_change(
             }
             Ok(())
         }
-        Some(FileWrite::Clear) | None => {
+        // Recovery from a snapshot can install a missing marker with no prior local version.
+        Some(FileWrite::Missing) if marker.missing => Ok(()),
+        Some(FileWrite::Missing | FileWrite::Clear) | None => {
             Err(schema_inv("selected file needs payload or local ref"))
         }
     }

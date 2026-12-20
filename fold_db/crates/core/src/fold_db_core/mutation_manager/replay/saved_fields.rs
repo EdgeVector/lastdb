@@ -15,7 +15,12 @@ use std::collections::HashMap;
 /// Whether the record holds an external file after `mutation` applies on top of `live`.
 pub(super) fn has_file(mutation: &Mutation, live: Option<&StoredRecord>) -> bool {
     match &mutation.file_write {
-        Some(FileWrite::Put(_) | FileWrite::LocalPath(_) | FileWrite::Deferred(_)) => true,
+        Some(
+            FileWrite::Put(_)
+            | FileWrite::LocalPath(_)
+            | FileWrite::Deferred(_)
+            | FileWrite::Missing,
+        ) => true,
         Some(FileWrite::Clear) => false,
         // An inline-only write leaves the external file slot alone.
         None => live.is_some_and(|record| record.file.is_some()),
@@ -222,7 +227,12 @@ pub(super) fn apply_attachment_patch(
     }
     if parts.file {
         match &mutation.file_write {
-            Some(fw @ (FileWrite::Put(_) | FileWrite::LocalPath(_) | FileWrite::Deferred(_))) => {
+            Some(
+                fw @ (FileWrite::Put(_)
+                | FileWrite::LocalPath(_)
+                | FileWrite::Deferred(_)
+                | FileWrite::Missing),
+            ) => {
                 patched.file = mutation.file.clone();
                 patched.file_write = Some(fw.clone());
             }
