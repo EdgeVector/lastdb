@@ -27,7 +27,8 @@ from personal_proof_status import snapshot_object, sweep_now  # noqa: E402
 from harness import parse_accepted_home, read_home_marker  # noqa: E402
 from record_runs import require  # noqa: E402
 from personal_local_retirement import verify_local_retirement, verify_storage  # noqa: E402
-from personal_snapshot_attachments import enroll_with_link, missing, verify_repair  # noqa: E402
+from personal_snapshot_attachments import enroll_with_link, missing, verify_pre_sync, verify_repair  # noqa: E402
+from personal_file_age import verify_age  # noqa: E402
 
 LATER_LAYOUT = "proof-snapshot-layout"
 KNOWN_SNAPSHOT = "proof-known-snapshot"
@@ -125,6 +126,8 @@ def export_photo(device, original):
 
 
 def upload_photo(relay, a, state, out):
+    refs = a.log_dir() / "attachment-versions"
+    earlier = set(refs.iterdir()) if refs.exists() else set()
     original = b"P6\n48 32\n255\n" + os.urandom(48 * 32 * 3)
     source = out.resolve() / "photo.ppm"
     with source.open("xb") as photo_file:
@@ -140,9 +143,8 @@ def upload_photo(relay, a, state, out):
     require(photo["path"] == photo["local"] == str(source) and source.read_bytes() == original and gets(a) == before,
             "writer no longer reads the linked original")
     no_copy(a)
-    refs = a.log_dir() / "attachment-versions"
-    require(refs.is_dir() and not refs.is_symlink() and len(list(refs.iterdir())) == 1,
-            "expected one confirmed private file reference")
+    require(refs.is_dir() and not refs.is_symlink() and earlier < set(refs.iterdir()),
+            "expected new private evidence for the confirmed upload")
     node = node_hex(a)
     _, entries, _, _ = read_stream(relay, a, a.database, node, a.device_id(), a.spool_state()["acked"])
     ids = [e["file"]["blob_id"] for e in entries if e.get("file")]
@@ -156,17 +158,20 @@ def upload_photo(relay, a, state, out):
     return original, (None, ids[0], size)
 
 
-def verify_attachment(relay, a, b, original, named):
+def verify_attachment(relay, a, b, original, named, pre_sync):
     manifest = last_record(a)["manifest"]
     files = manifest["files"]
     require(manifest["version"] == 2 and not any(f["path"].startswith("blobs/") for f in files),
             "snapshot contains a native attachment store")
     data = [f for f in files if f["path"].startswith("attachments/data/")]
     index = [f for f in files if f["path"] == "attachments/index"]
-    require(len(data) == len(index) == 1 and (data[0]["blob_id"], data[0]["bytes"]) == named[1:],
-            "snapshot failed to reuse the file uploaded with the mutation")
+    sizes = {f["blob_id"]: f["bytes"] for f in data}
+    require(len(data) == 2 and len(index) == 1 and sizes.get(named[1]) == named[2]
+            and sizes.get(pre_sync[2]) == len(pre_sync[1]) + ENVELOPE_OVERHEAD,
+            "snapshot failed to reuse the pre-sync file and the file uploaded with the mutation")
     if relay.deployed:
-        named = verify_storage(relay, a, data[0], ".backblazeb2.com", named)
+        photo = next(f for f in data if f["blob_id"] == named[1])
+        named = verify_storage(relay, a, photo, ".backblazeb2.com", named)
         verify_storage(relay, a, index[0], ".r2.cloudflarestorage.com")
     no_copy(b, index[0])
     before = gets(b)
@@ -212,8 +217,9 @@ def prove(args, relay, out, devices):
         if not relay.deployed:
             device.node.environment["LASTDB_NAMED_FILES_LOCAL"] = "1"
     a.node.environment["RUST_LOG"] = "info"
+    b.node.environment["RUST_LOG"] = "info"
     phrase = a.init()
-    links = enroll_with_link(a, state, out)
+    links, pre_sync, age = enroll_with_link(a, state, out)
     watch(relay, a.database, [(a, node_hex(a))])
     with keep_reading(relay, [a.snapshot]):
         initial = snapshot_object(a)["manifest_blob_id"]
@@ -241,7 +247,7 @@ def prove(args, relay, out, devices):
         with keep_reading(relay, [b.snapshot]):
             wait("B to hold what A wrote", lambda: converged((a, b), state))
         require(missing(b), "the restored record did not retain the missing attachment")
-        named = verify_attachment(relay, a, b, original, named)
+        named = verify_attachment(relay, a, b, original, named, pre_sync)
         report["attachment"] = {"original_upload_reused": True, "restored_bytes": len(original),
                                 "storage_checked": relay.deployed, "lazy_export_reused": True}
         layout_a, layout_b = (a.store_dir() / "layout").read_bytes(), (b.store_dir() / "layout").read_bytes()
@@ -257,10 +263,12 @@ def prove(args, relay, out, devices):
         snap = restored.get("snapshot") or {}
         report["restore"] = {"records": len(state), "snapshot": snap, "layout": layout_b.decode(),
                              "home_format": home_format.decode()}
-        b.stop()
         print(f"3. B (normal build) restored from the phrase on a fresh home and equals A ({len(state)} records); "
               f"B's layout marker {layout_b.decode().strip()!r} is A's, and its home format file "
               f"{home_format.decode().strip()!r} is its own build's", flush=True)
+        verify_pre_sync(a, b, state, pre_sync, gets)
+        report["attachment"]["pre_sync_edit_restored"] = True
+        b.stop()
 
         # 4. A snapshot of a newer layout needs a newer LastDB.
         ask(a, LATER_LAYOUT)
@@ -286,9 +294,14 @@ def prove(args, relay, out, devices):
         rollback(args, relay, a, c, state, report, phrase, older, named)
         no_copy(c)
         report["attachment"].update(verify_repair(relay, a, b, c, links, state, gets, named, verify_storage))
+        report["attachment"]["expiration_preserved"] = verify_age(a, age)
         if relay.deployed:
-            verify_local_retirement(relay, a, named, links, out)
+            a.snapshot_now()
+            sweep_now(a)
+            verify_local_retirement(relay, a, b, named, links, out, state)
             report["attachment"]["local_retirement"] = True
+            report["attachment"]["offline_retirement"] = True
+        require(pre_sync[0].read_bytes() == pre_sync[1], "cleanup changed the original pre-sync file")
     print("Linked photo proof passed with lazy restore and local export reuse", flush=True)
     return report
 

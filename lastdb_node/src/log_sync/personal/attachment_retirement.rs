@@ -240,6 +240,22 @@ impl LocalFiles {
 }
 
 impl Retirement {
+    pub(super) fn deferred(&self) -> bool {
+        !self.files.is_empty()
+    }
+
+    pub(super) fn include_upload(&mut self, source: attachment_index::Source) {
+        if let Some(name) = source.file_name {
+            self.files.insert(
+                source.blob_id,
+                Attachment {
+                    name,
+                    bytes: source.bytes,
+                },
+            );
+        }
+    }
+
     pub(super) fn resume(&mut self, ctx: &Ctx<'_>, client: &RelayClient, head: EntryId) {
         if self.head != Some(head) {
             self.head = Some(head);
@@ -330,7 +346,7 @@ impl Retirement {
         let db = ctx.database_id.clone();
         let runtime = ctx.runtime.clone();
         let pending = snapshot_pending::Cache::new(ctx, client);
-        let (settled, removed_while_listed) = tokio::task::spawn_blocking(move || {
+        let (settled, removed_while_listed, removed_any) = tokio::task::spawn_blocking(move || {
             let root = snapshot_state::dir(&home, &db);
             let lane_key = lane::key_for(&home, &db);
             let idle = || {
@@ -346,19 +362,25 @@ impl Retirement {
             };
             let mut settled = Vec::new();
             let mut removed_while_listed = false;
+            let mut removed_any = false;
             for (digest, name, len, listed) in ready {
                 if !idle() {
                     break;
                 }
                 if let Ok(removed) = file_store::retire(&root, &name, &digest, len, idle) {
+                    removed_any |= removed;
                     removed_while_listed |= removed && listed;
                     settled.push(digest);
                 }
             }
-            (settled, removed_while_listed)
+            (settled, removed_while_listed, removed_any)
         })
         .await
         .unwrap_or_default();
+        if self.head.is_none() && removed_any {
+            tracing::info!(target: "lastdbd::log_sync", category = "confirmed:local_catchup",
+                "retired a covered private attachment on snapshot catch-up");
+        }
         if removed_while_listed {
             tracing::info!(target: "lastdbd::log_sync", category = "confirmed:local_retirement",
                 "retired a private attachment before cloud cleanup");

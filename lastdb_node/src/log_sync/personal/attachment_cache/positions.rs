@@ -135,6 +135,61 @@ pub(in crate::log_sync::personal) fn keep_position(
         .map_err(|_| DISK.into())
 }
 
+/// Link the private filename back to the confirmed signed position. The
+/// position receipt remains authoritative. A reverse lookup by itself is
+/// never sufficient to retire bytes, even with a current signed snapshot.
+fn upload_address(db: &str, key: &[u8; 32], creation: &str, name: &str) -> Result<Address, String> {
+    if !relay_protocol::is_hex64(name) {
+        return Err(INVALID.into());
+    }
+    let bound =
+        serde_json::to_vec(&("private-upload-v1", db, creation, name)).map_err(|_| INVALID)?;
+    Ok(Address::bound(key, bound))
+}
+
+pub(super) fn remember_upload(
+    home: &Path,
+    db: &str,
+    key: &[u8; 32],
+    creation: &str,
+    source: &Source,
+    entry: &str,
+) -> Result<(), String> {
+    let name = source.file_name.as_deref().ok_or(INVALID)?;
+    let position = source.position.as_ref().ok_or(INVALID)?;
+    let address = upload_address(db, key, creation, name)?;
+    save(home, db, &address, &(position, entry))
+}
+
+pub(in crate::log_sync::personal) fn confirmed_upload(
+    home: &Path,
+    db: &str,
+    key: &[u8; 32],
+    creation: &str,
+    name: &str,
+) -> Result<Option<(Source, String)>, String> {
+    let Some(dir) = directory(home, db, false)? else {
+        return Ok(None);
+    };
+    let address = upload_address(db, key, creation, name)?;
+    let Some(data) = dir.read(&address.name).map_err(|_| DISK)? else {
+        return Ok(None);
+    };
+    if data.len() > MAX_HINT {
+        return Err(INVALID.into());
+    }
+    let bytes = Zeroizing::new(open(&address.key, &address.bound, &data).map_err(|_| INVALID)?);
+    let (position, entry): (Position, String) =
+        serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+    let Some((_, source)) = Address::new(db, key, &position)?.read(&dir, &position)? else {
+        return Ok(None);
+    };
+    if source.file_name.as_deref() != Some(name) || !relay_protocol::is_hex64(&entry) {
+        return Err(INVALID.into());
+    }
+    Ok(Some((source, entry)))
+}
+
 /// A native snapshot seed has no signed upload position. Some older
 /// snapshots also reused a different write's encrypted content. Preserve
 /// the original source separately from the position of the recovered slot.
@@ -195,7 +250,12 @@ pub(in crate::log_sync::personal) fn keep_recovered(
     save(home, db, &address, row)
 }
 
-fn save(home: &Path, db: &str, address: &Address, row: &Row) -> Result<(), String> {
+fn save(
+    home: &Path,
+    db: &str,
+    address: &Address,
+    row: &impl serde::Serialize,
+) -> Result<(), String> {
     let dir = directory(home, db, true)?.ok_or(DISK)?;
     let existing = dir.read(&address.name).map_err(|_| DISK)?;
     let bytes = Zeroizing::new(serde_json::to_vec(row).map_err(|_| INVALID)?);

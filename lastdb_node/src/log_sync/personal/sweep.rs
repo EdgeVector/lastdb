@@ -20,6 +20,7 @@ use relay_protocol::MAX_DROP_HEADS;
 mod candidates;
 #[path = "sweep_dispatch.rs"]
 mod dispatch;
+mod local;
 
 use super::attachment_retirement::Retirement;
 use super::snapshot_entry::snapshot_head;
@@ -87,6 +88,9 @@ pub(super) async fn run(
     // A sweep that stopped trying waits for the next snapshot or for a request.
     let waits = due.as_ref().is_none_or(|due| due.held.is_some());
     if request.is_none() && waits {
+        if due.is_none() {
+            local::after_sync(ctx, client, streams).await;
+        }
         return Ok(());
     }
     // While a snapshot uploads, nothing names its files yet. The sweep runs when it is named.

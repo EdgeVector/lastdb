@@ -4,7 +4,7 @@
 
 mod positions;
 pub(super) use positions::{
-    by_position, keep_position, keep_recovered, keep_seed, recovered, seed_for,
+    by_position, confirmed_upload, keep_position, keep_recovered, keep_seed, recovered, seed_for,
 };
 
 use std::collections::HashSet;
@@ -231,6 +231,8 @@ pub(super) async fn sent(
         .zip(sources.iter().cloned())
         .collect();
     let required = !confirmed.is_empty();
+    let creation = ctx.creation_entry_id.to_hex();
+    let owner = ctx.owner_key();
     let result = tokio::task::spawn_blocking(move || {
         for (entry, transfer) in pending {
             if let Some(name) = &transfer.name {
@@ -256,6 +258,18 @@ pub(super) async fn sent(
                     }),
                 };
                 keep_position(&home, &db, sealer.content_key(), &digest.to_hex(), &source)?;
+                if header.signer == owner {
+                    // Failure to save optional retirement evidence may leave a
+                    // private copy. Never stall uploads or weaken a read check.
+                    let _ = positions::remember_upload(
+                        &home,
+                        &db,
+                        sealer.content_key(),
+                        &creation,
+                        &source,
+                        &entry.id().to_hex(),
+                    );
+                }
                 continue;
             }
             if let Some(digest) = sent_digest(&sealer, &entry, &transfer) {

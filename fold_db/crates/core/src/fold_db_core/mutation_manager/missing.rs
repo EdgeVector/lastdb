@@ -32,6 +32,10 @@ fn patch(schema: &str, row: &StoredRecord, position: Option<ReplayStamp>) -> Opt
         update.metadata = Some(meta.metadata.into_iter().collect());
     }
     update.copied_authorship = Some((row.created_by.clone(), row.updated_by.clone()));
+    // Availability changes must not restart the record's expiration clock.
+    // The batch keeps this time for storage before assigning the signed entry
+    // its own author time and sequence.
+    update.imported_written_at = row.written_at();
     update.file_write = Some(FileWrite::Missing);
     update.missing_at =
         position.map(|at| ReplayStamp::new(at.time_ms, at.signer, at.stream, at.seq));
@@ -217,7 +221,6 @@ impl MutationManager {
         if update.file != mutation.file {
             return Ok(());
         }
-        update.imported_written_at = row.written_at();
         self.write_record_batch(vec![update]).await?;
         if repaired {
             self.bind_repair(address, stamp, previous).await?;

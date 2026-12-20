@@ -489,6 +489,12 @@ first. If neither matches, it requests the file through normal database
 access, verifies the encrypted and plaintext digests, and returns bytes or
 writes the requested export. It never overwrites a changed original.
 
+Marking a file missing or available changes the record revision and gets a
+new entry in the log. The record keeps its original write time for expiration.
+A later text edit can advance the record while retaining a file linked before
+sync started. During schema recovery, LastDB checks that file's own version
+and path against the signed snapshot index before applying any later notice.
+
 An owner keeps bounded, encrypted cleanup evidence in `sweep-attachments-v1`.
 After a replacement snapshot covers a file, LastDB checks the retained
 snapshot, later changes and local references. It can remove an obsolete
@@ -496,6 +502,14 @@ private copy before it asks Lambda to remove the cloud copy. There is no
 need for a cloud deletion receipt. The private name, size and digest must
 match. Unfinished uploads, busy files and pending snapshots defer removal.
 Linked originals and the native record store remain untouched.
+
+An owner device that was offline during cleanup can retire its own encrypted
+copies when it catches up. In `attachment-versions` a private lookup by file
+name links a confirmed upload to its original stream position. LastDB checks
+the upload receipt, coverage by the signed snapshot, retained logs and the
+current local records before removing a copy. It scans a bounded page on
+ordinary sync turns. Missing or inconsistent evidence leaves the file in
+place. No cloud deletion or extra wake-up is required.
 
 ### Sync positions and last writer (`metadata`)
 
