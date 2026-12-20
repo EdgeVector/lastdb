@@ -1727,8 +1727,8 @@
             "minimum": 0,
             "type": "integer"
           },
-          "billing_environment": {
-            "description": "Billing environment (dev or prod) for owner payment actions, when known.",
+          "billing_host": {
+            "description": "Public billing hostname for this environment, without a path or credentials, when known.",
             "type": "string"
           },
           "state": {
