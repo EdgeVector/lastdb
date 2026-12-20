@@ -264,6 +264,7 @@ not decided (`designs/one-database-type.md`, section 9).
     <database id>/
       creation.json            creation salt, signature, and author time for an owned shareable database.
       cloud-usage.json         cumulative relay request and byte counts for the database
+      segment-end-v1-<digest>  private retry boundary for a short batch of signed log entries
       incoming/                sealed blobs downloaded while applying another device's stream
       snapshot-last.json       the last snapshot this device published
       snapshot-known.json      what `lastdb status` prints
@@ -627,6 +628,19 @@ acknowledge.
   the upload position and deletes the sent entries. Their files are removed
   after that commit; an open removes any file outside the spool. The sender
   signs nothing, and a retry sends the same entries.
+- Before uploading a short batch of log data, the sender saves its end in
+  `log-sync/<database id>/segment-end-v1-<digest>`. The name hashes the relay
+  origin, database ID, creation entry ID, signer and device stream ID in that
+  order, separated by line feeds. The mode-0600 file holds a JSON array of
+  the preceding spool position, last included position and final signed entry
+  ID. The sender writes it by atomic replacement with a full flush. A full
+  page already has a fixed end and needs no new marker.
+- Keep this file across restarts. If the upload finished before the log
+  append, a retry checks the saved entry and sends exactly the same range,
+  even when new writes have arrived. An unreadable marker or a pending
+  range that disagrees with the signed queue stops the upload. Once the
+  spool acknowledges the saved end, the next short batch can overwrite the
+  marker. It never enters a snapshot and never authorizes deletion.
 - A home captures exactly when something sends the spool: it has a relay, it
   already has a spool, or it is a restore.
 - A spool that has recorded no write starts at the head of its device's chain
