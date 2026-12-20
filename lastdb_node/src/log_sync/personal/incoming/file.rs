@@ -4,8 +4,9 @@ use std::path::PathBuf;
 
 use fold_db::fold_db_core::mutation_manager::{ReplayAttachmentSlots, ReplayStamp};
 use fold_db::schema::types::{Mutation, SchemaError};
-use mutation_log::{DataBody, EntryHeader};
+use mutation_log::{DataBody, EntryHeader, SealOpener};
 use relay_protocol::{ErrorAnswer, ErrorCode};
+use zeroize::Zeroizing;
 
 use super::super::apply;
 use super::super::body::{Change, RecordFile};
@@ -170,12 +171,36 @@ pub(super) async fn fetch(
         .ok_or_else(|| "direct R2 apply has no relay for external record files".to_owned())?;
     if client.uses_named_files() {
         let bytes = marker.size_bytes + files::ENVELOPE_OVERHEAD;
-        // Confirm the signed object is available, without transferring any file data.
-        if let Err(error) = client
-            .check_attachment(&ctx.database_id, &sha256, bytes)
-            .await
-        {
-            return classify_fetch_error(ctx, client, cursor, header, error).await;
+        if header.signer == ctx.owner_key() {
+            // An owner's authenticated reference needs no file transfer during replay.
+            if let Err(error) = client
+                .check_attachment(&ctx.database_id, &sha256, bytes)
+                .await
+            {
+                return classify_fetch_error(ctx, client, cursor, header, error).await;
+            }
+        } else {
+            // A member cannot displace a working file with a bad reference. Verify once
+            // in memory before allowing the record to replace the current version.
+            let sealed = match client
+                .blob_get_bytes(&ctx.database_id, &sha256, bytes)
+                .await
+            {
+                Ok(value) => value,
+                Err(error) => {
+                    return classify_fetch_error(ctx, client, cursor, header, error).await
+                }
+            };
+            let Some(plain) = ctx.sealer.open(header, &sealed) else {
+                return Ok(FetchedFile::InvalidEntry(
+                    "a record file blob does not open",
+                ));
+            };
+            if !files::is_file_of(&Zeroizing::new(plain), marker) {
+                return Ok(FetchedFile::InvalidEntry(
+                    "the file of a record does not match its entry",
+                ));
+            }
         }
         super::super::attachment_links::defer(ctx, header, record, sha256, bytes).await?;
         return Ok(FetchedFile::Ready(None));

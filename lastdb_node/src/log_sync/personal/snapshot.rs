@@ -313,6 +313,7 @@ async fn publish_cut(
         ..
     } = paused;
     let named = client.uses_named_files();
+    super::attachment_links::require_support(ctx, named)?;
     let (cut, files, links) = tokio::task::spawn_blocking(move || {
         let live = if named { cut.live_file_refs()? } else { None };
         let (files, linked) =

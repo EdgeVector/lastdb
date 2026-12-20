@@ -2,6 +2,7 @@
 //! plaintext. Only an authenticated attachment reference names an upload.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use fold_db::fold_db_core::{file_paths::RecordFileView, FoldDB};
 use fold_db::record_value::FileMarker;
@@ -9,7 +10,10 @@ use fold_db::schema::types::KeyValue;
 use zeroize::Zeroizing;
 
 use super::attachment_index::{self, Position, Row};
-use super::{attachment_links, file_store, files, snapshot_state};
+use super::{
+    attachment_links, database::held_creation, file_store, files, snapshot_entry, snapshot_state,
+    sweep_view, Ctx, SyncDatabase,
+};
 use crate::host::databases::{Database, KeySource};
 use crate::host::{owned, Host};
 use crate::log_sync::{database_relay_url_by_id, relay::RelayClient};
@@ -113,6 +117,14 @@ fn read_key(host: &Host, database: &Database) -> Result<Zeroizing<[u8; 32]>, Str
     }
 }
 
+fn signed_position(view: &RecordFileView) -> Option<Position> {
+    view.position.as_ref().map(|stamp| Position {
+        signer: stamp.signer.clone(),
+        stream: stamp.stream.clone(),
+        seq: stamp.seq,
+    })
+}
+
 async fn referenced_bytes(
     host: &Host,
     database: &Database,
@@ -128,11 +140,7 @@ async fn referenced_bytes(
     let id = db.clone();
     let key = read_key(host, database)?;
     let path = view.path.clone();
-    let position = view.position.as_ref().map(|stamp| Position {
-        signer: stamp.signer.clone(),
-        stream: stamp.stream.clone(),
-        seq: stamp.seq,
-    });
+    let position = signed_position(view);
     let expected = view.marker.size_bytes + files::ENVELOPE_OVERHEAD;
     let local = tokio::task::spawn_blocking(move || {
         let Some(row) = attachment_links::lookup(&home, &id, &key, &path, position.as_ref())?
@@ -146,12 +154,12 @@ async fn referenced_bytes(
         {
             return Err(UNAVAILABLE.to_owned());
         }
-        let cached = cached_bytes(snapshot_state::dir(&home, &id), &row);
+        let cached = cached_bytes(&snapshot_state::dir(&home, &id), &row);
         Ok(Some((row, key, cached)))
     })
     .await
     .map_err(|_| UNAVAILABLE)??;
-    let Some((row, key, cached)) = local else {
+    let Some((mut row, key, cached)) = local else {
         return Ok(None);
     };
     let bytes = if let Some(bytes) = cached {
@@ -161,8 +169,7 @@ async fn referenced_bytes(
             return Err(CHANGED.into());
         }
         let client = RelayClient::for_host(host, &base).map_err(|_| UNAVAILABLE)?;
-        client
-            .blob_get_bytes(db, &row.source.blob_id, row.source.bytes)
+        remote_bytes(host, database, &client, view, &mut row)
             .await
             .map_err(|error| {
                 if crate::host::cloud_sync::is_payment_refusal(&error) || super::is_retired(&error)
@@ -182,9 +189,84 @@ async fn referenced_bytes(
     .map_err(|_| UNAVAILABLE)?
 }
 
-fn cached_bytes(root: PathBuf, row: &Row) -> Option<Vec<u8>> {
+/// A later owner snapshot may have replaced the log upload with a native
+/// file object. Only a confirmed absence warrants looking up a replacement.
+async fn remote_bytes(
+    host: &Host,
+    database: &Database,
+    client: &RelayClient,
+    view: &RecordFileView,
+    row: &mut Row,
+) -> Result<Vec<u8>, String> {
+    let db = &database.id;
+    if let Some(bytes) = client
+        .snapshot_object(db, &row.source.blob_id, row.source.bytes)
+        .await?
+    {
+        return Ok(bytes);
+    }
+    let creation = held_creation(host, database).await?.ok_or(UNAVAILABLE)?;
+    let ctx = Ctx {
+        host,
+        target: Arc::new(SyncDatabase::of(host, database, creation)?),
+    };
+    let streams = client.authoritative_streams(db).await?;
+    let (_, snapshot) = snapshot_entry::snapshot_head(&ctx, client, &streams)
+        .await?
+        .ok_or(UNAVAILABLE)?;
+    let position = signed_position(view);
+    let expected = position.as_ref().or(row.source.position.as_ref());
+    if expected.is_some_and(|pos| {
+        !snapshot.through.iter().any(|at| {
+            let id = at.stream_id(ctx.owner_key());
+            id.signer.to_hex() == pos.signer
+                && id.stream.to_hex() == pos.stream
+                && at.seq >= pos.seq
+        })
+    }) {
+        return Err(UNAVAILABLE.into());
+    }
+    let list = sweep_view::manifest_of(&ctx, client, &snapshot).await?;
+    let rows = attachment_index::read(client, db, ctx.sealer.content_key(), &list).await?;
+    // The final stream and counter in a native file path are local to its
+    // writer. Only the record space and canonical record digest are portable.
+    let address = record_address(&view.path).ok_or(UNAVAILABLE)?;
+    let mut candidates = rows
+        .into_iter()
+        .filter(|r| record_address(&r.path) == Some(address));
+    let replacement = candidates.next().ok_or(UNAVAILABLE)?;
+    if candidates.next().is_some()
+        || (expected.is_none() && replacement.path != view.path)
+        || replacement
+            .source
+            .position
+            .as_ref()
+            .is_some_and(|p| Some(p) != expected)
+        || replacement.source.blob_id == row.source.blob_id
+        || replacement.source.bytes != row.source.bytes
+        || replacement
+            .content_sha256
+            .as_ref()
+            .is_some_and(|s| *s != view.marker.sha256)
+        || !host.databases.is_serving(database)
+    {
+        return Err(UNAVAILABLE.into());
+    }
+    // Keep the installed generation intact. The caller opens the replacement
+    // with this record's marker and rechecks the current file version.
+    *row = replacement;
+    client
+        .blob_get_bytes(db, &row.source.blob_id, row.source.bytes)
+        .await
+}
+
+fn record_address(path: &str) -> Option<&str> {
+    Some(path.rsplit_once(':')?.0.rsplit_once(':')?.0)
+}
+
+fn cached_bytes(root: &std::path::Path, row: &Row) -> Option<Vec<u8>> {
     let source = &row.source;
     let name = source.file_name.as_deref()?;
-    let path = file_store::find(&root, name, &source.blob_id, source.bytes).ok()??;
+    let path = file_store::find(root, name, &source.blob_id, source.bytes).ok()??;
     disk::read_limited(&path, source.bytes as usize).ok()?
 }

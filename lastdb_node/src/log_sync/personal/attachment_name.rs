@@ -139,7 +139,8 @@ pub(super) fn ensure_root(home: &Path, database_id: &str) -> Result<PathBuf, Str
 #[derive(Clone)]
 pub(super) struct Transfer {
     pub(super) file: EntryFile,
-    pub(super) linked_name: Option<String>,
+    pub(super) name: Option<String>,
+    pub(super) linked: bool,
 }
 
 impl Transfer {
@@ -147,7 +148,7 @@ impl Transfer {
         crate::log_sync::send::UploadFile {
             blob_id: &self.file.sha256,
             path: &self.file.path,
-            name: self.linked_name.as_deref(),
+            name: self.name.as_deref(),
         }
     }
 }
@@ -165,7 +166,8 @@ pub(super) async fn stage(
         .cloned()
         .map(|file| Transfer {
             file,
-            linked_name: None,
+            name: None,
+            linked: false,
         })
         .collect();
     if !named || files.is_empty() {
@@ -197,12 +199,12 @@ pub(super) async fn stage(
             if address.bytes != file.bytes {
                 return Err(MISMATCH.into());
             }
-            if address.linked {
-                transfer.linked_name = Some(address.name);
-            } else {
+            if !address.linked {
                 file.path =
                     file_store::stage(&root, &address.name, &file.path, &file.sha256, file.bytes)?;
             }
+            transfer.name = Some(address.name);
+            transfer.linked = address.linked;
         }
         Ok(files)
     })

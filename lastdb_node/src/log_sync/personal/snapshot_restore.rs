@@ -178,8 +178,7 @@ pub(super) async fn install_verified(
     let (files, bytes) = attachment_restore::installed_size(client, stream, &list);
     if free.is_some_and(|free| free < bytes) {
         return Err(format!(
-            "not enough free disk space for the snapshot of this database: it holds {} bytes",
-            bytes
+            "not enough free disk space for the snapshot of this database: it holds {bytes} bytes"
         ));
     }
     // Reserve the destination before installing files. Cleanup is confined to a directory

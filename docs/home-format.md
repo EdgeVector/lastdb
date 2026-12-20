@@ -1,4 +1,4 @@
-# The format 40 home
+# The format 41 home
 
 > **Non-normative guide.** The canonical machine-checked disk format contract lives
 > in [`contracts/disk_format/`](../contracts/disk_format/) (versions, binary headers,
@@ -100,6 +100,11 @@ cleanup phase, snapshot state, and tarball entries require a known value. A
 reader refuses an unknown tag with a newer-LastDB error. Snapshot status and
 operation results are preserved when their existing contents cannot be read.
 These reader protections leave the bytes and home format unchanged.
+Format 41 keeps the record encoding and the default minimum reader at 40.
+Before a database begins relying on remote-only attachments, LastDB raises
+that database's minimum reader to 41. An older writer counts resident files
+and could omit unopened attachments from the next snapshot.
+
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 
@@ -216,10 +221,10 @@ not decided (`designs/one-database-type.md`, section 9).
                              database, one this node made and one it received differ only in their ids
       data/                  the store
         layout                   [S] 15 bytes `lastdb-store 1\n`: the snapshot layout, never the home format
-        home-format                  the home marker `writer=40\nmin_reader=40\n`: the newest home format
-                                     that wrote the home and the oldest that may open it; later
-                                     `name=value` lines are ignored. Local, never in a snapshot.
-                                     A restore writes the restoring build's own
+        home-format                  `writer=41\nmin_reader=40\n` for an ordinary database.
+                                     A database with deferred attachments requires reader 41.
+                                     Later `name=value` lines are preserved. The marker stays local.
+                                     A restore writes its own marker in the staged database.
         records/                     the records store (opened logged)
           store                  [S] 64-byte clear descriptor: magic, store id, CRC
           CURRENT                [S] sealed list of the live runs, and the frontier
@@ -454,6 +459,11 @@ The device's filesystem path stays private. Owned files can use
 
 A DEV restore keeps the authenticated encrypted index at
 `data/blobs/attachment-index-v2` with the matching database generation.
+Before installing a snapshot with deferred attachments or applying the
+first deferred log entry, LastDB durably raises `data/home-format` to
+`min_reader=41`. A failure stops the operation before the new records
+become visible. Opening the database again preserves the higher minimum,
+even after every file has been read. Other databases keep their own markers.
 It can open the database and publish another snapshot without fetching
 the photos. Incoming file changes retain the signed version and a verified
 upload reference. An explicit read verifies the original or existing export
@@ -665,10 +675,11 @@ acknowledge.
 - The files marked `[S]` above, pinned at one instant (after sealing
   `records/commit-log/` into `.run` + `CURRENT`). The signed manifest records
   the objects needed to restore this exact state.
-- When the file store has runs, the version 2 cloud snapshot omits the
+- When the database has live attachments or file runs, the version 2 cloud snapshot omits the
   `blobs/` tree. It lists the individual encrypted attachments already uploaded
   with the writes and includes an encrypted index for rebuilding that tree.
-  The reader verifies the resulting file rows before installing the store.
+  A full restore verifies the resulting file rows before installing the store.
+  A deferred restore verifies the index first and each file on demand.
   Version 1 snapshots continue to install both native trees. Older LastDB
   releases require an upgrade to restore a version 2 snapshot.
 - `log-sync/<database>/attachment-hints/` holds expendable, encrypted references
@@ -729,7 +740,7 @@ Only the first one is the disk format; the complete canonical table lives in
 
 | Number | Where | What it versions |
 |---|---|---|
-| 40 (`min_reader` 40) | `HOME_FORMAT` and `HOME_MIN_READER`, the `home-format` file (`writer=`, `min_reader=`), `lastdb status` | The home as a whole. A build of format F opens a home whose `min_reader` is at most F; a stored addition raises only `HOME_FORMAT`, and only a change an older build would misread raises `HOME_MIN_READER` (40: stored members renamed to glossary words; 38: retired words renamed in stored rows, the content key derived by the Unified key rule, and big-endian store bytes; 37: frames start with a format byte and carry a feature level; 33: the marker became two numbers; before 33 it was one `format=<n>` line, compared byte for byte; 36: a received database keeps a share link v2) (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
+| 41 (`min_reader` 40 by default) | `HOME_FORMAT`, `HOME_MIN_READER` and `DEFERRED_FILE_MIN_READER`, the `home-format` file, `lastdb status` | Each database records its highest writer and the oldest reader allowed to open it. A format 40 build can still read an ordinary database. Deferred attachments require format 41. |
 | v2 | `store`, `.run` | The run file engine (laststore) |
 | v1 | `layout` | The name of the marker file |
 | 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |

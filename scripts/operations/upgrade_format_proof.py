@@ -21,16 +21,21 @@ def bump_source():
     """Edit source constants so the next build has the next home format, with a minimum reader
     format raised to it (a change an older build would misread), and the next registry format."""
     text = VERSIONS_FILE.read_text()
+    # A reader can support earlier homes. Use the next writer for both
+    # bounds so the new build actually requires an incompatible home.
+    writers = re.findall(r"\bHOME_FORMAT:\s*u32\s*=\s*(\d+);", text)
+    require(len(writers) == 1, f"{VERSIONS_FILE}: expected one home writer")
+    next_format = int(writers[0]) + 1
     for name in ("HOME_FORMAT", "HOME_MIN_READER"):
         text, count = re.subn(
             rf"(\b{name}:\s*u32\s*=\s*)(\d+);",
-            lambda m: f"{m.group(1)}{int(m.group(2)) + 1};",
+            lambda m: f"{m.group(1)}{next_format};",
             text,
         )
         require(count == 1, f"{VERSIONS_FILE}: expected 1 {name}: u32 = <n>;")
     text, bytes_n = re.subn(
         r'(HOME_FORMAT_BYTES:\s*&\[u8\]\s*=\s*b"writer=)(\d+)(\\nmin_reader=)(\d+)(\\n")',
-        lambda m: f"{m.group(1)}{int(m.group(2)) + 1}{m.group(3)}{int(m.group(4)) + 1}{m.group(5)}",
+        lambda m: f"{m.group(1)}{next_format}{m.group(3)}{next_format}{m.group(5)}",
         text,
     )
     require(bytes_n == 1, f"{VERSIONS_FILE}: expected 1 HOME_FORMAT_BYTES writer=<n>\\nmin_reader=<n>\\n")

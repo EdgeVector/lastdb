@@ -24,7 +24,7 @@ pub(super) struct UploadFile<'a> {
     pub(super) name: Option<&'a str>,
 }
 
-/// Return the linked names actually confirmed in this turn. A retry after
+/// Return the file names actually confirmed in this turn. A retry after
 /// log trimming can acknowledge old entries without uploading their files.
 pub(super) async fn send_batch(
     client: &RelayClient,

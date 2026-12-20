@@ -1,6 +1,6 @@
-//! Owned rows have best-effort upload hints. Linked files need a durable reference
-//! to their confirmed upload before we can release the spool. The snapshot
-//! publisher still checks the relay inventory before accepting either source.
+//! Save an authenticated reference to each confirmed named upload before
+//! releasing its spool. Older uploads use best-effort native row hints.
+//! The snapshot publisher checks the relay inventory before accepting either.
 
 mod positions;
 pub(super) use positions::{by_position, keep_position};
@@ -47,14 +47,21 @@ pub(super) async fn lookup(
     ctx: &Ctx<'_>,
     sealed_sha256: &str,
     position: Option<&Position>,
+    named: bool,
 ) -> Option<Source> {
     let digest = Hex32::from_hex(sealed_sha256).ok()?;
     let position = position.cloned();
     let home = ctx.host.home.clone();
     let db = ctx.database_id.clone();
     let dir = file_of(&home, &db, DIRECTORY);
-    let key = derive(ctx.sealer.content_key(), DIRECTORY, ctx.database.as_bytes());
+    let secret = Zeroizing::new(*ctx.sealer.content_key());
+    let key = derive(&secret, DIRECTORY, ctx.database.as_bytes());
     tokio::task::spawn_blocking(move || {
+        if let Some(expected) = position.as_ref().filter(|_| named) {
+            if let Ok(Some((_, source))) = by_position(&home, &db, &secret, expected) {
+                return Some(source);
+            }
+        }
         let read = |id: Hex32| -> Option<Source> {
             let stored = disk::read_limited(&path(&dir, id), MAX_HINT).ok()??;
             let bytes = open(&key, id.as_bytes(), &stored).ok()?;
@@ -151,13 +158,13 @@ pub(super) fn received(
     Ok(())
 }
 
-/// A named link retains the signed plaintext digest and the transfer digest.
+/// A named upload retains the signed plaintext digest and the transfer digest.
 /// Only the legacy snapshot path needs a reconstructed native checksum.
 fn file_digest(
     sealer: &Sealer,
     entry: &SignedEntry,
     sealed: Vec<u8>,
-    linked: bool,
+    named: bool,
 ) -> Option<Hex32> {
     let SignedEntry::Data { header, body } = entry else {
         return None;
@@ -168,15 +175,17 @@ fn file_digest(
     if file.cleared || file.size?.checked_add(files::ENVELOPE_OVERHEAD)? != sealed.len() as u64 {
         return None;
     }
-    if let Some(id) = file.sealed_sha256.as_deref() {
-        return Hex32::from_hex(id).ok();
+    if !named {
+        if let Some(id) = file.sealed_sha256.as_deref() {
+            return Hex32::from_hex(id).ok();
+        }
     }
     let plain = Zeroizing::new(sealer.open(header, &sealed)?);
     drop(sealed);
     if file.content_sha256.as_deref()? != files::sha256_hex(&plain) {
         return None;
     }
-    if linked {
+    if named {
         return Hex32::from_hex(file.content_sha256.as_deref()?).ok();
     }
     let row = seal_file_row(sealer.content_key(), &plain).ok()?;
@@ -192,7 +201,7 @@ fn sent_digest(sealer: &Sealer, entry: &SignedEntry, transfer: &Transfer) -> Opt
     if sealed.len() as u64 != file.bytes || files::sha256_hex(&sealed) != file.sha256 {
         return None;
     }
-    file_digest(sealer, entry, sealed, transfer.linked_name.is_some())
+    file_digest(sealer, entry, sealed, transfer.name.is_some())
 }
 
 /// The sender's spool retires its sealed files immediately after this batch.
@@ -201,9 +210,9 @@ pub(super) async fn sent(
     ctx: &Ctx<'_>,
     batch: &Batch,
     sources: &[Transfer],
-    mut linked: HashSet<String>,
+    mut confirmed: HashSet<String>,
 ) -> Result<(), String> {
-    const INVALID: &str = "cannot verify the confirmed linked file from its spool";
+    const INVALID: &str = "cannot verify the confirmed file from its spool";
     let home = ctx.host.home.clone();
     let db = ctx.database_id.clone();
     let dir = file_of(&home, &db, DIRECTORY);
@@ -215,20 +224,25 @@ pub(super) async fn sent(
         .cloned()
         .zip(sources.iter().cloned())
         .collect();
-    let required = !linked.is_empty();
+    let required = !confirmed.is_empty();
     let result = tokio::task::spawn_blocking(move || {
         for (entry, transfer) in pending {
-            if let Some(name) = &transfer.linked_name {
-                if !linked.remove(name) {
+            if let Some(name) = &transfer.name {
+                if !confirmed.remove(name) {
                     // A previous upload of this entry was already trimmed.
                     continue;
                 }
                 let digest = sent_digest(&sealer, &entry, &transfer).ok_or(INVALID)?;
+                if transfer.linked {
+                    super::attachment_links::protect(&crate::host::owned::Tables::data_dir(
+                        &home, &db,
+                    ))?;
+                }
                 let header = entry.header();
                 let source = Source {
                     blob_id: transfer.file.sha256,
                     bytes: transfer.file.bytes,
-                    file_name: transfer.linked_name,
+                    file_name: transfer.name,
                     position: Some(Position {
                         signer: header.signer.to_hex(),
                         stream: header.stream.to_hex(),
@@ -257,14 +271,14 @@ pub(super) async fn sent(
                 );
             }
         }
-        if !linked.is_empty() {
+        if !confirmed.is_empty() {
             return Err(INVALID.to_owned());
         }
         Ok(())
     })
     .await;
     if required {
-        result.map_err(|_| "the linked file confirmation worker stopped")??;
+        result.map_err(|_| "the file confirmation worker stopped")??;
     }
     Ok(())
 }

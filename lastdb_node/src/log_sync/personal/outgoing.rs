@@ -345,7 +345,7 @@ async fn finish(
     }
     let sources = super::attachment_name::stage(ctx, batch, client.uses_named_files()).await?;
     let files: Vec<_> = sources.iter().map(|source| source.upload()).collect();
-    let linked = send::send_batch(
+    let confirmed = send::send_batch(
         client,
         &ctx.database_id,
         &batch.entries,
@@ -357,8 +357,8 @@ async fn finish(
         },
     )
     .await?;
-    if !linked.is_empty() || (owner && !sources.is_empty()) {
-        super::attachment_cache::sent(ctx, batch, &sources, linked).await?;
+    if !confirmed.is_empty() || (owner && !sources.is_empty()) {
+        super::attachment_cache::sent(ctx, batch, &sources, confirmed).await?;
     }
     let last = batch.entries.last().ok_or("a batch holds no entry")?;
     *relay_head = (*relay_head).max(last.header().seq);

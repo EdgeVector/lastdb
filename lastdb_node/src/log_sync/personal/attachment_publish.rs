@@ -99,7 +99,7 @@ impl Inventory {
         if existing.is_none() {
             let mut hint = self.hints.remove(&key).filter(usable);
             if hint.is_none() && (!named || position.is_some()) {
-                hint = attachment_cache::lookup(ctx, &sha, position.as_ref())
+                hint = attachment_cache::lookup(ctx, &sha, position.as_ref(), named)
                     .await
                     .filter(usable);
             }

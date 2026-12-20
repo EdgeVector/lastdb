@@ -21,7 +21,35 @@ fn file(data: &Path) -> PathBuf {
         .join("attachment-index-v2")
 }
 
+/// A restore or an applied entry can leave a file entirely on the relay.
+/// A later settings change must never make an empty native store authoritative.
+pub(super) fn require_support(ctx: &Ctx<'_>, named: bool) -> Result<(), String> {
+    if named {
+        return Ok(());
+    }
+    let home = &ctx.host.home;
+    let db = &ctx.database_id;
+    let data = crate::host::owned::Tables::data_dir(home, db);
+    for path in [
+        file(&data),
+        super::snapshot_state::file_of(home, db, "attachment-versions"),
+    ] {
+        if path.try_exists().map_err(|_| INVALID)? {
+            return Err(
+                "the configured relay does not support this home's attachment references".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn protect(data: &Path) -> Result<(), String> {
+    fold_db::storage::disk_pack::require_deferred_file_reader(data)
+        .map_err(|e| format!("cannot protect attachment references: {e}"))
+}
+
 pub(super) fn install(data: &Path, bytes: &[u8]) -> Result<(), String> {
+    protect(data)?;
     disk::write_private(&file(data), bytes).map_err(|_| INVALID.to_owned())
 }
 
@@ -72,12 +100,13 @@ pub(super) fn lookup(
     path: &str,
     position: Option<&Position>,
 ) -> Result<Option<Row>, String> {
-    if let Some(row) = signed(home, db, key, path, position)? {
+    if let Some(row) = restored(home, db, key)?
+        .remove(path)
+        .filter(|row| matches(row, position))
+    {
         return Ok(Some(row));
     }
-    Ok(restored(home, db, key)?
-        .remove(path)
-        .filter(|row| matches(row, position)))
+    signed(home, db, key, path, position)
 }
 
 /// Record membership is pinned. An empty local store cannot drop an unopened file.
@@ -107,14 +136,22 @@ pub(super) async fn complete(
             let row = if let Some(row) = native.remove(&path) {
                 row
             } else {
-                let row = signed(&home, &db, &key, &path, pos)?
-                    .or_else(|| installed.remove(&path).filter(|r| matches(r, pos)))
-                    .or_else(|| prior.remove(&path).filter(|r| matches(r, pos)))
-                    .ok_or(NEED_LOCAL)?;
-                if held.get(&row.source.blob_id) != Some(&row.source.bytes) {
-                    return Err(MISSING.into());
+                let available = |row: &Row| {
+                    matches(row, pos) && held.get(&row.source.blob_id) == Some(&row.source.bytes)
+                };
+                if let Some(row) = prior
+                    .remove(&path)
+                    .filter(available)
+                    .or_else(|| installed.remove(&path).filter(available))
+                {
+                    row
+                } else {
+                    let row = signed(&home, &db, &key, &path, pos)?.ok_or(NEED_LOCAL)?;
+                    if !available(&row) {
+                        return Err(MISSING.into());
+                    }
+                    row
                 }
-                row
             };
             if !matches(&row, pos)
                 || row
@@ -176,6 +213,7 @@ pub(super) async fn defer(
     let db = ctx.database_id.clone();
     let key = Zeroizing::new(*ctx.sealer.content_key());
     tokio::task::spawn_blocking(move || {
+        protect(&crate::host::owned::Tables::data_dir(&home, &db))?;
         attachment_cache::keep_position(&home, &db, &key, &digest, &source)
     })
     .await
