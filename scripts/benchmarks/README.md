@@ -21,6 +21,16 @@ Sustained diagnostics also retain the private `write_reads` event as a separate 
 Its four numeric reuse/retention counters and lifecycle bounds receive strict validation.
 The report does not infer a duration or invent phase timings for this event.
 
+## Cost of reading before a write
+
+On the manual historical comparison, `write_paths` adds `paths10` and `paths100` for the verified candidate with default workers.
+Each runner measures inserts, updates with the latest returned revision, and read-modify-write in all six orders on fresh generated homes.
+Each update changes the same fields on the same keys. The extra read fetches current records in groups of at most 64.
+The timer includes request construction and reply decoding. Direct read time measures the read exchanges alone.
+Compare paired elapsed times separately from time inside the reads. Queueing, batching and disk stalls can change the difference.
+Review `write-paths.json`, per-home compressed samples, write counts, flushes, verified values and revisions after restart, and cleanup.
+This optional comparison leaves the required benchmark cases and limits unchanged.
+
 ## Paired current 16-writer comparison
 
 The optional `writer16` comparison reuses the normal verified build artifact in a separate hosted measurement job.
