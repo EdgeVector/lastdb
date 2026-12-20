@@ -19,6 +19,7 @@ from disk_budget import DiskBudgetWorkload
 from growth import PROFILES as GROWTH_PROFILES, GrowthWorkload
 from node import Node, file_hash, save
 from phases import collect_native_phases
+from tail_report import speed_repeat
 from workload import PROFILES, Workload
 
 
@@ -26,7 +27,7 @@ def measure(binary, revision, recipe, output, workers):
     node, error = None, None
     started = time.monotonic()
     try:
-        timing = {"LASTDB_COMMIT_TIMING": "1", "LASTDBD_STDIO_LOG_ROTATION": "0"} if recipe["native_timing"] else {}
+        timing = {"LASTDB_COMMIT_TIMING": "1", "LASTDBD_STDIO_LOG_ROTATION": "0"} if recipe.get("commit_timing") else {}
         node = Node(binary, revision, output,
                     native_timing=recipe["native_timing"] or recipe.get("disk_budget", False), workers=workers,
                     environment=timing, record_protocol=True)
@@ -55,6 +56,12 @@ def measure(binary, revision, recipe, output, workers):
                                     if "phase_coverage" in metric])
         except Exception as failure:
             error = f"native phase capture: {type(failure).__name__}: {failure}"
+    if error is None and timing:
+        try:
+            from mixed_timing import capture_mixed
+            capture_mixed(output)
+        except Exception as failure:
+            error = f"mixed phase capture: {type(failure).__name__}: {failure}"
     result = {"complete": error is None, "error": error, "revision": revision,
               "elapsed_seconds": time.monotonic() - started}
     save(output / "result.json", result)
@@ -75,7 +82,8 @@ def interrupted(_signum, _frame):
 
 def recipe_for(args):
     recipe = {**PROFILES[args.profile], "body_bytes": 1024, "fields": 4,
-              "native_timing": args.native_timing, "read_batches": [1, 32], "write_batches": [1, 128],
+              "native_timing": args.native_timing, "commit_timing": True,
+              "read_batches": [1, 32], "write_batches": [1, 128],
               "clients": [1] if PROFILES[args.profile].get("insert_only") else [1, 4, 16, 32],
               "writes": "durable acknowledgements; product default storage and maintenance",
               "reads": "known exact hash/range keys; storage receipts on every measured read",
@@ -128,8 +136,7 @@ def confirm_suite(parser, kind, output):
     for label, binary in manifest["binaries"].items():
         command.extend([f"--{label}", binary["path"], f"--{label}-revision", binary["revision"],
                         f"--{label}-workers", str(manifest["recipe"]["uds_workers"][label])])
-    if kind == "growth":
-        command.append("--growth-only")
+    command.append("--growth-only" if kind == "growth" else "--speed-confirmation")
     if manifest["recipe"]["native_timing"]:
         command.append("--native-timing")
     subprocess.run(command, check=True)
@@ -146,6 +153,7 @@ def main():
     parser.add_argument("--profile", choices=PROFILES, default="standard")
     parser.add_argument("--pairs", type=int, choices=range(1, 7))
     parser.add_argument("--native-timing", action="store_true")
+    parser.add_argument("--speed-confirmation", action="store_true")
     parser.add_argument("--growth-only", action="store_true")
     parser.add_argument("--disk-budget-only", action="store_true")
     parser.add_argument("--driver-revision")
@@ -156,7 +164,9 @@ def main():
     if any(getattr(args, name) is None for name in (
             "baseline", "baseline_revision", "candidate", "candidate_revision", "driver_revision")):
         parser.error("--baseline, --baseline-revision, --candidate, --candidate-revision, and --driver-revision are required")
-    if (args.native_timing or args.growth_only or args.disk_budget_only
+    if args.speed_confirmation and (args.growth_only or args.disk_budget_only):
+        parser.error("Speed confirmation requires the speed workload")
+    if (args.speed_confirmation or args.native_timing or args.growth_only or args.disk_budget_only
             or args.baseline_workers or args.candidate_workers) and (
             os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
         parser.error("Diagnostic, growth, and worker measurements require a GitHub-hosted Actions runner")
@@ -185,13 +195,16 @@ def main():
             parser.error(f"The {label} executable version differs from the selected revision")
         binaries[label] = {"path": str(binary), "sha256": file_hash(binary), "revision": revision, "version": version}
     recipe = recipe_for(args)
+    if args.speed_confirmation:
+        recipe = speed_repeat(recipe)
     manifest = {"format_version": 1, "profile": args.profile, "recipe": recipe,
                 "driver_revision": args.driver_revision, "host": host_details(),
                 "binaries": binaries, "runs": [], "complete": False,
                 "drivers": {name: file_hash(Path(__file__).parent / name)
                             for name in ("run.py", "node.py", "drafts.py", "workload.py", "phases.py", "report.py",
                                          "artifact.py", "build.py", "growth.py", "growth_report.py",
-                                         "disk_budget.py", "process_counters.py", "commit_timing.py", "limits.py")}}
+                                         "disk_budget.py", "process_counters.py", "commit_timing.py",
+                                         "tail_report.py", "mixed_timing.py", "client_processes.py", "limits.py")}}
     save(manifest_path, manifest)
     for pair in range(recipe["pairs"]):
         for label in (("baseline", "candidate") if pair % 2 == 0 else ("candidate", "baseline")):

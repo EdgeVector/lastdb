@@ -35,8 +35,34 @@ client for both program revisions and retain the existing gates and confirmation
 The job counts physical requests, verifies the revisions of the retained records after restart
 and compares the final content of all eight databases. A separate two-writer workload edits
 different fields on 256 shared keys from independent snapshots. It times competing writes
-and verifies both edits survived restart. The artifact includes the raw timings, summary,
+and requires one initial success and one successful rebased edit per key. A revision conflict can
+precede visibility of the competing write. Each of up to eight retries must follow a revision
+conflict and a successful keyed read. CI counts edits needing multiple refreshes separately and
+checks both fields and the last acknowledged revision on every key after restart. The artifact includes the raw timings, summary,
 client counts, readback digests and cleanup receipts.
+
+## Mixed traffic
+
+On paired standard and nightly runs, the mixed job compares the same two binaries in four
+alternating pairs. Each fresh generated home runs 32 clients and 2,048 operations per mode.
+The order rotates once per pair. Each mode has 1,024 reads and 1,024 edits. Steady measures
+closed-loop throughput, paced schedules 800 operations/s with a 20 ms start lead, process splits
+the same closed-loop load over four independent Python processes and joined sends each small
+request in one socket call. The paced timer excludes intentional sleep from request latency.
+Inspect achieved rate, start lateness and missed slots before comparing paced latency. Process
+creation and result transfer stay outside timed work. The parent checks key ownership, final
+revisions and records after restart. Compare the two request and result digests within each pair.
+
+The mixed job and ordinary speed measurements retain socket stages in mixed-timing.jsonl.gz
+and per-case coverage and tail means in mixed-timing.json. Only isolated numeric request IDs
+enable correlation. Join the final RPC of each logical call within one case and home. Header
+and body times partition receive time, including waiting for bytes. The client may read a
+reply while the server finishes bookkeeping. Review overlapping physical writes and syncs
+separately from the writer’s own append in commit-timing.json. The pressure files bracket
+each mixed request with host-wide Linux I/O pressure totals sampled about every 10 ms.
+Clock gaps on older programs and unavailable host counters remain unknown. All stage times
+include scheduling effects. Compare runs with the same driver. These measurements preserve
+the worker count, admission budgets and durable acknowledgement policy.
 
 ## Cost of reading before a write
 
@@ -399,7 +425,7 @@ The `apply_us` request phase is residual batch time after named stages, not a di
 ## Manual investigation mode
 
 The manual bench-compare `investigation` input uses four ordinary base/candidate pairs with the standard request sizes and case order.
-This repeat retains the mixed-read P99 for each pair. The ordinary daemon has native diagnostics off.
+This repeat retains the mixed-read P99 for each pair. The ordinary daemon leaves snapshot diagnostics off.
 Pull requests, main pushes, and nightly runs leave that input off.
 
 A separate diagnostic pair uses fresh generated homes with `LASTDB_SNAPSHOT_TIMING=1` and `LASTDB_COMMIT_TIMING=1`.
@@ -411,7 +437,7 @@ The native speed pass requires the daemon's committed write count to match succe
 The artifact retains the UTC case bounds, the physical counters and request phase summaries.
 The separate `commit-timing.json` contains the available numeric clocks for writes, synchronization,
 lock waits and background maintenance. The final pair of the focused writer comparison uses the
-same opt-in diagnostics for its `native-16` case. Ordinary speed and writer runs leave these clocks off.
+same opt-in diagnostics for its `native-16` case. Ordinary speed runs also retain commit timing for mixed cases. Ordinary focused writer runs leave it off.
 For each diagnostic write, join the client's numeric `diagnostic_id` to the server admission,
 then the task to its queued sequence and the queue turn to its one enclosed append. Read
 `append_index` in the same case's `physical_appends`. Missing or ambiguous data leaves
@@ -438,9 +464,13 @@ CAUTION: Shared GitHub machines vary. A small change does not establish a produc
 The report shows every change. A p95 increase or request-rate decrease of 20% starts an automatic confirmation pass.
 CI repeats only the affected suite: speed, resource growth, or both. No suspect measure means no extra pass.
 Each suite repeats at most once. It keeps all cases and their order to preserve the prior work on each home.
-The repeat uses the same verified programs, source revisions, driver, worker counts, profile, and pair count.
+The repeat uses the same verified programs, source revisions, driver, worker counts, and profile. Growth retains its pair count.
 It adds no build or cache restore. Both versions use fresh generated homes on the same GitHub machine.
-Standard runs retain two alternating pairs in each pass. Nightly runs retain three pairs in each pass.
+Initial standard runs use two alternating pairs and nightly runs use three. A speed confirmation
+uses at least four pairs and at least 2,048 requests at each mixed client count. Candidate-only
+speed confirmations use four or more fresh homes. The summary shows individual p95 values,
+tail counts and how many writes crossed both the overall and write-only cutoffs. The two
+warnings can refer to the same requests. Each keeps its own advisory decision.
 Each speed pass has a 65-minute standard limit or a 90-minute nightly limit. Each resource and disk pass has a separate 40-minute limit.
 A warning requires the same case and measure across its original limit in both complete comparisons.
 A p95 change cannot confirm a request-rate change. One resource measure cannot confirm another.

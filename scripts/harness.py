@@ -131,8 +131,26 @@ class UnixConnection(http.client.HTTPConnection):
         self.sock.connect(str(self.path))
 
 
+class JoinedRequest(UnixConnection):
+    """Collect the HTTP library's small fixed-size request and send it in one socket call."""
+
+    def request(self, *args, **kwargs):
+        parts = []
+        self._parts = parts
+        try:
+            super().request(*args, **kwargs)
+        finally:
+            self._parts = None
+        super().send(b"".join(parts))
+
+    def send(self, data):
+        if self._parts is None:
+            return super().send(data)
+        self._parts.append(data)
+
+
 def send_unix_request(socket_path, method, path, body=None, headers=None, *, timeout=30, max_bytes=None,
-                      contract_check=True, unchecked=False):
+                      contract_check=True, unchecked=False, clock=None, joined=False):
     """One HTTP exchange over a node socket: (status, raw, headers, elapsed_ms, request_bytes).
 
     Every exchange is checked against scripts/lib/lastdb_contract.py: the
@@ -148,13 +166,20 @@ def send_unix_request(socket_path, method, path, body=None, headers=None, *, tim
     checked = None
     if contract_check and not unchecked:
         checked = _contract().check_outgoing(method, path, payload, headers)
-    connection = UnixConnection(socket_path, timeout=timeout)
+    client = JoinedRequest if joined and payload and len(payload) <= 16384 else UnixConnection
+    connection = client(socket_path, timeout=timeout)
+    if clock is not None:
+        clock.update(cpu_before=time.thread_time_ns(), start_us=time.time_ns() // 1000)
     started = time.perf_counter_ns()
     try:
         connection.request(method, path, payload, headers or {})
+        if clock is not None:
+            clock["sent_us"] = time.time_ns() // 1000
         response = connection.getresponse()
         raw = response.read() if max_bytes is None else response.read(max_bytes + 1)
         elapsed_ms = (time.perf_counter_ns() - started) / 1e6
+        if clock is not None:
+            clock.update(end_us=time.time_ns() // 1000, cpu_ns=time.thread_time_ns() - clock.pop("cpu_before"))
         reply_headers = {k.lower(): v for k, v in response.getheaders()}
     finally:
         connection.close()

@@ -13,6 +13,7 @@ import statistics
 from limits import breaches, decide, limit_lines
 from node import home_format_line, publish_summary, save
 from phases import REPORTED_WRITE_CASES, display, phase_lines
+from tail_report import tail_lines, validate_repeat
 
 MEASURES = ("p50_ms", "p95_ms", "p99_ms", "requests_per_second", "records_per_second")
 
@@ -45,9 +46,7 @@ def confirm(output, manifest, comparison, compare_fn, kind, status):
     initial, repeated, second = suspects(comparison, kind), set(), {}
     if repeat_set(comparison, kind):
         other, second = load_comparison(output / "confirmation", compare_fn)
-        for name in ("profile", "recipe", "driver_revision", "drivers", "binaries", "host"):
-            if manifest[name] != other[name]:
-                raise ValueError(f"The confirmation differs in {name}")
+        validate_repeat(manifest, other, kind)
         if set(comparison) != set(second):
             raise ValueError("The confirmation measured different cases")
         repeated = suspects(second, kind)
@@ -57,6 +56,13 @@ def confirm(output, manifest, comparison, compare_fn, kind, status):
              "confirmed": (case, name) in repeated} for case, name in sorted(initial)]
     decision = {"kind": kind, "repeat_required": bool(initial), "results": rows,
                 "repeat_only_suspects": sorted(repeated - initial)}
+    if second and kind == "speed":
+        recipe = other["recipe"]
+        confirmed = initial & repeated
+        decision.update(repeat_pairs=recipe["pairs"], repeat_mixed_samples=recipe.get("mixed_samples"))
+        decision["shared_mixed_p95"] = sorted(
+            case for case, metric in confirmed if case.startswith("concurrent-mixed/")
+            and metric == "p95_ms" and (f"{case}/write", metric) in confirmed)
     save(output / "advisory-confirmation.json", decision)
     return decision, second
 
@@ -71,9 +77,18 @@ def _fmt_pair(pair, kind, metric=""):
 
 def confirmation_lines(decision):
     result = ["", "## Automatic advisory confirmation", ""]
+    if decision.get("repeat_pairs"):
+        result.append(f"The speed repeat ran {decision['repeat_pairs']} pairs with the same programs on fresh homes.")
+        if decision["repeat_mixed_samples"]:
+            result.append(f"Each mixed case used {decision['repeat_mixed_samples']:,} requests per build per pair.")
+        for case in decision["shared_mixed_p95"]:
+            result.append(f"`{case}` and `{case}/write` draw from the same runs. "
+                          "See the shared writes in the round table.")
     if not decision["repeat_required"]:
         return "\n".join(result + ["No measure crossed an advisory limit.", ""])
-    result.extend(["CI repeated this suite once with the same programs, recipe, and fresh generated homes.",
+    if decision["kind"] == "growth":
+        result.append("CI repeated this suite once with the same programs and recipe on fresh homes.")
+    result.extend(["",
                    "Only the same case and measure above its limit in both runs produces a warning.", "",
                    "| Case | Measure | First base → candidate | Repeat base → candidate | Result |",
                    "|---|---|---:|---:|---|"])
@@ -202,39 +217,6 @@ def resource_lines(output, manifest):
     return lines
 
 
-def mixed_lines(output, manifest):
-    if "mixed" not in manifest["recipe"] or manifest["recipe"].get("insert_only"):
-        return []
-    lines = ["", "## Mixed requests across each case", "",
-             "| Run / clients | Clients with both kinds | Read calls | Write calls | Committed writes in /api/ops |",
-             "|---|---:|---:|---:|---:|"]
-    for run in manifest["runs"]:
-        folder = output / run["directory"]
-        metrics = json.loads((folder / "metrics.json").read_text())
-        with gzip.open(folder / "samples.jsonl.gz", "rt") as source:
-            rows = [row for line in source if (row := json.loads(line))["case"].startswith("concurrent-mixed/")]
-        for case, metric in metrics.items():
-            if not case.startswith("concurrent-mixed/") or "clients" not in metric:
-                continue
-            samples = [row for row in rows if row["case"] == case]
-            clients = metric["clients"]
-            for client in range(clients):
-                calls = sorted((r for r in samples if r["client"] == client), key=lambda r: r["client_request"])
-                kinds = [r["kind"] for r in calls]
-                if (len(calls) * clients != metric["requests"]
-                        or [r["client_request"] for r in calls] != list(range(len(calls)))
-                        or kinds.count("read") != kinds.count("write")
-                        or any(a == b for a, b in zip(kinds, kinds[1:]))):
-                    raise ValueError(f"{case}: a live client did not alternate equal read/write calls")
-            observed = metric.get("phase_coverage", {}).get("observed_writes")
-            writes = sum(row["kind"] == "write" for row in samples)
-            lines.append(f"| {run['directory']} / {clients} | {clients}/{clients} | "
-                         f"{len(samples) - writes} | {writes} | {observed if observed is not None else 'unreported'} |")
-    lines.extend(["", "Each client alternates equal read and write calls. Adjacent clients start with opposite kinds.",
-                  "The server count covers a whole case. It cannot identify when an individual client finished."])
-    return lines
-
-
 def render(output, manifest, comparison):
     lines = ["# LastDB benchmarks", "",
              f"Profile: **{manifest['profile']}**. Pairs: **{manifest['recipe']['pairs']}**.", "",
@@ -244,7 +226,8 @@ def render(output, manifest, comparison):
              f"Requested socket workers (0 = product default): {manifest['recipe'].get('uds_workers', 'unreported')}", "",
              home_format_line(output, manifest), "",
              "Each number is the median of the per-run measures. Percent changes use the base commit.",
-             "Positive response-time changes and negative throughput changes mean slower results.", "",
+             "Positive response-time changes and negative throughput changes mean slower results.",
+             "Both builds requested commit clocks. Older builds may lack some timing stages.", "",
              "| Case | Base p95 ms | Candidate p50 / p95 / p99 ms | p95 change | Candidate requests/s | Rate change | Errors |",
              "|---|---:|---:|---:|---:|---:|---:|"]
     for case, item in comparison.items():
@@ -252,8 +235,7 @@ def render(output, manifest, comparison):
         lat = " / ".join(f"{cand[name]:.3f}" for name in ("p50_ms", "p95_ms", "p99_ms"))
         lines.append(f"| {case} | {base['p95_ms']:.3f} | {lat} | {change['p95_ms']:+.1f}% | "
                      f"{cand['requests_per_second']:.1f} | {change['requests_per_second']:+.1f}% | 0 |")
-    lines.extend(resource_lines(output, manifest) + mixed_lines(output, manifest)
-                 + mixed_read_lines(output, manifest) + phase_lines(output, manifest))
+    lines.extend(resource_lines(output, manifest) + mixed_read_lines(output, manifest) + phase_lines(output, manifest))
     lines.extend(["", "CAUTION: Shared GitHub machines vary. These results establish no fixed speed guarantee.",
                   "Cold reads miss the LastDB warm set. The operating system file cache stays uncontrolled.",
                   "The throughput includes the client cost. The memory measure excludes seed and startup.",
@@ -273,7 +255,7 @@ def render_native(output):
     lines = ["# Native write diagnostics — separate from ordinary latency", "",
              f"Driver: `{manifest['driver_revision']}`. Pairs: {manifest['recipe']['pairs']}.",
              f"Requested socket workers (0 = product default): {manifest['recipe'].get('uds_workers', 'unreported')}",
-             "Native timing is enabled only for these generated CI homes.",
+             "This pass adds native snapshot timing to the ordinary speed campaign’s commit clocks.",
              "Instrumentation can change latency; use the ordinary campaign for the speed comparison.",
              "Request phase means come from `/api/ops`. Every participant records shared commit time.",
              "The default database's `/api/status` counters count each append and ordered flush once.",
@@ -329,8 +311,10 @@ def main():
         decision, second = confirm(args.output, manifest, comparison, compare, "speed", args.confirmation_status)
         limit_rows = decide(comparison, second)
         save(args.output / "limit-decision.json", {"results": limit_rows})
+        flagged = repeat_set(comparison, "speed") | repeat_set(second, "speed")
         report = (render(args.output, manifest, comparison) + "\n".join(limit_lines(comparison, limit_rows))
-                  + "\n" + confirmation_lines(decision))
+                  + "\n" + confirmation_lines(decision)
+                  + tail_lines(args.output, manifest, bool(second), {case for case, _ in flagged}))
         complete = True
     except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError) as failure:
         report = ("# LastDB benchmarks — incomplete\n\n"

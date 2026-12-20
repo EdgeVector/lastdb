@@ -12,6 +12,12 @@ _LINE = re.compile(r"lastdb_commit event=([a-z_]+)((?: [a-z_]+=[0-9]+)+)")
 _BACKGROUND = {"log_create", "switch", "seal", "merge"}
 
 
+def set_id_range(start, stop):
+    """Spawned Python clients each own a disjoint, bounded ID range on the same socket."""
+    global _IDS
+    _IDS = iter(range(start, stop))
+
+
 def identify(headers, transport):
     """Use an opaque number unrelated to the record or request contents."""
     if transport is not None:

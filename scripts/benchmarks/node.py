@@ -226,13 +226,15 @@ class Node:
         if check and not untagged:
             contract.check_request(operation, sent)
         headers = {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"}
-        if path == "/app/write" and self.environment.get("LASTDB_COMMIT_TIMING") == "1":
+        timed = self.environment.get("LASTDB_COMMIT_TIMING") == "1" and (read or path == "/app/write")
+        if timed:
             identify(headers, transport)
         if receipt:
             headers["x-lastdb-read-receipt"] = "true"
         status, raw, resp_headers, elapsed, req_bytes = send_unix_request(
             self.socket, method, wire_path, body, headers, timeout=timeout, contract_check=False,
-            unchecked=not check)
+            unchecked=not check, clock=transport if timed else None,
+            joined=getattr(self, "joined", False))
         if transport is not None:
             transport.update(request_body_bytes=req_bytes, response_body_bytes=len(raw), rpc_count=1,
                              response_status=status, latency_ms=elapsed)
@@ -251,6 +253,8 @@ class Node:
             detail = result.get("error", {}) if isinstance(result, dict) else {}
             error.revision_conflict = (path == "/app/write" and status == 409
                                        and detail.get("code") == "conflict" and detail.get("reason") == "revision")
+            if transport is not None and status == 409:
+                transport["revision_conflict"] = error.revision_conflict
             raise error
         return result, elapsed, json.loads(cost) if cost else None
 

@@ -19,12 +19,14 @@ from limits import LIMITS, NORMALIZED_LIMITS
 from node import file_hash, home_format_line, publish_summary, save
 from report import MEASURES
 from run import host_details, interrupted, measure, recipe_for
+from tail_report import speed_repeat, tail_lines, validate_repeat
 from workload import PROFILES
 
 DRIVER_FILES = (
     "run.py", "node.py", "drafts.py", "workload.py", "phases.py", "report.py", "artifact.py",
     "build.py", "growth.py", "growth_report.py", "disk_budget.py",
     "process_counters.py", "commit_timing.py", "limits.py", "candidate_gate.py",
+    "tail_report.py", "mixed_timing.py", "client_processes.py",
 )
 
 
@@ -53,6 +55,10 @@ def run_candidate(parser, args):
         disk_budget_only=(args.lane == "disk"), pairs=args.pairs,
         baseline_workers=0, candidate_workers=args.candidate_workers,
     ))
+    if args.speed_confirmation:
+        if args.lane != "speed":
+            parser.error("Speed confirmation requires the speed workload")
+        recipe = speed_repeat(recipe)
     manifest = {
         "format_version": 1, "candidate_only": True, "lane": args.lane,
         "profile": args.profile, "recipe": recipe, "driver_revision": args.driver_revision,
@@ -128,7 +134,7 @@ def confirm_candidate_speed(parser, output_dir):
         return 0
     cand = manifest["binaries"]["candidate"]
     cmd = [
-        sys.executable, str(Path(__file__).resolve()), "measure", "--lane", "speed",
+        sys.executable, str(Path(__file__).resolve()), "measure", "--lane", "speed", "--speed-confirmation",
         "--profile", manifest["profile"], "--pairs", str(manifest["recipe"]["pairs"]),
         "--candidate", cand["path"], "--candidate-revision", cand["revision"],
         "--candidate-workers", str(manifest["recipe"]["uds_workers"]["candidate"]),
@@ -216,7 +222,10 @@ def report_candidate(args):
             conf_manifest = json.loads((args.output / "confirmation/benchmark.json").read_text())
             if not conf_manifest["complete"]:
                 raise ValueError("The candidate confirmation run did not complete")
+            validate_repeat(manifest, conf_manifest, "speed")
             second = _speed_medians(args.output / "confirmation", conf_manifest)
+            if set(first) != set(second):
+                raise ValueError("The candidate confirmation measured different cases")
         rows = []
         for case, name in initial_breaches:
             limit = LIMITS[case][name]
@@ -247,6 +256,14 @@ def report_candidate(args):
                 else:
                     status = "PASS" if val <= limit else "BREACH (checked in repeat)"
                 lines.append(f"| {case} | {name} | {limit:.1f} | {val:.3f} | {status} |")
+        if second:
+            lines.extend(["", f"Repeated on {conf_manifest['recipe']['pairs']} fresh candidate homes.", "",
+                          "| Case | Measure | First ms | Repeat ms | Result |", "|---|---|---:|---:|---|"])
+            for row in rows:
+                lines.append(f"| {row['case']} | {row['metric']} | {row['first_candidate']:.3f} | "
+                             f"{row['repeat_candidate']:.3f} | {'FAIL' if row['failed'] else 'Cleared'} |")
+        flagged = {case for case, _ in initial_breaches} | {case for case, _ in _direct_breaches(second)}
+        lines.append(tail_lines(args.output, manifest, bool(second), flagged))
         text, complete = "\n".join(lines) + "\n", True
     except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError) as failure:
         text = f"# LastDB candidate benchmarks — incomplete\n\n{type(failure).__name__}: {failure}\n"
@@ -269,6 +286,7 @@ def main():
     m.add_argument("--driver-revision", required=True)
     m.add_argument("--profile", choices=PROFILES, default="standard")
     m.add_argument("--pairs", type=int, choices=range(1, 7))
+    m.add_argument("--speed-confirmation", action="store_true")
     m.add_argument("--output", type=Path, required=True)
     c = sub.add_parser("confirm")
     c.add_argument("--output", type=Path, required=True)
