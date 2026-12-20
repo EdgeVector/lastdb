@@ -14,7 +14,7 @@ use lastdb_api::{Error, ErrorCode};
 
 use super::app_bindings::{AppBinding, AppBindings};
 use super::reply::error_reply;
-use super::uds_conn::{log_io, retain_permits, set_send_buffer};
+use super::uds_conn::{log_io, retain_permits, set_send_buffer, SocketClock};
 use super::{block_on_route, calling_app, route_body};
 use crate::host::{ops, Host};
 use crate::lastdb_uds::uds_http::{self, UdsRequest, UdsResponse};
@@ -140,11 +140,12 @@ impl UdsServer {
         let uid = unsafe { libc::getuid() };
         socket
             .serve(uid, stop, |stream| {
+                let accepted = SocketClock::accept(self.apps);
                 let server = self.clone();
                 match self
                     .pool
                     .try_submit_owned_connection(stream, move |st, work| {
-                        log_io(&server.serve_conn(st, work));
+                        log_io(&server.serve_conn(st, work, accepted));
                     }) {
                     Ok(()) => {}
                     Err(SubmitError::QueueFull) => {
@@ -163,11 +164,17 @@ impl UdsServer {
             .map_err(|e| format!("owner accept loop failed: {e}"))
     }
 
-    fn serve_conn(&self, stream: UnixStream, comp: ConnectionWork) -> std::io::Result<()> {
+    fn serve_conn(
+        &self,
+        stream: UnixStream,
+        comp: ConnectionWork,
+        accepted: Option<u64>,
+    ) -> std::io::Result<()> {
+        let timing = accepted.map(SocketClock::worker);
         set_send_buffer(&stream);
         if let Ok(lease) = Arc::clone(&self.body_budget).try_acquire_many_owned(self.parse_permits)
         {
-            return self.serve_reserved(stream, comp, lease);
+            return self.serve_reserved(stream, comp, lease, timing);
         }
         let server = self.clone();
         self.handle.spawn(
@@ -177,7 +184,7 @@ impl UdsServer {
                     .await
                 {
                     Ok(lease) => comp.resume(stream, move |s, c| {
-                        log_io(&server.serve_reserved(s, c, lease));
+                        log_io(&server.serve_reserved(s, c, lease, timing));
                     }),
                     Err(e) => tracing::debug!(error = %e, "socket connection ended with error"),
                 }
@@ -192,12 +199,16 @@ impl UdsServer {
         mut stream: UnixStream,
         comp: ConnectionWork,
         mut lease: OwnedSemaphorePermit,
+        timing: Option<[u64; 2]>,
     ) -> std::io::Result<()> {
+        let timing = timing.map(SocketClock::reserved);
+        let mut headers = None;
         let started = Instant::now();
         let (req, ctx) = match uds_http::receive_connection(
             &mut stream,
             &self.host.user_hash,
             &self.read_policy,
+            || headers = timing.map(SocketClock::headers),
         )? {
             uds_http::Received::Finished => return Ok(()),
             uds_http::Received::BodyTooLarge(req) => {
@@ -207,6 +218,7 @@ impl UdsServer {
             }
             uds_http::Received::Ready(req, ctx) => (req, ctx),
         };
+        let clock = headers.and_then(|ticks| SocketClock::parsed(ticks, &req));
         let call = ops::call_of(&req.target);
         if self.apps {
             let shared = self.shared_app_bindings.get().and_then(Weak::upgrade);
@@ -247,12 +259,26 @@ impl UdsServer {
                 call,
                 matched,
                 started,
+                clock,
             });
             return Ok(());
         }
-        let resp = if let Some(refusal) = health_body_refusal(&matched, &req) {
-            error_reply(refusal)
-        } else if matched.is::<HealthRoute>() {
+        let resp = self.owner_response(&matched, &req, &ctx);
+        SocketClock::finish(clock.as_ref(), || {
+            self.finish(&mut stream, &req, call, resp, started)
+        })
+    }
+
+    fn owner_response(
+        &self,
+        matched: &Matched,
+        req: &UdsRequest,
+        ctx: &AccessContext,
+    ) -> UdsResponse {
+        if matched.is::<HealthRoute>() {
+            if let Err(error) = route_body::no_body::<HealthRoute>(req) {
+                return error_reply(error);
+            }
             // The node answers while a database is not open: `/api/v2/status` names it.
             // The health of the node is the health of the database a request reaches when
             // it names none. `databases.all` of the status has `requires_recovery` of each.
@@ -262,25 +288,24 @@ impl UdsServer {
                     .is_ok_and(|store| store.db_ops().native_runtime().requires_recovery()),
             )
         } else if matched.is::<AppsBindRoute>() {
-            match (&self.app_bindings, route_body::json::<AppsBindRoute>(&req)) {
+            match (&self.app_bindings, route_body::json::<AppsBindRoute>(req)) {
                 (Some(bindings), Ok(request)) => super::reply::reply::<AppsBindRoute>(
-                    bindings.bind_route(request, &req, &ctx, &self.host),
+                    bindings.bind_route(request, req, ctx, &self.host),
                 ),
                 (None, _) => error_reply(Error::new(ErrorCode::Busy, BINDINGS_UNAVAILABLE)),
                 (_, Err(error)) => error_reply(error),
             }
         } else if matched.is::<AppBindRoute>() {
-            match (&self.app_bindings, route_body::json::<AppBindRoute>(&req)) {
+            match (&self.app_bindings, route_body::json::<AppBindRoute>(req)) {
                 (Some(bindings), Ok(request)) => super::reply::reply::<AppBindRoute>(
-                    bindings.app_bind_route(request, &req, &self.host, None),
+                    bindings.app_bind_route(request, req, &self.host, None),
                 ),
                 (None, _) => error_reply(Error::new(ErrorCode::Busy, BINDINGS_UNAVAILABLE)),
                 (_, Err(error)) => error_reply(error),
             }
         } else {
-            block_on_route(&self.handle, &matched, &req, &ctx, &self.host)
-        };
-        self.finish(&mut stream, &req, call, resp, started)
+            block_on_route(&self.handle, matched, req, ctx, &self.host)
+        }
     }
 
     fn finish(
@@ -312,11 +337,12 @@ impl UdsServer {
         let (host, replies) = (Arc::clone(&self.host), Arc::clone(&self.mutation_replies));
         self.handle.spawn(
             async move {
-                let timer = diagnostic_start(&job.req);
+                let timer = job.clock.map(SocketClock::dispatch);
                 let Ok(slot) = replies.acquire_owned().await else {
                     return;
                 };
-                let admission = timer.map(|(id, start)| (id, start, start.elapsed()));
+                let admission =
+                    timer.map(|(clock, dispatch, start)| (clock, dispatch, start, start.elapsed()));
                 let Deferred {
                     stream,
                     comp,
@@ -326,19 +352,12 @@ impl UdsServer {
                     call,
                     matched,
                     started,
+                    ..
                 } = job;
                 let mut resp = super::execute_route(&matched, &req, &ctx, &host).await;
                 host.cloud_sync.append_payment_headers(&mut resp.headers);
-                if let Some((id, begin, wait)) = admission {
-                    use std::io::Write;
-                    let end = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default().as_micros();
-                    let duration = begin.elapsed();
-                    let _ = writeln!(std::io::stderr().lock(),
-                        "lastdb_commit event=admission start_us={} duration_ns={} task={} id={id} permit_ns={}",
-                        end.saturating_sub(duration.as_micros()), duration.as_nanos(),
-                        tokio::task::id(), wait.as_nanos());
-                }
+                let clock = admission
+                    .map(|(clock, dispatch, start, wait)| clock.routed(dispatch, start, wait));
                 host.ops.record(&ops::Completed {
                     apps: false,
                     headers: &req.headers,
@@ -349,8 +368,11 @@ impl UdsServer {
                 });
                 drop((req, lease));
                 comp.resume(stream, move |mut socket, _| {
-                    let res = uds_http::finish_connection(&mut socket, &resp);
-                    drop((resp, slot));
+                    let res = SocketClock::finish(clock.as_ref(), || {
+                        let sent = uds_http::finish_connection(&mut socket, &resp);
+                        drop((resp, slot));
+                        sent
+                    });
                     log_io(&res);
                 });
             }
@@ -359,19 +381,8 @@ impl UdsServer {
     }
 }
 
-// The isolated diagnostic driver numbers its requests. Never emit a header string.
-fn diagnostic_start(req: &UdsRequest) -> Option<(u64, Instant)> {
-    static TIMING: OnceLock<bool> = OnceLock::new();
-    if !*TIMING.get_or_init(|| {
-        std::env::var("LASTDB_COMMIT_TIMING").as_deref() == Ok("1")
-            && std::env::var("LASTDB_ISOLATED_COPY").as_deref() == Ok("1")
-    }) {
-        return None;
-    }
-    Some((req.header("x-request-id")?.parse().ok()?, Instant::now()))
-}
-
 struct Deferred {
+    clock: Option<SocketClock>,
     stream: UnixStream,
     comp: ConnectionWork,
     lease: OwnedSemaphorePermit,
@@ -380,12 +391,4 @@ struct Deferred {
     call: ops::CallLabel,
     matched: Matched,
     started: Instant,
-}
-
-/// `/api/v2/health` takes no body, as every `Body::None` route.
-fn health_body_refusal(matched: &uds_router::Matched, req: &UdsRequest) -> Option<Error> {
-    if !matched.is::<HealthRoute>() {
-        return None;
-    }
-    route_body::no_body::<HealthRoute>(req).err()
 }

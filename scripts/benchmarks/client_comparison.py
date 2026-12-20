@@ -13,7 +13,7 @@ import time
 from types import SimpleNamespace
 
 from node import Node, file_hash, publish_summary, save
-from benchmarks.drafts import KnownRows
+from benchmarks.drafts import KnownRows, MAX_RETRIES
 from report import compare
 from run import host_details, interrupted, measure, recipe_for
 from workload import (SCHEMA, Workload, describe, fields, read_request, read_rows, record_key,
@@ -35,6 +35,37 @@ def point_rows(node, keys):
     return rows
 
 
+def competing_results(samples, keys, elapsed):
+    """A losing writer can re-read the committed view before its competitor publishes."""
+    pairs = {n: {} for n in keys}
+    recovered = []
+    for sample in samples:
+        n, field, retries = sample["index"], sample["field"], sample["retries"]
+        if n not in pairs or field not in ("title", "body") or field in pairs[n]:
+            raise ValueError("Overlapping or unidentified field edit")
+        if not 0 <= retries <= MAX_RETRIES:
+            raise ValueError("Out-of-bounds competing edit retry count")
+        calls = sample["physical_requests"]
+        expected = [("write", 409), ("read", 200)] * retries + [("write", 200)]
+        actual = [(r["path"].rsplit("/", 1)[-1], r["response_status"]) for r in calls]
+        if actual != expected or any(r.get("revision_conflict") is not True for r in calls[:-1:2]):
+            raise ValueError("Unexpected competing edit RPCs")
+        pairs[n][field] = sample
+        if retries:
+            recovered.append(sample)
+    revisions = {}
+    for n, edits in pairs.items():
+        retried = [s for s in edits.values() if s["retries"]]
+        if len(edits) != 2 or len(retried) != 1:
+            raise ValueError("Each key needs a first-try edit and one successful competing edit")
+        revisions[n] = retried[0]["acknowledged"]
+    metrics = describe(samples, elapsed)
+    metrics.update(recovered_edits=len(recovered), refreshes=sum(s["retries"] for s in recovered),
+                   repeated_conflicts=sum(s["retries"] > 1 for s in recovered),
+                   retry_p95_ms=describe(recovered, elapsed)["p95_ms"])
+    return metrics, revisions
+
+
 def shared_edits(binary, revision, output):
     """Time two clients editing different fields from independent snapshots of the same records."""
     output.mkdir()
@@ -50,7 +81,8 @@ def shared_edits(binary, revision, output):
             transport = {}
             reply, elapsed, _ = node.call("/app/write", body, known_rows=known, transport=transport)
             Workload.validate_write(reply, 1)
-            samples.append({"elapsed_ms": elapsed, "records": 1, "field": field, **transport})
+            samples.append({"elapsed_ms": elapsed, "records": 1, "field": field, "index": n,
+                            "acknowledged": reply["revisions"][0], **transport})
         return samples
 
     try:
@@ -69,20 +101,11 @@ def shared_edits(binary, revision, output):
             samples = [s for future in futures for s in future.result()]
             elapsed = time.perf_counter() - start
         save(output / "shared-samples.json", samples)
-        retried = [s for s in samples if s["retries"]]
-        metrics = describe(samples, elapsed)
-        if len(retried) != len(keys):
-            raise ValueError("Expected one successful revision refresh per competing pair")
-        for sample in samples:
-            expected = [("write", 409), ("read", 200)] if sample["retries"] else []
-            actual = [(r["path"].rsplit("/", 1)[-1], r["response_status"]) for r in sample["physical_requests"]]
-            if actual != [*expected, ("write", 200)]:
-                raise ValueError("Unexpected competing edit RPCs")
-        metrics.update(refreshes=len(retried), retry_p95_ms=describe(retried, elapsed)["p95_ms"])
+        metrics, revisions = competing_results(samples, keys, elapsed)
         node.stop()
         node.start()
         for n, row in zip(keys, point_rows(node, keys), strict=True):
-            if fields(n, "edited") != row["record"] or not row["revision"]:
+            if fields(n, "edited") != row["record"] or row["revision"] != revisions[n]:
                 raise ValueError("Competing edits did not survive restart")
         return metrics
     finally:
@@ -162,7 +185,8 @@ def main():
     save(output / "benchmark.json", data)
     lines = ["# Reading first vs reusing complete records", "",
              f"Same candidate `{revision}` · four alternating {profile} pairs. Median round p95 in milliseconds.",
-             f"Two writers edited {shared['requests']} fields with {shared['refreshes']} revision refreshes. "
+             f"Two writers edited {shared['requests']} fields. {shared['recovered_edits']} edits needed "
+             f"{shared['refreshes']} refreshes. {shared['repeated_conflicts']} edits retried more than once. "
              f"Refresh p95 was {shared['retry_p95_ms']:.3f} ms. Both fields survived restart.", "",
              "| Case | Read first | Reuse | Change |", "|---|---:|---:|---:|"]
     for case, row in results.items():

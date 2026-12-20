@@ -131,7 +131,11 @@ enum ReadKind {
     Oversize(UdsRequest),
 }
 
-fn read_request<R: BufRead>(mut reader: R, policy: &ReadPolicy) -> Result<ReadKind, HttpErr> {
+fn read_request<R: BufRead>(
+    mut reader: R,
+    policy: &ReadPolicy,
+    headers_received: impl FnOnce(),
+) -> Result<ReadKind, HttpErr> {
     let line = read_line(&mut reader)?.ok_or(HttpErr::Silent)?;
     let s = std::str::from_utf8(&line).map_err(|_| HttpErr::Bad)?;
     let [method, target, version] = s.split(' ').collect::<Vec<_>>()[..] else {
@@ -170,6 +174,8 @@ fn read_request<R: BufRead>(mut reader: R, policy: &ReadPolicy) -> Result<ReadKi
     {
         return Err(HttpErr::Bad);
     }
+    // The read buffer can already hold some or all of the body here.
+    headers_received();
     match read_body(&mut reader, &headers, policy) {
         Ok(body) => Ok(ReadKind::Ready(UdsRequest {
             method,
@@ -316,11 +322,13 @@ pub fn receive_connection(
     stream: &mut UnixStream,
     owner: &str,
     policy: &ReadPolicy,
+    headers_received: impl FnOnce(),
 ) -> io::Result<Received> {
     let r = stream.try_clone()?;
     match read_request(
         io::BufReader::new(DeadlineStream(&r, Instant::now() + UDS_CONN_BUDGET)),
         policy,
+        headers_received,
     ) {
         Ok(ReadKind::Ready(req)) => Ok(Received::Ready(req, AccessContext::owner(owner))),
         Ok(ReadKind::Oversize(req)) if policy.defer_oversize => Ok(Received::BodyTooLarge(req)),
