@@ -184,6 +184,11 @@ pub struct DatabasesSyncNotice {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub billing_after_ms: Option<u64>,
+    /// Public billing hostname for this environment, without a path or credentials, when known.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub billing_host: Option<String>,
 }
 
 /// create and accept. database is the owner row.

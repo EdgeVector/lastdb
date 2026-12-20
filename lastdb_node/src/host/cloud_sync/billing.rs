@@ -17,6 +17,13 @@ pub(super) struct Billing {
     wait: Duration,
 }
 
+fn billing_host(page: &str) -> Option<String> {
+    reqwest::Url::parse(page)
+        .ok()?
+        .host_str()
+        .map(str::to_owned)
+}
+
 impl TrackerState {
     pub(super) fn unavailable(&self) -> bool {
         (self.payment_failure() && self.billing.unavailable) || self.owned_errors().any(unavailable)
@@ -100,6 +107,7 @@ impl CloudSyncTracker {
             return Some(lastdb_api::DatabasesSyncNotice {
                 state: "off".to_owned(),
                 billing_after_ms: None,
+                billing_host: None,
             });
         }
         let reason = if state.payment_failure() {
@@ -114,6 +122,15 @@ impl CloudSyncTracker {
         Some(lastdb_api::DatabasesSyncNotice {
             state: reason.to_owned(),
             billing_after_ms: state.billing.after_ms.filter(|_| state.payment_failure()),
+            billing_host: match (reason, state.environment.as_deref()) {
+                ("payment_failed" | "payment_required", Some("dev")) => {
+                    crate::profile::endpoints::dev_billing_page().and_then(billing_host)
+                }
+                ("payment_failed" | "payment_required", Some("prod")) => {
+                    billing_host(crate::cloud::PAYMENT_HELP_URL)
+                }
+                _ => None,
+            },
         })
     }
 

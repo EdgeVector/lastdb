@@ -3052,6 +3052,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "billing_host": {
+            "description": "Public billing hostname for this environment, without a path or credentials, when known.",
+            "type": "string"
+          },
           "state": {
             "description": "off, payment_failed, payment_required or unavailable. Ignore unknown values.",
             "type": "string"
