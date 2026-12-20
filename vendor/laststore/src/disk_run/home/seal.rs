@@ -146,9 +146,18 @@ impl RunHome {
                 .into_iter()
                 .map(|(key, body, _)| (key, body.map_or(Found::Tombstone, Found::Value)))
                 .collect();
-            let mut cur = self.current.write().map_err(|_| self.poisoned_lock())?;
-            let mut next = (**cur).clone();
+            // The commit mutex keeps the active part stable through push and
+            // installation. Readers can still pin a root during segment merges.
+            let mut next = (*held).clone();
             next.mem.push(found, frame.len() as u64, hidden);
+            let mut cur = self.current.write().map_err(|_| self.poisoned_lock())?;
+            if !Arc::ptr_eq(&held, &cur) {
+                // A merge or seal published since we pinned the root. Keep
+                // its runs, frontier and any removal of frozen segments.
+                let mut live = (**cur).clone();
+                live.mem.replace_active(next.mem);
+                next = live;
+            }
             *cur = Arc::new(next);
             Ok::<_, Error>(())
         })?;

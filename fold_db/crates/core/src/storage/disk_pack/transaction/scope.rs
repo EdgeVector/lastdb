@@ -354,10 +354,14 @@ pub(crate) fn after_commit(
 impl PackRuntime {
     pub(in crate::storage) fn adopt_merged_root(&self) -> StorageResult<()> {
         match self.view.try_write() {
-            Ok(mut v) => drop(crate::storage::disk_pack::physical::adopt(
-                &mut v,
-                self.physical.current_root(),
-            )),
+            Ok(mut v) => {
+                let retired = crate::storage::disk_pack::physical::adopt(
+                    &mut v,
+                    self.physical.current_root(),
+                );
+                drop(v);
+                drop(retired);
+            }
             Err(std::sync::TryLockError::WouldBlock) => {}
             Err(std::sync::TryLockError::Poisoned(_)) => {
                 self.failed.store(true, Ordering::Release);
