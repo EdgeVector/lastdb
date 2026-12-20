@@ -204,6 +204,10 @@ class Workload:
         for turn, (kind, numbers, body, request_id) in enumerate(jobs):
             if stopped.is_set():
                 break
+            if getattr(self, "pace", 0):
+                due = self.epoch + (turn * (barrier.parties - 1) + client) / self.pace
+                if due > time.perf_counter():
+                    time.sleep(max(0, due - time.perf_counter()))
             sample = {"kind": kind, "records": len(numbers), "client": client, "client_request": turn,
                       "request_id": request_id,
                       "request_sha256": hashlib.sha256(body).hexdigest()}
@@ -212,6 +216,8 @@ class Workload:
                 observe = (self.case == "update/128"
                            or self.case == "update/1" and self.recipe["native_timing"])
                 before = read_counters(self.node.process.pid) if observe else None
+                if getattr(self, "pace", 0):
+                    sample["late_ms"] = (time.perf_counter() - due) * 1000
                 transport = {}
                 result, elapsed, receipt = self.node.call(
                     path, body, receipt=kind == "read", request_id=request_id, transport=transport,
@@ -275,6 +281,7 @@ class Workload:
                            for client, items in enumerate(jobs)]
                 case_started_us = time.time_ns() // 1000
                 started = time.perf_counter()
+                self.epoch = started + 0.02
                 barrier.wait(timeout=30)
                 rows = [sample for future in futures for sample in future.result()]
                 elapsed = time.perf_counter() - started

@@ -14,7 +14,7 @@ use lastdb_api::{Error, ErrorCode};
 
 use super::app_bindings::{AppBinding, AppBindings};
 use super::reply::error_reply;
-use super::uds_conn::{log_io, retain_permits, set_send_buffer};
+use super::uds_conn::{clocks, log_io, retain_permits, set_send_buffer};
 use super::{block_on_route, calling_app, route_body};
 use crate::host::{ops, Host};
 use crate::lastdb_uds::uds_http::{self, UdsRequest, UdsResponse};
@@ -140,11 +140,12 @@ impl UdsServer {
         let uid = unsafe { libc::getuid() };
         socket
             .serve(uid, stop, |stream| {
+                let accepted = clocks::now();
                 let server = self.clone();
                 match self
                     .pool
                     .try_submit_owned_connection(stream, move |st, work| {
-                        log_io(&server.serve_conn(st, work));
+                        log_io(&server.serve_conn(st, work, [accepted, clocks::now()]));
                     }) {
                     Ok(()) => {}
                     Err(SubmitError::QueueFull) => {
@@ -163,11 +164,16 @@ impl UdsServer {
             .map_err(|e| format!("owner accept loop failed: {e}"))
     }
 
-    fn serve_conn(&self, stream: UnixStream, comp: ConnectionWork) -> std::io::Result<()> {
+    fn serve_conn(
+        &self,
+        stream: UnixStream,
+        comp: ConnectionWork,
+        stamps: [u128; 2],
+    ) -> std::io::Result<()> {
         set_send_buffer(&stream);
         if let Ok(lease) = Arc::clone(&self.body_budget).try_acquire_many_owned(self.parse_permits)
         {
-            return self.serve_reserved(stream, comp, lease);
+            return self.serve_reserved(stream, comp, lease, stamps);
         }
         let server = self.clone();
         self.handle.spawn(
@@ -177,7 +183,7 @@ impl UdsServer {
                     .await
                 {
                     Ok(lease) => comp.resume(stream, move |s, c| {
-                        log_io(&server.serve_reserved(s, c, lease));
+                        log_io(&server.serve_reserved(s, c, lease, stamps));
                     }),
                     Err(e) => tracing::debug!(error = %e, "socket connection ended with error"),
                 }
@@ -192,8 +198,9 @@ impl UdsServer {
         mut stream: UnixStream,
         comp: ConnectionWork,
         mut lease: OwnedSemaphorePermit,
+        stamps: [u128; 2],
     ) -> std::io::Result<()> {
-        let started = Instant::now();
+        let (started, reserved) = (Instant::now(), clocks::now());
         let (req, ctx) = match uds_http::receive_connection(
             &mut stream,
             &self.host.user_hash,
@@ -207,6 +214,7 @@ impl UdsServer {
             }
             uds_http::Received::Ready(req, ctx) => (req, ctx),
         };
+        let parsed = clocks::now();
         let call = ops::call_of(&req.target);
         if self.apps {
             let shared = self.shared_app_bindings.get().and_then(Weak::upgrade);
@@ -280,7 +288,10 @@ impl UdsServer {
         } else {
             block_on_route(&self.handle, &matched, &req, &ctx, &self.host)
         };
-        self.finish(&mut stream, &req, call, &resp, started)
+        let routed = clocks::now();
+        let result = self.finish(&mut stream, &req, call, &resp, started);
+        clocks::record(&req, stamps, reserved, parsed, routed);
+        result
     }
 
     fn finish(
@@ -307,7 +318,7 @@ impl UdsServer {
         let (host, replies) = (Arc::clone(&self.host), Arc::clone(&self.mutation_replies));
         self.handle.spawn(
             async move {
-                let timer = diagnostic_start(&job.req);
+                let timer = clocks::diagnostic_start(&job.req);
                 let Ok(slot) = replies.acquire_owned().await else {
                     return;
                 };
@@ -351,18 +362,6 @@ impl UdsServer {
             .in_current_span(),
         );
     }
-}
-
-// The isolated diagnostic driver numbers its requests. Never emit a header string.
-fn diagnostic_start(req: &UdsRequest) -> Option<(u64, Instant)> {
-    static TIMING: OnceLock<bool> = OnceLock::new();
-    if !*TIMING.get_or_init(|| {
-        std::env::var("LASTDB_COMMIT_TIMING").as_deref() == Ok("1")
-            && std::env::var("LASTDB_ISOLATED_COPY").as_deref() == Ok("1")
-    }) {
-        return None;
-    }
-    Some((req.header("x-request-id")?.parse().ok()?, Instant::now()))
 }
 
 struct Deferred {

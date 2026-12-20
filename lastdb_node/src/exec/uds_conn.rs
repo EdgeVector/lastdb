@@ -59,3 +59,43 @@ pub(super) fn retain_permits(lease: &mut OwnedSemaphorePermit, req: &UdsRequest)
     drop(lease.split(lease.num_permits() - bytes));
     true
 }
+
+pub(super) mod clocks {
+    //! Temporary timestamps for numbered requests on the isolated diagnostic runner.
+    use super::UdsRequest;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    pub(in super::super) fn now() -> u128 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_micros()
+    }
+
+    pub(in super::super) fn record(
+        req: &UdsRequest,
+        [accept, worker]: [u128; 2],
+        reserved: u128,
+        parsed: u128,
+        routed: u128,
+    ) {
+        let finished = now();
+        if let Some((id, _)) = diagnostic_start(req) {
+            eprintln!("mixed_clock {id} {accept} {worker} {reserved} {parsed} {routed} {finished}");
+        }
+    }
+
+    use std::sync::OnceLock;
+    use std::time::Instant;
+    // The isolated diagnostic driver numbers its requests. Never emit a header string.
+    pub(in super::super) fn diagnostic_start(req: &UdsRequest) -> Option<(u64, Instant)> {
+        static TIMING: OnceLock<bool> = OnceLock::new();
+        if !*TIMING.get_or_init(|| {
+            std::env::var("LASTDB_COMMIT_TIMING").as_deref() == Ok("1")
+                && std::env::var("LASTDB_ISOLATED_COPY").as_deref() == Ok("1")
+        }) {
+            return None;
+        }
+        Some((req.header("x-request-id")?.parse().ok()?, Instant::now()))
+    }
+}

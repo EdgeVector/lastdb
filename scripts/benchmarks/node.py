@@ -226,13 +226,14 @@ class Node:
         if check and not untagged:
             contract.check_request(operation, sent)
         headers = {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"}
-        if path == "/app/write" and self.environment.get("LASTDB_COMMIT_TIMING") == "1":
+        timed = self.environment.get("LASTDB_COMMIT_TIMING") == "1"
+        if path in ("/app/read", "/app/write") and timed:
             identify(headers, transport)
         if receipt:
             headers["x-lastdb-read-receipt"] = "true"
         status, raw, resp_headers, elapsed, req_bytes = send_unix_request(
             self.socket, method, wire_path, body, headers, timeout=timeout, contract_check=False,
-            unchecked=not check)
+            unchecked=not check, clock=transport if timed else None)
         if transport is not None:
             transport.update(request_body_bytes=req_bytes, response_body_bytes=len(raw), rpc_count=1,
                              response_status=status, latency_ms=elapsed)

@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 from node import Node, file_hash, publish_summary, save
 from benchmarks.drafts import KnownRows
+from mixed_clocks import clocks
 from report import compare
 from run import host_details, interrupted, measure, recipe_for
 from workload import (SCHEMA, Workload, describe, fields, read_request, read_rows, record_key,
@@ -158,6 +159,7 @@ def main():
     results = compare(output, data)
     save(output / "comparison.json", results)
     shared = shared_edits(binary, revision, output / "shared")
+    clocks(output, binary, revision, recipe)
     data.update(shared=shared, complete=True)
     save(output / "benchmark.json", data)
     lines = ["# Reading first vs reusing complete records", "",
