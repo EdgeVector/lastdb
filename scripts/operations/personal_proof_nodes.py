@@ -165,8 +165,8 @@ class Device:
         return (home / "recovery-phrase.txt").read_text().strip()
 
     def restore(self, phrase, databases=(), *, id_field="database"):
-        """Restore a fresh home. Older builds call the database id `database_id`."""
-        report = self.run(self.restore_arguments(databases), text=phrase)
+        local = {"LASTDB_NAMED_FILES_LOCAL": "1"} if self.node.environment.get("LASTDB_NAMED_FILES_LOCAL") == "1" else {}
+        report = self.run(self.restore_arguments(databases), text=phrase, env=local)
         found = report.get("databases") or [{}]
         require(all(isinstance(one.get(id_field), str) and len(one[id_field]) == 64 for one in found),
                 f"{self.name}: restore did not report a valid {id_field}")

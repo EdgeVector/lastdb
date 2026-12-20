@@ -8,7 +8,7 @@ use super::{attachment_cache, recovery_inventory, snapshot_known, Ctx};
 use crate::host::cloud_sync::SnapshotState;
 use crate::log_sync::relay::RelayClient;
 use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
-use std::collections::{btree_map::Entry, BTreeMap};
+use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
 #[derive(Default)]
@@ -72,6 +72,7 @@ struct Inventory {
     held: BTreeMap<String, u64>,
     sources: BTreeMap<SourceKey, Source>,
     hints: BTreeMap<SourceKey, Source>,
+    native_names: BTreeMap<(String, u64), String>,
     rows: Vec<Row>,
     encoded: u64,
     publication: Publication,
@@ -129,24 +130,31 @@ impl Inventory {
         let mut source = if let Some(source) = existing {
             source
         } else {
-            let mut file_name = None;
-            if self.held.get(&sha) == Some(&len) {
+            // One native ciphertext can serve multiple records in the same
+            // database. Preserve its first authenticated name across cuts.
+            // Signed positions above always retain their independent versions.
+            let file_name = if self.held.get(&sha) == Some(&len) {
                 let read = client.blob_get_bytes(&ctx.database_id, &sha, len).await?;
                 if read != sealed {
                     return Err("attachment verification failed".into());
                 }
-            } else if let Entry::Vacant(pending) = self.publication.missing.entry(sha.clone()) {
-                // No PUT until both the bounded index and manifest fit and
-                // the exact retry bytes have reached durable local storage.
-                if named {
-                    file_name = Some(super::attachment_name::for_snapshot(
+                self.native_names.get(&(sha.clone(), len)).cloned()
+            } else if let Some(name) = self.publication.missing.get(&sha) {
+                name.clone()
+            } else {
+                // Stage one upload per digest only after the index and manifest fit.
+                let name = if named {
+                    Some(super::attachment_name::for_snapshot(
                         ctx.sealer.content_key(),
                         &ctx.database_id,
                         &path,
-                    )?);
-                }
-                pending.insert(file_name.clone());
-            }
+                    )?)
+                } else {
+                    None
+                };
+                self.publication.missing.insert(sha.clone(), name.clone());
+                name
+            };
             Source {
                 blob_id: sha.clone(),
                 bytes: len,
@@ -206,6 +214,14 @@ pub(super) async fn prepare(
         held: client.blob_list(&ctx.database_id).await?,
         sources: sources(&prior.0, named),
         hints: sources(&retry.0, named),
+        native_names: prior
+            .0
+            .iter()
+            .chain(&retry.0)
+            .map(|row| &row.source)
+            .filter(|s| named && s.position.is_none())
+            .filter_map(|s| Some(((s.blob_id.clone(), s.bytes), s.file_name.clone()?)))
+            .collect(),
         encoded: 2 + disk_format::versions::ENVELOPE_OVERHEAD,
         rows: Vec::new(),
         publication: Publication::default(),
@@ -224,9 +240,6 @@ pub(super) async fn prepare(
         );
     }
     let cut = reader.finish().await?;
-    if named {
-        reconcile_native_names(&mut inventory.rows, &mut inventory.publication);
-    }
     let reuse = if prior.0 == inventory.rows && !prior.1.is_empty() {
         prior
     } else {
@@ -240,37 +253,6 @@ pub(super) async fn prepare(
         files,
     )?;
     Ok((cut, inventory.publication))
-}
-
-/// Equal native bytes can only be seeded once per digest. If the rows
-/// disagree on the name, keep the common unnamed representation rather
-/// than assigning one record's path to another. Signed uploads never use it.
-fn reconcile_native_names(rows: &mut [Row], publication: &mut Publication) {
-    let mut names = BTreeMap::new();
-    for source in rows
-        .iter()
-        .map(|r| &r.source)
-        .filter(|s| s.position.is_none())
-    {
-        let name = names
-            .entry(source.blob_id.clone())
-            .or_insert_with(|| source.file_name.clone());
-        if *name != source.file_name {
-            *name = None;
-        }
-    }
-    for source in rows
-        .iter_mut()
-        .map(|r| &mut r.source)
-        .filter(|s| s.position.is_none())
-    {
-        if names.get(&source.blob_id) == Some(&None) {
-            source.file_name = None;
-            if let Some(pending) = publication.missing.get_mut(&source.blob_id) {
-                *pending = None;
-            }
-        }
-    }
 }
 
 fn progress(ctx: &Ctx<'_>, message: String) {

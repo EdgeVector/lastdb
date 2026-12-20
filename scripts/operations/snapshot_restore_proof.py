@@ -254,9 +254,8 @@ def prove(args, relay, out):
 
         # 3. Restore on a second device.
         restored = b.restore(phrase)
-        if relay.deployed:
-            require(restored["database"] == a.database and encrypted_file(b.node.home, a.database, size) == named,
-                    "fresh restore changed the encrypted filename or bytes")
+        require(restored["database"] == a.database and encrypted_file(b.node.home, a.database, size) == named,
+                "fresh restore changed the encrypted filename or bytes")
         b.start()
         require(b.database == a.database, "B has another database than A")
         with keep_reading(relay, [b.snapshot]):
