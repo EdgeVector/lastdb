@@ -40,13 +40,13 @@ from personal_proof_steps import gamma_create
 from personal_proof_trim import blob_names, check_dropped, manifest_files
 from personal_proof_uplink import home_with_file
 
-# Two records retain at least 288 KiB of random data after compression,
-# above the relay's slow-upload threshold. One batch still fits the client's
-# 30 s response budget at this rate, including the base64 overhead.
+# Each encoded note is 60 KiB, leaving space under the 64 KiB record cap.
+# Six compressed notes still carry 270 KiB of random bytes, enough for a
+# slow upload. Each batch stays inside the client's 30 s response budget.
 LANE_BYTES_PER_SECOND = 64 * 1024
 LANE_FILE_BYTES = 500_000
-LANE_RECORD_BYTES = 144 * 1024
-LANE_BATCH = 6
+LANE_RECORD_BYTES = 45 * 1024
+LANE_BATCH = 18
 LANE_RECORDS = 2 * LANE_BATCH
 SLOW_FILE_BYTES = 256 * 1024
 SLOW_UPLOAD_MS = 5000
