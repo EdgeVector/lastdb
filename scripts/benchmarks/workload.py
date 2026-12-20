@@ -10,6 +10,7 @@ import threading
 import time
 
 from node import save
+from benchmarks.drafts import KnownRows
 from benchmarks.seed import seed  # noqa: E402  (node puts scripts/ on sys.path)
 import v1_records as v1  # noqa: E402  (node puts scripts/ on sys.path)
 from phases import capture_phases, read_snapshot
@@ -133,6 +134,7 @@ def describe(samples, elapsed):
 class Workload:
     def __init__(self, node, recipe, output):
         self.node, self.recipe, self.output = node, recipe, output
+        self.known = KnownRows(256) if recipe.get("reuse_rows", True) and not recipe.get("insert_only") else None
         self.metrics, self.next_insert = {}, recipe["records"]
         self.raw = gzip.open(output / "samples.jsonl.gz", "wt")
 
@@ -212,7 +214,8 @@ class Workload:
                 before = read_counters(self.node.process.pid) if observe else None
                 transport = {}
                 result, elapsed, receipt = self.node.call(
-                    path, body, receipt=kind == "read", request_id=request_id, transport=transport)
+                    path, body, receipt=kind == "read", request_id=request_id, transport=transport,
+                    known_rows=self.known if kind == "write" and mode != "insert" else None)
                 sample.update(transport)
                 if observe:
                     after = read_counters(self.node.process.pid)
@@ -306,6 +309,23 @@ class Workload:
                 and metric["phase_coverage"]["complete"] is not True):
             raise RuntimeError("The batch-update diagnostics lack complete /api/ops write_phases coverage")
 
+    def verify_updates(self, hot):
+        """Read back after the timed cases. Compare content across the two independent homes."""
+        self.node.stop()
+        self.node.start()
+        digest = hashlib.sha256()
+        for start in range(0, len(hot), 64):
+            numbers = hot[start:start + 64]
+            result = self.node.call("/app/read", read_request(numbers))[0]
+            validate_read(result, numbers)
+            rows = read_rows(result)
+            for row in rows:
+                digest.update(json.dumps([row["key"], row["record"]], sort_keys=True).encode())
+                if self.known is not None:
+                    self.known.verify(SCHEMA, row)
+        save(self.output / "readback.json", {"records": len(hot), "sha256": digest.hexdigest(),
+                                             "verified_revisions": self.known is not None})
+
     def run(self):
         try:
             self.seed()
@@ -321,6 +341,8 @@ class Workload:
                 numbers = hot[start:start + 64]
                 result, _, _ = self.node.call("/app/read", read_request(numbers))
                 validate_read(result, numbers)
+                if self.known is not None:
+                    self.known.remember(SCHEMA, read_rows(result))
             self.measure("hot-read/1", "hot")
             self.measure("hot-read/32", "hot", batch=32)
             modes = ("insert",) if self.recipe.get("insert_only") else ("insert", "update")
@@ -338,5 +360,7 @@ class Workload:
             save(self.output / "native-status.json", native)
             if native["native_disk"].get("writer_failed") is not False:
                 raise RuntimeError("The final native writer is unhealthy")
+            if self.recipe.get("verify_updates"):
+                self.verify_updates(hot)
         finally:
             self.raw.close()

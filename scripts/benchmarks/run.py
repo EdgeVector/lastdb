@@ -83,7 +83,8 @@ def recipe_for(args):
               "cold": "purged warm records after reopen; disjoint first keys; positive disk payload receipts; OS pages uncontrolled",
               "spread_records": 33 * PROFILES[args.profile]["samples"],
               "cold_spread": "distinct shuffled keys over 64 hashes; seed batches interleave the hashes, so several run files cover each key",
-              "timing": "Reads time the RPC. Draft updates include revision reads, client validation and write retries.",
+              "reuse_rows": not PROFILES[args.profile].get("insert_only", False),
+              "timing": "Reads time the RPC. Partial edits include merging, required reads, validation and retries.",
               "throughput": "closed-loop; includes Python client, validation, and scheduler overhead",
               "memory": "daemon memory sampled at 200 ms; seed and startup excluded",
               "phases": "Case deltas outside timed calls. /api/ops counts writes. /api/status counts default-store flushes.",
@@ -188,7 +189,7 @@ def main():
                 "driver_revision": args.driver_revision, "host": host_details(),
                 "binaries": binaries, "runs": [], "complete": False,
                 "drivers": {name: file_hash(Path(__file__).parent / name)
-                            for name in ("run.py", "node.py", "workload.py", "phases.py", "report.py",
+                            for name in ("run.py", "node.py", "drafts.py", "workload.py", "phases.py", "report.py",
                                          "artifact.py", "build.py", "growth.py", "growth_report.py",
                                          "disk_budget.py", "process_counters.py", "commit_timing.py", "limits.py")}}
     save(manifest_path, manifest)

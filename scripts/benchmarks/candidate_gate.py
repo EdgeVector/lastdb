@@ -22,7 +22,7 @@ from run import host_details, interrupted, measure, recipe_for
 from workload import PROFILES
 
 DRIVER_FILES = (
-    "run.py", "node.py", "workload.py", "phases.py", "report.py", "artifact.py",
+    "run.py", "node.py", "drafts.py", "workload.py", "phases.py", "report.py", "artifact.py",
     "build.py", "growth.py", "growth_report.py", "disk_budget.py",
     "process_counters.py", "commit_timing.py", "limits.py", "candidate_gate.py",
 )
