@@ -27,12 +27,19 @@ The optional `writer16` comparison reuses the normal verified build artifact in 
 It is available in the manual historical comparison.
 Three alternating pairs each use a fresh 100,000-record home, one schema, one hash, and 16 clients with disjoint keys.
 Each ordinary case completes 2,048 single-record durable writes and verifies the final values.
-The final pair also records native clocks after a restart; instrumented latency stays separate from the ordinary comparison.
-The summary compares median P95 and throughput, and retains logical preparation phases and actual read/decode counts.
-Candidate-only write-read-reuse counters remain explicit; absent baseline instrumentation is unreported.
+The final pair records native clocks after a restart. Only ordinary runs contribute to the latency comparison.
+The summary compares median p95 and throughput and reports physical log appends separately from request phases.
+Each `*-samples.json` includes the revision reads and write RPCs involved in a logical update.
 All generated daemons stop and their owned homes are removed.
 Speed changes remain advisory. Required standard speed, growth, disk/delete and upload checks still run.
 The additional job uses the same source revisions and programs, without another build or local operation.
+
+Select both `writer16` and `investigation` for a separate storage comparison after the six homes.
+On hosted Linux runners with a second mounted block disk, the candidate program repeats three
+alternating pairs on `/tmp` and `/mnt` with the same durability policy. The job records the devices,
+verified program, clocks and cleanup under `writers/volume-control`. It reports an unavailable
+comparison when the runner lacks a second disk or scratch space. Distinct virtual disks do
+not guarantee distinct physical media. These extra cases never enter the ordinary speed result.
 
 The current 16-writer measurement is `write_gate.py`. The optional comparison is the `writer16` job above.
 
@@ -61,7 +68,7 @@ Use the CI summary and run link in the PR. Do not commit a duplicate report or r
 The required `generated-evidence` check keeps raw output outside Git.
 
 Benchmarks run only on GitHub-hosted runners, through the PR process, not on developer machines.
-Builds, format checks and source lints can run locally; see CONTRIBUTING.md. The repository has no test suite.
+LastDB builds run in CI. Format and source lint checks can run locally.
 
 ## Recipes
 
@@ -99,13 +106,13 @@ Each case uses actual product requests through the daemon's Unix socket:
 - Concurrent reads, writes, and mixed work use 1, 4, 16, and 32 clients.
 - Mixed work has equal read and write request counts. Its report separates their response times.
 - Each mixed client alternates reads and writes. Adjacent clients start with opposite kinds.
-- The CI summary verifies each client's sequence and shows the first and last completion times for both kinds.
+- The CI summary verifies each client's sequence and reports completed reads and writes.
 - Mixed readers and writers use the same hot keys.
 
 Each read requires a complete result with valid generated values and a storage receipt.
 Mixed clients retain equal call counts, so both kinds continue through the case, apart from the final calls.
 The raw samples record the client and its request number. The summary checks actual completed calls after the case.
-Completion windows require complete request-phase coverage. Larger cases can exceed the current request ring and leave these windows unavailable.
+The aggregate write count cannot identify individual server completion times.
 The summary also partitions mixed reads by client request order: read-first clients' turn 0,
 write-first clients' turn 1, and later reads. Every sample stays in the original aggregate metrics
 and advisories. Per-group RPC, socket queue, storage percentiles and payload-fetch counts remain
@@ -142,8 +149,8 @@ The recipe and summary record both counts. Startup checks each explicit count ag
 Use two revisions with identical product source for a worker comparison. Retain the fresh candidate build and separate executable identities.
 The worker count also controls active mutation replies and the request-byte allowance. These measurements cover the combined change.
 Compare latency, request rate, queue wait, and sampled daemon memory before a recommendation.
-The native diagnostic pass also joins slow single-record updates to their exact write scopes and physical commits.
-Process observations for those calls stay outside their RPC timer and run only in the separate diagnostic pass.
+The native diagnostic pass collects process observations around single-record updates.
+Those observations stay outside the RPC timer and run only in the separate diagnostic pass.
 
 The driver uses the workflow's exact source revision, separate from both product checkouts.
 For a PR, this is the event's merge tree, which includes the current base driver.
@@ -326,22 +333,27 @@ Do not compare these ratios with a different workload.
 The resource-growth disk fields describe database storage. Other home files and the whole home stay in their own columns.
 Before/after comparisons use the same driver and category rules. Do not compare an older whole-home ratio with the database ratio.
 
-## Request phases
+## Request phases and physical log appends
 
-Each measured call carries a unique request ID.
-After each write case, the driver requests the current request records from the explicit diagnostic status route.
-It matches records by the exact request ID and the `github-benchmark` client name.
-The samples retain each match. The `request-phases/` directory retains the full diagnostic response and the match count.
-The diagnostic call starts after the timed calls, the memory samples, and the final disk-size observation.
-It does not enter those measurements. It can give maintenance extra time between cases.
-Compare base and candidate runs from the same driver. Do not reuse old measurements for this comparison.
+Before and after each timed write or mixed case, CI reads the default database's `commit_log` from
+`/api/status` and the daemon's `write_phases` from `/api/ops`. These calls stay outside the latency
+and throughput timers. They can give maintenance extra time between cases, so compare revisions with
+the same driver. The artifact keeps the counter observations and case deltas in `request-phases/`.
 
-The request ring holds 256 records. A standard case has 256 calls; a nightly case has 2,048 calls.
-Other calls can displace measured records. An older baseline can also return a cached request list with no matches.
-The artifact states the exact coverage. An absent record or phase is unreported, not zero.
-The report lists the five largest reported phases for each slow call.
-Socket queue wait precedes server duration. Parent and child phases can overlap, so their values must not be added.
-These phases locate time in the request code. They do not prove a physical disk flush or storage correctness.
+The difference in `flushes` counts each physical commit log append once. The difference in
+`total_flush_micros` measures time spent writing and synchronizing the log file. Divide by flushes
+for the mean. The cumulative maximum cannot be subtracted to obtain a case maximum.
+Requests per flush divides the observed write count by flushes only when the successful request
+count agrees with the daemon and at least one flush occurred. Other database work can also append
+to the log. This ratio cannot identify which writes shared an append.
+
+`phase_coverage.complete` describes agreement between aggregate write counts. It does not match
+request IDs to individual phase samples. The daemon charges the same group commit time to every
+participant. `commit.log_flush` includes other store work around the append and ordered sync.
+Gate wait is measured inside the handler. The mean time outside the handler covers the rest of the
+server write call, including admission and scheduling. CI subtracts the handler total from server write
+time only when both counts agree with the benchmark. That remainder cannot isolate a semaphore wait.
+Dotted sub-phases overlap their parents. Unsupported counters remain unreported.
 
 Each single-client 128-record update request retains bounded Linux counter observations before and after its RPC.
 The observations occur outside the response-time timer and keep each exact request ID.
@@ -353,7 +365,7 @@ Thread runqueue totals can overlap across CPUs. Do not subtract process CPU time
 These observations affect throughput and can change the work schedule. Compare only runs from the same driver.
 
 The summary shows each update run's p50, p95, and p99, followed by its five slowest exact requests.
-Each slow request keeps its own RPC time, request phases, resident stages, and counter deltas together.
+Each slow update keeps its own elapsed time, physical RPCs, available resident stages and counter deltas together.
 No difference between unrelated percentiles supplies a stage duration.
 The `apply_us` request phase is residual batch time after named stages, not a direct CPU or disk measurement.
 
@@ -363,19 +375,21 @@ The manual bench-compare `investigation` input uses four ordinary base/candidate
 This repeat retains the mixed-read P99 for each pair. The ordinary daemon has native diagnostics off.
 Pull requests, main pushes, and nightly runs leave that input off.
 
-A separate diagnostic pair uses fresh generated homes and enables the existing `LASTDB_SNAPSHOT_TIMING` output.
+A separate diagnostic pair uses fresh generated homes with `LASTDB_SNAPSHOT_TIMING=1` and `LASTDB_COMMIT_TIMING=1`.
 This mode requires a GitHub-hosted Actions runner. It follows the ordinary measurements and uses the same exact programs.
 The diagnostic results stay in `native-diagnostics/` within the run artifact.
 They supply phase evidence, not the ordinary speed comparison.
 
-Each timed case records its outer UTC bounds outside the response-time measurement.
-Each native scope must match one physical commit through its sequence and enclosed time interval.
-The scope count must equal the actual successful write-call count for that case.
-Missing or ambiguous evidence fails the diagnostic capture.
-Each physical commit enters the totals once, even when it serves several requests.
-The artifact retains request counts, phase coverage, physical counts, and the slowest native records.
-Missing phase fields stay unreported. Parent and child phase totals can overlap.
-The physical request count can include background work. It is not an exclusive cost for each client call.
+The native speed pass requires the daemon's committed write count to match successful write calls for each case.
+The artifact retains the UTC case bounds, the physical counters and request phase summaries.
+The separate `commit-timing.json` contains the available numeric clocks for writes, synchronization,
+lock waits and background maintenance. The final pair of the focused writer comparison uses the
+same opt-in diagnostics for its `native-16` case. Ordinary speed and writer runs leave these clocks off.
+For each diagnostic write, join the client's numeric `diagnostic_id` to the server admission,
+then the task to its queued sequence and the queue turn to its one enclosed append. Read
+`append_index` in the same case's `physical_appends`. Missing or ambiguous data leaves
+`complete` false. Historical binaries without clocks have no case data. `sync_overlap` covers
+the sync itself. A maintenance interval can overlap without causing the stall.
 
 ## Results and limits
 
@@ -443,8 +457,8 @@ Linux runners flush much faster than a Mac; the macOS capture lane stays advisor
 
 Cold means a LastDB warm-set miss. The operating system file cache stays uncontrolled.
 The workflow does not claim a physical-device cold read.
-Response time starts at socket request dispatch and ends after the full response arrives.
-Payload preparation and response validation stay outside that timer.
+Each physical RPC measures socket dispatch through receipt of the complete response.
+Logical updates include revision reads and client work as described below.
 Throughput includes client validation and scheduler costs. It does not prove maximum daemon throughput.
 The workload uses a closed loop. It sends each client's next request after the prior response.
 Memory samples occur every 200 ms during a case. They exclude seed and startup.

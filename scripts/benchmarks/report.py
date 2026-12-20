@@ -12,11 +12,9 @@ import statistics
 
 from limits import breaches, decide, limit_lines
 from node import home_format_line, publish_summary, save
-from phases import phase_lines
+from phases import REPORTED_WRITE_CASES, display, phase_lines
 
 MEASURES = ("p50_ms", "p95_ms", "p99_ms", "requests_per_second", "records_per_second")
-NATIVE_CASES = ("insert/1", "update/1", "update/128", "concurrent-write/1", "concurrent-write/4",
-                "concurrent-write/32", "concurrent-mixed/32")
 
 
 def suspects(comparison, kind):
@@ -208,7 +206,7 @@ def mixed_lines(output, manifest):
     if "mixed" not in manifest["recipe"] or manifest["recipe"].get("insert_only"):
         return []
     lines = ["", "## Mixed requests across each case", "",
-             "| Run / clients | Clients with both kinds | Phase coverage | First / last read ms | First / last write ms |",
+             "| Run / clients | Clients with both kinds | Read calls | Write calls | Committed writes in /api/ops |",
              "|---|---:|---:|---:|---:|"]
     for run in manifest["runs"]:
         folder = output / run["directory"]
@@ -228,20 +226,12 @@ def mixed_lines(output, manifest):
                         or kinds.count("read") != kinds.count("write")
                         or any(a == b for a, b in zip(kinds, kinds[1:]))):
                     raise ValueError(f"{case}: a live client did not alternate equal read/write calls")
-            matched = [row for row in samples if "ts_ms" in row.get("server_request_ops", {})]
-
-            def window(kind):
-                if len(matched) != len(samples):
-                    return "unavailable"
-                times = [row["server_request_ops"]["ts_ms"] - metric["case_started_unix_us"] / 1000
-                         for row in matched if row["kind"] == kind]
-                return f"{min(times):.3f} / {max(times):.3f}"
-
+            observed = metric.get("phase_coverage", {}).get("observed_writes")
+            writes = sum(row["kind"] == "write" for row in samples)
             lines.append(f"| {run['directory']} / {clients} | {clients}/{clients} | "
-                         f"{len(matched)}/{len(samples)} | {window('read')} | {window('write')} |")
+                         f"{len(samples) - writes} | {writes} | {observed if observed is not None else 'unreported'} |")
     lines.extend(["", "Each client alternates equal read and write calls. Adjacent clients start with opposite kinds.",
-                  "Windows use server completion times from the case start. They are separate from request latency.",
-                  "Phase capture follows the timed case. Incomplete coverage leaves both windows unavailable."])
+                  "The server count covers a whole case. It cannot identify when an individual client finished."])
     return lines
 
 
@@ -285,28 +275,29 @@ def render_native(output):
              f"Requested socket workers (0 = product default): {manifest['recipe'].get('uds_workers', 'unreported')}",
              "Native timing is enabled only for these generated CI homes.",
              "Instrumentation can change latency; use the ordinary campaign for the speed comparison.",
-             "All phase averages come from `GET /api/ops` (`write_phases`) per committed write request.",
-             "Distinct physical commit counts are unreported; concurrent queued requests record shared commit turn timings on each request.",
+             "Request phase means come from `/api/ops`. Every participant records shared commit time.",
+             "The default database's `/api/status` counters count each append and ordered flush once.",
              "Dotted sub-phases overlap their parent phase. Do not add a parent phase to its children.", "",
-             "| Run / case | Write requests | Physical commits | Handler mean ms | Largest request phases ms |",
-             "|---|---:|---:|---:|---|"]
+             "| Run / case | Write requests | Flushes | Append + sync mean ms | Handler mean ms | Largest request phases ms |",
+             "|---|---:|---:|---:|---:|---|"]
     commit_lines = ["", "| Run / case | Request commit mean ms | Largest request commit sub-phases ms |", "|---|---:|---|"]
     tails = ["", "## Slow update requests", "",
-             "Five slowest measured update calls per run, with their RPC latency and process counter deltas.", ""]
+             "Five slowest measured update calls per run, with revision reads, write latency and process counter deltas.", ""]
     for run in manifest["runs"]:
         if not run["complete"]:
             raise ValueError("A native diagnostic run did not complete")
         data = json.loads((output / run["directory"] / "native-phases.json").read_text())
         if not data["complete"]:
             raise ValueError("Native phase coverage is incomplete")
-        for name in NATIVE_CASES:
+        for name in REPORTED_WRITE_CASES:
             case = data["cases"][name]
             label = f"{run['directory']} / {name}"
             commits = case.get("distinct_physical_commits")
             commits_text = str(commits) if commits is not None else "unreported"
             lines.append(f"| {label} | {case['write_requests']} | {commits_text} | "
-                         f"{case['handler_mean_us'] / 1000:.3f} | {largest(case['request_phases_us'])} |")
-            commit_lines.append(f"| {label} | {case['request_commit_mean_us'] / 1000:.3f} | "
+                         f"{display(case.get('physical_mean_us'), 1000)} | "
+                         f"{display(case['handler_mean_us'], 1000)} | {largest(case['request_phases_us'])} |")
+            commit_lines.append(f"| {label} | {display(case['request_commit_mean_us'], 1000)} | "
                                 f"{largest(case['request_commit_phases_us'])} |")
             for req in case.get("slowest_requests", []):
                 tails.extend([f"### {label}: {req['request_id']}", "", "```json", json.dumps(req, sort_keys=True), "```", ""])

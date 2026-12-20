@@ -19,6 +19,7 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
 import app_namespace  # noqa: E402
+from benchmarks.commit_timing import identify  # noqa: E402
 from dev.processes import launch_process  # noqa: E402
 from harness import (  # noqa: E402
     append_step_summary, file_sha256 as file_hash, marker_format,
@@ -198,8 +199,7 @@ class Node:
         self.binary, self.revision, self.output = binary, revision, output
         self.api_version = 0
         self.app_api_version = None
-        # What the daemon's /api/version must contain. A build under test carries `bench-<revision>`;
-        # a published build is named by the caller's explicit version.
+        # Published binaries use the caller's explicit version instead of the benchmark marker.
         self.version_marker = f"bench-{revision}" if version_marker is None else version_marker
         if not self.version_marker:
             raise ValueError("The selected daemon version marker must not be empty")
@@ -224,8 +224,7 @@ class Node:
              method=None, check=True):
         """One owner-socket call checked against the contract. Return (reply, elapsed_ms, receipt).
 
-        method defaults to GET without a body and POST with one; pass method="POST" for
-        a POST route that takes no body. check=False sends a request that breaks the
+        Pass method="POST" for a bodyless POST. check=False sends a request that breaks the
         contract on purpose: the request is not checked and the node must refuse it with
         an ErrorEnvelope (harness.send_unix_request unchecked=True).
         """
@@ -254,7 +253,7 @@ class Node:
         if (read := app_namespace.alias_form(path) == "/app/read") and getattr(self, "untagged_reads", False) is None:
             self.untagged_reads = app_namespace.refuses_read_kind(self.socket, self.app_api_version, send_unix_request)
         untagged = read and getattr(self, "untagged_reads", False)
-        if untagged:  # a same-version baseline from before `kind`: its own form, unchecked
+        if untagged:
             sent = body = app_namespace.previous_form(path, sent, app_namespace.BATCH_APP_API - 1)
         wire_path = self.wire_path(path)
         try:
@@ -266,14 +265,16 @@ class Node:
         if check and not untagged:
             contract.check_request(operation, sent)
         headers = {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"}
+        if path == "/app/write" and self.environment.get("LASTDB_COMMIT_TIMING") == "1":
+            identify(headers, transport)
         if receipt:
             headers["x-lastdb-read-receipt"] = "true"
         status, raw, resp_headers, elapsed, req_bytes = send_unix_request(
             self.socket, method, wire_path, body, headers, timeout=timeout, contract_check=False,
             unchecked=not check)
         if transport is not None:
-            transport.update(request_body_bytes=req_bytes, response_body_bytes=len(raw),
-                             rpc_count=1, response_status=status, latency_ms=elapsed)
+            transport.update(request_body_bytes=req_bytes, response_body_bytes=len(raw), rpc_count=1,
+                             response_status=status, latency_ms=elapsed)
         cost = resp_headers.get("x-lastdb-read-receipt")
         try:
             result = json.loads(raw)

@@ -12,7 +12,7 @@ import time
 from node import save
 from benchmarks.seed import seed  # noqa: E402  (node puts scripts/ on sys.path)
 import v1_records as v1  # noqa: E402  (node puts scripts/ on sys.path)
-from phases import capture_phases, read_ops
+from phases import capture_phases, read_snapshot
 from process_counters import counter_delta, read_counters
 
 SCHEMA, HASH = "GitHubBenchmark", "generated"
@@ -252,7 +252,7 @@ class Workload:
         samples = samples or self.recipe["samples"]
         jobs = self.prepare(mode, batch, samples, clients)
         before = self.node.disk_bytes()
-        ops_before = read_ops(self.node) if mode in ("insert", "update", "write", "mixed") else None
+        snapshot = read_snapshot(self.node) if mode in ("insert", "update", "write", "mixed") else None
         sequence = len(self.metrics)
         barrier, stopped, monitor_stop = threading.Barrier(clients + 1), threading.Event(), threading.Event()
         memory = []
@@ -287,8 +287,8 @@ class Workload:
         metric["disk_growth_bytes"] = metric["disk_after_bytes"] - before
         # Capture after timed work and its resource observations. The diagnostic
         # call never enters latency, throughput, memory, or the disk-size window.
-        if mode in ("insert", "update", "write", "mixed") and not metric["errors"]:
-            metric["phase_coverage"] = capture_phases(self.node, self.output, name, sequence, rows, ops_before)
+        if snapshot is not None and not metric["errors"]:
+            metric["phase_coverage"] = capture_phases(self.node, self.output, name, sequence, rows, snapshot)
         self.metrics[name] = metric
         if mode == "mixed":
             for kind in ("read", "write"):

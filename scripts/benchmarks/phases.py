@@ -1,4 +1,4 @@
-"""Capture /api/ops write_phases deltas and batch-update tail diagnostics."""
+"""Measure default-store log flushes, request phase deltas and update tails."""
 
 from __future__ import annotations
 
@@ -14,62 +14,105 @@ REPORTED_WRITE_CASES = (
 )
 
 
-def read_ops(node):
+def optional_reply(node, path):
     try:
-        return node.call("/api/ops")[0]
+        return node.call(path)[0]
     except RuntimeError as error:
-        if getattr(error, "status", None) == 404:
-            return None
-        raise
+        if getattr(error, "status", None) != 404:
+            raise
+        return None
+
+
+def read_snapshot(node, status=None):
+    """Only retain the default database's log counters from the owner status."""
+    if status is None:
+        reply = optional_reply(node, "/api/status")
+        status = reply["status"] if reply is not None else {}
+    ops = optional_reply(node, "/api/ops")
+    return {"ops": ops, "commit_log": status.get("commit_log"), "start_ms": status.get("process_start_ms")}
+
+
+def log_delta(before, after, writes):
+    """The store counts a shared append just once. Its maximum is cumulative."""
+    a, b = before["commit_log"], after["commit_log"]
+    if any(not s or s.get("flushes") is None or s.get("total_flush_micros") is None for s in (a, b)):
+        return None
+    flushes = b["flushes"] - a["flushes"]
+    micros = b["total_flush_micros"] - a["total_flush_micros"]
+    if flushes < 0 or micros < 0:
+        raise ValueError("Commit log counters went backwards during a case")
+    return {"flushes": flushes, "total_flush_micros": micros,
+            "mean_flush_micros": micros / flushes if flushes else None,
+            "requests_per_flush": writes / flushes if writes and flushes else None}
 
 
 def phase_delta(before, after):
-    if not isinstance(after, dict):
+    if before is None or after is None:
         return None
-    after_wp = after.get("write_phases")
-    if not isinstance(after_wp, dict):
+    before_wp, after_wp = before.get("write_phases"), after.get("write_phases")
+    if before_wp is None or after_wp is None:
         return None
-    before_wp = before.get("write_phases") if isinstance(before, dict) else {}
-    if not isinstance(before_wp, dict):
-        before_wp = {}
-    before_totals = {
-        row["phase"]: row.get("total_ns", 0)
-        for row in (before_wp.get("phases") or [])
-        if isinstance(row, dict) and "phase" in row
-    }
-    writes = max(0, int(after_wp.get("writes", 0)) - int(before_wp.get("writes", 0)))
+    before_totals = {row["phase"]: row["total_ns"] for row in before_wp["phases"]}
+    writes = after_wp["writes"] - before_wp["writes"]
+    if writes < 0:
+        raise ValueError("Committed write count went backwards during a case")
     phases = []
-    for row in after_wp.get("phases") or []:
+    for row in after_wp["phases"]:
         name = row["phase"]
-        total_ns = max(0, int(row.get("total_ns", 0)) - int(before_totals.get(name, 0)))
+        if name not in before_totals:
+            continue
+        total_ns = row["total_ns"] - before_totals[name]
+        if total_ns < 0:
+            raise ValueError(f"Write phase {name} went backwards during a case")
         phases.append({
             "phase": name,
             "total_ns": total_ns,
-            "mean_ns": total_ns / writes if writes else 0.0,
-            "daemon_slowest_ns": int(row.get("slowest_ns", 0)),
+            "mean_ns": total_ns / writes if writes else None,
+            "daemon_slowest_ns": row.get("slowest_ns"),
         })
     return {"writes": writes, "phases": phases}
 
 
-def capture_phases(node, output, case, sequence, samples, before=None):
-    after = read_ops(node)
-    delta = phase_delta(before, after)
+def outside_handler_ns(before, after, delta):
+    """Apply the difference of sums only when both clocks cover the same write count."""
+    def totals(ops):
+        rows = [row for row in ops["calls"] if row.get("client") == "github-benchmark"
+                and row["call"].startswith("/app/") and row["call"].endswith("/write")]
+        return sum(row["count"] for row in rows), sum(row["total_ns"] for row in rows)
+
+    handler = next((p["total_ns"] for p in delta["phases"] if p["phase"] == "handler"), None)
+    if handler is None or not delta["writes"]:
+        return None
+    n0, t0 = totals(before)
+    n1, t1 = totals(after)
+    if n1 - n0 != delta["writes"] or t1 - t0 < handler:
+        return None
+    return (t1 - t0 - handler) / delta["writes"]
+
+
+def capture_phases(node, output, case, sequence, samples, before):
+    after = read_snapshot(node)
+    if before["start_ms"] != after["start_ms"]:
+        raise ValueError(f"{case}: daemon changed during a measurement")
+    delta = phase_delta(before["ops"], after["ops"])
     expected = sum(s.get("kind") == "write" and "error" not in s for s in samples)
     observed = delta["writes"] if delta is not None else None
     complete = observed == expected if observed is not None else False
     coverage = {
         "requests": len(samples),
         "write_requests": expected,
-        "matched": observed if observed is not None else 0,
         "observed_writes": observed,
-        "with_phases": observed if observed else 0,
         "complete": complete,
         "write_phases": delta,
-        "scope": "Per-case /api/ops write_phases delta captured outside timed windows; daemon_slowest_ns is cumulative since daemon start.",
+        "outside_handler_mean_ns": outside_handler_ns(before["ops"], after["ops"], delta) if complete else None,
+        "commit_log": log_delta(before, after, observed if complete else None),
+        "scope": "Aggregate write count coverage. The default database counts physical appends. "
+                 "Request phases share commit time. daemon_slowest_ns is cumulative since startup.",
     }
     destination = output / "request-phases"
     destination.mkdir(exist_ok=True)
-    save(destination / f"{sequence:02d}.json", {"case": case, "coverage": coverage, "ops": after})
+    save(destination / f"{sequence:02d}.json", {"case": case, "coverage": coverage, "ops": after["ops"],
+         "commit_log_before": before["commit_log"], "commit_log_after": after["commit_log"]})
     return coverage
 
 
@@ -80,6 +123,7 @@ def tail_calls(samples):
         rows.append({
             "request_id": sample["request_id"],
             "rpc_ms": sample["elapsed_ms"],
+            "physical_requests": sample.get("physical_requests"),
             "resident_stages_us": sample.get("resident_stages_us"),
             "observer_before_unix_us": before.get("unix_us"),
             "observer_after_unix_us": after.get("unix_us"),
@@ -107,15 +151,16 @@ def update_tail_lines(output, manifest):
     lines = ["", "## Batch-update tail diagnostics", "",
              "These are per-run percentiles and five slow requests from each run.",
              "No percentile from one measure is subtracted from another measure.",
-             "Process observations bracket the RPC outside its response-time timer.",
+             "Process observations bracket the logical update, including its revision reads.",
              "Process CPU and I/O counters include every daemon thread and concurrent maintenance.",
              "Missing counters have explicit reason codes. Their absence is not a measured zero.", "",
              "| Run | Calls | p50 ms | p95 ms | p99 ms | Committed /api/ops writes |", "|---|---:|---:|---:|---:|---:|"]
     for run, metric, samples in runs:
         coverage = metric.get("phase_coverage", {})
+        observed = coverage.get("observed_writes")
         lines.append(f"| {run['directory']} | {len(samples)} | {metric['p50_ms']:.3f} | "
                      f"{metric['p95_ms']:.3f} | {metric['p99_ms']:.3f} | "
-                     f"{coverage.get('matched', 'unreported')}/{len(samples)} |")
+                     f"{observed if observed is not None else 'unreported'}/{len(samples)} |")
     for run, _, samples in runs:
         lines.extend(["", f"### {run['directory']}", "",
                       "Five slowest calls, with their own stages and counter deltas:", "", "```jsonl"])
@@ -124,21 +169,49 @@ def update_tail_lines(output, manifest):
     return lines
 
 
+def display(value, divisor=1):
+    return f"{value / divisor:.3f}" if value is not None else "unreported"
+
+
+def log_lines(cases):
+    lines = ["", "## Physical log appends and request waits", "",
+             "The default database counts each physical append and ordered flush once. "
+             "Requests per flush is a case ratio that can include other database work.",
+             "Gate wait and log phase are per-request means. A shared commit contributes time to each participant. "
+             "The log phase includes more than the file write and sync.",
+             "Outside handler measures the rest of the server write call when counts agree, including admission.",
+             "", "| Run / case | Flushes | Append + sync mean ms | Requests / flush | Gate wait ms | Log phase ms | Outside handler ms |",
+             "|---|---:|---:|---:|---:|---:|---:|"]
+    for label, coverage in cases:
+        log = coverage.get("commit_log") or {}
+        wp = coverage.get("write_phases") or {}
+        ns = {part["phase"]: part["mean_ns"] for part in wp.get("phases", [])}
+        lines.append(f"| {label} | {log.get('flushes', 'unreported')} | "
+                     f"{display(log.get('mean_flush_micros'), 1000)} | "
+                     f"{display(log.get('requests_per_flush'))} | "
+                     f"{display(ns.get('lock_wait'), 1e6)} | {display(ns.get('commit.log_flush'), 1e6)} | "
+                     f"{display(coverage.get('outside_handler_mean_ns'), 1e6)} |")
+    return lines
+
+
 def phase_lines(output, manifest):
     lines = ["", "## Request write phases (`/api/ops`)", "",
-             "Phase capture snapshots `GET /api/ops` before and after each timed write case, outside timed windows.",
-             "Counts and means are per committed write request (`write_requests`), not per physical commit turn.",
-             "Concurrent queued requests record shared commit turn timings on each request; distinct physical commits are unreported.",
-             "Dotted sub-phases belong to the phase before the dot; do not add a parent phase to its children.", "",
+             "Counts and means cover committed write requests between two `/api/ops` snapshots outside the timed window.",
+             "Count coverage does not identify individual requests. Dotted sub-phases overlap their parent.", "",
              "| Run / case | Write requests | Handler mean ms | Request commit mean ms | Largest request phase means ms |",
              "|---|---:|---:|---:|---|"]
+    cases = []
     for run in manifest["runs"]:
         path = output / run["directory"] / "metrics.json"
         if not path.exists():
             continue
         metrics = json.loads(path.read_text())
         for case in REPORTED_WRITE_CASES:
-            wp = ((metrics.get(case) or {}).get("phase_coverage") or {}).get("write_phases")
+            coverage = metrics.get(case, {}).get("phase_coverage")
+            if not coverage:
+                continue
+            cases.append((f"{run['directory']} / {case}", coverage))
+            wp = coverage.get("write_phases")
             if not wp or not wp.get("writes"):
                 continue
             by_name = {item["phase"]: item["mean_ns"] / 1e6 for item in wp["phases"]}
@@ -150,9 +223,9 @@ def phase_lines(output, manifest):
             detail = ", ".join(f"{name}={val:.3f}" for name, val in top) or "unreported"
             lines.append(
                 f"| {run['directory']} / {case} | {wp['writes']} | "
-                f"{by_name.get('handler', 0.0):.3f} | {by_name.get('commit', 0.0):.3f} | {detail} |"
+                f"{display(by_name.get('handler'))} | {display(by_name.get('commit'))} | {detail} |"
             )
-    return lines + update_tail_lines(output, manifest)
+    return log_lines(cases) + lines + update_tail_lines(output, manifest)
 
 
 def collect_native_phases(output):
@@ -167,10 +240,12 @@ def collect_native_phases(output):
         expected = sum(r["kind"] == "write" for r in rows)
         if not expected:
             continue
-        wp = (metric.get("phase_coverage") or {}).get("write_phases")
+        coverage = metric.get("phase_coverage") or {}
+        wp = coverage.get("write_phases")
         if not wp or wp["writes"] != expected:
             raise ValueError(f"{case}: /api/ops write_phases count differs from successful write calls")
         writes = wp["writes"]
+        log = coverage.get("commit_log") or {}
         by_name = {item["phase"]: item for item in wp["phases"]}
         request_phases = {
             name: {"reported": writes, "total": item["total_ns"] / 1000.0, "mean": item["mean_ns"] / 1000.0}
@@ -186,6 +261,7 @@ def collect_native_phases(output):
             {
                 "request_id": row["request_id"],
                 "elapsed_ms": row["elapsed_ms"],
+                "physical_requests": row.get("physical_requests"),
                 "resident_stages_us": row.get("resident_stages_us"),
                 "process_delta": row.get("process_delta"),
             }
@@ -194,11 +270,12 @@ def collect_native_phases(output):
         cases[case] = {
             "write_calls": expected,
             "write_requests": writes,
-            "distinct_physical_commits": None,
-            "physical_mean_us": None,
-            "handler_mean_us": by_name.get("handler", {}).get("mean_ns", 0.0) / 1000.0,
+            "commit_log": coverage.get("commit_log"),
+            "distinct_physical_commits": log.get("flushes"),
+            "physical_mean_us": log.get("mean_flush_micros"),
+            "handler_mean_us": by_name["handler"]["mean_ns"] / 1000.0 if "handler" in by_name else None,
             "request_phases_us": request_phases,
-            "request_commit_mean_us": by_name.get("commit", {}).get("mean_ns", 0.0) / 1000.0,
+            "request_commit_mean_us": by_name["commit"]["mean_ns"] / 1000.0 if "commit" in by_name else None,
             "request_commit_phases_us": request_commit_phases,
             "slowest_requests": slowest,
         }
@@ -207,5 +284,6 @@ def collect_native_phases(output):
     return {
         "complete": True,
         "cases": cases,
-        "scope": "Separate diagnostic run; per-request /api/ops write_phases delta per case; concurrent queued requests share commit turn timings; distinct physical commits are unreported; dotted sub-phases overlap their parent phase",
+        "scope": "Counts are case deltas. Physical commits count default-store log appends. "
+                 "Request phases can share a commit turn. Dotted sub-phases overlap their parent.",
     }

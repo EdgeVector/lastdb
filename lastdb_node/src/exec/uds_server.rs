@@ -307,9 +307,11 @@ impl UdsServer {
         let (host, replies) = (Arc::clone(&self.host), Arc::clone(&self.mutation_replies));
         self.handle.spawn(
             async move {
+                let timer = diagnostic_start(&job.req);
                 let Ok(slot) = replies.acquire_owned().await else {
                     return;
                 };
+                let admission = timer.map(|(id, start)| (id, start, start.elapsed()));
                 let Deferred {
                     stream,
                     comp,
@@ -321,6 +323,16 @@ impl UdsServer {
                     started,
                 } = job;
                 let resp = super::execute_route(&matched, &req, &ctx, &host).await;
+                if let Some((id, begin, wait)) = admission {
+                    use std::io::Write;
+                    let end = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default().as_micros();
+                    let duration = begin.elapsed();
+                    let _ = writeln!(std::io::stderr().lock(),
+                        "lastdb_commit event=admission start_us={} duration_ns={} task={} id={id} permit_ns={}",
+                        end.saturating_sub(duration.as_micros()), duration.as_nanos(),
+                        tokio::task::id(), wait.as_nanos());
+                }
                 host.ops.record(&ops::Completed {
                     apps: false,
                     headers: &req.headers,
@@ -339,6 +351,18 @@ impl UdsServer {
             .in_current_span(),
         );
     }
+}
+
+// The isolated diagnostic driver numbers its requests. Never emit a header string.
+fn diagnostic_start(req: &UdsRequest) -> Option<(u64, Instant)> {
+    static TIMING: OnceLock<bool> = OnceLock::new();
+    if !*TIMING.get_or_init(|| {
+        std::env::var("LASTDB_COMMIT_TIMING").as_deref() == Ok("1")
+            && std::env::var("LASTDB_ISOLATED_COPY").as_deref() == Ok("1")
+    }) {
+        return None;
+    }
+    Some((req.header("x-request-id")?.parse().ok()?, Instant::now()))
 }
 
 struct Deferred {
