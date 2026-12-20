@@ -19,7 +19,7 @@ from urllib.parse import unquote, urlsplit
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from personal_proof_nodes import (  # noqa: E402
-    ALPHA, BETA, ENVELOPE_OVERHEAD, FIELDS, SCHEMAS, DeployedRelay, Device, Relay, converged, create, expect, wait)
+    ALPHA, BETA, ENVELOPE_OVERHEAD, DeployedRelay, Device, Relay, converged, create, expect, wait)
 from pause_resume_relay import audit, keep_reading, sweep, watch  # noqa: E402
 from personal_proof_deployed_trim import node_hex  # noqa: E402
 from personal_proof_blobs import list_blobs  # noqa: E402
@@ -31,8 +31,8 @@ from personal_proof_reconcile import read_stream  # noqa: E402
 from personal_proof_read import snapshot_visible  # noqa: E402
 from personal_proof_status import snapshot_object, sweep_now  # noqa: E402
 from harness import parse_accepted_home, read_home_marker  # noqa: E402
-from record_runs import definition, require, system_seed  # noqa: E402
-from shared_proof_relay import enroll_publisher  # noqa: E402
+from record_runs import require  # noqa: E402
+from snapshot_attachments import enroll_with_link, missing, recover_original  # noqa: E402
 
 LATER_LAYOUT = "proof-snapshot-layout"
 KNOWN_SNAPSHOT = "proof-known-snapshot"
@@ -107,7 +107,6 @@ def read_photo(device, **options):
 
 
 def gets(device):
-    """Count this daemon's own grants, excluding the script's storage checks."""
     path = device.out / f"attachment.{device.node.process.pid}.jsonl"
     rows = [json.loads(line) for line in path.read_text().splitlines() if line] if path.exists() else []
     require(not any(row.get("truncated") for row in rows), "attachment request metrics incomplete")
@@ -131,8 +130,6 @@ def export_photo(device, original):
 
 
 def upload_photo(relay, a, state, out):
-    for schema in SCHEMAS:
-        system_seed(a.node, definition(schema, "Hash", FIELDS, description_prefix="Snapshot proof "))
     original = b"P6\n48 32\n255\n" + os.urandom(48 * 32 * 3)
     source = out.resolve() / "photo.ppm"
     with source.open("xb") as photo_file:
@@ -216,7 +213,6 @@ def verify_attachment(relay, a, b, original, named):
 
 
 def verify_replacements(relay, device, old, named):
-    """After successive published snapshots, read the actual remote inventory again."""
     held = list_blobs(relay, device, node_hex(device))
     current = snapshot_object(device)["manifest_blob_id"]
     require(current in held and not old.intersection(held), "incorrect manifest retained after cleanup")
@@ -247,8 +243,7 @@ def prove(args, relay, out, devices):
         if not relay.deployed:
             device.node.environment["LASTDB_NAMED_FILES_LOCAL"] = "1"
     phrase = a.init()
-    a.start()
-    enroll_publisher(a)
+    source, held = enroll_with_link(a, state, out)
     watch(relay, a.database, [(a, node_hex(a))])
     with keep_reading(relay, [a.snapshot]):
         original, named = upload_photo(relay, a, state, out)
@@ -274,6 +269,7 @@ def prove(args, relay, out, devices):
         require(b.database == a.database, "B has another database than A")
         with keep_reading(relay, [b.snapshot]):
             wait("B to hold what A wrote", lambda: converged((a, b), state))
+        require(missing(b), "the restored record did not retain the missing attachment")
         named = verify_attachment(relay, a, b, original, named)
         report["attachment"] = {"original_upload_reused": True, "restored_bytes": len(original),
                                 "storage_checked": relay.deployed, "lazy_export_reused": True}
@@ -317,6 +313,11 @@ def prove(args, relay, out, devices):
         report["needs_newer"]["next_seq"] = ordinary
 
         rollback(args, relay, a, c, state, report, phrase, older, named)
+        no_copy(c)
+        recover_original(a, c, source, held, gets)
+        no_copy(a)
+        no_copy(c)
+        report["attachment"]["missing_notice_repaired"] = True
     print("Linked photo proof passed with lazy restore and local export reuse", flush=True)
     return report
 

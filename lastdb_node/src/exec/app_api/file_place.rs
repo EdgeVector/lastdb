@@ -105,8 +105,7 @@ async fn place_one(
         set_here(file, &path, folders.with_paths);
         return Ok(());
     }
-    if !folders.with_paths && !(expected.missing && local.as_ref().is_some_and(|link| link.intact))
-    {
+    if !folders.with_paths {
         return Ok(());
     }
     let read = crate::log_sync::read_attachment(

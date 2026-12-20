@@ -1,0 +1,70 @@
+"""A linked file disappears before Cloud enrollment and returns after a fresh restore."""
+import hashlib
+import os
+from pathlib import Path
+
+from personal_proof_nodes import ALPHA, FIELDS, SCHEMAS, create, expect, wait
+from personal_proof_snapshot import last_record
+from personal_proof_status import sweep_now
+from record_runs import definition, require, system_seed
+from shared_proof_relay import enroll_publisher
+import v1_records as v1
+
+
+def read_link(device, **options):
+    key = create(ALPHA, "returning", "returning")["key"]
+    rows = v1.read_items(device.node, [v1.point(ALPHA, key, **options)])[0]["records"]
+    require(len(rows) == 1 and rows[0].get("file"), "the returning attachment lost its record")
+    return rows[0]["file"]
+
+
+def missing(device):
+    info = read_link(device)
+    return info.get("missing") is True and info.get("local") is None
+
+
+def enroll_with_link(a, state, out):
+    relay = a.node.environment.pop("LASTDB_RELAY_URL")
+    a.start()
+    for schema in SCHEMAS:
+        system_seed(a.node, definition(schema, "Hash", FIELDS, description_prefix="Snapshot proof "))
+    source = out.resolve() / "returning.bin"
+    held = os.urandom(1024)
+    with source.open("xb") as stream:
+        stream.write(held)
+    item = create(ALPHA, "returning", "returning")
+    item["file"] = {"path": str(source), "name": source.name, "media_type": "application/octet-stream"}
+    a.write([item])
+    expect(state, ALPHA, "returning", "returning")
+    require(read_link(a)["local"] == str(source), "file was not linked before enrollment")
+    a.stop()
+    source.unlink()
+    a.node.environment["LASTDB_RELAY_URL"] = relay
+    a.start()
+    enroll_publisher(a)
+    wait("the first snapshot and signed missing notice",
+         lambda: a.synced_up() and not a.spool_state()["snapshot_required"] and missing(a), seconds=300)
+    require(not any(f["path"].startswith("attachments/data/") for f in last_record(a)["manifest"]["files"]),
+            "a missing file was advertised as downloadable")
+    print("   First backup completed and the missing file update reached the relay", flush=True)
+    return source, held
+
+
+def recover_original(a, c, source, held, gets):
+    require(missing(c), "a missing file changed status during catch-up")
+    with source.open("xb") as stream:
+        stream.write(held)
+    a.snapshot_now()
+    wait("the recovered file to reach the other device", lambda: a.synced_up() and not missing(c))
+    sweep_now(a)
+    before = gets(c)
+    info = read_link(c)
+    require(not info.get("missing") and info["local"] is None and gets(c) == before,
+            "repair fetched the file before it was opened")
+    folder = (c.out / "recovered").resolve()
+    folder.mkdir(mode=0o700)
+    saved = read_link(c, file=True, file_dir=str(folder))
+    path = folder / hashlib.sha256(held).hexdigest()
+    require(Path(saved["path"]) == path and not path.is_symlink() and path.read_bytes() == held
+            and gets(c) > before, "could not open the repaired file after cleanup")
+    print("   The next snapshot repaired the file and C downloaded it only on request", flush=True)

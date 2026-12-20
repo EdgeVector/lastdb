@@ -16,6 +16,7 @@
 //! 6. Retire only objects covered by the snapshot and absent from both
 //!    the current records and the retained streams. A file does not have
 //!    to be downloaded to be part of the pinned record inventory.
+//!
 //! Owners publish on request or after [`AUTO_SNAPSHOT_ENTRIES`] entries.
 
 mod initial;

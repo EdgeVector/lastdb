@@ -196,6 +196,9 @@ pub(super) async fn finish(
                 if current.as_ref().map(|(_, body)| body) != head {
                     return Err(RECUT.into());
                 }
+                if !client.uses_named_files() {
+                    return Err("missing attachments need a relay with file references".into());
+                }
                 super::attachment_links::protect_missing(ctx)?;
                 attachment_missing::mark(ctx, &pending.item).await?;
                 recut = true;
