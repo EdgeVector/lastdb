@@ -1,5 +1,6 @@
 """A linked file disappears before Cloud enrollment and returns after a fresh restore."""
 import hashlib
+import http.client
 import os
 from pathlib import Path
 
@@ -52,17 +53,45 @@ def enroll_with_link(a, state, out):
     return source, held
 
 
+def receiver_metadata(device, process):
+    """A covering snapshot can restart the owner socket inside the same process."""
+    require(device.node.process is process and process.poll() is None, "receiving node exited during catch-up")
+    pending = device.log_dir() / "restore-pending"
+    if pending.exists():
+        return None
+    try:
+        info = read_link(device)
+    except FileNotFoundError as error:
+        # AF_UNIX connect has no filename. A filesystem error must stay visible.
+        if error.filename is not None:
+            raise
+        return None
+    except (ConnectionRefusedError, ConnectionResetError, http.client.RemoteDisconnected):
+        return None
+    return None if pending.exists() else info
+
+
 def recover_original(a, c, source, held, gets):
-    require(missing(c), "a missing file changed status during catch-up")
+    process = c.node.process
+    earlier = wait("C's socket after catch-up", lambda: receiver_metadata(c, process))
+    require(earlier.get("missing") is True and earlier["local"] is None,
+            "a missing file changed status during catch-up")
     with source.open("xb") as stream:
         stream.write(held)
     a.snapshot_now()
-    wait("the recovered file to reach the other device", lambda: a.synced_up() and not missing(c))
+    wait("the writer to acknowledge the repair", a.synced_up)
     sweep_now(a)
+
+    def repaired():
+        before = gets(c)
+        info = receiver_metadata(c, process)
+        if info is None or info.get("missing"):
+            return False
+        require(info["local"] is None and gets(c) == before, "repair fetched the file before it was opened")
+        return True
+
+    wait("C to serve the repaired file metadata after cleanup", repaired)
     before = gets(c)
-    info = read_link(c)
-    require(not info.get("missing") and info["local"] is None and gets(c) == before,
-            "repair fetched the file before it was opened")
     folder = (c.out / "recovered").resolve()
     folder.mkdir(mode=0o700)
     saved = read_link(c, file=True, file_dir=str(folder))
