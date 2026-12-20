@@ -298,6 +298,13 @@
             "description": "The database, 64 lowercase hex.",
             "type": "string"
           },
+          "file_name": {
+            "description": "File attachments only. The opaque filename is a 64-character lowercase hex path hash.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "stage": {
             "$ref": "#/components/schemas/BlobPutStage",
             "description": "Begin or commit."

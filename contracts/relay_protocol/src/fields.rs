@@ -66,6 +66,8 @@ pub mod error_fields {
 
     /// Blob `sha256` field is malformed, missing, or names a protected manifest.
     pub const BLOB_ID: &str = "blob_id";
+    /// The opaque attachment filename is malformed or on the wrong route.
+    pub const FILE_NAME: &str = "file_name";
     /// Blob `bytes` field is zero, mismatched, or above the relay's blob limit.
     pub const BYTES: &str = "bytes";
     /// `blob.put` `stage` field is not `begin` or `commit`.

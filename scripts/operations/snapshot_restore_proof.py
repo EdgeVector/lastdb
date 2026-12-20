@@ -29,22 +29,25 @@ This script starts programs, calls commands and compares what they print and the
 and writes no format bytes and holds no definition of the format.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
 from types import SimpleNamespace
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from personal_proof_nodes import (  # noqa: E402
-    ALPHA, BETA, FIELDS, SCHEMAS, DeployedRelay, Device, Relay, converged, create, expect, wait)
+    ALPHA, BETA, ENVELOPE_OVERHEAD, FIELDS, SCHEMAS, DeployedRelay, Device, Relay, converged, create, expect, wait)
 from pause_resume_relay import audit, keep_reading, sweep, watch  # noqa: E402
 from personal_proof_deployed_trim import node_hex  # noqa: E402
 from personal_proof_blobs import list_blobs  # noqa: E402
+from personal_proof_segments import store_download  # noqa: E402
 from personal_proof_snapshot import last_record  # noqa: E402
 from personal_proof_trim import relay_post  # noqa: E402
 import v1_records as v1  # noqa: E402
@@ -118,7 +121,46 @@ def catch_up_of(device):
     return ((sync.get("databases") or {}).get(device.database) or {}).get("catch_up") if isinstance(sync, dict) else None
 
 
-def verify_attachment(relay, a, b, before, original, out):
+def encrypted_file(home, database, size):
+    """This fresh database has just one attachment. Keep its name and hash out of the report."""
+    folder = home / "log-sync" / database / "file-blobs"
+    try:
+        require(folder.is_dir() and not folder.is_symlink(), "missing encrypted attachment folder")
+        files = list(folder.iterdir())
+        require(len(files) == 1, "expected one encrypted attachment")
+        path = files[0]
+        require(re.fullmatch("[0-9a-f]{64}", path.name) and not path.is_symlink() and path.is_file()
+                and path.stat().st_size == size, "invalid encrypted attachment name or length")
+        return path.name, hashlib.sha256(path.read_bytes()).hexdigest(), size
+    except OSError:
+        raise RuntimeError("could not read the encrypted attachment") from None
+
+
+def verify_storage(relay, device, obj, suffix, named=None):
+    request = {"database_id": device.database, "blob_id": obj["blob_id"]}
+    status, answer = relay_post(relay, device, device.database, node_hex(device), "/relay/v5/blob/get", request)
+    require(status == 200 and answer.get("blob_id") == obj["blob_id"] and answer.get("bytes") == obj["bytes"],
+            "the referenced object could not be located after cleanup")
+    try:
+        url = urlsplit(answer["url"])
+    except (KeyError, TypeError, ValueError):
+        raise RuntimeError("invalid storage download grant") from None
+    require(url.scheme == "https" and (url.hostname or "").endswith(suffix),
+            "the attachment or file index used the wrong storage provider")
+    if named is None:
+        return
+    name, digest, size = named
+    require((obj["blob_id"], obj["bytes"]) == (digest, size) and unquote(url.path.rsplit("/", 1)[-1]) == name,
+            "the B2 object does not match the original encrypted filename and digest")
+    try:
+        data = store_download(answer["url"], answer.get("headers"), "encrypted attachment")
+    except Exception:  # noqa: BLE001 never include a signed URL in an error
+        raise RuntimeError("could not download the referenced storage object") from None
+    require(len(data) == size and hashlib.sha256(data).hexdigest() == digest,
+            "the encrypted bytes stored in B2 differ from the original upload")
+
+
+def verify_attachment(relay, a, b, before, original, out, named):
     """Check the real upload, reference, storage destination and restored file after trim."""
     manifest = last_record(a)["manifest"]
     files = manifest["files"]
@@ -129,13 +171,8 @@ def verify_attachment(relay, a, b, before, original, out):
     require(len(data) == len(index) == 1 and before.get(data[0]["blob_id"]) == data[0]["bytes"],
             "snapshot failed to reuse the file uploaded with the mutation")
     if relay.deployed:
-        for obj, suffix in ((data[0], ".backblazeb2.com"), (index[0], ".r2.cloudflarestorage.com")):
-            request = {"database_id": a.database, "blob_id": obj["blob_id"]}
-            status, answer = relay_post(relay, a, a.database, node_hex(a), "/relay/v5/blob/get", request)
-            require(status == 200, "the referenced object could not be located after cleanup")
-            url = urlsplit(answer["url"])
-            require(url.scheme == "https" and (url.hostname or "").endswith(suffix),
-                    "the attachment or file index used the wrong storage provider")
+        verify_storage(relay, a, data[0], ".backblazeb2.com", named)
+        verify_storage(relay, a, index[0], ".r2.cloudflarestorage.com")
     folder = out / "restored-attachment"
     folder.mkdir(mode=0o700)
     item = v1.point(ALPHA, create(ALPHA, "one", "one")["key"], file=True)
@@ -148,13 +185,21 @@ def verify_attachment(relay, a, b, before, original, out):
     return {"original_upload_reused": True, "restored_bytes": len(original), "storage_checked": relay.deployed}
 
 
-def verify_replacements(relay, device, old):
+def verify_replacements(relay, device, old, named):
     """After successive published snapshots, read the actual remote inventory again."""
     held = list_blobs(relay, device, node_hex(device))
     current = snapshot_object(device)["manifest_blob_id"]
     require(current in held and not old.intersection(held), "incorrect manifest retained after cleanup")
-    for item in last_record(device)["manifest"]["files"]:
+    files = last_record(device)["manifest"]["files"]
+    for item in files:
         require(held.get(item["blob_id"]) == item["bytes"], "cleanup removed a current snapshot file")
+    if relay.deployed:
+        data = [f for f in files if f["path"].startswith("attachments/data/")]
+        require(len(data) == 1, "the replacement snapshot lost the original attachment")
+        require(encrypted_file(device.node.home, device.database, named[2]) == named,
+                "the writer lost its encrypted attachment during snapshot replacement")
+        verify_storage(relay, device, data[0], ".backblazeb2.com", named)
+        print("   Writer, B2 and fresh restore matched by encrypted filename and SHA-256 through replacement", flush=True)
     require(not any(device.log_dir().glob("snapshot-pending-v1-*")), "completed snapshot left retry state")
     require(not any(device.store_dir().glob(".snapshot-files-*")), "completed snapshot left staged files")
     print("   Verified all three previous manifests retired and every current file retained", flush=True)
@@ -168,6 +213,9 @@ def prove(args, relay, out):
     b = Device("device-b", normal, out, relay)
     c = Device("device-c", proof, out, relay)
     devices = [a, b, c]
+    if not relay.deployed:
+        for device in devices:
+            device.node.environment["LASTDB_NAMED_FILES_LOCAL"] = "1"
     phrase = a.init()
     a.start()
     enroll_publisher(a)
@@ -185,7 +233,11 @@ def prove(args, relay, out):
             expect(state, schema, key, value)
 
         # 1. Publish.
+        # Only the hosted DEV job uses a deployed relay here. Let the uploader
+        # confirm the write before reading the private file and relay inventory.
         wait("A to upload the attachment before the snapshot", a.synced_up)
+        size = len(original) + ENVELOPE_OVERHEAD
+        named = encrypted_file(a.node.home, a.database, size)
         before = list_blobs(relay, a, node_hex(a))
         first = publish(args, relay, a, state, "published-1")
         older = {snapshot_object(a)["manifest_blob_id"]}
@@ -202,11 +254,14 @@ def prove(args, relay, out):
 
         # 3. Restore on a second device.
         restored = b.restore(phrase)
+        if relay.deployed:
+            require(restored["database"] == a.database and encrypted_file(b.node.home, a.database, size) == named,
+                    "fresh restore changed the encrypted filename or bytes")
         b.start()
         require(b.database == a.database, "B has another database than A")
         with keep_reading(relay, [b.snapshot]):
             wait("B to hold what A wrote", lambda: converged((a, b), state))
-        report["attachment"] = verify_attachment(relay, a, b, before, original, out)
+        report["attachment"] = verify_attachment(relay, a, b, before, original, out, named)
         layout_a, layout_b = (a.store_dir() / "layout").read_bytes(), (b.store_dir() / "layout").read_bytes()
         require(layout_a == layout_b, f"B's layout marker {layout_b!r} is not A's {layout_a!r}")
         accepted = subprocess.run([args.daemon, "--accepted-home-format"], capture_output=True, check=True).stdout
@@ -258,7 +313,8 @@ def prove(args, relay, out):
         expect(state, BETA, "while-c-away", "later")
         newest = publish(args, relay, a, state, "published-while-c-away")
         sweep_now(a)
-        verify_replacements(relay, a, older)
+        verify_replacements(relay, a, older, named)
+        report["attachment"]["encrypted_file_verified_through_replacement"] = relay.deployed
         wait("the relay to trim past C's position", lambda: floors(args, relay).get(a.device_id(), 0) > floor_before or None)
         claimed = newest + 1000
         ask(c, KNOWN_SNAPSHOT, str(claimed))

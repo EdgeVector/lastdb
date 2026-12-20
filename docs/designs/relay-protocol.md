@@ -612,6 +612,16 @@ replaces an upload connection only when it is that slow in its first 5 seconds, 
 blob again to the same presigned PUT; a relay's store must take a second PUT to an upload URL
 whose first PUT was abandoned, as it must after a connection that closed.
 
+**Attachment filenames.** On a relay supporting named files, the signed
+`blob.put` begin and commit can include the same optional `file_name`. This
+64-character lowercase hex string identifies the attachment version privately.
+The client derives it from the database, original signed write, schema and
+complete record key. No local path goes to the relay. Each retry can occupy a
+separate upload directory while keeping the same filename. The relay rejects
+a different name for an existing named upload. The independent `blob_id`
+remains the SHA-256 of the exact encrypted bytes. A snapshot carries the name
+inside its encrypted attachment index. Cloud logs and snapshots omit the field.
+
 **Who verifies the upload.** The relay does not read a large upload to check it. The
 `blob.put` begin answer names the presigned PUT in `upload` with `headers` that include
 `x-amz-checksum-sha256`, the base64 (standard alphabet, padded) of the 32 bytes of the blob's

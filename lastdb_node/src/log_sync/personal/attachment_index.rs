@@ -32,6 +32,9 @@ pub(super) struct Position {
 pub(super) struct Source {
     pub(super) blob_id: String,
     pub(super) bytes: u64,
+    /// Basename shared by the uploader, the object store and joining devices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) file_name: Option<String>,
     /// Absent for a pre-sync file whose encrypted native row was uploaded once.
     pub(super) position: Option<Position>,
 }
@@ -103,6 +106,10 @@ fn references<'a>(db: &str, rows: &'a [Row]) -> Result<BTreeMap<&'a str, &'a Row
             || !(disk_format::versions::ENVELOPE_OVERHEAD..=MAX_BYTES).contains(&source.bytes)
             || mutation_log::Hex32::from_hex(&row.sealed_sha256).is_err()
             || mutation_log::Hex32::from_hex(&source.blob_id).is_err()
+            || source
+                .file_name
+                .as_deref()
+                .is_some_and(|name| !relay_protocol::is_hex64(name))
         {
             return Err(INVALID.into());
         }

@@ -39,6 +39,7 @@ fn remember(
     header: &EntryHeader,
     blob_id: String,
     bytes: u64,
+    file_name: Option<String>,
     plain: &[u8],
 ) -> Option<()> {
     let row = seal_file_row(sealer.content_key(), plain).ok()?;
@@ -53,6 +54,7 @@ fn remember(
     let source = Source {
         blob_id,
         bytes,
+        file_name,
         position: Some(Position {
             signer: header.signer.to_hex(),
             stream: header.stream.to_hex(),
@@ -73,21 +75,44 @@ fn remember(
 }
 
 /// The receiver has opened the envelope and checked its signed file marker.
-pub(super) fn received(ctx: &Ctx<'_>, header: &EntryHeader, sealed: &[u8], plain: &[u8]) {
+pub(super) fn received(
+    ctx: &Ctx<'_>,
+    header: &EntryHeader,
+    change: &crate::accepted_body::RecordChange,
+    sealed: &[u8],
+    plain: &[u8],
+) -> Result<(), String> {
     let dir = file_of(&ctx.host.home, &ctx.database_id, DIRECTORY);
+    let digest = files::sha256_hex(sealed);
+    let file_name = if crate::log_sync::database_relay_url_by_id(ctx.host, &ctx.database_id)
+        .is_some_and(|url| crate::log_sync::relay::RelayClient::named_files_at(&url))
+    {
+        let name = super::attachment_name::for_change(&ctx.sealer, header, change)?;
+        let root = super::attachment_name::ensure_root(&ctx.host.home, &ctx.database_id)?;
+        super::file_store::keep(&root, &name, &digest, sealed)?;
+        Some(name)
+    } else {
+        None
+    };
     let _ = remember(
         &dir,
         &ctx.sealer,
         header,
-        files::sha256_hex(sealed),
+        digest,
         sealed.len() as u64,
+        file_name,
         plain,
     );
+    Ok(())
 }
 
 /// The sender's spool retires its sealed files immediately after this batch.
 /// Read and open them one at a time off the async worker before confirmation.
-pub(super) async fn sent(ctx: &Ctx<'_>, batch: &Batch) {
+pub(super) async fn sent(
+    ctx: &Ctx<'_>,
+    batch: &Batch,
+    sources: &[fold_db::storage::disk_backup::accepted::EntryFile],
+) {
     let dir = file_of(&ctx.host.home, &ctx.database_id, DIRECTORY);
     let sealer = ctx.sealer.clone();
     let pending: Vec<_> = batch
@@ -97,7 +122,7 @@ pub(super) async fn sent(ctx: &Ctx<'_>, batch: &Batch) {
             SignedEntry::Data { body, .. } if body.file.is_some() => Some(entry.header().clone()),
             _ => None,
         })
-        .zip(batch.files.iter().cloned())
+        .zip(sources.iter().cloned())
         .collect();
     let _ = tokio::task::spawn_blocking(move || {
         for (header, file) in pending {
@@ -112,7 +137,21 @@ pub(super) async fn sent(ctx: &Ctx<'_>, batch: &Batch) {
             }
             if let Some(plain) = sealer.open(&header, &sealed) {
                 drop(sealed);
-                let _ = remember(&dir, &sealer, &header, file.sha256, file.bytes, &plain);
+                let name = file
+                    .path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| relay_protocol::is_hex64(s))
+                    .map(str::to_owned);
+                let _ = remember(
+                    &dir,
+                    &sealer,
+                    &header,
+                    file.sha256,
+                    file.bytes,
+                    name,
+                    &plain,
+                );
             }
         }
     })

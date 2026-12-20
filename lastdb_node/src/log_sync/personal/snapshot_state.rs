@@ -37,7 +37,7 @@ pub(super) struct Last {
     pub(super) report: Report,
 }
 
-fn dir(home: &Path, database_id: &str) -> std::path::PathBuf {
+pub(super) fn dir(home: &Path, database_id: &str) -> std::path::PathBuf {
     home.join(disk_format::layout::LOG_SYNC_DIR)
         .join(database_id)
 }

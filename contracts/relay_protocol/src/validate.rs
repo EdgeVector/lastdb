@@ -147,6 +147,13 @@ impl BlobPutRequest {
         if !is_hex64(&self.blob_id) {
             return Err(Refusal::invalid(error_fields::BLOB_ID));
         }
+        if self
+            .file_name
+            .as_deref()
+            .is_some_and(|name| !is_hex64(name))
+        {
+            return Err(Refusal::invalid(error_fields::FILE_NAME));
+        }
         if self.bytes == 0
             || (self.stage == BlobPutStage::Begin
                 && max_blob_bytes.is_some_and(|limit| self.bytes > limit))

@@ -209,6 +209,7 @@ impl RelayClient {
             database_id: self.database_hex.clone(),
             blob_id: blob_id.to_owned(),
             bytes,
+            file_name: None,
             stage,
         }
     }

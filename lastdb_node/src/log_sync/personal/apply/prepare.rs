@@ -145,7 +145,7 @@ pub(in crate::log_sync::personal) fn prepare(
             if !matches!(&write, FileWrite::Put(sealed) if sealed.marker() == marker) {
                 return Ok(Some("the file marker of a record is not canonical"));
             }
-            super::super::attachment_cache::received(ctx, header, &sealed, &plain);
+            super::super::attachment_cache::received(ctx, header, change, &sealed, &plain)?;
             change.mutation.file = Some(marker.clone());
             change.mutation.file_write = Some(write);
         }

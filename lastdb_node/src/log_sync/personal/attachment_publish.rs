@@ -88,7 +88,7 @@ impl Inventory {
         } else {
             None
         };
-        let source = if let Some(source) = existing {
+        let mut source = if let Some(source) = existing {
             source
         } else {
             if self.held.get(&sha) == Some(&len) {
@@ -105,9 +105,21 @@ impl Inventory {
             Source {
                 blob_id: sha.clone(),
                 bytes: len,
+                file_name: if client.uses_named_files() && self.publication.missing.contains(&sha) {
+                    Some(super::attachment_name::for_snapshot(
+                        ctx.sealer.content_key(),
+                        &ctx.database_id,
+                        &path,
+                    )?)
+                } else {
+                    None
+                },
                 position: None,
             }
         };
+        if !client.uses_named_files() {
+            source.file_name = None;
+        }
         self.sources.insert(sha.clone(), source.clone());
         let row = Row {
             path,
@@ -211,7 +223,7 @@ impl Publication {
         }
         let total = self.missing.len();
         let mut reader = Reader::start(ctx, cut);
-        while let Some((_, sealed)) = reader.rx.recv().await {
+        while let Some((path, sealed)) = reader.rx.recv().await {
             if self.missing.is_empty() {
                 continue;
             }
@@ -223,11 +235,32 @@ impl Publication {
                 ctx,
                 format!("uploading attachment {} of {total}", self.seeded + 1),
             );
-            client
-                .put_attachment_bytes(&ctx.database_id, &sha, &sealed)
-                .await?;
             let len = sealed.len() as u64;
-            if client.blob_get_bytes(&ctx.database_id, &sha, len).await? != sealed {
+            let original = if client.uses_named_files() {
+                let name = super::attachment_name::for_snapshot(
+                    ctx.sealer.content_key(),
+                    &ctx.database_id,
+                    &path,
+                )?;
+                let home = ctx.host.home.clone();
+                let db = ctx.database_id.clone();
+                let id = sha.clone();
+                let (source, original) = tokio::task::spawn_blocking(move || {
+                    let root = super::attachment_name::ensure_root(&home, &db)?;
+                    let source = super::file_store::keep(&root, &name, &id, &sealed)?;
+                    Ok::<_, String>((source, sealed))
+                })
+                .await
+                .map_err(|_| "the file staging worker stopped")??;
+                client.blob_put(&ctx.database_id, &sha, &source).await?;
+                original
+            } else {
+                client
+                    .put_attachment_bytes(&ctx.database_id, &sha, &sealed)
+                    .await?;
+                sealed
+            };
+            if client.blob_get_bytes(&ctx.database_id, &sha, len).await? != original {
                 return Err("attachment verification failed".into());
             }
             self.seeded += 1;

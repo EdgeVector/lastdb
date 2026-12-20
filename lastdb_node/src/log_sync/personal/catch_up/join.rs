@@ -95,6 +95,7 @@ pub(in crate::log_sync) async fn prepare(
     let device = mutation_log::SNAPSHOT_STREAM;
     let device_hex = device.to_hex();
     let stream = SnapshotStream {
+        home: &host.home,
         database_id,
         database,
         content_key: &content_key,
