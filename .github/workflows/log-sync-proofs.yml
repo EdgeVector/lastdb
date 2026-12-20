@@ -267,8 +267,7 @@ jobs:
         part: [devices, uplink, load, keys]
     env:
       CARGO_BUILD_JOBS: "2"
-      # Writes of the scale step (part `load`). A second device applies about 24 entries a second on
-      # this runner, so 10,000 is what fits a job of under ten minutes; 20,000 took 14 minutes.
+      # Keep the full scale run on the same homes through snapshot restore and reconciliation.
       PROOF_SCALE_WRITES: "10000"
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
@@ -280,14 +279,23 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part != 'load' }}
       - name: Build reference_relay, lastdbd and lastdb
+        env:
+          MATRIX_PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
-          cargo build --locked -p reference_relay --bin reference_relay --bin entry_audit
+          # The load job signs and verifies thousands of entries. Optimize only its
+          # signature dependencies and leave the shared dev cache to the other jobs.
+          flags=()
+          if [[ "$MATRIX_PART" == load ]]; then
+            flags+=(--config profile.dev.package.curve25519-dalek.opt-level=3
+                    --config profile.dev.package.ed25519-dalek.opt-level=3)
+          fi
+          cargo build --locked "${flags[@]}" -p reference_relay --bin reference_relay --bin entry_audit
           # The program the proof scripts read and sign frames with (scripts/operations/frame_tool.py).
-          cargo build --locked -p relay_protocol --features frame-tool --bin frame-tool
-          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+          cargo build --locked "${flags[@]}" -p relay_protocol --features frame-tool --bin frame-tool
+          cargo build --locked "${flags[@]}" -p lastdb_node --bin lastdb --bin lastdbd
       - name: The part ${{ matrix.part }} of the proof on real nodes and a reference relay
         env:
           MATRIX_PART: ${{ matrix.part }}
