@@ -84,7 +84,14 @@ pub(super) fn report(
         review_required: parsed.review_required,
         billing_after_ms: parsed.billing_after_ms,
         payment_failed: failed,
+        payment_help_url: (enabled && failed).then(|| cloud::PAYMENT_HELP_URL.to_owned()),
     };
+    if enabled && failed {
+        crate::payment_warning::Warning {
+            after_ms: (report.billing_after_ms > 0).then_some(report.billing_after_ms),
+        }
+        .print();
+    }
     if json {
         print_pretty_json(&report);
         return;
@@ -93,10 +100,10 @@ pub(super) fn report(
     println!("Environment:     {}", report.environment);
     println!("Configured:      {}", report.configured);
     println!("Status:          {}", report.status);
-    if enabled && failed {
+    if enabled && failed && !crate::payment_warning::shown_on_terminal() {
         let deadline = (report.billing_after_ms > 0).then_some(report.billing_after_ms);
         println!(
-            "{}{}",
+            "{}{} Turn off with 'lastdb cloud sync off'.",
             cloud::PAYMENT_FAILED_MESSAGE,
             deletion_warning(deadline)
         );

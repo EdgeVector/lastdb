@@ -108,3 +108,33 @@ pub(crate) fn running_node(home: &Path) -> RunningNode {
         app_api_version,
     }
 }
+
+/// Read only the local owner's small version response. Fail open for offline commands.
+/// Never echo server-provided text, commands or URLs into a terminal or MCP.
+impl Client {
+    pub(crate) fn payment_warning(self) -> Option<crate::payment_warning::Warning> {
+        use super::framing;
+        use lastdb_api::{route::VersionRoute, Method, Route};
+
+        let client = self.timeout(Duration::from_millis(200));
+        let request = client
+            .request_bytes(Method::Get, VersionRoute::PATH, None)
+            .ok()?;
+        let raw = client.exchange(&request, false).ok()?;
+        let mut fields = [httparse::EMPTY_HEADER; framing::MAX_HEADERS];
+        let reply = framing::parse(&raw, &mut fields).ok()?;
+        let header = |name: &str| {
+            reply
+                .headers
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        };
+        if header("lastdb-cloud-sync")? != "payment_failed" {
+            return None;
+        }
+        Some(crate::payment_warning::Warning {
+            after_ms: header("lastdb-billing-after-ms").and_then(|v| v.parse().ok()),
+        })
+    }
+}

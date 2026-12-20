@@ -101,3 +101,11 @@ and alternate socket overrides are refused. For a separate home, use
 `lastdb --data-dir /absolute/path/to/home mcp` and set `LASTDB_APPS_ROOT`
 to that installation's app directory. For an isolated development session,
 launch `lastdb dev exec owner -- lastdb mcp` from the session directory.
+
+## Payment warnings
+
+While the local owner daemon reports a failed payment with sync enabled, each MCP tool result includes a second text block and `_meta["lastdb.cloud/syncWarning"]`. Read its `code` (`payment_failed`), `message`, `payment_help_url`, `payment_command`, `sync_off_command` and optional `billing_after_ms` (UTC epoch milliseconds). The tool's first content block, structured result and error flag still describe the operation itself. A successful local write can be waiting for cloud sync.
+
+Owner HTTP responses carry `LastDB-Cloud-Sync: payment_failed`, `LastDB-Payment-Help` and, when known, `LastDB-Billing-After-Ms`. These headers are absent on app sockets. Interactive commands show the warning on stderr. All three use local state, so an offline daemon cannot supply a fresh warning.
+
+Tell the owner about the pause and show the [payment recovery link](payment.md). Let the owner create and open their private session. Never request a portal link or credentials, change sync preferences without permission, or retry a successful write because of a sync warning.

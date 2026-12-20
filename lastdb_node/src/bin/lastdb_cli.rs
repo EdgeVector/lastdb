@@ -40,6 +40,8 @@ mod ops_cmds;
 mod origin_app;
 #[path = "lastdb/pair_cmds.rs"]
 mod pair_cmds;
+#[path = "lastdb/payment_warning.rs"]
+mod payment_warning;
 #[path = "lastdb/record_cmds.rs"]
 mod record_cmds;
 #[path = "lastdb/setup.rs"]
@@ -104,7 +106,7 @@ pub(crate) fn write_new_private_file(out: &Path, bytes: &[u8], label: &str) -> R
         .map_err(|e| format!("cannot sync {label}: {e}"))
 }
 
-fn telemetry_home_from_args() -> Option<std::path::PathBuf> {
+fn data_dir_from_args() -> Option<std::path::PathBuf> {
     let mut args = std::env::args_os().skip(1);
     let mut data_dir = None;
     while let Some(arg) = args.next() {
@@ -120,7 +122,7 @@ fn telemetry_home_from_args() -> Option<std::path::PathBuf> {
             break;
         }
     }
-    lastdb_node::host::resolve_home(data_dir).ok()
+    data_dir
 }
 
 /// `--json` on the command line: a failure prints the one error envelope on stdout.
@@ -146,7 +148,7 @@ fn main() {
     // Before any event. The daemon installs the same resolver when it pins the home.
     lastdb_node::cloud::install_usage_credentials_resolver();
     observability::set_service_name("lastdb");
-    let telemetry_home = telemetry_home_from_args();
+    let telemetry_home = lastdb_node::host::resolve_home(data_dir_from_args()).ok();
     let _sentry =
         match observability::layers::error::init_user_sentry_client(telemetry_home.as_deref()) {
             Ok(guard) => guard,
@@ -174,7 +176,9 @@ fn main() {
         eprintln!("error: {error}");
         std::process::exit(1);
     }
-    let result = run(cli_errors::parse_cli());
+    let cli = cli_errors::parse_cli();
+    payment_warning::interactive(cli.data_dir.clone(), cli.command.as_ref());
+    let result = run(cli);
     lastdb_node::usage::finish();
     if let Err(error) = result {
         // The message goes to stderr either way; under --json stdout also carries the envelope.

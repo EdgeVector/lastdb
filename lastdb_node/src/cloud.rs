@@ -3,7 +3,8 @@ mod enrollment;
 mod sync_control;
 pub(crate) use sync_control::refresh_billing;
 pub use sync_control::{
-    set_sync_enabled, sync_enabled, PAYMENT_FAILED_MESSAGE, PAYMENT_REQUIRED_MESSAGE,
+    set_sync_enabled, sync_enabled, PAYMENT_FAILED_MESSAGE, PAYMENT_HELP_URL,
+    PAYMENT_REQUIRED_MESSAGE,
 };
 
 pub use enrollment::{

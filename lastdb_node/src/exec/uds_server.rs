@@ -203,7 +203,7 @@ impl UdsServer {
             uds_http::Received::BodyTooLarge(req) => {
                 let response = error_reply(Error::new(ErrorCode::TooLarge, APP_BODY_TOO_LARGE));
                 let call = ops::call_of(&req.target);
-                return self.finish(&mut stream, &req, call, &response, started);
+                return self.finish(&mut stream, &req, call, response, started);
             }
             uds_http::Received::Ready(req, ctx) => (req, ctx),
         };
@@ -218,22 +218,22 @@ impl UdsServer {
                 self.binding.as_deref(),
                 shared.as_deref(),
             );
-            return self.finish(&mut stream, &req, call, &response, started);
+            return self.finish(&mut stream, &req, call, response, started);
         }
         let matched = match uds_router::route(&req) {
             Routed::Route(matched) => matched,
             Routed::MethodNotAllowed { allow } => {
                 let response = uds_router::method_not_allowed_response(&allow);
-                return self.finish(&mut stream, &req, call, &response, started);
+                return self.finish(&mut stream, &req, call, response, started);
             }
             Routed::NotFound => {
                 let response = uds_router::not_found_response();
-                return self.finish(&mut stream, &req, call, &response, started);
+                return self.finish(&mut stream, &req, call, response, started);
             }
         };
         if let Some(refusal) = route_body::query_refusal(matched.info, &req) {
             let response = error_reply(refusal);
-            return self.finish(&mut stream, &req, call, &response, started);
+            return self.finish(&mut stream, &req, call, response, started);
         }
         // A write leaves the socket worker while it waits.
         let deferred = matched.is::<WriteRoute>();
@@ -280,7 +280,7 @@ impl UdsServer {
         } else {
             block_on_route(&self.handle, &matched, &req, &ctx, &self.host)
         };
-        self.finish(&mut stream, &req, call, &resp, started)
+        self.finish(&mut stream, &req, call, resp, started)
     }
 
     fn finish(
@@ -288,10 +288,15 @@ impl UdsServer {
         stream: &mut UnixStream,
         req: &UdsRequest,
         call: ops::CallLabel,
-        response: &UdsResponse,
+        mut response: UdsResponse,
         started: Instant,
     ) -> std::io::Result<()> {
-        let wrote = uds_http::finish_connection(stream, response);
+        if !self.apps {
+            self.host
+                .cloud_sync
+                .append_payment_headers(&mut response.headers);
+        }
+        let wrote = uds_http::finish_connection(stream, &response);
         self.host.ops.record(&ops::Completed {
             apps: self.apps,
             headers: &req.headers,
@@ -322,7 +327,8 @@ impl UdsServer {
                     matched,
                     started,
                 } = job;
-                let resp = super::execute_route(&matched, &req, &ctx, &host).await;
+                let mut resp = super::execute_route(&matched, &req, &ctx, &host).await;
+                host.cloud_sync.append_payment_headers(&mut resp.headers);
                 if let Some((id, begin, wait)) = admission {
                     use std::io::Write;
                     let end = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)

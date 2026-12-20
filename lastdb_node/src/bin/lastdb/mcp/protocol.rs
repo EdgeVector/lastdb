@@ -149,7 +149,7 @@ impl Session<'_> {
                 result["cacheScope"] = "private".into();
             }
             result["resultType"] = "complete".into();
-            result["_meta"] = object([("io.modelcontextprotocol/serverInfo", server_info())]);
+            result["_meta"]["io.modelcontextprotocol/serverInfo"] = server_info();
         }
         Some(envelope(id, "result", result))
     }
@@ -200,8 +200,38 @@ impl Session<'_> {
                 }
             }
         }
-        Ok(tool_result(super::call(self.home, name, args)))
+        let mut reply = tool_result(super::call(self.home, name, args));
+        if let Some(warning) = crate::Client::owner(self.home).for_mcp().payment_warning() {
+            attach_warning(&mut reply, &warning);
+        }
+        Ok(reply)
     }
+}
+
+// Preserve structuredContent, the first text block and the success bit even
+// when sync has stopped. Some agents only see the text blocks.
+fn attach_warning(reply: &mut Document, warning: &crate::payment_warning::Warning) {
+    let text = warning.text();
+    if let Some(content) = reply["content"].as_array_mut() {
+        content.push(object([
+            ("type", "text".into()),
+            ("text", text.clone().into()),
+        ]));
+    }
+    let mut notice = object([
+        ("code", "payment_failed".into()),
+        ("message", text.into()),
+        (
+            "payment_help_url",
+            lastdb_node::cloud::PAYMENT_HELP_URL.into(),
+        ),
+        ("sync_off_command", "lastdb cloud sync off".into()),
+        ("payment_command", "lastdb cloud payment portal".into()),
+    ]);
+    if let Some(ms) = warning.after_ms {
+        notice["billing_after_ms"] = ms.into();
+    }
+    reply["_meta"]["lastdb.cloud/syncWarning"] = notice;
 }
 
 fn tool_result(result: Result<Document, String>) -> Document {

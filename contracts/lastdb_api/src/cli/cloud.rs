@@ -47,6 +47,11 @@ pub struct CloudPaymentStatusJson {
     pub review_required: bool,
     #[serde(default)]
     pub payment_failed: bool,
+    /// Public recovery instructions while sync is paused for nonpayment.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub payment_help_url: Option<String>,
     #[serde(default)]
     pub billing_after_ms: u64,
 }
