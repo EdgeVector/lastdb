@@ -189,6 +189,7 @@ pub(in crate::exec) async fn node_route(
                 user_id: pk.clone(),
                 user_hash: host.user_hash.clone(),
                 public_key: pk,
+                account_id: Some(host.user_hash.clone()),
             })
         });
     }
