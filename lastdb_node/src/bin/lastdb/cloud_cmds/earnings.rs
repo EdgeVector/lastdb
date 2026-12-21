@@ -166,7 +166,7 @@ pub(crate) fn developer_payout_setup(home: &Path, json: bool) -> Result<(), Stri
         });
         return Ok(());
     }
-    println!("Payout account: {}", status_wire);
+    println!("Payout account: {status_wire}");
     println!(
         "Minimum payout: {}",
         format_usd_cents(parsed.min_payout_cents)
