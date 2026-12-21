@@ -6,10 +6,10 @@ use super::account::{
 };
 use super::print_pretty_json;
 use lastdb_api::cli::developer::{BillCreditJson, EarningsJson, PayoutAccountJson, PayoutJson};
-use lastdb_cloud_api::auth::{MIN_BILL_CREDIT_CENTS, MIN_PAYOUT_CENTS};
+use lastdb_cloud_api::auth::{PayoutAccountStatus, MIN_BILL_CREDIT_CENTS};
 use lastdb_cloud_api::route::{
-    DeveloperEarningsCreditRoute, DeveloperEarningsPayoutAccountRoute, DeveloperEarningsPayoutRoute,
-    DeveloperEarningsRoute,
+    DeveloperEarningsCreditRoute, DeveloperEarningsPayoutAccountRoute,
+    DeveloperEarningsPayoutRoute, DeveloperEarningsRoute,
 };
 use reqwest::Method;
 use std::path::Path;
@@ -74,7 +74,10 @@ pub(crate) fn developer_earnings(home: &Path, json: bool) -> Result<(), String> 
         format_usd_cents(parsed.credited_cents)
     );
     if parsed.paid_out_cents > 0 || parsed.payout_account_status.is_some() {
-        println!("Paid out:         {}", format_usd_cents(parsed.paid_out_cents));
+        println!(
+            "Paid out:         {}",
+            format_usd_cents(parsed.paid_out_cents)
+        );
     }
     if let Some(status) = parsed.payout_account_status {
         println!("Payout account:   {}", status.as_str());
@@ -85,16 +88,25 @@ pub(crate) fn developer_earnings(home: &Path, json: bool) -> Result<(), String> 
             format_usd_cents(parsed.clawed_back_cents)
         );
     }
-    let min_payout = parsed.min_payout_cents.unwrap_or(MIN_PAYOUT_CENTS);
     if parsed.cleared_cents >= MIN_BILL_CREDIT_CENTS {
         println!(
             "Tip: run 'lastdb app earnings credit' to apply cleared earnings toward your LastDB Cloud subscription."
         );
     }
-    if parsed.cleared_cents >= min_payout {
-        println!(
-            "Tip: run 'lastdb app earnings payout' to cash out cleared earnings via Stripe Connect (US)."
-        );
+    // The service leaves the minimum out while it does not offer cash payouts.
+    let payout_offered = parsed
+        .min_payout_cents
+        .is_some_and(|min_payout| parsed.cleared_cents >= min_payout);
+    if payout_offered {
+        if parsed.payout_account_status == Some(PayoutAccountStatus::Ready) {
+            println!(
+                "Tip: run 'lastdb app earnings payout' to cash out cleared earnings via Stripe Connect (US)."
+            );
+        } else {
+            println!(
+                "Tip: run 'lastdb app earnings payout-setup' to set up Stripe for cash payouts (US), then 'lastdb app earnings payout'."
+            );
+        }
     }
     Ok(())
 }
@@ -154,7 +166,14 @@ pub(crate) fn developer_payout_setup(home: &Path, json: bool) -> Result<(), Stri
     let parsed: lastdb_cloud_api::auth::DeveloperPayoutAccountResponse =
         decode_ok::<DeveloperEarningsPayoutAccountRoute>(status, &body, "developer payout setup")?;
     let url = clean_str(&parsed.url, "url", "developer payout setup")?;
-    validate_stripe_url(&url, "connect.stripe.com")?;
+    // Stripe serves the Express Dashboard on connect.stripe.com and hosted onboarding
+    // on accounts.stripe.com.
+    if parsed.status == PayoutAccountStatus::Ready {
+        validate_stripe_url(&url, "connect.stripe.com")?;
+    } else {
+        validate_stripe_url(&url, "accounts.stripe.com")
+            .or_else(|_| validate_stripe_url(&url, "connect.stripe.com"))?;
+    }
     let status_wire = parsed.status.as_str().to_owned();
     if json {
         print_pretty_json(&PayoutAccountJson {
@@ -172,7 +191,7 @@ pub(crate) fn developer_payout_setup(home: &Path, json: bool) -> Result<(), Stri
         format_usd_cents(parsed.min_payout_cents)
     );
     match parsed.status {
-        lastdb_cloud_api::auth::PayoutAccountStatus::Ready => {
+        PayoutAccountStatus::Ready => {
             println!("Stripe Express Dashboard: {url}");
         }
         _ => {
