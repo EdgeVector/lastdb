@@ -5,7 +5,7 @@
 //! live in `lastdb_node/environments.json` and runtime DEV configuration.
 //! Covers:
 //! - [`error`]: the one refusal type, [`error::CloudApiError`], with the open [`error::CloudErrorCode`].
-//! - [`auth`]: signed device registration, payments status/checkout/portal, developer API keys, and earnings.
+//! - [`auth`]: signed device registration, payments status/checkout/portal, developer API keys, earnings, bill credits, and Stripe Connect cash payouts.
 //! - [`mailbox`]: Encrypted mailbox upload; paid accounts upload objects, and one invite voucher pays for a single 64 KiB request.
 //! - [`registry`]: App registry publish/inspect/withdraw/health and signed list (`/lists/v3`) and rank (`/rank/v2`) documents.
 //! - [`node_release`]: Signed node release list (`/node/v2/{channel}/{target}.json`).

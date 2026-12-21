@@ -324,6 +324,12 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             Some(AppEarningsAction::Credit { amount_cents, json }) => {
                 crate::cloud_cmds::developer_bill_credit(&home, amount_cents, json || args.json)
             }
+            Some(AppEarningsAction::PayoutSetup { json }) => {
+                crate::cloud_cmds::developer_payout_setup(&home, json || args.json)
+            }
+            Some(AppEarningsAction::Payout { amount_cents, json }) => {
+                crate::cloud_cmds::developer_payout(&home, amount_cents, json || args.json)
+            }
             None => crate::cloud_cmds::developer_earnings(&home, args.json),
         },
         AppCommand::New(args) => advisor::new_app(args),

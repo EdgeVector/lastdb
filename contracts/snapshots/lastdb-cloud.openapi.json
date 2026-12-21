@@ -383,10 +383,10 @@
       },
       "DeveloperBillCreditRequest": {
         "additionalProperties": false,
-        "description": "Request body for `POST /v5/developer/earnings/credit`.\n\n`{}` applies all available cleared cents; setting `amount_cents` applies an exact amount.\nSend an [`IDEMPOTENCY_KEY_HEADER`] so a retry does not apply a second credit.",
+        "description": "Request body for `POST /v5/developer/earnings/credit`.\n\n`{}` applies all available cleared cents; setting `amount_cents` applies an exact amount.\nSend an [`super::IDEMPOTENCY_KEY_HEADER`] so a retry does not apply a second credit.",
         "properties": {
           "amount_cents": {
-            "description": "Optional exact amount in USD cents (>= 100) to apply toward this account's LastDB Cloud bill.",
+            "description": "Optional exact amount in USD cents (>= [`MIN_BILL_CREDIT_CENTS`]) to apply toward this account's LastDB Cloud bill.",
             "minimum": 0,
             "type": [
               "integer",
@@ -438,6 +438,14 @@
             "minimum": 0,
             "type": "integer"
           },
+          "min_payout_cents": {
+            "description": "Minimum cash payout in USD cents ([`MIN_PAYOUT_CENTS`] today). Absent when cash payouts are not offered.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "origin_invoices_credited": {
             "minimum": 0,
             "type": "integer"
@@ -445,6 +453,22 @@
           "origin_referrals": {
             "minimum": 0,
             "type": "integer"
+          },
+          "paid_out_cents": {
+            "description": "Cumulative cents paid out via Stripe Connect cash payouts. Zero when the service omits it.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "payout_account_status": {
+            "description": "Stripe Connect recipient readiness, when the service reports it.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PayoutAccountStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pending_cents": {
             "minimum": 0,
@@ -592,6 +616,75 @@
           "prefix",
           "created_at",
           "is_active"
+        ],
+        "type": "object",
+        "x-lastdb-open": true
+      },
+      "DeveloperPayoutAccountResponse": {
+        "description": "2xx response body for `POST /v5/developer/earnings/payout-account`.\n\n`url` is a Stripe-hosted Account Link (onboarding or remediation) when the account is not\nready, or an Express Dashboard login link once [`PayoutAccountStatus::Ready`].",
+        "properties": {
+          "min_payout_cents": {
+            "description": "Minimum cash payout in USD cents ([`MIN_PAYOUT_CENTS`] today).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PayoutAccountStatus",
+            "description": "Connected account readiness for US cash payouts."
+          },
+          "url": {
+            "description": "Stripe-hosted onboarding, remediation, or Express Dashboard URL.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "url",
+          "min_payout_cents"
+        ],
+        "type": "object",
+        "x-lastdb-open": true
+      },
+      "DeveloperPayoutRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v5/developer/earnings/payout`.\n\n`{}` pays out all available cleared cents; setting `amount_cents` pays an exact amount.\nThe service refuses below [`MIN_PAYOUT_CENTS`] and requires a ready US recipient account.\nSend an [`super::IDEMPOTENCY_KEY_HEADER`] so a retry does not start a second payout.",
+        "properties": {
+          "amount_cents": {
+            "description": "Optional exact amount in USD cents (>= [`MIN_PAYOUT_CENTS`]).",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "DeveloperPayoutResponse": {
+        "description": "2xx response body for `POST /v5/developer/earnings/payout`.",
+        "properties": {
+          "amount_cents": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "payout_id": {
+            "description": "LastDB Cloud payout receipt id.",
+            "type": "string"
+          },
+          "remaining_cleared_cents": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "transfer_id": {
+            "description": "Stripe Connect transfer id for the cash movement.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payout_id",
+          "transfer_id",
+          "amount_cents",
+          "remaining_cleared_cents"
         ],
         "type": "object",
         "x-lastdb-open": true
@@ -1103,6 +1196,18 @@
           "review_required"
         ],
         "type": "object",
+        "x-lastdb-open": true
+      },
+      "PayoutAccountStatus": {
+        "description": "Stripe Connect recipient readiness. not_connected: no account yet. pending: finish onboarding or remediation at the hosted URL. ready: can receive US cash payouts. restricted: Stripe blocked payouts; open the hosted URL. unknown: a state the service cannot name. The list grows: a client reads a value it does not know as unknown.",
+        "enum": [
+          "not_connected",
+          "pending",
+          "ready",
+          "restricted",
+          "unknown"
+        ],
+        "type": "string",
         "x-lastdb-open": true
       },
       "PublishAppRequest": {
@@ -6282,6 +6387,214 @@
           }
         ],
         "summary": "Apply cleared developer earnings as a billing credit on this account's LastDB Cloud subscription"
+      }
+    },
+    "/v5/developer/earnings/payout": {
+      "post": {
+        "operationId": "developerEarningsPayout",
+        "parameters": [
+          {
+            "description": "1 to 64 characters of A-Z a-z 0-9 _ -, chosen at random for one operation and sent unchanged with each retry of it. For 86400 seconds a completed operation returns its original success on retry with the same key and body. Retry 503 with the same key and bytes. A different body or an unresolved prior outcome returns 409 conflict, field idempotency_key. Reconcile the account before starting another operation. Never automatically retry a conflict with a new key.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeveloperPayoutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeveloperPayoutResponse"
+                }
+              }
+            },
+            "description": "Cash payout transfer receipt"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid payout amount or idempotency_key"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Ready US Stripe Connect recipient required"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Requested payout exceeds available cleared earnings, is below the minimum, or the Idempotency-Key has different request bytes or an unresolved outcome (field idempotency_key)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service busy or a dependency is not available; retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Pay out cleared developer earnings as a Stripe Connect cash transfer to the linked US bank account"
+      }
+    },
+    "/v5/developer/earnings/payout-account": {
+      "post": {
+        "operationId": "developerEarningsPayoutAccount",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeveloperPayoutAccountResponse"
+                }
+              }
+            },
+            "description": "Payout account readiness and Stripe-hosted URL"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "US payout region required, or cash payouts are not available for this account"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service busy or a dependency is not available; retry after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create or resume Stripe Connect payout onboarding, or open the Express Dashboard when ready"
       }
     },
     "/v5/health": {

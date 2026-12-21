@@ -16,8 +16,14 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+mod earnings;
 mod register;
 
+pub use earnings::{
+    DeveloperBillCreditRequest, DeveloperBillCreditResponse, DeveloperEarningsResponse,
+    DeveloperPayoutAccountResponse, DeveloperPayoutRequest, DeveloperPayoutResponse,
+    PayoutAccountStatus, MIN_BILL_CREDIT_CENTS, MIN_PAYOUT_CENTS,
+};
 pub use register::{
     is_idempotency_key, is_register_nonce, register_message, register_signed_bytes,
     CliRegisterRequest, CliRegisterResponse, IDEMPOTENCY_KEEP_SECS, IDEMPOTENCY_KEY_FIELD,
@@ -45,6 +51,11 @@ pub const USAGE_PATH: &str = cloud_path!("/usage");
 pub const DEVELOPER_EARNINGS_PATH: &str = cloud_path!("/developer/earnings");
 /// Developer LastDB Cloud billing credit application endpoint (`POST`).
 pub const DEVELOPER_EARNINGS_CREDIT_PATH: &str = cloud_path!("/developer/earnings/credit");
+/// Developer Stripe Connect payout account setup / link endpoint (`POST`).
+pub const DEVELOPER_EARNINGS_PAYOUT_ACCOUNT_PATH: &str =
+    cloud_path!("/developer/earnings/payout-account");
+/// Developer Stripe Connect cash payout endpoint (`POST`).
+pub const DEVELOPER_EARNINGS_PAYOUT_PATH: &str = cloud_path!("/developer/earnings/payout");
 
 /// Default client limit for account and billing replies, including refusals.
 pub const MAX_AUTH_JSON_BYTES: usize = 65_536;
@@ -340,42 +351,4 @@ pub struct DeveloperKeyListResponse {
     /// The cursor of the next page. Always absent today: one page holds every key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
-}
-
-/// 2xx response body for `GET /v5/developer/earnings`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
-pub struct DeveloperEarningsResponse {
-    pub origin_referrals: u64,
-    pub origin_invoices_credited: u64,
-    pub total_earned_cents: u64,
-    pub pending_cents: u64,
-    pub cleared_cents: u64,
-    pub credited_cents: u64,
-    pub clawed_back_cents: u64,
-    pub clearing_hold_days: u64,
-}
-
-/// Request body for `POST /v5/developer/earnings/credit`.
-///
-/// `{}` applies all available cleared cents; setting `amount_cents` applies an exact amount.
-/// Send an [`IDEMPOTENCY_KEY_HEADER`] so a retry does not apply a second credit.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct DeveloperBillCreditRequest {
-    /// Optional exact amount in USD cents (>= 100) to apply toward this account's LastDB Cloud bill.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub amount_cents: Option<u64>,
-}
-
-/// 2xx response body for `POST /v5/developer/earnings/credit`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
-pub struct DeveloperBillCreditResponse {
-    pub credit_id: String,
-    pub amount_cents: u64,
-    pub remaining_cleared_cents: u64,
 }

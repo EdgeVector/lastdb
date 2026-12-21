@@ -246,7 +246,7 @@ fn payment_hosted_url<
     Ok(())
 }
 
-fn validate_stripe_url(raw: &str, expected_host: &str) -> Result<(), String> {
+pub(super) fn validate_stripe_url(raw: &str, expected_host: &str) -> Result<(), String> {
     if raw.is_empty() || raw.len() > 2048 || raw.chars().any(char::is_control) {
         return Err(format!("invalid hosted {expected_host} URL"));
     }
