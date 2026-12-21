@@ -24,7 +24,8 @@ def main():
     if os.environ.get("GITHUB_REPOSITORY") != REPOSITORY or os.environ.get("GITHUB_REF") != "refs/heads/main":
         raise RuntimeError("Stable delivery observation requires its accepted main")
     release = api(f"repos/{TAP}/releases/latest")
-    if release.get("draft") or release.get("prerelease"):
+    if (release.get("draft") or release.get("prerelease")
+            or release.get("author", {}).get("login") != "github-actions[bot]"):
         raise RuntimeError("The latest stable release is not finalized")
     with tempfile.TemporaryDirectory(prefix="stable-delivery-") as temporary:
         folder = Path(temporary)
@@ -36,6 +37,8 @@ def main():
         if len(assets) != 1 or assets[0].get("digest") != "sha256:" + digest(path):
             raise RuntimeError("Stable metadata differs from its release digest")
         document = json.loads(path.read_text())
+        if document.get("schema") != "lastdb.stable.release.v1":
+            raise RuntimeError("Stable metadata has an unsupported schema")
         plan_path = folder / "plan.json"
         plan_path.write_text(json.dumps(document["plan"]))
         plan = load(plan_path)
