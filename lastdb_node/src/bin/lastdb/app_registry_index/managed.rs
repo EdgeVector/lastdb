@@ -235,6 +235,7 @@ pub(super) fn stage_version(
         trust,
         trust_key,
         publisher: entry.publisher_key.clone(),
+        owner: None,
         consent_hash: hash,
         inactive: opts.inactive,
         installed_at_ms: u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0),

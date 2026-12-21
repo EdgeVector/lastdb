@@ -4438,7 +4438,7 @@
                 }
               }
             },
-            "description": "rate_limited: per-IP rate limit or registering account quota.bytes",
+            "description": "rate_limited: the hourly upload count of the registering account, or its storage quota (field quota.bytes)",
             "headers": {
               "Retry-After": {
                 "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
