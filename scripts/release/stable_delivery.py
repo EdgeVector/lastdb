@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 from nightly_package import digest
-from nightly_plan import REPOSITORY
+from nightly_plan import MetadataError, REPOSITORY
 from node_list_read import node_index, pinned_keys, read_verified
 from stable_plan import TAP, TARGET, load
 from stable_qualification import completed_qualification
@@ -20,7 +20,10 @@ from stable_tap import api
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--publication-tag")
+    parser.add_argument("--proof-only", action="store_true")
     args = parser.parse_args()
+    if args.proof_only and not args.publication_tag:
+        raise RuntimeError("Proof-only qualification requires its actual publication tag")
     if os.environ.get("GITHUB_REPOSITORY") != REPOSITORY or os.environ.get("GITHUB_REF") != "refs/heads/main":
         raise RuntimeError("Stable delivery observation requires its accepted main")
     release = api(f"repos/{TAP}/releases/latest")
@@ -29,9 +32,12 @@ def main():
         raise RuntimeError("The latest stable release is not finalized")
     with tempfile.TemporaryDirectory(prefix="stable-delivery-") as temporary:
         folder = Path(temporary)
-        subprocess.run(["gh", "release", "download", release["tag_name"], "--repo", TAP,
+        download = subprocess.run(["gh", "release", "download", release["tag_name"], "--repo", TAP,
                         "--pattern", "stable.json", "--dir", str(folder)],
-                       check=True, capture_output=True, timeout=90)
+                       check=False, capture_output=True, timeout=90)
+        if download.returncode:
+            status = re.search(rb"HTTP[ /](\d{3})", download.stderr)
+            raise RuntimeError("Stable metadata download failed" + (" (HTTP " + status[1].decode() + ")" if status else ""))
         path = folder / "stable.json"
         assets = [row for row in release["assets"] if row["name"] == "stable.json"]
         if len(assets) != 1 or assets[0].get("digest") != "sha256:" + digest(path):
@@ -72,20 +78,24 @@ def main():
                 or entries[0]["archive_sha256"] != archive):
             raise RuntimeError("A stable signed node list does not match the qualified formula")
         rollout[environment] = entries[0]["rollout"]["percent"]
-    from stable_delivery_proof import current_publication, verified_publication
-    publication = (current_publication(plan, args.publication_tag) if args.publication_tag
-                   else verified_publication(plan, archive, release["published_at"]))
-    print("stable_delivery_verified " + json.dumps({
-        "schema": "lastdb.stable.delivery.outcome/v1", "version": plan["version"],
-        "source": plan["source"], "archive_sha256": archive,
-        "native_run": plan["run_url"], "rollout_percent": rollout, "updater_proof_run": publication,
-    }, sort_keys=True))
+    from stable_delivery_proof import SCHEMA, current_publication, record_publication, verified_publication
+    publication = (current_publication(plan, args.publication_tag, args.proof_only) if args.publication_tag
+                   else verified_publication(plan, archive))
+    outcome = {"schema": SCHEMA, "version": plan["version"], "source": plan["source"],
+               "archive_sha256": archive, "native_run": plan["run_url"],
+               "rollout_percent": rollout, **publication}
+    if args.publication_tag:
+        record_publication(plan, outcome)
+    print("stable_delivery_verified " + json.dumps(outcome, sort_keys=True))
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        message = str(error) if type(error) is RuntimeError else type(error).__name__
+        if isinstance(error, MetadataError):
+            message = f"GitHub request failed (HTTP {error.http_status}, remaining core budget {error.ratelimit_remaining})"
+        else:
+            message = str(error) if type(error) is RuntimeError else type(error).__name__
         print("::error::Stable delivery verification failed: " + message)
         raise SystemExit(1) from None
