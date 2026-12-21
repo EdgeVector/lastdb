@@ -30,6 +30,21 @@ pub(crate) enum AppEarningsAction {
         #[arg(long)]
         json: bool,
     },
+    /// Start or resume Stripe Connect payout onboarding, or open the Express Dashboard when ready.
+    PayoutSetup {
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pay out cleared earnings as a Stripe Connect cash transfer (US, minimum $50.00 / 5000¢).
+    Payout {
+        /// Exact amount in USD cents (>= 5000). Defaults to all available cleared cents.
+        #[arg(long, value_name = "CENTS")]
+        amount_cents: Option<u64>,
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -339,7 +354,7 @@ pub(crate) enum AppCommand {
     },
     /// Review a LastDB app manifest or a standalone schema draft.
     Review(AppReviewArgs),
-    /// Inspect Origin App developer earnings or apply cleared balances as LastDB Cloud billing credits.
+    /// Inspect Origin App developer earnings, apply bill credits, or request Stripe Connect cash payouts.
     Earnings(AppEarningsArgs),
     /// Scaffold a minimal LastDB app checkout.
     New(AppNewArgs),

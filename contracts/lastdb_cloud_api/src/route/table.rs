@@ -9,10 +9,12 @@ use super::{
 use crate::auth::{
     CliRegisterRequest, CliRegisterResponse, DeveloperBillCreditRequest,
     DeveloperBillCreditResponse, DeveloperEarningsResponse, DeveloperKeyCreateRequest,
-    DeveloperKeyCreateResponse, DeveloperKeyListResponse, EmptyRequest, PaymentCheckoutRequest,
+    DeveloperKeyCreateResponse, DeveloperKeyListResponse, DeveloperPayoutAccountResponse,
+    DeveloperPayoutRequest, DeveloperPayoutResponse, EmptyRequest, PaymentCheckoutRequest,
     PaymentHostedUrlResponse, PaymentStatusResponse, CLI_REGISTER_PATH, DEVELOPER_API_KEYS_PATH,
     DEVELOPER_API_KEY_PATH_TEMPLATE, DEVELOPER_EARNINGS_CREDIT_PATH, DEVELOPER_EARNINGS_PATH,
-    PAYMENTS_CHECKOUT_PATH, PAYMENTS_PORTAL_PATH, PAYMENTS_STATUS_PATH, USAGE_PATH,
+    DEVELOPER_EARNINGS_PAYOUT_ACCOUNT_PATH, DEVELOPER_EARNINGS_PAYOUT_PATH, PAYMENTS_CHECKOUT_PATH,
+    PAYMENTS_PORTAL_PATH, PAYMENTS_STATUS_PATH, USAGE_PATH,
 };
 use crate::mailbox::{
     MailboxInviteUploadRequest, MailboxUploadRequest, MailboxUploadResponse, MailboxVoucherRequest,
@@ -87,6 +89,16 @@ cloud_routes! {
         responses ["200": "Applied billing credit receipt" => ResponseBody::Json("DeveloperBillCreditResponse"), "400": "Invalid credit amount or idempotency_key" => ERR, "401": "Rejected cloud API key" => ERR, "403": "Active paid subscription required" => ERR, "409": "Requested credit exceeds available cleared earnings, or the Idempotency-Key has different request bytes or an unresolved outcome (field idempotency_key)" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
         contract_only false, mailbox_origin false, idempotent true,
         "Apply cleared developer earnings as a billing credit on this account's LastDB Cloud subscription";
+    DeveloperEarningsPayoutAccountRoute: Post DEVELOPER_EARNINGS_PAYOUT_ACCOUNT_PATH, "developerEarningsPayoutAccount",
+        Json(EmptyRequest) => DeveloperPayoutAccountResponse, auth Bearer, path_params [],
+        responses ["200": "Payout account readiness and Stripe-hosted URL" => ResponseBody::Json("DeveloperPayoutAccountResponse"), "400": "Invalid request" => ERR, "401": "Rejected cloud API key" => ERR, "403": "US payout region required, or cash payouts are not available for this account" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
+        contract_only false, mailbox_origin false,
+        "Create or resume Stripe Connect payout onboarding, or open the Express Dashboard when ready";
+    DeveloperEarningsPayoutRoute: Post DEVELOPER_EARNINGS_PAYOUT_PATH, "developerEarningsPayout",
+        Json(DeveloperPayoutRequest) => DeveloperPayoutResponse, auth Bearer, path_params [],
+        responses ["200": "Cash payout transfer receipt" => ResponseBody::Json("DeveloperPayoutResponse"), "400": "Invalid payout amount or idempotency_key" => ERR, "401": "Rejected cloud API key" => ERR, "403": "Ready US Stripe Connect recipient required" => ERR, "409": "Requested payout exceeds available cleared earnings, is below the minimum, or the Idempotency-Key has different request bytes or an unresolved outcome (field idempotency_key)" => ERR, "500": "Account service failed" => ERR, "503": "Account service busy or a dependency is not available; retry after Retry-After" => ERR],
+        contract_only false, mailbox_origin false, idempotent true,
+        "Pay out cleared developer earnings as a Stripe Connect cash transfer to the linked US bank account";
     MailboxUploadRoute: Post MAILBOX_UPLOAD_PATH, "mailboxUpload",
         Json(MailboxUploadRequest) => MailboxUploadResponse, auth Bearer, path_params [],
         responses ["200": "Presigned PUT for that one key" => ResponseBody::Json("MailboxUploadResponse"), "400": "invalid address, sha256, size, or kind" => ERR, "401": "unauthorized credentials" => ERR, "403": "paid_account_required, or forbidden: live d/<address> belongs to another account (field address)" => ERR, "409": "already_exists: m/<address> is write-once and already exists" => ERR, "413": "size exceeds the kind cap (mailbox 64 KiB, deliver 10 MiB)" => ERR, "429": "rate_limited: the hourly upload count, or the storage quota (field quota.bytes)" => ERR, "503": "unavailable: a store write lost a race or a dependency is not available; retry after Retry-After" => ERR],

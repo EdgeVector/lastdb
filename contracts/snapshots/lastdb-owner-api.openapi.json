@@ -4625,6 +4625,13 @@
           "environment": {
             "type": "string"
           },
+          "min_payout_cents": {
+            "description": "Minimum cash payout in USD cents. Absent when cash payouts are not offered.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "origin_invoices_credited": {
             "format": "int64",
             "maximum": 9007199254740991,
@@ -4636,6 +4643,17 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          },
+          "paid_out_cents": {
+            "description": "Cumulative cents paid out via Stripe Connect. Absent when the service omits it.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "payout_account_status": {
+            "description": "Stripe Connect recipient readiness (`not_connected`, `pending`, `ready`, `restricted`).",
+            "type": "string"
           },
           "pending_cents": {
             "format": "int64",
@@ -6105,6 +6123,87 @@
           "address",
           "fingerprint",
           "exp_ms"
+        ],
+        "type": "object"
+      },
+      "PayoutAccountJson": {
+        "additionalProperties": true,
+        "description": "`lastdb app earnings payout-setup --json`.",
+        "properties": {
+          "account_id": {
+            "description": "Null when the home has no saved account id.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": "string"
+          },
+          "min_payout_cents": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "description": "Stripe Connect recipient readiness (`not_connected`, `pending`, `ready`, `restricted`).",
+            "type": "string"
+          },
+          "url": {
+            "description": "Stripe-hosted onboarding, remediation, or Express Dashboard URL.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "environment",
+          "status",
+          "url",
+          "min_payout_cents"
+        ],
+        "type": "object"
+      },
+      "PayoutJson": {
+        "additionalProperties": true,
+        "description": "`lastdb app earnings payout --json`.",
+        "properties": {
+          "account_id": {
+            "description": "Null when the home has no saved account id.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount_cents": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "payout_id": {
+            "type": "string"
+          },
+          "remaining_cleared_cents": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "transfer_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "environment",
+          "payout_id",
+          "transfer_id",
+          "amount_cents",
+          "remaining_cleared_cents"
         ],
         "type": "object"
       },

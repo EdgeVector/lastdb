@@ -31,7 +31,9 @@ pub(crate) use dev_keys::{
     check_publishing_account, issue_bound_developer_key, list_developer_keys_for_home,
     normalize_developer_key_prefix, revoke_developer_key_for_home, with_publishing_credential,
 };
-pub(crate) use earnings::{developer_bill_credit, developer_earnings};
+pub(crate) use earnings::{
+    developer_bill_credit, developer_earnings, developer_payout, developer_payout_setup,
+};
 
 /// The longest a `--wait` snapshot or sweep waits. A large store uploads for a while.
 const SNAPSHOT_WAIT: Duration = Duration::from_secs(1800);

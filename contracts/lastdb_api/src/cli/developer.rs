@@ -24,6 +24,18 @@ pub struct EarningsJson {
     pub clawed_back_cents: u64,
     /// How long an earning is pending before it clears, in milliseconds.
     pub clearing_hold_ms: u64,
+    /// Cumulative cents paid out via Stripe Connect. Absent when the service omits it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
+    pub paid_out_cents: Option<u64>,
+    /// Stripe Connect recipient readiness (`not_connected`, `pending`, `ready`, `restricted`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub payout_account_status: Option<String>,
+    /// Minimum cash payout in USD cents. Absent when cash payouts are not offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
+    pub min_payout_cents: Option<u64>,
 }
 
 /// `lastdb app earnings credit --json`.
@@ -36,6 +48,37 @@ pub struct BillCreditJson {
     pub account_id: Option<String>,
     pub environment: String,
     pub credit_id: String,
+    pub amount_cents: u64,
+    pub remaining_cleared_cents: u64,
+}
+
+/// `lastdb app earnings payout-setup --json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct PayoutAccountJson {
+    /// Null when the home has no saved account id.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub account_id: Option<String>,
+    pub environment: String,
+    /// Stripe Connect recipient readiness (`not_connected`, `pending`, `ready`, `restricted`).
+    pub status: String,
+    /// Stripe-hosted onboarding, remediation, or Express Dashboard URL.
+    pub url: String,
+    pub min_payout_cents: u64,
+}
+
+/// `lastdb app earnings payout --json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct PayoutJson {
+    /// Null when the home has no saved account id.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub account_id: Option<String>,
+    pub environment: String,
+    pub payout_id: String,
+    pub transfer_id: String,
     pub amount_cents: u64,
     pub remaining_cleared_cents: u64,
 }
@@ -153,6 +196,8 @@ pub struct PublishKeyRevokedJson {
 pub(crate) fn register_schemas(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<EarningsJson>();
     let _ = generator.subschema_for::<BillCreditJson>();
+    let _ = generator.subschema_for::<PayoutAccountJson>();
+    let _ = generator.subschema_for::<PayoutJson>();
     let _ = generator.subschema_for::<DevKeySavedJson>();
     let _ = generator.subschema_for::<DevKeyShownJson>();
     let _ = generator.subschema_for::<DevKeyListJson>();
