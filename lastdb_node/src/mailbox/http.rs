@@ -5,9 +5,7 @@ use std::time::Duration;
 
 use lastdb_cloud_api::decode::CloudReplyError;
 use lastdb_cloud_api::error::CloudErrorCode;
-use lastdb_cloud_api::mailbox::{
-    MailboxUploadKind, CROSS_ACCOUNT_FIELD, QUOTA_BYTES_FIELD, SIZE_EXCEEDED_FIELD,
-};
+use lastdb_cloud_api::mailbox::{MailboxUploadKind, CROSS_ACCOUNT_FIELD, SIZE_EXCEEDED_FIELD};
 use reqwest::header::{CONTENT_LENGTH, IF_NONE_MATCH, USER_AGENT};
 use reqwest::{Client, Response, Url};
 use serde::Serialize;
@@ -160,6 +158,11 @@ where
     else {
         return MailboxError::Status(status);
     };
+    // `quota_exceeded`, or the older `rate_limited` with field `quota.bytes` that a deployed
+    // mailbox still sends: one meaning, never retried.
+    if error.is_quota_exceeded() {
+        return MailboxError::StorageFull;
+    }
     match (error.code, error.field.as_deref()) {
         (CloudErrorCode::AlreadyExists, _) if kind == Some(MailboxUploadKind::Mailbox) => {
             MailboxError::WriteOnce
@@ -171,7 +174,6 @@ where
             MailboxError::CrossAccount
         }
         (CloudErrorCode::InvalidRequest, Some(SIZE_EXCEEDED_FIELD)) => MailboxError::SizeExceeded,
-        (CloudErrorCode::RateLimited, Some(QUOTA_BYTES_FIELD)) => MailboxError::StorageFull,
         (CloudErrorCode::RateLimited, _) => MailboxError::RateLimited,
         // A code this build does not know is read by its status alone.
         (CloudErrorCode::Unknown, _) if status == 429 => MailboxError::RateLimited,
