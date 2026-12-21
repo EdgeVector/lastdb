@@ -88,7 +88,6 @@ libc = "0.2"
 # deliberately not workspace deps, feature sets diverge per member).
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2", "json", "stream"] }
 chrono = "0.4"
-bip39 = "2"
 # Recipient contact / cache-key derivation (mirrors fold_db_node crypto).
 hkdf = "0.12"
 sha2 = { workspace = true }

@@ -1564,7 +1564,6 @@ version = "0.24.0"
 dependencies = [
  "app_identity_crypto",
  "base64",
- "bip39",
  "chrono",
  "clap",
  "cloud_log_storage",

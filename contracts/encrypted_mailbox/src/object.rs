@@ -206,30 +206,6 @@ fn check_seal_framing(kind: ObjectKind, ciphertext: &[u8]) -> Result<(), Contrac
     Ok(())
 }
 
-pub(crate) fn require_placed(
-    header: &ObjectHeader,
-    kind: ObjectKind,
-    address: ObjectAddress,
-) -> Result<Vec<u8>, ContractError> {
-    header.check()?;
-    if header.kind == kind && header.address == address {
-        canonical_header(header)
-    } else {
-        Err(ContractError::Invalid("object.header"))
-    }
-}
-
-pub(crate) fn require_fresh(
-    issued_at_ms: u64,
-    prior_issued_at_ms: Option<u64>,
-) -> Result<(), ContractError> {
-    if prior_issued_at_ms.is_some_and(|prior| issued_at_ms <= prior) {
-        Err(ContractError::Invalid("object.stale"))
-    } else {
-        Ok(())
-    }
-}
-
 fn canonical_header(header: &ObjectHeader) -> Result<Vec<u8>, ContractError> {
     let value = serde_json::to_value(header).map_err(|_| ContractError::Encoding)?;
     app_identity_crypto::canonicalize(&value).map_err(|_| ContractError::Encoding)

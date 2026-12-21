@@ -5,12 +5,10 @@ use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::Path;
 
-use app_identity_crypto::hex_lower;
 use cloud_log_storage::{owner_locator, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX};
 use lastdb_api::cli::cloud::CloudRestoredSnapshot;
 use lastdb_cloud_api::scalar::AccountId;
 use mutation_log::{DatabaseId, NodeKey};
-use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use super::{native_positions, LatestSnapshot, SelectedSnapshot, SnapshotScope};
@@ -50,7 +48,7 @@ impl DevRestorePermit {
     ) -> Result<Self, String> {
         if environment != Environment::Dev
             || relay_protocol::decode_hex32(locator).is_none()
-            || hex_lower(&Sha256::digest(signer.as_bytes())[..16]) != account.as_str()
+            || portable_formats::recovery::account_id(signer.as_bytes()) != account.as_str()
         {
             return Err("invalid disposable DEV direct R2 restore scope".into());
         }
@@ -80,7 +78,8 @@ impl DevRestorePermit {
     fn check_seed(&self, seed: &[u8; 32], scope: &SnapshotScope<'_>) -> Result<(), String> {
         if scope.owner() != self.signer
             || owner_locator(seed) != self.locator
-            || hex_lower(&Sha256::digest(scope.owner().as_bytes())[..16]) != self.account.as_str()
+            || portable_formats::recovery::account_id(scope.owner().as_bytes())
+                != self.account.as_str()
         {
             return Err("direct R2 restore seed does not match the disposable DEV scope".into());
         }
