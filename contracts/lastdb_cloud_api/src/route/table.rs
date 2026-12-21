@@ -111,7 +111,7 @@ cloud_routes! {
         "Register one invite upload voucher";
     MailboxInviteUploadRoute: Post MAILBOX_INVITE_UPLOAD_PATH, "mailboxInviteUpload",
         Json(MailboxInviteUploadRequest) => MailboxUploadResponse, auth None, path_params [],
-        responses ["200": "Presigned PUT for that one mailbox key" => ResponseBody::Json("MailboxUploadResponse"), "400": "invalid voucher, address, sha256, or size" => ERR, "403": "unknown, expired, already used, or wrong-address voucher" => ERR, "409": "already_exists: m/<address> is write-once and already exists" => ERR, "413": "size exceeds 64 KiB" => ERR, "429": "rate_limited: per-IP rate limit or registering account quota.bytes" => ERR, "503": "unavailable: a store write lost a race or a dependency is not available; retry after Retry-After" => ERR],
+        responses ["200": "Presigned PUT for that one mailbox key" => ResponseBody::Json("MailboxUploadResponse"), "400": "invalid voucher, address, sha256, or size" => ERR, "403": "unknown, expired, already used, or wrong-address voucher" => ERR, "409": "already_exists: m/<address> is write-once and already exists" => ERR, "413": "size exceeds 64 KiB" => ERR, "429": "rate_limited: the hourly upload count of the registering account, or its storage quota (field quota.bytes)" => ERR, "503": "unavailable: a store write lost a race or a dependency is not available; retry after Retry-After" => ERR],
         contract_only false, mailbox_origin false,
         "Presign one invite request upload";
     MailboxPublicReadRoute: Get "/m/{address}", "mailboxPublicRead",
