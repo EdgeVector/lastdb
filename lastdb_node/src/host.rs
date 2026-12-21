@@ -152,10 +152,7 @@ impl Host {
             #[cfg(feature = "embedded")]
             recovery::note_unconfirmed(home);
             #[cfg(not(feature = "embedded"))]
-            match bip39::Mnemonic::from_entropy(seed.as_ref()) {
-                Ok(m) => recovery::emit_fresh_recovery_phrase(&m.to_string()),
-                Err(e) => tracing::warn!(error = %e, "BIP39 phrase could not be encoded"),
-            }
+            recovery::emit_fresh_recovery_phrase(&portable_formats::recovery::phrase(&seed));
         }
         let keypair = Arc::new(
             Ed25519KeyPair::from_secret_key(seed.as_ref())

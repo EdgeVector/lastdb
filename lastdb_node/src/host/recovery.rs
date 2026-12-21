@@ -197,9 +197,8 @@ impl super::Host {
             );
         }
         let seed = zeroize::Zeroizing::new(self.keypair.secret_key_bytes());
-        bip39::Mnemonic::from_entropy(seed.as_ref())
-            .map(|mnemonic| mnemonic.to_string())
-            .map_err(|_| "the recovery phrase could not be encoded".to_owned())
+        let phrase = portable_formats::recovery::phrase(&seed);
+        Ok(phrase.as_str().to_owned())
     }
 
     /// Forget the phrase. A later read fails, and the seed stays in the core.

@@ -6,23 +6,16 @@
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #![warn(missing_docs)]
 
-mod accept;
 mod address;
 mod app_envelope;
-mod deliver;
 mod millis;
 mod object;
 mod secret;
 mod signed;
 mod x25519;
 
-pub use accept::{accept_deliver, AcceptedDeliver, DeliverRead};
-pub use address::{deliver_address, ObjectAddress};
+pub use address::ObjectAddress;
 pub use app_envelope::AppEnvelope;
-pub use deliver::{
-    parse_deliver_link, DeliverBody, DeliverLink, DELIVER_DOMAIN, DELIVER_LINK_VERSION,
-    REVOKED_CONTENT_TYPE,
-};
 pub use mailbox_limits::{MAX_DELIVER_OBJECT_BYTES, MAX_MAILBOX_OBJECT_BYTES};
 pub use millis::Millis;
 pub use mutation_log::{DatabaseId, EntryId, Hex32, NodeKey, Role, StreamId};
@@ -38,10 +31,6 @@ pub use signed::{
 };
 pub use x25519::require_x25519_key;
 
-/// Domain mixed into a deliver address, without the separator byte.
-pub const DELIVER_ADDRESS_DOMAIN: &[u8] = b"lastdb-deliver-v3";
-/// Single `0x00` separator byte between an address domain and the following input.
-pub const ADDRESS_SEPARATOR: u8 = 0;
 /// Object key prefix for one mailbox object.
 pub const MAILBOX_KEY_PREFIX: &str = "m/";
 /// Object key prefix for one deliver object.

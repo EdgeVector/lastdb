@@ -10,6 +10,10 @@
 #   derive(seed, "area.name", context) (unified_crypto::derive). A label without that form is
 #   `frozen`: an identity outside the home or an opaque local id hash input that keeps its
 #   bytes for good. `frozen` says why; do not reopen it.
+# - `hash = "base64url-sha256"`: the label is a hash input, and the named constant holds its
+#   precomputed hash (base64url of SHA-256, no padding) instead of the label itself.
+# - `unused` says why no code writes or checks the label any more. The row stays, so that
+#   its value is never given to another label; its constant is gone.
 #
 # value: the text of the Rust literal, escapes as written.
 # use: sign (a signature covers it), id (an id or hash covers it), key (a key derivation).
@@ -233,6 +237,21 @@ const = "ALTERNATE_KEY_DOMAIN"
 frozen = "an opaque local id hash input: a new label only moves every alternate key id for no gain (Tom 2026-12-15)"
 
 [[label]]
+value = 'lastdb:alternate-key-work:v1'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "ALTERNATE_KEY_WORK_ID"
+hash = "base64url-sha256"
+frozen = "an opaque local id hash input: the fixed id of the alternate-key work rows in every home. A new label only moves those rows for no gain"
+
+[[label]]
+value = 'lastdb-content-key-proof-v1'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "CONTENT_KEY_PROOF_VALUE"
+frozen = "stored bytes in every home: the plaintext sealed under the content key that proves the key opens the home. A new label would make every existing proof fail for no gain"
+
+[[label]]
 value = 'lastdb-record-revision-v2\0'
 use = "id"
 at = "contracts/disk_format/src/crypto.rs"
@@ -293,6 +312,7 @@ value = 'lastdb-deliver-v3'
 use = "id"
 at = "contracts/encrypted_mailbox/src/lib.rs"
 const = "DELIVER_ADDRESS_DOMAIN"
+unused = "the deliver-link address derivation was removed unused (2026-12-21); deliver objects (`d/`) stay, and apps choose their addresses"
 frozen = "an identity outside the home: the fixed deliver address that LastDB Cloud checks. A new label would change every deliver address for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
 
 [[label]]
@@ -300,4 +320,19 @@ value = 'lastdb-deliver-body-v1'
 use = "sign"
 at = "contracts/encrypted_mailbox/src/deliver.rs"
 const = "DELIVER_DOMAIN"
+unused = "the deliver-link body and its checks were removed unused (2026-12-21); deliver objects (`d/`) stay, and apps sign their own bodies"
 frozen = "an identity outside the home: the signed deliver body of the encrypted mailbox. A new label would change every deliver signature for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+
+[[label]]
+value = 'lastdb-app-mailbox-v1'
+use = "sign"
+at = "lastdb_node/src/mailbox/statement.rs"
+const = "APP_STATEMENT_DOMAIN"
+frozen = "an identity outside the home: the signature of every app mailbox statement that peers verify. A new label would break every statement between nodes of different versions for cosmetic gain only"
+
+[[label]]
+value = 'lastdb-invite-contact-v1'
+use = "id"
+at = "lastdb_node/src/embedded/mailbox.rs"
+const = "CONTACT_DOMAIN"
+frozen = "an identity outside the home: the pairwise contact address that both peers derive. A new label would move every contact address for cosmetic gain only"
