@@ -82,9 +82,10 @@ def verified_publication(plan, archive):
                 or proof.get("version") != plan["version"] or proof.get("source") != plan["source"]
                 or proof.get("archive_sha256") != archive or proof.get("native_run") != plan["run_url"]
                 or proof.get("proof_mode") not in ("new-publication", "existing-publication-verified")
-                or row.get("details_url") != proof["updater_proof_run"]
                 or row.get("external_id") != f"{NAME}:{match[1]}:{attempt}"):
             continue
+        # Actions rewrites details_url to its check page. Identity is the typed
+        # run/attempt plus external_id, issuer, source, digest and actual run.
         run = api(f"repos/{REPOSITORY}/actions/runs/{match[1]}/attempts/{attempt}")
         if trusted(run) and run.get("status") == "completed" and run.get("conclusion") == "success":
             return {key: proof[key] for key in ("updater_proof_run", "updater_proof_attempt", "proof_mode")}
