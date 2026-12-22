@@ -43,6 +43,7 @@ BEHAVIORS = "contracts/lastdb_api/src/behaviors.rs"
 APP_API = "contracts/snapshots/lastdb-app-api.openapi.json"
 OWNER_API = "contracts/snapshots/lastdb-owner-api.openapi.json"
 SURFACE = "contracts/snapshots/lastdb-api-surface.json"
+STABILITY = "docs/stability.md"
 
 def constant(name):
     """A version constant of the contract. It expands the one macro that writes the number."""
@@ -54,6 +55,26 @@ def constant(name):
         raise SystemExit(f"api-surface: {VERSION} has no `pub const {name}: u32 = <macro>!();` "
                          "whose macro writes one number")
     return int(number[1])
+
+
+def stability_versions():
+    """The two Today cells of the stability page's API version table."""
+    text = (ROOT / STABILITY).read_text()
+    rows = re.findall(
+        r"^\| `(app_api_version|api_version)` \| ([0-9]+) \|", text, re.M
+    )
+    versions = {}
+    for name, value in rows:
+        if name in versions:
+            raise SystemExit(f"api-surface: {STABILITY} has more than one Today cell for `{name}`")
+        versions[name] = int(value)
+    missing = [name for name in ("app_api_version", "api_version") if name not in versions]
+    if missing:
+        raise SystemExit(
+            f"api-surface: {STABILITY} has no Today cell for "
+            + ", ".join(f"`{name}`" for name in missing)
+        )
+    return versions
 
 
 def closed_names(enum):
@@ -187,6 +208,11 @@ def enum_names(schema):
 def errors_of(surface):
     errors = []
     _, extensions = contract_routes()
+    documented = stability_versions()
+    for cell, constant_name in (("app_api_version", "APP_API_VERSION"), ("api_version", "API_VERSION")):
+        expected = constant(constant_name)
+        if documented[cell] != expected:
+            errors.append(f"{STABILITY}: `{cell}` Today is {documented[cell]}, expected {expected}")
     for rel, version in ((APP_API, "APP_API_VERSION"), (OWNER_API, "API_VERSION")):
         doc = json.loads((ROOT / rel).read_text())
         if doc["info"]["version"] != str(constant(version)):
