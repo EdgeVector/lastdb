@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -62,9 +63,14 @@ def provenance(name, version, integrity, expected_commit):
     raise ValueError("no verified npm provenance for the SDK (npm must support --include-attestations)")
 
 
-def verify(expected):
-    package = json.loads((Path(__file__).resolve().parents[2] / "lastdb_app_sdk/package.json").read_bytes())
-    name, version = package["name"], package["version"]
+def verify(expected, starter):
+    root = Path(__file__).resolve().parents[2]
+    package = json.loads((root / "lastdb_app_sdk/package.json").read_bytes())
+    name = package["name"]
+    version = (json.loads((root / "contracts/sdk-baseline.json").read_bytes())["starter_sdk_version"]
+               if starter else package["version"])
+    if name != "@lastdb/app-sdk" or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("unexpected npm package or version")
     registry = "https://registry.npmjs.org/"
     metadata = json.loads(download(registry + name.replace("/", "%2F") + "/" + version, 2**20))
     if (metadata["name"], metadata["version"]) != (name, version):
@@ -92,12 +98,14 @@ def verify(expected):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sha256", help="digest of a newly published archive")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--sha256", help="digest of a newly published archive")
+    mode.add_argument("--starter", action="store_true", help="verify the published starter pin")
     args = parser.parse_args()
-    deadline = time.monotonic() + 900
+    deadline = time.monotonic() + (120 if args.starter else 900)
     while True:
         try:
-            verify(args.sha256)
+            verify(args.sha256, args.starter)
             return
         except urllib.error.HTTPError as error:
             if error.code not in (404, 429, 500, 502, 503, 504) or time.monotonic() >= deadline:

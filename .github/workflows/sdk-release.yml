@@ -159,6 +159,11 @@ jobs:
           python3 -m py_compile scripts/release/sdk_{npm,crates}_download.py
       - name: SDK interface check
         run: python3 scripts/lints/sdk_interface.py
+      - name: Verify the public starter packages and the packaged app API
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 scripts/release/sdk_npm_download.py --starter
+          python3 scripts/release/sdk_crates_download.py starter
       - name: npm ci
         working-directory: lastdb_app_sdk
         run: npm ci --no-audit --no-fund

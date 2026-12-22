@@ -114,7 +114,12 @@ The LastDB build stays independent of app repositories.
 4. Run `python3 scripts/lints/sdk_interface.py`. Verify `ci-required` and
    `SDK release` pass before merging.
 
-Changes to either SDK run the packaging checks on pull requests.
+On SDK pull requests the packaging job reads the published starter
+versions without publishing. It verifies npm provenance, checks both Rust
+archives and compares the client's packaged app API snapshot with the
+baseline. To reproduce those checks from the repository root, run
+`python3 scripts/release/sdk_npm_download.py --starter` and
+`python3 scripts/release/sdk_crates_download.py starter`.
 
 ## Pin and update the SDK in an app
 
