@@ -81,15 +81,30 @@ remove it after the first publish. Do not leave a long-lived publish token after
 4. For a manual retry of one registry after a partial failure, select **SDK release** in Actions and run on `main`. Select `publish` for npm, `publish_rust` for crates.io, or neither for a dry run (`workflow_dispatch` does not create the GitHub release; a later main push that touches the SDK paths, or a tag push, creates the release when missing).
 5. Verify `npm view @lastdb/app-sdk@<version> version`, `cargo info --registry crates-io lastdb_api@<api crate version>` and `cargo info --registry crates-io lastdb_app_client@<version>`. Check the npm package page for provenance.
 
-### Phase 2: post-publish pins (after both registries serve `<version>`)
+### Qualify a starter baseline
 
-Only after step 5 confirms `<version>` is live on both npm and crates.io, open a follow-up PR to advance the starter pins:
+The [starter baseline](../../contracts/sdk-baseline.json) records the recommended
+package pin and the app API it speaks. Source manifests select a release to
+build. Public registries determine what is available. The independent pin in
+`contracts/freeze.toml` exercises previously released clients against new nodes.
+Keep these decisions separate.
 
-1. Update `STARTER_SDK_VERSION` in `scripts/dev/scaffold.py` and `SDK_VERSION` in `lastdb_node/src/bin/lastdb/app_cmds/advisor/new_app.rs` to `<version>` (`scripts/lints/sdk_interface.py` requires them to match and stay `<=` the workspace SDK version).
+Review a candidate weekly or sooner for an urgent fix. Confirm the release on
+both registries, including the exact `lastdb_api` dependency of the Rust client.
+Review the candidate dependency PRs and their isolated app checks in the
+consumer repositories. Keep the existing baseline when a required app check
+fails or has no result. Record the release and app CI links in the promotion PR.
+The LastDB build stays independent of app repositories.
+
+1. Set `starter_sdk_version` in `contracts/sdk-baseline.json` to the qualified
+   version. Keep `app_api_version` aligned with the app OpenAPI document.
+   Update `STARTER_SDK_VERSION` in `scripts/dev/scaffold.py` and `SDK_VERSION` in
+   `lastdb_node/src/bin/lastdb/app_cmds/advisor/new_app.rs` in the same PR.
 2. Update the pinned install examples in `docs/runbooks/app-sdk-release.md`, `lastdb_app_sdk/README.md`, `lastdb_app_client/src/lib.rs`, and `docs/develop-app.md`.
 3. Advance each example's exact dependency and regenerate its `bun.lock`.
    Leave the independent compatibility pin in `contracts/freeze.toml` unchanged.
-4. Verify `ci-required` and `SDK release` pass before merging.
+4. Run `python3 scripts/lints/sdk_interface.py`. Verify `ci-required` and
+   `SDK release` pass before merging.
 
 Changes to either SDK run the packaging checks on pull requests.
 
@@ -115,6 +130,6 @@ lastdb_app_client = "=7.9.0"
 Commit `Cargo.toml` and `Cargo.lock` together. Use the same exact pin format
 when upgrading either SDK.
 
-Consumer repositories with the SDK-only Dependabot rules check their package
-registry daily. Each Dependabot upgrade pull request runs the app's required
-CI checks.
+Consumer repositories check for upgrades on their configured Dependabot
+schedule. Group the Rust client and API when an app declares both. Commit
+the regenerated lockfile and require the app's CI checks on each pull request.
