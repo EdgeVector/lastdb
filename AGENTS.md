@@ -308,7 +308,7 @@ Rules:
 ### Scoped extension: Schema Advisor in the lastdb CLI
 
 Schema Advisor is built into the lastdb CLI rather than shipped as
-a separate registry app. This authorizes `lastdb app review|search|new`,
+a separate registry app. This authorizes `lastdb app review|search|recommend|new`,
 publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 
 - `scripts/operations/app_advisor_proof.py`
@@ -317,7 +317,8 @@ publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 - `examples/schema-advisor/`
 
 The proof runs the CI-built CLI against the bundled examples and a temporary
-signed catalogue made from a local sample app. Check both stable and next
+signed catalogue made from a local sample app. For `recommend` the proof also signs a
+recommendation document and writes one install receipt. Check both stable and next
 with a fresh DEV key. No live registry, real user data or unit tests.
 
 ### Scoped extension: embedded node proof (2026-12-09)

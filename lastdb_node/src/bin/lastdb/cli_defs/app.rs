@@ -1,7 +1,7 @@
 //! App subcommands for the `lastdb` CLI.
 
 use super::relations::LinkedArg as _;
-use super::{AppNewArgs, AppReviewArgs, AppSearchArgs};
+use super::{AppNewArgs, AppRecommendArgs, AppReviewArgs, AppSearchArgs};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
@@ -255,6 +255,8 @@ pub(crate) enum AppCommand {
     Show(OwnerAppArgs),
     /// Search public apps in the signed registry catalog.
     Search(AppSearchArgs),
+    /// Recommend public apps that go with the apps installed on this machine.
+    Recommend(AppRecommendArgs),
     /// Discover and read an app's versioned agent instructions.
     Skills {
         #[command(subcommand)]

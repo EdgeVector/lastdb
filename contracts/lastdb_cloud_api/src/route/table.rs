@@ -29,7 +29,7 @@ use crate::registry::{
     REGISTRY_APP_RELEASES_PATH_TEMPLATE, REGISTRY_APP_REVOKE_PATH_TEMPLATE,
     REGISTRY_APP_TARBALLS_PATH_TEMPLATE, REGISTRY_APP_WITHDRAW_PATH_TEMPLATE, REGISTRY_HEALTH_PATH,
     REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE, REGISTRY_SIGNED_RANK_PATH_TEMPLATE,
-    REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE,
+    REGISTRY_SIGNED_RECOMMEND_PATH_TEMPLATE, REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE,
 };
 use crate::registry_revocation::RevokeAppResponse;
 use usage_events::UsageEvent;
@@ -174,6 +174,11 @@ cloud_routes! {
         responses ["200": "Fetch atomic signed rank document and signature" => ResponseBody::Json("SignedInterfaceListEnvelope"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
         contract_only false, mailbox_origin false,
         "Fetch atomic signed rank document and signature";
+    RegistrySignedRecommendRoute: Get REGISTRY_SIGNED_RECOMMEND_PATH_TEMPLATE, "registrySignedRecommend",
+        None(NoRequest) => SignedInterfaceListEnvelope, auth None, path_params [CHANNEL, API_VERSION],
+        responses ["200": "Fetch atomic signed recommendation document and signature" => ResponseBody::Json("SignedInterfaceListEnvelope"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
+        contract_only false, mailbox_origin false,
+        "Fetch atomic signed recommendation document and signature";
     NodeListRoute: Get NODE_LIST_PATH_TEMPLATE, "nodeList",
         None(NoRequest) => NodeList, auth None, path_params [NODE_CHANNEL, TARGET],
         responses ["200": "Fetch signed LastDB node release list" => ResponseBody::Json("NodeList"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],

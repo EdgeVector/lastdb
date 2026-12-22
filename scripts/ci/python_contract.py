@@ -191,7 +191,8 @@ def load_cloud_contract():
     merge_schemas(schemas, document, "cloud")
     objects = {}
     paths = {}
-    signed = {"nodeList", "nodeListSig", "registrySignedReleaseList", "registrySignedRank"}
+    signed = {"nodeList", "nodeListSig", "registrySignedReleaseList", "registrySignedRank",
+              "registrySignedRecommend"}
     for path, methods in document["paths"].items():
         for method, operation in methods.items():
             name = operation.get("operationId")
@@ -212,8 +213,8 @@ def load_cloud_contract():
     # The `kind` of each signed document and statement is also the label its signature
     # covers (`label ‖ 0x00 ‖ SHA-256(bytes)`). Scripts take it from here, never write it.
     kinds = {}
-    for name in ("VersionedInterfaceListDoc", "RankDocumentDto", "NodeList", "AppReleaseStatement",
-                 "AppKeyRotationStatement"):
+    for name in ("VersionedInterfaceListDoc", "RankDocumentDto", "RecommendDocumentDto", "NodeList",
+                 "AppReleaseStatement", "AppKeyRotationStatement"):
         kind = ((document["components"]["schemas"].get(name) or {}).get("properties") or {}).get("kind") or {}
         if not isinstance(kind.get("const"), str):
             fail(name, "a signed document must state its kind as a const")
