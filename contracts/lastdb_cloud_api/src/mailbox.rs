@@ -47,8 +47,9 @@ pub const MAX_VOUCHER_LIFETIME_MS: u64 = 24 * 60 * 60 * 1000;
 pub const VOUCHER_CLOCK_SKEW_MS: u64 = 5 * 60 * 1000;
 /// Cap for a deliver object, in bytes.
 pub const MAX_DELIVER_UPLOAD_BYTES: u64 = MAX_DELIVER_OBJECT_BYTES as u64;
-/// `field` of a [`crate::error::CloudErrorCode::RateLimited`] refusal when the storage quota,
-/// not the hourly upload count, is spent.
+/// `field` of a refusal of a spent storage quota: [`crate::error::CloudErrorCode::QuotaExceeded`]
+/// (HTTP 403), or, from a service older than that code, [`crate::error::CloudErrorCode::RateLimited`]
+/// (HTTP 429, `retryable` false). Read both with [`crate::error::CloudApiError::is_quota_exceeded`].
 pub const QUOTA_BYTES_FIELD: &str = "quota.bytes";
 /// Validation field returned when `size` exceeds the object kind's cap (HTTP 413).
 pub const SIZE_EXCEEDED_FIELD: &str = "size.max";
