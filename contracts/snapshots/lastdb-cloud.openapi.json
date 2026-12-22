@@ -1405,6 +1405,74 @@
         ],
         "type": "object"
       },
+      "RecommendAppDto": {
+        "description": "One app row inside [`RecommendDocumentDto`]: the apps that go with `app_id`.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "related": {
+            "description": "Strongest first. No entry names the row's own app, and no app appears twice.",
+            "items": {
+              "$ref": "#/components/schemas/RelatedAppDto"
+            },
+            "maxItems": 32,
+            "type": "array"
+          }
+        },
+        "required": [
+          "app_id",
+          "related"
+        ],
+        "type": "object"
+      },
+      "RecommendDocumentDto": {
+        "description": "Signed recommendation document: the payload of the bundle at\n`GET /recommend/v1/{channel}/api/{api_version}/recommend.signed.json`. `kind` is\n[`RECOMMEND_KIND`]. `api_version` is the app API version it is filed under; a reader refuses\na document that states another kind, channel, app API version or environment than it asked\nfor, or whose `expires_at` has passed.",
+        "properties": {
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "apps": {
+            "description": "One row for each app that has related apps. No app has two rows.",
+            "items": {
+              "$ref": "#/components/schemas/RecommendAppDto"
+            },
+            "type": "array"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "generated_at": {
+            "type": "string"
+          },
+          "kind": {
+            "const": "registry.recommend",
+            "type": "string"
+          },
+          "seq": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "channel",
+          "api_version",
+          "generated_at",
+          "expires_at",
+          "environment",
+          "seq",
+          "apps"
+        ],
+        "type": "object"
+      },
       "RegistryHealthResponse": {
         "description": "2xx response body for `GET /v5/health`.",
         "properties": {
@@ -1454,6 +1522,31 @@
           "size",
           "publisher_key",
           "publisher_sig"
+        ],
+        "type": "object"
+      },
+      "RelatedAppDto": {
+        "description": "One app that goes with the app of its row in a [`RecommendDocumentDto`].",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "One short sentence, written by the registry, that says why the apps go together. Plain\ntext with no control characters.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "score": {
+            "description": "How strongly the registry relates the two apps. A reader adds the scores of one app\nacross the rows it uses and shows the highest sum first. The number has no other meaning.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app_id",
+          "score",
+          "reason"
         ],
         "type": "object"
       },
@@ -1662,10 +1755,10 @@
         "type": "object"
       },
       "SignedInterfaceListEnvelope": {
-        "description": "Atomic signed object; `payload` is base64 of the exact signed bytes: an app list\n(`releases.signed.json`) or a rank document (`rank.signed.json`).",
+        "description": "Atomic signed object; `payload` is base64 of the exact signed bytes: an app list\n(`releases.signed.json`), a rank document (`rank.signed.json`) or a recommendation document\n(`recommend.signed.json`).",
         "properties": {
           "payload": {
-            "description": "Base64 of the exact bytes of a [`VersionedInterfaceListDoc`] or a [`RankDocumentDto`].",
+            "description": "Base64 of the exact bytes of a [`VersionedInterfaceListDoc`], a [`RankDocumentDto`] or a\n[`RecommendDocumentDto`].",
             "type": "string"
           },
           "signature": {
@@ -4843,6 +4936,50 @@
           }
         },
         "summary": "Fetch atomic signed rank document and signature"
+      }
+    },
+    "/recommend/v1/{channel}/api/{api_version}/recommend.signed.json": {
+      "get": {
+        "operationId": "registrySignedRecommend",
+        "parameters": [
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedInterfaceListEnvelope"
+                }
+              }
+            },
+            "description": "Fetch atomic signed recommendation document and signature"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch atomic signed recommendation document and signature"
       }
     },
     "/v5/apps/{app_id}": {

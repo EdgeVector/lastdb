@@ -510,6 +510,104 @@
         ],
         "type": "object"
       },
+      "AppRecommendJson": {
+        "additionalProperties": true,
+        "description": "`lastdb app recommend --json`: listed public apps that go with the installed apps, highest\nscore first.",
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/AppRecommendRowJson"
+            },
+            "type": "array"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "installed": {
+            "description": "The ids of the apps installed on this machine, which the recommendations start from.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "channel",
+          "environment",
+          "installed",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "AppRecommendReasonJson": {
+        "additionalProperties": true,
+        "description": "One reason of [`AppRecommendRowJson`], from the signed recommendation document.",
+        "properties": {
+          "installed_app": {
+            "description": "The installed app the registry relates the recommended app to.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "One short sentence written by the registry.",
+            "type": "string"
+          },
+          "score": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "installed_app",
+          "score",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "AppRecommendRowJson": {
+        "additionalProperties": true,
+        "description": "One app of [`AppRecommendJson`]. It is listed on the channel and not installed.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reasons": {
+            "description": "Why the registry relates this app to installed apps, strongest first. Never empty.",
+            "items": {
+              "$ref": "#/components/schemas/AppRecommendReasonJson"
+            },
+            "type": "array"
+          },
+          "score": {
+            "description": "The sum of the scores of `reasons`.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "version",
+          "score",
+          "description",
+          "reasons"
+        ],
+        "type": "object"
+      },
       "AppRegisterAccess": {
         "additionalProperties": false,
         "description": "Access block inside [`AppRegisterRequest`].",
