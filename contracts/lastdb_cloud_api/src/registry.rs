@@ -1,5 +1,6 @@
 //! Wire DTOs and path constants for the LastDB Cloud App Registry API and the signed static
-//! documents it serves: app lists (`/lists/v3/*`) and rank documents (`/rank/v2/*`).
+//! documents it serves: app lists (`/lists/v3/*`), rank documents (`/rank/v2/*`) and
+//! recommendation documents (`/recommend/v1/*`).
 //!
 //! The signed static trees are versioned by their own document grammar, in the path, not by
 //! [`crate::CLOUD_API_VERSION`]. Within one grammar a document only grows: a reader ignores a
@@ -13,6 +14,10 @@
 pub use crate::registry_rank::{
     RankDocumentDto, RankLinksDto, RankedAppDto, RankedSchemaDto, RANK_GRAMMAR, RANK_KIND,
     REGISTRY_SIGNED_RANK_PATH_TEMPLATE,
+};
+pub use crate::registry_recommend::{
+    RecommendAppDto, RecommendDocumentDto, RelatedAppDto, MAX_RECOMMEND_REASON_BYTES,
+    MAX_RELATED_APPS, RECOMMEND_GRAMMAR, RECOMMEND_KIND, REGISTRY_SIGNED_RECOMMEND_PATH_TEMPLATE,
 };
 pub use crate::registry_statements::{
     AppReleaseStatement, AppTarballStatement, PublisherDelegationStatement, APP_RELEASE_KIND,
@@ -99,6 +104,18 @@ pub fn rank_base_path() -> &'static str {
 #[must_use]
 pub fn rank_bundle_path(channel: &str, api: u32) -> String {
     bundle_key(REGISTRY_SIGNED_RANK_PATH_TEMPLATE, channel, api)
+}
+
+/// Recommendation tree relative to the registry origin (`/recommend/v1`).
+#[must_use]
+pub fn recommend_base_path() -> &'static str {
+    crate::route::bundle_parts(REGISTRY_SIGNED_RECOMMEND_PATH_TEMPLATE).0
+}
+
+/// Signed recommendation object relative to the recommendation tree.
+#[must_use]
+pub fn recommend_bundle_path(channel: &str, api: u32) -> String {
+    bundle_key(REGISTRY_SIGNED_RECOMMEND_PATH_TEMPLATE, channel, api)
 }
 
 /// Bounded JSON response byte cap for `registry_api` calls (256 KiB).
@@ -360,11 +377,13 @@ pub struct VersionedInterfaceListDoc {
 }
 
 /// Atomic signed object; `payload` is base64 of the exact signed bytes: an app list
-/// (`releases.signed.json`) or a rank document (`rank.signed.json`).
+/// (`releases.signed.json`), a rank document (`rank.signed.json`) or a recommendation document
+/// (`recommend.signed.json`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct SignedInterfaceListEnvelope {
-    /// Base64 of the exact bytes of a [`VersionedInterfaceListDoc`] or a [`RankDocumentDto`].
+    /// Base64 of the exact bytes of a [`VersionedInterfaceListDoc`], a [`RankDocumentDto`] or a
+    /// [`RecommendDocumentDto`].
     pub payload: String,
     pub signature: IndexSignatureEnvelope,
 }
