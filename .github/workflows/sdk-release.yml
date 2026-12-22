@@ -15,9 +15,7 @@ name: SDK release
 # Credentials (owner-created, see the runbook): npm "trusted publishing" for this repository
 # and workflow (OIDC, no secret). Do not set NPM_TOKEN for publish — a present but
 # unauthorized token takes precedence over OIDC and fails the PUT with a masked E404.
-# The Rust job uses crates.io trusted publishing (no secret). CARGO_REGISTRY_TOKEN is only
-# a bootstrap fallback for a brand-new crate name (publish-new); prefer a one-time manual
-# `cargo publish -p lastdb_api` or a pending trusted publisher instead.
+# The Rust job uses crates.io trusted publishing only. See the runbook for owner bootstrap.
 on:
   pull_request:
     paths:
@@ -33,6 +31,8 @@ on:
       - 'scripts/release/sdk_package_check.py'
       - 'scripts/release/sdk_publish_gate.py'
       - 'scripts/release/sdk_npm_download.py'
+      - 'scripts/release/sdk_crates_download.py'
+      - 'contracts/sdk-baseline.json'
       - 'scripts/release/nightly_package.py'
       - 'scripts/release/nightly_probe.py'
       - 'scripts/release/packaged_sdks.py'
@@ -59,6 +59,8 @@ on:
       - 'scripts/release/sdk_package_check.py'
       - 'scripts/release/sdk_publish_gate.py'
       - 'scripts/release/sdk_npm_download.py'
+      - 'scripts/release/sdk_crates_download.py'
+      - 'contracts/sdk-baseline.json'
       - 'scripts/release/nightly_package.py'
       - 'scripts/release/nightly_probe.py'
       - 'scripts/release/packaged_sdks.py'
@@ -150,6 +152,11 @@ jobs:
         run: |
           node --version
           npm --version
+          if [ "$(npm config get include-attestations)" = "undefined" ]; then
+            echo "::error::Use npm with audit signatures --include-attestations support"
+            exit 1
+          fi
+          python3 -m py_compile scripts/release/sdk_{npm,crates}_download.py
       - name: SDK interface check
         run: python3 scripts/lints/sdk_interface.py
       - name: npm ci
@@ -238,6 +245,8 @@ jobs:
 
   publish:
     name: Publish to npm
+    outputs:
+      public_sha256: ${{ steps.public_download.outputs.public_sha256 }}
     needs: [check, check-rust]
     if: >-
       github.repository == 'EdgeVector/lastdb' &&
@@ -314,7 +323,8 @@ jobs:
           set -euo pipefail
           echo "Publishing with trusted publishing (GitHub OIDC)"
           npm publish "$RUNNER_TEMP/sdk-artifact/$TARBALL_NAME" --provenance --access public
-      - name: Verify public npm download
+      - name: Verify public npm download and provenance
+        id: public_download
         env:
           ALREADY: ${{ steps.npm_state.outputs.present }}
           DIGEST: ${{ needs.check.outputs.tarball_sha256 }}
@@ -347,7 +357,7 @@ jobs:
        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
        (github.event_name == 'workflow_dispatch' && inputs.publish_rust && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     permissions:
       contents: read
       checks: read
@@ -362,72 +372,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/release/sdk_publish_gate.py
       - uses: ./.github/actions/setup-rust
-      - name: Check bootstrap credential
-        id: bootstrap
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: |
-          if [ -n "${CARGO_REGISTRY_TOKEN:-}" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          fi
       - name: Get a crates.io trusted publishing token
-        if: steps.bootstrap.outputs.available != 'true'
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: crates
-      - name: Publish lastdb_api and verify
+      - name: Publish in dependency order and verify each public archive
         env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
-          API_VERSION: ${{ needs.check-rust.outputs.api_version }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token }}
         run: |
           set -euo pipefail
-          if cargo info --registry crates-io "lastdb_api@$API_VERSION" > /dev/null 2>&1; then
-            echo "lastdb_api@$API_VERSION is already on crates.io; not published again"
-            exit 0
-          fi
-          # New crate names need a pending trusted publisher, CARGO_REGISTRY_TOKEN with
-          # publish-new, or a one-time manual `cargo publish -p lastdb_api` (see the runbook).
-          cargo publish --locked --registry crates-io -p lastdb_api
-          verified=false
-          for attempt in 1 2 3 4 5 6; do
-            if cargo info --registry crates-io "lastdb_api@$API_VERSION"; then
-              verified=true
-              break
+          verifier=scripts/release/sdk_crates_download.py
+          for name in lastdb_api lastdb_app_client; do
+            state="$(python3 "$verifier" "$name" --probe)"
+            if [ "$state" = present ]; then
+              python3 "$verifier" "$name"
+              continue
             fi
-            echo "Waiting for crates.io sparse index propagation (attempt $attempt/6)..."
-            sleep 3
-          done
-          if [ "$verified" != "true" ]; then
-            echo "::error::lastdb_api@$API_VERSION did not appear in crates.io sparse index after 6 attempts"
-            exit 1
-          fi
-          echo "Published lastdb_api@$API_VERSION: https://crates.io/crates/lastdb_api/$API_VERSION" >> "$GITHUB_STEP_SUMMARY"
-      - name: Publish lastdb_app_client and verify
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
-          CRATE_VERSION: ${{ needs.check-rust.outputs.version }}
-        run: |
-          set -euo pipefail
-          if cargo info --registry crates-io "lastdb_app_client@$CRATE_VERSION" > /dev/null 2>&1; then
-            echo "lastdb_app_client@$CRATE_VERSION is already on crates.io; not published again"
-            exit 0
-          fi
-          scripts/release/sdk_contract_copy.sh
-          # The copy is ignored by Git; Cargo counts an ignored file in the package as a change.
-          cargo publish --locked --allow-dirty --registry crates-io -p lastdb_app_client
-          verified=false
-          for attempt in 1 2 3 4 5 6; do
-            if cargo info --registry crates-io "lastdb_app_client@$CRATE_VERSION"; then
-              verified=true
-              break
+            test "$state" = absent
+            flags=()
+            if [ "$name" = lastdb_app_client ]; then
+              scripts/release/sdk_contract_copy.sh
+              flags+=(--allow-dirty)
             fi
-            echo "Waiting for crates.io sparse index propagation (attempt $attempt/6)..."
-            sleep 3
+            cargo publish --locked --target-dir target --registry crates-io -p "$name" "${flags[@]}"
+            python3 "$verifier" "$name" --package-dir target/package
           done
-          if [ "$verified" != "true" ]; then
-            echo "::error::lastdb_app_client@$CRATE_VERSION did not appear in crates.io sparse index after 6 attempts"
-            exit 1
-          fi
-          echo "Published lastdb_app_client@$CRATE_VERSION: https://crates.io/crates/lastdb_app_client/$CRATE_VERSION" >> "$GITHUB_STEP_SUMMARY"
 
   release-asset:
     name: GitHub release with the tarball
@@ -470,6 +438,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TARBALL_NAME: ${{ needs.check.outputs.tarball_name }}
           SDK_VERSION: ${{ needs.check-rust.outputs.version }}
+          PUBLIC_SHA256: ${{ needs.publish.outputs.public_sha256 }}
+          LOCAL_SHA256: ${{ needs.check.outputs.tarball_sha256 }}
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
@@ -492,11 +462,15 @@ jobs:
             echo "Release $tag already exists; leaving its assets unchanged"
             exit 0
           fi
+          if [ -z "$PUBLIC_SHA256" ] || [ "$PUBLIC_SHA256" != "$LOCAL_SHA256" ]; then
+            echo "::error::Refusing to attach a rebuild that differs from npm. Retry on the original sdk-v tag."
+            exit 1
+          fi
           # --verify-tag needs the tag object locally when we just created it via the API.
           git fetch origin "refs/tags/$tag:refs/tags/$tag"
           gh release create "$tag" \
             "$RUNNER_TEMP/sdk-artifact/$TARBALL_NAME" \
             "$RUNNER_TEMP/sdk-artifact/SHA256SUMS" \
             --title "@lastdb/app-sdk ${tag#sdk-v}" \
-            --notes "TypeScript SDK tarball. The npm and crates.io packages of the same version were published by the same workflow run." \
+            --notes "TypeScript SDK tarball. The release workflow verified the npm and crates.io archives and the exact Rust API dependency." \
             --latest=false --verify-tag
