@@ -14,8 +14,8 @@ import urllib.parse
 
 from node_list_read import (legacy_node_index, node_index, object_url, read_pair, read_verified,
                             signed_message, verify_pair)
-from node_list_rules import (NODE_LIST_KIND, REFRESH_BEFORE, VALID_FOR, ListError, canonical, check_list, fmt,
-                             now_utc, parse_time)
+from node_list_rules import (APP_API_KEY, NODE_LIST_KIND, REFRESH_BEFORE, VALID_FOR, ListError, canonical,
+                             check_list, fmt, now_utc, parse_time)
 
 SPKI_ED25519_PREFIX = bytes.fromhex("302a300506032b6570032100")
 
@@ -98,8 +98,12 @@ def write_list(args, channel, target, doc, keys):
     """Write the list to its tree, then the same releases and seq to the legacy tree that released
     LastDB builds read. Retire the legacy write after move day."""
     write_one(args, node_index(args.env), channel, target, doc, keys)
+    # A build that reads the legacy tree refuses a member it does not know, so its entries leave
+    # out the app API version.
+    releases = [{name: value for name, value in entry.items() if name != APP_API_KEY}
+                for entry in doc["releases"]]
     legacy = {"list_version": 1, "kind": "lastdb-node", "channel": channel, "target": target,
-              "generated_at": doc["generated_at"], "seq": doc["seq"], "releases": doc["releases"]}
+              "generated_at": doc["generated_at"], "seq": doc["seq"], "releases": releases}
     write_one(args, legacy_node_index(args.env), channel, target, legacy, keys, legacy=True)
 
 
