@@ -20,6 +20,8 @@ use lastdb_api::LaunchEnvironment;
 
 #[path = "managed_step_log.rs"]
 mod log_file;
+#[path = "managed_step_error.rs"]
+mod step_error;
 
 const PASS: &str = "HOME PATH TMPDIR USER LOGNAME LASTDB_APPS_ROOT LANG LAST_STACK_APPS_OFF LASTDB_IN_APP_SANDBOX LASTDB_DISABLE_APP_SANDBOX LASTDB_BOUND_APP_SOCKETS";
 
@@ -180,47 +182,9 @@ fn log_tail(log: Option<&Path>) -> String {
     )
 }
 
-/// The app, the phase and the whole command of a step, for an error.
-fn describe(invoke: &StepInvoke<'_>, step: &InstallStep) -> String {
-    let phase = match invoke.phase {
-        StepPhase::Prepare => "prepare",
-        StepPhase::Registered => "probe or post_install",
-        StepPhase::Uninstall => "uninstall",
-    };
-    format!(
-        "app '{}', {phase} step `{}`",
-        invoke.app,
-        step.argv.join(" ")
-    )
-}
-
-/// A bare program name that no directory of `PATH` holds. A name with a slash is a path, and
-/// the spawn reports it.
-fn missing_program(program: &str) -> Option<&str> {
-    if program.contains('/') {
-        return None;
-    }
-    let path = std::env::var_os("PATH")?;
-    let found = std::env::split_paths(&path).any(|dir| dir.join(program).is_file());
-    (!found).then_some(program)
-}
-
-/// Exit status 127 is the shell's "command not found".
-fn not_found_hint(code: Option<i32>) -> &'static str {
-    if code == Some(127) {
-        "; exit status 127 means a program this step runs is not on PATH"
-    } else {
-        ""
-    }
-}
-
 fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
-    let what = describe(invoke, step);
-    if let Some(program) = missing_program(&step.argv[0]) {
-        return Err(format!(
-            "install step {program} cannot run: the program '{program}' is not on PATH ({what})"
-        ));
-    }
+    let what = step_error::describe(invoke, step);
+    step_error::require_program(invoke, step, &what)?;
     let (mut cmd, _probe_home) = command(invoke, step)?;
     let mut child = cmd
         .spawn()
@@ -234,7 +198,7 @@ fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
             return Err(format!(
                 "install step {} exited {st} ({what}{}){}",
                 step.argv[0],
-                not_found_hint(st.code()),
+                step_error::not_found_hint(st.code()),
                 log_tail(invoke.log)
             ));
         }
