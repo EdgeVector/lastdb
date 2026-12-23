@@ -9,9 +9,29 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use serde::Deserialize;
+
 use super::managed;
 use super::managed_manifest::{self, InstallPlan, InstallPlanExt as _};
 use super::{str_err, valid_app_id};
+
+#[derive(Deserialize)]
+struct LegacyCommandManifest {
+    app_id: String,
+    #[serde(default)]
+    app_api_version: Option<serde::de::IgnoredAny>,
+    install: LegacyCommandInstall,
+}
+
+#[derive(Deserialize)]
+struct LegacyCommandInstall {
+    links: Vec<LegacyCommandLink>,
+}
+
+#[derive(Deserialize)]
+struct LegacyCommandLink {
+    command: String,
+}
 
 /// Commands the active install and the retained previous install already list.
 pub(super) fn owned_commands(root: &Path, app: &str) -> Result<HashSet<String>, String> {
@@ -116,12 +136,42 @@ fn installed_version(root: &Path, name: &str) -> Option<PathBuf> {
 }
 
 fn add_listed(dir: &Path, app: &str, names: &mut HashSet<String>) -> Result<(), String> {
-    let plan = InstallPlan::load(&dir.join("source"), app)
+    let commands = listed_commands(&dir.join("source"), app)
         .map_err(|error| format!("cannot read commands for installed app '{app}': {error}"))?;
-    for link in plan.install.links {
-        names.insert(link.command.to_ascii_lowercase());
+    for command in commands {
+        names.insert(command.to_ascii_lowercase());
     }
     Ok(())
+}
+
+fn listed_commands(source: &Path, app: &str) -> Result<Vec<String>, String> {
+    let current_error = match InstallPlan::load(source, app) {
+        Ok(plan) => {
+            return Ok(plan
+                .install
+                .links
+                .into_iter()
+                .map(|link| link.command)
+                .collect());
+        }
+        Err(error) => error,
+    };
+    let raw = managed_manifest::read_manifest(source)?;
+    let legacy: LegacyCommandManifest = serde_json::from_slice(&raw).map_err(str_err)?;
+    // App API 1 manifests predate the manifest version field. A manifest that
+    // declares any version stays subject to the current strict parser.
+    if legacy.app_api_version.is_some() {
+        return Err(current_error);
+    }
+    if legacy.app_id != app {
+        return Err("source manifest app_id differs from signed listing".into());
+    }
+    Ok(legacy
+        .install
+        .links
+        .into_iter()
+        .map(|link| link.command)
+        .collect())
 }
 
 /// True when another installed app lists this command.
@@ -163,12 +213,12 @@ fn lists_command(current: &Path, app: &str, command: &str) -> bool {
     if receipt.app_id != app {
         return false;
     }
-    InstallPlan::load(&current.join("source"), app)
+    listed_commands(&current.join("source"), app)
         .ok()
-        .is_some_and(|plan| {
-            plan.links
+        .is_some_and(|commands| {
+            commands
                 .iter()
-                .any(|link| link.command.eq_ignore_ascii_case(command))
+                .any(|listed| listed.eq_ignore_ascii_case(command))
         })
 }
 
@@ -218,7 +268,7 @@ fn no_corrupt_sibling_installs(self_root: &Path) -> Result<bool, String> {
         let Ok(receipt) = managed::receipt(&current) else {
             return Ok(false);
         };
-        if receipt.app_id != name || InstallPlan::load(&current.join("source"), &name).is_err() {
+        if receipt.app_id != name || listed_commands(&current.join("source"), &name).is_err() {
             return Ok(false);
         }
     }
