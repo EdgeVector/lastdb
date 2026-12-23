@@ -260,7 +260,7 @@ fn connect_existing(
         expected_account_id: Some(account_id.as_str().to_owned()),
     };
     super::account::authenticated_account(&session)?;
-    if dir.identity_seed()?.as_ref() != Some(&*seed) {
+    if dir.identity_seed()?.as_deref() != Some(&*seed) {
         return Err("home identity changed during cloud account verification".into());
     }
     let encoded = encode_connected_credentials(
