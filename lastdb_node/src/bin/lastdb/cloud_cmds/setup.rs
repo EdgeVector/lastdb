@@ -253,8 +253,22 @@ fn connect_existing(
     } else {
         None
     };
-    let encoded =
-        encode_connected_credentials(env, &account_id, api_key.as_str().to_owned(), existing_home)?;
+    let session = super::account::CloudSession {
+        env,
+        api_url,
+        api_key,
+        expected_account_id: Some(account_id.as_str().to_owned()),
+    };
+    super::account::authenticated_account(&session)?;
+    if dir.identity_seed()?.as_deref() != Some(seed.as_ref()) {
+        return Err("home identity changed during cloud account verification".into());
+    }
+    let encoded = encode_connected_credentials(
+        env,
+        &account_id,
+        session.api_key.as_str().to_owned(),
+        existing_home,
+    )?;
     dir.publish(
         CLOUD_CREDENTIALS_FILE,
         prev.as_deref().map(Vec::as_slice),
@@ -265,7 +279,7 @@ fn connect_existing(
     let restart_required = enabled && wake_and_check_restart(data_dir_explicit, home);
     lastdb_node::log_sync::request_wake(home);
     let payment = if enabled {
-        prod_payment_guidance(env, &account_id, Some(api_key), json)
+        prod_payment_guidance(env, &account_id, Some(session.api_key), json)
     } else {
         PaymentGuidance::default()
     };
