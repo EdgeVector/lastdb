@@ -55,8 +55,8 @@ relay; see [docs/develop-app.md](docs/develop-app.md).
 - Several crate names, paths and environment variables still say `fold_db`,
   `folddb` or `FOLDDB_*`. Keep those literal names; write "LastDB" in
   user-facing text.
-- Read [the app API](docs/app-api.md) and [the home on disk](docs/home-format.md)
-  before you reason about a request, a response or a stored format.
+- Read [the app API](docs/app-api.md) before you reason about a request or a
+  response.
 - LastDB is a keyed NoSQL database: reads go by primary key, alternate key, a
   range under one hash, or a page of a schema's primary keys. There is no
   filter on a field value.

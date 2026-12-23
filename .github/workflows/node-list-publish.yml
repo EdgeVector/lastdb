@@ -1,7 +1,7 @@
 name: Node release list publish
 
-# Adds a finished nightly or stable release to the signed node release lists
-# (docs/designs/node-self-update.md, section 6). The PROD and DEV lists are written
+# Adds a finished nightly or stable release to the signed node release lists.
+# The PROD and DEV lists are written
 # separately, each through its own OIDC role. The script is idempotent: a release that
 # is already listed changes nothing.
 #

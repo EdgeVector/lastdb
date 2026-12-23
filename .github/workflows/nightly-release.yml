@@ -28,7 +28,7 @@ on:
 # Source rule: a nightly releases the commit its run started on (the main tip at dispatch, so it holds the
 # merge just made). It waits only for gates that are running, stops at once when a gate of that commit was
 # cancelled, failed or skipped (naming the gate, run and remedy, and the newest all-green main commit), and
-# prints the choice in the job summary. See docs/runbooks/nightly-release.md.
+# prints the choice in the job summary.
 permissions:
   contents: read
 

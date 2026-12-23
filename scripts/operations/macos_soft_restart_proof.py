@@ -2,8 +2,8 @@
 """On a Mac, a node that runs as a LaunchAgent restarts in place and stays the same job.
 
 A running node that reads behind what the relay kept stops cleanly and runs its own program again
-in the same process (`lastdb_node/src/soft_restart.rs`, `docs/designs/catch-up-at-startup.md`
-section 4). The proofs on Linux show that the process id does not change. This one asks launchd.
+in the same process (`lastdb_node/src/soft_restart.rs`). The proofs on Linux show that the
+process id does not change. This one asks launchd.
 
 It runs on a hosted macOS runner with synthetic data. `lastdb service install` makes the service the
 way `lastdb upgrade` expects it: `current/lastdbd` under the home, the LaunchAgent

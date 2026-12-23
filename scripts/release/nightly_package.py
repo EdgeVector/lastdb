@@ -28,7 +28,7 @@ from macos_sign import apple_credentials, developer_id_sign  # noqa: E402
 TARGETS = {
     "aarch64-apple-darwin": ("darwin", "arm64"),
 }
-# The manifest `signing` values of docs/designs/node-self-update.md section 3. `ad-hoc` exists
+# The manifest `signing` values. `ad-hoc` exists
 # only for pull request builds, which cannot reach the Apple credentials of the `node-release`
 # environment; every other run requires `developer-id`.
 SIGNING = ("developer-id", "ad-hoc")

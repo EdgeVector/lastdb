@@ -103,10 +103,6 @@ disposable node is removed afterward.
 
 The published pins below speak App API 6 and Owner API 2.
 
-Before you move to a newer SDK, read the [SDK upgrade notes](sdk-changes.md)
-for every release after the one you use now. They say what changed for apps and
-what to do about it.
-
 Keep the dependency pin and lockfile in the app checkout. SDKs have independent
 semantic versions. Build Rust's non-exhaustive types with `new`. Read the
 error code before inspecting optional detail. A refusal with `needs_upgrade`
@@ -285,8 +281,6 @@ The updater leaves symlinks and app-provided workflows alone.
    rotate with `lastdb app publish-key revoke <prefix>` without changing the
    app's pinned root publisher key.
 
-   If publish fails, see [Troubleshooting](troubleshooting.md#publishing-an-app).
-
 4. Install from `next` in a fresh dev session. Inspect the plan, then consent.
    The registry installer downloads and verifies the signed S3 source tarball
    directly instead of running `git clone` (so private `"audience": "private"`
@@ -310,8 +304,7 @@ The updater leaves symlinks and app-provided workflows alone.
    installed from, and no signed key rotation links the two. `install` and
    `upgrade` then stop with `publisher key of '<app>' changed`. Pass the new key
    for that one app only after you confirm the change with its publisher. A
-   first install never asks for it. See
-   [Troubleshooting](troubleshooting.md#what---accept-publisher-means).
+   first install never asks for it.
    Verify the installed revision matches `git rev-parse HEAD`. Publishers can
    also call the shared
    [app-publish](https://github.com/EdgeVector/.github/blob/main/.github/workflows/app-publish.yml)
@@ -369,8 +362,7 @@ The updater leaves symlinks and app-provided workflows alone.
 
 `lastdb dev up --env dev` provisions fresh accounts for testing relay behavior
 against LastDB Cloud DEV. Public publisher credentials and registry channels are
-managed by `lastdb app publish`. See [the publish reference](../README.md#publish-an-app)
-for DEV publication and private listings.
+managed by `lastdb app publish`.
 
 ## Rehearse the registry journey with agents
 
