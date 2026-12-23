@@ -65,6 +65,8 @@ pub(super) struct Applied {
     waited: bool,
     /// True when an owner stream paused earlier in this pass (`Wait` or `MissingBlob`).
     paused_earlier: bool,
+    /// True when a member file was unavailable and its entry was deferred to a later turn.
+    deferred: bool,
     /// The streams that wait at an entry this build does not understand.
     pub(super) held: Vec<hold::Held>,
     /// The LastDB versions the entries read carried, by stream (`versions`).
@@ -181,7 +183,14 @@ pub(super) async fn receive_for_restore(
     covered: &mut Option<(String, u64)>,
 ) -> ReceiveResult {
     *covered = None;
-    Box::pin(receive_inner(ctx, client, false, Some(covered))).await
+    let (streams, applied) = Box::pin(receive_inner(ctx, client, false, Some(covered))).await?;
+    let applied = match applied {
+        Ok(applied) if applied.deferred => {
+            Err("a member file remained deferred; the fresh restore is incomplete".into())
+        }
+        applied => applied,
+    };
+    Ok((streams, applied))
 }
 
 async fn receive_inner(
@@ -219,6 +228,7 @@ async fn receive_inner(
         total.through = total.through.max(pass.through);
         total.tip = total.tip.max(pass.tip);
         total.streams = pass.streams;
+        total.deferred |= pass.deferred;
         for one in pass.held {
             if !total.held.iter().any(|held| held.stream == one.stream) {
                 total.held.push(one);
@@ -286,6 +296,7 @@ async fn apply_entry(
                 DataStep::Applied => {}
                 DataStep::Stopped => return Ok(true),
                 DataStep::Deferred => {
+                    applied.deferred = true;
                     if cursor.reader.writer == ctx.owner_hex {
                         applied.paused_earlier = true;
                     }
