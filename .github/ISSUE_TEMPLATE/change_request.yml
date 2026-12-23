@@ -1,0 +1,25 @@
+name: Change request
+description: Something you want added or changed in LastDB, the SDKs or the docs. A maintainer opens the pull request.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Changes to LastDB come from the maintainers, so an issue is the way to ask for one ([CONTRIBUTING.md](https://github.com/EdgeVector/lastdb/blob/main/CONTRIBUTING.md)). Please leave out record data, keys, recovery phrases and tokens.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and what stops you or slows you down today.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: The change you want
+      description: What LastDB should do instead. A code snippet or a diff is welcome when it makes the point clearer.
+  - type: input
+    id: version
+    attributes:
+      label: LastDB version
+      description: Output of `lastdb --version`, if the request is about behavior you see today.
