@@ -112,7 +112,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/release/stable_plan.py gates --plan "$RUNNER_TEMP/stable-plan.json" --wait-seconds 5400
-      - uses: EdgeVector/.github/generated-evidence@d449647f04e8ff727484074a7ec23053bc2d6d7e
+      - uses: EdgeVector/.github/generated-evidence@57203e5f04bfdde888fbb632b57b2090101aee8b
         with:
           base: ${{ needs.plan.outputs.base }}
           head: ${{ needs.plan.outputs.source }}
