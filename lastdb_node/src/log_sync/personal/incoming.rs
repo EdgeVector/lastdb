@@ -65,7 +65,7 @@ pub(super) struct Applied {
     waited: bool,
     /// True when an owner stream paused earlier in this pass (`Wait` or `MissingBlob`).
     paused_earlier: bool,
-    /// True when a member file is still deferred in the latest pass.
+    /// True when a member file may remain deferred after the receive passes.
     deferred: bool,
     /// The streams that wait at an entry this build does not understand.
     pub(super) held: Vec<hold::Held>,
@@ -228,7 +228,11 @@ async fn receive_inner(
         total.through = total.through.max(pass.through);
         total.tip = total.tip.max(pass.tip);
         total.streams = pass.streams;
-        total.deferred = pass.deferred;
+        total.deferred = if pass.database_held() {
+            total.deferred || pass.deferred
+        } else {
+            pass.deferred
+        };
         for one in pass.held {
             if !total.held.iter().any(|held| held.stream == one.stream) {
                 total.held.push(one);
