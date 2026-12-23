@@ -376,7 +376,7 @@ pub struct StatusCloudSync {
     pub environment: Option<String>,
     pub captures_accepted: bool,
     pub payment_hold: bool,
-    #[serde(default = "sync_default")]
+    #[serde(default = "crate::absent::sync_enabled")]
     pub sync_enabled: bool,
     #[serde(default)]
     pub payment_failed: bool,
@@ -396,7 +396,4 @@ pub struct StatusCloudSync {
     pub databases: BTreeMap<String, StatusCloudSyncDatabase>,
     pub snapshot: StatusSnapshot,
     pub sweep: StatusSweep,
-}
-fn sync_default() -> bool {
-    true
 }

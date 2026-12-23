@@ -15,3 +15,8 @@ where
 {
     T::deserialize(deserializer).map(Some)
 }
+
+/// A node that predates the local sync preference omits `sync_enabled`: sync is on.
+pub(crate) fn sync_enabled() -> bool {
+    true
+}
