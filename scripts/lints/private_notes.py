@@ -26,7 +26,7 @@ RULES = (
     (
         "a particular machine or install",
         re.compile(
-            r"\balpha\s+(?:install|user)|\bthe\s+primary\s+and\b|\bno\s+primary\s+access\b",
+            r"\balpha\s+(?:install|user\b)|\bthe\s+primary\s+and\b|\bno\s+primary\s+access\b",
             re.IGNORECASE,
         ),
     ),
