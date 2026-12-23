@@ -185,6 +185,21 @@ fn payment_status(
     session: &CloudSession,
     json: bool,
 ) -> Result<(), String> {
+    let (parsed, account_id) = authenticated_account(session)?;
+    super::preference::report(
+        home,
+        data_dir_explicit,
+        &parsed,
+        account_id,
+        session.env.as_str(),
+        json,
+    );
+    Ok(())
+}
+
+pub(super) fn authenticated_account(
+    session: &CloudSession,
+) -> Result<(lastdb_cloud_api::auth::PaymentStatusResponse, String), String> {
     let (status, body) = crate::block_on(
         "payment status",
         exchange(
@@ -206,15 +221,7 @@ fn payment_status(
     {
         return Err("payment status returned a different account than this home's identity".into());
     }
-    super::preference::report(
-        home,
-        data_dir_explicit,
-        &parsed,
-        account_id,
-        session.env.as_str(),
-        json,
-    );
-    Ok(())
+    Ok((parsed, account_id))
 }
 
 fn payment_hosted_url<
