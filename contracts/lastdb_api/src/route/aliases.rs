@@ -1,10 +1,10 @@
 //! The old route paths a node still answers, each mapped onto the current path.
 //!
 //! A route path carries its contract version: `/app/v<APP_API_VERSION>/...` and
-//! `/api/v<API_VERSION>/...` (contracts/README.md, "Route paths carry the contract version").
+//! `/api/v<API_VERSION>/...` (decision-2026-12-15-route-path-version-equals-contract-version).
 //! Apps, SDKs and LastDB builds released before that send the same routes without the version
 //! segment. The node answers those paths as aliases of the current ones until move day is over
-//! for existing installs; then each alias is deleted
+//! for the primary and the alpha install; then each alias is deleted
 //! (`docs/home-format-change.md`). An alias is never a new route and never another version.
 //! `scripts/ci/route_versions.py` reads this list: it is the only place an unversioned or
 //! older route prefix may appear.
@@ -28,7 +28,7 @@ pub struct RouteAlias {
 }
 
 const AFTER_MOVE_DAY: &str =
-    "after existing installs have moved homes (docs/home-format-change.md)";
+    "after the primary and the alpha install have moved homes (docs/home-format-change.md)";
 
 /// Every alias the node serves, in the order the router tries them.
 pub const ROUTE_ALIASES: &[RouteAlias] = &[

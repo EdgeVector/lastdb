@@ -54,7 +54,7 @@ macro_rules! app_path {
 /// methods check it before administrative calls. App clients check [`APP_API_VERSION`] only.
 /// Every owner route is under [`OWNER_PREFIX`].
 ///
-/// It was reset to 1 on 2026-12-15, when route paths began to carry the contract version:
+/// It was reset to 1 on 2026-12-15 (decision-2026-12-15-route-path-version-equals-contract-version):
 /// before then it rose on every change, additions included, and reached 72. A daemon of that
 /// era serves no versioned owner path, so a small number never matches one of them. The
 /// pre-freeze batch raised it to 2 once, with APP_API_VERSION 6.
