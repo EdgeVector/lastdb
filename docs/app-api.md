@@ -289,7 +289,6 @@ write that names `created_by` or `updated_by` inside `record` is refused.
 
 ## Write
 
-For a partial edit, see [SDK changes and examples](sdk-changes.md).
 The `update` helper sends a standard `replace` with the original revision.
 The three operations below remain the same.
 

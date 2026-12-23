@@ -19,10 +19,9 @@ at the top of `CLAUDE.md` and the app API contract in `docs/app-api.md`. If a
 code comment disagrees with them, they win; fix the comment.
 
 `docs/app-api.md` is the app
-API contract. `docs/home-format.md` describes the current home on disk as
-built: the files, the rows, and what travels in a snapshot. Update it in the
-same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
-removed page with `git show 13a2cf188:<path>`.
+API contract. This repository keeps only documents that CI checks or that the product or a
+contract names. Design documents and notes do not live here. Read a
+removed page with `git show 13a2cf188:<path>` or `git show e9d0c713a:<path>`.
 
 Public text in this repository does not name people, private records, or particular
 machines or installs: state the rule itself. The required `generated-evidence` check
@@ -36,14 +35,14 @@ public repository. Wire contracts and design docs enter it only when approved fo
 ## Signed log and sharing (cloud API v3)
 
 The unsigned mutation log, proposal log, and snapshot path are retired.
-Read `docs/designs/cloud-api.md` and `docs/designs/relay-protocol.md` before
+Read `docs/designs/relay-protocol.md` before
 changing sync, AcceptEntry, or relay code. Grants live only as signed chain
 entries; relays gate access from publisher-signed grant entries (and list a writer's device streams with `log/streams`, gated like an all-devices `log/read`). The personal database has a snapshot: the native files of the store plus a publisher-signed `snapshot` entry on its own stream (`docs/designs/relay-protocol.md`); the old cloud snapshot is gone. DEV proofs run in
 `.github/workflows/log-sync-proofs.yml` against in-repo `reference_relay`.
 
 ### Reference relay ceiling
 
-`reference_relay` (see `reference_relay/README.md`) is strictly a single-process,
+`reference_relay` is strictly a single-process,
 local-filesystem harness for `lastdb dev` and isolated CI proofs. Never add
 multi-tenant auth, billing/eligibility, durable cloud object-store backends
 (S3/R2), horizontal scaling, or fleet GC to `reference_relay`. Those belong to
@@ -379,8 +378,7 @@ owner signs its own stream with the one node key, every payload is sealed before
 streams. The signed entries come from the spool of accepted writes (each commit lands there before the caller is told), and the
 entries of the other devices are applied through the store's last-writer stamp, with one head row for each stream in the store. The
 order value of an entry is the time of the commit; the later edit wins. The relay copy is the backup, and reading it is how a second
-device or a restore catches up (`docs/designs/personal-database-signed-log.md`,
-`docs/designs/signed-log-on-local-machinery.md`). A home captures into the spool exactly when something sends it: keep it that way.
+device or a restore catches up. A home captures into the spool exactly when something sends it: keep it that way.
 A snapshot is the checkpoint: a restore installs the newest one and reads each stream after its position. A home that held data before it began to sync keeps a copy of its files as it starts, publishes that copy as its first snapshot, and sends no spool entry before that snapshot is named. The files are the store's own, already encrypted, and are never sealed again. No dual readers, feature flags, or migration paths.
 
 The image already has Rust (`rust-toolchain.toml`, 1.96.1) and Node 22.

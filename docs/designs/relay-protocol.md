@@ -4,14 +4,6 @@ Status: built. The reference relay in this repository and the LastDB Cloud relay
 (DEV and PROD) serve it. First written as a design on 2026-11-19; `log.streams`,
 the `snapshot` entry and `log.trim` were added on 2026-11-22 and 2026-11-23, `blob.list`
 and `blob.drop` on 2026-11-24.
-Companion to `docs/designs/cloud-api.md`. What a node keeps on disk is in
-`docs/home-format.md`.
-
-Proposed extension: [publisher-online invitations](publisher-online-invites.md)
-keeps ordinary owner-signed grants and adds the People/VectorPlace link
-flow, with LastDB Cloud carrying encrypted requests and responses. The earlier
-[offline admission proposal](offline-single-use-invites.md) is withdrawn.
-The replacement is a review draft, not implemented behavior.
 
 > **Non-normative behavioral guide.** The canonical wire contract lives in code under
 > `contracts/relay_protocol` and `contracts/mutation_log` (current revision: `1.7`).
@@ -69,7 +61,7 @@ reads the entry only when a `log.trim` names it.
 **What the relay can read.** In a personal database and in a shared database
 every `data` and `schema` payload is sealed with the database read key before
 it is signed, and a member's proposal is sealed to the owner's node key
-instead (`cloud-api.md`, "Proposals are sealed to the owner"). The relay sees
+instead. The relay sees
 the count, sizes and times of entries, and the fixed namespace `sealed`. Grant, creation, heads and relays metadata stay
 signed plaintext so the relay can gate without opening content.
 
@@ -220,8 +212,7 @@ unsigned/anonymous access. There is no unsigned public path.
 proposals included. Nodes need them: a owner entry that incorporates or
 declines a proposal cites it in `seen`, and a node holds that entry until
 it has the proposal. A proposal is sealed to the owner's node key, so other
-members see only that it exists, when, and its size (`cloud-api.md`,
-"Proposals are sealed to the owner").
+members see only that it exists, when, and its size.
 
 **What the relay verifies.** Two things, and no more:
 
@@ -368,8 +359,7 @@ so far, never an error that loses them. The caller adds the counts of every 200 
 
 The node calls it after each snapshot it publishes, naming **that snapshot**, so the
 relay keeps one snapshot with everything after its positions. A device that has not
-read up to those positions when the snapshot is named is behind the trim. See
-`signed-log-on-local-machinery.md`, sections 14 and 16.
+read up to those positions when the snapshot is named is behind the trim.
 
 ### Log segments
 
@@ -658,8 +648,7 @@ a larger object would need multipart, which the protocol does not define). A rel
 have to name it. The reference relay has no limit by default; `reference_relay --max-blob-bytes N`
 sets one and gives the same answer, so a client can be proved against it. A client that meets
 this answer for a file with a length above zero must not retry in a tight loop, and must say
-which file and how large it is. The node does this for snapshot files (see
-`signed-log-on-local-machinery.md`, section 12) and does not split a file.
+which file and how large it is. The node does this for snapshot files and does not split a file.
 
 ### `blob.list` / `blob.drop`
 
@@ -1054,7 +1043,7 @@ schemas stay fixed, including their optional fields and error codes.
 
 ## CI conformance
 
-Same scenarios as `cloud-api.md` against LastDB Cloud and the in-repo reference
+The same scenarios run against LastDB Cloud and the in-repo reference
 relay, including failover, fork/withhold, bootstrap via bundles, restore-
 from-start, the bundle few-hundred-MB under-a-minute upload/restore check,
 **non-grantee append refused (403)**, and **append refused (403) once a

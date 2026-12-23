@@ -110,8 +110,6 @@ From now on:
 - While LastDB is alpha, a change may still break you in other ways. The
   promise is the notice, not that nothing will change.
 
-Your own apps follow [app versioning](app-versioning.md) for their releases.
-
 ## Reporting a problem
 
 If a stable upgrade changes your data in a way this page says it will not, or an

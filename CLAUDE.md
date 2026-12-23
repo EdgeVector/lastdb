@@ -101,9 +101,7 @@ Benchmarks:
 - Any settled database checkpoint above 1.5× the total record bytes (report field
   `stored_record_bytes`) blocks `benchmark-complete` and merge after one size pass.
 - Each suite compares the exact base and candidate commits on one GitHub machine.
-  Disk/delete checks run independently from speed benchmarks. Read
-  `scripts/benchmarks/README.md` for the standard and nightly recipes, artifact
-  contents, and measurement limits.
+  Disk/delete checks run independently from speed benchmarks.
 
 Open PRs against `main` on GitHub. Fix failures through source commits. After
 you publish or update a PR, read its comments, reviews, and CI results, fix what
@@ -119,7 +117,7 @@ workflow runs live DEV checks on accepted main.
 
 ### Reference relay ceiling
 
-`reference_relay` (`reference_relay/README.md`) is strictly a single-process,
+`reference_relay` is strictly a single-process,
 local-filesystem harness for `lastdb dev` and isolated CI proofs. Never add
 multi-tenant auth, billing/eligibility, durable cloud object-store backends
 (S3/R2), horizontal scaling, or fleet GC to `reference_relay`. Those belong to
@@ -198,12 +196,11 @@ their clean core memory publication before the ack. No collection timer delays t
   `fold_db/crates/model/src/keys.rs`. A local write has the 64 KiB record cap
   (`MAX_RECORD_BYTES`). A growing list is one record per entry in a HashRange
   schema; large bytes go in a file blob.
-- **Docs.** `docs/app-api.md` explains the app API contract (`contracts/lastdb_api`). `docs/home-format.md`
-  describes the current home on disk as built: the files, the rows, and what
-  travels in a snapshot. Update it in the same PR as a change to the home.
-  `docs/designs/` keeps designs for work in progress. Read a removed page with
-  `git show 13a2cf188:<path>`.
+- **Docs.** `docs/app-api.md` explains the app API contract (`contracts/lastdb_api`). This repository
+  keeps only documents that CI checks or that the product or a contract names.
+  Design documents and notes do not live here. Read a removed page with
+  `git show 13a2cf188:<path>` or `git show e9d0c713a:<path>`.
 
 Unshipped protocol drafts, spikes, and pre-activation cloud designs stay out of
-this public repository. Wire contracts and design docs enter it only when
-approved for `lastdb_node` implementation.
+this public repository. Wire contracts enter it only when approved for
+`lastdb_node` implementation.

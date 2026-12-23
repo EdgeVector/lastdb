@@ -3,7 +3,7 @@
 An owner device decides a proposal with one rule (`mutation_log::proposal_may_write`): a `submit`
 member may create a record and change one it created, and the record must be in the state the
 proposal expects. A member's device runs the same rule on its own proposal before it signs it, from
-what its replica holds (docs/designs/acceptance-rules.md, section 3a). A change the owner would not
+what its replica holds. A change the owner would not
 accept is refused at once, with the reason, and is never sent. A change that passes is sent, and the
 owner decides it as before. A `write` grant publishes directly on the member's own stream.
 
