@@ -20,7 +20,7 @@ _SCRIPTS = str(Path(__file__).resolve().parents[1])
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
-from harness import file_sha256  # noqa: E402
+from harness import app_api_version, file_sha256  # noqa: E402
 from macos_sign import apple_credentials, developer_id_sign  # noqa: E402
 
 # Apple silicon only (Tom, 2026-11-29): the Homebrew formula and the primary use only this
@@ -124,18 +124,6 @@ def manifest_signing(target, signing):
     return signing
 
 
-def build_app_api_version():
-    """`APP_API_VERSION` of the checkout that is being built, read from its contract snapshot."""
-    lib = str(Path(__file__).resolve().parents[1] / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    import lastdb_contract
-    value = lastdb_contract.APP_API_VERSION
-    if type(value) is not int or value <= 0:
-        raise ValueError("The contract snapshot names no app API version")
-    return value
-
-
 def package_bundle(target, bin_dir, out_dir, git_oid, version, epoch, *, nightly_only=False,
                    signing="developer-id", dev_only=False):
     if not re.fullmatch(r"[0-9a-f]{40}", git_oid):
@@ -164,7 +152,7 @@ def package_bundle(target, bin_dir, out_dir, git_oid, version, epoch, *, nightly
         "source_git_oid": git_oid, "version": version,
         # The app API of this build, from the contract snapshot of the same checkout. The node
         # release list copies it into the release's entry (node_list_release.build_entry).
-        "app_api_version": build_app_api_version(),
+        "app_api_version": app_api_version(),
         "artifact": {"file": archive.name, "sha256": digest(archive), "size": archive.stat().st_size},
         "binaries": binaries, "platform": {"os": system, "arch": architecture},
         "build_host": {"system": platform.system(), "release": platform.release(), "machine": platform.machine()},

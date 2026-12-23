@@ -212,6 +212,14 @@ def _contract():
     return lastdb_contract
 
 
+def app_api_version():
+    """`APP_API_VERSION` of this checkout, from its contract snapshot."""
+    value = _contract().APP_API_VERSION
+    if type(value) is not int or value <= 0:
+        raise ValueError("The contract snapshot names no app API version")
+    return value
+
+
 def marker_format(marker):
     """The writer format of a home marker read as text, or None."""
     if marker is None:
