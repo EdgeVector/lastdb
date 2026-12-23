@@ -103,9 +103,9 @@ disposable node is removed afterward.
 
 The published pins below speak App API 6 and Owner API 2.
 
-If you are moving from 7.9.0 to 7.10.0, read the [SDK upgrade notes](sdk-changes.md).
-They show how to edit a note without losing fields a newer app added, and
-which record numbers can now cause a read or write to fail.
+Before you move to a newer SDK, read the [SDK upgrade notes](sdk-changes.md)
+for every release after the one you use now. They say what changed for apps and
+what to do about it.
 
 Keep the dependency pin and lockfile in the app checkout. SDKs have independent
 semantic versions. Build Rust's non-exhaustive types with `new`. Read the
