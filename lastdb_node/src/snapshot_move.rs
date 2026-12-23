@@ -1,7 +1,7 @@
 //! Move the installed snapshot of a database into the place of its store.
 //!
 //! A database that is behind what the relay kept takes the newest snapshot in place of its
-//! store (`log_sync` catch-up, `docs/designs/catch-up-at-startup.md`). The snapshot's files are
+//! store (`log_sync` catch-up). The snapshot's files are
 //! installed in a folder beside the store ([`staging_of`]). They move into the store only while
 //! no store is open on it: every place that opens a store calls [`move_in`] first. It is the
 //! one way a snapshot replaces a store, for the personal database, a shared database this node

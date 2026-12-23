@@ -6,7 +6,7 @@
 //! and keeps its own stream: it is the same home and the same device, it signs on from its own
 //! position, and the entries it has not sent are still queued, with the bytes and the numbers
 //! they were signed with. It is the same for a device that fell behind, a new owner device and
-//! a new member. The design is `docs/designs/catch-up-at-startup.md`.
+//! a new member.
 //!
 //! Every database takes these steps, with this code: the personal database, a shared database
 //! this node owns and one it received. The entry of the database in the table of the node

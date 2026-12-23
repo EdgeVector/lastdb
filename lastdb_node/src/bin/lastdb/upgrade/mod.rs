@@ -1,7 +1,6 @@
-//! `lastdb upgrade` and `lastdb service`: LastDB updates itself. The formats and the
-//! exit codes are `docs/designs/node-self-update.md`; the steps are section 8 of the
-//! design. This module owns "switch this host safely". The release pipeline owns
-//! "is this build good", and the daemon owns "can this build open this home".
+//! `lastdb upgrade` and `lastdb service`: LastDB updates itself. This module owns
+//! "switch this host safely". The release pipeline owns "is this build good", and the
+//! daemon owns "can this build open this home".
 
 mod accepted_home;
 mod apps;
