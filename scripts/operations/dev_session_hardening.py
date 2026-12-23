@@ -217,7 +217,7 @@ def _verify_access_widened_auto_upgrade(source, directory, prefix, exec_node, h_
         write_catalog(h_index, catalog, api, seq, [ew], [e1, e2, ew])
         seq += 1
         # An installed app's upgrade applies on its own, even when it widens
-        # access (Tom, 2026-12-11). The background poll must not pause on it.
+        # access. The background poll must not pause on it.
         run(source, *prefix, "exec", "owner", "--", "/usr/bin/env", "LASTDB_APP_REGISTRY_POLL=1",
             "lastdb", "app", "upgrade", CONSENT_APP, "--env", "prod", "--channel", "next",
             "--index", str(h_index), "--json")

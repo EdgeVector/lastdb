@@ -1,6 +1,6 @@
 """Two-level Declaration -> Schema superset proof over apps.sock (/app/x/databases).
 
-Proves Tom's approved Declaration (by hash) -> Schema superset (by name) model:
+Proves the Declaration (by hash) -> Schema superset (by name) model:
 1. App A declares `superset-a/Item` with `{a, b (alternate_key)}`.
 2. App B (cross-namespace on apps.sock with `databases` extension) declares
    `superset-a/Item` with `{a, c (sorted)}` -> merges into superset `{a, b, c}`,

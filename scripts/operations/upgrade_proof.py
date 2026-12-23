@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """A home written and connected by the previous published build continues on the build under test.
 
-Every future upgrade of a primary node is this: the home that the PREVIOUS build made and wrote
+Every future upgrade of an installed node is this: the home that the PREVIOUS build made and wrote
 goes on with the NEW build. The other proofs start from an empty home made by the build under
 test, so none of them reads a file that an older build wrote. This one does.
 
 The previous build is the newest published, non-draft `nightly-*` release of EdgeVector/lastdb
 that has `lastdb-aarch64-apple-darwin.tar.gz` and was not built from the commit under test. Apple
-silicon is the one release target (Tom, 2026-11-29), so the proof runs on a macOS arm64 runner.
+silicon is the one release target, so the proof runs on a macOS arm64 runner.
 Its tarball is checked against `SHA256SUMS.txt` and its binaries against the manifest. The tag,
 its source commit and its version are printed and go to the job summary. Real processes only:
 the two builds' `lastdbd` and `lastdb`, and the `reference_relay` built from the source under test.

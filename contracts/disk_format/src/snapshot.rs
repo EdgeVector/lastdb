@@ -1,9 +1,8 @@
 //! The snapshot format: what a snapshot holds and what a reader does with each part.
 //!
 //! A snapshot is the store files of one database at one moment, uploaded byte for byte and
-//! named by one signed `log.snapshot` change (decision
-//! `decision-2026-12-14-lastdb-snapshot-format-locked-as-is-byte-for-byte-upload`; definition
-//! `design-lastdb-snapshot-format-definition-20261214`). The bytes of its files are defined by
+//! named by one signed `log.snapshot` change. The format is locked as it is. The bytes of its
+//! files are defined by
 //! the other modules of this crate (`binary`, `crypto`, `kv`, `layout`, `versions`). This
 //! module adds the two tables that say how a reader treats them:
 //!

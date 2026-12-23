@@ -24,7 +24,7 @@ from nightly_gates import RELEASE_GATE_WAIT_SECONDS, choose_source, wait_gates
 from nightly_plan import _capture
 from stable_tap import TAP, api
 
-# The one shipped target (the Homebrew formula and the primary). The smoke test runs
+# The one shipped target (the Homebrew formula). The smoke test runs
 # this bundle, so the tested bytes are the bytes Homebrew installs.
 TARGET = "aarch64-apple-darwin"
 
@@ -66,7 +66,7 @@ def make(output):
     off_week = event == "schedule" and not cadence_due(datetime.now(timezone.utc).date())
     if publish and not off_week and STABLE_HOLD.exists():
         raise SystemExit("Stable release held: scripts/release/stable-hold.txt exists. "
-                         "Stable releases are held until move day for the unified protocol (Tom's call). "
+                         "Stable releases are held until move day for the unified protocol. "
                          "Nightly and next are not affected. Lift it by deleting that file in a PR to main.\n\n"
                          + STABLE_HOLD.read_text())
     if publish and not off_week:
@@ -123,7 +123,7 @@ def verify_signature(directory, signing):
 
 
 def smoke_release(plan_path, bundles, output):
-    """Run the shipped Mac bundle once and fail fast. It replaces the one-hour window (Tom, 2026-11-29)."""
+    """Run the shipped Mac bundle once and fail fast. It replaces the one-hour window."""
     from harness import HOME_FORMAT
     from nightly_package import digest, document, validate_bundle
     from nightly_probe import OwnedNode, operations, unpack

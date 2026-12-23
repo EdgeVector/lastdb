@@ -2,7 +2,7 @@
 
 The caller builds a CI-only CLI with the ephemeral catalog key pinned, just as
 dev_session_quickstart.py does. Every source, identity and node belongs to this
-operation. No cloud endpoint or primary data is used.
+operation. No cloud endpoint and no data from a real home is used.
 """
 
 import argparse

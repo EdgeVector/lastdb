@@ -10,7 +10,7 @@ Nothing new is added to the relay protocol. Every device signs with the same nod
 
 ## 2. Why it is needed
 
-On lastdb main (9f642e0f) the node signs entries only for a shareable database. A personal database gets no birth, its writes are not signed, and nothing reaches the relay. The old snapshot backup is removed. So main has no cloud backup for personal data, and the primary cannot move to it.
+On lastdb main (9f642e0f) the node signs entries only for a shareable database. A personal database gets no birth, its writes are not signed, and nothing reaches the relay. The old snapshot backup is removed. So main has no cloud backup for personal data, and an existing install cannot move to it.
 
 ## 3. Identity
 
@@ -66,9 +66,9 @@ The personal database holds the list of the owner's other databases (id, name, k
 
 A file blob is sealed and uploaded before the entry that names it. A device that applies the entry fetches the blob, checks it against the marker in the body, and commits the file with the record.
 
-## 9. Existing records and the primary
+## 9. Existing records and existing homes
 
-No conversion code. The primary moves once, by a manual copy: a fresh home on the new build, then every schema's keys are listed from the old node and its records are read in batches and written to the new node through the normal write call. The new node signs and seals them as it would any write, one entry for each write.
+No conversion code. An existing home moves once, by a manual copy: a fresh home on the new build, then every schema's keys are listed from the old node and its records are read in batches and written to the new node through the normal write call. The new node signs and seals them as it would any write, one entry for each write.
 
 ## 10. Costs and limits
 
@@ -90,7 +90,7 @@ No conversion code. The primary moves once, by a manual copy: a fresh home on th
 
 1. Core: derived personal id, sign and seal personal writes, read the owner's other devices, restore and join from the phrase, CI proof items 1 to 6.
 2. Files and the list of owned databases, CI proof item 7.
-3. The copy of the primary and the move, with a restore proof of the new home before the old one is retired.
+3. The copy of each existing home and the move, with a restore proof of the new home before the old one is retired.
 
 ## 13. What is built
 

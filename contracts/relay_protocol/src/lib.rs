@@ -17,8 +17,7 @@
 //! (`/relay/v5/`). A request object refuses unknown fields; an answer, a stored row and a
 //! segment reference read tolerantly: a reader ignores a field it does not know, and skips a
 //! `log.read` item of a kind it does not know. So the contract only grows: a later relay may add
-//! a field to an answer, and an older node reads on (decision
-//! `decision-2026-12-14-lastdb-freeze-once-additive-only-tolerant-readers`). A relay answers a
+//! a field to an answer, and an older node reads on. A relay answers a
 //! request that names another protocol with 426 `upgrade_required`. The protocols before the
 //! unified protocol (1 to 4) are gone from this crate.
 //!

@@ -121,7 +121,7 @@ jobs:
     name: build (${{ matrix.target }})
     needs: plan
     if: needs.plan.outputs.skip != 'true'
-    # Apple silicon only (Tom, 2026-11-29): the Homebrew formula and the primary use only this target.
+    # Apple silicon only: the Homebrew formula uses only this target.
     strategy:
       fail-fast: false
       matrix:
@@ -294,7 +294,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          echo 'The stable smoke test uses only a fresh generated CI home. The primary stays unchanged.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'The stable smoke test uses only a fresh generated CI home. No real home is touched.' >> "$GITHUB_STEP_SUMMARY"
           echo 'It runs the app contract conformance check on the shipped bundle: every promised behavior of one node, with the sample app of this repository. The shared database behaviors need a relay; the App contract conformance job of ci-required proves them on the source commit.' >> "$GITHUB_STEP_SUMMARY"
           if [ "$EVENT_NAME" = pull_request ]; then
             echo 'PR preview: the same smoke test on the ad-hoc signed bundle; not eligible for publication.' >> "$GITHUB_STEP_SUMMARY"

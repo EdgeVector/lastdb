@@ -4,8 +4,8 @@
 The app contract is the only thing LastDB and an app share: the shape of the app API (the
 OpenAPI snapshot) and the behaviors of `APP_BEHAVIORS` in contracts/lastdb_api/src/behaviors.rs.
 LastDB proves the behaviors here, on every build, with code of this repository only. An app
-proves itself on a released LastDB in its own repository. LastDB CI installs no registry app
-(Tom, 2026-12-07), so this check is what stands between a change and the apps.
+proves itself on a released LastDB in its own repository. LastDB CI installs no registry app,
+so this check is what stands between a change and the apps.
 
 One node on a fresh generated home. A sample app is installed the way `lastdb app install`
 does it on the owner socket: its grant (POST /api/apps/register) and each schema of its
@@ -37,7 +37,7 @@ on a build that passed this check, add the missing behavior and its case. Do not
   --relay-url/--relay-data/--all        with --daemon/--cli: also the `shared-` behaviors, on that relay
   --bundle/--manifest/--version/--source  the packaged release bundle (nightly and stable)
 
-Synthetic data only. No primary access, no cloud, no registry, no app repository.
+Synthetic data only. No real home is read, no cloud, no registry, no app repository.
 """
 import argparse
 import json

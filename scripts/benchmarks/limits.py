@@ -1,4 +1,4 @@
-"""Absolute response-time limits for the candidate (Tom, 2026-11-25).
+"""Absolute response-time limits for the candidate.
 
 Each limit applies to the candidate's median across pairs, in milliseconds. A first-pass breach
 starts the automatic confirmation pass; a breach of the same case and measure in both complete

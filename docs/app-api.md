@@ -11,8 +11,7 @@ documents from it and keeps them byte for byte in
 (the owner routes). This page explains the behavior behind those types. Where it
 and the code differ, the code wins.
 
-Requests are strict and replies are open
-(decision-2026-12-14-lastdb-freeze-once-additive-only-tolerant-readers):
+Requests are strict and replies are open:
 
 - A request object is closed. A request with a member the type does not name is
   refused with `400 unknown_fields`.
@@ -46,8 +45,7 @@ Versions:
 | `APP_API_VERSION` | 6 | The version of the app contract (`/app/v6/read`, `/app/v6/write`, the extension mechanism). An app declares it as `app_api_version` in `lastdb-app.json`; a node registers no app that declares another version. It is the only version an app client checks. |
 
 App API 6 and owner API 2 are one pre-freeze batch: every change before the contract
-freeze raises each version once, not once per change
-(decision-2026-12-15-route-path-version-equals-contract-version). The batch makes replies
+freeze raises each version once, not once per change. The batch makes replies
 open, gives the error envelope one `retryable` and `retry_after_ms` with a `kind`-tagged
 detail, and holds the other pre-freeze changes listed in this document. A route path
 carries its version: `/app/v6/...` on the app socket and `/api/v2/...` on the owner socket.

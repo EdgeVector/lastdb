@@ -81,7 +81,7 @@ def exercise(cli, source):
         dev("stop", "owner")
         if subprocess.run([cli, "dev", "exec", "owner", "--", "true"]).returncode == 0:
             raise RuntimeError("exec reached an offline owner")
-        # Org writers hold `write`: they publish directly on their own stream (Tom, 2026-12-03).
+        # Org writers hold `write`: they publish directly on their own stream.
         applied = app("writer", "write")
         if applied.get("status") != "applied":
             raise RuntimeError(f"an offline writer write was not applied: {applied!r}")

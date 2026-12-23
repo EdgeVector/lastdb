@@ -27,7 +27,7 @@ from node_updater_host import (Fail, Host, KEY, SCHEMA, call, read_record, requi
 from upgrade_cross_format import prove_cross_format  # noqa: E402
 
 FORMAT_MANIFEST = Path(__file__).resolve().parents[2] / "contracts/snapshots/disk-format.manifest.json"
-# The pin is the nightly the primary ran when the strict contract landed: its upgrader checks
+# The pin is the nightly the maintainers' node ran when the strict contract landed: its upgrader checks
 # owner.sock, the only socket a strict-contract daemon serves.
 PIN = {
     "source": "f42f42d8da9cb43b9ddfb25d4a7b84fd3811f90c",

@@ -4,7 +4,7 @@
 The upgrade_apps_proof installs a sample app: one schema with one field marked as an alternate
 key, a shell launcher and a probe. The app is written and signed by `publish_sample_app`, then
 installed with real `lastdb app install` through a signed local registry folder. No registry
-app is installed and no registry is read (Tom, 2026-12-07: LastDB CI installs no apps).
+app is installed and no registry is read: LastDB CI installs no apps.
 """
 import json
 from pathlib import Path

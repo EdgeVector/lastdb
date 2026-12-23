@@ -5,8 +5,7 @@ member may create a record and change one it created, and the record must be in 
 proposal expects. A member's device runs the same rule on its own proposal before it signs it, from
 what its replica holds (docs/designs/acceptance-rules.md, section 3a). A change the owner would not
 accept is refused at once, with the reason, and is never sent. A change that passes is sent, and the
-owner decides it as before. A `write` grant publishes directly on the member's own stream (Tom,
-2026-12-03).
+owner decides it as before. A `write` grant publishes directly on the member's own stream.
 
 A and B hold `submit` here.
 

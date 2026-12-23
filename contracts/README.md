@@ -78,8 +78,7 @@ one declaration. Both paths retain their operation IDs and database selection ru
 
 ## Route paths carry the contract version
 
-Tom, 2026-12-15: "I don't want the route version and the API version to disagree."
-(decision-2026-12-15-route-path-version-equals-contract-version). Each route prefix is built
+The version in a route path and the version of its contract never disagree. Each route prefix is built
 from its contract's version, which is written once, in a macro of the contract crate:
 
 | Contract | Prefix | Written in |

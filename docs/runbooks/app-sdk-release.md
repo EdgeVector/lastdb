@@ -11,8 +11,8 @@ The SDKs speak exactly one `app_api_version` and carry no supported range.
 `Client.checkVersion` /
 `check_version` refuses a node whose `app_api_version` differs; administrative methods
 separately require the matching owner `api_version` except for health and
-version discovery. The SDKs have their own semver, apart from `APP_API_VERSION`
-(decision-2026-12-15-pre-freeze-contract-fixes-all-approved, D4): a rise of the app or the
+version discovery. The SDKs have their own semver, apart from `APP_API_VERSION`:
+a rise of the app or the
 owner API version is a new major, any other contract change is a new minor, and a breaking
 change of the Rust types alone (6.0.0 made every contract type `#[non_exhaustive]`) is chosen
 by hand as a new major. Both clients use

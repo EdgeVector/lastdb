@@ -5,7 +5,7 @@ milestone M0:
 the formats and interfaces that the later milestones build against.
 
 **Built through M7 (2026-11-28).** Every section below is built as written. The maintainers'
-primary node runs on `lastdb upgrade` with `auto = "apply"` on nightly since 2026-11-28 (lastdb #1944,
+node runs on `lastdb upgrade` with `auto = "apply"` on nightly since 2026-11-28 (lastdb #1944,
 #1948, #1950, #1951, #1952 and #1953 fixed what the first real runs found). A change is
 proven by running it, not by waiting for the window: widen `window` for one run, start the
 update check, and read `lastdb upgrade --status` and `<home>/upgrade/history.jsonl`.

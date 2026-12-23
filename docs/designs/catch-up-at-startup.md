@@ -249,7 +249,7 @@ When a sync turn finds a missing range covered by a verified snapshot, the progr
 Why the program re-launches itself and does not exit and wait to be started:
 
 - On a Mac the system does not always start an exited service again. The upgrade of 2026-11-29
-  left the primary stopped that way, and `lastdb upgrade` works around it by starting the program
+  left a node stopped that way, and `lastdb upgrade` works around it by starting the program
   from outside.
 - A program started by hand, or by the CI harness, has nothing to start it again.
 - To the system a re-launch in place is the same running program.

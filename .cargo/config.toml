@@ -1,13 +1,9 @@
-# Disable incremental compilation for all fold builds.
+# Disable incremental compilation for all builds of this workspace.
 #
-# The dogfood/kanban agent fleet builds dozens of branch variants into a
-# single shared `target/` dir. Incremental-compilation dirs grew to ~29 GB
-# of pure rebuild cache that is useless for the fleet's one-shot builds and
-# is never garbage-collected by cargo. sccache (configured globally as the
-# rustc-wrapper) still caches actual compilation across builds, so turning
-# incremental off costs little build time while removing the whole bucket.
-#
-# Context: project_disk_shared_fold_target memory / machine-hygiene skill.
+# Many branches built into one shared `target/` dir grew ~29 GB of
+# incremental-compilation cache, which cargo never garbage-collects and
+# one-shot builds never reuse. A compiler cache such as sccache, set as
+# your `rustc-wrapper`, still caches compilation across builds.
 [build]
 incremental = false
 
@@ -16,8 +12,7 @@ incremental = false
 # A debug build inlines nothing, so the node's route futures are far larger on
 # the stack than in release. Threads that take the platform default (2 MiB)
 # abort outright. The debug-built `lastdbd` died on its first `/api/status`
-# this way (brain
-# `papercut-lastdbd-uds-worker-stack-overflow-on-debug-status`). The node's own
+# this way. The node's own
 # UDS workers now set an explicit `stack_size`; this covers every other thread
 # a debug `cargo run` spawns.
 #

@@ -439,7 +439,7 @@ jobs:
             --base "$base" \
             --generated-dir "$RUNNER_TEMP/contracts"
           # The version in each route path is the version of its contract, and an addition
-          # keeps the version (decision-2026-12-15-route-path-version-equals-contract-version).
+          # keeps the version (contracts/README.md, "Route paths carry the contract version").
           python3 scripts/ci/route_versions.py --base "$base"
 
   alternate_keys:

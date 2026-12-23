@@ -154,7 +154,7 @@ pub(super) fn start_command(label: &str) -> String {
 /// `KeepAlive` are not demand, and while launchd holds the GUI domain in on-demand-only
 /// mode (it does so overnight on an idle Mac, inside the upgrade window) it logs
 /// "pending spawn, domain in on-demand-only mode" and never starts the process. The
-/// 2026-11-29 auto upgrade left the primary stopped that way, for the new build and
+/// 2026-11-29 auto upgrade left a node stopped that way, for the new build and
 /// then for the old one. `kickstart` is demand, so launchd spawns at once. It has no
 /// `-k`: a job that already runs keeps its process, nothing is killed.
 pub(super) fn start(label: &str) -> Result<(), String> {

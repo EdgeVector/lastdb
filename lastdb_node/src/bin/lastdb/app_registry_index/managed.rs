@@ -192,8 +192,7 @@ pub(super) fn stage_version(
         return Err("install manifest changed since the plan was resolved".into());
     }
     // Only a first install waits for the person. An installed app upgrades,
-    // and changes its install steps, access and followers, on its own
-    // (Tom, 2026-12-11).
+    // and changes its install steps, access and followers, on its own.
     if prior.is_none() && !opts.accept_install {
         print_install_consent(
             &plan,

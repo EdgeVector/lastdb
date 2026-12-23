@@ -3,8 +3,8 @@ name: Upgrade proof
 # `lastdb upgrade` must roll back from a build that breaks the home or an app installed
 # on it. Required on every PR and main push through ci-required, which the nightly and
 # the stable release wait for. Builds LastDB in CI and runs on fresh generated homes.
-# Synthetic data only. No primary access. Apple silicon, the one shipped target.
-# LastDB CI does not install or run the apps of the registry (Tom, 2026-12-07): each
+# Synthetic data only. No real home is read. Apple silicon, the one shipped target.
+# LastDB CI does not install or run the apps of the registry: each
 # app proves itself on a LastDB build in its own repository. The app that this proof
 # installs is a sample app that scripts/operations/upgrade_proof_sample_app.py writes
 # and signs into a local registry folder. No registry and no app repository is read.

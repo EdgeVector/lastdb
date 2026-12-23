@@ -1,7 +1,7 @@
 name: Schema advisor CLI proof
 
 # Sign the sample app, release lists and ranks in a temporary directory.
-# The built CLI verifies them with a fresh DEV key. No live registry or primary data.
+# The built CLI verifies them with a fresh DEV key. No live registry and no data from a real home.
 on:
   workflow_call:
 

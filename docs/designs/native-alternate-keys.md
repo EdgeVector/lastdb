@@ -40,7 +40,7 @@ records by status, goals by parent.
 
 The sidecar's cost showed on 2026-11-30: lastdb #2043 removed the native index before any app
 had moved to the sidecar, and the next nightly broke the list commands of several installed
-apps (`brain list`, `papercut list`) on the primary. Nothing in the sidecar builds a key until an app asks, so a
+apps (`brain list`, `papercut list`) on the maintainers' node. Nothing in the sidecar builds a key until an app asks, so a
 caller cannot be routed to it without the caller's help.
 
 Native as it was built had four costs beyond storage, and all four come from the app computing
@@ -48,7 +48,7 @@ the value:
 
 1. a key cannot change once records exist, because LastDB cannot compute it for old records;
 2. every app carries the composing logic and must send the complete set on every write and delete;
-3. replay trouble when another device's entries predate a key (an open p1 papercut);
+3. replay trouble when another device's entries predate a key (an open defect);
 4. in a shared database, key values ride in members' proposals.
 
 With LastDB computing the key from fields, none of the four remains.
@@ -225,10 +225,10 @@ registry app on the build and reads through every key each app declares).
 
 | Step | Change | Proof | Status |
 |---|---|---|---|
-| 0 | **Restore the native index** that #2043 removed. Add `lastdb admin alternate-keys check` and `rebuild`: report, and repair, entries that do not match the records. Run them on the primary for the records written while it had no index | The three kinds of damage (a record with no entry, a stale entry, an entry with no record) are reported, reads are refused, the rebuild clears them, reads are exact. On the primary: the check before and after, then every app's list command | Done (#2053, #2054). The run on the primary is not part of this document. The CI proof that made the damage with a pinned old nightly (`alternate_index_proof.py`) went with the named keys: that nightly knew no marked field |
+| 0 | **Restore the native index** that #2043 removed. Add `lastdb admin alternate-keys check` and `rebuild`: report, and repair, entries that do not match the records. Run them on the maintainers' node for the records written while it had no index | The three kinds of damage (a record with no entry, a stale entry, an entry with no record) are reported, reads are refused, the rebuild clears them, reads are exact. On that node: the check before and after, then every app's list command | Done (#2053, #2054). The run on that node is not part of this document. The CI proof that made the damage with a pinned old nightly (`alternate_index_proof.py`) went with the named keys: that nightly knew no marked field |
 | 1 | **A field marked as an alternate key or as sorted, computed on write, ordered by type.** LastDB computes the key of a marked field on every write, replay and accepted proposal, in the transaction, and orders each part by its field's type. The named keys of `record_keys.alternates` work as today | A fresh schema with marked fields, including a number part, a time part, a newest-first part and a text part that contains `#`: writes send no values; reads, whole-part prefixes, typed bounds, counts and pages are exact and in typed order; a field change moves the entry; a delete removes it; two devices and a restored device hold the same entries; a proposal carries none | Done (#2057) |
 | 2 | **Change a key on a schema with records.** Add, change and remove; the fill; reads wait during a fill; the fill resumes after a stop; another device fills when it applies the update. A schema moves from app-sent keys to computed keys by the same path | A schema with thousands of records gains a key, changes one, loses one; reads are exact after each; a read during the fill waits and then answers; the time of a fill is printed | Done (#2058, #2059). One node: `key_change_proof.py`. Several devices and snapshots: part `keys` of the personal database proof, with the notes below |
-| 3 | **The apps move, one at a time:** the first-party apps, starting with the one whose keys fit as they are. Each marks its fields in its schema, stops sending values, is published, and is installed on the primary | Each app's own checks; the installed-apps gate; on the primary, each app's list commands before and after | Done for the installed first-party apps. An app whose source still uses named keys cannot be installed on a build after step 4 until it is moved to marked fields |
+| 3 | **The apps move, one at a time:** the first-party apps, starting with the one whose keys fit as they are. Each marks its fields in its schema, stops sending values, is published, and is installed on the maintainers' node | Each app's own checks; the installed-apps gate; on that node, each app's list commands before and after | Done for the installed first-party apps. An app whose source still uses named keys cannot be installed on a build after step 4 until it is moved to marked fields |
 | 4 | **Remove the app-sent form and the sidecar** (section 7). Documents | No route, field or folder of either is left; the catch-up proofs pass without the lookups wait | Done in this PR (#2064) |
 
 How step 2 is built:
@@ -285,11 +285,11 @@ is removed from the node while an installed app still uses it.
   field typed as a time.
 - Decided, no longer open: a schema that marks a field stays the same schema for the schema
   service and the app registry (section 3, and decision 4 of section 8).
-- How long a fill takes on the primary's largest schema. The wait of question B is 10 seconds
+- How long a fill takes on the largest schema of the maintainers' node. The wait of question B is 10 seconds
   (section 9); the CI proof prints the time for 8000 records.
-- The size of the entries on disk and in a snapshot for the primary. The old index held the same
+- The size of the entries on disk and in a snapshot for the maintainers' node. The old index held the same
   entries until 2026-11-30, so this is a return to that size, not a new cost.
-- Decided, no longer open: computing keys on replay closes the papercut about entries that
+- Decided, no longer open: computing keys on replay fixes the defect about entries that
   predate a key, for marked fields (step K1 of the device proof). An entry of another device that
   lacks the value of a named, app-sent key was not applied while that form existed; the named form
   went away in plan step 4, and such a value is now ignored.

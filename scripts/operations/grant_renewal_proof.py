@@ -124,7 +124,7 @@ def prove(pub, member, period_ms):
     time.sleep(max(0.0, granted["until_ms"] / 1000 + 0.5 - time.time()))
     write(pub, "after-renewal", "renewed")
     converge((member,), "after-renewal", "renewed", pub.key, pub.key)
-    # write = direct on the member's own stream (Tom, 2026-12-03, lastdb #2186).
+    # write = direct on the member's own stream (lastdb #2186).
     mid = str(uuid.uuid4())
     status, reply = member.write("create", "m1", {"id": "m1", "note": "m1"}, {"type": "absent"}, mid)
     require(status == 200 and reply.get("status") == "applied" and reply.get("written") == 1,

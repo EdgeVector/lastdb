@@ -923,8 +923,7 @@ schemas stay fixed, including their optional fields and error codes.
 - Request types refuse fields they do not know (`deny_unknown_fields`): a relay never silently
   drops what a newer node asked for. Answers, stored rows and segment references read
   tolerantly: a reader ignores a field it does not know and skips a `log.read` item of a `kind`
-  it does not know, so a later relay may add to an answer and an older node reads on
-  (`decision-2026-12-14-lastdb-freeze-once-additive-only-tolerant-readers`).
+  it does not know, so a later relay may add to an answer and an older node reads on.
 - A signed entry is its frame (`contracts/mutation_log/src/frame.rs`): `format(1) ‖ signer(32) ‖
   signature(64) ‖ label ‖ 0x00 ‖ database(32) ‖ stream(32) ‖ seq(8) ‖ prev(32) ‖ time_ms(8) ‖
   needs(2) ‖ n(2) ‖ n×seen(32) ‖ body`, big-endian. `format` is `0x01`

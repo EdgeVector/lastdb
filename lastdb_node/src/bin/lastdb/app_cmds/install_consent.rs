@@ -1,7 +1,6 @@
 //! Install-step consent for the first install of an app a person names.
 //! Dependencies, and every upgrade or change of an installed app, apply
-//! automatically: no plan, hash, or prompt waits on a person for them
-//! (Tom, 2026-12-11).
+//! automatically: no plan, hash, or prompt waits on a person for them.
 
 use std::collections::BTreeSet;
 use std::io::{self, IsTerminal};

@@ -1,5 +1,4 @@
-# The words of the LastDB sync protocol (Tom, 2026-12-15: decision-2026-12-15-relay-api-uses-frame-names,
-# Amendment 1). This file is the one source of these words.
+# The words of the LastDB sync protocol. This file is the one source of these words.
 #
 # - [[word]]: a word in use and its meaning, one line each.
 # - [[retired]]: a name that is no longer used, and the name to use instead. `match = "part"` refuses

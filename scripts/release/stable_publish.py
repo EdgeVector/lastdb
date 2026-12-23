@@ -22,13 +22,12 @@ from stable_tap import (HOMEBREW_POLL_SECONDS, _failed_tap_gates, _is_transient_
                               tap_release_for_tag, upload_tap_asset, tap_gates_pass)
 
 # The formulas are written whole from these templates, so the tap never keeps a
-# service block, a service wrapper or an OpenSSL dependency (design
-# design-lastdb-upgrade-20261127, section 11; both binaries link only system
-# libraries). Homebrew is a second way to install: after `lastdb service install`
+# service block, a service wrapper or an OpenSSL dependency (both binaries link
+# only system libraries). Homebrew is a second way to install: after `lastdb service install`
 # the node updates itself with `lastdb upgrade`.
 FORMULA_BODY = """  desc "@DESC@"
   homepage "https://lastdb.com"
-  # Apple Silicon macOS only (Tom, 2026-11-29): the release pipeline builds
+  # Apple Silicon macOS only: the release pipeline builds
   # only aarch64-apple-darwin. Keep url/sha256 at the top level so `brew tap`
   # and `brew info` load cleanly on every platform, while `depends_on` refuses
   # Intel Macs and Linux with Homebrew's native architecture/OS errors.
@@ -114,7 +113,7 @@ def formula_text(name, version, url, sha):
 
 
 def smoke(folder, plan):
-    """The smoke test of the shipped bundle passed for this exact plan (Tom, 2026-11-29: a smoke
+    """The smoke test of the shipped bundle passed for this exact plan (a smoke
     test, not a timed window, gates the release)."""
     result = document(folder / "smoke.json")
     checks = ("bundle", "signature", "health", "keyed_read", "range_read", "update",

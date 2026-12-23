@@ -31,7 +31,7 @@ def _closed_objects(schema, where, found):
 
 
 def check_tolerant_replies(doc, label, fail):
-    """Old readers ignore unknown fields (decision-2026-12-14-lastdb-freeze-once-additive-only-tolerant-readers).
+    """Old readers ignore unknown fields.
 
     Every object a success reply or a refusal reaches is open, so a newer node may add a member
     and an older SDK still reads the reply. A request may stay closed.

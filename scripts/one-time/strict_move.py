@@ -3,11 +3,11 @@
 
 Delete this file once no home runs a build of the old protocol.
 
-The source is the build the primary and the alpha install run today: stable 0.23.104 or nightly
+The source is a build that existing installs run today: stable 0.23.104 or nightly
 0.1.0-nightly.20261211.gf42f42d8d (home format 16, API 55, the old sync protocol). The target is a fresh home of a
 unified-protocol build (home format 28 or later). The source is read as plain JSON over its owner socket and is never
-written; the target is written through its normal calls. Run by hand, once per home
-(decision-2026-12-12-first-strict-move-one-time-local-script); it is not part of the `lastdb` program.
+written; the target is written through its normal calls. Run by hand, once per home;
+it is not part of the `lastdb` program.
 
   python3 strict_move.py precheck --source-socket OLD.sock
   python3 strict_move.py plan     --source-socket OLD.sock --target-socket NEW.sock
