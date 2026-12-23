@@ -136,7 +136,8 @@ def _verify_release_provenance(channel: str, tag: str, release: dict, manifest: 
         if tag != f"v{version}" or marker not in body:
             raise ListError(f"Stable release {tag} lacks its immutable publisher marker")
         try:
-            qualified = completed_qualification({"tag": tag, "version": version}, archive_sha, release)
+            qualified = completed_qualification(
+                {"tag": tag, "version": version, "source": source_oid}, archive_sha, release)
         except (ValueError, MetadataError) as error:
             raise ListError(f"Stable release {tag} failed Tap qualification verification: {error}") from error
         if not qualified:
