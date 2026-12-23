@@ -15,7 +15,7 @@ Apps declare schemas and read and write records by key through the app API.
 - **Build an app:** [the app developer guide](docs/develop-app.md) takes a new app from `lastdb dev init` to a published release.
 - **Codex and MCP** — [Connect to LastDB and use installed apps](docs/mcp.md) with `lastdb mcp`.
 - **App API:** [docs/app-api.md](docs/app-api.md), with the OpenAPI contract in `contracts/snapshots/lastdb-app-api.openapi.json`.
-- **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md) says how to report a problem or ask for a change, how changes land, and how to build from source.
+- **Contribute:** the [EdgeVector contributing guide](https://github.com/EdgeVector/.github/blob/main/CONTRIBUTING.md) says how to report a problem or ask for a change. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build from source and what CI checks.
 - **SDKs:** TypeScript [`@lastdb/app-sdk`](lastdb_app_sdk/README.md) and Rust [`lastdb_app_client`](lastdb_app_client/README.md). See [SDK changes and upgrade notes](docs/sdk-changes.md).
 
 ## What you can do with LastDB
@@ -76,7 +76,7 @@ Explore each layer in the [interactive system guide](https://lastdb.com/explore/
   It refuses that release and keeps your current build and data.
   What stable promises, and what it does not: [docs/stability.md](docs/stability.md).
 - Check [known issues](docs/known-issues.md) and [troubleshooting](docs/troubleshooting.md) when something goes wrong. [lastdb.com/docs/support](https://lastdb.com/docs/support) says what to attach to a bug report. Account, billing, data and privacy questions: support@lastdb.com.
-- Ask questions in [GitHub Discussions Q&A](https://github.com/EdgeVector/lastdb/discussions/categories/q-a) (we reply within 2 working days) and share what you build in [Show and tell](https://github.com/EdgeVector/lastdb/discussions/categories/show-and-tell); report bugs and developer friction in [GitHub issues](https://github.com/EdgeVector/lastdb/issues/new/choose).
+- Ask questions in [GitHub Discussions Q&A](https://github.com/EdgeVector/lastdb/discussions/categories/q-a) and share what you build in [Show and tell](https://github.com/EdgeVector/lastdb/discussions/categories/show-and-tell); report bugs and developer friction in [GitHub issues](https://github.com/EdgeVector/lastdb/issues/new/choose).
   Report security problems as [SECURITY.md](SECURITY.md) describes.
 
 ## Repository

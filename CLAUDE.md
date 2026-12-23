@@ -2,7 +2,9 @@
 
 Instructions for coding agents (Claude, Codex, Cursor or any other) working in
 this repository. Changes come from the maintainers; people who want one open
-an issue, as [CONTRIBUTING.md](CONTRIBUTING.md) describes.
+an issue, as the
+[EdgeVector contributing guide](https://github.com/EdgeVector/.github/blob/main/CONTRIBUTING.md)
+describes.
 
 For work on sharing, follow
 [Signed log and sharing (cloud API v3)](AGENTS.md#signed-log-and-sharing-cloud-api-v3).
