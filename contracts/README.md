@@ -11,7 +11,7 @@ the `contracts` job (`scripts/ci/check_contracts.py` in
 and release evidence together before accepting that commit. The required
 contracts job compares each subsequent change against both that commit and
 the immediate base. Regenerating the snapshots cannot authorize a breaking
-change. See [the freeze procedure](../docs/runbooks/contract-freeze.md).
+change.
 
 **SDK publication.** When either socket OpenAPI document or `contracts/lastdb_api/src/`
 changes, `sync_contracts.py` prepares a new version for the TypeScript SDK, Rust client
