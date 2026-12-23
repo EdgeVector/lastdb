@@ -18,6 +18,8 @@ use super::{str_err, valid_app_id};
 #[derive(Deserialize)]
 struct LegacyCommandManifest {
     app_id: String,
+    #[serde(default)]
+    app_api_version: Option<serde::de::IgnoredAny>,
     install: LegacyCommandInstall,
 }
 
@@ -150,18 +152,17 @@ fn listed_commands(source: &Path, app: &str) -> Result<Vec<String>, String> {
                 .links
                 .into_iter()
                 .map(|link| link.command)
-                .collect())
+                .collect());
         }
         Err(error) => error,
     };
     let raw = managed_manifest::read_manifest(source)?;
-    let value: serde_json::Value = serde_json::from_slice(&raw).map_err(str_err)?;
+    let legacy: LegacyCommandManifest = serde_json::from_slice(&raw).map_err(str_err)?;
     // App API 1 manifests predate the manifest version field. A manifest that
     // declares any version stays subject to the current strict parser.
-    if value.get("app_api_version").is_some() {
+    if legacy.app_api_version.is_some() {
         return Err(current_error);
     }
-    let legacy: LegacyCommandManifest = serde_json::from_value(value).map_err(str_err)?;
     if legacy.app_id != app {
         return Err("source manifest app_id differs from signed listing".into());
     }
