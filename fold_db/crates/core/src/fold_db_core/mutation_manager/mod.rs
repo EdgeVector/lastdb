@@ -1,6 +1,7 @@
 //! Mutation Manager — public write entry points, commit receipts, and native transaction commits.
 
 mod log_entry;
+mod missing;
 mod replace;
 mod replay;
 mod write_records;
@@ -14,7 +15,7 @@ use crate::db_operations::record_store::RecordChange;
 use crate::db_operations::{DbOperations, RecordDeleteLedgerEntry};
 use crate::schema::types::operations::MutationType;
 use crate::schema::types::schema::DeclarativeSchemaType;
-use crate::schema::types::{KeyValue, Mutation, Schema};
+use crate::schema::types::{FileWrite, KeyValue, Mutation, Schema};
 use crate::schema::{SchemaCore, SchemaError};
 use crate::storage::disk_backup::accepted;
 use crate::storage::disk_pack::transaction;
@@ -87,6 +88,27 @@ impl MutationManager {
         &self,
         mutations: Vec<Mutation>,
     ) -> Result<ResidentCommitReceipt, SchemaError> {
+        // Even inside a replay transaction the public local-write API cannot
+        // install a reference that skipped the signed entry's winner checks.
+        if mutations.iter().any(|m| {
+            matches!(
+                m.file_write,
+                Some(FileWrite::Deferred(_) | FileWrite::Missing)
+            ) || m.file.as_ref().is_some_and(|file| file.missing)
+                || m.missing_at.is_some()
+                || m.missing_notice
+        }) {
+            return Err(SchemaError::InvalidData(
+                "a local write cannot defer or mark an attachment missing".into(),
+            ));
+        }
+        self.write_record_batch(mutations).await
+    }
+
+    async fn write_record_batch(
+        &self,
+        mutations: Vec<Mutation>,
+    ) -> Result<ResidentCommitReceipt, SchemaError> {
         Box::pin(async move {
             if mutations.is_empty() {
                 return Ok(ResidentCommitReceipt::default());
@@ -113,38 +135,38 @@ impl MutationManager {
         keys: Vec<KeyValue>,
     ) -> Result<ResidentCommitReceipt, SchemaError> {
         fill_local_writer(&self.writer_id, &mut mutations)?;
+        // Only request data is needed for these steps. A previous commit can
+        // still be syncing while we prepare the canonical groups.
+        let grouped = Self::group_write_keys(&mut mutations, keys);
+        let explicit_ms: Vec<Option<u64>> = mutations
+            .iter()
+            .map(|m| m.imported_written_at.map(|ns| ns / 1_000_000))
+            .collect();
         let runtime = self.db_ops.native_runtime();
         let (mutation_ids, record_revisions) = transaction::scope(Arc::clone(&runtime), async {
-            let explicit_ms: Vec<Option<u64>> = mutations
-                .iter()
-                .map(|m| m.imported_written_at.map(|ns| ns / 1_000_000))
-                .collect();
-            let groups = self.prepare_write_groups(&mut mutations, &keys);
+            let groups = self.prepare_write_groups(&mutations, grouped?);
             let groups = phases::step(Step::OldRecords, groups).await?;
             let captured = accepted::capture_enabled(&runtime);
             let replaying = accepted::is_replaying(&runtime);
             let (previous, replay, stamps) = phases::step(Step::Stamps, async {
-                let previous = if captured {
-                    self.db_ops
-                        .metadata()
-                        .local_replay_head(&self.writer_id)
-                        .await?
+                let targets = if replaying {
+                    Vec::new()
                 } else {
-                    None
+                    Self::winner_targets(&groups, &mutations)
                 };
-                let existing_floor = if replaying {
-                    None
-                } else {
-                    self.existing_winner_floor(&groups, &mutations).await?
-                };
+                let metadata = self.db_ops.metadata();
+                let mut inputs = metadata
+                    .local_write_state(&self.writer_id, captured, &targets)
+                    .await?;
+                drop(targets);
                 self.prepare_mutation_author_clocks(
                     &mut mutations,
-                    previous.as_ref(),
-                    existing_floor,
+                    &mut inputs,
                     captured,
                     replaying,
                 )
                 .await?;
+                let previous = inputs.previous;
                 let replay =
                     self.local_replay_stamps(&mutations, previous.as_ref(), captured, replaying)?;
                 let listed: Vec<_> = mutations
@@ -155,10 +177,8 @@ impl MutationManager {
                         (m.schema_name.as_str(), &m.key_value, deleted)
                     })
                     .collect();
-                let stamps = self
-                    .db_ops
-                    .metadata()
-                    .stage_local_stamps(&listed, &explicit_ms)
+                let stamps = metadata
+                    .stage_local_stamps(&listed, &explicit_ms, inputs.author)
                     .await?;
                 Ok::<_, SchemaError>((previous, replay, stamps))
             })

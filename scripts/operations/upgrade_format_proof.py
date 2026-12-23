@@ -21,16 +21,21 @@ def bump_source():
     """Edit source constants so the next build has the next home format, with a minimum reader
     format raised to it (a change an older build would misread), and the next registry format."""
     text = VERSIONS_FILE.read_text()
+    # A reader can support earlier homes. Use the next writer for both
+    # bounds so the new build actually requires an incompatible home.
+    writers = re.findall(r"\bHOME_FORMAT:\s*u32\s*=\s*(\d+);", text)
+    require(len(writers) == 1, f"{VERSIONS_FILE}: expected one home writer")
+    next_format = int(writers[0]) + 1
     for name in ("HOME_FORMAT", "HOME_MIN_READER"):
         text, count = re.subn(
             rf"(\b{name}:\s*u32\s*=\s*)(\d+);",
-            lambda m: f"{m.group(1)}{int(m.group(2)) + 1};",
+            lambda m: f"{m.group(1)}{next_format};",
             text,
         )
         require(count == 1, f"{VERSIONS_FILE}: expected 1 {name}: u32 = <n>;")
     text, bytes_n = re.subn(
         r'(HOME_FORMAT_BYTES:\s*&\[u8\]\s*=\s*b"writer=)(\d+)(\\nmin_reader=)(\d+)(\\n")',
-        lambda m: f"{m.group(1)}{int(m.group(2)) + 1}{m.group(3)}{int(m.group(4)) + 1}{m.group(5)}",
+        lambda m: f"{m.group(1)}{next_format}{m.group(3)}{next_format}{m.group(5)}",
         text,
     )
     require(bytes_n == 1, f"{VERSIONS_FILE}: expected 1 HOME_FORMAT_BYTES writer=<n>\\nmin_reader=<n>\\n")
@@ -105,7 +110,7 @@ def prove_format_guard(host, base: Path, lower: Path, next_format: Path, note: s
     saved = {path: path.read_bytes() for path in markers}
     accepted = subprocess.run([str(lower / "lastdbd"), "--accepted-home-format"], capture_output=True,
                               timeout=30, check=True).stdout
-    found = re.fullmatch(rb"format=([1-9][0-9]*)\n", accepted)
+    found = re.fullmatch(rb"format=([1-9][0-9]*)\n(?:min_reader=[1-9][0-9]*\n)?", accepted)
     require(found is not None, f"--accepted-home-format printed {accepted!r}")
     raised = int(found[1]) + 1
     # What a build of the next format writes after a change an older build would misread.
@@ -116,7 +121,7 @@ def prove_format_guard(host, base: Path, lower: Path, next_format: Path, note: s
         before_link = host.link("current")
         base_version = _version_of(base)
         done = host.lastdb(base, "upgrade", "--pair", str(lower), "--json")
-        require(done.returncode == 2, f"upgrade --pair exited {done.returncode}, not 2 (refused)")
+        require(done.returncode == 6, f"upgrade --pair exited {done.returncode}, not 6 (refused)")
         last = host.history()[-1]
         require(
             last["result"] == "refused"
@@ -134,7 +139,7 @@ def prove_format_guard(host, base: Path, lower: Path, next_format: Path, note: s
             path.write_bytes(data)
     require(all(path.read_bytes() == data for path, data in saved.items()), "the home markers were not put back")
     results.append(f"2b upgrade to a format-{raised - 1} build of a home whose minimum reader format is {raised} "
-                   "refused at step download (exit 2), home unchanged: ok")
+                   "refused at step download (exit 6), home unchanged: ok")
 
     say("2c. next-format lastdbd refuses a stopped previous-format home with zero disk mutation")
     stopped_home = host.root / "stopped-old-home"
@@ -160,9 +165,12 @@ def prove_format_guard(host, base: Path, lower: Path, next_format: Path, note: s
     )
     require(proc.returncode != 0, "next-format lastdbd unexpectedly succeeded on an old-format home")
     combined = proc.stdout + proc.stderr
+    # A raised HOME_MIN_READER refuses before the marker is raised (and before the registry
+    # format check). A registry-only bump still reports the registry. Either leaves the home
+    # bytes unchanged.
     require(
-        "unsupported database registry format" in combined,
-        f"next-format lastdbd did not report unsupported registry format: {combined[-500:]}",
+        "lastdb home" in combined or "unsupported database registry format" in combined,
+        f"next-format lastdbd did not refuse the old home: {combined[-500:]}",
     )
     stopped_after = snapshot_tree(stopped_home)
     require(

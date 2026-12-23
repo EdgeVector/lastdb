@@ -50,10 +50,18 @@ jobs:
       - run: python3 -m pip install --quiet cryptography==46.0.3
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        # rust-cache hashes CARGO_BUILD_JOBS. Match the main-branch writer in
+        # log-sync-proofs.yml (upgrade) only during restore. Builds still use three jobs.
+        env:
+          CARGO_BUILD_JOBS: "2"
         with:
           shared-key: log-sync-upgrade-macos
           save-if: false
-      - name: Build the build under test, the same source under another version, and one that refuses the reads
+      - name: Build and sign the base, good, bad and next-format pairs
+        # rust-cache disables incremental compilation. Reuse work across these
+        # four builds on this runner only, after restoring the dependency cache.
+        env:
+          CARGO_INCREMENTAL: "1"
         run: |
           set -euo pipefail
           build() {
@@ -85,8 +93,9 @@ jobs:
             exit 1
           fi
           tail -n 3 "$RUNNER_TEMP/app-contract-bad.log"
-          grep -F 'app contract behavior `alternate-key` does not hold' "$RUNNER_TEMP/app-contract-bad.log"
-          echo 'App contract check: passed on the build under test; on the build that refuses reads through an alternate key it failed and named `alternate-key`.' >> "$GITHUB_STEP_SUMMARY"
+          behavior="\`alternate-key\`"
+          grep -F "app contract behavior $behavior does not hold" "$RUNNER_TEMP/app-contract-bad.log"
+          echo "App contract check: passed on the build under test; on the build that refuses reads through an alternate key it failed and named $behavior." >> "$GITHUB_STEP_SUMMARY"
       - name: The pinned nightly passes its home both ways on the same format, and refuses a new home format with the home unchanged
         env:
           GH_TOKEN: ${{ github.token }}

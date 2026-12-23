@@ -44,6 +44,7 @@ fn marker(
     sha256: String,
 ) -> FileMarker {
     FileMarker {
+        missing: false,
         name,
         media_type,
         size_bytes,
@@ -121,6 +122,19 @@ impl RecordFormat {
         let (sha256, row) = seal_row(&self.content_key, plain)?;
         let file_marker = marker(name, media_type, plain.len() as u64, sha256);
         Ok(self.issuer.issue(file_marker, row))
+    }
+
+    pub(crate) fn defer_replay_file(
+        &self,
+        marker: &FileMarker,
+        stamp: &super::metadata::ReplayStamp,
+    ) -> FileWrite {
+        self.issuer.issue_deferred(marker.clone(), stamp)
+    }
+
+    pub(crate) fn admits_deferred(&self, write: &FileWrite) -> bool {
+        crate::storage::disk_backup::accepted::is_replaying(&self.runtime)
+            && matches!(write, FileWrite::Deferred(file) if self.issuer.admit_deferred(file))
     }
 
     pub(crate) async fn reference_local_file(

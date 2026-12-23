@@ -132,8 +132,8 @@ impl NativeCleanupStatus {
             Complete => NodeCleanupPhaseFile::Complete,
         };
         let map_boundary = |b: NativeCleanupBoundary| NodeCleanupBoundaryFile {
-            main_frontier: b.main_frontier,
-            cas_frontier: b.cas_frontier,
+            main_head: b.main_frontier,
+            cas_head: b.cas_frontier,
             main_generation: b.main_generation,
             cas_generation: b.cas_generation,
         };
@@ -178,8 +178,8 @@ impl NativeCleanupStatus {
             NodeCleanupPhaseFile::Complete => Complete,
         };
         let map_boundary = |b: NodeCleanupBoundaryFile| NativeCleanupBoundary {
-            main_frontier: b.main_frontier,
-            cas_frontier: b.cas_frontier,
+            main_frontier: b.main_head,
+            cas_frontier: b.cas_head,
             main_generation: b.main_generation,
             cas_generation: b.cas_generation,
         };

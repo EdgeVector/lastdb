@@ -27,6 +27,7 @@ pub use logging::init_daemon_logging;
 pub use recovery::{lock_home, resolve_home, HomeLock};
 pub(crate) use select::NoDatabase;
 pub use stop::close_before_serving;
+pub const R2_MODE: &str = "direct-r2-home.json";
 
 const SHUTDOWN_FLUSH_READY_FILE: &str = disk_format::layout::SHUTDOWN_FLUSH_READY_FILE;
 /// What a store says when another process holds its folder (`laststore`, the run home).
@@ -86,7 +87,7 @@ pub struct Host {
     pub user_hash: String,
     #[cfg(not(any(feature = "embedded", target_os = "ios")))]
     pub uds_workers: OnceLock<crate::lastdb_uds::UdsWorkerPool>,
-    /// The app socket's pool. `/api/v1/status` reports it beside [`Self::uds_workers`].
+    /// The app socket's pool. `/api/v2/status` reports it beside [`Self::uds_workers`].
     #[cfg(not(any(feature = "embedded", target_os = "ios")))]
     pub app_uds_workers: OnceLock<crate::lastdb_uds::UdsWorkerPool>,
     pub(crate) cloud_sync: cloud_sync::CloudSyncTracker,
@@ -94,6 +95,15 @@ pub struct Host {
     pub(crate) app_grants: app_grants::AppGrants,
     pub(crate) ops: ops::Ops,
     pub(crate) relay_url_override: Option<String>,
+    pub(crate) direct_r2: bool,
+}
+
+fn direct_mode(home: &Path, signed_restore: bool, has_override: bool) -> Result<bool, String> {
+    let selected = !matches!(home.join(R2_MODE).symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound);
+    if selected && (!cfg!(feature = "direct-r2-dev") || has_override || signed_restore) {
+        return Err("this home requires direct R2 sync".into());
+    }
+    Ok(selected)
 }
 
 impl Host {
@@ -133,6 +143,7 @@ impl Host {
         relay_url_override: Option<String>,
     ) -> Result<Self, String> {
         owned::preflight_home(home)?;
+        let direct_r2 = direct_mode(home, signed_restore, relay_url_override.is_some())?;
         recovery::ensure_node_home(home)
             .map_err(|e| format!("failed to create node home {}: {e}", home.display()))?;
         clear_prior_shutdown_proof(home)?;
@@ -141,10 +152,7 @@ impl Host {
             #[cfg(feature = "embedded")]
             recovery::note_unconfirmed(home);
             #[cfg(not(feature = "embedded"))]
-            match bip39::Mnemonic::from_entropy(seed.as_ref()) {
-                Ok(m) => recovery::emit_fresh_recovery_phrase(&m.to_string()),
-                Err(e) => tracing::warn!(error = %e, "BIP39 phrase could not be encoded"),
-            }
+            recovery::emit_fresh_recovery_phrase(&portable_formats::recovery::phrase(&seed));
         }
         let keypair = Arc::new(
             Ed25519KeyPair::from_secret_key(seed.as_ref())
@@ -156,7 +164,7 @@ impl Host {
         // is a restore, which syncs from its first turn.
         let has_relay =
             relay_url_override.is_some() || crate::cloud::relay_base_url(home).is_some();
-        let sent = signed_restore || has_relay;
+        let sent = signed_restore || has_relay || direct_r2;
         let owned = owned::Tables::open(home, &seed)?;
         // Every database the registry names opens here, with the one open, before anything
         // is served. One that does not open stays in the table with its cause: the node
@@ -219,6 +227,7 @@ impl Host {
             app_grants: app_grants::AppGrants::open(home),
             ops: ops::Ops::default(),
             relay_url_override,
+            direct_r2,
         })
     }
 

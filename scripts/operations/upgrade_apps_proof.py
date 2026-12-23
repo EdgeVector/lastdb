@@ -87,7 +87,7 @@ def version_of(host, folder):
 
 def app_state(host, base):
     done = host.lastdb(base, "app", "status", APP, "--check", "--json")
-    rows = json.loads(done.stdout)
+    rows = json.loads(done.stdout)["items"]
     require(len(rows) == 1 and rows[0]["app"] == APP, f"app status printed {done.stdout[:300]}")
     return rows[0]
 
@@ -153,8 +153,8 @@ def install_app(host, folder):
             "the installed sample app source or command links differ from the reserved plan")
     # The fields `lastdb upgrade` reads through: each one that the manifest marks as an
     # alternate key or as sorted.
-    keys = sum(1 for schema in manifest["schemas"] for mark in (schema.get("field_keys") or {}).values()
-               if mark.get("alternate_key") not in (None, False) or mark.get("sorted"))
+    marks = [field.get("key") or {} for schema in manifest["schemas"] for field in schema["fields"].values()]
+    keys = sum(1 for mark in marks if mark.get("alternate_key") not in (None, False) or mark.get("sorted"))
     require(keys > 0, f"the {APP} manifest marks no field as an alternate key")
     return keys
 
@@ -277,9 +277,9 @@ def step_good(host, base, good, note, results):
     results.extend(f"  {line}" for line in timing)
 
 
-def new_host():
+def new_host(*, default_home=False):
     """A fresh home with its own apps root, so `lastdb upgrade` finds the apps of this home."""
-    host = Host()
+    host = Host(default_home=default_home)
     host.apps = host.root / "apps"
     host.env["LASTDB_APPS_ROOT"] = str(host.apps)
     return host
@@ -304,22 +304,24 @@ def step_published_home(candidate, results):
         host = new_host()
         try:
             version = version_of(host, candidate)
-            if proposed != published:
-                old = re.match(rb"format=(\d+)\n", published)
-                new = re.fullmatch(rb"format=(\d+)\n", proposed)
-                require(old and new and int(new[1]) > int(old[1]),
-                        "a changed home format must be a higher number")
+            old = re.match(rb"format=([1-9][0-9]*)\n", published)
+            new = re.match(rb"format=([1-9][0-9]*)\n(?:min_reader=[1-9][0-9]*\n)?", proposed)
+            require(old is not None and new is not None,
+                    f"accepted-home-format unreadable: published={published!r} proposed={proposed!r}")
+            old_n, new_n = int(old[1]), int(new[1])
+            if new_n != old_n:
+                require(new_n > old_n, "a changed home format must be a higher number")
                 # A stable of home format 32 or older compares the marker byte for byte and
-                # refuses; from format 33 a newer build opens the home (its minimum reader
-                # format is at most the newer format), so the upgrade below runs.
-                if int(old[1]) < 33:
+                # refuses; from format 33 a newer build opens the home when its minimum reader
+                # is at most the home's writer, so the upgrade below runs.
+                if old_n < 33:
                     prove_refusal(host, base, writer, {"version": version}, candidate, results)
                     return
             host.prepare()
             note = step_install(host, base, writer, False, "stable", results)
             done = host.lastdb(writer, "upgrade", "--pair", str(candidate), "--json")
             require(done.returncode == 0,
-                    f"{version} claims the same home format as {HOME_WRITER} but upgrade failed")
+                    f"{version} claims a home format that opens the {HOME_WRITER} home but upgrade failed")
             host.locate_socket(candidate)
             require(running_build(host.sock) == version, "the candidate did not take over the published home")
             require(read_record(host.sock)["note"] == note,
@@ -341,14 +343,30 @@ def cmd_run(args):
     except BaseException:
         summary("### Upgrade and installed apps: FAILED\n\n" + "\n".join(f"- {r}" for r in results))
         raise
-    host = new_host()
+    host = new_host(default_home=True)
     try:
         host.prepare()
         note = step_current(host, args.base, results)
+        stock = host.root / ".agents/skills/lastdb-data/SKILL.md"
+        edited = host.root / ".claude/skills/lastdb-data/SKILL.md"
+        missing = host.root / ".agents/skills/lastdb-dev/SKILL.md"
+        legacy = host.root / ".claude/skills/lastdb-dev/SKILL.md"
+        original = stock.read_bytes()
+        local = edited.read_bytes().replace(b"\n# ", b"\nLocal instructions\n\n# ", 1)
+        require(local != original, "could not edit the installed skill")
+        edited.write_bytes(local)
+        legacy.write_bytes(legacy.read_bytes().rsplit(b"\n<!-- LastDB ", 1)[0])
+        missing.unlink()
         if args.next_format is not None:
             prove_format_guard(host, args.base, args.good, args.next_format, note, results)
         step_bad(host, args.base, args.bad, note, results)
+        require(stock.read_bytes() == original and edited.read_bytes() == local and not missing.exists(),
+                "a refused upgrade changed agent skills")
         step_good(host, args.base, args.good, note, results)
+        version = version_of(host, args.good).encode()
+        require(all(version in path.read_bytes() for path in (stock, legacy, missing)) and edited.read_bytes() == local,
+                "skill refresh or local edit preservation failed")
+        results.append("The CLI refreshed stock and legacy skills, restored a missing one and kept the edited copy.")
     except BaseException:
         host.diagnostics()
         summary("### Upgrade and installed apps: FAILED\n\n" + "\n".join(f"- {r}" for r in results))

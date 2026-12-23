@@ -3,7 +3,8 @@
 //! error text never does.
 
 use super::cli_defs::{
-    AppCommand, BackupCommand, CloudAccountCommand, CloudCommand, CloudPaymentCommand, Command,
+    AdminBackupCommand, AdminCommand, AppCommand, AppSkillsCommand, BackupCommand,
+    CloudAccountCommand, CloudCommand, CloudPaymentCommand, Command,
 };
 use super::pair_cmds::PairCommand;
 use lastdb_node::profile::endpoints::Environment;
@@ -18,7 +19,29 @@ pub(crate) fn hint_environment(home: Option<&Path>, cmd: Option<&Command>) {
             a.dev.then_some("dev").or(a.env.as_deref())
         }
         Some(Command::Cloud(CloudCommand::Backup(BackupCommand::Restore(a)))) => a.env.as_deref(),
-        Some(Command::App(AppCommand::Publish(a))) => a.env.as_deref(),
+        Some(Command::Admin(AdminCommand::Backup(AdminBackupCommand::Init(a)))) => {
+            Some(a.env.as_str())
+        }
+        Some(Command::Admin(AdminCommand::Backup(AdminBackupCommand::RecoverCredentialsHome(
+            a,
+        )))) => Some(a.env.as_str()),
+        Some(Command::App(app)) => match app {
+            AppCommand::List { source, .. }
+            | AppCommand::Install { source, .. }
+            | AppCommand::Upgrade { source, .. }
+            | AppCommand::Skills {
+                action: AppSkillsCommand::Catalog { source, .. },
+            } => source.env.as_deref(),
+            AppCommand::Search(a) => a.registry.env.as_deref(),
+            AppCommand::Recommend(a) => a.registry.env.as_deref(),
+            AppCommand::Review(a) => a.registry.env.as_deref(),
+            AppCommand::Show(a) => a.env.as_deref(),
+            AppCommand::Publish(a) => a.env.as_deref(),
+            AppCommand::Withdraw(a) => a.env.as_deref(),
+            AppCommand::Revoke(a) => a.env.as_deref(),
+            AppCommand::RotateKey(a) => a.env.as_deref(),
+            _ => None,
+        },
         Some(Command::Setup(a)) => a.source.env.as_deref(),
         _ => None,
     };
@@ -29,6 +52,25 @@ pub(crate) fn hint_environment(home: Option<&Path>, cmd: Option<&Command>) {
             lastdb_node::usage::hint_environment(creds.env);
         }
     }
+}
+
+/// A restore may use the default home for credentials but write a throwaway
+/// destination. Do not count that operation against the caller.
+pub(crate) fn counted_target(cmd: Option<&Command>) -> bool {
+    let target = match cmd {
+        Some(Command::Cloud(CloudCommand::Backup(BackupCommand::Restore(a)))) => {
+            if a.relay_url.is_some() {
+                return false;
+            }
+            &a.into
+        }
+        Some(Command::Admin(AdminCommand::Backup(AdminBackupCommand::Init(a)))) => &a.into,
+        Some(Command::Admin(AdminCommand::Backup(AdminBackupCommand::RecoverCredentialsHome(
+            a,
+        )))) => &a.into,
+        _ => return true,
+    };
+    lastdb_node::usage::resolve(target).enabled
 }
 
 /// The fixed command word for `command_failed`.
@@ -130,6 +172,7 @@ pub(crate) fn setup_finished(home: &Path, ok: bool, stage: &str, first_install: 
 /// is set, record the off switch in the home instead. The service the setup starts does
 /// not inherit this shell's environment, so the home carries the choice.
 pub(crate) fn setup_started(home: &Path) {
+    lastdb_node::usage::record_setup_scope(home);
     let state = lastdb_node::usage::resolve(home);
     if state.enabled {
         lastdb_node::usage::mark_today(home);

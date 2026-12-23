@@ -13,11 +13,9 @@ TARGET_PREPARE_APP = "targetprepare"
 PREP_SCHEMA_NAME = f"{TARGET_PREPARE_APP}/PrepNote"
 PREP_SCHEMA = {
     "name": PREP_SCHEMA_NAME,
-    "schema_type": "Hash",
     "record_keys": {"primary": {"kind": "hash"}},
-    "fields": ["id", "body"],
-    "field_types": {"id": "String", "body": "String"},
-    "field_descriptions": {"id": "item id", "body": "item body"},
+    "fields": {"id": {"type": "string", "description": "item id"},
+               "body": {"type": "string", "description": "item body"}},
 }
 
 DB_ADMIN_SCRIPT = """#!/usr/bin/env python3
@@ -126,7 +124,7 @@ def exercise(node, cli, work_id, install_local_app):
     admin_res = _run_app(node, cli, DB_ADMIN_APP)
     require(admin_res.returncode == 0, f"sandbox db-admin proof failed: {admin_res.stdout}\n{admin_res.stderr}")
 
-    work_schemas = {row["name"] for row in node.call(f"/api/databases/{work_id}/schemas")[0]["schemas"]}
+    work_schemas = {row["name"] for row in node.call(f"/api/schemas?database={work_id}")[0]["schemas"]}
     require(PREP_SCHEMA_NAME in work_schemas, f"app prepare schema missing from work: {work_schemas}")
     default_schemas = {row["name"] for row in node.call("/api/schemas")[0]["schemas"]}
     require(PREP_SCHEMA_NAME not in default_schemas, "app prepare leaked schema into default db")

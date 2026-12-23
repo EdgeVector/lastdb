@@ -20,9 +20,9 @@ def check(node):
     require(registered.get("app") == APP, "ops proof app was not registered: " + repr(registered))
     apps = Path(node.socket).with_name("apps.sock")
     status, reply = app_call(apps, "POST", "/app/read", {"reads": [
-        {"schema": BY_ID, "key": {"hash": "dup"}},
-        {"schema": BY_ID, "key": {"hash": "one"}},
-        {"schema": BY_BUCKET, "key": {"hash": "bk", "range": "a"}},
+        {"kind": "key", "schema": BY_ID, "key": {"hash": "dup"}},
+        {"kind": "key", "schema": BY_ID, "key": {"hash": "one"}},
+        {"kind": "key", "schema": BY_BUCKET, "key": {"hash": "bk", "range": "a"}},
     ]})
     require(status == 200, f"ops proof read failed: {status} {reply!r}")
     status, reply = app_call(apps, "POST", "/app/write", {"mutations": [
@@ -66,7 +66,7 @@ def check(node):
     schema(schemas, "read", BY_BUCKET, 1)
     schema(schemas, "write", BY_ID, 2)
     schema(schemas, "write", BY_BUCKET, 1)
-    uptime = payload.get("uptime_secs")
+    uptime = payload.get("uptime_ms")
     require(isinstance(uptime, int) and not isinstance(uptime, bool), f"uptime: {uptime!r}")
     status, reply = app_call(apps, "GET", "/api/ops", None, unchecked=True)
     require(status == 404 and reply.get("error", {}).get("code") == "not_found",
@@ -105,7 +105,7 @@ def schema(rows, op, name, items):
 def app_client(node):
     """App-socket X-LastDB-Client is kept in /api/ops, and missing X-LastDB-App falls back to it."""
     sock = Path(node.socket).with_name("apps.sock")
-    read_body = {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]}
+    read_body = {"reads": [{"kind": "key", "schema": BY_ID, "key": {"hash": "dup"}}]}
     status, raw, _, _, _ = send_unix_request(
         sock, "POST", "/app/read", read_body,
         {"Content-Type": "application/json", "X-LastDB-App": "opsproof", "X-LastDB-Client": "papercut"})

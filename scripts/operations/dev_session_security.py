@@ -117,17 +117,25 @@ def sign_revocation_entry(signer, api, target_type, target_value, app_id=APP):
             "sig": encode(signer.sign(json_bytes(stmt)))}
 
 
-def sign_rotation_entry(old_key, new_key, app_id=APP, kind="lastdb:app-key-rotation:v1", extra=None):
-    from dev_session_quickstart import encode, json_bytes
+_ROTATION_VERSIONS = {}
 
-    old_b64 = encode(old_key.public_key().public_bytes_raw())
-    new_b64 = encode(new_key.public_key().public_bytes_raw())
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    stmt = {"kind": kind, "app_id": app_id, "old_publisher_key": old_b64, "new_publisher_key": new_b64}
+
+def sign_rotation_entry(old_key, new_key, app_id=APP, extra=None):
+    """A key rotation record signed by the old and the new key. Each rotation of an app gets the
+    next version, as the registry assigns it."""
+    from dev_session_quickstart import SIGNED_KINDS, encode, json_bytes, sign_labeled
+
+    version = _ROTATION_VERSIONS.get(app_id, 0) + 1
+    _ROTATION_VERSIONS[app_id] = version
+    stmt = {"kind": SIGNED_KINDS["AppKeyRotationStatement"], "app_id": app_id,
+            "old_publisher_key": encode(old_key.public_key().public_bytes_raw()),
+            "new_publisher_key": encode(new_key.public_key().public_bytes_raw()), "version": version}
     if extra:
         stmt.update(extra)
-    return {"app_id": app_id, "old_publisher_key": old_b64, "new_publisher_key": new_b64,
-            "statement": stmt, "old_sig": encode(old_key.sign(json_bytes(stmt))), "rotated_at": now}
+    payload = json_bytes(stmt)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"statement": encode(payload), "old_sig": sign_labeled(old_key, stmt["kind"], payload),
+            "new_sig": sign_labeled(new_key, stmt["kind"], payload), "rotated_at": now}
 
 
 def build_checkout_tar_gz(source, run_fn):
@@ -166,7 +174,7 @@ def prepare_tarball_release(source, version_str, commit_fn, preview_fn, run_fn):
     manifest = json.loads(manifest_path.read_text())
     manifest["version"] = version_str
     probe_list = manifest.setdefault("install", {}).setdefault("probe", [])
-    af_probe = {"argv": [f"./bin/{APP}", "af-unix-probe"], "timeout_s": 10}
+    af_probe = {"argv": [f"./bin/{APP}", "af-unix-probe"], "timeout_ms": 10_000}
     if af_probe not in probe_list:
         probe_list.append(af_probe)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
@@ -201,7 +209,7 @@ def verify_nested_probe_home(source, directory, prefix, index, exec_node):
         source, *prefix, "exec", "owner", "--", "/usr/bin/env", f"LASTDB_APPS_ROOT={nested_apps}",
         "lastdb", "app", "install", APP, "--env", "prod", "--channel", "next",
         "--index", str(index), "--accept-install", "--json",
-    ))
+    ))["items"]
     require(res[0]["app_id"] == APP and (nested_apps / APP / "current").is_symlink(),
             f"nested LASTDB_APPS_ROOT install failed: {res}")
     leftover = set(Path("/tmp").glob("lastdb-probe-*")) - before
@@ -295,7 +303,8 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
         outer_err = run(source, *prefix, "exec", "owner", "--", "sandbox-exec", "-p", "(version 1)(allow default)", "lastdb", "app", "run", APP, APP, "roundtrip", "Hello", expected=None, capture_err=True)
         require("outer macos seatbelt sandbox" in outer_err.lower(), f"permissive outer Seatbelt did not fail closed: {outer_err}")
 
-    # Unknown fields on a key_rotation refuse the whole catalogue (closed contract decode).
+    # A rotation whose statement carries a member this build does not know is still read: both
+    # signatures cover the exact bytes, and the unknown member is ignored.
     publisher2 = Ed25519PrivateKey.generate()
     rev3, listing3, gz3 = prepare_tarball_release(source, "0.2.0", commit, preview, run)
     (tar_dir / f"{rev3}.tar.gz").write_bytes(gz3)
@@ -306,21 +315,32 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
     fut_k1, fut_k2 = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
     fut_e1 = sign_entry(dict(listing3, app_id="future-rot-app"), fut_k1, source_override=NOGIT_ORIGIN, sha_override="9" * 40, version_override="0.1.0")
     fut_entry = sign_entry(dict(listing3, app_id="future-rot-app"), fut_k2, source_override=NOGIT_ORIGIN, sha_override="f" * 40)
-    fut_rot = sign_rotation_entry(fut_k1, fut_k2, app_id="future-rot-app", kind="lastdb:app-key-rotation:v2", extra={"future_flag": True})
+    fut_rot = sign_rotation_entry(fut_k1, fut_k2, app_id="future-rot-app", extra={"future_flag": True})
     write_catalog(index, catalog, api, seq, [entry3_k2, fut_entry], [entry1, entry2_nogit, entry3_k2, fut_e1, fut_entry],
                   tarballs=tar_meta23, revocations=[rev_k1_by_k2], key_rotations=[rot_k1_k2, fut_rot])
     seq += 1
-    fut_err = run(source, *exec_node, "install", "future-rot-app", "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
-    require(
-        "invalid registry list" in fut_err.lower() or "unknown field" in fut_err.lower(),
-        f"future rotation catalog was not refused closed: {fut_err}",
-    )
+    listed = json.loads(run(source, *exec_node, "list", "--env", "prod", "--channel", "next", "--index", str(index), "--json"))
+    require(any(rot.get("statement") == fut_rot["statement"] for rot in listed["key_rotations"])
+            and "future-rot-app" in [app["app_id"] for app in listed["apps"]],
+            f"a rotation with an unknown statement member was not read: {listed['key_rotations']}")
 
-    # K1 -> K2 where K2 revokes K1 upgrades notes-demo on a closed catalogue (no unknown fields).
+    # A future selector must not make the entire signed catalog unavailable.
+    future_rev = sign_revocation_entry(fut_k2, api, "future_selector", "opaque", app_id="future-rot-app")
+    write_catalog(index, catalog, api, seq, [entry3_k2, fut_entry], [entry3_k2, fut_entry],
+                  tarballs=tar_meta23, revocations=[rev_k1_by_k2, future_rev], key_rotations=[rot_k1_k2, fut_rot])
+    seq += 1
+    visible = json.loads(run(source, *exec_node, "list", APP, "--env", "prod", "--channel", "next",
+                             "--index", str(index), "--json"))
+    require(visible["sha"] == rev3, "a future revocation hid an unrelated publisher")
+    hidden = run(source, *exec_node, "list", "future-rot-app", "--env", "prod", "--channel", "next",
+                 "--index", str(index), "--json", expected=None, capture_err=True)
+    require("No app named 'future-rot-app'" in hidden, "a future selector left its app installable")
+
+    # K1 -> K2 where K2 revokes K1 upgrades notes-demo.
     write_catalog(index, catalog, api, seq, [entry3_k2], [entry1, entry2_nogit, entry3_k2],
                   tarballs=tar_meta23, revocations=[rev_k1_by_k2], key_rotations=[rot_k1_k2])
     seq += 1
-    upg3 = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json"))
+    upg3 = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json"))["items"]
     require(upg3[0]["state"] == "current" and upg3[0]["receipt"]["sha"] == rev3, f"K1->K2 rotation with K1 revoked did not upgrade cleanly: {upg3}")
     require(run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB") == TITLE, "K2 release roundtrip failed")
 
@@ -334,7 +354,7 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
     real_rev_k2 = sign_revocation_entry(publisher2, api, "publisher_key", encode(publisher2.public_key().public_bytes_raw()))
     write_catalog(index, catalog, api, seq, [entry3_k2], [entry3_k2], tarballs=tar_meta23, revocations=[real_rev_k2])
     seq += 1
-    deact = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json"))
+    deact = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json"))["items"]
     require(deact[0]["state"] == "deactivated" and deact[0]["receipt"]["inactive"] is True, f"not deactivated: {deact}")
     run_err = run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello", expected=None, capture_err=True)
     require("deactivated" in run_err, f"deactivated app was allowed to run: {run_err}")

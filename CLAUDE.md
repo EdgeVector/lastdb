@@ -1,8 +1,8 @@
 # CLAUDE.md — EdgeVector/lastdb monorepo
 
 Instructions for coding agents (Claude, Codex, Cursor or any other) working in
-this repository. Human contributors start with [CONTRIBUTING.md](CONTRIBUTING.md);
-the rules below apply to them too.
+this repository. Changes come from the maintainers; people who want one open
+an issue, as [CONTRIBUTING.md](CONTRIBUTING.md) describes.
 
 For work on sharing, follow
 [Signed log and sharing (cloud API v3)](AGENTS.md#signed-log-and-sharing-cloud-api-v3).
@@ -148,9 +148,7 @@ is not checked until you touch it.
 - A split must not trade one kind of debt for another. Do not add
   `#[allow(clippy::too_many_arguments)]` (or any other new `#[allow]`) to make
   extracted helpers compile. Group the values the helpers share into a small
-  context struct and pass that, or pick a split point with fewer inputs. The
-  workspace already carries dozens of these allows from earlier splits; do not
-  add to them, and remove the ones in code you touch.
+  context struct and pass that, or pick a split point with fewer inputs.
 - CI job `diff_file_size` runs the SHA-pinned `EdgeVector/.github/source-diff-policy`
   action on `.rs`, `.py`, and `.ts` files: newly added or newly crossed files stay `<= 400`
   lines, touched Rust functions stay `<= 100` lines, and a PR may not add more
@@ -196,7 +194,7 @@ their clean core memory publication before the ack. No collection timer delays t
   (`MAX_RECORD_BYTES`). A growing list is one record per entry in a HashRange
   schema; large bytes go in a file blob.
 - **Docs.** `docs/app-api.md` explains the app API contract (`contracts/lastdb_api`). `docs/home-format.md`
-  describes the format 20 home on disk as built: the files, the rows, and what
+  describes the current home on disk as built: the files, the rows, and what
   travels in a snapshot. Update it in the same PR as a change to the home.
   `docs/designs/` keeps designs for work in progress. Read a removed page with
   `git show 13a2cf188:<path>`.

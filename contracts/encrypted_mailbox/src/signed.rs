@@ -101,7 +101,7 @@ impl<T: StatementBody> Signed<T> {
         max_bytes: usize,
     ) -> Result<Self, ContractError> {
         let signer = NodeKey::from_bytes(key.verifying_key().to_bytes());
-        require_node_key(signer)?;
+        require_signer_key(signer)?;
         let mut statement = Self {
             version: SIGNED_VERSION,
             signer,
@@ -298,19 +298,6 @@ impl<T: ObjectBody> Signed<T> {
         let (_, max_plaintext) = header_for_body::<T>(header)?;
         self.canonical_bytes_inner(max_plaintext)
     }
-
-    pub(crate) fn verify_opened_for_header(
-        &self,
-        header_jcs: &[u8],
-        opened: &[u8],
-        max_plaintext: usize,
-    ) -> Result<(), ContractError> {
-        self.verify_inner(
-            Some(header_jcs),
-            Some((opened, "object.plaintext")),
-            max_plaintext,
-        )
-    }
 }
 
 fn header_for_body<T: ObjectBody>(
@@ -366,8 +353,8 @@ pub(crate) fn verifying_key(key: NodeKey) -> Result<VerifyingKey, ContractError>
     app_identity_crypto::verifying_key_from_base64(&encoded).map_err(|_| ContractError::Signature)
 }
 
-pub(crate) fn require_node_key(key: NodeKey) -> Result<(), ContractError> {
+pub(crate) fn require_signer_key(key: NodeKey) -> Result<(), ContractError> {
     verifying_key(key)
         .map(|_| ())
-        .map_err(|_| ContractError::Invalid("node_key"))
+        .map_err(|_| ContractError::Invalid("signer"))
 }

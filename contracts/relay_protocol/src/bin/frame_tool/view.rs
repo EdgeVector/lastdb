@@ -57,7 +57,7 @@ enum KindFields {
     NotUnderstood {
         label: String,
         /// True for one of the log labels this build knows: the entry is not understood only
-        /// because its header says it needs a newer LastDB than this build.
+        /// because its header says it needs a higher protocol level than this build reads.
         known_label: bool,
     },
 }
@@ -67,16 +67,15 @@ enum KindFields {
 pub struct View {
     kind: &'static str,
     /// False for an entry this build keeps and does not apply: one of a label it does not
-    /// know, or one that needs a newer LastDB.
+    /// know, or one that needs a higher protocol level.
     understood: bool,
     signer: String,
     database_id: String,
     stream: String,
     seq: u64,
     prev: String,
-    time: u64,
+    time_ms: u64,
     needs: String,
-    written_by: String,
     seen: Vec<String>,
     frame: String,
     frame_bytes: usize,
@@ -173,9 +172,8 @@ pub fn view_of(entry: &SignedEntry) -> View {
         stream: header.stream.to_hex(),
         seq: header.seq,
         prev: header.prev.to_hex(),
-        time: header.time,
+        time_ms: header.time_ms,
         needs: header.needs.to_string(),
-        written_by: header.written_by.to_string(),
         seen: header.seen.iter().map(Hex32::to_hex).collect(),
         frame: entry.to_text(),
         frame_bytes: entry.frame().len(),

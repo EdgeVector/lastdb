@@ -16,38 +16,17 @@ use lastdb_node::{cloud, jobs, log_sync, shutdown};
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 
-#[derive(Parser, Debug)]
-#[command(
-    name = "lastdbd",
-    about = "LastDB Mini semantic daemon: core DB + app-identity + signed database sync over the owner Unix socket",
-    version = env!("FOLDDB_BUILD_VERSION")
-)]
-struct Cli {
-    #[arg(long)]
-    data_dir: Option<PathBuf>,
-    #[arg(long)]
-    socket_path: Option<PathBuf>,
-    /// Print the node marker bytes this build opens, then exit. The updater
-    /// reads them before it stops the running node.
-    #[arg(long)]
-    accepted_home_format: bool,
-}
+include!("lastdbd_sync.rs");
 
 fn spawn_background(
+    task: SyncTask,
     rt: &tokio::runtime::Runtime,
     host: &Arc<Host>,
     stop: &Arc<AtomicBool>,
 ) -> Vec<(&'static str, JoinHandle<()>)> {
     let _g = rt.enter();
     let (sh, ss) = (Arc::clone(host), Arc::clone(stop));
-    let sync = tokio::spawn(
-        async move {
-            if log_sync::spawn(sh, ss).await.is_err() {
-                tracing::warn!(target: "lastdbd::log_sync", "log sync task stopped");
-            }
-        }
-        .in_current_span(),
-    );
+    let sync = tokio::spawn(task.run(sh, ss).in_current_span());
     vec![
         (
             "ttl sweep",
@@ -225,6 +204,7 @@ fn open_caught_up(rt: &tokio::runtime::Runtime, home: &Path) -> Result<Option<Ar
 }
 
 fn serve_node(
+    mode: SyncMode,
     rt: tokio::runtime::Runtime,
     home: &Path,
     sock_path: Option<PathBuf>,
@@ -233,7 +213,7 @@ fn serve_node(
     // Before a store opens: a start, or a restart in place, can take as long as a catch-up.
     let stop = Arc::new(AtomicBool::new(false));
     let signal_task = shutdown::take_stop_signals(&rt, &stop)?;
-    let Some(host) = open_caught_up(&rt, home)? else {
+    let Some((host, task)) = mode.open(&rt, home)? else {
         return Ok(());
     };
     if shutdown::stop_requested() {
@@ -264,7 +244,7 @@ fn serve_node(
     let server = UdsServer::new(Arc::clone(&host), rt.handle().clone(), pool.clone());
     let app_server = server.for_apps();
     let server = server.with_app_bindings(&app_server, Arc::clone(&stop));
-    let tasks = spawn_background(&rt, &host, &stop);
+    let tasks = spawn_background(task, &rt, &host, &stop);
     let app_pool = app_server.worker_pool();
     let _ = host.app_uds_workers.set(app_pool.clone());
     let app_snap = app_pool.snapshot();
@@ -320,6 +300,11 @@ fn run() -> Result<(), String> {
     if cli.accepted_home_format {
         return print_accepted_home_format().map_err(|e| e.to_string());
     }
+    #[cfg(feature = "direct-r2-dev")]
+    if let Some(root) = cli.direct_r2_dev {
+        return lastdb_node::exec::ephemeral_r2::run(&root);
+    }
+    let mode = cli.selected_mode();
     let home = host::resolve_home(cli.data_dir)?;
     let _sentry = host::init_daemon_logging(&home).map_err(|e| e.to_string())?;
     let warm = fold_db::resident::init_core_warm_bytes_from_env()?;
@@ -342,20 +327,30 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("tokio runtime construction failed: {e}"))?;
     cloud::pin_environment_from_home(&home);
     lastdb_node::usage::spawn_daily_loop(home.clone());
-    serve_node(rt, &home, cli.socket_path)
+    serve_node(mode, rt, &home, cli.socket_path)
 }
 
-/// `lastdbd --accepted-home-format`: print this build's home format, `format=<n>` and a
-/// line feed. It opens a home whose marker says `min_reader` is at most `n`. `main` answers it as the first argument before logging, the home, any
-/// lock and the environment are touched, so it works while another node serves
-/// the home. `run` answers it in any other position, so the flag never boots a node.
+/// The updater reads both format bounds without opening a home or taking its lock.
+/// Answer the leading flag before logging and every other position before boot.
 fn print_accepted_home_format() -> std::io::Result<()> {
+    use fold_db::storage::disk_pack::{ACCEPTED_HOME_FORMAT_BYTES, HOME_MIN_READER};
+    use std::io::Write;
     let mut out = std::io::stdout().lock();
-    out.write_all(fold_db::storage::disk_pack::ACCEPTED_HOME_FORMAT_BYTES)?;
+    out.write_all(ACCEPTED_HOME_FORMAT_BYTES)?;
+    writeln!(out, "min_reader={HOME_MIN_READER}")?;
     out.flush()
 }
 
 fn main() -> std::process::ExitCode {
+    // Capability checked by release packaging and upgrades before opening a home.
+    #[cfg(feature = "direct-r2-dev")]
+    if std::env::args_os().skip(1).eq(["--supports-direct-r2-dev"]) {
+        return if log_sync::direct_r2::signed_dev_nightly_build() {
+            std::process::ExitCode::SUCCESS
+        } else {
+            std::process::ExitCode::FAILURE
+        };
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|first| first == "--accepted-home-format")

@@ -66,7 +66,6 @@ fn describe(entry: &SignedEntry) -> Value {
         "kind": kind_name(entry),
         "frame_bytes": entry.frame().len(),
         "needs": header.needs.to_string(),
-        "written_by": header.written_by.to_string(),
     });
     match entry {
         SignedEntry::Data { body, .. } => {
@@ -248,10 +247,9 @@ fn disk(data_dir: &Path) -> Result<Value, String> {
                             "hash": entry.id().to_hex(),
                             "frame_bytes": entry.frame().len(),
                             // True for a label this build knows: the entry is not understood
-                            // only because it needs a newer LastDB than this build.
+                            // only because it needs a higher protocol level than this build reads.
                             "known_label": mutation_log::LogLabel::parse(label).is_some(),
                             "needs": entry.header().needs.to_string(),
-                            "written_by": entry.header().written_by.to_string(),
                         })),
                         _ => {}
                     }
@@ -311,6 +309,7 @@ fn expand_segment(
     };
     let entries = relay_protocol::decode_segment(&seg_ref, &bytes)?;
     Ok(entries
+        .entries
         .into_iter()
         .map(|entry| (entry.header().seq, entry))
         .collect())

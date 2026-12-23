@@ -31,20 +31,20 @@ GRANT_MS = 60 * 60 * 1000
 def personal_link_token(database_id):
     """A well-formed open-read token whose database id is `database_id`.
 
-    The payload matches `share_link::Payload` (RFC 8785 bytes, URL-safe body). Accept must
-    refuse with selector-in-use when this node already owns `database_id`.
+    The payload is a share link v2 (contracts/portable_formats share_link.rs: RFC 8785 bytes,
+    URL-safe body). Accept must refuse with selector-in-use when this node already owns
+    `database_id`.
     """
     payload = {
         "content_key": "11" * 32,
         "database": database_id,
-        "device_id": "22" * 32,
-        "environment": "dev",
-        "publisher": "33" * 32,
-        "scope": {"account_generation": "0", "account_id": "44" * 16},
-        "version": 1,
+        "key_epoch": 0,
+        "owner": "33" * 32,
+        "relay": "http://127.0.0.1:9",
+        "stream": "22" * 32,
     }
     raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
-    return "lastdb-read-v1." + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    return "lastdb-read-v2." + base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
 def row_of(node, database):
@@ -74,7 +74,7 @@ def one_case(node, database, label, grantee, schema):
     if may["grant"]:
         node.act(**grant)
         members = node.act(action="grants", database=database)["members"]
-        require(any(member["node_key"] == grantee for member in members),
+        require(any(member["signer"] == grantee for member in members),
                 f"{label}: the grant is not in the grants of the database: {members!r}")
         granted = 200
     else:
@@ -85,10 +85,6 @@ def one_case(node, database, label, grantee, schema):
         require(status == 403 and MAY_NOT_SHARE in shown, f"{label}: a link answered HTTP {status} {shown[:300]}")
     else:
         require(status == 200 and reply.get("link"), f"{label}: a link answered HTTP {status} {shown[:300]}")
-        if row["default"]:
-            owner_status, owner_reply = call(node, "POST", "/api/share/link", database)
-            require(owner_status == 200 and owner_reply.get("link"),
-                    f"{label}: a link on the owner socket answered HTTP {owner_status} {owner_reply!r}")
     linked = status
     status, reply = call(node, "POST", "/api/backup/snapshot", None, {"database": database})
     if may["snapshot"]:
@@ -162,10 +158,10 @@ def prove_grant_operation(pub, reader, wait):
         "until_ms": int(time.time() * 1000) + GRANT_MS, "period_ms": GRANT_MS + 60000}
     first = pub.act(headers=headers, **grant)
     status = {"action": "publication_status", "database": pub.db,
-        "entry_hash": first["entry_hash"], "writer_seq": first["writer_seq"]}
+        "entry_id": first["entry_id"], "seq": first["seq"]}
     require(pub.act(**status)["status"] == "pending", "an offline grant claimed publication")
-    pub.act(expect=404, **{**status, "writer_seq": first["writer_seq"] + 1})
-    pub.act(expect=404, **{**status, "entry_hash": "01" * 32})
+    pub.act(expect=404, **{**status, "seq": first["seq"] + 1})
+    pub.act(expect=404, **{**status, "entry_id": "01" * 32})
     require(pub.act(headers=headers, **grant) == first, "grant retry changed its acknowledgement")
     pub.act(expect=409, headers=headers, **{**grant, "grantee": pub.key})
     pub.node.stop()

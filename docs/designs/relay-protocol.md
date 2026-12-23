@@ -94,10 +94,11 @@ write made after another is always above it. Records resolve by
 
 **Relay future-time guard (member entries).** Relays do not run causal
 `AcceptEntry` checks, but as a spam/clock-skew guard on `log.append`, a relay
-rejects any **member** (non-owner) `data` entry whose
-`time > now_ms + relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS` (5 minutes =
-`300_000` ms) with **400** `invalid_request`, field `entries.time`. Owner
-(owner) entries are not subject to this wall-clock ceiling.
+checks every admitted member entry with `relay_protocol::member_time_allowed`.
+This includes proposals and unfamiliar operations because every signed header
+carries `time_ms`. An entry more than five minutes ahead of the relay's clock
+returns **400** `invalid_request`, field `entries.time`. The relay takes one
+clock reading per batch. Owner entries are exempt.
 
 ## Surface
 
@@ -185,8 +186,8 @@ Member bundles and the owner kinds remain the owner’s alone
 `forbidden`. Entries the relay already stored before the end **stay**; the
 relay does **not** retroactively delete them.
 
-Any member (non-owner) `data` entry with
-`time > now_ms + relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS` (5 minutes) is
+Any member (non-owner) entry with
+`time_ms > now_ms + relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS` (5 minutes) is
 rejected with **400** `invalid_request`, field `entries.time`.
 
 When a new `data` entry names a record `file` whose `blob_id` is not committed
@@ -372,20 +373,23 @@ read up to those positions when the snapshot is named is behind the trim. See
 
 ### Log segments
 
-A personal database's node sends the entries of its device stream as **segments**: the
-bytes of a run of consecutive entries live in one blob, and the relay keeps one small
-item that names the blob. The entries are the same signed entries, one per write, signed
-when the write commits; only where their bytes are stored changes. A segment keeps entry
-bytes out of the relay's log index and keeps large writes in the blob store. This was approved on
-2026-11-25. The owner may send
-segments on any stream of its own. The node sends the sealed data entries of its own direct
-stream as segments, in a personal database and in a shared one. Grants, proposals and decisions
-have their own entry kinds and need per-entry admission, so they stay inline.
+A segment contains consecutive signed data entries from a single device
+stream. The relay stores one reference to the segment. Its bytes are the
+`LDBSEG01` magic followed by length-prefixed frames from
+`relay_protocol::encode_segment`. The signed payloads are already sealed.
 
-**The blob.** The signed entries `first_seq` through `last_seq` of one device stream, in
-order, each as its JSON (the form `log.append` takes) followed by one `\n`. Nothing else.
-It is not sealed again: each body is already sealed. It goes up through `blob.put` like
-any file, before the append that names it, and is charged like any blob.
+The configured hosted relay handles personal, organization and shared databases.
+The node sends snapshots, manifests and per-stream log segments to
+`/relay/v5/log/put` with the existing `BlobPutRequest` and `BlobPutAnswer`
+types. Both begin and commit are signed for that path. A begin returns a
+presigned R2 PUT or confirms an existing digest. The node confirms the
+upload, then uses `log.append` to publish the signed snapshot entry or
+segment reference. Attachments continue through `blob.put`. The relay
+retains the original object binding on a retry.
+
+Direct and proposal data are grouped separately. Grants, creation and
+decisions keep their individual admission checks. Explicit local relays
+retain owner segments and inline member entries.
 
 **`log.append` of a segment.** The body carries `segment` in place of `entries`:
 
@@ -409,7 +413,14 @@ with field `body`. The answer is the answer of an entry append, counted
 in entries: `{ "stored": last_seq - first_seq + 1 }`, with `"duplicate": true` for a
 repeat.
 
-- **Who.** Only the owner (403 `forbidden`, field `owner`).
+- **Who.** The owner can send segments. Hosted DEV also accepts member
+  segments under the existing grant for each signed entry. A writer can
+  publish direct data. A contributor can only upload proposals. A reader
+  cannot do either. The relay checks the database, signer, stream, chain,
+  bounds and grant before moving the head. A segment references at most
+  46 distinct attachments so that all file checks fit in the transaction.
+  Each stream keeps its own position. Proposal acceptance stays with the
+  publisher.
 - **Fields.** `first_seq` at least 1, `last_seq` at least `first_seq`, `last_entry_id` and
   `blob_id` 64 lowercase hex, `bytes` at least 1 and at most the relay's largest blob (400
   `invalid_request`, field `segment.<name>`). An unknown field is 400, field `body`.
@@ -482,7 +493,7 @@ floor stops at the item before it. A segment is a sealed item: it may go whereve
 
 **`blob.drop`.** A segment's blob is needed while its item is stored. The node reads the
 items after the newest snapshot and names their blobs as needed, like the files their
-entries name. After a trim drops an item, its blob is unnamed and the next sweep drops it.
+entries name. Only a published snapshot covering the whole segment permits retirement of its blob.
 
 ### The `snapshot` entry
 
@@ -507,14 +518,37 @@ the entry is appended).
   integers big-endian; the entry id is SHA-256 of the frame, as for every label.
 - **Order value:** the normal rule, and above every `time` in `through`. A
   personal snapshot entry cites only the creation in `seen`.
-- **The manifest** is `relay_protocol::SnapshotManifest`, JSON `{ "version": 1, "upload_id":
-  "<uuid>", "files": [ { "path", "bytes", "blob_id" } ] }` (`version` is required; the one
-  exception is a manifest stored before manifests named it, which `SnapshotManifest::read_stored`
-  reads as version 1 and whose stored bytes are kept): the files under the data directory
-  (`laststore-pack-node-v1`, and `disk-run/` and `disk-cas/` with `CURRENT`,
-  `laststore-run-home-v2` and `runs/<uuid>.ldrun`). Each file is a blob named by
-  its own SHA-256. The files are encrypted at rest by the store, so they travel
-  as they are. The relay sees the paths, lengths and digests in the manifest.
+- **The manifest** is `relay_protocol::SnapshotManifest`. It lists the version, upload ID
+  and one path, length and SHA-256 digest per object. Version 1 installs the native
+  record and file stores. Version 2 installs the record store and reconstructs
+  the file store from separately uploaded attachments. An old reader must refuse
+  version 2 before installing anything.
+- **File references.** A write sends the encrypted attachment through the file route before
+  publishing the mutation that names its digest. A version 2 snapshot lists each
+  distinct attachment as `attachments/data/<ordinal>` so cleanup can retain it after
+  the log is trimmed. An encrypted `attachments/index` binds each native file row to
+  its expected digest, attachment digest and length and, for a log upload, the original
+  signer, stream and sequence. It contains no local file paths. The reader checks that
+  the index accounts for exactly the listed attachments and verifies each reconstructed
+  value before installing the database. Files predating sync or lacking a usable upload
+  are sent once as encrypted file rows through the same file route. A confirmed
+  absence on disk and in storage marks just that file as missing. The snapshot can
+  proceed. An inconclusive storage error still stops publication. When the original
+  returns, a signed repair binds the encrypted upload to that file version without
+  rewriting the other fields or reviving a deleted record. LastDB can retire a
+  covered private copy after checking live references, independently of Lambda's
+  removal of the cloud copy. Before trimming, the owner reads the encrypted
+  index back, checks its digest, opens it and verifies the file paths, lengths
+  and exact attachment references. The owner collects replacement evidence
+  across consecutive signed snapshots before trimming their entries.
+  On a changed retry, an optional encrypted file at `recovery/replaced-v1`
+  records previously missing snapshot objects now present at the expected
+  digest and length. The signed manifest binds that file. An owner device
+  reads it only when replacing this snapshot, verifies the database and
+  stream positions and protects the newest files and subsequent writes.
+  File attachments stay outside this list.
+  The existing signed snapshot entry, blob routes
+  and database permissions stay unchanged.
 - **A relay must:** accept the kind from the owner, derive the stream head
   from it like any entry, and accept `blob.put` of the files. An entry parser that
   refuses unknown kinds (a 400 on `entries.kind`) must learn this kind, and a
@@ -542,6 +576,14 @@ upload native `snapshot` entries and `relay_protocol` log segments rather than
 emitting `bundle` entries.)
 
 ### `blob.put` / `blob.get`
+
+On begin, the node sends the optional HTTP preference
+`x-lastdb-blob-placement: recovery` for snapshot files, manifests and mutation
+segments. Ordinary record files omit it. This is an untrusted placement hint
+outside the signed request, never a provider address, credential, access rule or
+retention decision. Ignoring or stripping it is safe. The same grant, digest,
+quota, verification and cleanup rules apply. A committed object keeps its
+location, including when another use of its digest prefers a different class.
 
 Blob keys are scoped per `database_id`, content-addressed by sha256 of
 the stored (encrypted) bytes. Bundle writers `blob.put` the encrypted
@@ -575,6 +617,28 @@ replaces an upload connection only when it is that slow in its first 5 seconds, 
 blob again to the same presigned PUT; a relay's store must take a second PUT to an upload URL
 whose first PUT was abandoned, as it must after a connection that closed.
 
+**Attachment filenames.** On both hosted relays the signed
+`blob.put` begin and commit can include the same optional `X-LastDB-File-Name` header. This
+64-character lowercase hex string identifies the attachment version privately.
+The client derives it from the database, original signed write, schema and
+complete record key. No local path goes to the relay. Each retry can occupy a
+separate upload directory while keeping the same filename. The relay rejects
+a different name for an existing named upload. The independent `blob_id`
+remains the SHA-256 of the exact encrypted bytes. A snapshot carries the name
+inside its encrypted attachment index. Cloud logs and snapshots omit the header.
+
+Earlier snapshots can reuse an unnamed upload for records with identical
+file bytes. For these entries an exact versioned path in the authenticated
+index selects the file. The upload position tells the reader how to open the
+bytes. The reader verifies the result against the current record before use.
+Named uploads retain the original signed position for each file version.
+
+For a named upload, the signer appends exactly
+`\nX-LastDB-File-Name:<64 lowercase hex characters>` to the message after the
+nonce on each request. Both sides use the canonical header spelling in that line.
+Adding, removing or changing the header invalidates the signature. With no header
+the signed message stays identical. Both forms use the same JSON body.
+
 **Who verifies the upload.** The relay does not read a large upload to check it. The
 `blob.put` begin answer names the presigned PUT in `upload` with `headers` that include
 `x-amz-checksum-sha256`, the base64 (standard alphabet, padded) of the 32 bytes of the blob's
@@ -599,20 +663,24 @@ which file and how large it is. The node does this for snapshot files (see
 
 ### `blob.list` / `blob.drop`
 
-After a snapshot is named and trimmed, the relay of a database holds the
-files and the manifest of the newest snapshot, the entries after its positions, and
-the sealed files those entries name. Every other stored file is dropped and its bytes
-are released. The relay owns what is stored and what is charged. The owner's
-node owns what is needed. The relay reads no manifest and no file: it drops only the
-digests the owner names, and only while the streams it was told about are as it
-was told.
+Only the owner's node requests file retirement during ordinary sync. After publishing
+a snapshot, it verifies the new manifest and the entries after each covered position.
+Before trimming it records which files belonged to the previous snapshot or to the
+signed entries covered by the new one, including verified cleanup receipts
+for interrupted snapshot uploads. It excludes files still needed by the new
+snapshot, later entries and segments that cross the boundary. If a stream cannot be
+read safely, the node leaves the files in place. A listing alone never authorizes
+deletion. An interrupted operation can leave files behind when the signed history
+needed to prove coverage is no longer available.
 
 **`blob.list`.** Request `{ "database_id", "after"? }`, from any node that may read
 the database. Response `{ "blobs": [{ "blob_id", "bytes" }], "next"? }`: the committed
 blobs, ascending by digest, at most 1,000 in a page. `next` is present when more
 follow; pass it as `after`. This listing is the truth for "is this file on the
 relay": the node uploads a snapshot file only when the listing lacks its digest and
-length, and asks again after it appended the `snapshot` entry.
+length. After uploading the manifest, the node checks every listed file and the
+manifest before publishing the signed snapshot. It checks again after publication
+for compatibility with older relays.
 
 **`blob.drop`.** Request
 
@@ -661,21 +729,18 @@ length, and asks again after it appended the `snapshot` entry.
   are released from the owner's stored bytes once. A digest with no committed record
   is counted as `absent`, is not an error, and its pending record is left alone.
 - **After the step** the relay deletes the stored objects for good (every version; a
-  hide marker is not a delete). An object that could not be deleted is logged; it is no
-  longer charged.
+  hide marker is insufficient). A hosted relay records the precise keys in
+  the same transaction as the drop. It attempts deletion immediately, then
+  retries after outstanding upload permissions and in-flight transfers have
+  had time to expire. Released bytes stay off the owner's bill.
 - Response `{ "dropped", "released_bytes", "absent" }`.
 
-**Why the heads are a condition.** The one danger of a drop is a file that is
-committed and not yet named: a device uploads the sealed file, then appends the
-entry. Two rules close it without a clock. The device that names a file asks for it
-again after it named it (`blob.put` begin answers at once for a committed digest) and
-uploads it when it is gone; the same holds for the files of a snapshot after its
-`snapshot` entry is appended. And the drop is one step with the heads: an entry
-appended before the drop moved a head, so the drop does nothing, and an entry appended
-after it finds its file gone and puts it back. A stream that did not exist when the
-node listed the streams has no head in the call. Its first entry makes it a stream the
-call does not name, so a drop after that entry is refused, and a drop before it is
-covered by the first rule.
+**Why the heads are a condition.** A device can publish a log while another
+one is preparing to retire files. The relay refuses a stale request when a
+stream moves or a new stream appears. An append pins its segment until a
+snapshot covers it. LastDB verifies the files before publishing the snapshot.
+The relay can reject publication if another device removed files during that
+check. The node must then verify the inventory again.
 
 **Counting what a drop released.** One call is one step, so a client that asks again
 after a lost answer gets `absent` for the digests its first try dropped. The node
@@ -685,6 +750,10 @@ next `blob.list` no longer has it, with the length the earlier listing gave.
 **`blob.put` and the pending record.** A relay that keeps a record of an upload that
 began keeps it from begin to commit only: begin writes it only while the digest is not
 committed, and the commit deletes it in the same step that records the blob.
+When a retry replaces a pending upload with a new storage key, the hosted relay
+records the old key for cleanup in the same step. The old key must be detached
+from both pending and committed records before deletion. A listing alone
+never authorizes deletion.
 
 **The reference relay** serves both routes with the same answers. It keeps no stored
 bytes counter. A drop holds the lock that `log.append` holds for its whole call, so
@@ -773,10 +842,16 @@ relay that trimmed them, from the grants it kept apart).
 
 ## Sizes
 
-The protocol enforces a 6 MB (6 × 1024 × 1024 bytes) request and response body limit
-and a 400 KB limit per stored inline entry. The reference relay holds requests and responses
-to the same 6 MB, so CI sees what the hosted relay contract requires.
+The protocol limits each request and response body to 6 MiB and each stored
+inline entry, including keys and metadata, to 400 KiB. The reference relay
+applies the same request and response limit.
 
+- A writer signs at most 256 KiB per frame, including the header, label and
+  signature. In unpadded base64url that takes at most 349,526 bytes. The rest
+  of the inline item is available for storage keys and metadata. All writers,
+  including members who cannot deposit segments, use this limit.
+- Readers and segment transfers keep accepting previously signed frames up
+  to 1 MiB. They preserve the signed bytes and entry IDs.
 - A sender sizes each `log.append` call to fit the request limit (the node caps each
   outgoing batch at `relay_protocol::BATCH_BYTES`, 2 MiB).
 - A `log.read` page stops before its response would pass 6 MB and returns a cursor at
@@ -797,7 +872,7 @@ platform set that number. Once app text moved into ~44 KB entries, every full
 | Public `grant#any` reads | Any **signed** caller may read when `grant#any`/`read` is active |
 | Relay list | Owner-signed `relays` + People |
 | Log GC | Never, except product erase via delete/deactivate and `log.trim` (personal or shared; never the creation) |
-| Blob GC | After valid chain `blob_delete`, product erase, or `blob.drop` (personal or shared; the files the newest snapshot and the entries after it do not name) |
+| Blob GC | After valid chain `blob_delete`, product erase, or `blob.drop` (personal or shared; only files proven replaced by the published snapshot and no longer referenced) |
 | Bundle blob max | 64 MiB / 10_000 changes (node-enforced) |
 | Download | Presigned URL only |
 | Fork recovery | New `stream` (paused stream; no resolve) |
@@ -809,7 +884,7 @@ platform set that number. Once app text moved into ~44 KB entries, every full
 
 | HTTP | code | notes |
 |---|---|---|
-| 400 | `invalid_request` | arg paths; `grants.any.role` (any must be read); signatures; member `data` entry with `time > now_ms + MAX_MEMBER_FUTURE_SKEW_MS` (`entries.time`) |
+| 400 | `invalid_request` | arg paths, `grants.any.role` (any must be read), signatures, member entry with `time_ms > now_ms + MAX_MEMBER_FUTURE_SKEW_MS` (`entries.time`) |
 | 400 | `batch_too_large` | batch caps |
 | 401 | `unauthorized` | bad or missing request signature |
 | 403 | `forbidden` | no current grant for this `signer` / role |
@@ -850,33 +925,40 @@ schemas stay fixed, including their optional fields and error codes.
   tolerantly: a reader ignores a field it does not know and skips a `log.read` item of a `kind`
   it does not know, so a later relay may add to an answer and an older node reads on
   (`decision-2026-12-14-lastdb-freeze-once-additive-only-tolerant-readers`).
-- A signed entry is its frame (`contracts/mutation_log/src/frame.rs`): `signer(32) ‖
-  signature(64) ‖ label ‖ 0x00 ‖ database(32) ‖ stream(32) ‖ seq(8) ‖ prev(32) ‖ time(8) ‖
-  needs(6) ‖ written_by(6) ‖ n(2) ‖ n×seen(32) ‖ body`. `needs` and `written_by` are LastDB
-  versions, each `major(2) ‖ minor(2) ‖ patch(2)`, big-endian, and both are signed. In JSON a
-  frame is its base64url text, without padding.
+- A signed entry is its frame (`contracts/mutation_log/src/frame.rs`): `format(1) ‖ signer(32) ‖
+  signature(64) ‖ label ‖ 0x00 ‖ database(32) ‖ stream(32) ‖ seq(8) ‖ prev(32) ‖ time_ms(8) ‖
+  needs(2) ‖ n(2) ‖ n×seen(32) ‖ body`, big-endian. `format` is `0x01`
+  (`mutation_log::FRAME_FORMAT`): Ed25519 signatures, SHA-256 ids and this layout. The signature
+  covers `format ‖ label ‖ 0x00 ‖ header ‖ body`. A writer signs at most 256 KiB
+  (`mutation_log::MAX_AUTHORED_FRAME_BYTES`). Readers retain the 1 MiB limit
+  (`mutation_log::MAX_FRAME_BYTES`). Both allow at most 64 citations (`MAX_SEEN`).
+  In JSON a frame is its base64url text, without padding.
+- A frame of another format is not understood: its signature and header cannot be read, so it is
+  applied nowhere. A relay refuses it on deposit (400). A node that reads one (`log.read` item or
+  inside a segment) stops that stream there, as at an item of an unknown kind, and asks again on
+  its next turn; a build that knows the format reads on.
+- The two fixed streams are closed (`mutation_log::FIXED_STREAMS`): the creation stream holds
+  only `log.create` and the snapshot stream only `log.snapshot`, and only the owner signs on
+  them. A frame of any other label there, known or not, is refused by every reader. The heads of
+  a `log.heads` frame are ascending by stream and distinct.
   The entry id is SHA-256 of the frame. A relay and a node verify the signature over the bytes
   as received and never encode an entry again: an entry is stored, sent and hashed as the bytes
   its writer signed. A frame whose signature does not verify, or whose bytes are not exactly
   those of its label, is no entry: an append that holds one is refused with **400**.
-- `needs` is the oldest LastDB that understands the change. It is defined once, in the table
-  `NEEDS` of `contracts/mutation_log/src/versions.rs`, by label; the code that signs an entry
-  reads it from there and passes no number. Every label of this protocol needs
-  `FIRST_UNIFIED_VERSION` (0.24.0), the first LastDB that speaks it. A later addition to a known
-  label gets its own entry in that file with the version it first ships in.
-- `written_by` is the LastDB version of the build that signed the frame
-  (`mutation_log::THIS_BUILD`): the workspace version, which is the base version in the name of
-  a nightly (`0.24.0-nightly.<date>.g<sha>` is 0.24.0), or the version a release build names when
-  that is higher. It is shown in readouts and nothing else: no access rule, no admission rule and
-  no apply rule reads it. The creation frame of a database carries a fixed `written_by`
-  (`CREATION_WRITTEN_BY`), because its bytes give the database id and are the same on every
-  build.
-- A frame whose `needs` is newer than the version of the reader is read exactly as a frame of
-  a label the reader does not know, even when the reader knows the label
-  (`mutation_log::read_frame` gives `NotUnderstood`): the signature and the chain link are
-  checked, the frame is kept, nothing of it is applied, and a node pauses at it by the rules
-  below. The upgrade message names the version: "needs LastDB 0.25.0 or newer; this is
-  0.24.0".
+- `needs` is a protocol feature level (u16), not a LastDB release. It is defined once, in the
+  table `FEATURES` of `contracts/mutation_log/src/versions.rs`, keyed by feature: a label, or a
+  later addition to what a label may carry (a flag bit, a member). A frame needs the highest
+  level among the features it uses (`FrameBody::features`), so a frame that does not use a new
+  flag or member needs only what it needed before. The code that signs an entry reads it from
+  there and passes no number. Level 1 is the protocol as it first ships; each addition is the
+  next level. A build reads every level up to its own (`THIS_LEVEL`).
+- No release version is signed: the same content signed by two builds is the same bytes and has
+  the same entry id. The build variable of the release name plays no part in the protocol.
+- A frame whose `needs` is above the level of the reader is read exactly as a frame of a label
+  the reader does not know, even when the reader knows the label (`mutation_log::read_frame`
+  gives `NotUnderstood`): the signature and the chain link are checked, the frame is kept,
+  nothing of it is applied, and a node pauses at it by the rules below. The upgrade message names
+  the level: "needs protocol level 2; this LastDB reads up to level 1".
 - A request is signed by the same rule under the label `cloud.request`
   (`relay_protocol::REQUEST_LABEL`): the signature covers `"cloud.request" ‖ 0x00 ‖ message`.
   The protocol number is in the path and in `X-LastDB-Relay-Protocol`; the host and the path
@@ -911,19 +993,27 @@ schemas stay fixed, including their optional fields and error codes.
   and the version it needs when the frame says one (`needs_upgrade.needs`);
   local reads go on in both cases. A stream is paused only for damage: an entry of a known
   label that is not valid.
-- A node keeps, for each stream it reads from the relay, the newest `written_by` and the
-  highest `needs` of the entries it read: the row `signed-log:share/versions/<signer>:<stream>`,
-  12 bytes, `needs(6) ‖ written_by(6)` (`mutation_log::SeenVersions`), written once a turn.
-  `cloud_sync.databases.<id>.versions` of the owner status gives them with the version of this
-  LastDB (`this`), and `lastdb status` prints one line for each stream. The device's own stream
+- A node keeps, for each stream it reads from the relay, the highest `needs` of the entries it
+  read: the row `signed-log:share/versions/<signer>:<stream>`, 2 bytes, big-endian, written once
+  a turn. `cloud_sync.databases.<id>.versions` of the owner status gives them with the highest
+  level this LastDB reads (`this`), and `lastdb status` prints one line for each stream. The device's own stream
   is not in the list: what it signs carries `this`.
-- A member of sealed content that a node does not know is read past, and the entry is applied.
-  The member stays in the signed frame, whose exact bytes every holder keeps and passes on.
+- A label identifies an operation. A reader cannot infer from a supported
+  `needs` alone that an unknown operation leaves records, ownership and grants
+  unchanged. Writers add optional metadata as non-critical fields on a known
+  operation. Readers keep the original signed bytes and continue replay.
+- A node reads `version`, `kind` and `crit` of sealed content before any other member
+  (`disk_format::dto_store::AcceptedBodyRow`). A body version above its own, a content kind it
+  does not know, or a name in `crit` that it does not read is not understood, exactly as a
+  label: the entry is kept and its stream waits. Any other member of sealed content that a node
+  does not know is read past, and the entry is applied. The member stays in the signed frame,
+  whose exact bytes every holder keeps and passes on. A writer lists a new member in `crit`
+  when applying the body without it would be wrong.
 - A relay keeps what it does not understand. A frame of a kind the relay does not know (a label
   a newer LastDB wrote) is stored and served as its exact bytes, and counts in the heads like
   any entry, when its signature verifies, its place in the stream is in order, and its signer
   may write direct entries: the owner, or a member whose grant in force is `write`
-  (`mutation_log::admit`). A frame of a known label whose `needs` is newer than the relay is
+  (`mutation_log::admit`). A frame of a known label whose `needs` is above the relay's level is
   the same case. A signer with no `write` grant is refused (403 `role`). Every cap
   and quota applies as for a direct entry. Older devices read the frame from the relay and
   pause at it, so a relay that refused it would hide the pause.
@@ -970,3 +1060,24 @@ relay, including failover, fork/withhold, bootstrap via bundles, restore-
 from-start, the bundle few-hundred-MB under-a-minute upload/restore check,
 **non-grantee append refused (403)**, and **append refused (403) once a
 member's grant has ended**. Account paths LastDB Cloud-only.
+
+### Account directory
+
+The signed `account/databases` request lists creations owned by the signer in
+ascending ID order. The account comes from the verified signing key. Neither
+a shared read/write grant nor an API key makes the holder an owner. Pages
+resume strictly after the last ID. A directory row is discovery metadata.
+The node verifies the creation and reads the snapshot and subsequent device
+streams as usual. A creation by itself is no proof that the upload finished.
+
+Run `lastdb cloud databases --json` on a connected home. Names are local or
+sealed with a per-database key derived from the owner's seed. An older backup
+can appear by ID alone. Explicit restore IDs still bypass discovery. Only a
+missing route on an older relay falls back to snapshot-only discovery.
+
+Use `lastdb cloud databases --delete ID --confirm ID` to schedule permanent
+removal of one cloud copy, including shared access to it. A repeat keeps the
+original deadline. Use `lastdb cloud databases --cancel-delete ID` during
+the 30 days before cleanup. A zero deadline means no request of that type.
+Cancellation does not cure an independent payment lapse. No operation here
+erases local data. After purge a retired ID cannot upload again.

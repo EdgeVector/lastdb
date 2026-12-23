@@ -56,7 +56,9 @@ pub(crate) fn revocation_matches_with_rotations(
     let stmt = &revocation.statement;
     let key_wide = matches!(
         stmt.target.target_type,
-        AppRevocationTargetType::DelegateKey | AppRevocationTargetType::PublisherKey
+        AppRevocationTargetType::DelegateKey
+            | AppRevocationTargetType::PublisherKey
+            | AppRevocationTargetType::Unknown(_)
     );
     if stmt.app_id != entry.app_id
         || (!key_wide && stmt.channel != entry.channel)
@@ -65,6 +67,7 @@ pub(crate) fn revocation_matches_with_rotations(
         return false;
     }
     let target_matches = match stmt.target.target_type {
+        AppRevocationTargetType::Unknown(_) => true,
         AppRevocationTargetType::Version => entry.app_version == stmt.target.value,
         AppRevocationTargetType::Sha => entry.sha == stmt.target.value,
         AppRevocationTargetType::DelegateKey => entry
@@ -122,6 +125,7 @@ fn revocation_matches_tarball_with_rotations(
             .is_some_and(|d| d.delegate_key == stmt.target.value),
         AppRevocationTargetType::PublisherKey => meta.publisher_key == stmt.target.value,
         AppRevocationTargetType::Version | AppRevocationTargetType::Sha => false,
+        AppRevocationTargetType::Unknown(_) => true,
     };
     if !target_matches {
         return false;

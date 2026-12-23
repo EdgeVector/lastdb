@@ -3,12 +3,31 @@
 //! Queued proposals and direct writes use the same signed spool. If the current
 //! grant no longer permits the write, keep it queued and report the refusal.
 
-use mutation_log::Operation;
+use mutation_log::{Operation, SignedEntry};
 
 use super::{cited, outgoing, Ctx};
 use crate::host::cloud_sync::BlockedUploadStatus;
 use crate::log_sync::publish_state;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
+
+const GRANT_REFUSED: &str = "the current grant does not permit a queued data entry";
+
+/// A member may send a data segment only when each signed entry is admitted.
+/// Other operations still use the ordinary individual append checks.
+pub(super) async fn authorize_segments(
+    ctx: &Ctx<'_>,
+    entries: &[SignedEntry],
+) -> Result<(), String> {
+    let book = cited::grant_book(&ctx.store).await?;
+    for entry in entries {
+        if matches!(entry, SignedEntry::Data { .. })
+            && !ctx.admits(&book, Operation::Deposit(entry))
+        {
+            return Err(GRANT_REFUSED.into());
+        }
+    }
+    Ok(())
+}
 
 /// Send the signed entries of the replica, and keep its publish report.
 pub(super) async fn member(
@@ -44,7 +63,7 @@ pub(super) async fn member(
             Some(message.clone()),
             Some(BlockedUploadStatus {
                 seq: status.acked + 1,
-                time: None,
+                time_ms: None,
                 reason: message,
             }),
             false,
@@ -65,6 +84,18 @@ pub(super) async fn member(
                 %id,
                 %error,
                 "the relay refused this member's entries; sends wait"
+            );
+            publish_state::note_pending(id, left);
+            publish_state::note_failure(id, &error);
+            publish_state::hold_uploads(id, Some(tip));
+            Ok(())
+        }
+        Err(error) if error == GRANT_REFUSED => {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                %id,
+                %error,
+                "the current grant does not permit queued entries; sends wait"
             );
             publish_state::note_pending(id, left);
             publish_state::note_failure(id, &error);

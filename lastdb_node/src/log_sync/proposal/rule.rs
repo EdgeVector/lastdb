@@ -33,10 +33,10 @@ impl Expect {
             },
             Self::Stamp(stamp) => IntentExpected::Stamp {
                 stamp: stamp.as_ref().map(|stamp| IntentStamp {
-                    ordering_ms: stamp.ordering_ms,
-                    writer_device: stamp.writer_device.clone(),
-                    signer: stamp.writer_key.clone(),
-                    seq: stamp.writer_seq,
+                    time_ms: stamp.time_ms,
+                    stream: stamp.stream.clone(),
+                    signer: stamp.signer.clone(),
+                    seq: stamp.seq,
                 }),
                 kind: StampTag::Stamp,
             },
@@ -48,10 +48,10 @@ impl Expect {
         match expected {
             IntentExpected::Absent { .. } => Self::Absent,
             IntentExpected::Stamp { stamp, .. } => Self::Stamp(stamp.map(|stamp| ReplayStamp {
-                ordering_ms: stamp.ordering_ms,
-                writer_key: stamp.signer,
-                writer_device: stamp.writer_device,
-                writer_seq: stamp.seq,
+                time_ms: stamp.time_ms,
+                signer: stamp.signer,
+                stream: stamp.stream,
+                seq: stamp.seq,
                 extra: disk_format::dto_store::UnknownMembers::new(),
             })),
         }

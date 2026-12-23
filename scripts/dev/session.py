@@ -69,6 +69,7 @@ def listed_people(cli, channel):
     """People's registry entry for this build's app API on `channel`, read with `lastdb app list`."""
     with tempfile.TemporaryDirectory() as home:
         result = subprocess.run([str(cli), "--data-dir", home, "app", "list", "people", "--json", "--channel", channel],
+                                env={**os.environ, "LASTDB_TELEMETRY": "off"},
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, timeout=120, check=False)
     if result.returncode != 0:
@@ -207,6 +208,7 @@ class Session:
         if name in self.state["connected"]:
             return
         home = self.home(name)
+        # repo-layer-check-ok: Developer opt-in only. CI starts the local reference relay.
         result = subprocess.run([str(self.cli), "--data-dir", str(home), "cloud", "connect", "--dev", "--json"],
                                 env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, check=True, timeout=120)
         report = json.loads(result.stdout)
@@ -234,7 +236,7 @@ class Session:
     def node_report(self, name, role):
         """Paths and build come from the running build's own `lastdb status --json`."""
         home = self.home(name)
-        env = {key: value for key, value in os.environ.items() if not key.startswith("LASTDB_")}
+        env = node_environment(home, "")
         result = subprocess.run([str(self.cli), "--data-dir", str(home), "status", "--json", "--timeout", "10"],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env,
                                 timeout=60, check=False)

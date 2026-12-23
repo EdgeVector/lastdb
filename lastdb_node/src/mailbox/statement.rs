@@ -1,6 +1,6 @@
 //! App-scoped mailbox statements and the app envelope inside a sealed object.
 //!
-//! The app API (`POST /app/v5/x/mailbox`) and the embedded node call the same lines:
+//! The app API (`POST /app/v6/x/mailbox`) and the embedded node call the same lines:
 //! a statement is signed with the node key under the domain `lastdb-app-mailbox-v1`,
 //! and a sealed object carries `{"app", "plaintext"}` so it opens only for its app.
 //! Neither path ever hands out the node's private key.
@@ -16,6 +16,8 @@ use zeroize::Zeroizing;
 
 use super::MailboxError;
 
+/// Signing domain of an app mailbox statement ([`AppStatement`]).
+const APP_STATEMENT_DOMAIN: &str = "lastdb-app-mailbox-v1";
 const MAX_ENCODED_FIELD_BYTES: usize = 2 * 1024 * 1024;
 /// The largest signed statement whose base64 text fits one encoded field.
 pub(crate) const MAX_SIGNED_STATEMENT_BYTES: usize = (MAX_ENCODED_FIELD_BYTES / 4) * 3;
@@ -31,7 +33,7 @@ pub(crate) struct AppStatement {
 }
 
 impl StatementBody for AppStatement {
-    const DOMAIN: &'static str = "lastdb-app-mailbox-v1";
+    const DOMAIN: &'static str = APP_STATEMENT_DOMAIN;
     fn check(&self) -> Result<(), ContractError> {
         let valid_scope = self.app == "owner" || app_identity_crypto::valid_app_id(&self.app);
         if !valid_scope || !purpose_ok(&self.purpose) {

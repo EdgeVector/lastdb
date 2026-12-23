@@ -63,13 +63,13 @@ nightly to stable is not promised to work.
 
 An app talks to a node over a local socket. The contract is the `lastdb_api`
 crate. Two numbers describe it. Both are in `contracts/lastdb_api/src/version.rs`,
-and a node reports the first to an app on `GET /app/v5/version` and both to its own CLI on
-`GET /api/v1/version`.
+and a node reports the first to an app on `GET /app/v6/version` and both to its own CLI on
+`GET /api/v2/version`.
 
 | Number | Today | What it describes |
 |---|---|---|
-| `app_api_version` | 5 | The app contract: `/app/v5/read`, `/app/v5/write`, and how extensions are served under `/app/v5/x/<name>`. An app declares it in `lastdb-app.json`. |
-| `api_version` | 72 | The owner socket and the CLI of one build. |
+| `app_api_version` | 6 | The app contract: `/app/v6/read`, `/app/v6/write`, and how extensions are served under `/app/v6/x/<name>`. An app declares it in `lastdb-app.json`. |
+| `api_version` | 2 | The owner socket and the CLI of one build. |
 
 How they work now:
 
@@ -86,14 +86,16 @@ How they work now:
 - Within one `app_api_version`, every route and type of the app API that exists
   stays as it is; LastDB only adds routes, actions and types. `app_api_version`
   changes when something that exists changes or goes away. The socket
-  `api_version` moves more often. It does not move your app's listing in the
-  registry, and your app does not have to move with it.
-- A node lists its extensions in `extensions` on `GET /app/v5/version`.
+  `api_version` follows the same rule for the owner API: additions keep the
+  number, and a change or removal raises it. It does not move your app's listing
+  in the registry, and your app does not have to move with it.
+- A node lists its extensions in `extensions` on `GET /app/v6/version`.
 - The behaviors in [What an app may rely on](app-api.md#what-an-app-may-rely-on)
   are checked on every build. Within one app API version that list only grows.
   Rely on a listed behavior, not on something a node happens to do.
 - The OpenAPI documents in `contracts/snapshots/` are generated from the same
-  types. CI requires a new `api_version` for any change to them.
+  types. CI requires a new version when something in a document changes or is
+  removed; an addition keeps its version.
 
 ### Removal policy
 

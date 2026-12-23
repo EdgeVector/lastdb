@@ -11,9 +11,16 @@ pub const MINIMUM_PROTOCOL_VERSION: u32 = crate::relay_protocol_version!();
 /// Maximum clock skew accepted on `X-LastDB-Issued-At`, in seconds.
 pub const SKEW_SECS: u64 = 60;
 
-/// Maximum future clock skew accepted on a member `data` entry's order value `time`, in
-/// milliseconds (5 minutes).
+/// Maximum future skew of any member entry's signed `time_ms` (five minutes).
 pub const MAX_MEMBER_FUTURE_SKEW_MS: u64 = 300_000;
+
+/// Check a non-owner's entry after grant admission. The signed header is available
+/// even for a label or feature level that the relay does not yet understand.
+/// The caller supplies the same timestamp for every entry in a batch.
+#[must_use]
+pub fn member_time_allowed(entry: &mutation_log::SignedEntry, now_ms: u64) -> bool {
+    entry.header().time_ms <= now_ms.saturating_add(MAX_MEMBER_FUTURE_SKEW_MS)
+}
 
 /// Minimum retention window for seen request nonces (`2 * SKEW_SECS`), in seconds.
 pub const NONCE_RETENTION_SECS: u64 = SKEW_SECS * 2;
@@ -39,11 +46,9 @@ pub const CURSOR_MAX_LEN: usize = 256;
 /// Maximum byte length of a single log segment blob, written and read (16 MiB).
 pub const MAX_SEGMENT_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Maximum byte length of one frame in a log segment, written and read (1 MiB). A relay-level
-/// read cap: a frame of a `log.append` or a `log.read` page is bounded by
-/// [`PLATFORM_PAYLOAD_MAX_BYTES`] already. When `mutation_log` declares `MAX_FRAME_BYTES`, this
-/// cap becomes that constant.
-pub const MAX_SEGMENT_FRAME_BYTES: usize = 1024 * 1024;
+/// Segments may carry previously signed frames up to 1 MiB. The lower limit on
+/// signing new frames does not restrict packaging or reading existing entries.
+pub const MAX_SEGMENT_FRAME_BYTES: usize = mutation_log::MAX_FRAME_BYTES;
 
 /// Maximum byte length of a relay JSON answer a client reads (8 MiB): the 6 MiB
 /// [`PLATFORM_PAYLOAD_MAX_BYTES`] wire cap and room for a gateway's headers.
@@ -72,6 +77,10 @@ pub const CHECKSUM_SHA256_HEADER: &str = "x-amz-checksum-sha256";
 
 /// Supported snapshot manifest format version.
 pub const MANIFEST_VERSION: u32 = 1;
+
+/// Native records with an encrypted map to the original attachment objects.
+/// Older readers must refuse this version before opening an incomplete store.
+pub const ATTACHMENT_MANIFEST_VERSION: u32 = 2;
 
 /// Maximum byte length of a snapshot manifest blob read into memory (16 MiB).
 pub const MANIFEST_LIMIT: u64 = 16 * 1024 * 1024;

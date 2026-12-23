@@ -1,4 +1,4 @@
-//! Fetch and validate the sealed file blob named by a remote direct record entry.
+//! Check signed file references during replay. Only legacy relays need a file copy.
 
 use std::path::PathBuf;
 
@@ -10,7 +10,8 @@ use relay_protocol::{ErrorAnswer, ErrorCode};
 use super::super::apply;
 use super::super::body::{Change, RecordFile};
 use super::super::{files, Ctx};
-use super::Cursor;
+use super::gap::{Gap, ReadFailure};
+use super::{Cursor, StreamReader};
 use crate::log_sync::relay::RelayClient;
 use crate::profile::private_fs as disk;
 
@@ -41,6 +42,7 @@ pub(super) async fn pre_fetch(
         inline: record.inline.is_some(),
     };
     if matches!(record.file, RecordFile::Put(_))
+        && (!record.mutation.missing_notice || header.signer == ctx.owner_key())
         && is_superseded(ctx, &record.mutation, &stamp, slots).await?
     {
         return Ok(PreFetch::Skip);
@@ -118,9 +120,19 @@ pub(super) fn invalid_file_reason(data: &DataBody, change: &Change) -> Option<&'
     let Change::Record(record) = change else {
         return None;
     };
+    if let RecordFile::Missing(marker) = &record.file {
+        return (data.file.is_some()
+            || !marker.missing
+            || !marker.has_valid_hash()
+            || marker.size_bytes > fold_db::storage::MAX_RECORD_FILE_BYTES)
+            .then_some("an unavailable file must have a valid marker and no upload");
+    }
     let RecordFile::Put(marker) = &record.file else {
         return None;
     };
+    if marker.missing || !marker.has_valid_hash() {
+        return Some("a record file marker is invalid");
+    }
     if data.file.is_none() {
         return Some("a record sets a file that its entry does not name");
     }
@@ -130,25 +142,30 @@ pub(super) fn invalid_file_reason(data: &DataBody, change: &Change) -> Option<&'
     None
 }
 
-/// Fetch the sealed blob of the file a record write sets, into a file.
+/// Verify the reference before accepting the record. A signed entry alone is insufficient.
 pub(super) async fn fetch(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
+    client: Option<&RelayClient>,
     cursor: &Cursor,
     header: &EntryHeader,
     data: &DataBody,
-    change: &Change,
-) -> Result<FetchedFile, String> {
+    change: &mut Change,
+) -> Result<FetchedFile, ReadFailure> {
     let Change::Record(record) = change else {
         return Ok(FetchedFile::Ready(None));
     };
+    if record.mutation.missing_notice && header.signer != ctx.owner_key() {
+        return Ok(FetchedFile::InvalidEntry(
+            "only the owner can change file availability",
+        ));
+    }
     let RecordFile::Put(marker) = &record.file else {
         return Ok(FetchedFile::Ready(None));
     };
     let file = data
         .file
         .as_ref()
-        .ok_or("a record sets a file that its entry does not name")?;
+        .ok_or_else(|| "a record sets a file that its entry does not name".to_owned())?;
     let sha256 = file.to_hex();
     let dest = ctx
         .host
@@ -164,6 +181,21 @@ pub(super) async fn fetch(
         disk::write_private(&dest, &sealed)
             .map_err(|error| format!("cannot copy the file of a spool entry: {error}"))?;
         return Ok(FetchedFile::Ready(Some(dest)));
+    }
+    let client = client
+        .ok_or_else(|| "direct R2 apply has no relay for external record files".to_owned())?;
+    if client.uses_named_files() {
+        let bytes = marker.size_bytes + files::ENVELOPE_OVERHEAD;
+        // For every admitted writer check the relay binding and length here.
+        // The explicit read checks the encrypted bytes, then the signed plaintext digest.
+        if let Err(error) = client
+            .check_attachment(&ctx.database_id, &sha256, bytes)
+            .await
+        {
+            return classify_fetch_error(ctx, client, cursor, header, error).await;
+        }
+        super::super::attachment_links::defer(ctx, header, record, sha256, bytes).await?;
+        return Ok(FetchedFile::Ready(None));
     }
     match client
         .blob_get(
@@ -185,37 +217,38 @@ async fn classify_fetch_error(
     cursor: &Cursor,
     header: &EntryHeader,
     error: String,
-) -> Result<FetchedFile, String> {
-    if header.signer == ctx.owner_key() {
-        return Err(error);
-    }
-    if error.starts_with("blob.get size differs from its entry") {
+) -> Result<FetchedFile, ReadFailure> {
+    let owner = header.signer == ctx.owner_key();
+    if !owner && error.starts_with("blob.get size differs from its entry") {
         return Ok(FetchedFile::InvalidEntry(
             "a member's record file size does not match its entry",
         ));
     }
     if !is_missing_blob_404(&error) {
-        return Err(error);
+        return Err(ReadFailure::Other(error));
     }
-    // Confirm the entry was not concurrently trimmed by a snapshot sweep (410). When the
-    // entry is still live, defer only this member stream for the current turn instead of
-    // permanently freezing it (an honest sender's `send_batch` repair upload may still be
-    // in flight) or aborting sync for other streams.
-    match client
-        .read(
-            &ctx.database_id,
-            &cursor.reader.writer,
-            Some(&cursor.reader.device),
-            header.seq,
-            None,
-            1,
-        )
-        .await
-    {
-        Ok((entries, _)) if !entries.is_empty() => Ok(FetchedFile::MissingBlob),
-        Ok(_) => Err(error),
-        Err(probe_err) => Err(probe_err),
+    // The attachment alone cannot establish a gap. Recheck the log at the
+    // entry being applied, not the reader's position after a buffered page.
+    let mut probe = StreamReader::new(
+        &cursor.reader.writer,
+        &cursor.reader.device,
+        header.seq,
+        Some(
+            cursor
+                .reader
+                .listed_head()
+                .unwrap_or(header.seq)
+                .max(header.seq),
+        ),
+    );
+    if let Err(missing) = probe.fill_page(&ctx.database_id, client, 1).await {
+        return Err(ReadFailure::Missing(Gap::from_read(&probe, missing)?));
     }
+    if owner {
+        return Err(ReadFailure::Other(error));
+    }
+    // A live member entry can still be waiting on upload repair.
+    Ok(FetchedFile::MissingBlob)
 }
 
 fn is_missing_blob_404(error: &str) -> bool {

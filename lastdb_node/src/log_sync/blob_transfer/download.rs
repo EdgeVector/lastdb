@@ -7,12 +7,12 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use relay_protocol::{BlobGet, BlobGetRequest};
-use relay_transfer::{Blob, DownloadAttempt};
+use relay_transfer::{Blob, DownloadAttempt, DownloadFailed};
 use reqwest::header::{HeaderName, HeaderValue};
 use tokio::fs;
 
 use super::url_guard;
-use crate::log_sync::relay::RelayClient;
+use crate::log_sync::relay::{LogReadError, RelayClient};
 use crate::profile::private_fs as disk;
 
 /// Log a connection of a download that another one follows: a failed try, or a slow connection
@@ -81,6 +81,82 @@ impl RelayClient {
             .await?;
         self.fetch_validated(&url, &headers, blob_id, expect_size, "blob download")
             .await
+            .map_err(|failed| failed.message)
+    }
+
+    /// Only a confirmed missing object permits the snapshot writer to rebuild
+    /// its references. Authentication, integrity and transport errors propagate.
+    pub(in crate::log_sync) async fn snapshot_object(
+        &self,
+        database_id: &str,
+        blob_id: &str,
+        expected: u64,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let request = BlobGetRequest {
+            database_id: database_id.to_owned(),
+            blob_id: blob_id.to_owned(),
+        };
+        let meta = match self.call_tracked::<BlobGet>(&request).await {
+            Ok((meta, _)) => meta,
+            Err(e)
+                if e.refusal(404)
+                    .is_some_and(|body| body.code == relay_protocol::ErrorCode::NotFound) =>
+            {
+                return Ok(None)
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if meta.blob_id != blob_id || meta.bytes != expected {
+            return Err("the referenced object length changed".into());
+        }
+        url_guard::validate_presigned_url(&self.base, &meta.url)?;
+        let headers = url_guard::presigned_headers(&meta.headers, false)?;
+        match self
+            .fetch_validated(&meta.url, &headers, blob_id, expected, "snapshot object")
+            .await
+        {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.status == Some(reqwest::StatusCode::NOT_FOUND) => Ok(None),
+            Err(e) => Err(e.message),
+        }
+    }
+
+    /// A provider lookup reads only metadata. Retryable, authorization and
+    /// malformed responses are never evidence of a missing attachment.
+    pub(in crate::log_sync) async fn attachment_present(
+        &self,
+        database_id: &str,
+        blob_id: &str,
+        bytes: u64,
+    ) -> Result<bool, String> {
+        let request = BlobGetRequest {
+            database_id: database_id.to_owned(),
+            blob_id: blob_id.to_owned(),
+        };
+        match self.call_tracked::<BlobGet>(&request).await {
+            Ok((answer, _)) if answer.blob_id == blob_id && answer.bytes == bytes => Ok(true),
+            Ok(_) => Err("attachment lookup disagrees with signed reference".into()),
+            Err(err)
+                if err.refusal(404).is_some_and(|answer| {
+                    answer.code == relay_protocol::ErrorCode::NotFound
+                        && answer.field == relay_protocol::error_fields::BLOB_SHA256
+                }) =>
+            {
+                Ok(false)
+            }
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    pub(in crate::log_sync) async fn check_attachment(
+        &self,
+        database_id: &str,
+        blob_id: &str,
+        bytes: u64,
+    ) -> Result<(), String> {
+        self.presigned_get(database_id, blob_id, bytes)
+            .await
+            .map(|_| ())
     }
 
     async fn presigned_get(
@@ -98,7 +174,7 @@ impl RelayClient {
         let meta = self.call::<BlobGet>(&request).await?;
         url_guard::validate_presigned_url(&self.base, &meta.url)?;
         let headers = url_guard::presigned_headers(&meta.headers, false)?;
-        if meta.bytes != expect_size {
+        if meta.blob_id != blob_id || meta.bytes != expect_size {
             return Err(format!(
                 "blob.get size differs from its entry for {blob_id}"
             ));
@@ -114,11 +190,18 @@ impl RelayClient {
         headers: &BTreeMap<String, String>,
         blob_id: &str,
         size: u64,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, LogReadError> {
         url_guard::validate_presigned_url(&self.base, url)?;
         let headers = url_guard::presigned_headers(headers, false)?;
         self.fetch_validated(url, &headers, blob_id, size, "log segment download")
             .await
+            .map_err(|failed| match failed.status {
+                Some(reqwest::StatusCode::NOT_FOUND) => LogReadError::Missing {
+                    through: None,
+                    message: failed.message,
+                },
+                _ => failed.message.into(),
+            })
     }
 
     /// The whole blob in memory, at most `relay_transfer::MAX_MEMORY_BLOB_BYTES`. The downloader
@@ -130,7 +213,7 @@ impl RelayClient {
         blob_id: &str,
         size: u64,
         label: &str,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, DownloadFailed> {
         let blob = Blob {
             url,
             headers,
@@ -141,7 +224,6 @@ impl RelayClient {
         relay_transfer::get_presigned_bytes(&self.download, &blob, &warn_again)
             .await
             .map(|(bytes, _)| bytes)
-            .map_err(|failed| failed.message)
     }
 }
 

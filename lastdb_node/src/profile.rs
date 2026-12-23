@@ -1,7 +1,6 @@
 //! Cross-environment endpoint registry, home path helpers, and private-file I/O.
 
 use base64::Engine as _;
-use sha2::{Digest, Sha256};
 
 mod dev_endpoints;
 mod url_norm;
@@ -12,7 +11,10 @@ pub fn user_hash_from_pubkey(pubkey_b64: &str) -> Result<String, String> {
     let raw = base64::engine::general_purpose::STANDARD
         .decode(pubkey_b64)
         .map_err(|e| format!("node public key is not valid base64: {e}"))?;
-    Ok(fold_db::hex::hex_lower(&Sha256::digest(&raw)[..16]))
+    let key: [u8; 32] = raw
+        .try_into()
+        .map_err(|_| "node public key is not 32 bytes".to_owned())?;
+    Ok(portable_formats::recovery::account_id(&key))
 }
 
 fn valid_label(value: &str, max_len: usize) -> bool {

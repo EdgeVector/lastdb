@@ -3,14 +3,15 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use super::read_home_connection;
 use super::types::{empty_snapshot, DatabaseSyncStatus, SnapshotStatus, SweepStatus};
-use super::{is_payment_refusal, read_home_connection};
 
 pub(super) struct TrackerState {
     pub(super) home: PathBuf,
     pub(super) booted_without_relay: bool,
     pub(super) connected: bool,
     pub(super) environment: Option<String>,
+    pub(super) billing: super::billing::Billing,
     pub(super) payment_hold: bool,
     pub(super) boot_error: Option<String>,
     pub(super) turn_error: Option<String>,
@@ -37,21 +38,6 @@ impl Default for Maintenance {
 }
 
 impl TrackerState {
-    fn has_payment_error(&self) -> bool {
-        self.boot_error.as_deref().is_some_and(is_payment_refusal)
-            || self.turn_error.as_deref().is_some_and(is_payment_refusal)
-            || self.databases.values().filter(|db| db.owned).any(|db| {
-                [
-                    db.upload.last_error.as_deref(),
-                    db.download.last_error.as_deref(),
-                    db.last_turn_error.as_deref(),
-                ]
-                .into_iter()
-                .flatten()
-                .any(is_payment_refusal)
-            })
-    }
-
     pub(super) fn maintenance(&mut self, database_id: &str) -> &mut Maintenance {
         self.maintenance.entry(database_id.to_owned()).or_default()
     }
@@ -75,10 +61,6 @@ impl TrackerState {
             db.snapshot = Some(kept.snapshot);
             db.cleanup = Some(kept.sweep);
         }
-    }
-
-    pub(super) fn refresh_payment_hold(&mut self) {
-        self.payment_hold = self.has_payment_error();
     }
 
     pub(super) fn refresh_connection_if_disconnected(&mut self) {

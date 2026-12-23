@@ -1,61 +1,12 @@
 //! One client method of an operation or of one of its actions, and the route table entry of
 //! an operation.
 
+use crate::batch::batch_block;
 use crate::model::{fail, pascal, Body, Fallible, Header, Operation};
 
 const RUST_KEYWORDS: [&str; 12] = [
     "type", "match", "ref", "move", "self", "fn", "mod", "use", "loop", "where", "async", "await",
 ];
-
-/// A list over its limit is sent in parts and the replies are joined.
-const BATCH: &str = "        if request.@@FIELD@@.len() > @@LIMIT@@ {
-            let mut template = request.clone();
-            template.@@FIELD@@ = Vec::new();
-            let mut joined: Option<@@JOINED@@> = None;
-            let mut completed = 0usize;
-            for chunk in request.@@FIELD@@.chunks(@@LIMIT@@) {
-                let mut part = template.clone();
-                part.@@FIELD@@ = chunk.to_vec();
-                let answer: @@JOINED@@ = body(&part)
-                    .and_then(|body| self.exchange(&@@ROUTE@@, @@PATH@@, Some(body.as_slice()), options))
-                    .and_then(|reply| {
-                        if reply.status == @@STATUS@@ {
-                            parse::<@@JOINED@@>(&@@ROUTE@@, &reply)
-                        } else {
-                            Err(Error::Unexpected(format!(
-                                \"@@ID@@ answered {} to one part of a split list; expected @@STATUS@@\",
-                                reply.status
-                            )))
-                        }
-                    })
-                    .and_then(|answer| {
-                        if answer.@@REPLY_FIELD@@.len() != chunk.len() {
-                            return Err(Error::Unexpected(format!(
-                                \"@@ID@@ answered {} results for {} items in one split part\",
-                                answer.@@REPLY_FIELD@@.len(),
-                                chunk.len()
-                            )));
-                        }@@SUM_CHECK@@
-                        Ok(answer)
-                    })
-                    .map_err(|error| split_error(completed, error))?;
-                if let Some(joined) = joined.as_mut() {
-                    joined.@@REPLY_FIELD@@.extend(answer.@@REPLY_FIELD@@);@@SUM@@
-                } else {
-                    joined = Some(answer);
-                }
-                completed += chunk.len();
-            }
-            let joined = joined
-                .filter(|joined| joined.@@REPLY_FIELD@@.len() == request.@@FIELD@@.len())
-                .ok_or_else(|| {
-                    Error::Unexpected(format!(
-                        \"@@ID@@: the joined reply does not answer {} items\",
-                        request.@@FIELD@@.len()
-                    ))
-                })?;
-            return @@FINISH@@;
-        }";
 
 /// `x-lastdb-item-retry`: the items whose result is a retryable refusal are sent again on their
 /// own, in order, with the call's retry policy, and each new result takes the item's place.
@@ -69,14 +20,20 @@ const ITEM_RETRY: &str = "        let mut merged = send(request)?;
                 .enumerate()
                 .filter_map(|(index, item)| {
                     lastdb_api::route::ItemResult::item_error(item)
-                        .is_some_and(|envelope| RETRYABLE_CODES.contains(&envelope.error.code))
+                        .is_some_and(|envelope| envelope.error.retryable)
                         .then_some(index)
                 })
                 .collect();
             if failed.is_empty() {
                 break;
             }
-            sleep(retry.wait(run, None));
+            let wait = failed.iter().filter_map(|&index| {
+                lastdb_api::route::ItemResult::item_error(&merged.@@REPLY_FIELD@@[index])
+            }).map(|envelope| retry.wait_error(run, &envelope.error, None)).max().unwrap_or_default();
+            if wait > retry.max_wait {
+                break;
+            }
+            sleep(wait);
             let mut again = request.clone();
             again.@@FIELD@@ = failed
                 .iter()
@@ -190,45 +147,12 @@ fn path_expr(op: &Operation) -> Fallible<String> {
     ))
 }
 
-fn path_arg(op: &Operation) -> &'static str {
+pub fn path_arg(op: &Operation) -> &'static str {
     if op.path_params.is_empty() {
         "path"
     } else {
         "&path"
     }
-}
-
-fn batch_block(op: &Operation) -> String {
-    let Some(batch) = &op.batch else {
-        return String::new();
-    };
-    let route = format!("routes::{}", op.const_name);
-    let sum = batch.sum_field.as_ref().map_or_else(String::new, |sum| {
-        format!("\n                    joined.{sum} += answer.{sum};")
-    });
-    let sum_check = batch.sum_field.as_ref().map_or_else(String::new, |sum| {
-        format!(
-            "\n                        if answer.{sum} != chunk.len() {{\n                            return Err(Error::Unexpected(format!(\n                                \"{} answered written count {{}} for {{}} items in one split part\",\n                                answer.{sum},\n                                chunk.len()\n                            )));\n                        }}",
-            op.id
-        )
-    });
-    let finish = if batch.schema == op.reply {
-        "Ok(joined)".to_owned()
-    } else {
-        format!("retype(&{route}, &joined)")
-    };
-    BATCH
-        .replace("@@FIELD@@", &batch.field)
-        .replace("@@REPLY_FIELD@@", &batch.reply_field)
-        .replace("@@LIMIT@@", &batch.limit.to_string())
-        .replace("@@JOINED@@", &batch.schema)
-        .replace("@@ROUTE@@", &route)
-        .replace("@@SUM_CHECK@@", &sum_check)
-        .replace("@@PATH@@", path_arg(op))
-        .replace("@@STATUS@@", &batch.status)
-        .replace("@@ID@@", &op.id)
-        .replace("@@SUM@@", &sum)
-        .replace("@@FINISH@@", &finish)
 }
 
 fn route_type(op: &Operation) -> String {

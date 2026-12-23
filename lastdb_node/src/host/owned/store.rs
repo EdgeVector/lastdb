@@ -46,6 +46,7 @@ impl Tables {
         args: CreateArgs<'_>,
         mint_birth: impl FnOnce(&str, [u8; 32]) -> Result<(), String>,
     ) -> Result<Entry, OwnedError> {
+        host.require_relay_database_management()?;
         validate_create(args.name)?;
         let (id, birth) = self.resolve_source(&args, &host.keypair)?;
         let entry = Entry {
@@ -79,6 +80,7 @@ impl Tables {
         opened: &OpenedLink,
         name: Option<&str>,
     ) -> Result<Entry, OwnedError> {
+        host.require_relay_database_management()?;
         if let Some(name) = name {
             if !crate::profile::valid_database_name(name) {
                 return Err(OwnedError::InvalidName);
@@ -102,7 +104,7 @@ impl Tables {
         name: Option<&str>,
     ) -> Result<Entry, OwnedError> {
         let id = opened.database_id();
-        let owner = opened.publisher_hex();
+        let owner = opened.owner_hex();
         let key_hex = fold_db::hex::hex_lower(opened.content_key());
         let mut state = self.write()?;
         if name.is_some_and(|wanted| {

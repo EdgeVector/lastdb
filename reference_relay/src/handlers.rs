@@ -11,7 +11,7 @@ use mutation_log::{DatabaseId, NodeKey, Operation, SignedEntry};
 use relay_protocol::{
     database_version, error_fields, AppendBody, DatabaseVersion, Endpoint, LogAppend,
     LogAppendAnswer, LogChanged, LogChangedAnswer, LogReadAnswer, LogReadRequest, LogStreams,
-    LogStreamsAnswer, ReadItem, MAX_MEMBER_FUTURE_SKEW_MS,
+    LogStreamsAnswer, ReadItem,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -61,6 +61,8 @@ pub(crate) struct AppState {
     pub(crate) downloads_seen: std::sync::atomic::AtomicU64,
     /// Proof only: answer a `Range` request with HTTP 200 and the whole file.
     pub(crate) download_ignore_range: bool,
+    /// Proof only: match hosted relay behavior for submit-only `blob.drop` member fencing.
+    pub(crate) hosted_log_put: bool,
 }
 
 impl AppState {
@@ -72,6 +74,17 @@ impl AppState {
     pub(crate) async fn check_blob_put(&self, db: &DatabaseId, caller: &NodeKey) -> ApiResult<()> {
         let grants = self.grants.lock().await;
         gate::admit(&grants, db, caller, Operation::BlobPut)
+    }
+
+    /// Admit `/relay/v5/log/put`: owner and `write` members get full recovery uploads (`false`);
+    /// `submit`-only members may stage and commit proposal segments only (`true`).
+    pub(crate) async fn check_log_put(&self, db: &DatabaseId, caller: &NodeKey) -> ApiResult<bool> {
+        let grants = self.grants.lock().await;
+        if gate::admit(&grants, db, caller, Operation::BlobPut).is_ok() {
+            return Ok(false);
+        }
+        gate::admit(&grants, db, caller, Operation::Propose)?;
+        Ok(true)
     }
 }
 
@@ -106,8 +119,8 @@ pub(crate) async fn log_append(
     }))
 }
 
-/// Reject member (non-owner) `data` entries whose `time` order value is too far in the future.
-fn check_member_time(
+/// Reject future-dated member entries outside the protocol's clock allowance.
+pub(crate) fn check_member_time(
     creation: Option<Creation>,
     caller: &NodeKey,
     entries: &[SignedEntry],
@@ -115,19 +128,12 @@ fn check_member_time(
     if creation.is_none_or(|creation| creation.owner == *caller) {
         return Ok(());
     }
-    let max_time = now_ms().saturating_add(MAX_MEMBER_FUTURE_SKEW_MS);
-    for entry in entries {
-        // A member deposits data, or an entry of a kind this relay does not know. The cap is
-        // on the header, which the relay reads of both.
-        if matches!(
-            entry,
-            SignedEntry::Data { .. } | SignedEntry::NotUnderstood { .. }
-        ) {
-            let header = entry.header();
-            if header.time > max_time {
-                return Err(ApiError::invalid(error_fields::ENTRIES_TIME));
-            }
-        }
+    let now = now_ms();
+    if entries
+        .iter()
+        .any(|entry| !relay_protocol::member_time_allowed(entry, now))
+    {
+        return Err(ApiError::invalid(error_fields::ENTRIES_TIME));
     }
     Ok(())
 }

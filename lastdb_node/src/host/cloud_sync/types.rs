@@ -1,5 +1,5 @@
 //! Host tracking of cloud sync status. Wire fields are the contract types; `owned` is
-//! host-only and never appears on `/api/v1/status`.
+//! host-only and never appears on `/api/v2/status`.
 
 use std::collections::BTreeMap;
 
@@ -32,7 +32,7 @@ pub(crate) struct DatabaseSyncStatus {
 }
 
 impl DatabaseSyncStatus {
-    /// The contract row for `/api/v1/status` (no `owned`).
+    /// The contract row for `/api/v2/status` (no `owned`).
     pub(crate) fn into_row(self) -> StatusCloudSyncDatabase {
         StatusCloudSyncDatabase {
             upload: self.upload,
@@ -69,7 +69,11 @@ pub(super) struct CloudSyncFacts {
     pub(super) connected: bool,
     pub(super) environment: Option<String>,
     pub(super) captures_accepted: bool,
+    pub(super) sync_enabled: bool,
     pub(super) payment_hold: bool,
+    pub(super) payment_failed: bool,
+    pub(super) billing_after_ms: Option<u64>,
+    pub(super) billing_unavailable: bool,
     pub(super) last_error: Option<String>,
     pub(super) databases: BTreeMap<String, DatabaseSyncStatus>,
     pub(super) snapshot: SnapshotStatus,
@@ -78,12 +82,20 @@ pub(super) struct CloudSyncFacts {
 
 /// Build the contract `cloud_sync` object from tracked rows.
 pub(super) fn cloud_sync_status(facts: CloudSyncFacts) -> CloudSyncStatus {
-    CloudSyncStatus {
+    let mut status = CloudSyncStatus {
+        sync_enabled: facts.sync_enabled,
+        payment_failed: facts.payment_failed,
+        billing_after_ms: facts.billing_after_ms,
+        billing_unavailable: facts.billing_unavailable,
         connected: facts.connected,
         environment: facts.environment,
         captures_accepted: facts.captures_accepted,
         payment_hold: facts.payment_hold,
-        last_error: facts.last_error,
+        last_error: if facts.payment_failed {
+            Some(crate::cloud::PAYMENT_FAILED_MESSAGE.to_owned())
+        } else {
+            facts.last_error
+        },
         databases: facts
             .databases
             .into_iter()
@@ -91,5 +103,43 @@ pub(super) fn cloud_sync_status(facts: CloudSyncFacts) -> CloudSyncStatus {
             .collect(),
         snapshot: facts.snapshot,
         sweep: facts.sweep,
+    };
+    if !status.sync_enabled {
+        hide_billing(&mut status);
+    }
+    status
+}
+
+/// Preserve local queue positions and other errors while the user has opted out.
+pub(super) fn hide_billing(status: &mut CloudSyncStatus) {
+    fn visible(err: &str) -> bool {
+        !super::is_payment_refusal(err) && !super::billing::unavailable(err)
+    }
+    fn hide(message: &mut Option<String>) {
+        if message.as_deref().is_some_and(|s| !visible(s)) {
+            *message = None;
+        }
+    }
+    hide(&mut status.last_error);
+    hide(&mut status.snapshot.message);
+    hide(&mut status.sweep.message);
+    for db in status.databases.values_mut() {
+        hide(&mut db.upload.last_error);
+        if db
+            .upload
+            .oldest_blocked
+            .as_ref()
+            .is_some_and(|b| !visible(&b.reason))
+        {
+            db.upload.oldest_blocked = None;
+        }
+        hide(&mut db.download.last_error);
+        hide(&mut db.last_turn_error);
+        if let Some(snapshot) = &mut db.snapshot {
+            hide(&mut snapshot.message);
+        }
+        if let Some(cleanup) = &mut db.cleanup {
+            hide(&mut cleanup.message);
+        }
     }
 }

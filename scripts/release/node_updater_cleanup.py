@@ -84,8 +84,8 @@ def alive(pid):
 
 
 class OwnedCleanup:
-    def __init__(self):
-        self.os_home = Path(os.environ["HOME"]).resolve(strict=True)
+    def __init__(self, os_home=None):
+        self.os_home = Path(os_home or os.environ["HOME"]).resolve(strict=True)
         self.plists = {label: self.os_home / "Library/LaunchAgents" / (label + ".plist") for label in LABELS}
         self.launcher = self.os_home / ".local/bin/lastdb"
         self.poll_state = self.os_home / ".local/state/lastdb-app-registry"
@@ -101,7 +101,8 @@ class OwnedCleanup:
         self.root, self.home = root, home
         # A home other than ~/.lastdb gets suffixed job names (launchd_labels.py).
         # A build from before the suffix (a pinned older nightly) still installs the plain label.
-        self.labels = {base: (base, label_for(base, home)) for base in LABELS}
+        self.labels = {base: (base,) if home == self.os_home / ".lastdb" else (base, label_for(base, home))
+                       for base in LABELS}
         self.plists = {label: self.os_home / "Library/LaunchAgents" / (label + ".plist")
                        for pair in self.labels.values() for label in dict.fromkeys(pair)}
         self.root_identity = identity(root)

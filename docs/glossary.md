@@ -15,7 +15,8 @@ The words of the LastDB sync protocol: the relay, the signed log, the stored syn
 | `device` | One installed LastDB node. Never a protocol field: a device writes on its own stream. |
 | `database` | A named set of schemas; on the wire, its 32-byte database id. |
 | `change` | One signed write to a database's log: the content of one frame. |
-| `frame` | The exact signed bytes of one change: signer, signature, label and header, then body. |
+| `frame` | The exact signed bytes of one change: format byte, signer, signature, label and header, then body. |
+| `format` | The first byte of a frame: 0x01 is Ed25519 + SHA-256 + the frame layout. Another value is not understood and applied nowhere. |
 | `entry` | A frame as a node or relay stores and sends it, with its position in a stream. |
 | `entry_id` | SHA-256 of the frame bytes. It names one entry. |
 | `label` | The kind of a frame (`log.create`, `log.grant`, `log.data`, `log.proposal`, `log.heads`, `log.snapshot`); the signature covers it. |
@@ -23,10 +24,10 @@ The words of the LastDB sync protocol: the relay, the signed log, the stored syn
 | `stream` | The 32-byte id of one chain of entries of one signer; each device writes on its own stream. |
 | `seq` | The position of an entry in its stream, from 1. Prefixed (first_, last_, head_, from_) only where two positions meet in one object. |
 | `prev` | The entry id of seq - 1 in the same stream; zero at seq 1. |
-| `time` | The order value of a frame in milliseconds. |
-| `seen` | The entry ids a frame cites, ascending and distinct. |
-| `needs` | The oldest LastDB version that understands a frame. |
-| `written_by` | The LastDB version that signed a frame. |
+| `time_ms` | The order value of a frame in milliseconds. |
+| `seen` | The entry ids a frame cites, ascending and distinct, at most 64. |
+| `needs` | The protocol feature level a frame needs (u16): the highest level of the features it uses, from the one feature table. Not a LastDB release. |
+| `feature level` | One number per addition to the protocol, from 1. A build reads every level up to its own; a frame that needs a higher one is kept and paused at. |
 | `head` | The last entry of a stream without a gap: its seq and entry id. |
 | `creation` | The first entry of a database (`log.create`), signed by the owner on the creation stream; its entry id names the database's history. |
 | `grant` | An entry (`log.grant`) that gives a grantee a role until a time. |
@@ -77,7 +78,7 @@ The words of the LastDB sync protocol: the relay, the signed log, the stored syn
 | `through_seq` | seq |
 | `own_seq` | seq |
 | `sequence` | seq |
-| `seconds` | secs (every time or duration ends in _ms or _secs) |
+| `seconds` | ms (every time or duration in the app and owner API ends in _ms; sub-millisecond latency counters end in _ns or _micros) |
 | `issued_at` | issued_at_secs |
 
 ## Exceptions
@@ -88,12 +89,31 @@ The words of the LastDB sync protocol: the relay, the signed log, the stored syn
 | `scripts/operations/personal_proof_deployed.py` | `node_key` | A summary key (`publisher_node_key`) that lastdb-infra scripts/ops/audit_relay_storage.py reads. |
 | `scripts/operations/personal_proof_deployed.py` | `device_id` | A summary key (`streams[].device_id`) that lastdb-infra scripts/ops/audit_relay_storage.py reads. |
 | `scripts/operations/personal_proof_deployed.py` | `head_hash` | A summary key (`streams[].head_hash`) that lastdb-infra scripts/ops/audit_relay_storage.py reads. |
-| `scripts/operations/shared_proof_permission.py` | `entry_hash` | A field of the app-facing databases API (grant reply, publication status); apps read it, so it keeps its name. |
-| `scripts/operations/shared_proof_permission.py` | `writer_seq` | A field of the app-facing databases API (grant reply, publication status); apps read it, so it keeps its name. |
-| `scripts/operations/shared_proof_permission.py` | `node_key` | `members[].node_key` of the app-facing databases API; apps read it, so it keeps its name. |
-| `scripts/operations/shared_proof_permission.py` | `device_id` | A field of the share-link token payload (lastdb_node/src/share_link.rs `Payload`), outside the sync protocol. |
-| `scripts/operations/shared_proof_permission.py` | `publisher` | A field of the share-link token payload (lastdb_node/src/share_link.rs `Payload`), outside the sync protocol. |
-| `scripts/operations/shared_proof_multi_writer.py` | `node_key` | `members[].node_key` of the app-facing databases API; apps read it, so it keeps its name. |
-| `scripts/operations/personal_proof_by_id.py` | `node_key` | `members[].node_key` of the app-facing databases API; apps read it, so it keeps its name. |
 | `scripts/operations/personal_proof_keys.py` | `order` | The sort order of an alternate-key read (`largest_first`): a data word, not a time. |
-| `scripts/operations/shared_proof_admin.py` | `seconds` | `ttl_seconds` of the schema retention policy in the app and owner API: a data word, out of the sync scope. |
+| `contracts/disk_format/src/crypto.rs` | `device_id` | The constant of a frozen identity label (APP_PUBLISHER_KEY_INFO, CREDENTIALS_RECOVERY_DEVICE_ID_INFO; contracts/labels.toml frozen): its name follows the label bytes, which stay as they are. |
+| `contracts/disk_format/src/crypto.rs` | `publisher` | The constant of a frozen identity label (APP_PUBLISHER_KEY_INFO, CREDENTIALS_RECOVERY_DEVICE_ID_INFO; contracts/labels.toml frozen): its name follows the label bytes, which stay as they are. |
+| `contracts/disk_format/src/dto_store.rs` | `sha256` | `FileMarkerRow.sha256` is a member inside the signed body of a frame (the `inline_file.marker` section of an accepted body) and of the app API file marker; a signed input keeps its name. |
+| `contracts/disk_format/src/dto_store_replay.rs` | `order` | `OrderedFieldRow.order` mirrors the `order` member of a schema document, which is the hashed input of the schema id (SCHEMA_ID_DOMAIN); a hashed identity input keeps its name. |
+| `contracts/lastdb_api/src/cli/app.rs` | `publisher` | The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it. |
+| `contracts/lastdb_api/src/cli/app_outputs.rs` | `publisher` | The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it. |
+| `contracts/lastdb_api/src/cli/developer.rs` | `publisher` | The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it. |
+| `contracts/lastdb_api/src/schema_parts.rs` | `order` | The sort direction of an ordered field (`ascending` or `descending`): a data word, not a time. |
+| `lastdb_node/src/bin/lastdb/app_cmds/dependency_install.rs` | `publisher` | The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it. |
+| `lastdb_node/src/bin/lastdb/app_cmds/lifecycle.rs` | `publisher` | The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it. |
+| `lastdb_node/src/bin/lastdb/app_cmds/publish_credentials.rs` | `publisher` | The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it. |
+| `lastdb_node/src/bin/lastdb/app_cmds/publish_key.rs` | `publisher` | The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it. |
+| `lastdb_node/src/bin/lastdb/app_cmds/publish_plan.rs` | `publisher` | The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it. |
+| `lastdb_node/src/bin/lastdb/app_cmds/publish_tarball.rs` | `publisher` | The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it. |
+| `lastdb_node/src/bin/lastdb/app_cmds/publish_tarball.rs` | `sha256` | The tarball digest of a registry listing (`tarball_sha256` of the signed registry payload). |
+| `lastdb_node/src/bin/lastdb/app_cmds/status_table.rs` | `publisher` | The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it. |
+| `lastdb_node/src/bin/lastdb/app_registry_index/dependency_transaction.rs` | `publisher` | The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it. |
+| `lastdb_node/src/bin/lastdb/app_registry_index/transition.rs` | `publisher` | The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it. |
+| `lastdb_node/src/bin/lastdb/cli_defs.rs` | `frozen` | The frozen CLI contract (`lastdb_api::cli`): `frozen` names the fixed command set, not a pause. |
+| `lastdb_node/src/bin/lastdb/cli_defs/app.rs` | `publisher` | The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it. |
+| `lastdb_node/src/bin/lastdb/cli_defs/frozen.rs` | `frozen` | The frozen CLI contract (`lastdb_api::cli`): `frozen` names the fixed command set, not a pause. |
+| `lastdb_node/src/bin/lastdb/cloud_cmds/enrollment_home.rs` | `device_id` | The LastDB Cloud enrollment device id (a UUID of the cloud account API), not a sync stream. |
+| `lastdb_node/src/bin/lastdb/home/previous_read.rs` | `sha256` | API 5 inline file replies carry this immutable historical digest name. The home copier translates it to the current blob ID. |
+| `lastdb_node/src/bin/lastdb/home/previous_databases.rs` | `publisher` | API 5 database list rows use this field for the remote owner. The home copier uses it to exclude joined databases. |
+| `lastdb_node/src/bin/lastdb/home/previous_databases.rs` | `node_key` | API 5 grants name the member with this field. The home copier reads it to preserve the membership guard. |
+| `lastdb_node/src/bin/lastdb/home/previous_databases.rs` | `entry_hash` | API 5 grants replies include this historical signed entry field. |
+| `lastdb_node/src/bin/lastdb/home/previous_databases.rs` | `writer_seq` | API 5 grants replies include this historical signed entry position. |

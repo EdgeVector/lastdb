@@ -23,6 +23,11 @@ pub(crate) struct Sealer {
 }
 
 impl Sealer {
+    /// Open or construct the file store belonging to this database's snapshot.
+    pub(crate) fn content_key(&self) -> &[u8; 32] {
+        &self.key
+    }
+
     /// A sealer for a database that already has its shared read key.
     pub(crate) fn for_read_key(database: DatabaseId, key: Zeroizing<[u8; 32]>) -> Self {
         Self { key, database }

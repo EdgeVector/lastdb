@@ -51,7 +51,7 @@ fn into_grant(list: AppRegisterNameList) -> Result<SchemaGrant, HostError> {
     }
 }
 
-/// `POST /api/v1/apps/register` on the owner socket: register one app with the app API version
+/// `POST /api/v2/apps/register` on the owner socket: register one app with the app API version
 /// its manifest declares. The reply's `app` is the app id. There is no expiry.
 pub(in crate::exec) fn register(
     body: AppRegisterRequest,
@@ -86,11 +86,7 @@ pub(in crate::exec) fn register(
             data_dir,
         ))
         .map_err(|error| register_error(&error))?;
-    Ok(AppRegisterReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
-        app,
-    })
+    Ok(AppRegisterReply { app })
 }
 
 fn register_error(error: &RegisterError) -> HostError {
@@ -101,7 +97,7 @@ fn register_error(error: &RegisterError) -> HostError {
     }
 }
 
-/// `POST /api/v1/apps/unregister` on the owner socket: drop one app's grant.
+/// `POST /api/v2/apps/unregister` on the owner socket: drop one app's grant.
 ///
 /// The route is `unregister` because it undoes `register` and nothing else.
 /// The node does not delete the app's files or its records. No stored grant
@@ -125,8 +121,6 @@ pub(in crate::exec) fn unregister(
         .unregister(&body.app)
         .map_err(|error| register_error(&error))?;
     Ok(AppUnregisterReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         app: body.app,
         removed,
     })

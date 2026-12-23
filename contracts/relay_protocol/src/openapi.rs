@@ -12,6 +12,10 @@ use crate::{headers, ErrorAnswer, RouteInfo, PROTOCOL, ROUTES};
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 pub(crate) struct Shared {
+    account_databases: (
+        crate::AccountDatabasesRequest,
+        crate::AccountDatabasesAnswer,
+    ),
     log_streams: (crate::LogStreamsRequest, crate::LogStreamsAnswer),
     log_trim: (crate::LogTrimRequest, crate::LogTrimAnswer),
     blob_put: (crate::BlobPutRequest, crate::BlobPutAnswer),
@@ -51,6 +55,7 @@ pub fn document() -> Value {
         .unwrap_or_default();
     let mut schemas = normalize_schemas(raw, &NormalizeOptions::relay());
     schemas.remove("Shared");
+    open_read_item(&mut schemas);
     let mut paths = Map::new();
     for info in ROUTES {
         let (path, item) = operation(info);
@@ -83,6 +88,34 @@ pub fn document() -> Value {
         "paths": paths,
         "components": { "schemas": schemas },
     })
+}
+
+/// Serde's last variant accepts every other tag. Schemars emits the literal "unknown"
+/// instead. Exclude all known tags from the fallback so malformed entries still fail.
+fn open_read_item(schemas: &mut Map<String, Value>) {
+    let item = schemas
+        .get_mut("ReadItem")
+        .expect("log.read carries ReadItem");
+    item["type"] = json!("object");
+    item["x-lastdb-open"] = json!(true);
+    let variants = item["oneOf"]
+        .as_array_mut()
+        .expect("ReadItem is a tagged union");
+    for variant in &mut *variants {
+        variant["additionalProperties"] = json!(true);
+    }
+    let (fallback, known) = variants.split_last_mut().expect("ReadItem has a catch-all");
+    let tags: Vec<_> = known
+        .iter()
+        .map(|variant| {
+            variant["properties"]["kind"]["const"]
+                .as_str()
+                .expect("ReadItem kind")
+        })
+        .collect();
+    let kind = &mut fallback["properties"]["kind"];
+    assert_eq!(kind["const"], "unknown");
+    *kind = json!({ "type": "string", "not": { "enum": tags } });
 }
 
 fn header_param(name: &str, schema: &Value) -> Value {

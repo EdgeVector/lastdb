@@ -44,34 +44,27 @@ pub(super) async fn run(
             .await?,
         )),
         DatabasesRequest::RemoveMember(request) => Ok(ok::<lastdb_api::route::DatabasesRoute>(
-            Box::pin(remove_member(request, host, user_hash)).await?,
+            Box::pin(remove_member(request, host)).await?,
         )),
         DatabasesRequest::Grants(request) => Ok(ok::<lastdb_api::route::DatabasesRoute>(
-            read(request.database.as_ref(), host, View::Grants, user_hash).await?,
+            read(request.database.as_ref(), host, View::Grants).await?,
         )),
         DatabasesRequest::Heads(request) => Ok(ok::<lastdb_api::route::DatabasesRoute>(
-            read(request.database.as_ref(), host, View::Heads, user_hash).await?,
+            read(request.database.as_ref(), host, View::Heads).await?,
         )),
         DatabasesRequest::Relays(request) => Ok(ok::<lastdb_api::route::DatabasesRoute>(
-            read(request.database.as_ref(), host, View::Relays, user_hash).await?,
+            read(request.database.as_ref(), host, View::Relays).await?,
         )),
         DatabasesRequest::BootstrapRelay(request) => Ok(ok::<lastdb_api::route::DatabasesRoute>(
-            read(
-                request.database.as_ref(),
-                host,
-                View::BootstrapRelay,
-                user_hash,
-            )
-            .await?,
+            read(request.database.as_ref(), host, View::BootstrapRelay).await?,
         )),
         DatabasesRequest::PublicationStatus(request) => {
             let selector = database_id(request.database.as_ref(), host)?;
             let reply = crate::log_sync::publication::status(
                 host,
                 &selector,
-                &request.entry_hash,
-                request.writer_seq,
-                user_hash,
+                &request.entry_id,
+                request.seq,
             )
             .await
             .map_err(|error| refuse(&error))?;
@@ -90,6 +83,7 @@ async fn grant(
     user_hash: String,
     operation: Option<&str>,
 ) -> Result<DatabasesGrantReply, HostError> {
+    host.require_relay_database_management()?;
     let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
     let selector = database_id(request.database.as_ref(), host)?;
     let grantee = grantee(&request.grantee)?;
@@ -143,7 +137,7 @@ async fn grant(
         ))
         .await
     } else {
-        Box::pin(chain_grant::grant(host, &selector, request, user_hash)).await
+        Box::pin(chain_grant::grant(host, &selector, request)).await
     };
     result.map_err(|error| refuse(&error))
 }
@@ -152,23 +146,20 @@ async fn grant(
 async fn remove_member(
     request: DatabasesRemoveMemberRequest,
     host: &Host,
-    user_hash: String,
 ) -> Result<DatabasesGrantReply, HostError> {
+    host.require_relay_database_management()?;
     let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
     let selector = database_id(request.database.as_ref(), host)?;
     let grantee = grantee(&request.grantee)?;
-    Box::pin(chain_grant::remove_member(
-        host, &selector, grantee, user_hash,
-    ))
-    .await
-    .map_err(|error| refuse(&error))
+    Box::pin(chain_grant::remove_member(host, &selector, grantee))
+        .await
+        .map_err(|error| refuse(&error))
 }
 
 async fn read(
     database: Option<&DatabaseSelector>,
     host: &Host,
     view: View,
-    user_hash: String,
 ) -> Result<DatabasesReply, HostError> {
     let selector = database_id(database, host)?;
     if let Ok(id) = host.database_id(&selector) {
@@ -178,7 +169,7 @@ async fn read(
             }
         }
     }
-    chain_read::read(host, &selector, view, user_hash)
+    chain_read::read(host, &selector, view)
         .await
         .map_err(|error| refuse(&error))
 }

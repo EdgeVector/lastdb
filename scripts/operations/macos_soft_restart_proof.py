@@ -14,7 +14,7 @@ way `lastdb upgrade` expects it: `current/lastdbd` under the home, the LaunchAge
 2. B syncs through a gate. The gate shuts; A writes, takes a snapshot and sweeps the relay; the
    gate opens. B's next turn reads behind (HTTP 410), which is the real cause of a soft restart.
 3. B restarts in place and catches up. Required: launchd still reports the job `running` with the
-   process id it had; `/api/system/boot-identity` names the same process id and the same start
+   process id it had; `/api/system/boot` names the same process id and the same start
    time, which is the pair `lastdb upgrade` watches a job by; both sockets answer; B holds what A
    wrote; and a write on B reaches A.
 """
@@ -66,9 +66,9 @@ def job():
 
 
 def identity(device):
-    """The process id and the start time the daemon reports (`/api/system/boot-identity`)."""
-    found = device.node.call("/api/system/boot-identity")[0]
-    return {"pid": found["pid"], "process_start_ts": found["process_start_ts"]}
+    """The process id and the start time the daemon reports (`/api/system/boot`)."""
+    found = device.node.call("/api/system/boot")[0]
+    return {"pid": found["pid"], "process_start_ms": found["process_start_ms"]}
 
 
 def quiet(probe):
@@ -89,7 +89,7 @@ def hammer(node, stop, count):
     def loop():
         while not stop.is_set():
             try:
-                node.call("/api/system/boot-identity", timeout=5)
+                node.call("/api/system/boot", timeout=5)
                 count["ok"] += 1
             except Exception:  # noqa: BLE001 the node is stopping: the client retries, as a real one does
                 count["failed"] += 1
@@ -241,7 +241,7 @@ def prove(relay, a, b, cli):
     require(shown.returncode == 0, f"lastdb upgrade --status failed: {shown.stderr[-800:]}")
     # The report is the first JSON value of stdout; the outcome line follows it.
     window = json.JSONDecoder().raw_decode(shown.stdout[shown.stdout.index("{"):])[0]["stop_window"]
-    require(window["granted_secs"] == 60 and window["needed_secs"] == 50, f"the updater reports {window!r}")
+    require(window["granted_ms"] == 60_000 and window["needed_ms"] == 50_000, f"the updater reports {window!r}")
     print(f"4. the updater reports the stop window {window!r}; the plist and the loaded job say 60", flush=True)
 
     # A stop with the relay holding every call. First nothing to send (the pull side of a turn waits on

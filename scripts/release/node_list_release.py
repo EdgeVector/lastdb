@@ -66,6 +66,8 @@ def find_release(args):
             and (channel != "stable" or not row.get("prerelease"))
             and (channel != "nightly" or row.get("prerelease"))
             and pattern.fullmatch(row.get("tag_name", ""))
+            and (not args.expected_source or channel != "nightly"
+                 or row["tag_name"].endswith("-" + args.expected_source[:9]))
             and row.get("published_at")
         )
         if candidates or len(rows) < 100:
@@ -145,8 +147,8 @@ def _verify_release_provenance(channel: str, tag: str, release: dict, manifest: 
             raise ListError(f"Nightly release {tag} lacks its immutable workflow marker")
 
 
-def build_entry(channel, repo, release, target):
-    """The list entry for one target, or None when the release has no asset for it."""
+def verified_scope(channel, repo, release, expected_source=None, expected_dev_only=None):
+    """Verify every target's scope before any environment is read or written."""
     tag = release["tag_name"]
     if release.get("author", {}).get("login") != "github-actions[bot]":
         raise ListError(f"Release {tag} was not authored by github-actions[bot]")
@@ -156,25 +158,75 @@ def build_entry(channel, repo, release, target):
         raise ListError(f"Stable release {tag} is still a prerelease")
     if channel == "nightly" and not release.get("prerelease"):
         raise ListError(f"Nightly release {tag} is not a prerelease")
+    assets = release.get("assets", [])
+    manifests = {}
+    source = scope = None
+    with tempfile.TemporaryDirectory() as folder_raw:
+        folder = Path(folder_raw)
+        for row in assets:
+            name = row.get("name", "")
+            match = re.fullmatch(r"lastdb-([a-z0-9][a-z0-9_-]*)\.manifest\.json", name)
+            if not match:
+                if name.startswith("lastdb-") and name.endswith(".manifest.json"):
+                    raise ListError("Release has a malformed target manifest name")
+                continue
+            target = match[1]
+            if target in manifests or row.get("state") != "uploaded" or not row.get("digest"):
+                raise ListError(f"Invalid or duplicate manifest for {target}")
+            path = _download_asset(repo, tag, row["name"], folder, MAX_MANIFEST, 180)
+            if path.stat().st_size != row.get("size") or row["digest"] != "sha256:" + _sha256_file(path):
+                raise ListError(f"GitHub manifest metadata differs for {target}")
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            oid = manifest.get("source_git_oid")
+            dev_only = manifest.get("dev_only", False)
+            if (manifest.get("schema") != "lastdb.mini.bundle.v1" or manifest.get("target") != target
+                    or not isinstance(oid, str) or not HEX40.fullmatch(oid) or type(dev_only) is not bool):
+                raise ListError(f"Invalid manifest scope for {target}")
+            _verify_attestation(path, channel, oid)
+            if source is not None and (source != oid or scope != dev_only):
+                raise ListError("Release manifests have mixed sources or target scopes")
+            source, scope = oid, dev_only
+            manifests[target] = manifest
+        if not manifests:
+            raise ListError(f"Release {tag} has no manifests")
+        if scope and channel != "nightly":
+            raise ListError("DEV-only scope is valid only for nightly releases")
+        if expected_source and source != expected_source:
+            raise ListError("Release source differs from the triggering run")
+        if expected_dev_only is not None and scope != (expected_dev_only == "true"):
+            raise ListError("Release scope differs from the triggering run")
+        if channel == "nightly":
+            indexes = [row for row in assets if row.get("name") == "nightly.json"]
+            if len(indexes) != 1 or indexes[0].get("state") != "uploaded" or not indexes[0].get("digest"):
+                raise ListError("Nightly release lacks a unique uploaded index")
+            row = indexes[0]
+            path = _download_asset(repo, tag, "nightly.json", folder, MAX_MANIFEST, 180)
+            if path.stat().st_size != row.get("size") or row["digest"] != "sha256:" + _sha256_file(path):
+                raise ListError("GitHub nightly index metadata differs")
+            _verify_attestation(path, channel, source)
+            index = json.loads(path.read_text(encoding="utf-8"))
+            index_scope = index.get("dev_only", False)
+            if (index.get("schema") != "lastdb.nightly.release.v1" or index.get("tag") != tag
+                    or index.get("source_git_oid") != source or type(index_scope) is not bool or index_scope != scope):
+                raise ListError("Nightly index differs from the release scope or triggering run")
+    return scope, manifests
+
+
+def build_entry(channel, repo, release, target, manifests):
+    """The list entry for one target, or None when the release has no asset for it."""
+    tag = release["tag_name"]
     manifest_name, archive_name = f"lastdb-{target}.manifest.json", f"lastdb-{target}.tar.gz"
     assets = {row["name"]: row for row in release.get("assets", [])}
-    if manifest_name not in assets:
+    if target not in manifests:
         return None
     if archive_name not in assets:
         raise ListError(f"Release {tag} has {manifest_name} but not {archive_name}")
     manifest_row, row = assets[manifest_name], assets[archive_name]
     if manifest_row.get("state") != "uploaded" or row.get("state") != "uploaded":
         raise ListError(f"Release {tag} has unuploaded asset state for {target}")
-    if not manifest_row.get("digest"):
-        raise ListError(f"Release {tag} {manifest_name} is missing its GitHub asset digest")
     with tempfile.TemporaryDirectory() as folder_raw:
         folder = Path(folder_raw)
-        manifest_path = _download_asset(repo, tag, manifest_name, folder, MAX_MANIFEST, 180)
-        if manifest_path.stat().st_size != manifest_row.get("size"):
-            raise ListError("The manifest size differs from GitHub asset metadata")
-        if manifest_row["digest"] != "sha256:" + _sha256_file(manifest_path):
-            raise ListError("The manifest digest on GitHub differs from the downloaded manifest")
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest = manifests[target]
         artifact = manifest.get("artifact", {})
         archive_sha = str(artifact.get("sha256", ""))
         source_oid = str(manifest.get("source_git_oid", ""))
@@ -198,7 +250,6 @@ def build_entry(channel, repo, release, target):
         if archive_path.stat().st_size != artifact["size"] or _sha256_file(archive_path) != archive_sha:
             raise ListError("The downloaded archive differs from its manifest SHA-256 or size")
         _verify_archive_binaries(archive_path, binaries)
-        _verify_attestation(manifest_path, channel, source_oid)
         _verify_attestation(archive_path, channel, source_oid)
     _verify_release_provenance(channel, tag, release, manifest, archive_sha)
     entry = {
@@ -214,5 +265,8 @@ def build_entry(channel, repo, release, target):
         "rollout": {"percent": ROLLOUT_START[channel], "started_at": fmt(now_utc())},
         "status": "active",
     }
+    # A bundle built before the manifest stated its app API has none, and neither has its entry.
+    if "app_api_version" in manifest:
+        entry["app_api_version"] = manifest["app_api_version"]
     check_entry(entry, channel, target)
     return entry

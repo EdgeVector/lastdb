@@ -20,6 +20,14 @@ pub(crate) struct GrantIndex {
 }
 
 impl GrantIndex {
+    pub(crate) fn owned_by(&self, signer: &mutation_log::NodeKey) -> Vec<String> {
+        self.dbs
+            .iter()
+            .filter(|(_, db)| db.creation.owner == *signer)
+            .map(|(id, _)| id.to_hex())
+            .collect()
+    }
+
     pub(crate) fn creation(&self, db: &DatabaseId) -> Option<Creation> {
         self.dbs.get(db).map(|d| d.creation)
     }

@@ -1,7 +1,7 @@
 """Admin calls and the TTL job, for every database of a node.
 
-An owner route that acts on one store runs on the database its path names
-(`/api/databases/{id}/db/...`). A path that names none (`/api/db/...`) acts on the default database, as before. The TTL job runs over every open database. It erases where this node may
+An owner route that acts on one store runs on the database its request names: the `database` query
+parameter of a GET, the `database` member of a POST body. A request that names none acts on the default database. The TTL job runs over every open database. It erases where this node may
 write records directly; where it may not, the node that may runs the job and its erasures arrive with
 the log. This step runs the same calls on a database with no grants (the default one), on a shared
 database the node owns and on one it received, and prints them side by side.
@@ -21,8 +21,10 @@ SWEEP_SECONDS = 2
 
 def call(node, method, path, database=None, body=None):
     """One owner-socket call that names `database` (None: it names none). HTTP status and the reply."""
-    if database is not None:
-        path = f"/api/databases/{database}/{path.removeprefix('/api/')}"
+    if database is not None and method == "GET":
+        path = f"{path}{'&' if '?' in path else '?'}database={database}"
+    elif database is not None:
+        body = {**(body or {}), "database": database}
     headers = {"Content-Type": "application/json"} if body is not None else {}
     status, raw, _, _, _ = send_unix_request(node.node.socket, method, path, body, headers)
     try:
@@ -33,7 +35,7 @@ def call(node, method, path, database=None, body=None):
 
 def admin_row(node, database, label):
     """Native status, schema report, flush and delete ledger of one database: each answers HTTP 200."""
-    status, native = call(node, "GET", "/api/db/native-status", database)
+    status, native = call(node, "GET", "/api/db/storage", database)
     require(status == 200 and native["native_disk"]["writer_failed"] is False,
             f"{label}: native-status answered HTTP {status} {native!r}")
     status, schemas = call(node, "GET", "/api/db/schemas", database)
@@ -43,7 +45,7 @@ def admin_row(node, database, label):
     require(status == 200 and flush.get("durable") is True, f"{label}: flush answered HTTP {status} {flush!r}")
     status, ledger = call(node, "GET", "/api/db/delete-ledger", database)
     require(status == 200, f"{label}: delete-ledger answered HTTP {status} {ledger!r}")
-    status, index = call(node, "POST", "/api/db/alternate-index", database, {"action": "check"})
+    status, index = call(node, "POST", "/api/db/alternate-keys", database, {"action": "check"})
     require(status == 200 and isinstance(index["alternate_index"]["schemas"], list),
             f"{label}: alternate-index check answered HTTP {status} {index!r}")
     return {"native_status": 200, "flush": 200, "schemas": names, "ledger": 200}
@@ -59,8 +61,8 @@ def swept(node, database):
 
 def set_ttl(node, database, label):
     status, reply = call(node, "POST", "/api/db/schema-retention", database,
-                         {"action": "set", "schema": SCHEMA, "ttl_seconds": TTL_SECONDS})
-    require(status == 200 and reply["retention_policy"]["ttl_seconds"] == TTL_SECONDS,
+                         {"action": "set", "schema": SCHEMA, "ttl_ms": TTL_SECONDS * 1000})
+    require(status == 200 and reply["retention_policy"]["ttl_ms"] == TTL_SECONDS * 1000,
             f"{label}: the retention policy was not set: HTTP {status} {reply!r}")
 
 
@@ -79,7 +81,7 @@ def prove_admin(pub, member, wait, default):
             f"the default id: {unnamed!r} != {rows['no grants']!r}")
     require(SCHEMA in rows["owned, shared"]["schemas"] and SCHEMA in rows["received"]["schemas"],
             f"the schema report of the shared database does not hold {SCHEMA}: {rows!r}")
-    status, reply = call(pub, "GET", "/api/db/native-status", "0" * 64)
+    status, reply = call(pub, "GET", "/api/db/storage", "0" * 64)
     require(status == 404, f"an admin call for a database the node does not hold: HTTP {status} {reply!r}")
 
     # The TTL job. The store keeps the age of a record written after its policy was set.
@@ -89,7 +91,7 @@ def prove_admin(pub, member, wait, default):
 
     def write(key, note, database):
         item = v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": note}, database=database)
-        code, reply = pub.post("/app/write", {"mutations": [item]})
+        code, reply = pub.post("/app/write", v1.contract.write_request([item]))
         require(code == 200 and reply.get("status") == "applied",
                 f"the write of {key}: HTTP {code} {reply!r}")
 

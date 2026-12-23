@@ -9,10 +9,9 @@ name: CI required
 # proof, and the contract documents (current, with home and SDK release rules). No job installs or checks out an app.
 # The single required check is the `ci-required` job at the bottom.
 #
-# Clean-slate protocol (Tom, 2026-12-14): this gate holds no check that pins the earlier sync protocol.
-# The contract version rules, the pinned relay protocol documents and signing vectors, and the comparison
-# with the deployed LastDB Cloud are removed. The proofs that need a relay (device pairing, the embedded
-# node, shared databases) run in log-sync-proofs.yml, which is not a merge gate.
+# The contracts job protects the first accepted freeze and all subsequent additions.
+# The app client job exercises the candidate and independently released SDKs.
+# Relay journeys remain in log-sync-proofs.yml.
 
 on:
   push:
@@ -47,7 +46,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check that CI points down the layers
-        uses: EdgeVector/.github/repo-layer-check@d449647f04e8ff727484074a7ec23053bc2d6d7e # warnings only
+        uses: EdgeVector/.github/repo-layer-check@9ce7c63058dc43d88a1a288edbc3bde3ffa5c943
+        with:
+          fail-on-findings: "true"
       - name: Install Rust
         uses: ./.github/actions/setup-rust
         with:
@@ -77,7 +78,7 @@ jobs:
         run: python3 scripts/lints/contract_use.py
       - name: Docs JSON examples match their contract types
         run: python3 scripts/lints/docs_contract.py
-      - name: Registry listings across an app API version change (advisory)
+      - name: Compare local app and owner API versions (advisory)
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -87,7 +88,7 @@ jobs:
           if [ -n "${BASE_SHA:-}" ] && ! [[ "$BASE_SHA" =~ ^0+$ ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             args+=(--base "$BASE_SHA")
           fi
-          python3 scripts/ci/app_listing_gap.py "${args[@]}"
+          python3 scripts/ci/app_api_change.py "${args[@]}" >> "$GITHUB_STEP_SUMMARY"
       - name: App SDKs have every contract method
         run: python3 scripts/lints/sdk_interface.py
       - name: cargo fmt --check
@@ -160,6 +161,15 @@ jobs:
           ulimit -n 8192 || true
           cargo clippy --workspace --lib --bins --locked \
             -- -D warnings
+      # Run separately so workspace feature unification cannot hide a dependency on registry.
+      - name: Check signing and hashing without JSON or registry helpers
+        run: >-
+          cargo clippy --locked -p app_identity_crypto -p mutation_log -p relay_protocol -p unified_crypto --lib
+          -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
+      - name: Check canonical JSON consumers without registry helpers
+        run: >-
+          cargo clippy --locked -p encrypted_mailbox -p portable_formats --lib
+          -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
       - name: cargo clippy (domain & canonical contract libs)
         run: >-
           cargo clippy --locked -p schema_service_core -p app_identity_crypto
@@ -173,12 +183,33 @@ jobs:
           cargo clippy --locked -p disk_format -p lastdb_cloud_api -p lastdb_api \
             -p lastdb_api_openapi -p relay_protocol --features schema --bins \
             -- -D warnings -A clippy::disallowed_methods -A clippy::disallowed_types
-          cargo clippy --locked -p relay_protocol --features presigned --lib \
+          cargo clippy --locked -p relay_protocol -p cloud_log_storage \
+            --features relay_protocol/presigned,cloud_log_storage/node --lib \
             -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
           cargo clippy --locked -p relay_protocol --features schema,presigned --lib \
             -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
           cargo clippy --locked -p relay_protocol --features schema,presigned --bins \
             -- -D warnings -A clippy::disallowed_methods -A clippy::disallowed_types
+      - name: cargo clippy (opt-in direct R2 node)
+        run: cargo clippy --locked -p lastdb_node --features direct-r2-dev --lib --bin lastdb --bin lastdbd --bin direct_r2_restore_proof --bin direct_r2_genesis_proof -- -D warnings
+      - name: Direct R2 native genesis and first record (offline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked -p lastdb_node --features direct-r2-dev --bin direct_r2_genesis_proof
+          # Assemble from the local executable and its loader. No registry,
+          # workspace mount, provider configuration or identity enters the image.
+          root="$(mktemp -d "$RUNNER_TEMP/direct-genesis.XXXXXXXX")"
+          install -m 0755 target/debug/direct_r2_genesis_proof "$root/proof"
+          ldd "$root/proof" | awk '/=> \// { print $3 } $1 ~ /^\// { print $1 }' |
+            xargs -r cp -L --parents -t "$root" --
+          image="$(cd "$root" && tar -cf - proof lib* | docker import -)"
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 65534:65534 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 \
+            --tmpfs /fixture:rw,noexec,nosuid,nodev,uid=65534,gid=65534,mode=0700 \
+            -e LASTDB_ISOLATED_COPY=1 -e HOME=/tmp -e LASTDB_HOME=/fixture -e LASTDB_DIRECT_R2_PROOF=1 \
+            "$image" /proof /fixture
       - name: cargo clippy (lastdb_ffi optional features)
         run: |
           cargo clippy --locked -p lastdb_ffi --features embedded,proofs --lib --bins \
@@ -357,6 +388,10 @@ jobs:
       # as a string literal holds a second copy of it (scripts/lints/protocol_labels.py).
       - name: Protocol labels are written in the contract crates only
         run: python3 scripts/lints/protocol_labels.py
+      # Every label (sign, id, key) is in contracts/labels.toml once, and has the form
+      # `area.name` or a stated legacy reason (scripts/lints/label_table.py).
+      - name: One table of labels, each unique
+        run: python3 scripts/lints/label_table.py
       # The byte vectors of the Unified key rule and the Unified encryption wrapper: every
       # derivation gives its output, every sealed value and seal to a key opens, and a fresh
       # seal opens again. The file was written by a second implementation; the rule is defined
@@ -368,6 +403,12 @@ jobs:
       # as too new (contracts/portable_formats).
       - name: Install receipt vectors match the receipt reader
         run: cargo run --locked --quiet -p portable_formats --bin portable-receipt-vectors -- contracts/portable_formats/vectors/install.json
+      # The pairing codes, the pairing bundle, the share link and the recovery phrase are portable
+      # formats: each sample writes to its text and reads back, unknown parameters and members
+      # read, a newer version is too new, and phrase -> seed -> node key -> account id -> content
+      # key holds. vectors/write_vectors.py wrote the file as a second implementation.
+      - name: Pairing, share link and recovery phrase vectors match the contract crate
+        run: cargo run --locked --quiet -p portable_formats --bin portable-format-vectors -- contracts/portable_formats/vectors/formats.json
       - name: Keep the generated contract snapshots
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -377,7 +418,7 @@ jobs:
           retention-days: 14
           overwrite: true
           if-no-files-found: ignore
-      - name: Verify the committed documents, home format, SDK release versions and route path versions
+      - name: Verify frozen contracts, generated documents, home format, SDK and route versions
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
         run: |
@@ -456,7 +497,7 @@ jobs:
     # program only, so it stays far under ten minutes.
     name: Rust app client on a real node
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -495,6 +536,55 @@ jobs:
           python3 scripts/operations/ts_sdk_proof.py \
             --daemon "$PWD/target/debug/lastdbd" --sdk "$PWD/lastdb_app_sdk" \
             --revision "$GITHUB_SHA" --output "$OUT/ts-nodes" 2>&1 | tee "$OUT/ts-proof.log"
+      - name: Read the pinned compatibility SDK
+        id: sdk_baseline
+        run: |
+          python3 -c 'import tomllib; print("version=" + tomllib.load(open("contracts/freeze.toml", "rb"))["published_sdk"])' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/tags/sdk-v${{ steps.sdk_baseline.outputs.version }}
+          path: .sdk-compat/baseline
+          sparse-checkout: |
+            scripts/ci
+            contracts/snapshots
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: f1f79049508dbb2aa4f487df47dd33950a2a1d9c # sdk-v7.10.0
+          path: .sdk-compat/7.10.0
+          sparse-checkout: |
+            scripts/ci
+            contracts/snapshots
+          persist-credentials: false
+      - name: Released Rust, TypeScript and Python clients on the candidate node
+        env:
+          BASELINE_SDK: ${{ steps.sdk_baseline.outputs.version }}
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/app-client/released"
+          mkdir -p "$OUT"
+          baseline="$BASELINE_SDK"
+          versions=("$baseline")
+          if [[ "$baseline" != 7.10.0 ]]; then versions+=(7.10.0); fi
+          for sdk in "${versions[@]}"; do
+            source=.sdk-compat/7.10.0
+            if [[ "$sdk" == "$baseline" ]]; then source=.sdk-compat/baseline; fi
+            lane="$OUT/$sdk"
+            mkdir -p "$lane"
+            echo "Released client $sdk on candidate $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+            npm install --prefix "$lane" --ignore-scripts --no-audit --no-fund --save-exact "@lastdb/app-sdk@$sdk"
+            cargo install --locked --debug --target-dir "$PWD/target" --root "$lane" --version "=$sdk" --example live_proof lastdb_app_client
+            python3 "$source/scripts/ci/python_sdk_gen.py" --write --output "$lane/lastdb_app_python.py"
+            python_options=()
+            if [[ "$sdk" == 7.10.0 ]]; then python_options+=(--python-update); fi
+            python3 scripts/operations/app_client_proof.py \
+              "${python_options[@]}" --daemon "$PWD/target/debug/lastdbd" --program "$lane/bin/live_proof" \
+              --python-sdk "$lane/lastdb_app_python.py" \
+              --revision "$GITHUB_SHA" --output "$lane/rust-nodes" 2>&1 | tee "$lane/rust-python.log"
+            python3 scripts/operations/ts_sdk_proof.py \
+              --daemon "$PWD/target/debug/lastdbd" --sdk "$lane/node_modules/@lastdb/app-sdk" \
+              --revision "$GITHUB_SHA" --output "$lane/ts-nodes" 2>&1 | tee "$lane/ts.log"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -502,6 +592,7 @@ jobs:
           path: |
             ${{ runner.temp }}/app-client/proof.log
             ${{ runner.temp }}/app-client/ts-proof.log
+            ${{ runner.temp }}/app-client/released/*/*.log
           retention-days: 7
           if-no-files-found: warn
 

@@ -53,7 +53,7 @@
       },
       "AppBindExtensionReply": {
         "additionalProperties": true,
-        "description": "`POST /app/v5/x/app_bind` reply body.",
+        "description": "`POST /app/v6/x/app_bind` reply body.",
         "properties": {
           "data_dir": {
             "description": "Absolute path to the target app's data directory (scoped to `database` if set).",
@@ -72,7 +72,7 @@
       },
       "AppBindExtensionRequest": {
         "additionalProperties": false,
-        "description": "`POST /app/v5/x/app_bind` request body.\n\nRequires the `\"app_bind\"` extension on the calling app's grant. Binds a per-app capability\nsocket for an already-registered target app (`app`), optionally scoped to `database`.",
+        "description": "`POST /app/v6/x/app_bind` request body.\n\nRequires the `\"app_bind\"` extension on the calling app's grant. Binds a per-app capability\nsocket for an already-registered target app (`app`), optionally scoped to `database`.",
         "properties": {
           "app": {
             "description": "Registered target app id to bind a socket for.",
@@ -131,12 +131,14 @@
             },
             "type": "array"
           },
-          "previous_ttl_seconds": {
+          "previous_ttl_ms": {
             "oneOf": [
               {
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -151,7 +153,9 @@
           "status": {
             "$ref": "#/components/schemas/RetentionStatus"
           },
-          "ttl_seconds": {
+          "ttl_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -163,11 +167,11 @@
           }
         },
         "required": [
-          "ttl_seconds",
+          "ttl_ms",
           "source",
           "anchor",
           "change",
-          "previous_ttl_seconds",
+          "previous_ttl_ms",
           "age_rule",
           "warnings",
           "existing_records_may_expire",
@@ -193,7 +197,9 @@
           "status": {
             "const": "manifest_policy_still_running"
           },
-          "ttl_seconds": {
+          "ttl_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -207,7 +213,7 @@
         "required": [
           "declared",
           "status",
-          "ttl_seconds",
+          "ttl_ms",
           "anchor",
           "warnings"
         ],
@@ -215,7 +221,7 @@
       },
       "AppDeclareSchemaReply": {
         "additionalProperties": true,
-        "description": "`POST /api/v1/apps/declare-schema` reply body.",
+        "description": "`POST /api/v2/apps/declare-schema` reply body.",
         "properties": {
           "app_id": {
             "type": "string"
@@ -244,9 +250,6 @@
           "namespace": {
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "resolution": {
             "enum": [
               "register",
@@ -263,14 +266,9 @@
           },
           "schema_name": {
             "type": "string"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "app_id",
           "namespace",
           "schema",
@@ -288,12 +286,32 @@
         "additionalProperties": true,
         "description": "Optional discovery. Operation IDs are open-ended so older clients can ignore new names.\nThis is a list of implemented operations. Each call still needs the appropriate grant.",
         "properties": {
+          "actions": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Sorted action names by app operation ID. Older nodes may omit this map.",
+            "type": "object"
+          },
           "operations": {
             "description": "Sorted app operation IDs from the route table. Owner-only operations never appear.",
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "request_options": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Explicitly supported optional request fields by operation. Older nodes may omit this map.",
+            "type": "object"
           }
         },
         "required": [
@@ -363,13 +381,15 @@
       },
       "AppManifest": {
         "additionalProperties": true,
-        "description": "The app manifest, `lastdb-app.json`. Unknown keys are refused.",
+        "description": "The app manifest, `lastdb-app.json`. A key this build does not know is ignored, so a newer\nmanifest still installs on an older node.",
         "properties": {
           "access": {
             "$ref": "#/components/schemas/ManifestAccess"
           },
           "app_api_version": {
             "description": "The app API version the app is built against. It must be [`crate::APP_API_VERSION`].",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -515,10 +535,12 @@
       },
       "AppVersionReply": {
         "additionalProperties": true,
-        "description": "`GET /app/v5/version` reply body: what an app checks before it calls the node. It carries the\napp API version and never the build's own `api_version`.",
+        "description": "`GET /app/v6/version` reply body: what an app checks before it calls the node. It carries the\napp API version and never the build's own `api_version`.",
         "properties": {
           "app_api_version": {
             "description": "The one app API version this node binds.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -526,19 +548,13 @@
             "description": "The build of the node that answers.",
             "type": "string"
           },
-          "capabilities": {
-            "items": {
-              "$ref": "#/components/schemas/Capability"
-            },
-            "type": "array"
-          },
           "extensions": {
             "items": {
               "$ref": "#/components/schemas/Extension"
             },
             "type": "array"
           },
-          "node_key": {
+          "signer": {
             "description": "This node's signing key (Ed25519), 64 lowercase hex characters.",
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
@@ -546,9 +562,8 @@
         },
         "required": [
           "app_api_version",
-          "node_key",
+          "signer",
           "build",
-          "capabilities",
           "extensions"
         ],
         "type": "object"
@@ -572,22 +587,33 @@
         ],
         "type": "object"
       },
-      "Capability": {
-        "description": "A capability the node advertises on `/api/v1/health`, `/api/v1/version` and `/app/v5/version`. The\nlist is sorted; a newer node may name more.",
-        "oneOf": [
-          {
-            "enum": [
-              "atomic_owned_mutations_v1",
-              "compound_alternate_keys_v1",
-              "independent_hash_range_v1",
-              "named_schema_write_grants_v1",
-              "owned_app_schemas_v1",
-              "whole_database_create_retry_v1"
-            ],
+      "CasConflictDetail": {
+        "additionalProperties": true,
+        "description": "A compare-and-set conflict (status 409): the record and the revisions.",
+        "properties": {
+          "actual": {
+            "description": "The revision the node found. Omitted when no record holds the key.",
+            "type": "string"
+          },
+          "expected": {
+            "description": "The revision the write expected; `<absent>` for a create.",
+            "type": "string"
+          },
+          "key": {
+            "$ref": "#/components/schemas/Key",
+            "description": "The key of the record."
+          },
+          "schema": {
+            "description": "The schema of the record.",
             "type": "string"
           }
+        },
+        "required": [
+          "schema",
+          "key",
+          "expected"
         ],
-        "x-lastdb-open": true
+        "type": "object"
       },
       "ChangeEntry": {
         "additionalProperties": true,
@@ -604,6 +630,8 @@
           },
           "seq": {
             "description": "Rises by one per changed record, in commit order.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -618,7 +646,7 @@
       },
       "ChangesReply": {
         "additionalProperties": true,
-        "description": "`POST /app/v5/x/changes` reply body.",
+        "description": "`POST /app/v6/x/changes` reply body.",
         "properties": {
           "changes": {
             "items": {
@@ -631,6 +659,8 @@
           },
           "head": {
             "description": "Newest number in the list. Zero means no entry.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -640,6 +670,8 @@
           },
           "through": {
             "description": "Last number this read examined. The reader saves it as after on the next read.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -659,6 +691,8 @@
         "properties": {
           "after": {
             "description": "Return entries numbered above this value. Omit it for 0.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -667,6 +701,8 @@
           },
           "limit": {
             "description": "Most entries to examine. Omit it for 500. Values above 500 are capped at 500.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer",
             "x-lastdb-cap": 500,
@@ -687,7 +723,7 @@
         "type": "object"
       },
       "DatabaseName": {
-        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is \"database is not registered on this node\". Every database can be read where this node's key may read. /app/v5/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /app/v5/x/changes serves every database of the node.",
+        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is \"database is not registered on this node\". Every database can be read where this node's key may read. /app/v6/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /app/v6/x/changes serves every database of the node.",
         "maxLength": 64,
         "minLength": 1,
         "pattern": "^[A-Za-z0-9_-]+$",
@@ -718,13 +754,13 @@
       },
       "DatabasesAcceptLinkRequest": {
         "additionalProperties": false,
-        "description": "POST /api/v1/databases/accept. Registers open material as a received signed_log database. This action has no database field. The token is opaque, not a URL. An app may carry it inside its own message.",
+        "description": "POST /api/v2/databases/accept. Registers open material as a received signed_log database. This action has no database field. The token is opaque, not a URL. An app may carry it inside its own message.",
         "properties": {
           "action": {
             "const": "accept"
           },
           "link": {
-            "description": "Opaque lastdb-read-v1 token.",
+            "description": "Opaque share link token (`lastdb-read-v2.`).",
             "type": "string"
           },
           "name": {
@@ -741,23 +777,15 @@
         "additionalProperties": true,
         "description": "bootstrap_relay.",
         "properties": {
-          "database_id": {
+          "database": {
             "type": "string"
-          },
-          "ok": {
-            "type": "boolean"
           },
           "url": {
-            "type": "string"
-          },
-          "user_hash": {
             "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
-          "database_id",
+          "database",
           "url"
         ],
         "type": "object"
@@ -780,13 +808,13 @@
       },
       "DatabasesCreateRequest": {
         "additionalProperties": false,
-        "description": "POST /api/v1/databases. Every database is made the same way. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply.",
+        "description": "POST /api/v2/databases. Every database is made the same way. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply.",
         "properties": {
           "action": {
             "const": "create"
           },
-          "database_id": {
-            "description": "A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After.",
+          "database": {
+            "description": "A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 creation_pending with Retry-After.",
             "type": "string"
           },
           "name": {
@@ -805,17 +833,9 @@
         "properties": {
           "database": {
             "$ref": "#/components/schemas/DatabasesListItem"
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "database"
         ],
         "type": "object"
@@ -854,18 +874,17 @@
         "additionalProperties": true,
         "description": "One member of the folded grants.",
         "properties": {
-          "node_key": {
-            "description": "64 lowercase hex characters.",
-            "pattern": "^[0-9a-f]{64}$",
-            "type": "string"
-          },
           "period_ms": {
             "description": "The grant period of this member's newest grant.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "renew_until_ms": {
             "description": "Renew-until of this member's newest grant. At or before now: the member is being removed.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           },
@@ -878,14 +897,21 @@
             "type": "string",
             "x-lastdb-open": true
           },
+          "signer": {
+            "description": "64 lowercase hex characters.",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
           "until_ms": {
             "description": "The latest end among this member's grants of this role or stronger.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           }
         },
         "required": [
-          "node_key",
+          "signer",
           "role",
           "until_ms"
         ],
@@ -893,24 +919,25 @@
       },
       "DatabasesGrantReply": {
         "additionalProperties": true,
-        "description": "grant and remove_member. entry_hash and writer_seq name the signed entry on this node's publisher stream. The grant fields carry the names of the request and of the signed entry: until_ms is the grant end, period_ms the time from signing to that end, and renew_until_ms the renew-until when the grant has one.",
+        "description": "A grant acknowledgement or publication status. entry_id and seq name the signed entry on this node's publisher stream. until_ms is the grant end, period_ms the time from signing to that end, and renew_until_ms the renew-until when the grant has one. status is present only for publication_status.",
         "properties": {
-          "database_id": {
+          "database": {
             "type": "string"
           },
-          "entry_hash": {
+          "entry_id": {
             "description": "64 lowercase hex characters.",
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "period_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "renew_until_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           },
@@ -923,28 +950,27 @@
             "type": "string",
             "x-lastdb-open": true
           },
+          "seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
           "status": {
             "$ref": "#/components/schemas/GrantPublicationState",
             "description": "Present only on publication_status: pending or published, from the durable relay acknowledgement of this exact grant."
           },
           "until_ms": {
-            "minimum": 1,
-            "type": "integer"
-          },
-          "user_hash": {
-            "type": "string"
-          },
-          "writer_seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
-          "database_id",
-          "entry_hash",
-          "writer_seq",
+          "database",
+          "entry_id",
+          "seq",
           "role",
           "until_ms",
           "period_ms"
@@ -967,12 +993,15 @@
           },
           "period_ms": {
             "description": "The grant period: a default of this call, not a field of the signed grant, which carries its end (until_ms) only. It sets the end when until_ms is omitted, and it is the most that until_ms may be ahead. Default 86400000 (24 hours).",
+            "format": "int64",
             "maximum": 31622400000,
             "minimum": 1000,
             "type": "integer"
           },
           "renew_until_ms": {
             "description": "Renew-until, in the future: owner devices renew the grant while it is ahead. Not enforced; only until_ms counts.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           },
@@ -987,6 +1016,8 @@
           },
           "until_ms": {
             "description": "The grant end, in milliseconds since the epoch (exclusive). In the future and at most one period ahead. Default: one period after the entry is signed.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           }
@@ -1000,7 +1031,7 @@
       },
       "DatabasesGrantsReply": {
         "additionalProperties": true,
-        "description": "The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entry_hash and writer_seq name the latest signed grant.",
+        "description": "The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entry_id and seq name the latest signed grant.",
         "properties": {
           "any": {
             "enum": [
@@ -1010,22 +1041,28 @@
             "x-lastdb-open": true
           },
           "any_period_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "any_renew_until_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           },
           "any_until_ms": {
             "description": "The latest end of the public read grants; present with any.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           },
-          "database_id": {
+          "database": {
             "type": "string"
           },
-          "entry_hash": {
+          "entry_id": {
             "type": "string"
           },
           "members": {
@@ -1034,22 +1071,24 @@
             },
             "type": "array"
           },
-          "ok": {
-            "type": "boolean"
+          "next_cursor": {
+            "description": "Always null. This action returns the whole list and accepts no cursor.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          "user_hash": {
-            "type": "string"
-          },
-          "writer_seq": {
+          "seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
-          "database_id",
-          "members"
+          "database",
+          "members",
+          "next_cursor"
         ],
         "type": "object"
       },
@@ -1073,21 +1112,23 @@
         "additionalProperties": true,
         "description": "One publisher-signed stream tip.",
         "properties": {
-          "device_id": {
+          "entry_id": {
             "type": "string"
           },
-          "entry_hash": {
-            "type": "string"
-          },
-          "writer_seq": {
+          "seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
+          },
+          "stream": {
+            "type": "string"
           }
         },
         "required": [
-          "device_id",
-          "writer_seq",
-          "entry_hash"
+          "stream",
+          "seq",
+          "entry_id"
         ],
         "type": "object"
       },
@@ -1095,7 +1136,7 @@
         "additionalProperties": true,
         "description": "heads.",
         "properties": {
-          "database_id": {
+          "database": {
             "type": "string"
           },
           "heads": {
@@ -1104,17 +1145,16 @@
             },
             "type": "array"
           },
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
+          "next_cursor": {
+            "description": "Null for a complete list. Older nodes omit this field and also return every head.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
-          "ok",
-          "user_hash",
-          "database_id",
+          "database",
           "heads"
         ],
         "type": "object"
@@ -1157,12 +1197,12 @@
               "null"
             ]
           },
-          "publish": {
-            "$ref": "#/components/schemas/DatabasesPublish"
-          },
-          "publisher": {
+          "owner": {
             "description": "64 lowercase hex publisher node key on received databases; omitted on owned databases.",
             "type": "string"
+          },
+          "publish": {
+            "$ref": "#/components/schemas/DatabasesPublish"
           },
           "role": {
             "enum": [
@@ -1194,17 +1234,21 @@
             },
             "type": "array"
           },
-          "ok": {
-            "type": "boolean"
+          "next_cursor": {
+            "description": "Always null. This action returns the whole list and accepts no cursor.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          "user_hash": {
-            "type": "string"
+          "sync_notice": {
+            "$ref": "#/components/schemas/DatabasesSyncNotice",
+            "description": "Omitted on bound sockets and when the node has no notice."
           }
         },
         "required": [
-          "ok",
-          "user_hash",
-          "databases"
+          "databases",
+          "next_cursor"
         ],
         "type": "object"
       },
@@ -1268,18 +1312,20 @@
           "database": {
             "$ref": "#/components/schemas/DatabaseSelector"
           },
-          "entry_hash": {
+          "entry_id": {
             "type": "string"
           },
-          "writer_seq": {
+          "seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
         },
         "required": [
           "action",
-          "entry_hash",
-          "writer_seq"
+          "entry_id",
+          "seq"
         ],
         "type": "object"
       },
@@ -1305,6 +1351,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1319,10 +1367,13 @@
       },
       "DatabasesPublishAttempt": {
         "additionalProperties": true,
-        "description": "The last relay upload attempt for one received database. It is kept in memory and is absent again after a restart. at is RFC 3339 UTC with second precision. outcome is confirmed when the relay accepted the append batch, refused on HTTP 401 or 403, or unconfirmed otherwise. status is the HTTP status when the relay answered, no_credentials when the node had no usable cloud credentials, or null when the attempt failed before a status.",
+        "description": "The last relay upload attempt for one received database. It is kept in memory and is absent again after a restart. at_ms is the attempt time in milliseconds since the Unix epoch. outcome is confirmed when the relay accepted the append batch, refused on HTTP 401 or 403, or unconfirmed otherwise. status is the HTTP status when the relay answered, no_credentials when the node had no usable cloud credentials, or null when the attempt failed before a status.",
         "properties": {
-          "at": {
-            "type": "string"
+          "at_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           },
           "outcome": {
             "enum": [
@@ -1339,20 +1390,49 @@
                 "type": "null"
               },
               {
-                "type": "integer"
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "const": "http"
+                  },
+                  "status": {
+                    "format": "int64",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "status"
+                ],
+                "type": "object"
               },
               {
-                "enum": [
-                  "no_credentials"
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "const": "failure"
+                  },
+                  "reason": {
+                    "enum": [
+                      "no_credentials"
+                    ],
+                    "type": "string",
+                    "x-lastdb-open": true
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reason"
                 ],
-                "type": "string",
-                "x-lastdb-open": true
+                "type": "object"
               }
             ]
           }
         },
         "required": [
-          "at",
+          "at_ms",
           "outcome",
           "status"
         ],
@@ -1362,27 +1442,27 @@
         "additionalProperties": true,
         "description": "relays.",
         "properties": {
-          "database_id": {
+          "database": {
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
+          "next_cursor": {
+            "description": "Always null. This action returns the whole list and accepts no cursor.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "urls": {
             "items": {
               "type": "string"
             },
             "type": "array"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
-          "database_id",
-          "urls"
+          "database",
+          "urls",
+          "next_cursor"
         ],
         "type": "object"
       },
@@ -1510,87 +1590,37 @@
       },
       "DatabasesRetention": {
         "additionalProperties": false,
-        "description": "ttl_days or ttl_seconds, not both. It sits beside schema, not inside it.",
+        "description": "Retention of one schema. It sits beside schema, not inside it.",
         "properties": {
           "confirm_expire_existing": {
             "type": "boolean"
           },
-          "ttl_days": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "ttl_seconds": {
+          "ttl_ms": {
+            "description": "How long a record is kept, in milliseconds: at least one hour, at most 3650 days.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
         },
+        "required": [
+          "ttl_ms"
+        ],
         "type": "object"
       },
       "DatabasesSchema": {
         "additionalProperties": true,
-        "description": "The declared schema in the stored list form: fields is a list of names and each field's\ntype is in field_types. record_keys is required. A declaration does not carry\nidentity_hash, identity_hash_algo_version or owner_app_id: the node computes them.",
+        "description": "A declared schema. `fields` maps each field name to its type, key mark and description.\nrecord_keys is required; the layout follows from record_keys.primary.kind. A declaration\ndoes not carry the schema id, the field hashes or owner_app_id: the node computes them.\nThe schema id depends only on the name, the primary key, each field's name and type, and\nfile_required, so the same declaration gives the same id in this form as in the old list form.",
         "properties": {
           "descriptive_name": {
             "type": "string"
           },
-          "field_classifications": {
-            "additionalProperties": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "type": "object"
-          },
-          "field_declarations": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "field_descriptions": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "field_hashes": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "field_interest_categories": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "field_keys": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/SchemaFieldKey"
-            },
-            "type": "object"
-          },
-          "field_types": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/SchemaFieldValueType"
-            },
-            "type": "object"
-          },
-          "field_versions": {
-            "additionalProperties": {
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": "object"
-          },
           "fields": {
-            "description": "The field names, each with an entry in field_types. Field names are nonempty and contain no whitespace, control characters, commas or colons; \"__record\" is reserved.",
-            "items": {
-              "type": "string"
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DeclaredField"
             },
-            "type": "array"
+            "description": "Each field by name. Field names are nonempty and contain no whitespace, control\ncharacters, commas or colons; \"__record\" is reserved.",
+            "type": "object"
           },
           "file_required": {
             "description": "Records carry a file. Omitted when false.",
@@ -1606,10 +1636,6 @@
           },
           "record_keys": {
             "$ref": "#/components/schemas/SchemaRecordKeys"
-          },
-          "schema_type": {
-            "$ref": "#/components/schemas/DeclaredSchemaType",
-            "description": "Optional; when omitted it is inferred from record_keys.primary.kind. Must match it."
           }
         },
         "required": [
@@ -1620,7 +1646,7 @@
       },
       "DatabasesSchemasRequest": {
         "additionalProperties": false,
-        "description": "List the schemas of a database. The reply is the GET /api/v1/schemas reply.",
+        "description": "List the schemas of a database. The reply is the GET /api/v2/schemas reply.",
         "properties": {
           "action": {
             "const": "schemas"
@@ -1644,30 +1670,22 @@
         "additionalProperties": true,
         "description": "The owner open-material envelope. link is one opaque token, not a URL. An app may carry it inside its own message.",
         "properties": {
-          "database_id": {
+          "database": {
             "type": "string"
           },
           "link": {
             "type": "string"
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
-          "database_id",
+          "database",
           "link"
         ],
         "type": "object"
       },
       "DatabasesShareLinkRequest": {
         "additionalProperties": false,
-        "description": "POST /api/v1/databases/{id}/share/link. Mint local open material from saved credentials and the home identity. Empty owner body. Does not call LastDB Cloud blob/bytes or share members. No cloud account is 409 no_cloud_account. Saved credentials that cannot be verified is 503 busy.",
+        "description": "POST /api/v2/databases/{id}/share/link. Mint local open material from saved credentials and the home identity. Empty owner body. Does not call LastDB Cloud blob/bytes or share members. No cloud account is 409 no_cloud_account. Saved credentials that cannot be verified is 503 busy.",
         "properties": {
           "action": {
             "const": "share_link"
@@ -1688,23 +1706,44 @@
           "mutation_id": {
             "type": "string"
           },
-          "ok": {
-            "const": true
-          },
           "status": {
             "$ref": "#/components/schemas/PendingWriteState"
           }
         },
         "required": [
-          "ok",
           "mutation_id",
           "status"
         ],
         "type": "object"
       },
+      "DatabasesSyncNotice": {
+        "additionalProperties": true,
+        "description": "Local cloud sync notice for an unbound database list. It contains no account identifiers or payment credentials.",
+        "properties": {
+          "billing_after_ms": {
+            "description": "Earliest eligibility for deletion after continuous nonpayment, in Unix milliseconds, when known.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "billing_host": {
+            "description": "Public billing hostname for this environment, without a path or credentials, when known.",
+            "type": "string"
+          },
+          "state": {
+            "description": "off, payment_failed, payment_required or unavailable. Ignore unknown values.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
       "DatabasesWriteStatusRequest": {
         "additionalProperties": false,
-        "description": "POST /api/v1/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the default database.",
+        "description": "POST /api/v2/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the default database.",
         "properties": {
           "action": {
             "const": "write_status"
@@ -1733,20 +1772,24 @@
             },
             "type": "array"
           },
-          "overridden_manifest_ttl_seconds": {
+          "overridden_manifest_ttl_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "source": {
             "$ref": "#/components/schemas/DbRetentionSource"
           },
-          "ttl_seconds": {
+          "ttl_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
         },
         "required": [
-          "ttl_seconds",
+          "ttl_ms",
           "source"
         ],
         "type": "object"
@@ -1764,13 +1807,41 @@
         ],
         "x-lastdb-open": true
       },
-      "DeclaredSchemaType": {
-        "description": "The layout a declaration may name.",
-        "enum": [
-          "Hash",
-          "HashRange"
+      "DeclaredField": {
+        "additionalProperties": true,
+        "description": "One declared field.",
+        "properties": {
+          "classifications": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": {
+            "type": "string"
+          },
+          "interest_category": {
+            "type": "string"
+          },
+          "key": {
+            "$ref": "#/components/schemas/SchemaFieldKey",
+            "description": "The field's alternate-key or sort mark. Omitted when the field has none."
+          },
+          "type": {
+            "$ref": "#/components/schemas/SchemaFieldValueType"
+          },
+          "version": {
+            "description": "The canonical field version. Omitted: 1.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "type"
         ],
-        "type": "string"
+        "type": "object"
       },
       "DefinitionMap": {
         "additionalProperties": {
@@ -1781,7 +1852,7 @@
       },
       "Error": {
         "additionalProperties": true,
-        "description": "A refusal. code and message are always present. index is present when a write refusal\nconcerns one mutation. reason is present when a write condition failed. detail is the\nstructured body of a refusal that has one. index, reason and detail are omitted on status\n500. A share call with no cloud account is 409 no_cloud_account and the message is \"this\nnode has no cloud account\"; do not retry. The message \"share configuration is not\nconfirmed\" is 503 share_configuration_unconfirmed, and so is\n\"signed grant was not confirmed\". A 409 conflict on a share call is only\nthe share revision conflict. A grant, remove_member, or publication_status call before\nthis database has published its first snapshot is 503 busy with Retry-After.",
+        "description": "A refusal. code, message and retryable are always present; retry_after_ms is present when\nthe node names a wait. index is present when a write refusal\nconcerns one mutation. reason is present when a write condition failed. detail is the\nstructured body of a refusal that has one. index, reason and detail are omitted on status\n500. A share call with no cloud account is 409 no_cloud_account and the message is \"this\nnode has no cloud account\"; do not retry. The message \"share configuration is not\nconfirmed\" is 503 share_configuration_unconfirmed, and so is\n\"signed grant was not confirmed\". A 409 conflict on a share call is only\nthe share revision conflict. A grant, remove_member, or publication_status call before\nthis database has published its first snapshot is 503 busy with Retry-After.",
         "properties": {
           "code": {
             "$ref": "#/components/schemas/ErrorCode"
@@ -1792,6 +1863,8 @@
           },
           "index": {
             "description": "Zero-based position of the mutation this write refusal concerns. Omitted when the refusal is not about one mutation.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1801,27 +1874,43 @@
           "reason": {
             "$ref": "#/components/schemas/ErrorReason",
             "description": "Why a write condition failed. exists: a create found a record. absent: a replace or a delete found none. revision: the record is at another revision. The message is mutation <index>: followed by one sentence for that reason, or the sentence alone when index is omitted."
+          },
+          "request_id": {
+            "description": "The id the node gave this request in its log, when it gives one.",
+            "type": "string"
+          },
+          "retry_after_ms": {
+            "description": "The wait before a retry, in milliseconds. Present when `retryable` is true and the node\nnames a wait; the `Retry-After` header carries the same wait in seconds, rounded up.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "retryable": {
+            "description": "True when the node refused before it changed anything and the same request can pass\nafter `retry_after_ms`. A client decides a retry from this member alone, also for a code\nit does not know.",
+            "type": "boolean"
           }
         },
         "required": [
           "code",
-          "message"
+          "message",
+          "retryable"
         ],
         "type": "object",
         "x-lastdb-status-codes": {
-          "400": "invalid_request, key_filling, invalid_share_configuration, read_resource_limit, unknown_fields. invalid_request: also a known path with another method, and an HTTP version other than 1.0 and 1.1. unknown_fields: a request or mutation names a field, an action or another name its type does not have, on both sockets. read_resource_limit: a read over its resource limit. key_filling: a read through an alternate key that is still being filled, after the node's 10 second wait (Retry-After on a whole-request refusal; an item of a /app/v5/read list carries the code only). invalid_share_configuration: the share configuration is refused.",
+          "400": "invalid_request, key_filling, invalid_share_configuration, read_resource_limit, unknown_fields. invalid_request: also a known path with another method, and an HTTP version other than 1.0 and 1.1. unknown_fields: a request or mutation names a field, an action or another name its type does not have, on both sockets. read_resource_limit: a read over its resource limit. key_filling: a read through an alternate key that is still being filled, after the node's 10 second wait (Retry-After on a whole-request refusal; an item of a /app/v6/read list carries the code only). invalid_share_configuration: the share configuration is refused.",
           "402": "payment_required. payment_required: the cloud account must pay before this call.",
           "403": "permission_denied, not_record_creator. not_record_creator: a submit member's change to a record another node created, refused by this node before it is sent.",
           "404": "not_found, schema_absent. not_found, also for an unknown route. schema_absent: a schema name that no schema on this node has.",
           "409": "conflict, no_cloud_account, expected_state_mismatch, version_mismatch, cas_conflict, needs_upgrade. no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves. needs_upgrade: a write to a database that holds a change this LastDB does not understand; the device refuses writes to it until LastDB is upgraded.",
           "413": "too_large, field_value_too_large. too_large: a request body or request headers over the limit. field_value_too_large: a record over the record cap.",
           "500": "internal. message is replaced with \"internal error\".",
-          "503": "busy, upgrading, birth_pending, share_configuration_unconfirmed, schema_blocked, write_resource_limit, compaction_behind. upgrading: a write refused while a prepare-stop hold is set. birth_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. busy: also a full worker queue, on both sockets. Each carries Retry-After.",
+          "503": "busy, upgrading, creation_pending, share_configuration_unconfirmed, schema_blocked, write_resource_limit, compaction_behind. upgrading: a write refused while a prepare-stop hold is set. creation_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. busy: also a full worker queue, on both sockets. Each carries Retry-After.",
           "507": "storage_full."
         }
       },
       "ErrorCode": {
-        "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves. The list grows: a client reads a code it does not know as unknown, and sends that refusal again only when x-lastdb-retry-unknown holds (HTTP 503 with Retry-After).",
+        "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves. The list grows: a client reads a code it does not know as unknown and decides a retry from Error.retryable.",
         "enum": [
           "invalid_request",
           "permission_denied",
@@ -1831,7 +1920,7 @@
           "too_large",
           "busy",
           "upgrading",
-          "birth_pending",
+          "creation_pending",
           "key_filling",
           "schema_absent",
           "not_record_creator",
@@ -1856,19 +1945,13 @@
         "x-lastdb-retry": {
           "attempts": 4,
           "first_delay_ms": 50,
-          "max_wait_secs": 10,
+          "max_wait_ms": 10000,
           "timeout_ms": 30000
-        },
-        "x-lastdb-retry-unknown": {
-          "retry_after": true,
-          "statuses": [
-            503
-          ]
         },
         "x-lastdb-retryable": [
           "busy",
           "upgrading",
-          "birth_pending",
+          "creation_pending",
           "key_filling",
           "schema_blocked",
           "write_resource_limit",
@@ -1876,364 +1959,118 @@
         ]
       },
       "ErrorDetail": {
-        "description": "The structured detail the node builds for a refusal. Each variant is a closed object;\nits literal `error` field tells them apart.",
+        "description": "The extra data of a refusal, tagged by `kind`. A client reads a `kind` it does not know as\n[`ErrorDetail::Unknown`] and acts on the error's `code` alone.",
         "oneOf": [
           {
-            "$ref": "#/components/schemas/ErrorDetailUpgrading"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailBirthPending"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailSchemaBlocked"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailReadResourceLimit"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailWriteResourceLimit"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailCasConflict"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailFieldValueTooLarge"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailStorageFull"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailUnknownFields"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailShareConfiguration"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorDetailRuleRefusal"
-          }
-        ]
-      },
-      "ErrorDetailBirthPending": {
-        "additionalProperties": true,
-        "description": "A write or schema declaration on a joined database before its birth arrived (status 503).",
-        "properties": {
-          "error": {
-            "const": "birth_pending"
-          },
-          "message": {
-            "type": "string"
-          },
-          "retry_after_ms": {
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "error",
-          "message",
-          "retry_after_ms"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailCasConflict": {
-        "additionalProperties": true,
-        "description": "A compare-and-set conflict (status 409).",
-        "properties": {
-          "actual": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "error": {
-            "const": "cas_conflict"
-          },
-          "expected": {
-            "type": "string"
-          },
-          "key": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "ok": {
-            "const": false,
-            "type": "boolean"
-          },
-          "schema": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "ok",
-          "error",
-          "schema",
-          "key",
-          "expected",
-          "actual",
-          "message"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailFieldValueTooLarge": {
-        "additionalProperties": true,
-        "description": "A record over the record cap (status 413).",
-        "properties": {
-          "error": {
-            "const": "field_value_too_large"
-          },
-          "hint": {
-            "type": "string"
-          },
-          "limit": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "message": {
-            "type": "string"
-          },
-          "ok": {
-            "const": false,
-            "type": "boolean"
-          },
-          "scope": {
-            "const": "record"
-          },
-          "size": {
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "ok",
-          "error",
-          "scope",
-          "size",
-          "limit",
-          "hint",
-          "message"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailReadResourceLimit": {
-        "additionalProperties": true,
-        "description": "A read over its resource limit (status 400).",
-        "properties": {
-          "error": {
-            "const": "read_resource_limit"
-          },
-          "hint": {
-            "const": "request fewer records or fields"
-          },
-          "message": {
-            "type": "string"
-          },
-          "retryable": {
-            "const": false,
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "error",
-          "retryable",
-          "message",
-          "hint"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailRuleRefusal": {
-        "additionalProperties": true,
-        "description": "A proposal the member's own record rule refused (403 or 409).",
-        "properties": {
-          "error": {
-            "$ref": "#/components/schemas/RuleRefusalCode"
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "error",
-          "message"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailSchemaBlocked": {
-        "additionalProperties": true,
-        "description": "A blocked schema (status 503).",
-        "properties": {
-          "error": {
-            "const": "schema_blocked"
-          },
-          "message": {
-            "type": "string"
-          },
-          "retry_after_secs": {
-            "const": 1,
-            "type": "integer"
-          },
-          "retryable": {
-            "const": true
-          }
-        },
-        "required": [
-          "error",
-          "retryable",
-          "retry_after_secs",
-          "message"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailShareConfiguration": {
-        "additionalProperties": true,
-        "description": "A share link call: no cloud account (409) or unconfirmed configuration (503).",
-        "properties": {
-          "error": {
-            "$ref": "#/components/schemas/ShareConfigurationCode"
-          },
-          "message": {
-            "type": "string"
-          },
-          "ok": {
-            "const": false,
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok",
-          "error",
-          "message"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailStorageFull": {
-        "additionalProperties": true,
-        "description": "The host filesystem is full (status 507).",
-        "properties": {
-          "detail": {
-            "type": "string"
-          },
-          "error": {
-            "const": "storage_full"
-          },
-          "hint": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "ok": {
-            "const": false,
-            "type": "boolean"
-          },
-          "retryable": {
-            "const": true
-          }
-        },
-        "required": [
-          "ok",
-          "error",
-          "detail",
-          "retryable",
-          "hint",
-          "message"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailUnknownFields": {
-        "additionalProperties": true,
-        "description": "A mutation names fields the schema does not have (status 400).",
-        "properties": {
-          "available_fields": {
-            "items": {
-              "type": "string"
+            "additionalProperties": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CasConflictDetail"
+              }
+            ],
+            "properties": {
+              "kind": {
+                "const": "cas_conflict",
+                "type": "string"
+              }
             },
-            "type": "array"
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           },
-          "error": {
-            "const": "unknown_fields"
-          },
-          "message": {
-            "type": "string"
-          },
-          "ok": {
-            "const": false,
-            "type": "boolean"
-          },
-          "schema_name": {
-            "type": "string"
-          },
-          "unknown_fields": {
-            "items": {
-              "type": "string"
+          {
+            "additionalProperties": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FieldValueTooLargeDetail"
+              }
+            ],
+            "properties": {
+              "kind": {
+                "const": "field_value_too_large",
+                "type": "string"
+              }
             },
-            "type": "array"
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StorageFullDetail"
+              }
+            ],
+            "properties": {
+              "kind": {
+                "const": "storage_full",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UnknownFieldsDetail"
+              }
+            ],
+            "properties": {
+              "kind": {
+                "const": "unknown_fields",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "kind": {
+                "not": {
+                  "enum": [
+                    "cas_conflict",
+                    "field_value_too_large",
+                    "storage_full",
+                    "unknown_fields"
+                  ]
+                },
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "ok",
-          "error",
-          "message",
-          "schema_name",
-          "unknown_fields",
-          "available_fields"
         ],
-        "type": "object"
-      },
-      "ErrorDetailUpgrading": {
-        "additionalProperties": true,
-        "description": "A write refused while a prepare-stop hold is set (status 503).",
-        "properties": {
-          "error": {
-            "const": "upgrading"
-          },
-          "retry_after_ms": {
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "error",
-          "retry_after_ms"
-        ],
-        "type": "object"
-      },
-      "ErrorDetailWriteResourceLimit": {
-        "additionalProperties": true,
-        "description": "A write over its resource limit, or compaction behind (status 503).",
-        "properties": {
-          "error": {
-            "$ref": "#/components/schemas/WriteLimitCode"
-          },
-          "message": {
-            "type": "string"
-          },
-          "retry_after_secs": {
-            "const": 2,
-            "type": "integer"
-          },
-          "retryable": {
-            "const": true
-          }
-        },
-        "required": [
-          "error",
-          "retryable",
-          "retry_after_secs",
-          "message"
-        ],
-        "type": "object"
+        "type": "object",
+        "x-lastdb-open": true
       },
       "ErrorEnvelope": {
         "additionalProperties": true,
-        "description": "The error body of every route at every error status, and the per-item `/app/v5/read` error entry.",
+        "description": "The error body of every route at every error status, and the per-item `/app/v6/read` error entry.",
         "properties": {
           "error": {
             "$ref": "#/components/schemas/Error"
+          },
+          "kind": {
+            "const": "error",
+            "description": "Always `error`. It tells a refusal apart from the other kinds of a read result."
           }
         },
         "required": [
+          "kind",
           "error"
         ],
         "type": "object"
@@ -2248,7 +2085,7 @@
         "x-lastdb-open": true
       },
       "Extension": {
-        "description": "An app API extension served under `/app/v5/x/<name>`. The list is sorted; a newer node may\nname more.",
+        "description": "An app API extension served under `/app/v6/x/<name>`. The list is sorted; a newer node may\nname more.",
         "oneOf": [
           {
             "enum": [
@@ -2261,6 +2098,31 @@
           }
         ],
         "x-lastdb-open": true
+      },
+      "FieldValueTooLargeDetail": {
+        "additionalProperties": true,
+        "description": "A record over the record cap (status 413): its size and the cap, in bytes.",
+        "properties": {
+          "limit": {
+            "description": "The record cap in bytes.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "size": {
+            "description": "The size of the record value in bytes.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "size",
+          "limit"
+        ],
+        "type": "object"
       },
       "FieldValues": {
         "additionalProperties": true,
@@ -2283,6 +2145,10 @@
               "null"
             ]
           },
+          "missing": {
+            "description": "True when this version was confirmed missing locally and in cloud backup.",
+            "type": "boolean"
+          },
           "name": {
             "type": [
               "string",
@@ -2296,6 +2162,8 @@
             ]
           },
           "size": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -2356,6 +2224,10 @@
         "additionalProperties": true,
         "description": "Present when the record has an inline file. name and media_type are null when the marker has none. size is the byte length. sha256 is the lowercase hex content hash of the inline bytes. data is standard base64 of the inline bytes, fetched along with the record. Inline bytes are not placed as a path.",
         "properties": {
+          "blob_id": {
+            "description": "Lowercase hex SHA-256 of the inline bytes.",
+            "type": "string"
+          },
           "data": {
             "description": "Standard base64 of the inline bytes.",
             "type": "string"
@@ -2372,11 +2244,8 @@
               "null"
             ]
           },
-          "sha256": {
-            "description": "Lowercase hex SHA-256 of the inline bytes.",
-            "type": "string"
-          },
           "size": {
+            "format": "int64",
             "maximum": 65536,
             "minimum": 0,
             "type": "integer"
@@ -2386,7 +2255,7 @@
           "name",
           "media_type",
           "size",
-          "sha256",
+          "blob_id",
           "data"
         ],
         "type": "object"
@@ -2417,6 +2286,8 @@
           "accept_exit": {
             "description": "Exit codes that count as success. Default `[0]`.",
             "items": {
+              "format": "int64",
+              "maximum": 9007199254740991,
               "type": "integer"
             },
             "type": "array"
@@ -2428,8 +2299,10 @@
             },
             "type": "array"
           },
-          "timeout_s": {
-            "description": "Seconds before the step is stopped. Default 30.",
+          "timeout_ms": {
+            "description": "Milliseconds before the step is stopped, from 1000 to 600000. Default 30000.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -2484,7 +2357,7 @@
         "description": "The environment variables the launcher sets for an app process. The serialized names\nare the variable names. The launcher builds this value and sets exactly its variables:\nthe first five always, the others only in the case each one names.",
         "properties": {
           "LASTDB_APP": {
-            "description": "The app id from the installed receipt, set on launches and registered lifecycle steps (probe, post_install). The app sends it as the X-LastDB-App header. POST /api/v1/apps/register echoes the app id it was sent, and install sends this id.",
+            "description": "The app id from the installed receipt, set on launches and registered lifecycle steps (probe, post_install). The app sends it as the X-LastDB-App header. POST /api/v2/apps/register echoes the app id it was sent, and install sends this id.",
             "type": "string"
           },
           "LASTDB_APP_DATA": {
@@ -2492,7 +2365,7 @@
             "type": "string"
           },
           "LASTDB_BOUND_APP_SOCKETS": {
-            "description": "Set only for an app with declared dependencies: a JSON object of app id to the reply of POST /api/v1/apps/bind (socket and data_dir) for each dependency, bound with that dependency's own grant.",
+            "description": "Set only for an app with declared dependencies: a JSON object of app id to the reply of POST /api/v2/apps/bind (socket and data_dir) for each dependency, bound with that dependency's own grant.",
             "type": "string"
           },
           "LASTDB_HOME": {
@@ -2508,11 +2381,11 @@
             "type": "string"
           },
           "LASTDB_LAUNCHER_SOCKET_PATH": {
-            "description": "Set only for an app that declares the app_bind extension: the socket a `lastdb app run` inside the app sends POST /app/v5/x/app_bind to.",
+            "description": "Set only for an app that declares the app_bind extension: the socket a `lastdb app run` inside the app sends POST /app/v6/x/app_bind to.",
             "type": "string"
           },
           "LASTDB_SOCKET_PATH": {
-            "description": "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/v1/apps/bind, or <LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock when the daemon is unavailable or the app is unbound.",
+            "description": "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/v2/apps/bind, or <LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock when the daemon is unavailable or the app is unbound.",
             "type": "string"
           },
           "TMPDIR": {
@@ -2534,7 +2407,7 @@
         "description": "The access block on the signed listing. Publish replaces each schema name with that name and its definition id. The string * stays * and means every schema. Unknown keys are rejected.",
         "properties": {
           "extensions": {
-            "description": "Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Install grants only names this node advertises in GET /api/v1/version.",
+            "description": "Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Install grants only names this node advertises in GET /api/v2/version.",
             "items": {
               "type": "string"
             },
@@ -2592,13 +2465,9 @@
               "string",
               "null"
             ]
-          },
-          "ok": {
-            "const": true
           }
         },
         "required": [
-          "ok",
           "object"
         ],
         "type": "object"
@@ -2649,6 +2518,8 @@
           "version": {
             "const": 1,
             "description": "Object header version. Always 1.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "type": "integer"
           }
         },
@@ -2664,11 +2535,6 @@
         "additionalProperties": true,
         "description": "identity reply.",
         "properties": {
-          "device_id": {
-            "description": "This device's id, 64 lowercase hex characters.",
-            "pattern": "^[0-9a-f]{64}$",
-            "type": "string"
-          },
           "encryption_key": {
             "description": "This node's encryption key (X25519 form of node_key), 64 lowercase hex characters.",
             "pattern": "^[0-9a-f]{64}$",
@@ -2677,20 +2543,21 @@
           "environment": {
             "$ref": "#/components/schemas/MailboxEnvironment"
           },
-          "node_key": {
+          "signer": {
             "description": "This node's signing key (Ed25519), 64 lowercase hex characters.",
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           },
-          "ok": {
-            "const": true
+          "stream": {
+            "description": "This device's id, 64 lowercase hex characters.",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "node_key",
+          "signer",
           "encryption_key",
-          "device_id",
+          "stream",
           "environment"
         ],
         "type": "object"
@@ -2732,9 +2599,6 @@
           "header": {
             "$ref": "#/components/schemas/MailboxHeader"
           },
-          "ok": {
-            "const": true
-          },
           "plaintext": {
             "description": "The opened bytes, standard base64 as the sender sealed them (may be empty).",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
@@ -2742,7 +2606,6 @@
           }
         },
         "required": [
-          "ok",
           "header",
           "plaintext"
         ],
@@ -2770,16 +2633,7 @@
         "type": "object"
       },
       "MailboxRegisterVoucherReply": {
-        "additionalProperties": true,
         "description": "register_voucher reply.",
-        "properties": {
-          "ok": {
-            "const": true
-          }
-        },
-        "required": [
-          "ok"
-        ],
         "type": "object"
       },
       "MailboxRegisterVoucherRequest": {
@@ -2795,6 +2649,8 @@
           },
           "ends_at_ms": {
             "description": "Voucher end, milliseconds since the Unix epoch.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -2841,10 +2697,10 @@
             "$ref": "#/components/schemas/MailboxFetchReply"
           }
         ],
-        "description": "Successful POST /app/v5/x/mailbox reply. The shape follows the request action; the reply carries no action field."
+        "description": "Successful POST /app/v6/x/mailbox reply. The shape follows the request action; the reply carries no action field."
       },
       "MailboxRequest": {
-        "description": "POST /app/v5/x/mailbox. Requires the mailbox extension. One closed object per action.",
+        "description": "POST /app/v6/x/mailbox. Requires the mailbox extension. One closed object per action.",
         "oneOf": [
           {
             "$ref": "#/components/schemas/MailboxIdentityRequest"
@@ -2882,13 +2738,9 @@
             "minLength": 1,
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string"
-          },
-          "ok": {
-            "const": true
           }
         },
         "required": [
-          "ok",
           "object"
         ],
         "type": "object"
@@ -2928,9 +2780,6 @@
         "additionalProperties": true,
         "description": "sign reply.",
         "properties": {
-          "ok": {
-            "const": true
-          },
           "statement": {
             "description": "The canonical signed statement. Canonical standard padded base64.",
             "maxLength": 2097152,
@@ -2940,7 +2789,6 @@
           }
         },
         "required": [
-          "ok",
           "statement"
         ],
         "type": "object"
@@ -2974,29 +2822,27 @@
         "additionalProperties": true,
         "description": "upload reply.",
         "properties": {
+          "blob_id": {
+            "description": "Lowercase hex SHA-256 of the stored bytes.",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
           "key": {
             "description": "Stored object key: m/<address> or d/<address>.",
             "pattern": "^[md]/",
             "type": "string"
           },
-          "ok": {
-            "const": true
-          },
-          "sha256": {
-            "description": "Lowercase hex SHA-256 of the stored bytes.",
-            "pattern": "^[0-9a-f]{64}$",
-            "type": "string"
-          },
           "size": {
             "description": "Stored byte count.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
         },
         "required": [
-          "ok",
           "key",
-          "sha256",
+          "blob_id",
           "size"
         ],
         "type": "object"
@@ -3033,9 +2879,6 @@
         "additionalProperties": true,
         "description": "verify reply.",
         "properties": {
-          "ok": {
-            "const": true
-          },
           "payload": {
             "description": "The signed JSON value."
           },
@@ -3046,7 +2889,6 @@
           }
         },
         "required": [
-          "ok",
           "signer",
           "payload"
         ],
@@ -3087,7 +2929,7 @@
         "properties": {
           "extensions": {
             "$ref": "#/components/schemas/ManifestNameList",
-            "description": "Extension names the app calls. Install grants only names this node advertises in GET /api/v1/version. * is not a value here."
+            "description": "Extension names the app calls. Install grants only names this node advertises in GET /api/v2/version. * is not a value here."
           },
           "read": {
             "$ref": "#/components/schemas/ManifestSchemaSide",
@@ -3127,7 +2969,9 @@
         ]
       },
       "OrderValue": {
-        "description": "One typed value of an order_by part of a marked field: text, an integer, or a boolean. A Date or a DateTime is text in its usual form.",
+        "description": "One typed value of an order_by part of a marked field: text, an integer, or a boolean. A `date` or a `date_time` is text in its usual form.",
+        "format": "int64",
+        "maximum": 9007199254740991,
         "type": [
           "string",
           "integer",
@@ -3154,7 +2998,7 @@
         "x-lastdb-open": true
       },
       "Range": {
-        "description": "One of the range forms. The first three take text and serve the primary key; the first also reads every record under one value of a field marked as an alternate key. The others serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other combination is refused: the request is HTTP 400 invalid_request. JSON null for prefix, start, or end is not one of these forms and is refused.",
+        "description": "One of the range forms, named by its required `kind`. all, prefix and bounds take text and serve the primary key; all also reads every record under one value of a field marked as an alternate key. sorted, field_prefix, field_from and field_until serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other kind or member is refused: the request is HTTP 400 invalid_request. JSON null for prefix, start, or end is refused.",
         "oneOf": [
           {
             "$ref": "#/components/schemas/RangeAll"
@@ -3185,9 +3029,14 @@
         "properties": {
           "hash": {
             "type": "string"
+          },
+          "kind": {
+            "const": "all",
+            "description": "Always `all`."
           }
         },
         "required": [
+          "kind",
           "hash"
         ],
         "type": "object"
@@ -3202,11 +3051,16 @@
           "hash": {
             "type": "string"
           },
+          "kind": {
+            "const": "bounds",
+            "description": "Always `bounds`."
+          },
           "start": {
             "type": "string"
           }
         },
         "required": [
+          "kind",
           "hash",
           "start",
           "end"
@@ -3226,6 +3080,10 @@
           "hash": {
             "type": "string"
           },
+          "kind": {
+            "const": "field_from",
+            "description": "Always `field_from`."
+          },
           "start": {
             "items": {
               "$ref": "#/components/schemas/OrderValue"
@@ -3234,6 +3092,7 @@
           }
         },
         "required": [
+          "kind",
           "start"
         ],
         "type": "object"
@@ -3245,6 +3104,10 @@
           "hash": {
             "type": "string"
           },
+          "kind": {
+            "const": "field_prefix",
+            "description": "Always `field_prefix`."
+          },
           "prefix": {
             "items": {
               "$ref": "#/components/schemas/OrderValue"
@@ -3253,6 +3116,7 @@
           }
         },
         "required": [
+          "kind",
           "prefix"
         ],
         "type": "object"
@@ -3269,9 +3133,14 @@
           },
           "hash": {
             "type": "string"
+          },
+          "kind": {
+            "const": "field_until",
+            "description": "Always `field_until`."
           }
         },
         "required": [
+          "kind",
           "end"
         ],
         "type": "object"
@@ -3283,11 +3152,16 @@
           "hash": {
             "type": "string"
           },
+          "kind": {
+            "const": "prefix",
+            "description": "Always `prefix`."
+          },
           "prefix": {
             "type": "string"
           }
         },
         "required": [
+          "kind",
           "hash",
           "prefix"
         ],
@@ -3295,8 +3169,16 @@
       },
       "RangeSorted": {
         "additionalProperties": false,
-        "description": "Every record, in the order of a field marked as sorted. An empty object: a sorted field takes no hash.",
-        "properties": {},
+        "description": "Every record, in the order of a field marked as sorted. A sorted field takes no hash.",
+        "properties": {
+          "kind": {
+            "const": "sorted",
+            "description": "Always `sorted`."
+          }
+        },
+        "required": [
+          "kind"
+        ],
         "type": "object"
       },
       "ReadByKey": {
@@ -3325,8 +3207,14 @@
             "description": "Return keys instead of records. Omit it for false.",
             "type": "boolean"
           },
+          "kind": {
+            "const": "key",
+            "description": "Always `key`: a read by one key."
+          },
           "limit": {
             "description": "Page size. Omit it for 100. Values above 1000 are capped at 1000.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer",
             "x-lastdb-cap": 1000,
@@ -3341,6 +3229,7 @@
           }
         },
         "required": [
+          "kind",
           "schema",
           "key"
         ],
@@ -3369,8 +3258,14 @@
             "description": "Return keys instead of records. Omit it for false.",
             "type": "boolean"
           },
+          "kind": {
+            "const": "range",
+            "description": "Always `range`: a read by a range."
+          },
           "limit": {
             "description": "Page size. Omit it for 100. Values above 1000 are capped at 1000.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer",
             "x-lastdb-cap": 1000,
@@ -3388,13 +3283,14 @@
           }
         },
         "required": [
+          "kind",
           "schema",
           "range"
         ],
         "type": "object"
       },
       "ReadItem": {
-        "description": "One read: by one key, by a range, or a list of the schema's primary keys. A body that matches none of these forms (no key and no range without keys_only, a key and a range together, or a key list that sets via, file, or file_dir) is refused: the whole request is HTTP 400 invalid_request. A keyed cursor is URL-safe base64 with no padding. A key-list cursor is a storage key. Both are opaque strings.",
+        "description": "One read, named by its required `kind`: key (by one key), range (by a range) or key_list (a list of the schema's primary keys). A read with another kind, or with a member its form does not have, is refused: the whole request is HTTP 400 invalid_request. A keyed cursor is URL-safe base64 with no padding. A key-list cursor is a storage key. Both are opaque strings.",
         "oneOf": [
           {
             "$ref": "#/components/schemas/ReadByKey"
@@ -3418,15 +3314,14 @@
           "database": {
             "$ref": "#/components/schemas/DatabaseName"
           },
-          "keys_only": {
-            "description": "Must be true. This form lists primary keys.",
-            "enum": [
-              true
-            ],
-            "type": "boolean"
+          "kind": {
+            "const": "key_list",
+            "description": "Always `key_list`: a list of the schema's primary keys."
           },
           "limit": {
             "description": "Page size. Omit it for 100. Values above 1000 are capped at 1000. Zero is invalid_request on this item.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer",
             "x-lastdb-cap": 1000,
@@ -3437,20 +3332,24 @@
           }
         },
         "required": [
-          "schema",
-          "keys_only"
+          "kind",
+          "schema"
         ],
         "type": "object"
       },
       "ReadKeysPage": {
         "additionalProperties": true,
-        "description": "One page of keys returned for a `keys_only` `/app/v5/read` item.",
+        "description": "One page of keys returned for a `keys_only` `/app/v6/read` item.",
         "properties": {
           "keys": {
             "items": {
               "$ref": "#/components/schemas/Key"
             },
             "type": "array"
+          },
+          "kind": {
+            "const": "keys",
+            "description": "Always `keys`."
           },
           "next_cursor": {
             "description": "Null when this is the last page. A schema key list uses a storage key. A keyed read uses URL-safe base64.",
@@ -3461,6 +3360,7 @@
           }
         },
         "required": [
+          "kind",
           "keys",
           "next_cursor"
         ],
@@ -3468,8 +3368,12 @@
       },
       "ReadRecordsPage": {
         "additionalProperties": true,
-        "description": "One page of records returned for a `/app/v5/read` item.",
+        "description": "One page of records returned for a `/app/v6/read` item.",
         "properties": {
+          "kind": {
+            "const": "records",
+            "description": "Always `records`."
+          },
           "next_cursor": {
             "description": "Null when this is the last page. Otherwise an opaque cursor.",
             "type": [
@@ -3485,6 +3389,7 @@
           }
         },
         "required": [
+          "kind",
           "records",
           "next_cursor"
         ],
@@ -3492,7 +3397,7 @@
       },
       "ReadReply": {
         "additionalProperties": true,
-        "description": "`POST /app/v5/read` reply body.",
+        "description": "`POST /app/v6/read` reply body.",
         "properties": {
           "results": {
             "description": "One entry per request item, in order.",
@@ -3510,7 +3415,7 @@
       },
       "ReadRequest": {
         "additionalProperties": false,
-        "description": "`POST /app/v5/read` request body.",
+        "description": "`POST /app/v6/read` request body.",
         "properties": {
           "reads": {
             "description": "At least one read and at most 64. An empty list, a longer list, or a read that matches no form is HTTP 400.",
@@ -3528,7 +3433,7 @@
         "type": "object"
       },
       "ReadResult": {
-        "description": "A records page, a keys page, or one item error.",
+        "description": "A records page, a keys page, or one item error, named by its required `kind`.",
         "oneOf": [
           {
             "$ref": "#/components/schemas/ReadRecordsPage"
@@ -3622,14 +3527,6 @@
         ],
         "x-lastdb-open": true
       },
-      "RuleRefusalCode": {
-        "description": "The code of a proposal refused by the member's own record rule.",
-        "enum": [
-          "not_record_creator",
-          "expected_state_mismatch"
-        ],
-        "type": "string"
-      },
       "SchemaAlternateKeyMark": {
         "description": "true finds records by the field's value; an order_by object also orders them.",
         "oneOf": [
@@ -3647,11 +3544,15 @@
         "properties": {
           "records_done": {
             "description": "Records the fill walked. Only while filling.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "records_total": {
             "description": "Live records when the fill began. Only while filling, once counted.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3718,6 +3619,8 @@
           },
           "field_versions": {
             "additionalProperties": {
+              "format": "int64",
+              "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
             },
@@ -3741,6 +3644,8 @@
             "type": "string"
           },
           "identity_hash_algo_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3757,14 +3662,10 @@
           },
           "record_keys": {
             "$ref": "#/components/schemas/SchemaRecordKeys"
-          },
-          "schema_type": {
-            "$ref": "#/components/schemas/SchemaType"
           }
         },
         "required": [
           "name",
-          "schema_type",
           "fields"
         ],
         "type": "object"
@@ -3800,19 +3701,19 @@
         "x-lastdb-open": true
       },
       "SchemaFieldValueType": {
-        "description": "A field type. A bare name, or a one-key object for Array, Map, Object and OneOf. A reader\ntakes a name, or a one-key object, that it does not know as [`Self::Unknown`].",
+        "description": "A field type. A bare snake_case name, or a one-key object for array, map, object and\none_of. A reader takes a name, or a one-key object, that it does not know as\n[`Self::Unknown`].",
         "oneOf": [
           {
             "enum": [
-              "String",
-              "Integer",
-              "Float",
-              "Number",
-              "Boolean",
-              "Null",
-              "Any",
-              "Date",
-              "DateTime"
+              "string",
+              "integer",
+              "float",
+              "number",
+              "boolean",
+              "null",
+              "any",
+              "date",
+              "date_time"
             ],
             "type": "string"
           },
@@ -3820,12 +3721,12 @@
             "additionalProperties": false,
             "description": "Array of the element type.",
             "properties": {
-              "Array": {
+              "array": {
                 "$ref": "#/components/schemas/SchemaFieldValueType"
               }
             },
             "required": [
-              "Array"
+              "array"
             ],
             "type": "object"
           },
@@ -3833,12 +3734,12 @@
             "additionalProperties": false,
             "description": "Object with any keys and values of this type.",
             "properties": {
-              "Map": {
+              "map": {
                 "$ref": "#/components/schemas/SchemaFieldValueType"
               }
             },
             "required": [
-              "Map"
+              "map"
             ],
             "type": "object"
           },
@@ -3846,7 +3747,7 @@
             "additionalProperties": false,
             "description": "Object with these named fields; a missing field is checked as null.",
             "properties": {
-              "Object": {
+              "object": {
                 "additionalProperties": {
                   "$ref": "#/components/schemas/SchemaFieldValueType"
                 },
@@ -3854,7 +3755,7 @@
               }
             },
             "required": [
-              "Object"
+              "object"
             ],
             "type": "object"
           },
@@ -3862,7 +3763,7 @@
             "additionalProperties": false,
             "description": "A value that matches any one variant.",
             "properties": {
-              "OneOf": {
+              "one_of": {
                 "items": {
                   "$ref": "#/components/schemas/SchemaFieldValueType"
                 },
@@ -3870,7 +3771,7 @@
               }
             },
             "required": [
-              "OneOf"
+              "one_of"
             ],
             "type": "object"
           }
@@ -3879,7 +3780,7 @@
       },
       "SchemaListRow": {
         "additionalProperties": true,
-        "description": "One schema of GET /api/v1/schemas and of the databases schemas action. Without\ninclude_full only name, descriptive_name, purpose_statement, schema_type, record_keys,\nfields, identity_hash, owner_app_id and state come from the definition; include_full\nadds the other definition fields.",
+        "description": "One schema of GET /api/v2/schemas and of the databases schemas action. Without\ninclude_full only name, descriptive_name, purpose_statement, record_keys,\nfields, identity_hash, owner_app_id and state come from the definition; include_full\nadds the other definition fields.",
         "properties": {
           "definition": {
             "description": "With include_definitions. The wire form the definition id hashes; null when the schema is not loaded.",
@@ -3954,6 +3855,8 @@
           },
           "field_versions": {
             "additionalProperties": {
+              "format": "int64",
+              "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
             },
@@ -3977,6 +3880,8 @@
             "type": "string"
           },
           "identity_hash_algo_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -4001,16 +3906,12 @@
           "record_keys": {
             "$ref": "#/components/schemas/SchemaRecordKeys"
           },
-          "schema_type": {
-            "$ref": "#/components/schemas/SchemaType"
-          },
           "state": {
             "$ref": "#/components/schemas/SchemaState"
           }
         },
         "required": [
           "name",
-          "schema_type",
           "fields",
           "state"
         ],
@@ -4069,11 +3970,6 @@
         "additionalProperties": true,
         "description": "The primary key of a schema.",
         "properties": {
-          "allow_absent": {
-            "const": false,
-            "description": "Omitted when false. A primary key cannot allow an absent address.",
-            "type": "boolean"
-          },
           "kind": {
             "$ref": "#/components/schemas/SchemaRecordKeyKind"
           },
@@ -4118,23 +4014,8 @@
         "oneOf": [
           {
             "enum": [
-              "Available",
-              "Blocked"
-            ],
-            "type": "string"
-          }
-        ],
-        "x-lastdb-open": true
-      },
-      "SchemaType": {
-        "description": "Stored schema layout. A declaration accepts only Hash and HashRange.",
-        "oneOf": [
-          {
-            "enum": [
-              "Single",
-              "Hash",
-              "Range",
-              "HashRange"
+              "available",
+              "blocked"
             ],
             "type": "string"
           }
@@ -4143,9 +4024,11 @@
       },
       "SchemasListReply": {
         "additionalProperties": true,
-        "description": "`GET /api/v1/schemas` reply body.",
+        "description": "`GET /api/v2/schemas` reply body.",
         "properties": {
           "count": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -4156,10 +4039,14 @@
             "type": "boolean"
           },
           "identity_algo_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "newer_identity_algo_count": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -4169,8 +4056,12 @@
             },
             "type": "array"
           },
-          "ok": {
-            "type": "boolean"
+          "next_cursor": {
+            "description": "Always null. This action returns the whole list and accepts no cursor.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "ready": {
             "type": "boolean"
@@ -4180,15 +4071,11 @@
               "$ref": "#/components/schemas/SchemaListRow"
             },
             "type": "array"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "schemas",
+          "next_cursor",
           "count",
           "ready",
           "counts_included",
@@ -4199,21 +4086,54 @@
         ],
         "type": "object"
       },
-      "ShareConfigurationCode": {
-        "description": "The code of a share configuration refusal.",
-        "enum": [
-          "no_cloud_account",
-          "share_configuration_unconfirmed"
+      "StorageFullDetail": {
+        "additionalProperties": true,
+        "description": "The host filesystem is full (status 507): what the store saw.",
+        "properties": {
+          "cause": {
+            "description": "The cause the store reported.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cause"
         ],
-        "type": "string"
+        "type": "object"
+      },
+      "UnknownFieldsDetail": {
+        "additionalProperties": true,
+        "description": "A mutation names fields the schema does not have (status 400).",
+        "properties": {
+          "available_fields": {
+            "description": "The fields the schema has.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "schema": {
+            "description": "The schema of the mutation.",
+            "type": "string"
+          },
+          "unknown_fields": {
+            "description": "The fields the schema does not have.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema",
+          "unknown_fields",
+          "available_fields"
+        ],
+        "type": "object"
       },
       "WriteCreate": {
         "additionalProperties": false,
         "description": "A create. It carries a record and no revision. A revision on a create is HTTP 400. A create may also link a file and an inline file by path.",
         "properties": {
-          "database": {
-            "$ref": "#/components/schemas/DatabaseName"
-          },
           "file": {
             "$ref": "#/components/schemas/FileLink"
           },
@@ -4248,9 +4168,6 @@
         "additionalProperties": false,
         "description": "A delete. It carries the revision it deletes, no record, no file, and no inline_file. A record, a file, or an inline_file is HTTP 400. LastDB reads the stored record to find the entries to remove.",
         "properties": {
-          "database": {
-            "$ref": "#/components/schemas/DatabaseName"
-          },
           "key": {
             "$ref": "#/components/schemas/KeyInput"
           },
@@ -4289,14 +4206,6 @@
           }
         ]
       },
-      "WriteLimitCode": {
-        "description": "The code of a write-side resource refusal.",
-        "enum": [
-          "write_resource_limit",
-          "compaction_behind"
-        ],
-        "type": "string"
-      },
       "WritePending": {
         "additionalProperties": true,
         "description": "A write that became a proposal. The record changes when a node that may decide the proposal publishes it.",
@@ -4311,7 +4220,9 @@
             ],
             "type": "string"
           },
-          "submission_sequence": {
+          "submission_seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           }
@@ -4319,7 +4230,7 @@
         "required": [
           "status",
           "mutation_id",
-          "submission_sequence"
+          "submission_seq"
         ],
         "type": "object"
       },
@@ -4327,9 +4238,6 @@
         "additionalProperties": false,
         "description": "A replace. It carries a record and the revision it replaces. A replace without a revision or without a record is HTTP 400. A file path links that file. JSON null clears the record's file, and the node frees the bytes when no record names them. Omitting file keeps the record's file. inline_file follows the same Absent/Clear/Link rules and holds at most 64 KiB.",
         "properties": {
-          "database": {
-            "$ref": "#/components/schemas/DatabaseName"
-          },
           "file": {
             "description": "A path links that file. JSON null clears the record's file. Omitting the field keeps the record's file.",
             "oneOf": [
@@ -4381,7 +4289,7 @@
         "type": "object"
       },
       "WriteReply": {
-        "description": "`POST /app/v5/write` success reply: 200 applied or 202 pending.",
+        "description": "`POST /app/v6/write` success reply: 200 applied or 202 pending.",
         "oneOf": [
           {
             "$ref": "#/components/schemas/WriteResult"
@@ -4393,8 +4301,12 @@
       },
       "WriteRequest": {
         "additionalProperties": false,
-        "description": "Every mutation names the same database. The list commits all or nothing. An empty list is HTTP 400.",
+        "description": "One database, named once. The list commits all or nothing. An empty list is HTTP 400.",
         "properties": {
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName",
+            "description": "The database every mutation writes in. Omitted: the database the call runs in."
+          },
           "mutations": {
             "items": {
               "$ref": "#/components/schemas/WriteItem"
@@ -4411,7 +4323,7 @@
       },
       "WriteResult": {
         "additionalProperties": true,
-        "description": "`POST /app/v5/write` 200 applied reply body.",
+        "description": "`POST /app/v6/write` 200 applied reply body.",
         "properties": {
           "revisions": {
             "description": "The new revision of each mutation, in request order.",
@@ -4429,6 +4341,8 @@
           },
           "written": {
             "description": "The number of mutations committed. Equal to the length of revisions.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           }
@@ -4451,18 +4365,18 @@
     }
   },
   "info": {
-    "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves: GET /app/v5/version identifies compatibility. GET /app/v5/features lists the supported app operations. info.version is x-lastdb-app-api-version, the one app API version the node binds: a change to a shape that exists, or a removal, raises it. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. A request object is closed: the node refuses an unknown field. A reply object is open (additionalProperties true): a client ignores a member it does not know, and reads a value of an x-lastdb-open enum that it does not know as unknown. A type that both a request and a reply carry is open. Every refusal is an ErrorEnvelope. A read that fails one item returns HTTP 200 and puts the same error envelope in that item.",
+    "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves: GET /app/v6/version identifies compatibility. GET /app/v6/features lists the supported app operations. info.version is x-lastdb-app-api-version, the one app API version the node binds: a change to a shape that exists, or a removal, raises it. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. A request object is closed: the node refuses an unknown field. A reply object is open (additionalProperties true): a client ignores a member it does not know, and reads a value of an x-lastdb-open enum that it does not know as unknown. A type that both a request and a reply carry is open. Every refusal is an ErrorEnvelope. A read that fails one item returns HTTP 200 and puts the same error envelope in that item.",
     "title": "LastDB app API",
-    "version": "5"
+    "version": "6"
   },
   "openapi": "3.1.0",
   "paths": {
-    "/app/v5/features": {
+    "/app/v6/features": {
       "get": {
         "operationId": "appFeatures",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -4517,6 +4431,9 @@
           },
           "507": {
             "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -4529,12 +4446,12 @@
         "x-lastdb-reply": "AppFeaturesReply"
       }
     },
-    "/app/v5/read": {
+    "/app/v6/read": {
       "post": {
         "operationId": "read",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -4599,6 +4516,9 @@
           },
           "507": {
             "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -4613,6 +4533,7 @@
           "field": "reads",
           "limit": 64,
           "reply_field": "results",
+          "split": true,
           "sum_field": null
         },
         "x-lastdb-item-retry": true,
@@ -4620,12 +4541,12 @@
         "x-lastdb-request": "ReadRequest"
       }
     },
-    "/app/v5/version": {
+    "/app/v6/version": {
       "get": {
         "operationId": "appVersion",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -4655,7 +4576,7 @@
                 }
               }
             },
-            "description": "The app API version, the node key, the build, and the lists of capabilities and extensions; a client ignores a name it does not know. It does not carry api_version."
+            "description": "The app API version, the node key, the build, and the list of extensions; a client ignores a name it does not know. It does not carry api_version."
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -4680,6 +4601,9 @@
           },
           "507": {
             "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -4688,16 +4612,16 @@
             "app": []
           }
         ],
-        "summary": "The app API version, the node key, the build, the capabilities and the extensions.",
+        "summary": "The app API version, the node key, the build and the extensions.",
         "x-lastdb-reply": "AppVersionReply"
       }
     },
-    "/app/v5/write": {
+    "/app/v6/write": {
       "post": {
         "operationId": "write",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -4758,7 +4682,7 @@
                 }
               }
             },
-            "description": "The node may only propose changes to this database. It signed the one mutation as a proposal and wrote no record. The write_status action of /app/v5/x/databases says what became of it. Before it signs, the node runs the record rule of the database on the proposal from its own store, and a change that a node that decides would not accept is refused at once and not sent: a replace or delete, by a key with the submit role, of a record another node created is 403 not_record_creator, and a change whose expected state the record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A proposal that passes can still end not_accepted. A proposal carries one mutation and no file; a list or a file is 400."
+            "description": "The node may only propose changes to this database. It signed the one mutation as a proposal and wrote no record. The write_status action of /app/v6/x/databases says what became of it. Before it signs, the node runs the record rule of the database on the proposal from its own store, and a change that a node that decides would not accept is refused at once and not sent: a replace or delete, by a key with the submit role, of a record another node created is 403 not_record_creator, and a change whose expected state the record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A proposal that passes can still end not_accepted. A proposal carries one mutation and no file; a list or a file is 400."
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -4783,6 +4707,9 @@
           },
           "507": {
             "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -4797,18 +4724,19 @@
           "field": "mutations",
           "limit": 1024,
           "reply_field": "revisions",
+          "split": false,
           "sum_field": "written"
         },
         "x-lastdb-reply": "WriteReply",
         "x-lastdb-request": "WriteRequest"
       }
     },
-    "/app/v5/x/app_bind": {
+    "/app/v6/x/app_bind": {
       "post": {
         "operationId": "appBind",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -4884,6 +4812,9 @@
           },
           "507": {
             "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -4897,12 +4828,12 @@
         "x-lastdb-request": "AppBindExtensionRequest"
       }
     },
-    "/app/v5/x/changes": {
+    "/app/v6/x/changes": {
       "post": {
         "operationId": "changes",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -4967,6 +4898,9 @@
           },
           "507": {
             "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -4980,12 +4914,12 @@
         "x-lastdb-request": "ChangesRequest"
       }
     },
-    "/app/v5/x/databases": {
+    "/app/v6/x/databases": {
       "post": {
         "operationId": "databases",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -5062,6 +4996,9 @@
             "$ref": "#/components/responses/Error"
           },
           "507": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -5164,12 +5101,12 @@
         "x-lastdb-request": "DatabasesRequest"
       }
     },
-    "/app/v5/x/mailbox": {
+    "/app/v6/x/mailbox": {
       "post": {
         "operationId": "mailbox",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/v1/ops.",
+            "description": "Optional client label reported by GET /api/v2/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -5233,6 +5170,9 @@
             "$ref": "#/components/responses/Error"
           },
           "507": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -5306,17 +5246,17 @@
       "app": []
     }
   ],
-  "x-lastdb-app-api-version": 5,
+  "x-lastdb-app-api-version": 6,
   "x-lastdb-app-manifest": {
     "$ref": "#/components/schemas/AppManifest"
   },
   "x-lastdb-app-socket-max-body-bytes": 8388608,
   "x-lastdb-error-http-status": {
-    "birth_pending": 503,
     "busy": 503,
     "cas_conflict": 409,
     "compaction_behind": 503,
     "conflict": 409,
+    "creation_pending": 503,
     "expected_state_mismatch": 409,
     "field_value_too_large": 413,
     "internal": 500,
@@ -5341,14 +5281,14 @@
     "write_resource_limit": 503
   },
   "x-lastdb-launcher-environment": {
-    "LASTDB_APP": "The app id from the installed receipt, set on launches and registered lifecycle steps (probe, post_install). The app sends it as the X-LastDB-App header. POST /api/v1/apps/register echoes the app id it was sent, and install sends this id.",
+    "LASTDB_APP": "The app id from the installed receipt, set on launches and registered lifecycle steps (probe, post_install). The app sends it as the X-LastDB-App header. POST /api/v2/apps/register echoes the app id it was sent, and install sends this id.",
     "LASTDB_APP_DATA": "The app data directory, <apps root>/<app>/data. It stays in place across an upgrade and a launch. The grant records this path at install.",
-    "LASTDB_BOUND_APP_SOCKETS": "Set only for an app with declared dependencies: a JSON object of app id to the reply of POST /api/v1/apps/bind (socket and data_dir) for each dependency, bound with that dependency's own grant.",
+    "LASTDB_BOUND_APP_SOCKETS": "Set only for an app with declared dependencies: a JSON object of app id to the reply of POST /api/v2/apps/bind (socket and data_dir) for each dependency, bound with that dependency's own grant.",
     "LASTDB_HOME": "Selected node home directory. Location only; app permissions still use the capability socket.",
     "LASTDB_IN_APP_SANDBOX": "Set to 1 only when the launcher runs the app inside its sandbox. A hint for the app; the node never trusts it.",
     "LASTDB_LAUNCHER_DIR": "Set with LASTDB_LAUNCHER_SOCKET_PATH: the name of the launcher directory under /tmp that the node registered for this launch. An app_bind call sends it as launcher_dir.",
-    "LASTDB_LAUNCHER_SOCKET_PATH": "Set only for an app that declares the app_bind extension: the socket a `lastdb app run` inside the app sends POST /app/v5/x/app_bind to.",
-    "LASTDB_SOCKET_PATH": "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/v1/apps/bind, or <LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock when the daemon is unavailable or the app is unbound.",
+    "LASTDB_LAUNCHER_SOCKET_PATH": "Set only for an app that declares the app_bind extension: the socket a `lastdb app run` inside the app sends POST /app/v6/x/app_bind to.",
+    "LASTDB_SOCKET_PATH": "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/v2/apps/bind, or <LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock when the daemon is unavailable or the app is unbound.",
     "TMPDIR": "Temporary directory the launcher creates at LASTDB_APP_DATA/tmp."
   },
   "x-lastdb-limits": {

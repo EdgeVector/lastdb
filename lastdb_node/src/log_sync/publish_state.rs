@@ -22,7 +22,7 @@ enum StatusKind {
 
 #[derive(Clone)]
 struct Attempt {
-    at: String,
+    at_ms: u64,
     outcome: PublishOutcome,
     status: StatusKind,
 }
@@ -126,7 +126,7 @@ fn http_status(reason: &str) -> Option<u16> {
 
 fn note(database_id: &str, outcome: PublishOutcome, status: StatusKind) {
     slots().entry(database_id.to_owned()).or_default().attempt = Some(Attempt {
-        at: now_rfc3339(),
+        at_ms: fold_db::clock::unix_millis(),
         outcome,
         status,
     });
@@ -144,22 +144,14 @@ fn last_attempt(database_id: &str) -> Option<DatabasesPublishAttempt> {
         .get(database_id)
         .and_then(|slot| slot.attempt.clone())?;
     Some(DatabasesPublishAttempt {
-        at: attempt.at,
+        at_ms: attempt.at_ms,
         outcome: attempt.outcome,
         status: match attempt.status {
-            StatusKind::Http(code) => Some(PublishStatus::Http(code)),
+            StatusKind::Http(code) => Some(PublishStatus::Http { status: code }),
             StatusKind::Missing => None,
-            StatusKind::Reason(reason) => Some(PublishStatus::Reason(reason)),
+            StatusKind::Reason(reason) => Some(PublishStatus::Failure { reason }),
         },
     })
-}
-
-fn now_rfc3339() -> String {
-    let millis = i64::try_from(fold_db::clock::unix_millis()).unwrap_or(0);
-    chrono::DateTime::from_timestamp_millis(millis).map_or_else(
-        || "1970-01-01T00:00:00Z".to_owned(),
-        |time| time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-    )
 }
 
 fn slots() -> std::sync::MutexGuard<'static, HashMap<String, Slot>> {

@@ -17,7 +17,7 @@ update check, and read `lastdb upgrade --status` and `<home>/upgrade/history.jso
 | `node-release` KMS key and signing-only release role | `EdgeVector/lastdb-app-registry` (`scripts/bootstrap_node_release.py`) | M1, built |
 | Pinned public keys | `lastdb_node/environments.json` (prod), runtime DEV config | M1, built |
 | Developer ID signing and notarization of the Apple silicon archive | `scripts/release/nightly_package.py`, `scripts/release/macos_sign.py`, release workflows | M2, built |
-| `lastdbd --accepted-home-format`, `POST /api/v1/system/prepare-stop` | `lastdb_node` daemon | M3, built |
+| `lastdbd --accepted-home-format`, `POST /api/v2/system/prepare-stop` | `lastdb_node` daemon | M3, built |
 | List writer, rollout and withdraw workflows | `scripts/release/node_list.py`, `.github/workflows/node-*.yml` | M4, built |
 | `lastdb upgrade`, `lastdb service` | `lastdb_node/src/bin/lastdb/upgrade/` | M5, built |
 | Updater proof in release CI (built: `scripts/release/node_updater_proof.py`, job `proof` of `node-list-publish.yml`; DEV is listed first, the proof reads that DEV list, PROD is listed only after it passes) | release workflows | M6 |
@@ -30,24 +30,25 @@ update check, and read `lastdb upgrade --status` and `<home>/upgrade/history.jso
 ```
 
 - `node_index` per environment:
-  - prod: the app registry bucket's base URL for prod + `/v1/node` (the host of `registry_index` in `lastdb_node/environments.json`)
-  - dev: loaded at runtime from `LASTDB_DEV_ENVIRONMENTS_JSON`, `LASTDB_DEV_ENVIRONMENTS_FILE`, or `~/.config/lastdb/dev-environments.json`. DEV URLs and node release keys must differ from PROD. A deployment that deliberately shares the PROD registry list signing key must explicitly set `registry_list_key_shared_with_prod: true`; this exception applies only to that exact registry key, never a node release key or URL.
+  - prod: the app registry bucket's base URL for prod + `/node/v2` (`node_index` in `lastdb_node/environments.json`). The tree is versioned by the list grammar. Until move day the writer also writes the same releases and `seq` in the grammar-1 form to the legacy `/v1/node` tree, which released builds read; retire that write and the tree after move day.
+  - dev: loaded at runtime from `LASTDB_DEV_ENVIRONMENTS_JSON`, `LASTDB_DEV_ENVIRONMENTS_FILE`, or `~/.config/lastdb/dev-environments.json`. DEV URLs and node release keys must differ from PROD. A deployment that deliberately shares the PROD registry list signing key must explicitly set `registry_list_key_shared_with_prod: true`; this exception applies only to that exact registry key, never a node release key or URL. The release scripts promote a DEV `node_index` that still names the legacy `/v1/node` tree to `/node/v2` so the first post-grammar write seeds the current tree (same dual-write as prod); retire that promotion with the legacy tree.
 - `channel`: `stable` or `nightly`.
 - `target`: `aarch64-apple-darwin`, the one release target (since 2026-11-29). Each list covers one
   target and validates on its own. Releases before 2026-11-29 also carried Linux archives; no
   Linux list is written any more.
 - Objects are public-read, `Content-Type: application/json`, `Cache-Control: max-age=60`.
-- A reader uses HTTPS only, follows no redirect, and reads at most 256 KiB per object.
+- A reader uses HTTPS only, follows no redirect, and reads at most 1 MiB per object.
 
 ## 3. The list
 
 ```json
 {
-  "list_version": 1,
-  "kind": "lastdb-node",
+  "kind": "node.list",
   "channel": "stable",
   "target": "aarch64-apple-darwin",
   "generated_at": "2026-12-01T09:00:00Z",
+  "expires_at": "2026-12-31T09:00:00Z",
+  "environment": "prod",
   "seq": 42,
   "releases": [
     {
@@ -63,14 +64,19 @@ update check, and read `lastdb upgrade --status` and `<home>/upgrade/history.jso
       ],
       "signing": "developer-id",
       "rollout": {"percent": 10, "started_at": "2026-12-01T09:00:00Z"},
-      "status": "active"
+      "status": "active",
+      "app_api_version": 6
     }
   ]
 }
 ```
 
 Rules. A reader refuses the whole list if any rule fails.
-- `list_version` is `1`; `kind` is `lastdb-node`; `channel` and `target` equal the path.
+- `kind` is `node.list`; `channel` and `target` equal the path; `environment` is the
+  reader's environment; `expires_at` has not passed. The writer gives a list 30 days, and
+  the hourly node-rollout job re-signs a list with less than 14 days left.
+- The `.sig` envelope's `sig` is Ed25519 over `node.list ‖ 0x00 ‖ SHA-256(list bytes)` by the
+  pinned key its `key_id` names.
 - `seq` is a positive integer. A reader refuses a `seq` lower than the highest it verified
   for that channel and target. An equal `seq` must have identical bytes.
 - `releases` has 1 to 20 entries, ordered by `published_at`, newest first, with no
@@ -88,6 +94,12 @@ Rules. A reader refuses the whole list if any rule fails.
 - `rollout.percent` is an integer from 0 to 100.
 - `status` is `active` or `withdrawn`. A `withdrawn` entry also carries
   `withdrawn_reason` (one line, at most 200 characters) and `withdrawn_at`.
+- `app_api_version` is optional: the app API version the release binds, a positive integer.
+  The build writes it into its bundle manifest and the writer copies it from the verified
+  manifest; an entry listed before the member existed has none. LastDB does not read it: a
+  node knows its own app API. A reader outside LastDB (the App Registry page) uses it to
+  choose the app list that the newest release of a channel reads. The legacy tree never
+  carries it, because its readers refuse a member they do not know.
 - Unknown fields are refused, so a field is never silently ignored.
 
 ## 4. The signature
@@ -120,7 +132,8 @@ The `.sig` object is the app registry's envelope, unchanged
 - One GitHub OIDC role per environment, trusted only for `repo:EdgeVector/lastdb` with
   `environment:node-release` (prod) or `environment:node-release-dev` (dev). It may
   `kms:Sign` that key with `ED25519_SHA_512` and `RAW`, `kms:GetPublicKey` it, and
-  `s3:GetObject` / `s3:PutObject` on `v1/node/*` in its own bucket. Nothing else.
+  `s3:GetObject` / `s3:PutObject` on `node/v2/*` and, until move day, `v1/node/*` in its own
+  bucket. Nothing else.
 - The `node-release` GitHub environment accepts only protected `main` and holds the role
   ARN and the Apple notarization credentials. No private signing key is stored in GitHub.
 
@@ -227,7 +240,7 @@ the marker of each store, `<home>/databases/<id>/data/laststore-pack-node-v1` (a
 `fold_db/crates/core/src/storage/disk_pack/run_node.rs` (`read_stopped_node_profile`)
 checks. A build without the flag is refused.
 
-### 9.2 `POST /api/v1/system/prepare-stop`
+### 9.2 `POST /api/v2/system/prepare-stop`
 
 Owner socket only. Request: `{"upload": true, "deadline_ms": 120000, "hold_ms": 300000}`.
 
@@ -237,7 +250,7 @@ The daemon:
    `acked == head` or `deadline_ms`;
 3. answers `200 {"head": n, "acked": n, "cloud": "current" | "behind" | "off", "detail": "..."}`.
 
-Writes stay refused until the process exits, `POST /api/v1/system/prepare-stop/cancel`
+Writes stay refused until the process exits, `POST /api/v2/system/prepare-stop/cancel`
 arrives, or `hold_ms` passes with no exit; then the daemon accepts writes again. A second
 `prepare-stop` while one holds answers with the current state. Held writes stay in the
 spool; nothing is dropped.
@@ -247,7 +260,7 @@ spool; nothing is dropped.
 Verbs: (none), `--check`, `--version <v>`, `--channel <c>`, `--pair <dir>`, `--rollback`,
 `--status`, `--auto`, `--clear-rejected <v>`, `--accept-backup-behind`, `--json`.
 
-Exit codes: `0` upgraded or already current; `2` refused before any change; `3` rolled
+Exit codes: `0` upgraded or already current; `6` refused before any change (`2` before 2026-12-15); `3` rolled
 back; `4` needs a human; `5` busy (another holder of the lock). Each run prints one
 sentence that says which.
 

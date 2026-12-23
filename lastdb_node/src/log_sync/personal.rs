@@ -41,18 +41,44 @@ mod catch_up;
 use crate::accepted_body as body;
 pub(super) mod cited;
 mod database;
+#[cfg(feature = "direct-r2-dev")]
+#[allow(
+    dead_code,
+    reason = "direct R2 snapshot primitives await coordinator activation"
+)]
+pub(super) mod direct_snapshot;
+#[cfg(feature = "direct-r2-dev")]
+pub(super) use database::held_creation;
 pub(super) use database::upload_identity;
 use database::SyncDatabase;
+#[cfg(feature = "direct-r2-dev")]
+pub(super) mod direct_capture;
+#[cfg(feature = "direct-r2-dev")]
+pub(super) mod direct_turn;
 mod engine;
 mod erase_database;
 pub(super) mod hold;
 use engine::list_streams;
+mod account;
+mod attachment_cache;
+mod attachment_index;
+mod attachment_links;
+mod attachment_missing;
+mod attachment_name;
+mod attachment_publish;
+mod attachment_read;
+mod attachment_repair;
+pub(crate) use attachment_read::read_attachment;
+mod attachment_restore;
+mod attachment_retirement;
+mod file_store;
 mod incoming;
 mod incoming_kinds;
 mod member_creation;
 mod member_streams;
 mod outgoing;
 mod permission;
+mod recovery_inventory;
 mod restore;
 mod shared_send;
 mod snapshot;
@@ -62,6 +88,8 @@ mod snapshot_erase;
 mod snapshot_known;
 mod snapshot_lane;
 mod snapshot_manifest;
+mod snapshot_pending;
+mod snapshot_receipt;
 mod snapshot_restore;
 mod snapshot_state;
 mod snapshot_upload;
@@ -75,6 +103,7 @@ mod turn;
 mod verify;
 mod versions;
 
+pub use account::account_databases;
 pub(super) use catch_up::{abandon_join, prepare_join, Asked};
 pub(crate) use erase_database::erase_copy as erase_database_copy;
 pub(crate) use permission::{held, write_path, WritePath};
@@ -82,7 +111,6 @@ pub use restore::{restore_databases, RestoreReport};
 pub(crate) use snapshot_erase::request as request_snapshot_erasing;
 pub(crate) use snapshot_known::known as known_snapshot;
 pub(crate) use snapshot_lane::stop as stop_snapshot_lane;
-#[cfg(feature = "embedded")]
 pub(crate) use snapshot_lane::stop_for_home as stop_snapshot_lanes_for_home;
 pub(crate) use sweep_state::last as last_sweep;
 /// True while this database's snapshot upload lane is running.
@@ -142,23 +170,46 @@ pub(super) fn chain_head(head: &ReplayStreamHead) -> Result<StreamHead, String> 
         entry_id: EntryId::from_hex(&head.hash)
             .map_err(|_| "a stream head row holds a bad hash".to_owned())?,
         seq: head.seq,
-        time: head.order,
+        time: head.time_ms,
     })
 }
 
+pub(super) fn is_retired(error: &str) -> bool {
+    refusal_403(error).is_some_and(|body| body.field == "retired")
+}
+
 pub(in crate::log_sync) fn is_unborn_403(error: &str) -> bool {
+    refusal_403(error).is_some_and(|body| body.field != "retired")
+}
+
+fn refusal_403(error: &str) -> Option<relay_protocol::ErrorAnswer> {
     if !error.contains("HTTP 403") || is_payment_refusal(error) {
-        return false;
+        return None;
     }
     error
         .find('{')
         .and_then(|at| serde_json::from_str::<relay_protocol::ErrorAnswer>(&error[at..]).ok())
-        .is_some_and(|body| body.code == relay_protocol::ErrorCode::Forbidden)
+        .filter(|body| body.code == relay_protocol::ErrorCode::Forbidden)
+}
+
+/// A standalone attachment read or snapshot upload can be the first signal
+/// between scheduled turns. Never attribute another owner's bill to this one.
+fn note_billing_error(host: &Host, id: &str, owned: bool, error: &str) {
+    if owned && is_payment_refusal(error) {
+        host.cloud_sync
+            .record_turn(id, Some(normalize_error(error)), true);
+        super::wake::wake_loop(id);
+    }
 }
 
 pub(super) fn normalize_error(error: &str) -> String {
-    if is_payment_refusal(error) {
+    if error.contains(crate::cloud::PAYMENT_FAILED_MESSAGE) {
+        crate::cloud::PAYMENT_FAILED_MESSAGE.to_owned()
+    } else if is_payment_refusal(error) {
         crate::cloud::PAYMENT_REQUIRED_MESSAGE.to_owned()
+    } else if is_retired(error) {
+        "This cloud database was retired. Local data remains, but this ID cannot sync again."
+            .to_owned()
     } else {
         error.to_owned()
     }

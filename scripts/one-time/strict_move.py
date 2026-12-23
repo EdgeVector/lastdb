@@ -24,7 +24,8 @@ What it does, by database kind:
 - A database still restoring on the old home: refused; finish the restore on the old home first.
 
 Every database gets a new id on the new home (the Unified id rule); nothing assumes an id is kept. `copy` writes the
-id map (old id -> new id, one entry per database) to --id-map and prints it. Record keys are kept. A second `copy`
+id map (old id -> new id, one entry per database) to --id-map and prints it. Record keys are kept. Live People
+bindings and circle links in the personal database follow the new owned ids. A second `copy`
 writes only what is missing and gets the same ids (the new id of an owned database comes from its old id).
 
 `copy` and `verify` compare every schema, every record by key, and every file's bytes on both nodes, count them, and
@@ -39,8 +40,6 @@ backup stays as it is until the owner deletes it. The new home starts its own ba
 connects. Standard library only.
 """
 import argparse
-import base64
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -48,10 +47,12 @@ import sys
 import tempfile
 import time
 
+from strict_move_reads import strict_definition  # noqa: E402
 from strict_move_reads import (  # noqa: E402
     STRICT_API, call, catalog, database_rows, keys_of, selector, unified, version_info)
 from strict_move_apps import tidy_apps  # noqa: E402
-from strict_move_check import compare, new_counts, print_counts, write_id_map  # noqa: E402
+from strict_move_check import (  # noqa: E402
+    compare, inline_bytes, moved_record, new_counts, print_counts, schema_shape, write_id_map)
 
 READ_BATCH = 64
 WRITE_BATCH = 100
@@ -65,9 +66,9 @@ def records_read(schema, keys, db=None, file_dir=None):
     return {"reads": [{"schema": schema, "key": key_input(k), **extra, **selector(db)} for k in keys]}
 
 
-def create_item(schema, key, record, db=None, file=None, inline_file=None):
+def create_item(schema, key, record, file=None, inline_file=None):
     """One create mutation of a `/app/write` request."""
-    return {"schema": schema, "op": "create", "key": key_input(key), "record": record, **selector(db),
+    return {"schema": schema, "op": "create", "key": key_input(key), "record": record,
             **({"file": file} if file else {}), **({"inline_file": inline_file} if inline_file else {})}
 
 
@@ -76,35 +77,6 @@ REQUESTS = {  # operation id -> builder of its request body
     "databases": lambda database_id: {"action": "grants", "database": database_id},
     "databasesCreate": lambda name: {"name": name},
 }
-
-
-# The members of the strict declare form (`DatabasesSchema` in contracts/lastdb_api/src/schema_def.rs).
-STRICT_DEFINITION = {"name", "descriptive_name", "purpose_statement", "schema_type", "record_keys", "file_required",
-                     "fields", "field_classifications", "field_descriptions", "field_interest_categories", "field_types",
-                     "field_keys", "field_hashes", "field_versions", "field_declarations"}
-# What an old listing definition also carries and a declaration does not: the node computes the identity
-# and takes the owner app from the request.
-COMPUTED = {"identity_hash", "identity_hash_algo_version", "owner_app_id"}
-
-
-def strict_definition(name, old):
-    """The strict declare form of one old listing definition. The old form carried `record_keys.alternates`, always
-    empty on a pre-strict home (named alternate keys are declared as field marks in `field_keys`); anything else
-    with no strict form is refused, never dropped."""
-    unknown = sorted(set(old) - STRICT_DEFINITION - COMPUTED)
-    if unknown:
-        raise RuntimeError(f"{name}: the definition has members with no strict form: {unknown}")
-    keys = dict(old.get("record_keys") or {})
-    alternates = keys.pop("alternates", None)
-    if alternates:
-        raise RuntimeError(f"{name}: record_keys.alternates is not empty ({sorted(alternates)}); it has no strict form")
-    if set(keys) != {"primary"}:
-        raise RuntimeError(f"{name}: record_keys has members with no strict form: {sorted(set(keys) - {'primary'})}")
-    new = {k: v for k, v in old.items() if k not in COMPUTED and v not in (None, {}, [])}
-    new["record_keys"] = keys
-    if new.get("file_required") is False:
-        del new["file_required"]
-    return new
 
 
 def key_input(key):
@@ -138,10 +110,8 @@ def read_records(sock, schema, keys, files=None, db=None):
     return out
 
 
-def stage_inline(stage_dir, index, inline, schema, key):
-    raw = base64.b64decode(inline["data"], validate=True)
-    if len(raw) != inline.get("size") or hashlib.sha256(raw).hexdigest() != inline.get("sha256"):
-        raise RuntimeError(f"{schema} {key}: inline file data differs from its marker")
+def stage_inline(stage_dir, index, inline):
+    raw = inline_bytes(inline)
     path = stage_dir / f"inline-{index}.bin"
     path.write_bytes(raw)
     link = {"path": str(path)}
@@ -151,28 +121,32 @@ def stage_inline(stage_dir, index, inline, schema, key):
     return link
 
 
-def write_all(sock, schema, rows, db=None):
+def write_all(sock, schema, rows, db, owned_ids):
     batch, size = [], 0
     with tempfile.TemporaryDirectory(prefix="lastdb-home-copy-inline-") as stage:
         stage_dir = Path(stage)
         for index, (key, (record, info, inline)) in enumerate(rows.items()):
-            file = {k: v for k, v in info.items() if v} if info else None
-            link = stage_inline(stage_dir, index, inline, schema, key) if inline and "data" in inline else None
-            item = create_item(schema, key, record, db, file, link)
+            record = moved_record(schema, key, record, owned_ids)
+            file = {k: v for k, v in info.items() if v is not None} if info else None
+            link = stage_inline(stage_dir, index, inline) if inline and "data" in inline else None
+            item = create_item(schema, key, record, file=file, inline_file=link)
             cost = len(json.dumps(item))
             if batch and (len(batch) >= WRITE_BATCH or size + cost > WRITE_BYTES):
-                call(sock, "/app/write", {"mutations": batch})
+                call(sock, "/app/write", {**selector(db), "mutations": batch})
                 batch, size = [], 0
             batch.append(item)
             size += cost
         if batch:
-            call(sock, "/app/write", {"mutations": batch})
+            call(sock, "/app/write", {**selector(db), "mutations": batch})
 
 
 def split_databases(sock):
     """(default row, owned non-default rows, joined rows). A joined row names its publisher."""
     rows = database_rows(sock)
-    default = next((d for d in rows if d.get("default")), None)
+    defaults = [d for d in rows if d.get("default")]
+    if len(defaults) != 1:
+        raise RuntimeError("expected one default database on source")
+    default = defaults[0]
     owned = [d for d in rows if not d.get("default") and not d.get("publisher")]
     joined = [d for d in rows if not d.get("default") and d.get("publisher")]
     return default, owned, joined
@@ -182,12 +156,16 @@ def precheck(src):
     """Read-only: count the records that hold a file or an inline file, schema by schema, in every owned database."""
     total = {"records": 0, "files": 0, "inline_files": 0, "inline_files_without_data": 0}
     _, owned, _ = split_databases(src)
+    owned_ids = {d["id"]: d["id"] for d in owned}
     for db in [None] + [d["id"] for d in owned]:
         for name in sorted(catalog(src, db)):
             keys = keys_of(src, name, db)
             found = {"files": 0, "inline_files": 0, "without_data": 0}
             for start in range(0, len(keys), 640):
-                for _, info, inline in read_records(src, name, keys[start:start + 640], db=db).values():
+                rows = read_records(src, name, keys[start:start + 640], db=db)
+                for key, (record, info, inline) in rows.items():
+                    if db is None:
+                        moved_record(name, key, record, owned_ids)
                     found["files"] += bool(info)
                     found["inline_files"] += bool(inline)
                     found["without_data"] += bool(inline and "data" not in inline)
@@ -214,27 +192,28 @@ def members_of(sock, row):
 
 
 def target_database(dst, row, mode):
-    """The id of the owned database on the target that matches the source row by name; `copy` creates it."""
-    for there in database_rows(dst):
-        if there.get("name") == row.get("name") and not there.get("default") and not there.get("publisher"):
-            return there["id"]
+    """On retry the keyed create refuses another database using this name."""
     if mode != "copy":
-        return None
+        matches = [d["id"] for d in database_rows(dst)
+                   if d.get("name") == row["name"] and not d.get("default") and not d.get("owner")]
+        if len(matches) > 1:
+            raise RuntimeError("ambiguous owned database name on target")
+        return matches[0] if matches else None
     made = call(dst, "/api/databases", REQUESTS["databasesCreate"](row["name"]), {"Idempotency-Key": row["id"]})
     return made["database"]["id"]
 
 
-def copy_database(args, src, dst, sdb, ddb, label, files, report):
+def copy_database(args, src, dst, sdb, ddb, label, files, report, owned_ids):
     """One database: schemas, then records. Returns (records moved, problems). `sdb` and `ddb` are None for the default."""
     wanted = catalog(src, sdb)
     if args.mode == "copy":
         for name, row in wanted.items():
-            path = "/api/apps/declare-schema" if ddb is None else f"/api/databases/{ddb}/apps/declare-schema"
-            call(dst, path, REQUESTS["appsDeclareSchema"](name, strict_definition(name, row["definition"])))
+            call(dst, "/api/apps/declare-schema",
+                 {**selector(ddb), **REQUESTS["appsDeclareSchema"](name, strict_definition(name, row["definition"]))})
     if args.mode != "plan":
         placed = catalog(dst, ddb)
         for name, row in wanted.items():
-            if placed.get(name, {}).get("field_keys") != row.get("field_keys"):
+            if schema_shape(placed.get(name, {}))["field_keys"] != schema_shape(row)["field_keys"]:
                 raise RuntimeError(f"{name}: the target holds other marked fields")
     problems, moved = [], 0
     for name in sorted(wanted):
@@ -247,9 +226,9 @@ def copy_database(args, src, dst, sdb, ddb, label, files, report):
             todo = [k for k in keys if k not in have]
             for start in range(0, len(todo), 640):
                 rows = read_records(src, name, todo[start:start + 640], files, sdb)
-                if any(inline and "data" not in inline for _, _, inline in rows.values()) and not args.skip_inline:
+                if any(inline and "data" not in inline for _, _, inline in rows.values()):
                     raise RuntimeError(f"{name}: records hold an inline file; the source read gave no bytes")
-                write_all(dst, name, rows, ddb)
+                write_all(dst, name, rows, ddb, owned_ids)
                 moved += len(rows)
             entry["copied"] = len(todo)
         have = set(keys_of(dst, name, ddb))
@@ -271,7 +250,9 @@ def database_kinds(src, args, report):
                            "action": f"its data stays with the publisher; {rejoin}"})
         print(f"NOT COPIED: database {name} is joined from {d['publisher']}; its data stays with the publisher. "
               f"To join it again: {rejoin}", flush=True)
-    rows = ([("(default)", default, "personal")] if default else []) + [(d.get("name") or d["id"], d, "owned") for d in owned]
+    # Complete every owned id mapping before writing even one personal binding.
+    rows = [(d.get("name") or d["id"], d, "owned") for d in owned]
+    rows.append(("(default)", default, "personal"))
     for name, row, kind in rows:
         try:
             if row.get("state") not in (None, "ready"):
@@ -310,8 +291,12 @@ def run(args):
     files = Path(args.files_dir) if args.files_dir else None
     if files:
         files.mkdir(mode=0o700, parents=True, exist_ok=True)
-    target_default = next((d["id"] for d in database_rows(dst) if d.get("default")), None)
+    defaults = [d["id"] for d in database_rows(dst) if d.get("default")]
+    if len(defaults) != 1:
+        sys.exit("expected one default database on target")
+    target_default = defaults[0]
     problems, moved, counts = [], 0, new_counts()
+    verified_owned = {}
     for name, old_id, kind, followers in units:
         label = "" if kind == "personal" else f"[{name}] "
         try:
@@ -319,18 +304,25 @@ def run(args):
             new_id = target_default if kind == "personal" else ddb
             report["database_ids"][name] = {"source": old_id, "target": new_id, "members": [m["node_key"] for m in followers]}
             entries.append({"name": name, "kind": kind, "old_id": old_id, "new_id": new_id, "members": followers})
-            if kind != "personal" and ddb is None and args.mode != "plan":
-                raise RuntimeError("the target holds no database with this name")
+            if args.mode != "plan":
+                if not new_id or old_id == new_id:
+                    raise RuntimeError("missing or unchanged target database id")
+                if old_id in verified_owned or new_id in verified_owned.values():
+                    raise RuntimeError("ambiguous database id mapping")
             if followers and ddb:
                 print(f"NEW ID: database {name} has {len(followers)} member(s). Old id {old_id}, new id {ddb}. After the swap, "
                       "share the new database with each member again by hand (their node keys and roles are in the id map)",
                       flush=True)
             sdb = None if kind == "personal" else old_id
-            did, bad = copy_database(args, src, dst, sdb, ddb, label, files, report)
+            owned_ids = verified_owned if kind == "personal" else None
+            did, bad = copy_database(args, src, dst, sdb, ddb, label, files, report, owned_ids)
             moved += did
             problems += bad
             if args.mode in ("copy", "verify") and not bad:
-                problems += compare(src, dst, sdb, ddb, label, counts)
+                differences = compare(src, dst, sdb, ddb, label, counts, owned_ids)
+                problems += differences
+                if kind == "owned" and not differences:
+                    verified_owned[old_id] = new_id
                 counts["databases"] += 1
         except Exception as error:  # one database fails alone; the rest still run, the exit code is 1
             failed.append(f"{name}: {error}")
@@ -338,7 +330,7 @@ def run(args):
     problems += [f"database {f}" for f in failed]
     if args.mode in ("copy", "verify"):
         report["verified"] = print_counts(counts, problems)
-    if args.mode == "copy":
+    if args.mode == "copy" and not problems:
         write_id_map(args.id_map, entries, not_copied, versions=(versions[0]["api_version"], versions[1]["api_version"]))
     report.update(records_total=sum(s["source"] for s in report["schemas"].values()), records_copied=moved,
                   seconds=round(time.monotonic() - started, 2), problems=problems)
@@ -358,7 +350,6 @@ def main():
     parser.add_argument("--source-socket")
     parser.add_argument("--target-socket", default="")
     parser.add_argument("--files-dir", help="where file bytes are placed (copy needs it); keep it while records name them")
-    parser.add_argument("--skip-inline", action="store_true")
     parser.add_argument("--accept-new-id", action="store_true",
                         help="copy owned databases that have members too; they get a new id like every database, and each member must be shared with again by hand")
     parser.add_argument("--id-map", help="copy: where the id map (old database id -> new database id) is written")

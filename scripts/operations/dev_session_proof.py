@@ -53,11 +53,9 @@ def checkout(parent, app, name):
     """A synthetic app checkout: one schema and an access block that names only it."""
     directory = parent / app
     directory.mkdir()
-    field = {"text": "String"}
     schema = {"name": name, "descriptive_name": name, "purpose_statement": "Proof note.",
-              "schema_type": "Hash", "record_keys": {"primary": {"kind": "hash"}},
-              "fields": ["text"], "field_types": field, "field_descriptions": {"text": "Note text."},
-              "field_versions": {"text": 1}}
+              "record_keys": {"primary": {"kind": "hash"}},
+              "fields": {"text": {"type": "string", "description": "Note text.", "version": 1}}}
     names = [f"{app}/{name}"]
     manifest = {"app_id": app, "version": "0.1.0", "app_api_version": contract.APP_API_VERSION,
                 "metadata": {"display_name": app, "description": "Proof app of lastdb dev."},
@@ -73,9 +71,11 @@ def as_app(action, database):
     if action == "env":
         return {"app": app, "socket": socket_path, "data": os.environ["LASTDB_APP_DATA"]}
     schema = "devother/Note" if action == "read-other" else f"{app}/Note"
-    item = {"database": database, "schema": schema, "key": {"hash": "k1"}}
+    item = {"kind": "key", "database": database, "schema": schema, "key": {"hash": "k1"}}
     if action == "write":
-        status, body = post(socket_path, "/app/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
+        mutation = {name: value for name, value in item.items() if name not in ("kind", "database")}
+        status, body = post(socket_path, "/app/write",
+                            {"database": database, "mutations": [{**mutation, "op": "create", "record": {"text": "hi"}}]}, app)
     else:
         status, body = post(socket_path, "/app/read", {"reads": [item]}, app)
     return {"status": status, "body": body, "refused": refused(status, body)}
@@ -102,7 +102,7 @@ def app_proof(dev, cli, status, parent):
     check(not read["refused"] and "hi" in json.dumps(read["body"]), f"a granted read failed: {read}")
     other = run("read-other")
     check(other["refused"], f"a schema outside the grant was served: {other}")
-    status_code, answer = post(node["app_socket"], "/app/read", {"reads": [{"database": database, "schema": "devproof/Note",
+    status_code, answer = post(node["app_socket"], "/app/read", {"reads": [{"kind": "key", "database": database, "schema": "devproof/Note",
                           "key": {"hash": "k1"}}]}, "nobody")
     check(refused(status_code, answer), f"an ungranted app id was served: {status_code} {answer}")
     check(subprocess.run([cli, "dev", "exec", "--as-app", "nobody", "owner", "--", "true"]).returncode != 0,
@@ -232,7 +232,7 @@ def check_app_identity(marker_path, caller_home_str):
     (data / "checked-data").write_text(str(data))
     if os.environ.get("LASTDB_IN_APP_SANDBOX") == "1":
         assert_sandbox_denies(Path(caller_home_str))
-    status, read_post = post(path, "/app/read", {"reads": [{"schema": "checkproof/Note", "key": {"hash": "post-proof"}}]}, app)
+    status, read_post = post(path, "/app/read", {"reads": [{"kind": "key", "schema": "checkproof/Note", "key": {"hash": "post-proof"}}]}, app)
     check(not refused(status, read_post) and "post" in json.dumps(read_post), f"probe missed post_install record: {read_post}")
     item = {"schema": "checkproof/Note", "key": {"hash": "proof"}}
     status, body = post(path, "/app/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
@@ -263,7 +263,7 @@ def post_install_proof(dev, cli, status, parent):
     version = apps / "versions" / sha
     (version / "source").mkdir(parents=True)
     (version / "source" / "lastdb-app.json").write_text(json.dumps(manifest))
-    listing = {"app_id": app, "channel": "next", "app_version": "0.1.0", "source": "https://github.com/EdgeVector/devpost",
+    listing = {"app_id": app, "channel": "next", "app_version": "0.1.0", "source": f"https://github.com/example/{app}",
                "sha": sha, "api_version": contract.APP_API_VERSION, "lastdb_build": "proof", "publisher_account": "proof",
                "publisher_key": "proof", "publisher_sig": "proof", "status": "listed", "published_at": "2026-12-02T00:00:00Z"}
     (version / "lastdb-app-install.json").write_text(json.dumps({
@@ -288,7 +288,8 @@ def post_install_proof(dev, cli, status, parent):
 
     def served():
         """A write on the app socket as the app: a fresh key each time, so only the grant can refuse it."""
-        write = {"mutations": [{"database": database, "schema": f"{app}/Note", "key": {"hash": f"k{next(writes)}"}, "op": "create",
+        write = {"database": database,
+                 "mutations": [{"schema": f"{app}/Note", "key": {"hash": f"k{next(writes)}"}, "op": "create",
                                 "record": {"text": "hi"}}]}
         return not refused(*post(node["app_socket"], "/app/write", write, app))
 

@@ -43,8 +43,7 @@ pub(super) fn run(home: Option<&Path>, args: Vec<OsString>) -> Result<(), String
                     let version = client
                         .get::<lastdb_api::route::VersionRoute>()
                         .map_err(|e| crate::uds_client::describe(&e))?;
-                    if !version.ok
-                        || version.api_version != lastdb_api::API_VERSION
+                    if version.api_version != lastdb_api::API_VERSION
                         || version.app_api_version != lastdb_api::APP_API_VERSION
                     {
                         return Err("developer node is not ready for this CLI".into());

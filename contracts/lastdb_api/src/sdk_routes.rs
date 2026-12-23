@@ -1,4 +1,4 @@
-//! Types of the SDK `/api/v1/*` routes and of the CLI JSON outputs (`lastdb status --json`,
+//! Types of the SDK `/api/v2/*` routes and of the CLI JSON outputs (`lastdb status --json`,
 //! `lastdb ops --json`).
 
 use std::collections::BTreeMap;
@@ -11,39 +11,46 @@ use crate::schema_def::{SchemaAlternateKeyState, SchemaListRow, SchemaWithState}
 #[cfg(feature = "schema")]
 use crate::types::Nullable;
 
-/// `GET /api/v1/version` reply body.
+/// `GET /api/v2/version` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct VersionReply {
-    pub ok: bool,
     pub api_version: u32,
     pub build: String,
-    pub capabilities: Vec<crate::version::Capability>,
     pub extensions: Vec<crate::version::Extension>,
     pub instance_id: String,
     /// The one app API version this node binds.
     pub app_api_version: u32,
 }
 
-/// `GET /api/v1/system/auto-identity` reply body (raw JSON, no `ok` envelope).
+/// `GET /api/v2/system/identity` reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct AutoIdentityReply {
+pub struct IdentityReply {
     pub user_id: String,
+    /// The owner hash of this node: an upgrade checks that the new daemon serves the same owner.
+    /// It is the LastDB Cloud account id; `account_id` is the preferred name of the same value.
     pub user_hash: String,
     pub public_key: String,
+    /// The LastDB Cloud account id of this node: the same value as `user_hash`, under its
+    /// preferred name. An older node sends only `user_hash`.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub account_id: Option<String>,
 }
 
-/// `GET /api/v1/schemas` reply body.
+/// `GET /api/v2/schemas` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SchemasListReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub schemas: Vec<SchemaListRow>,
+    /// Always null. This action returns the whole list and accepts no cursor.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub next_cursor: Option<String>,
     pub count: usize,
     pub ready: bool,
     pub counts_included: bool,
@@ -53,19 +60,17 @@ pub struct SchemasListReply {
     pub newer_identity_algo_schemas: Vec<String>,
 }
 
-/// `GET /api/v1/schema/{name}` reply body.
+/// `GET /api/v2/schema/{name}` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SchemaDetailReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub schema: SchemaWithState,
     /// The state of each alternate key, by marked field name. Empty when the schema has none.
     pub key_states: BTreeMap<String, SchemaAlternateKeyState>,
 }
 
-/// `POST /api/v1/databases` request body.
+/// `POST /api/v2/databases` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -75,10 +80,10 @@ pub struct CreateDatabaseRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     #[serde(deserialize_with = "crate::some")]
-    pub database_id: Option<String>,
+    pub database: Option<String>,
 }
 
-/// `POST /api/v1/databases/accept` request body.
+/// `POST /api/v2/databases/accept` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -127,7 +132,7 @@ pub struct CliStatusJson {
     pub upgrade: String,
 }
 
-/// The warm set counters of `lastdb status --json`, from `native_disk` of `/api/v1/db/native-status`.
+/// The warm set counters of `lastdb status --json`, from `native_disk` of `/api/v2/db/storage`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -140,7 +145,7 @@ pub struct CliWarmSet {
     pub purged: u64,
 }
 
-/// One row of `calls` in `GET /api/v1/ops` and `lastdb ops --json`.
+/// One row of `calls` in `GET /api/v2/ops` and `lastdb ops --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -162,7 +167,7 @@ pub struct OpsCallRow {
     pub refused: BTreeMap<String, u64>,
 }
 
-/// One row of `schemas` in `GET /api/v1/ops` and `lastdb ops --json`.
+/// One row of `schemas` in `GET /api/v2/ops` and `lastdb ops --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -187,7 +192,7 @@ pub struct OpsWritePhaseRow {
     pub slowest_ns: u64,
 }
 
-/// Write phase timing summary in `GET /api/v1/ops` and `lastdb ops --json`.
+/// Write phase timing summary in `GET /api/v2/ops` and `lastdb ops --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -196,14 +201,13 @@ pub struct OpsWritePhases {
     pub phases: Vec<OpsWritePhaseRow>,
 }
 
-/// Live `GET /api/v1/ops` and `lastdb ops --json` output shape.
+/// Live `GET /api/v2/ops` and `lastdb ops --json` output shape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CliOpsJson {
-    pub ok: bool,
-    pub user_hash: String,
-    pub uptime_secs: u64,
+    /// How long the daemon has run, in milliseconds.
+    pub uptime_ms: u64,
     pub calls: Vec<OpsCallRow>,
     pub schemas: Vec<OpsSchemaRow>,
     #[serde(default, deserialize_with = "crate::some")]
@@ -217,13 +221,16 @@ pub struct CliOpsJson {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CliOpsWindow {
-    pub since_secs: u64,
-    /// Unix seconds of the oldest line; null when the window holds no line.
+    /// The length of the window, in milliseconds.
+    pub since_ms: u64,
+    /// The time of the oldest line, in milliseconds since the Unix epoch; null when the window
+    /// holds no line.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub from_ts: Option<u64>,
-    /// Unix seconds of the window end; null when the window holds no line.
+    pub from_ms: Option<u64>,
+    /// The time of the window end, in milliseconds since the Unix epoch; null when the window
+    /// holds no line.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub to_ts: Option<u64>,
+    pub to_ms: Option<u64>,
     pub lines: u64,
     /// The count of daemon runs the lines come from.
     pub daemons: u64,

@@ -41,7 +41,7 @@ SCHEMA = f"{APP}/Item"
 COUNT = 8000
 STATES = ("open", "closed", "held")
 BUCKETS = 5
-TYPES = {"id": "String", "state": "String", "severity": "Integer", "updated": "DateTime", "bucket": "String"}
+TYPES = {"id": "string", "state": "string", "severity": "integer", "updated": "date_time", "bucket": "string"}
 BUCKET = {"bucket": {"alternate_key": True}}
 BY_SEVERITY = {"state": {"alternate_key": {"order_by": ["severity"]}}}
 NEWEST = {"state": {"alternate_key": {"order_by": [{"field": "updated", "order": "largest_first"}]}}}
@@ -62,9 +62,9 @@ def admin(node, cli, action, schema):
 
 
 def schema_body(marks):
-    """The schema in the list form, as an app's manifest lists it."""
+    """The declared schema, as an app's manifest lists it."""
     return v1.contract.declared_schema(
-        "Item", "Hash", {"primary": {"kind": "hash"}}, TYPES,
+        "Item", {"primary": {"kind": "hash"}}, TYPES,
         {name: "Key change proof " + name for name in TYPES}, marks)
 
 
@@ -128,7 +128,7 @@ def key_state(node, name):
 
 def found(node):
     """What the store holds for the schema, for the message of a failed requirement."""
-    reply = v1.reply_body(node.call("/api/db/alternate-index", {"action": "check", "schema": SCHEMA}))
+    reply = v1.reply_body(node.call("/api/db/alternate-keys", {"action": "check", "schema": SCHEMA}))
     return "the index check reports " + repr(reply["alternate_index"])
 
 
@@ -144,7 +144,7 @@ def settle(node, cli, rows, keys, label):
         states = {entry["name"]: entry.get("key_states") or {} for entry in listed}[SCHEMA]
         filling = [name for name, state in states.items() if state["state"] != "ready"]
         if not filling:
-            reply = v1.reply_body(node.call("/api/db/alternate-index", {"action": "check", "schema": SCHEMA},
+            reply = v1.reply_body(node.call("/api/db/alternate-keys", {"action": "check", "schema": SCHEMA},
                                             timeout=300))["alternate_index"]
             if not reply["work"]:
                 break

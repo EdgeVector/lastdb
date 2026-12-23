@@ -238,5 +238,8 @@ fn emit(home: &Path, event: &str, raw: &[String]) {
             _ => (k, PropValue::from(v)),
         })
         .collect();
-    lastdb_node::usage::emit_creating_home(home, event, &props);
+    // A dev-only session must never create an installation on the host.
+    if lastdb_node::usage::read_install_id(home).is_some() {
+        lastdb_node::usage::emit(home, event, &props);
+    }
 }

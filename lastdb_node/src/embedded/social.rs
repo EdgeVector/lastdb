@@ -122,8 +122,7 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// The schema was not declared for this database, or this node does not
-    /// hold the original.
+    /// The schema was not declared for this database or the original cannot be verified.
     pub fn read_original(
         &self,
         database: &str,
@@ -135,7 +134,11 @@ impl Node {
             self.runtime().block_on(async {
                 let store = opened(host, database, schema).await?;
                 let key = address(&store, schema, hash, range).await?;
-                social_file::read_original(&store, schema, &key).await
+                let id = host
+                    .owned
+                    .id_of(database)
+                    .ok_or("the selected database is unavailable")?;
+                social_file::read_original(host, &id, &store, schema, &key).await
             })
         })
     }

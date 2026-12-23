@@ -202,6 +202,9 @@ async fn pull_joined_inner(
 /// them in. The pass starts with the default database, so a relay that stops answering is
 /// asked about that one first.
 pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>) -> HashMap<String, String> {
+    if !crate::cloud::sync_enabled(&host.home) {
+        return HashMap::new();
+    }
     let mut clients: std::collections::BTreeMap<String, (RelayClient, bool)> =
         std::collections::BTreeMap::new();
     let mut failures = HashMap::new();

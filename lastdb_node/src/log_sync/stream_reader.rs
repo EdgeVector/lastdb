@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use super::relay::RelayClient;
+use super::relay::{LogReadError, RelayClient};
 use mutation_log::{NodeKey, SignedEntry, StreamId};
 
 const PAGE: u32 = relay_protocol::MAX_BATCH_U32;
@@ -14,30 +14,8 @@ pub(super) struct StreamReader {
     next: Option<u64>,
     through: Option<u64>,
     cursor: Option<String>,
+    page_size: u32,
     buffered: VecDeque<SignedEntry>,
-}
-
-/// Merge bounded pages by signed Time order while retaining the caller's per-stream state.
-pub(super) async fn next_ordered<C>(
-    database: &str,
-    client: &RelayClient,
-    cursors: &mut [C],
-    reader_of: fn(&mut C) -> &mut StreamReader,
-) -> Result<Option<(usize, SignedEntry)>, String> {
-    let mut earliest = None;
-    for (index, cursor) in cursors.iter_mut().enumerate() {
-        let reader = reader_of(cursor);
-        reader.fill(database, client).await?;
-        if let Some(order) = reader.front() {
-            let candidate = (order, index);
-            earliest = Some(earliest.map_or(candidate, |held| std::cmp::min(held, candidate)));
-        }
-    }
-    Ok(earliest.and_then(|(_, index)| {
-        reader_of(&mut cursors[index])
-            .pop()
-            .map(|entry| (index, entry))
-    }))
 }
 
 impl StreamReader {
@@ -48,6 +26,7 @@ impl StreamReader {
             next: Some(first).filter(|seq| through.is_none_or(|limit| *seq <= limit)),
             through,
             cursor: None,
+            page_size: PAGE,
             buffered: VecDeque::new(),
         }
     }
@@ -59,7 +38,7 @@ impl StreamReader {
 
     pub(super) fn front(&self) -> Option<(u64, NodeKey, StreamId, u64)> {
         let h = self.buffered.front()?.header();
-        Some((h.time, h.signer, h.stream, h.seq))
+        Some((h.time_ms, h.signer, h.stream, h.seq))
     }
 
     pub(super) fn pop(&mut self) -> Option<SignedEntry> {
@@ -79,11 +58,38 @@ impl StreamReader {
             .collect()
     }
 
+    pub(super) fn next_seq(&self) -> Option<u64> {
+        self.next
+    }
+
+    pub(super) fn listed_head(&self) -> Option<u64> {
+        self.through
+    }
+
     pub(super) async fn fill(
         &mut self,
         database: &str,
         client: &RelayClient,
-    ) -> Result<(), String> {
+    ) -> Result<(), LogReadError> {
+        match self.fill_page(database, client, self.page_size).await {
+            Err(LogReadError::Missing { .. }) if self.through.is_some() && self.page_size > 1 => {
+                // The failed page can include many segments. Read the next item
+                // alone from a fresh position before treating it as missing.
+                self.page_size = 1;
+                self.cursor = None;
+                self.fill_page(database, client, 1).await
+            }
+            result => result,
+        }
+    }
+
+    /// The startup check requests one item. A normal turn reads a full page.
+    pub(super) async fn fill_page(
+        &mut self,
+        database: &str,
+        client: &RelayClient,
+        limit: u32,
+    ) -> Result<(), LogReadError> {
         if !self.buffered.is_empty() {
             return Ok(());
         }
@@ -91,24 +97,28 @@ impl StreamReader {
             return Ok(());
         };
         for _ in 0..=EMPTY_PAGE_LIMIT {
-            let (entries, continuation) = client
-                .read(
+            let page = client
+                .read_page(
                     database,
                     &self.writer,
                     Some(&self.device),
                     first,
                     self.cursor.as_deref(),
-                    PAGE,
+                    limit,
                 )
                 .await?;
-            for entry in entries {
+            let continuation = page.cursor;
+            for item in page.entries {
+                let entry = item.entry;
                 let Some(expected) = self.next else { break };
                 let h = entry.header();
                 if h.database_id.to_hex() != database
                     || h.signer.to_hex() != self.writer
                     || h.stream.to_hex() != self.device
                 {
-                    return Err("the relay returned an entry for another database or stream".into());
+                    return Err(LogReadError::Other(
+                        "the relay returned an entry for another database or stream".into(),
+                    ));
                 }
                 if h.seq != expected {
                     if self.through.is_none() && h.seq > expected {
@@ -116,10 +126,17 @@ impl StreamReader {
                         self.next = None;
                         break;
                     }
-                    return Err(format!(
+                    let message = format!(
                         "the relay returned sequence {} where {expected} was due",
                         h.seq
-                    ));
+                    );
+                    if h.seq > expected {
+                        return Err(LogReadError::Missing {
+                            through: Some(h.seq - 1),
+                            message,
+                        });
+                    }
+                    return Err(LogReadError::Other(message));
                 }
                 self.next = expected
                     .checked_add(1)
@@ -127,7 +144,9 @@ impl StreamReader {
                 self.buffered.push_back(entry);
             }
             if self.buffered.is_empty() && continuation.is_some() && self.cursor == continuation {
-                return Err("relay log.read cursor did not advance".into());
+                return Err(LogReadError::Other(
+                    "relay log.read cursor did not advance".into(),
+                ));
             }
             self.cursor = continuation;
             if self.cursor.is_none() && self.through.is_none() {
@@ -137,9 +156,19 @@ impl StreamReader {
                 return Ok(());
             }
             if self.cursor.is_none() {
-                return Err("the relay holds fewer entries of a stream than it reports".into());
+                if page.unsupported {
+                    return Err(LogReadError::Other(
+                        "a log entry requires a newer LastDB".into(),
+                    ));
+                }
+                return Err(LogReadError::Missing {
+                    through: None,
+                    message: "the relay holds fewer entries of a stream than it reports".into(),
+                });
             }
         }
-        Err("relay log.read returned too many empty pages".into())
+        Err(LogReadError::Other(
+            "relay log.read returned too many empty pages".into(),
+        ))
     }
 }

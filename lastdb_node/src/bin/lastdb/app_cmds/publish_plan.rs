@@ -6,11 +6,11 @@ use super::publish_check::Steps;
 use super::publish_credentials::{self, RegistryAuth, RegistryTarget};
 use super::publish_key;
 use super::publish_tarball;
+use super::publish_tarball::PublishPayload;
 use super::PublishArgs;
 use app_identity_crypto::SigningKey;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use lastdb_api::cli::app::AppPublishJson;
-use lastdb_cloud_api::registry::PublishAppRequest;
 use std::path::Path;
 
 /// Which key signs the listing.
@@ -32,8 +32,8 @@ impl PlanKey {
 /// Everything a publish needs before the first byte leaves the machine.
 pub(super) struct PublishPlan<'a> {
     pub(super) input: &'a PublishArgs,
-    /// The signed listing.
-    pub(super) payload: PublishAppRequest,
+    /// The signed release statement and its publish request.
+    pub(super) payload: PublishPayload,
     /// The exact canonical bytes the publisher signed.
     pub(super) statement: Vec<u8>,
     pub(super) target: RegistryTarget,
@@ -71,11 +71,11 @@ pub(super) fn plan_publish<'a>(
             publish_key::ci_registry_target(input, &ci_key),
             |t| format!("{} ({}), CI key from {source}", t.url, t.target_env),
         )?;
-        let mut payload =
+        let mut statement =
             build_publish_payload_steps(None, input, Some(ci_key.env.as_str()), steps)?;
         steps.step(
             "publisher_key",
-            publish_key::check_ci_key_scope(&payload, &ci_key),
+            publish_key::check_ci_key_scope(&statement, &ci_key),
             |_| {
                 format!(
                     "delegated CI key for publisher {}, scope {}",
@@ -84,15 +84,15 @@ pub(super) fn plan_publish<'a>(
                 )
             },
         )?;
-        payload.publisher_delegation = Some(ci_key.delegation.clone());
-        let statement = steps.step(
+        statement.publisher_delegation = Some(ci_key.delegation.clone());
+        let (payload, statement) = steps.step(
             "signature",
             publish_tarball::sign_publish_payload(
-                &mut payload,
+                statement,
                 &ci_key.publisher_key,
                 &ci_key.delegate_signing_key,
             ),
-            |s| format!("signed {} canonical bytes with the delegate key", s.len()),
+            |(_, s)| format!("signed {} canonical bytes with the delegate key", s.len()),
         )?;
         return Ok(PublishPlan {
             input,
@@ -102,7 +102,7 @@ pub(super) fn plan_publish<'a>(
             key: PlanKey::Ci(ci_key, source),
         });
     }
-    let mut payload = build_publish_payload_steps(Some(home), input, None, steps)?;
+    let unsigned = build_publish_payload_steps(Some(home), input, None, steps)?;
     let auth = RegistryAuth {
         env: input.env.as_deref(),
         api_key: input.api_key.as_deref(),
@@ -127,10 +127,10 @@ pub(super) fn plan_publish<'a>(
         },
     )?;
     let pub_b64 = BASE64.encode(key.verifying_key().as_bytes());
-    let statement = steps.step(
+    let (payload, statement) = steps.step(
         "signature",
-        publish_tarball::sign_publish_payload(&mut payload, &pub_b64, &key),
-        |s| format!("signed {} canonical bytes", s.len()),
+        publish_tarball::sign_publish_payload(unsigned, &pub_b64, &key),
+        |(_, s)| format!("signed {} canonical bytes", s.len()),
     )?;
     Ok(PublishPlan {
         input,
@@ -158,7 +158,13 @@ pub(super) fn send_plan(
     )?;
     let resp = crate::block_on(
         "app publish",
-        publish_credentials::post_publish(&plan.target.url, api_key, key_source, &plan.payload),
+        publish_credentials::post_publish(
+            &plan.target.url,
+            api_key,
+            key_source,
+            &plan.payload.app_id,
+            &plan.payload.request,
+        ),
     )?;
     let mut out = AppPublishJson {
         status: resp.status,

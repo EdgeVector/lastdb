@@ -80,10 +80,6 @@
       "hex": "6c61737464623a6170702d72656769737472793a7075626c69736865722d6b65793a7631",
       "utf8": "lastdb:app-registry:publisher-key:v1"
     },
-    "CONTENT_KEY_INFO": {
-      "hex": "666f6c643a636f6e74656e742d6b6579",
-      "utf8": "fold:content-key"
-    },
     "CONTENT_KEY_PROOF_KEY": {
       "hex": "5f5f636f6e74656e745f6b65795f70726f6f665f7631",
       "utf8": "__content_key_proof_v1"
@@ -91,10 +87,6 @@
     "CONTENT_KEY_PROOF_VALUE": {
       "hex": "6c61737464622d636f6e74656e742d6b65792d70726f6f662d7631",
       "utf8": "lastdb-content-key-proof-v1"
-    },
-    "CONTENT_KEY_SALT": {
-      "hex": "666f6c643a6532653a7631",
-      "utf8": "fold:e2e:v1"
     },
     "CREDENTIALS_RECOVERY_DEVICE_ID_INFO": {
       "hex": "6c61737464623a63726564656e7469616c732d7265636f766572793a6465766963652d69643a7631",
@@ -109,14 +101,6 @@
     "KEY_BLOB_NONCE": "key.blob-nonce",
     "KEY_COMPARISON_PREFIX": "kc1:",
     "KEY_COMPARISON_TAG": "lastdb-key-comparison-v2",
-    "LOCAL_FILE_REFS_AAD": {
-      "hex": "6c61737464622d6c6f63616c2d66696c652d726566732d7631",
-      "utf8": "lastdb-local-file-refs-v1"
-    },
-    "LOCAL_FILE_REFS_KEY_INFO": {
-      "hex": "6c61737464622d6c6f63616c2d66696c652d726566732d7631",
-      "utf8": "lastdb-local-file-refs-v1"
-    },
     "PERSONAL_SALT_CONTEXT": {
       "hex": "706572736f6e616c",
       "utf8": "personal"
@@ -142,13 +126,14 @@
       "hex": "6c61737464623a736368656d612d69643a763200",
       "utf8": "lastdb:schema-id:v2\u0000"
     },
-    "SHARE_LINK_PREFIX": "lastdb-read-v1.",
     "STORAGE_HASH_PREFIX": {
       "hex": "686b7c763100",
       "utf8": "hk|v1\u0000"
     },
     "STORE_BLOBS_LABEL": "store.blobs",
     "STORE_BLOCK_LABEL": "store.block",
+    "STORE_CONTENT_LABEL": "store.content",
+    "STORE_FILE_REFS_LABEL": "store.file-refs",
     "STORE_RECORDS_LABEL": "store.records"
   },
   "generated_by": "Generated from the disk_format crate by `cargo run -p disk_format --features schema --bin disk-format-manifest`. Do not edit: change the definitions under `contracts/disk_format`.",
@@ -224,8 +209,8 @@
     "SIGNED_LOG_GRANT_OPERATION_PREFIX": "operation/grant/",
     "SIGNED_LOG_MAX_KEY_BYTES": 512,
     "SIGNED_LOG_PREFIX": "signed-log:",
-    "SIGNED_LOG_SHARE_BIRTH": "share/cited/birth",
     "SIGNED_LOG_SHARE_CITED_PREFIX": "share/cited/",
+    "SIGNED_LOG_SHARE_CREATION": "share/cited/creation",
     "SIGNED_LOG_SHARE_DECIDED_PREFIX": "share/decided/",
     "SIGNED_LOG_SHARE_GRANT_PREFIX": "share/grant/",
     "SIGNED_LOG_SHARE_HEADS": "share/heads",
@@ -253,7 +238,6 @@
     "DEPENDENCY_INSTALL_LOCK_FILE": "dependency-install.lock",
     "DEPENDENCY_TRANSACTION_FILE": "dependency-transaction.json",
     "DEVELOPER_API_KEY_FILE": "developer-api-key",
-    "DEVICE_ID_FILE": "device-id",
     "DIR_MODE": 448,
     "HOME_FORMAT_FILE": "home-format",
     "HOME_LOCK_FILE": "lastdbd.lock",
@@ -266,7 +250,9 @@
     "LOGS_DIR": "logs",
     "LOG_SYNC_CLOUD_USAGE_FILE": "cloud-usage.json",
     "LOG_SYNC_CREATION_FILE": "creation.json",
+    "LOG_SYNC_DEVICE_FILE": "device-id",
     "LOG_SYNC_DIR": "log-sync",
+    "LOG_SYNC_DISABLED_FILE": "disabled",
     "LOG_SYNC_INCOMING_DIR": "incoming",
     "LOG_SYNC_PAIRING_NEW_STORES_FILE": "pairing-new-stores",
     "LOG_SYNC_PAIRING_SESSION_FILE": "pairing-session",
@@ -297,7 +283,7 @@
     "MANAGED_STEP_LOG_FILE": "last-steps.log",
     "MANAGED_VERSIONS_DIR": "versions",
     "METADATA_NEVER_INDEX_FILE": ".metadata_never_index",
-    "NATIVE_BACKUP_DEVICE_ID_FILE": ".native_backup_device_id",
+    "NATIVE_BACKUP_DEVICE_FILE": ".native_backup_device_id",
     "NATIVE_BACKUP_LOCK_FILE": ".native_backup_enrollment.lock",
     "NATIVE_BACKUP_PENDING_FILE": ".native_backup_credentials.pending",
     "NATIVE_BACKUP_REGISTRATION_FILE": ".native_backup_registration.json",
@@ -306,7 +292,7 @@
     "OPS_HISTORY_FILE_SUFFIX": ".jsonl",
     "ORIGIN_APP_FILE": "origin-app.json",
     "PREARM_READY_FILE": ".signed-initial-snapshot",
-    "PREARM_SOURCE_FRONTIER_FILE": "source-frontier",
+    "PREARM_SOURCE_HEAD_FILE": "source-frontier",
     "PREARM_STAGING_FILE": ".signed-initial-snapshot-staging",
     "PRIVATE_FILE_MODE": 384,
     "PRIVATE_LISTS_FILE": "private-lists.json",
@@ -367,12 +353,18 @@
   "manifest_version": 2,
   "schemas": {
     "AcceptedBodyRow": {
-      "description": "Canonical plaintext body sealed inside each signed log entry (`version = 1`).\n\nThe form is open: a member this build does not know is read past and the entry is applied.\nThe member is not lost: it stays in the signed frame, whose exact bytes every holder keeps\nand passes on. A `kind` this build does not know is not a member: the entry is not applied,\nand its stream waits for a build that knows the kind.",
+      "description": "Canonical plaintext body sealed inside each signed log entry (`version = 1`).\n\nA reader takes `version`, `kind` and `crit` first, before any other member:\n\n- A `version` above [`crate::versions::ACCEPTED_BODY_VERSION`] needs a newer LastDB. It is\n  not damage: the entry is not applied, and its stream waits for a build that reads it.\n- A `kind` this build does not know ([`accepted_kind`]) is read the same way.\n- `crit` lists the members a reader must understand to apply the body. A name in it that\n  this build does not read ([`accepted_member`]) is read the same way. A writer lists a new\n  member here when applying the body without it would be wrong.\n\nEvery other member is open: a member this build does not know is read past and the entry is\napplied. The member is not lost: it stays in the signed frame, whose exact bytes every\nholder keeps and passes on.",
       "properties": {
         "action": {
           "type": "string"
         },
-        "contribution": true,
+        "crit": {
+          "description": "The members a reader must understand to apply the body. Empty in every body this build\nwrites.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "definition": true,
         "definition_id": {
           "type": [
@@ -459,6 +451,20 @@
             "string",
             "null"
           ]
+        },
+        "missing": {
+          "type": "boolean"
+        },
+        "missing_at": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/ReplayStampRow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "File version targeted by a missing notice. Absent for a pre-sync file."
         },
         "name": {
           "type": [
@@ -617,17 +623,17 @@
     "AppliedDeleteRow": {
       "description": "Applied delete tombstone stored under `records/ad:<schema>:<key>`.",
       "properties": {
-        "authored_at_ms": {
+        "delete_position": {
+          "$ref": "#/schemas/PositionRow"
+        },
+        "time_ms": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
-        },
-        "delete_position": {
-          "$ref": "#/schemas/PositionRow"
         }
       },
       "required": [
-        "authored_at_ms",
+        "time_ms",
         "delete_position"
       ],
       "type": "object"
@@ -1270,6 +1276,10 @@
             "null"
           ]
         },
+        "missing": {
+          "description": "The owner confirmed this file version unavailable. Preserve its identity.",
+          "type": "boolean"
+        },
         "name": {
           "type": [
             "string",
@@ -1297,7 +1307,7 @@
         "database_id": {
           "type": "string"
         },
-        "entry_hash": {
+        "entry_id": {
           "description": "64 lowercase hex characters.",
           "type": "string"
         },
@@ -1314,6 +1324,11 @@
         "role": {
           "$ref": "#/schemas/GrantRoleRow"
         },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "until_ms": {
           "format": "uint64",
           "minimum": 0,
@@ -1321,18 +1336,13 @@
         },
         "user_hash": {
           "type": "string"
-        },
-        "writer_seq": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
         }
       },
       "required": [
         "user_hash",
         "database_id",
-        "entry_hash",
-        "writer_seq",
+        "entry_id",
+        "seq",
         "role",
         "until_ms",
         "period_ms"
@@ -1511,21 +1521,21 @@
     "LocalFileRefEntryFile": {
       "description": "One file reference row inside encrypted `<id>/data/local-file-refs.enc`.",
       "properties": {
-        "added_after_frontier": {
+        "added_after_head": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "blob_id": {
+          "type": "string"
         },
         "path": {
           "type": "string"
         },
-        "removed_after_frontier": {
+        "removed_after_head": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
-        },
-        "sha256": {
-          "type": "string"
         },
         "size_bytes": {
           "format": "uint64",
@@ -1535,7 +1545,7 @@
       },
       "required": [
         "path",
-        "sha256",
+        "blob_id",
         "size_bytes"
       ],
       "type": "object"
@@ -1567,7 +1577,7 @@
         "account_id": {
           "type": "string"
         },
-        "device_id": {
+        "cloud_device": {
           "type": "string"
         },
         "environment": {
@@ -1586,25 +1596,20 @@
         "version",
         "account_id",
         "environment",
-        "device_id",
+        "cloud_device",
         "registration_attempted"
       ],
       "type": "object"
     },
     "NodeCleanupBoundaryFile": {
-      "description": "Frontier and generation boundary inside `<id>/data/records/NODE_CLEANUP`.",
+      "description": "Head and generation boundary inside `<id>/data/records/NODE_CLEANUP`.",
       "properties": {
-        "cas_frontier": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
         "cas_generation": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "main_frontier": {
+        "cas_head": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -1613,11 +1618,16 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "main_head": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
-        "main_frontier",
-        "cas_frontier",
+        "main_head",
+        "cas_head",
         "main_generation",
         "cas_generation"
       ],
@@ -2078,9 +2088,9 @@
       "type": "object"
     },
     "PositionRow": {
-      "description": "Logical stream position (`source_stream`, `sequence`).",
+      "description": "Logical stream position (`source_stream`, `seq`).",
       "properties": {
-        "sequence": {
+        "seq": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -2091,7 +2101,7 @@
       },
       "required": [
         "source_stream",
-        "sequence"
+        "seq"
       ],
       "type": "object"
     },
@@ -2239,6 +2249,7 @@
       "description": "Read-key source in `<home>/databases/registry.json`.",
       "oneOf": [
         {
+          "description": "The node seed derives the read key (a database this node's identity created).",
           "properties": {
             "source": {
               "const": "derived",
@@ -2251,14 +2262,18 @@
           "type": "object"
         },
         {
+          "description": "A share link gave the read key.",
           "properties": {
             "key": {
+              "description": "The read key, 64 lower-case hex digits.",
               "type": "string"
             },
             "link": {
+              "description": "The share link the key came by: a share link v2 (`lastdb-read-v2.`,\n`portable_formats::share_link`). Its database, owner and key equal this row's.",
               "type": "string"
             },
             "owner": {
+              "description": "The owner's node key, 64 lower-case hex digits.",
               "type": "string"
             },
             "source": {
@@ -2277,7 +2292,7 @@
       ]
     },
     "ReplayCreationRow": {
-      "description": "First write of a record's current live epoch (`metadata/signed-replay-created:record:<hash>`)\nor live-epoch declaration stamp of a schema (`metadata/signed-replay-created:schema:<hash>` and\n`metadata/signed-replay-created:schema-decl:<hash>:<ordering_ms_hex>:<writer_seq_hex>:<stream_sha256>`,\nwith `created_by` omitted).",
+      "description": "First write of a record's current live epoch (`metadata/signed-replay-created:record:<hash>`)\nor live-epoch declaration stamp of a schema (`metadata/signed-replay-created:schema:<hash>` and\n`metadata/signed-replay-created:schema-decl:<hash>:<time_ms_hex>:<seq_hex>:<stream_sha256>`,\nwith `created_by` omitted).",
       "properties": {
         "created_by": {
           "type": "string"
@@ -2295,46 +2310,46 @@
       "additionalProperties": true,
       "description": "Last-writer replay order stamp stored under `metadata/signed-replay-{winner,file-winner,inline-winner,delete-winner,drop-winner}:...`.\n\nEquality and order are of the four known members only, in their declared order: the\nunknown members a newer build wrote are kept but never decide a winner.",
       "properties": {
-        "ordering_ms": {
+        "seq": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "writer_device": {
+        "signer": {
           "type": "string"
         },
-        "writer_key": {
+        "stream": {
           "type": "string"
         },
-        "writer_seq": {
+        "time_ms": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "ordering_ms",
-        "writer_key",
-        "writer_device",
-        "writer_seq"
+        "time_ms",
+        "signer",
+        "stream",
+        "seq"
       ],
       "type": "object"
     },
     "ReplayStreamHeadRow": {
       "description": "Replay stream head row stored under `metadata/signed-replay-head:<stream>`.",
       "properties": {
-        "frozen": {
-          "type": "boolean"
-        },
         "hash": {
           "type": "string"
         },
-        "order": {
+        "paused": {
+          "type": "boolean"
+        },
+        "seq": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "seq": {
+        "time_ms": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -2343,8 +2358,8 @@
       "required": [
         "seq",
         "hash",
-        "order",
-        "frozen"
+        "time_ms",
+        "paused"
       ],
       "type": "object"
     },
@@ -2416,7 +2431,7 @@
         "meta": {
           "$ref": "#/schemas/RecordMetadataRow"
         },
-        "ordering_ms": {
+        "time_ms": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -2502,7 +2517,7 @@
           },
           "type": "array"
         },
-        "overridden_manifest_ttl_seconds": {
+        "overridden_manifest_ttl_ms": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -2510,14 +2525,14 @@
         "source": {
           "$ref": "#/schemas/RetentionSourceRow"
         },
-        "ttl_seconds": {
+        "ttl_ms": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "ttl_seconds",
+        "ttl_ms",
         "source",
         "hash_partitions"
       ],
@@ -2642,9 +2657,7 @@
     "SchemaTypeRow": {
       "description": "The key layout of a schema.",
       "enum": [
-        "Single",
         "Hash",
-        "Range",
         "HashRange"
       ],
       "type": "string"
@@ -2652,24 +2665,24 @@
     "ShareHeadRow": {
       "description": "The newest entry of one owner device: an element of the `share/heads` row.",
       "properties": {
-        "device_id": {
+        "entry_id": {
           "description": "64 lowercase hex characters.",
           "type": "string"
         },
-        "entry_hash": {
-          "description": "64 lowercase hex characters.",
-          "type": "string"
-        },
-        "writer_seq": {
+        "seq": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "stream": {
+          "description": "64 lowercase hex characters.",
+          "type": "string"
         }
       },
       "required": [
-        "device_id",
-        "writer_seq",
-        "entry_hash"
+        "stream",
+        "seq",
+        "entry_id"
       ],
       "type": "object"
     },
@@ -2679,18 +2692,18 @@
         "body_sha256": {
           "type": "string"
         },
-        "entry_hash": {
+        "entry_id": {
           "type": "string"
         },
-        "writer_seq": {
+        "seq": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "writer_seq",
-        "entry_hash",
+        "seq",
+        "entry_id",
         "body_sha256"
       ],
       "type": "object"
@@ -2698,41 +2711,41 @@
     "ShareStubRow": {
       "description": "Cited entry stub stored under `metadata/signed-log:share/cited/<hash>`\nand `metadata/signed-log:share/grant/<grantee>/<hash>`.",
       "properties": {
-        "authored_at_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "device_id": {
-          "type": "string"
-        },
         "grant": true,
-        "lamport": {
+        "grant_time_ms": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "node_key": {
-          "type": "string"
+        "owner": {
+          "type": "boolean"
         },
         "proposal": {
           "description": "True for a member proposal: an owner write may accept it by its entry id.",
           "type": "boolean"
         },
-        "publisher": {
-          "type": "boolean"
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
-        "writer_seq": {
+        "signer": {
+          "type": "string"
+        },
+        "stream": {
+          "type": "string"
+        },
+        "time_ms": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "lamport",
-        "node_key",
-        "device_id",
-        "publisher"
+        "time_ms",
+        "signer",
+        "stream",
+        "owner"
       ],
       "type": "object"
     },
@@ -3057,7 +3070,7 @@
       "type": "object"
     },
     "SpoolEntryMetaRow": {
-      "description": "JSON header prefixed to each `accepted_entries/<sequence:020>` value.",
+      "description": "JSON header prefixed to each `accepted_entries/<seq:020>` value.",
       "properties": {
         "file_bytes": {
           "format": "uint64",
@@ -3067,14 +3080,14 @@
         "file_sha256": {
           "type": "string"
         },
-        "sequence": {
+        "seq": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "sequence",
+        "seq",
         "file_bytes"
       ],
       "type": "object"
@@ -3087,7 +3100,7 @@
           "minimum": 0,
           "type": "integer"
         },
-        "opened_frontier": {
+        "opened_head": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -3107,7 +3120,7 @@
       },
       "required": [
         "version",
-        "opened_frontier",
+        "opened_head",
         "acked",
         "snapshot_required"
       ],
@@ -3119,54 +3132,54 @@
         "database_id": {
           "type": "string"
         },
-        "device_id": {
-          "type": "string"
-        },
         "environment": {
           "type": "string"
         },
         "scope": {
           "$ref": "#/schemas/CloudScopeRow"
         },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "signer": {
+          "type": "string"
+        },
         "spool_through": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "writer_key": {
+        "stream": {
           "type": "string"
-        },
-        "writer_seq": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
         }
       },
       "required": [
         "scope",
         "environment",
         "database_id",
-        "device_id",
-        "writer_key",
-        "writer_seq",
+        "stream",
+        "signer",
+        "seq",
         "spool_through"
       ],
       "type": "object"
     },
     "StampRow": {
-      "description": "Last-writer-wins record stamp (`authored_at_ms`, `position`).",
+      "description": "Last-writer-wins record stamp (`time_ms`, `position`).",
       "properties": {
-        "authored_at_ms": {
+        "position": {
+          "$ref": "#/schemas/PositionRow"
+        },
+        "time_ms": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
-        },
-        "position": {
-          "$ref": "#/schemas/PositionRow"
         }
       },
       "required": [
-        "authored_at_ms",
+        "time_ms",
         "position"
       ],
       "type": "object"
@@ -3468,6 +3481,9 @@
     "TarballManifestEntryFile": {
       "description": "One unpacked file, directory, or symlink entry inside [`TarballManifestFile`].",
       "properties": {
+        "blob_id": {
+          "type": "string"
+        },
         "executable": {
           "type": "boolean"
         },
@@ -3475,9 +3491,6 @@
           "$ref": "#/schemas/TarballEntryKindFile"
         },
         "path": {
-          "type": "string"
-        },
-        "sha256": {
           "type": "string"
         },
         "target": {
@@ -3982,10 +3995,10 @@
         "prefix": "signed-replay-head:"
       },
       {
-        "at": "signed-log:share/cited/birth",
+        "at": "signed-log:share/cited/creation",
         "collection": "metadata",
         "group": "sync_state",
-        "prefix": "signed-log:share/cited/birth"
+        "prefix": "signed-log:share/cited/creation"
       },
       {
         "at": "signed-log:share/cited/<hash>, signed-log:share/grant/<grantee>/<hash>",
@@ -4256,8 +4269,19 @@
       "root": "home"
     },
     {
+      "at": "databases/<id>/.signed-initial-snapshot{,-staging}/local-file-refs.enc",
+      "encoding": "sealed json",
+      "root": "home",
+      "type": "LocalFileRefsCatalogFile"
+    },
+    {
       "at": "log-sync/device-id",
       "encoding": "text: 64 lowercase hex characters",
+      "root": "home"
+    },
+    {
+      "at": "log-sync/disabled",
+      "encoding": "marker",
       "root": "home"
     },
     {
@@ -4733,7 +4757,7 @@
       "root": "kv:metadata"
     },
     {
-      "at": "signed-log:share/cited/birth",
+      "at": "signed-log:share/cited/creation",
       "encoding": "bytes: the frame of a signed entry",
       "foreign": "mutation_log::SignedEntry",
       "root": "kv:metadata"
@@ -4775,8 +4799,8 @@
     },
     {
       "at": "signed-log:share/versions/<signer>:<stream>",
-      "encoding": "12 bytes: needs(6) then written_by(6), each major(2) minor(2) patch(2) big-endian",
-      "foreign": "mutation_log::SeenVersions",
+      "encoding": "2 bytes: the highest needs read, a protocol feature level, u16 big-endian",
+      "foreign": "mutation_log::FeatureLevel",
       "root": "kv:metadata"
     },
     {
@@ -4825,24 +4849,25 @@
   "versions": {
     "ACCEPTED_BODY_VERSION": 1,
     "ACCEPTED_HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d33340a",
-      "utf8": "format=34\n"
+      "hex": "666f726d61743d34340a",
+      "utf8": "format=44\n"
     },
     "APP_GRANTS_VERSION": 2,
     "AT_REST_ENC_BINARY_PREFIX": "ENB:",
     "CAS_DELETE_INTENT_VERSION": 1,
     "CHANGES_KEEP": 250000,
+    "DEFERRED_FILE_MIN_READER": 41,
     "ENVELOPE_NONCE_SIZE": 12,
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 34,
+    "HOME_FORMAT": 44,
     "HOME_FORMAT_BYTES": {
-      "hex": "7772697465723d33340a6d696e5f7265616465723d33330a",
-      "utf8": "writer=34\nmin_reader=33\n"
+      "hex": "7772697465723d34340a6d696e5f7265616465723d34300a",
+      "utf8": "writer=44\nmin_reader=40\n"
     },
     "HOME_MARKER_MAX_BYTES": 4096,
-    "HOME_MIN_READER": 33,
+    "HOME_MIN_READER": 40,
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {
       "hex": "74797065642d72616e676573",
@@ -4863,12 +4888,14 @@
     "MAX_RECORD_BYTES": 65536,
     "MAX_RECORD_FILE_BYTES": 33554403,
     "MIN_ENVELOPE_SIZE": 29,
+    "MISSING_FILE_MIN_READER": 42,
     "NATIVE_BACKUP_REGISTRATION_VERSION": 1,
     "NODE_CLEANUP_VERSION": 1,
     "PRIVATE_LISTS_VERSION": 1,
     "RECORD_PROFILE": 14,
     "RECORD_VALUE_VERSION": 3,
     "REGISTRY_FORMAT": 2,
+    "REPAIRED_FILE_MIN_READER": 44,
     "REPLAY_RECORD_HEADROOM_BYTES": 1024,
     "SHUTDOWN_FLUSH_READY_VERSION": 1,
     "SPOOL_STATE_VERSION": 2,

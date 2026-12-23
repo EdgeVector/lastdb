@@ -10,7 +10,7 @@ use super::admin_routes::require_owner;
 use super::reply::HostError;
 use crate::host::Host;
 
-/// `POST /api/v1/backup/snapshot {"database": "personal"}` asks for a snapshot of the
+/// `POST /api/v2/backup/snapshot {"database": "personal"}` asks for a snapshot of the
 /// personal database now, or of a shared database this node owns when `database` is
 /// its id, and returns the nonce of the request. `GET` with that nonce (and the same
 /// `database`, the personal database by default) reports whether it is done. With `"sweep": true` the request is for a
@@ -32,13 +32,8 @@ pub(super) fn snapshot_status(
             )
             .into());
         }
-        return crate::log_sync::sweep_status(
-            host,
-            database.as_deref(),
-            &nonce,
-            ctx.user_id.clone(),
-        )
-        .map_err(|e| HostError::new(lastdb_api::ErrorCode::Busy, e).into());
+        return crate::log_sync::sweep_status(host, database.as_deref(), &nonce)
+            .map_err(|e| HostError::new(lastdb_api::ErrorCode::Busy, e).into());
     }
     let nonce = query.nonce.unwrap_or_default();
     if nonce.is_empty() {
@@ -48,25 +43,31 @@ pub(super) fn snapshot_status(
         )
         .into());
     }
-    crate::log_sync::snapshot_status(host, database.as_deref(), &nonce, ctx.user_id.clone())
+    crate::log_sync::snapshot_status(host, database.as_deref(), &nonce)
         .map_err(|e| HostError::new(lastdb_api::ErrorCode::Busy, e).into())
 }
 
-/// `POST /api/v1/backup/snapshot`.
+/// `POST /api/v2/backup/snapshot`.
 pub(super) async fn snapshot_request(
     body: BackupSnapshotRequest,
     ctx: &AccessContext,
     host: &Host,
 ) -> Result<BackupSnapshotPostReply, Error> {
     require_owner(ctx, "backup snapshot is owner-only")?;
-    Ok(backup_snapshot_post(body, ctx, host).await?)
+    Ok(backup_snapshot_post(body, host).await?)
 }
 
 async fn backup_snapshot_post(
     body: BackupSnapshotRequest,
-    ctx: &AccessContext,
     host: &Host,
 ) -> Result<BackupSnapshotPostReply, HostError> {
+    if !crate::cloud::sync_enabled(&host.home) {
+        return Err(HostError::new(
+            lastdb_api::ErrorCode::InvalidRequest,
+            "Cloud sync is off. Run 'lastdb cloud sync on' before requesting a snapshot or sweep.",
+        ));
+    }
+    host.require_relay_database_management()?;
     if body.sweep && body.erase_old_backup {
         return Err(HostError::new(
             lastdb_api::ErrorCode::InvalidRequest,
@@ -84,9 +85,7 @@ async fn backup_snapshot_post(
             .await
             .map_err(|e| HostError::new(lastdb_api::ErrorCode::Conflict, e))?;
         return Ok(BackupSnapshotPostReply {
-            ok: true,
-            user_hash: ctx.user_id.clone(),
-            database_id,
+            database: database_id,
             nonce: String::new(),
         });
     }
@@ -108,9 +107,7 @@ async fn backup_snapshot_post(
     })?;
     crate::log_sync::wake_retry_now();
     Ok(BackupSnapshotPostReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
-        database_id,
+        database: database_id,
         nonce,
     })
 }
@@ -121,9 +118,5 @@ pub(super) fn cloud_wake(ctx: &AccessContext, host: &Host) -> Result<CloudWakeRe
         .cloud_sync
         .wake_or_restart_if_uncaptured(host, host.has_open_uncaptured_owned());
     crate::log_sync::wake_retry_now();
-    Ok(CloudWakeReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
-        restarting,
-    })
+    Ok(CloudWakeReply { restarting })
 }

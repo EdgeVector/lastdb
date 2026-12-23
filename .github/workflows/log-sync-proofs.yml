@@ -61,7 +61,7 @@ jobs:
           workflow_path="${WORKFLOW_REF#"$GITHUB_REPOSITORY/"}"
           workflow_path="${workflow_path%@*}"
           # The source files the proofs depend on. Workflow self-changes are selected below.
-          proofs='^(Cargo\.(toml|lock)|\.cargo/config\.toml|rust-toolchain\.toml)$|^(scripts/dev/|scripts/one-time/|lastdb_node/src/bin/lastdb/home/|docs/home-format-change\.md$|lastdb_app_client/|lastdb_app_sdk/|scripts/operations/app_client_proof\.py$|scripts/operations/app_dependencies_install[^/]*\.py$|scripts/operations/ts_sdk_proof\.(py|mjs)$|docs/develop-app\.md$|examples/|scripts/operations/example_apps_proof\.py$|scripts/operations/dev_(org|session)_[a-z_]*\.py$|contracts/|relay_transfer/|reference_relay/|relay_probe/|lastdb_ffi/|shared_record/|app_identity_crypto/|vendor/laststore/|scripts/relay_proofs/|scripts/operations/personal_[^/]*$|scripts/operations/(snapshot_restore_proof|pause_resume_proof|pause_resume_steps|pause_resume_needs|pause_resume_relay|frame_tool|pairing_proof|pairing_ffi_proof|shared_database_proof|shared_proof_[^/]*|proof_catch_up_trail|macos_soft_restart_proof|grant_renewal_proof|personal_database_proof|daily_dev_recovery_sharing|personal_proof_[^/]*|existing_home_proof|home_copy|home_copy_proof|home_copy_strict|home_copy_members_proof|home_move_proof|upgrade_stable|upgrade_proof|upgrade_cross_format|upgrade_format_proof|marked_field_proof|key_change_proof|record_runs|record_ops|record_app_api_calls)\.py$|scripts/release/(stable_place|launchd_labels|node_updater_host|node_updater_cleanup)\.py$|schema_service/crates/(core|schema_types)/|lastdb_node/src/exec\.rs$|lastdb_node/src/exec/(backup_routes|budget|reply|store_errors|store_contract|wire|schema_routes|schema_names|key_states|alternate_index_route|app_data|app_bindings(_ext)?|mutation|uds_server|uds_conn|route_body|status_reply|calling_app|prepare_stop_routes|declared_members|schema_declare/[^/]*)\.rs$|lastdb_node/src/exec/query/|fold_db/crates/core/src/fold_db_core/(mod\.rs$|key_fill\.rs$|file_paths\.rs$|query/)|lastdb_node/src/exec/app_api/|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/observability/|fold_db/crates/core/Cargo\.toml$|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup|storage/disk_cleanup)/|fold_db/crates/core/src/(db_operations/mod|db_operations/schema_store|db_operations/record_store|db_operations/snapshot|storage/mod|storage/format|storage/local_file_ref|storage/error)(\.rs$|/)|fold_db/crates/core/src/(access|crypto|lib|platform|resident)\.rs$|fold_db/crates/core/(src/crypto|examples)/|lastdb_node/(Cargo\.toml|build\.rs|environments\.json)$|lastdb_node/src/log_sync/|lastdb_node/src/database_author/|lastdb_node/src/lastdb_uds/|lastdb_node/src/cloud_backup_client/|lastdb_node/src/share_invitation/|lastdb_node/src/(lib|version|main|net_error|shutdown|soft_restart|prepare_stop|snapshot_move|accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_creation|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|jobs|mailbox|offline_home|pairing|pairing_stores|profile|share_link)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned|write_status)\.rs$|lastdb_node/src/bin/lastdb\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cli_errors|cloud_cmds|snapshot_line|usage_line|share_cmds|dev|app_databases|app_run(_bind)?|uds_client|record_cmds|status_lines|ops_cmds|alternate_index_cmd|pair_cmds)(\.rs$|/)|lastdb_node/src/bin/lastdb/(app_sandbox(_paths)?|identity_cmds|launchd_labels|mailbox_cmds|origin_app|setup|telemetry_cmds)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/bin/lastdb/upgrade/|lastdb_node/src/exec/admin_routes\.rs$|lastdb_node/src/bin/lastdb/(app_cmds(\.rs$|/)|app_registry_index/))|lastdb_node/src/usage(\.rs$|/)|lastdb_node/src/bin/lastdb/usage_ping\.rs$|lastdb_node/src/bin/lastdb_cli\.rs$|lastdb_node/src/bin/lastdbd_main\.rs$|lastdb_node/src/embedded/|lastdb_node/src/in_process\.rs$'
+          proofs='^(Cargo\.(toml|lock)|\.cargo/config\.toml|rust-toolchain\.toml)$|^(scripts/dev/|scripts/one-time/|lastdb_node/src/bin/lastdb/home/|docs/home-format-change\.md$|lastdb_app_client/|lastdb_app_sdk/|scripts/operations/app_client_proof\.py$|scripts/operations/app_dependencies_install[^/]*\.py$|scripts/operations/ts_sdk_proof\.(py|mjs)$|docs/develop-app\.md$|examples/|scripts/operations/example_apps_proof\.py$|scripts/operations/dev_(org|session)_[a-z_]*\.py$|contracts/|cloud_log_storage/|relay_transfer/|reference_relay/|relay_probe/|lastdb_ffi/|shared_record/|app_identity_crypto/|vendor/laststore/|scripts/relay_proofs/|scripts/operations/personal_[^/]*$|scripts/operations/(snapshot_restore_proof|pause_resume_proof|pause_resume_steps|pause_resume_needs|pause_resume_relay|frame_tool|pairing_proof|pairing_ffi_proof|shared_database_proof|shared_proof_[^/]*|proof_catch_up_trail|macos_soft_restart_proof|grant_renewal_proof|personal_database_proof|daily_dev_recovery_sharing|personal_proof_[^/]*|existing_home_proof|home_copy|home_copy_proof|home_copy_strict|home_copy_members_proof|home_move_(proof|contents|prod)|upgrade_stable|upgrade_proof|upgrade_cross_format|upgrade_format_proof|marked_field_proof|key_change_proof|record_runs|record_ops|record_app_api_calls)\.py$|scripts/release/(stable_place|launchd_labels|node_updater_host|node_updater_cleanup)\.py$|schema_service/crates/(core|schema_types)/|lastdb_node/src/exec\.rs$|lastdb_node/src/exec/(ephemeral_r2|restored_read|backup_routes|budget|reply|store_errors|store_contract|wire|schema_routes|schema_names|key_states|alternate_index_route|app_data|app_bindings(_ext)?|mutation|uds_server|uds_conn|route_body|status_reply|calling_app|prepare_stop_routes|declared_members|schema_declare/[^/]*)\.rs$|lastdb_node/src/exec/query/|fold_db/crates/core/src/fold_db_core/(mod\.rs$|key_fill\.rs$|file_paths\.rs$|query/)|lastdb_node/src/exec/app_api/|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/observability/|fold_db/crates/core/Cargo\.toml$|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup|storage/disk_cleanup)/|fold_db/crates/core/src/(db_operations/mod|db_operations/schema_store|db_operations/record_store|db_operations/snapshot|storage/mod|storage/format|storage/local_file_ref|storage/error)(\.rs$|/)|fold_db/crates/core/src/(access|crypto|lib|platform|resident)\.rs$|fold_db/crates/core/(src/crypto|examples)/|lastdb_node/(Cargo\.toml|build\.rs|environments\.json)$|lastdb_node/src/log_sync/|lastdb_node/src/database_author/|lastdb_node/src/lastdb_uds/|lastdb_node/src/cloud_backup_client/|lastdb_node/src/share_invitation/|lastdb_node/src/(lib|version|main|net_error|shutdown|soft_restart|prepare_stop|snapshot_move|accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_creation|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|jobs|mailbox|offline_home|pairing|pairing_stores|profile|share_link)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned|write_status)\.rs$|lastdb_node/src/bin/lastdb\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|payment_warning|cli_defs|cli_errors|cloud_cmds|snapshot_line|usage_line|share_cmds|dev|app_databases|app_run(_bind)?|uds_client|mcp|record_cmds|status_lines|ops_cmds|alternate_index_cmd|pair_cmds)(\.rs$|/)|lastdb_node/src/bin/lastdb/(app_sandbox(_paths)?|identity_cmds|launchd_labels|mailbox_cmds|origin_app|setup|telemetry_cmds)(\.rs$|/)|lastdb_node/src/bin/(log_sync_relay_timeout_probe|direct_r2_restore_proof|direct_r2_genesis_proof)\.rs$|lastdb_node/src/bin/lastdb/upgrade/|lastdb_node/src/exec/(admin_routes|db_routes)\.rs$|lastdb_node/src/bin/lastdb/(app_cmds(\.rs$|/)|app_registry_index/))|lastdb_node/src/usage(\.rs$|/)|lastdb_node/src/bin/lastdb/usage_ping\.rs$|lastdb_node/src/bin/lastdb_cli\.rs$|lastdb_node/src/bin/lastdbd_(main|sync)\.rs$|lastdb_node/src/embedded/|lastdb_node/src/in_process\.rs$'
           # Dispatch runs the reference proofs without a path filter.
           run=true
           base=""
@@ -113,12 +113,14 @@ jobs:
           cargo build --locked -p relay_protocol --features frame-tool --bin frame-tool
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
       - name: Publisher, two writers and a reader on real nodes
+        env:
+          LASTDB_HOSTED_LOG_PUT: "1"
         run: |
           set -euo pipefail
           OUT="${RUNNER_TEMP}/shared-nodes"
           mkdir -p "$OUT"
           ./target/debug/reference_relay --listen 127.0.0.1:0 --data-dir "$OUT/relay-data" \
-            > "$OUT/relay.addr" 2> "$OUT/relay.stderr" &
+            --hosted-log-put > "$OUT/relay.addr" 2> "$OUT/relay.stderr" &
           RELAY_PID=$!
           trap 'kill "$RELAY_PID" 2>/dev/null || true' EXIT
           for _ in $(seq 1 100); do
@@ -265,8 +267,7 @@ jobs:
         part: [devices, uplink, load, keys]
     env:
       CARGO_BUILD_JOBS: "2"
-      # Writes of the scale step (part `load`). A second device applies about 24 entries a second on
-      # this runner, so 10,000 is what fits a job of under ten minutes; 20,000 took 14 minutes.
+      # Keep the full scale run on the same homes through snapshot restore and reconciliation.
       PROOF_SCALE_WRITES: "10000"
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
@@ -278,14 +279,23 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part != 'load' }}
       - name: Build reference_relay, lastdbd and lastdb
+        env:
+          MATRIX_PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
-          cargo build --locked -p reference_relay --bin reference_relay --bin entry_audit
+          # The load job signs and verifies thousands of entries. Optimize only its
+          # signature dependencies and leave the shared dev cache to the other jobs.
+          flags=()
+          if [[ "$MATRIX_PART" == load ]]; then
+            flags+=(--config profile.dev.package.curve25519-dalek.opt-level=3
+                    --config profile.dev.package.ed25519-dalek.opt-level=3)
+          fi
+          cargo build --locked "${flags[@]}" -p reference_relay --bin reference_relay --bin entry_audit
           # The program the proof scripts read and sign frames with (scripts/operations/frame_tool.py).
-          cargo build --locked -p relay_protocol --features frame-tool --bin frame-tool
-          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+          cargo build --locked "${flags[@]}" -p relay_protocol --features frame-tool --bin frame-tool
+          cargo build --locked "${flags[@]}" -p lastdb_node --bin lastdb --bin lastdbd
       - name: The part ${{ matrix.part }} of the proof on real nodes and a reference relay
         env:
           MATRIX_PART: ${{ matrix.part }}
@@ -443,6 +453,14 @@ jobs:
           python3 scripts/operations/home_copy_proof.py \
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-bin "$PWD/target/debug/reference_relay" \
+            --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
+      - name: An API 5 home is copied and verified on a fresh home of the build under test
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/home-copy-api5"
+          mkdir -p "$OUT"
+          python3 scripts/operations/home_copy_api5_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
       # Move day of the unified protocol (step 8): a home of each old-protocol build the owner's homes run
       # (stable 0.23.104, the alpha install; the pinned nightly, the primary) moves to a fresh home of the
@@ -625,13 +643,16 @@ jobs:
           proof=scripts/operations/dev_session_quickstart.py
           key="$RUNNER_TEMP/quickstart-index-key"
           default_index="$RUNNER_TEMP/dependency-default-index"
+          node_index="$RUNNER_TEMP/quickstart-node-index"
           config=lastdb_node/environments.json
           backup="$RUNNER_TEMP/quickstart-original-environments.json"
           cp "$config" "$backup"
           trap 'cp "$backup" "$config"' EXIT
-          # Rebuild a CI-only CLI and daemon with a signed local default catalog.
+          # Rebuild a CI-only CLI and daemon with a signed local default catalog
+          # and a local node/v2 tree (PROD /node/v2 is empty until a list publish).
           # Managed installs still run the production-style trust and signature checks.
-          "$python" "$proof" --catalog-key "$key" --default-index "$default_index" --configure "$config"
+          "$python" "$proof" --catalog-key "$key" --default-index "$default_index" \
+            --node-index "$node_index" --configure "$config"
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
           cp "$backup" "$config"
       - name: Follow the developer guide and install the signed local listing
@@ -669,8 +690,12 @@ jobs:
           if [[ -d "$RUNNER_TEMP/dependency-default-index" ]]; then
             rm -r "$RUNNER_TEMP/dependency-default-index" || cleanup_rc=1
           fi
+          if [[ -d "$RUNNER_TEMP/quickstart-node-index" ]]; then
+            rm -r "$RUNNER_TEMP/quickstart-node-index" || cleanup_rc=1
+          fi
           test ! -e "$RUNNER_TEMP/quickstart-index-key" || cleanup_rc=1
           test ! -e "$RUNNER_TEMP/dependency-default-index" || cleanup_rc=1
+          test ! -e "$RUNNER_TEMP/quickstart-node-index" || cleanup_rc=1
           exit "$cleanup_rc"
 
   pairing_proof:
@@ -916,7 +941,7 @@ jobs:
           {
             echo "## Pause and resume at an entry a build does not understand"
             echo "Source: $GITHUB_SHA"
-            echo "A node of the normal build receives an entry of a label only the proof build knows. It keeps the frame, applies nothing at or after it on that stream, says \`needs_upgrade\` with the label in \`/api/v1/status\` and \`lastdb status\`, reads locally, refuses every local write with the error \`needs_upgrade\` that names the label, and publishes no snapshot and sends no trim. Its home then starts on the proof build, reads on with no repair step and writes again. Part owner: the entry is on a stream of the owner and the whole database waits. Part member: the entry is on a member's stream and only that stream waits and local writes go on. Part needs: the entry is of a label every build knows and its header says it needs a newer LastDB (the proof build is one minor version above the normal build); the node says the version the entry needs and its own in the status, in \`lastdb status\` and in the refusal of a write, shows the versions it saw on each stream, and resumes on the build of that version."
+            echo "A node of the normal build receives an entry of a label only the proof build knows. It keeps the frame, applies nothing at or after it on that stream, says \`needs_upgrade\` with the label in \`/api/v2/status\` and \`lastdb status\`, reads locally, refuses every local write with the error \`needs_upgrade\` that names the label, and publishes no snapshot and sends no trim. Its home then starts on the proof build, reads on with no repair step and writes again. Part owner: the entry is on a stream of the owner and the whole database waits. Part member: the entry is on a member's stream and only that stream waits and local writes go on. Part needs: the entry is of a label every build knows and its header says it needs a newer LastDB (the proof build is one minor version above the normal build); the node says the version the entry needs and its own in the status, in \`lastdb status\` and in the refusal of a write, shows the versions it saw on each stream, and resumes on the build of that version."
             for part in owner member needs; do
               if [[ -f "${RUNNER_TEMP}/pause-resume/$part/nodes/summary.json" ]]; then
                 echo "### Part $part"

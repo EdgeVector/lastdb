@@ -7,7 +7,7 @@ import threading
 import time
 
 from node import save
-from workload import Workload, read_request, seed_request, read_rows, validate_read, write_request
+from workload import Workload, read_request, seed_schema, read_rows, validate_read, write_request
 
 PROFILES = {
     "standard": {"records": 512, "rounds": 3, "idle_seconds": 1},
@@ -130,7 +130,7 @@ class GrowthWorkload:
                 "compacted_allocated_disk_bytes": after["database"]["allocated_bytes"], "compaction": receipt}
 
     def seed(self):
-        self.node.call("/api/schemas/seed-system", seed_request())
+        seed_schema(self.node)
         self.write(0, self.live_records, "growth-seed", True)
 
     def measure(self, case):
@@ -184,7 +184,7 @@ class GrowthWorkload:
                         [s["memory_bytes"] for s in self.samples] + idle)
                     save(self.output / "growth.json", self.cases)
                     print(json.dumps({"growth_case": case, **self.cases[case]["metrics"]}), flush=True)
-                native, _, _ = self.node.call("/api/db/native-status")
+                native, _, _ = self.node.call("/api/db/storage")
                 save(self.output / "native-status.json", native)
                 if native["native_disk"].get("writer_failed") is not False:
                     raise RuntimeError("The growth benchmark ended with an unhealthy writer")

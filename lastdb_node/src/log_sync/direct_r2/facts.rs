@@ -1,0 +1,98 @@
+//! Evidence for one registration or one completed snapshot. The service
+//! orders these facts and publishes the discovery objects.
+
+use app_identity_crypto::{hex_lower, SigningKey, VerifyingKey};
+use cloud_log_storage::{seal_object, sign_metadata, LatestSnapshot, ObjectKey, RegisteredStream};
+use relay_protocol::{is_hex64, MANIFEST_LIMIT};
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WriterProof {
+    pub creation_id: String,
+    pub generation: String,
+    pub writer: RegisteredStream,
+}
+
+impl WriterProof {
+    pub(super) fn validate(&self, owner: &VerifyingKey) -> Result<(), String> {
+        if !is_hex64(&self.creation_id)
+            || !is_hex64(&self.generation)
+            || !is_hex64(&self.writer.stream)
+            || self.writer.signer != hex_lower(&owner.to_bytes())
+            || self.writer.first_mutation_seq == 0
+        {
+            return Err("invalid direct R2 writer proof".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SnapshotProof {
+    pub database_id: String,
+    pub latest: LatestSnapshot,
+}
+
+impl SnapshotProof {
+    pub(super) fn validate(&self, path: &ObjectKey) -> Result<(), String> {
+        self.latest.validate()?;
+        if !is_hex64(&self.database_id)
+            || !path
+                .as_str()
+                .ends_with(&format!("/d/{}/latest", self.database_id))
+            || self.latest.manifest_bytes > MANIFEST_LIMIT
+        {
+            return Err("invalid direct R2 snapshot proof".into());
+        }
+        Ok(())
+    }
+}
+
+fn seal(
+    path: &ObjectKey,
+    signer: &SigningKey,
+    key: &[u8; 32],
+    proof: &impl Serialize,
+) -> Result<Vec<u8>, String> {
+    let signed =
+        sign_metadata(path, signer, proof).map_err(|_| "cannot sign direct R2 owner evidence")?;
+    seal_object(path, key, &signed, rand::random())
+        .map_err(|_| "cannot seal direct R2 owner evidence".into())
+}
+
+pub(in crate::log_sync) fn seal_registration(
+    signer: &SigningKey,
+    key: &[u8; 32],
+    locator: &str,
+    database: &str,
+    creation: &str,
+    generation: &str,
+    writer: &RegisteredStream,
+) -> Result<Vec<u8>, String> {
+    let path = ObjectKey::streams(locator, database)?;
+    let proof = WriterProof {
+        creation_id: creation.to_owned(),
+        generation: generation.to_owned(),
+        writer: writer.clone(),
+    };
+    proof.validate(&signer.verifying_key())?;
+    seal(&path, signer, key, &proof)
+}
+
+pub(in crate::log_sync) fn seal_snapshot(
+    signer: &SigningKey,
+    key: &[u8; 32],
+    locator: &str,
+    database: &str,
+    latest: &LatestSnapshot,
+) -> Result<Vec<u8>, String> {
+    let path = ObjectKey::latest(locator, database)?;
+    let proof = SnapshotProof {
+        database_id: database.to_owned(),
+        latest: latest.clone(),
+    };
+    proof.validate(&path)?;
+    seal(&path, signer, key, &proof)
+}

@@ -8,7 +8,7 @@
 use super::creator::MergedEntry;
 use super::saved_fields::{as_mutation, has_file, resolve_saved_inline, saved_from_mutation};
 use super::{slots_of, MutationManager};
-use crate::schema::types::{Mutation, MutationType, Schema};
+use crate::schema::types::{FileWrite, Mutation, MutationType, Schema};
 use crate::schema::{SchemaError, SchemaState};
 use crate::storage::disk_pack::transaction;
 use crate::storage::format::metadata::{ReplayStamp, ReplayTarget, FILE_SLOT, INLINE_SLOT};
@@ -49,6 +49,11 @@ impl MutationManager {
             let Some(address) = self.replay_compatible_address(&schema_def, mutation) else {
                 return Ok(true);
             };
+            if mutation.missing_notice {
+                return self
+                    .repair_superseded(&address, mutation.missing_at.as_ref(), stamp)
+                    .await;
+            }
             let target = ReplayTarget::Record(&address);
             if metadata
                 .replay_winner(target)
@@ -92,7 +97,7 @@ impl MutationManager {
     /// Apply the record write of an entry of another device, in the caller's replay scope.
     ///
     /// The writer of the record is `mutation.writer` when the caller sets it, and
-    /// the signer of the entry (`stamp.writer_key`) otherwise. A member replica sets
+    /// the signer of the entry (`stamp.signer`) otherwise. A member replica sets
     /// it to the proposer an owner entry incorporates, so `created_by` names the
     /// proposer as it does in the owner's store. A personal entry leaves it unset.
     pub async fn merge_replay_record(
@@ -130,7 +135,31 @@ impl MutationManager {
         stamp: &ReplayStamp,
     ) -> Result<(), SchemaError> {
         let metadata = self.db_ops.metadata();
-        mutation.imported_written_at = Some(stamp.ordering_ms.saturating_mul(1_000_000));
+        if let Some(write @ FileWrite::Deferred(file)) = &mutation.file_write {
+            if !self.db_ops.records().format.admits_deferred(write)
+                || !file.matches_position(&stamp.file_source().map_err(SchemaError::InvalidData)?)
+                || mutation.file.as_ref() != Some(file.marker())
+                || matches!(
+                    mutation.mutation_type,
+                    MutationType::Delete | MutationType::Purge
+                )
+            {
+                return Err(SchemaError::InvalidData(
+                    "deferred attachment does not match its replay entry".into(),
+                ));
+            }
+        }
+        if mutation.missing_notice {
+            return self
+                .apply_missing_notice(schema, address, mutation, stamp)
+                .await;
+        }
+        let file_stamp = stamp;
+        let ordinary = stamp
+            .has_repair_source()
+            .then(|| stamp.without_repair_source());
+        let stamp = ordinary.as_ref().unwrap_or(stamp);
+        mutation.imported_written_at = Some(stamp.time_ms.saturating_mul(1_000_000));
         let target = ReplayTarget::Record(address);
         let slots = slots_of(&mutation);
         let deletes = matches!(
@@ -140,7 +169,7 @@ impl MutationManager {
         let creator = mutation
             .writer
             .clone()
-            .unwrap_or_else(|| stamp.writer_key.clone());
+            .unwrap_or_else(|| stamp.signer.clone());
         let preimage = self.replay_preimage(address).await?;
         let is_live = preimage
             .as_deref()
@@ -173,7 +202,7 @@ impl MutationManager {
         };
         if parts.file {
             metadata
-                .accept_replay_slot(target, FILE_SLOT, stamp)
+                .accept_replay_slot(target, FILE_SLOT, file_stamp)
                 .await?;
         }
         if parts.inline {
@@ -221,7 +250,7 @@ impl MutationManager {
             if deletes {
                 metadata.stage_saved_replay_fields(address, None).await?;
                 return self
-                    .apply_replay_record(schema, mutation, &stamp.writer_key)
+                    .apply_replay_record(schema, mutation, &stamp.signer)
                     .await;
             }
             let before = self.replay_preimage(address).await?;
@@ -240,12 +269,12 @@ impl MutationManager {
                 let mut removal = as_mutation(&schema.name, live.key.clone(), None);
                 removal.imported_written_at = mutation.imported_written_at;
                 return self
-                    .apply_replay_record(schema, removal, &stamp.writer_key)
+                    .apply_replay_record(schema, removal, &stamp.signer)
                     .await;
             }
             metadata.stage_saved_replay_fields(address, None).await?;
         }
-        self.apply_replay_record(schema, mutation, &stamp.writer_key)
+        self.apply_replay_record(schema, mutation, &stamp.signer)
             .await
     }
 }

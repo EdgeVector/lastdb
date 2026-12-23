@@ -1,7 +1,8 @@
 name: Node release rollout
 
 # Hourly: raise the rollout percentage of active stable entries (10 -> 50 after 24 hours,
-# -> 100 after 48 hours). It writes only when a percentage changes.
+# -> 100 after 48 hours), and re-sign every list whose 30-day validity has less than 14 days
+# left (node/v2 lists carry a required expires_at). It writes only when one of those is due.
 # A manual dispatch with full_version also takes that one stable version to 100 at once.
 on:
   schedule:
@@ -18,6 +19,26 @@ permissions:
   contents: read
 
 jobs:
+  recover:
+    name: Recover qualified stable completion
+    if: github.repository == 'EdgeVector/lastdb' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: native-stable-recovery
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Reconcile qualified tap publication with its original native run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release/stable_recover.py
+
   advance:
     name: Advance the stable rollout in ${{ matrix.env }}
     if: github.repository == 'EdgeVector/lastdb' && github.ref == 'refs/heads/main'
@@ -74,16 +95,48 @@ jobs:
         env:
           ENV_NAME: ${{ matrix.env }}
           LASTDB_DEV_ENVIRONMENTS_JSON: ${{ matrix.env == 'dev' && secrets.LASTDB_DEV_ENVIRONMENTS_JSON || '' }}
+          NODE_LIST_BUCKET: ${{ vars.NODE_LIST_BUCKET }}
           FULL_VERSION: ${{ inputs.full_version || '' }}
         run: |
           set -euo pipefail
           args=(advance --env "$ENV_NAME")
           if [ -n "$FULL_VERSION" ]; then args+=(--full "$FULL_VERSION"); fi
           python3 scripts/release/node_list.py "${args[@]}"
+      - name: Re-sign lists that expire soon
+        if: steps.pending.outputs.pending == 'true'
+        env:
+          ENV_NAME: ${{ matrix.env }}
+          LASTDB_DEV_ENVIRONMENTS_JSON: ${{ matrix.env == 'dev' && secrets.LASTDB_DEV_ENVIRONMENTS_JSON || '' }}
+          NODE_LIST_BUCKET: ${{ vars.NODE_LIST_BUCKET }}
+        run: python3 scripts/release/node_list.py refresh --env "$ENV_NAME"
+
+  delivery:
+    name: Verify complete stable delivery
+    needs: [recover, advance]
+    if: github.repository == 'EdgeVector/lastdb' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install --quiet cryptography==46.0.3
+      - name: Verify complete stable delivery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
+        run: python3 scripts/release/stable_delivery.py
 
   notify:
     name: Notify on failure
-    needs: [advance]
+    needs: [recover, advance, delivery]
     if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     permissions:
       contents: read
@@ -91,4 +144,4 @@ jobs:
     uses: ./.github/workflows/notify-scheduled-failure.yml
     with:
       workflow_file: node-rollout.yml
-      job_results: ${{ needs.advance.result }}
+      job_results: ${{ needs.recover.result }} ${{ needs.advance.result }} ${{ needs.delivery.result }}

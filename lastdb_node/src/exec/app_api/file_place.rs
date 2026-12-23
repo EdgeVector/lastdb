@@ -1,8 +1,8 @@
 //! Where a record's file is on this device and the bytes of any inline file,
-//! for one `/app/v5/read` reply.
+//! for one `/app/v6/read` reply.
 //!
 //! Reporting `local` does not create a file. Asking for `path` writes a file
-//! only when LastDB holds the bytes: into the calling app's data folder, or
+//! only after verifying the bytes, into the calling app's data folder or
 //! into the folder the owner named with `file_dir`. An `inline_file` is fetched
 //! along with the record as standard base64 `data` and is not written to disk.
 
@@ -48,11 +48,11 @@ pub(super) async fn attach(
     for (meta, record) in metadata.iter().zip(records.iter_mut()) {
         let key = KeyValue::new(record.key.hash.clone(), record.key.range.clone());
         if let Some(file) = record.file.as_mut() {
-            let hash = meta
+            let marker = meta
                 .as_ref()
                 .and_then(|m| m.file.as_ref())
-                .map_or("", |marker| marker.sha256.as_str());
-            place_one(host, &canonical, &folders, &key, hash, file).await?;
+                .ok_or_else(|| HostError::internal("record file marker is missing"))?;
+            place_one(host, &canonical, &folders, &key, marker, file).await?;
         }
         if let Some(inline) = record.inline_file.as_mut() {
             attach_inline(host, &canonical, &key, inline).await?;
@@ -70,7 +70,7 @@ async fn attach_inline(
     let Some(file) = host.records()?.record_inline_file(schema, key).await? else {
         return Err(HostError::internal("inline file is missing for record"));
     };
-    if file.marker.sha256 != inline.sha256 || file.marker.size_bytes != inline.size {
+    if file.marker.sha256 != inline.blob_id || file.marker.size_bytes != inline.size {
         return Err(HostError::internal(
             "inline file differs from its record marker",
         ));
@@ -84,51 +84,87 @@ async fn place_one(
     schema: &str,
     folders: &Folders<'_>,
     key: &KeyValue,
-    hash: &str,
+    expected: &FileMarker,
     file: &mut FileInfo,
 ) -> Result<(), HostError> {
-    match host.records()?.record_file_local_path(schema, key).await? {
-        Some(local) if local.intact => {
-            set_here(file, &local.path, folders.with_paths);
-            Ok(())
+    let store = host.records()?;
+    let local = store.record_file_local_path(schema, key).await?;
+    if !folders.with_paths && !expected.missing {
+        if let Some(link) = &local {
+            if link.intact {
+                set_here(file, &link.path, false);
+            }
+            return Ok(());
         }
-        Some(local) if folders.with_paths => Err(HostError::new(
-            lastdb_api::ErrorCode::NotFound,
-            format!(
-                "the file of this record is missing or changed at {}",
-                local.path.display()
-            ),
-        )),
-        Some(_) => Ok(()),
-        None => place_owned(host, schema, folders, key, hash, file).await,
     }
-}
-
-async fn place_owned(
-    host: &Host,
-    schema: &str,
-    folders: &Folders<'_>,
-    key: &KeyValue,
-    hash: &str,
-    file: &mut FileInfo,
-) -> Result<(), HostError> {
     let size = file.size;
     if let Some(dir) = folders.owner {
         super::owner_file::confirm(dir)?;
     }
-    if let Some(path) = already(folders, &host.home, hash, size) {
+    if let Some(path) = already(folders, &host.home, &expected.sha256, size) {
         set_here(file, &path, folders.with_paths);
         return Ok(());
     }
     if !folders.with_paths {
         return Ok(());
     }
-    let Some((marker, bytes)) = host.records()?.record_file_owned_bytes(schema, key).await? else {
-        file.path = Some(None);
+    let read = crate::log_sync::read_attachment(
+        host,
+        &host.active_database_id(),
+        &store,
+        schema,
+        key,
+        Some(expected),
+        folders.with_paths && (folders.app.is_some() || folders.owner.is_some()),
+    )
+    .await
+    .map_err(HostError::internal)?;
+    let Some((marker, bytes, linked)) = read else {
+        if local.is_some() && !expected.missing {
+            return Err(HostError::new(
+                lastdb_api::ErrorCode::NotFound,
+                "the linked file is missing or changed",
+            ));
+        }
+        file.path = folders.with_paths.then_some(None);
         return Ok(());
     };
-    if !bytes_match(&marker, &bytes, size) {
+    if &marker != expected || !bytes_match(&marker, &bytes, size) {
         return Err(HostError::internal("record file differs from its marker"));
+    }
+    if let Some(path) = linked {
+        set_here(file, &path, folders.with_paths);
+        return Ok(());
+    }
+    if let Some(dir) = folders.owner {
+        super::owner_file::confirm(dir)?;
+        if std::fs::canonicalize(dir).ok().as_deref() != Some(dir) {
+            return Err(HostError::new(
+                lastdb_api::ErrorCode::InvalidRequest,
+                "the export folder changed",
+            ));
+        }
+    }
+    if let Some(link) = local {
+        let dest = folders
+            .owner
+            .map(|dir| dir.join(&marker.sha256))
+            .or_else(|| {
+                folders
+                    .app
+                    .map(|app| app.join("files").join(&marker.sha256))
+            });
+        // A missing or changed original must never become a write target.
+        // Refuse aliases and occupied destinations too. A matching existing
+        // export was already accepted above.
+        if dest.is_some_and(|path| {
+            path == link.path || !matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        }) {
+            return Err(HostError::new(
+                lastdb_api::ErrorCode::InvalidRequest,
+                "choose a different export folder to preserve the linked file",
+            ));
+        }
     }
     match write_held(folders, &host.home, &marker.sha256, &bytes)? {
         Some(path) => set_here(file, &path, true),

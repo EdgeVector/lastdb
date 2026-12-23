@@ -1,7 +1,6 @@
-//! `GET /api/v1/status`: the build, the sockets, cloud sync, the spool and the commit log of the
+//! `GET /api/v2/status`: the build, the sockets, cloud sync, the spool and the commit log of the
 //! default database, and the databases of the node, as the contract's `StatusReply`.
 
-use fold_db::access::AccessContext;
 use lastdb_api::{
     BuildInfo, Error, NodeStatusBody, StatusDatabaseRow, StatusDatabasesSummary, StatusReply,
     StatusUdsPool, StatusUnavailableDatabase,
@@ -11,8 +10,9 @@ use crate::host::databases::Unavailable;
 use crate::host::Host;
 use crate::lastdb_uds::UdsPoolSnapshot;
 
-pub(super) fn status(ctx: &AccessContext, host: &Host) -> Result<StatusReply, Error> {
-    let up = fold_db::clock::unix_secs().saturating_sub(host.process_start_ts);
+pub(super) fn status(host: &Host) -> Result<StatusReply, Error> {
+    let up =
+        fold_db::clock::unix_millis().saturating_sub(host.process_start_ts.saturating_mul(1000));
     // `spool` and `commit_log` are the default database's. They are absent while it is
     // not open, and `databases` says why. `databases.all` has them for every open database.
     let captures_accepted = host
@@ -29,14 +29,12 @@ pub(super) fn status(ctx: &AccessContext, host: &Host) -> Result<StatusReply, Er
         _ => None,
     });
     Ok(StatusReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         status: NodeStatusBody {
             build: BuildInfo {
                 version: crate::version::build_version().to_owned(),
             },
-            process_start_ts: host.process_start_ts,
-            uptime_secs: up,
+            process_start_ms: host.process_start_ts.saturating_mul(1000),
+            uptime_ms: up,
             uds: host.uds_workers.get().map(|pool| pool_row(pool.snapshot())),
             app_socket: host
                 .app_uds_workers

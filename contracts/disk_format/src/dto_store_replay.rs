@@ -4,6 +4,8 @@
 //! All of these rows reside inside `records` (`metadata`, `records`, `schema_states`)
 //! and travel in snapshots.
 
+mod repair;
+
 use std::collections::BTreeMap;
 
 #[cfg(feature = "schema")]
@@ -20,10 +22,10 @@ use crate::dto_store::{InlineFileRow, KeyValueRow, RecordMetadataRow, UnknownMem
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct ReplayStampRow {
-    pub ordering_ms: u64,
-    pub writer_key: String,
-    pub writer_device: String,
-    pub writer_seq: u64,
+    pub time_ms: u64,
+    pub signer: String,
+    pub stream: String,
+    pub seq: u64,
     /// Members this build does not know, kept through every rewrite of the row.
     #[serde(flatten)]
     pub extra: UnknownMembers,
@@ -32,28 +34,18 @@ pub struct ReplayStampRow {
 impl ReplayStampRow {
     /// A stamp with no unknown members.
     #[must_use]
-    pub fn new(
-        ordering_ms: u64,
-        writer_key: String,
-        writer_device: String,
-        writer_seq: u64,
-    ) -> Self {
+    pub fn new(time_ms: u64, signer: String, stream: String, seq: u64) -> Self {
         Self {
-            ordering_ms,
-            writer_key,
-            writer_device,
-            writer_seq,
+            time_ms,
+            signer,
+            stream,
+            seq,
             extra: UnknownMembers::new(),
         }
     }
 
     fn known(&self) -> (u64, &str, &str, u64) {
-        (
-            self.ordering_ms,
-            &self.writer_key,
-            &self.writer_device,
-            self.writer_seq,
-        )
+        (self.time_ms, &self.signer, &self.stream, self.seq)
     }
 }
 
@@ -79,7 +71,7 @@ impl Ord for ReplayStampRow {
 
 /// First write of a record's current live epoch (`metadata/signed-replay-created:record:<hash>`)
 /// or live-epoch declaration stamp of a schema (`metadata/signed-replay-created:schema:<hash>` and
-/// `metadata/signed-replay-created:schema-decl:<hash>:<ordering_ms_hex>:<writer_seq_hex>:<stream_sha256>`,
+/// `metadata/signed-replay-created:schema-decl:<hash>:<time_ms_hex>:<seq_hex>:<stream_sha256>`,
 /// with `created_by` omitted).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -109,7 +101,7 @@ pub struct SavedReplayFieldsRow {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub ordering_ms: Option<u64>,
+    pub time_ms: Option<u64>,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "InlineFileRow"))]
@@ -120,7 +112,7 @@ pub struct SavedReplayFieldsRow {
 }
 
 /// Phase of an alternate-key background index work row (`records/ak:<WORK_ID>:<key_id>\0`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum KeyWorkPhaseRow {
@@ -133,6 +125,13 @@ pub enum KeyWorkPhaseRow {
     /// Remove: delete every entry under the key id.
     Remove,
 }
+
+read_stored_enum!(KeyWorkPhaseRow, "key work phase", {
+    "count" => Count,
+    "rows" => Rows,
+    "records" => Records,
+    "remove" => Remove,
+});
 
 /// Background alternate-key fill/remove work row stored under `records/ak:<WORK_ID>:<key_id>\0`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,7 +195,7 @@ impl KeyWorkRow {
 }
 
 /// Availability state stored under `schema_states/<schema>`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub enum SchemaStateRow {
     #[default]
@@ -204,12 +203,19 @@ pub enum SchemaStateRow {
     Blocked,
 }
 
+read_stored_enum!(SchemaStateRow, "schema state", {
+    "Available" => Available,
+    "Blocked" => Blocked,
+});
+
 /// Retention age tracking row stored under `schema_states/\0retention_age\0...`
 /// and `schema_states/\0retention_age_latest\0...`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct SchemaRetentionAgeRow {
     pub key: KeyValueRow,
+    // Seconds since the Unix epoch. A plain comment: a doc comment is a schema
+    // description, and it would change the disk format manifest and so the home format.
     pub written_at: u64,
 }
 
@@ -224,8 +230,8 @@ pub struct SchemaRetentionHashPartitionRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct ShareMineRow {
-    pub writer_seq: u64,
-    pub entry_hash: String,
+    pub seq: u64,
+    pub entry_id: String,
     pub body_sha256: String,
 }
 
@@ -234,10 +240,10 @@ pub struct ShareMineRow {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct ShareStubRow {
-    pub lamport: u64,
-    pub node_key: String,
-    pub device_id: String,
-    pub publisher: bool,
+    pub time_ms: u64,
+    pub signer: String,
+    pub stream: String,
+    pub owner: bool,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "Value"))]
@@ -248,11 +254,11 @@ pub struct ShareStubRow {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub writer_seq: Option<u64>,
+    pub seq: Option<u64>,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub authored_at_ms: Option<u64>,
+    pub grant_time_ms: Option<u64>,
 }
 
 /// Sort order of a sorted field or one `order_by` part inside [`FieldKeyRow`].
@@ -263,6 +269,10 @@ pub enum FieldOrderRow {
     #[default]
     Ascending,
     LargestFirst,
+    /// Reader only. Never reinterpret a new order as ascending.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// One `order_by` part inside [`OrderByRow`]: either a bare field name or an explicit field + order.

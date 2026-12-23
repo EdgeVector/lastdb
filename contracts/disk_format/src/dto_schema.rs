@@ -18,10 +18,12 @@ use crate::dto_store_replay::FieldKeyRow;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub enum SchemaTypeRow {
-    Single,
     Hash,
-    Range,
     HashRange,
+    /// Reader only. Leave the original row untouched until a newer node can use it.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// The type of a field value or of a range.
@@ -41,6 +43,10 @@ pub enum FieldTypeRow {
     Any,
     Date,
     DateTime,
+    /// Reader only. Leave the original row untouched until a newer node can use it.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// The kind of the primary key.
@@ -50,6 +56,10 @@ pub enum FieldTypeRow {
 pub enum RecordKeyKindRow {
     Hash,
     HashRange,
+    /// Reader only. Leave the original row untouched until a newer node can use it.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// The primary key of a schema.

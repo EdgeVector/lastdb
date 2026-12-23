@@ -68,16 +68,11 @@ impl Node {
             };
             let reply = self
                 .runtime()
-                .block_on(Box::pin(chain_grant::grant(
-                    host,
-                    &id,
-                    request,
-                    host.user_hash.clone(),
-                )))
+                .block_on(Box::pin(chain_grant::grant(host, &id, request)))
                 .map_err(|error| error.reply().message.into_owned())?;
             crate::log_sync::note_write(&host.home, &id);
             Ok(SignedGrant {
-                entry_hash: reply.entry_hash,
+                entry_hash: reply.entry_id,
                 role: role_name(role).to_owned(),
                 until_ms: reply.until_ms,
             })
@@ -129,7 +124,7 @@ impl Node {
     ///
     /// The link is invalid, the name is refused, or the store did not open.
     pub fn accept_link(&self, link: &str, name: &str) -> Result<ListedDatabase, String> {
-        let opened = crate::share_link::open(link).map_err(|_| "invalid link".to_owned())?;
+        let opened = crate::share_link::open(link).map_err(str::to_owned)?;
         self.with_host(|host| self.runtime().block_on(accept(host, link, &opened, name)))
     }
 

@@ -9,6 +9,9 @@ use clap::{Parser, ValueEnum};
 mod catalog;
 mod flow;
 mod ops;
+mod previous_catalog;
+mod previous_databases;
+mod previous_read;
 mod records;
 mod report;
 
@@ -55,12 +58,11 @@ pub(super) fn run(home: Option<&Path>, args: Vec<OsString>) -> Result<(), String
                 .into(),
         );
     }
-    let args = match Args::try_parse_from(
-        std::iter::once(OsString::from("lastdb home")).chain(args),
-    ) {
-        Ok(args) => args,
-        Err(error) => error.exit(),
-    };
+    let args =
+        match Args::try_parse_from(std::iter::once(OsString::from("lastdb home")).chain(args)) {
+            Ok(args) => args,
+            Err(error) => error.exit(),
+        };
     validate(&args)?;
     let code = flow::run(&args)?;
     if code != 0 {
@@ -76,8 +78,7 @@ fn validate(args: &Args) -> Result<(), String> {
         };
         let source = std::fs::canonicalize(&args.source_socket)
             .unwrap_or_else(|_| args.source_socket.clone());
-        let target =
-            std::fs::canonicalize(target_socket).unwrap_or_else(|_| target_socket.clone());
+        let target = std::fs::canonicalize(target_socket).unwrap_or_else(|_| target_socket.clone());
         if source == target {
             return Err("name a target socket other than the source".into());
         }

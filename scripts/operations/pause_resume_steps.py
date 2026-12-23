@@ -45,7 +45,7 @@ def needs_upgrade(node, database):
 
 
 def own_version(node, database):
-    """The LastDB version a node says it is (`cloud_sync.databases.<id>.versions.this`), or None."""
+    """The highest protocol level a node says it reads (`cloud_sync.databases.<id>.versions.this`), or None."""
     return (sync_row(node, database).get("versions") or {}).get("this")
 
 
@@ -56,14 +56,14 @@ def stream_versions(node, database, stream):
 
 
 def upgrade_message(newer, this):
-    """The words every upgrade message of a node holds when the entry names the version it needs."""
-    require(newer and this and newer != this, f"the entry needs {newer!r} and the node is {this!r}")
-    return f"needs LastDB {newer} or newer; this is {this}"
+    """The words every upgrade message of a node holds when the entry names the level it needs."""
+    require(newer and this and newer != this, f"the entry needs {newer!r} and the node reads {this!r}")
+    return f"needs protocol level {newer}; this LastDB reads up to level {this}"
 
 
 def ask_to_raise_needs(home, database):
     """Ask the proof build of `home` to sign its record writes as a newer LastDB would. Returns the
-    version those writes then need: the proof build's own."""
+    protocol level those writes then need: the highest the proof build reads."""
     folder = home / "log-sync" / database
     folder.mkdir(parents=True, exist_ok=True)
     (folder / RAISE).write_text("")

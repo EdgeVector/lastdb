@@ -77,10 +77,8 @@ pub(super) struct RecordParts<'a> {
 /// The canonical bytes of a body. The author seals and signs these bytes.
 pub(super) fn plain(body: &Body<'_>) -> StorageResult<Vec<u8>> {
     // RFC 8785 bytes. The author seals and signs exactly these.
-    let plain = serde_json::to_value(body)
-        .ok()
-        .and_then(|value| json_canon::to_vec(&value).ok())
-        .ok_or_else(|| StorageError::SerializationError("accepted body is not canonical".into()))?;
+    let plain = json_canon::to_vec(body)
+        .map_err(|_| StorageError::SerializationError("accepted body is not canonical".into()))?;
     if plain.len() > BODY_MAX {
         return Err(StorageError::MutationLimit {
             detail: "accepted body exceeds 1 MiB".into(),
@@ -100,6 +98,8 @@ pub(super) fn file_section<'a>(
     cleared: bool,
 ) -> FileSection<'a> {
     FileSection {
+        missing: marker.is_some_and(|m| m.missing),
+        missing_at: None,
         content_sha256: marker.map(|marker| Cow::Borrowed(marker.sha256.as_str())),
         sealed_sha256: sealed.map(Cow::Borrowed),
         size: marker.map(|marker| marker.size_bytes),
@@ -146,7 +146,7 @@ pub fn record_plain(
 ) -> StorageResult<Vec<u8>> {
     let inline_file = super::capture::inline_section(mutation)?;
     let parts = RecordParts {
-        kind: kind_name(marker.is_some(), inline_file.is_some()),
+        kind: kind_name(marker.is_some_and(|m| !m.missing), inline_file.is_some()),
         action: action_name(mutation.mutation_type),
         fields: mutation
             .record_fields
@@ -157,7 +157,24 @@ pub fn record_plain(
         inline_file,
         definition_id: mutation.definition_id.as_deref(),
     };
-    plain(&record_body(mutation, &parts))
+    let mut body = record_body(mutation, &parts);
+    if let Some(file) = body
+        .file
+        .as_mut()
+        .filter(|section| section.missing || mutation.missing_notice)
+    {
+        file.missing_at.clone_from(&mutation.missing_at);
+        let critical = if file.missing {
+            "file.missing"
+        } else {
+            // The local replacement keeps the receiver's own fields. Never
+            // transmit a stale copy of those fields as part of a repair.
+            body.fields = Some(Cow::Owned(BTreeMap::new()));
+            "file.repaired"
+        };
+        body.crit.push(Cow::Borrowed(critical));
+    }
+    plain(&body)
 }
 
 /// Canonical plaintext for a signed schema declaration.
@@ -171,6 +188,7 @@ pub(super) fn record_body<'a>(mutation: &'a Mutation, parts: &'a RecordParts<'a>
         mutation_id: Cow::Borrowed(mutation.uuid.as_str()),
         kind: Cow::Borrowed(parts.kind),
         schema: Cow::Borrowed(mutation.schema_name.as_str()),
+        crit: Vec::new(),
         action: Cow::Borrowed(parts.action),
         key: Some(Cow::Borrowed(&mutation.key_value)),
         fields: Some(Cow::Borrowed(&parts.fields)),
@@ -178,7 +196,6 @@ pub(super) fn record_body<'a>(mutation: &'a Mutation, parts: &'a RecordParts<'a>
         inline_file: parts.inline_file.clone(),
         definition_id: parts.definition_id.map(Cow::Borrowed),
         definition: None,
-        contribution: None,
     }
 }
 
@@ -193,6 +210,7 @@ pub(super) fn schema_body<'a>(
         mutation_id: Cow::Borrowed(mutation_id),
         kind: Cow::Borrowed(disk_format::dto_store::accepted_kind::SCHEMA),
         schema: Cow::Borrowed(name),
+        crit: Vec::new(),
         action: Cow::Borrowed(action),
         key: None,
         fields: None,
@@ -200,6 +218,5 @@ pub(super) fn schema_body<'a>(
         inline_file: None,
         definition_id: None,
         definition: definition.cloned(),
-        contribution: None,
     }
 }

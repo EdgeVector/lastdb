@@ -111,9 +111,9 @@ pub struct SpoolUploadCheckpointRow {
     pub scope: CloudScopeRow,
     pub environment: String,
     pub database_id: String,
-    pub device_id: String,
-    pub writer_key: String,
-    pub writer_seq: u64,
+    pub stream: String,
+    pub signer: String,
+    pub seq: u64,
     pub spool_through: u64,
 }
 
@@ -122,7 +122,7 @@ pub struct SpoolUploadCheckpointRow {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct SpoolStateRow {
     pub version: u16,
-    pub opened_frontier: u64,
+    pub opened_head: u64,
     pub acked: u64,
     pub snapshot_required: bool,
     #[serde(default, deserialize_with = "crate::some")]
@@ -131,11 +131,11 @@ pub struct SpoolStateRow {
     pub upload: Option<SpoolUploadCheckpointRow>,
 }
 
-/// JSON header prefixed to each `accepted_entries/<sequence:020>` value.
+/// JSON header prefixed to each `accepted_entries/<seq:020>` value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct SpoolEntryMetaRow {
-    pub sequence: u64,
+    pub seq: u64,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
@@ -156,6 +156,11 @@ impl SpoolEntryMetaRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct AcceptedFileSectionRow<'a> {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
+    /// File version targeted by a missing notice. Absent for a pre-sync file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_at: Option<crate::dto_store_replay::ReplayStampRow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_sha256: Option<Cow<'a, str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -203,18 +208,32 @@ pub mod accepted_kind {
     }
 }
 
+pub use crate::accepted_member;
+
 /// Canonical plaintext body sealed inside each signed log entry (`version = 1`).
 ///
-/// The form is open: a member this build does not know is read past and the entry is applied.
-/// The member is not lost: it stays in the signed frame, whose exact bytes every holder keeps
-/// and passes on. A `kind` this build does not know is not a member: the entry is not applied,
-/// and its stream waits for a build that knows the kind.
+/// A reader takes `version`, `kind` and `crit` first, before any other member:
+///
+/// - A `version` above [`crate::versions::ACCEPTED_BODY_VERSION`] needs a newer LastDB. It is
+///   not damage: the entry is not applied, and its stream waits for a build that reads it.
+/// - A `kind` this build does not know ([`accepted_kind`]) is read the same way.
+/// - `crit` lists the members a reader must understand to apply the body. A name in it that
+///   this build does not read ([`accepted_member`]) is read the same way. A writer lists a new
+///   member here when applying the body without it would be wrong.
+///
+/// Every other member is open: a member this build does not know is read past and the entry is
+/// applied. The member is not lost: it stays in the signed frame, whose exact bytes every
+/// holder keeps and passes on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct AcceptedBodyRow<'a> {
     pub version: u16,
     pub mutation_id: Cow<'a, str>,
     pub kind: Cow<'a, str>,
+    /// The members a reader must understand to apply the body. Empty in every body this build
+    /// writes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crit: Vec<Cow<'a, str>>,
     pub schema: Cow<'a, str>,
     pub action: Cow<'a, str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -229,8 +248,6 @@ pub struct AcceptedBodyRow<'a> {
     pub definition_id: Option<Cow<'a, str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub definition: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub contribution: Option<Value>,
 }
 
 /// Stream progress embedded in [`LocalAuthorRow`].
@@ -279,18 +296,23 @@ pub struct LocalAuthorRow {
 pub struct ReplayStreamHeadRow {
     pub seq: u64,
     pub hash: String,
-    pub order: u64,
-    pub frozen: bool,
+    pub time_ms: u64,
+    pub paused: bool,
 }
 
 /// Origin of a [`SchemaRetentionPolicyRow`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RetentionSourceRow {
     Operator,
     Manifest,
 }
+
+read_stored_enum!(RetentionSourceRow, "retention source", {
+    "operator" => Operator,
+    "manifest" => Manifest,
+});
 
 impl RetentionSourceRow {
     /// Wire/display string for this retention policy source.
@@ -307,34 +329,34 @@ impl RetentionSourceRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct SchemaRetentionPolicyRow {
-    pub ttl_seconds: u64,
+    pub ttl_ms: u64,
     pub source: RetentionSourceRow,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub overridden_manifest_ttl_seconds: Option<u64>,
+    pub overridden_manifest_ttl_ms: Option<u64>,
     pub hash_partitions: Vec<String>,
 }
 
 impl SchemaRetentionPolicyRow {
     /// Construct an operator-supplied retention policy.
     #[must_use]
-    pub fn operator(ttl_seconds: u64, hash_partitions: Vec<String>) -> Self {
+    pub fn operator(ttl_ms: u64, hash_partitions: Vec<String>) -> Self {
         Self {
-            ttl_seconds,
+            ttl_ms,
             source: RetentionSourceRow::Operator,
-            overridden_manifest_ttl_seconds: None,
+            overridden_manifest_ttl_ms: None,
             hash_partitions,
         }
     }
 
     /// Construct a manifest-declared retention policy.
     #[must_use]
-    pub fn manifest(ttl_seconds: u64) -> Self {
+    pub fn manifest(ttl_ms: u64) -> Self {
         Self {
-            ttl_seconds,
+            ttl_ms,
             source: RetentionSourceRow::Manifest,
-            overridden_manifest_ttl_seconds: None,
+            overridden_manifest_ttl_ms: None,
             hash_partitions: Vec::new(),
         }
     }
@@ -343,15 +365,15 @@ impl SchemaRetentionPolicyRow {
     #[must_use]
     pub fn operator_over(
         previous: Option<&Self>,
-        ttl_seconds: u64,
+        ttl_ms: u64,
         mut hash_partitions: Vec<String>,
     ) -> Self {
         hash_partitions.sort();
         hash_partitions.dedup();
         Self {
-            ttl_seconds,
+            ttl_ms,
             source: RetentionSourceRow::Operator,
-            overridden_manifest_ttl_seconds: previous.and_then(Self::manifest_ttl_seconds),
+            overridden_manifest_ttl_ms: previous.and_then(Self::manifest_ttl_ms),
             hash_partitions,
         }
     }
@@ -361,16 +383,16 @@ impl SchemaRetentionPolicyRow {
     pub fn after_operator_clear(previous: Option<&Self>) -> Option<Self> {
         previous
             .filter(|p| p.source == RetentionSourceRow::Operator)
-            .and_then(|p| p.overridden_manifest_ttl_seconds)
+            .and_then(|p| p.overridden_manifest_ttl_ms)
             .map(Self::manifest)
     }
 
-    /// Effective manifest TTL in seconds, if any.
+    /// Effective manifest TTL in milliseconds, if any.
     #[must_use]
-    pub fn manifest_ttl_seconds(&self) -> Option<u64> {
+    pub fn manifest_ttl_ms(&self) -> Option<u64> {
         match self.source {
-            RetentionSourceRow::Manifest => Some(self.ttl_seconds),
-            RetentionSourceRow::Operator => self.overridden_manifest_ttl_seconds,
+            RetentionSourceRow::Manifest => Some(self.ttl_ms),
+            RetentionSourceRow::Operator => self.overridden_manifest_ttl_ms,
         }
     }
 }

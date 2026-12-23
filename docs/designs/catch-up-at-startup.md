@@ -1,6 +1,6 @@
 # Design and plan: a device that fell behind catches up at startup
 
-Date: 2026-11-29, updated 2026-11-30. Status: approved on
+Date: 2026-11-29, updated 2026-12-18. Status: approved on
 2026-11-29; built and on `main` (section 9 names the pull request of each step). What is not
 proven is said where it applies (sections 3a, 3b and 8).
 
@@ -66,6 +66,33 @@ shared database it received. No kind has a path of its own.
 4. **The existing home is kept.** Same home, same device ID, same stream. `lastdb cloud
    restore` into a new home stays for what it is for: a new device, or a lost home.
 
+### Where each stream resumes
+
+The newest owner-signed snapshot entry is the discovery record for the database. It
+identifies the manifest and records the last included sequence, entry hash and time for
+each writer and device in `through`. A snapshot through 12 on A and 47 on B means the
+node next reads 13 on A and 48 on B. A stream first seen after the snapshot starts at
+1. Each writer keeps its identity and numbering. The first new entry must chain to the
+recorded hash. The creation stays separate and is always retained.
+
+When a listed stream has a gap, LastDB consults the signed entry again. A trim, a
+missing log segment, a forward jump or an early end to the stream can trigger discovery.
+A failed page is narrowed to one item so a later missing segment cannot hide earlier
+entries. The snapshot must cover the missing range for that writer and device. If the
+range has no known end and the listed head is higher, LastDB also checks that it can
+read the first entry after the snapshot. An unrelated missing file, a denied request,
+an unknown format or a failed integrity check cannot authorize a snapshot switch.
+
+Startup checks the signed entry again and downloads that exact snapshot. A snapshot
+that would lose applied work is refused. The node retains its own signed writes and
+unsent files while it resumes each stream. When the gap remains uncovered, the device
+keeps its store and retries without advancing past the gap.
+
+If cleanup overtakes a fresh `lastdb cloud restore` while it reads later entries, the CLI
+can retry once in a new staging folder with the same device ID. Before publishing the home
+it checks that the same databases remain available, no selected snapshot went backwards,
+and a newer snapshot of the affected database covers the missing stream position.
+
 ## 3. The startup step: "open this database caught up"
 
 One function replaces the bare open at the three places a store is opened:
@@ -82,12 +109,13 @@ included, and when a request makes or accepts one.
 
 The steps:
 
-1. **Decide.** A mark on disk beside the sync state means "catch up". With no mark, startup asks
-   the relay: the stream heads, and one entry of each stream the store is behind on. The
-   database is behind when the relay answers 410 for one of them, which is the same answer a
-   sync turn gets. Not behind: open as today. The relay has 5 seconds for each answer. When
-   one does not come in that time, the start opens the store as it is and asks for no other
-   database; a sync turn finds a database that is behind later (section 4).
+1. **Decide.** Resume any unfinished adoption or replay. Ask for the heads and one
+   item of each stream the store is behind on. Recheck an earlier gap in case the
+   missing item became readable. If a gap remains, verify the snapshot as described
+   above. On the initial check, if an answer takes more than five seconds, serve the
+   current store and defer checks for other unmarked databases to a later sync turn.
+   Rechecking a known gap uses the normal transfer timeouts so a slow segment on one
+   stream cannot repeatedly prevent recovery of another.
 
    The 5 seconds are for one answer, not for all of them. The relay lists the streams of one
    writer in one call, so the question takes one call for the owner and one for each member
@@ -192,7 +220,7 @@ snapshot: everything every device wrote through the snapshot, without what this 
 after the position the snapshot has of its stream, sent or unsent. For a member, the status of
 its own proposals is kept; the records they made appear when the entries are read. A write is
 accepted, is read back at once, and is sent after the catch-up ends, under the next number of
-the stream. `GET /api/v1/status` says so, in `cloud_sync.databases.<id>.catch_up`:
+the stream. `GET /api/v2/status` says so, in `cloud_sync.databases.<id>.catch_up`:
 
 | Field | Meaning |
 |---|---|
@@ -210,7 +238,7 @@ waiting; that code is read, not run.
 
 ## 4. A running device: soft restart
 
-When a sync turn of any database reads behind (410):
+When a sync turn finds a missing range covered by a verified snapshot, the program takes these steps.
 
 1. The program writes the mark for that database. That database does not send in that turn.
 2. The program stops cleanly with the existing shutdown (requests in progress finish, every
@@ -248,7 +276,7 @@ no store again. Until that change a join re-launched once. A member that accepts
 before the owner granted it anything, or while the relay cannot be reached, re-launches never
 too: the store of a database opens only once the node holds its birth. Until then the database
 waits in the table of the node with the cause (`waiting for a grant`, `waiting for the relay`),
-`/api/v1/status` (`databases.waiting`) and `lastdb status` name it, and a request to it is refused
+`/api/v2/status` (`databases.waiting`) and `lastdb status` name it, and a request to it is refused
 with the cause (HTTP 503). Each turn asks the relay again, and the turn that learns the birth
 installs the snapshot and opens the store (`log_sync/waiting.rs`). The numbers are the same for every kind of database, and the proofs print them
 side by side and fail when they differ (`scripts/operations/proof_catch_up_trail.py`). The node
@@ -372,7 +400,7 @@ ten minutes, and every device in a proof holds one unsent change when it falls b
 | 3d | The start opens the stores again in the same process to move a snapshot in, in place of a second re-launch: a stopped device re-launches never, a running one once | The side-by-side trail of both proofs: 0 re-launches stopped, 1 running, 1 joined, for every kind | Done (this change) |
 | 3e | The second open in one process waits until nothing holds a closed store, and restarts in place when one stays held (section 3a) | Both proofs: every kind opens its stores again exactly once and reports none held; a node that did so writes, sends, takes a snapshot and sweeps without a restart | Done (this change) |
 | 3c | Startup waited for the alternate-key lookups of a store that a snapshot replaced | Removed with the sidecar (`native-alternate-keys.md`, step 4): the entries are rows of the store and come with the snapshot, so there is no wait and no `lookups` line | Removed |
-| 3f | The read-back of the device's own entries holds the open while the relay answers; without the relay the node serves and says so in `cloud_sync.databases.<id>.catch_up` of `/api/v1/status` (section 3b) | Both proofs, every kind. Running and behind with one entry on the relay after the snapshot's position and one unsent: the first read after the start holds both (`shared_database_proof` 8f, `personal_database_proof` 16c). The same with the relay shut the moment the snapshot is installed: the node serves the snapshot without them, the status says `applying` and `relay_reached: false`, it takes a write, and a turn catches it up when the relay is back (8i, 16d) | Done (this change) |
+| 3f | The read-back of the device's own entries holds the open while the relay answers; without the relay the node serves and says so in `cloud_sync.databases.<id>.catch_up` of `/api/v2/status` (section 3b) | Both proofs, every kind. Running and behind with one entry on the relay after the snapshot's position and one unsent: the first read after the start holds both (`shared_database_proof` 8f, `personal_database_proof` 16c). The same with the relay shut the moment the snapshot is installed: the node serves the snapshot without them, the status says `applying` and `relay_reached: false`, it takes a write, and a turn catches it up when the relay is back (8i, 16d) | Done (this change) |
 | 4 | Documents (`unified-sharing.md`, `shared-databases.md`, `../home-format.md`) and the failure-review checklist | — | Not started |
 
 Rules that bind the work: every database runs the personal database's code; no second path; no

@@ -78,7 +78,7 @@ A personal database needs no row per accepted entry. Its entries cite only the b
 One rule for every database:
 
 - **The value.** When a write is made, the device stamps it with the larger of its clock (milliseconds) and one more than the highest value it has seen. The store already keeps that high mark: the author clock, raised by `observe_replay_time` when a remote entry is applied.
-- **The order.** The value, then node key, then device id. This is the existing stamp row's order (`ReplayStamp`: `ordering_ms`, `writer_key`, `writer_device`, `writer_seq`), so it fits with no format change, and "written at" stays a real time.
+- **The order.** The value, then node key, then device id. This is the existing stamp row's order (`ReplayStamp`: `time_ms`, `signer`, `stream`, `seq`), so it fits with no format change, and "written at" stays a real time.
 - **Valid when** the value is higher than the previous entry on the same stream, higher than every entry it cites, and below a fixed far-future limit. The old "exactly one more than the highest seen" check goes.
 
 What it gives: the later edit wins across devices; an edit made after seeing another always wins; an offline edit keeps the time it was made. The relay takes no part.
@@ -173,7 +173,7 @@ This section is the record of the code. It replaces the plan where the two diffe
 
 One family in the metadata namespace of the store, beside the `signed-replay-*` rows:
 
-`signed-replay-head:<node key hex>:<device id hex>` holds JSON `{"seq": n, "hash": "<entry hash hex>", "order": <order value>, "frozen": false}`. There is one row for each device stream that this node has applied an entry of, and one for its own stream (the last entry the relay acknowledged). There is no row for an accepted entry. A schema drop of another device keeps a receipt row, as the store's paged removal requires.
+`signed-replay-head:<node key hex>:<device id hex>` holds JSON `{"seq": n, "hash": "<entry hash hex>", "time_ms": <order value>, "paused": false}`. There is one row for each device stream that this node has applied an entry of, and one for its own stream (the last entry the relay acknowledged). There is no row for an accepted entry. A schema drop of another device keeps a receipt row, as the store's paged removal requires.
 
 *(Retired on 23 November 2026: signed entries and sealed files now stay in the spool until acknowledged; `outgoing.json` and `outgoing-blobs/` below were part of the earlier step-2 build.)* The signed entries that wait for the relay were a file, `log-sync/<database>/outgoing.json`, with their sealed blobs in `outgoing-blobs/`. A file and not rows, because the entries are needed only until the relay acknowledges them, are never read by key, and must not travel in a snapshot of the store (a restored home has its own stream and nothing of the old one to send). The file was written whole with a rename, as the old retry store was.
 
@@ -190,7 +190,7 @@ One family in the metadata namespace of the store, beside the `signed-replay-*` 
 
 ### An entry from another device
 
-Each turn the node lists the owner's device streams (`log/streams`, no entries). A stream whose relay head is above its head row is read from the next entry, one page at a time. Streams are merged by order value, then node key, device id and sequence number, so a schema arrives before the records that use it. An entry is checked with `AcceptEntry` (signature, chain to the head row, order rule, direct `data` kind, and `namespace == "sealed"`), its payload is opened, a file it names is fetched and checked, and the change is applied with the stamp `ReplayStamp {ordering_ms: order value, writer_key: node key, writer_device: device id, writer_seq}`. Only an invalid entry carrying a valid owner signature on that `(database_id, device_id)` stream at the expected sequence freezes the stream; an unverified or misrouted response from an untrusted relay fails transiently without freezing. An idle turn reads no entry.
+Each turn the node lists the owner's device streams (`log/streams`, no entries). A stream whose relay head is above its head row is read from the next entry, one page at a time. Streams are merged by order value, then node key, device id and sequence number, so a schema arrives before the records that use it. An entry is checked with `AcceptEntry` (signature, chain to the head row, order rule, direct `data` kind, and `namespace == "sealed"`), its payload is opened, a file it names is fetched and checked, and the change is applied with the stamp `ReplayStamp {time_ms: order value, signer: node key, stream: device id, seq}`. Only an invalid entry carrying a valid owner signature on that `(database_id, device_id)` stream at the expected sequence freezes the stream; an unverified or misrouted response from an untrusted relay fails transiently without freezing. An idle turn reads no entry.
 
 ### A local write that waits
 
@@ -230,7 +230,7 @@ A new entry kind in `mutation_log`, signed by the owner. The kind string is `sna
 
 After a clean turn, when a snapshot is requested or due, the node captures, hashes each file, asks the relay what it holds (`blob.list`), uploads each file the relay lacks (by digest and length) with the file-streaming `blob_put`, uploads the manifest, appends the entry, and asks the relay again that every file is there (section 16). A crash before the entry leaves unused blobs, which the next sweep drops. A second device that signs on the snapshot stream at the same time gets a refused append and tries again on the next turn.
 
-When: on request (`lastdb cloud snapshot [--wait]`, route `POST /api/v1/backup/snapshot`), and automatically when 25,000 entries (`AUTO_SNAPSHOT_ENTRIES`) have been signed on this device's stream since its last snapshot. The old build took a snapshot on request and for the first one; the retention signal of the cloud no longer exists.
+When: on request (`lastdb cloud snapshot [--wait]`, route `POST /api/v2/backup/snapshot`), and automatically when 25,000 entries (`AUTO_SNAPSHOT_ENTRIES`) have been signed on this device's stream since its last snapshot. The old build took a snapshot on request and for the first one; the retention signal of the cloud no longer exists.
 
 ### Restore
 
@@ -328,7 +328,7 @@ After the `Cloud sync:` line, `lastdb status` prints where the newest snapshot o
 
 The time is local, from the signed time of the `snapshot` entry. The relay is its origin. "Through entry N" is the last entry of this device's own stream that the snapshot covers. It is 0 for a snapshot that holds no entry of this device: the first snapshot of a home that held data before it began to sync, and a snapshot that a restore installed for a new device. The line is always printed, because a node can sync through a relay address in its environment and then has no saved cloud connection, so no `Cloud sync:` line.
 
-`/api/v1/status` carries the same facts as a new object, `cloud_sync.snapshot`. Existing fields of `cloud_sync` are unchanged.
+`/api/v2/status` carries the same facts as a new object, `cloud_sync.snapshot`. Existing fields of `cloud_sync` are unchanged.
 
 | Field | Meaning |
 |---|---|
@@ -401,7 +401,7 @@ Basis (2026-11-22): reuse the previous accepted machinery. The build before sign
 
 ### A device behind the trim
 
-**Changed on 2026-11-29 (`catch-up-at-startup.md`).** A device behind the trim no longer restores into a new home. A running node that reads behind leaves a mark and restarts in place; the start installs the newest snapshot beside the store, keeps this device's own stream (its numbering and its unsent entries), moves the snapshot in before the store opens, reads its own entries after the snapshot's position back from the relay, and then serves. The error text is now `this device is behind history that the relay dropped after a snapshot; it takes the newest snapshot and keeps its own writes when the node starts`, and the state is in `cloud_sync.databases.<id>.catch_up` of `/api/v1/status`. The rest of this subsection describes the build of 2026-11-24 and is kept for its reasoning about the relay.
+**Changed on 2026-11-29 (`catch-up-at-startup.md`).** A device behind the trim no longer restores into a new home. A running node that reads behind leaves a mark and restarts in place; the start installs the newest snapshot beside the store, keeps this device's own stream (its numbering and its unsent entries), moves the snapshot in before the store opens, reads its own entries after the snapshot's position back from the relay, and then serves. The error text is now `this device is behind history that the relay dropped after a snapshot; it takes the newest snapshot and keeps its own writes when the node starts`, and the state is in `cloud_sync.databases.<id>.catch_up` of `/api/v2/status`. The rest of this subsection describes the build of 2026-11-24 and is kept for its reasoning about the relay.
 
 A device whose head on some stream is below the floor of that stream cannot read the entries after its head, because the entries in between are gone. The relay answers a `log/read` of one device stream that starts at or below the floor with 410 `trimmed`. The node reports `this device is behind history that the relay dropped after a snapshot; restore the database into a new home with lastdb cloud restore` as the error of its read of the other devices' streams. That error is in the status (`cloud_sync.databases.<id>.download.last_error`, and the top-level `last_error`), not only in a log that carries no text, and it clears after a clean read. The device applies nothing. This is the simpler choice: the other, installing the snapshot into a running home, needs the staged install with the store closed that section 10 chose not to bring back for a new home. The restore it asks for is the ordinary restore: the newest snapshot, then each stream after its positions, which the trimmed relay still holds.
 
@@ -501,7 +501,7 @@ It runs inside a sync turn, after the send step, when a sweep is due and the hea
 2. Read and verify the newest `snapshot` entry and its manifest in memory (`blob_get_bytes`), and confirm that the relay lists the manifest and every file it names at its expected length. Run bounded `log.trim` calls (`TRIM_CALLS_PER_PASS = 16`) for that snapshot before dropping any blob, yielding across turns until `done` is true.
 3. Read every entry after the snapshot's positions up to the listed heads (`PAGE = 16` items per `log.read`, up to `SEGMENT_FETCHES = 8` concurrent segment downloads, resuming across passes of a turn and yielding if a snapshot is requested; entries beyond a concurrently advancing head are ignored and fenced by step 5), and collect every digest they name (`mutation_log::named_blobs` plus the digests of the segment blobs). A read that cannot return every entry up to the listed head (a gap, an entry out of place, a 410) fails the sweep and drops nothing.
 4. Needed = manifest files + manifest + those digests. Dead = listed minus needed.
-5. `blob.drop` in calls of 25, capped at `DROP_CALLS_PER_PASS = 16` (`400` blobs) per pass and yielding early to a waiting snapshot request or newly queued local spool writes, with the heads of step 1 as its condition. When nothing is dead the sweep is done: the mark is removed and the totals are recorded (`sweep-last.json`, `cloud_sync.sweep` of `/api/v1/status`, the `Cloud storage:` line of `lastdb status`).
+5. `blob.drop` in calls of 25, capped at `DROP_CALLS_PER_PASS = 16` (`400` blobs) per pass and yielding early to a waiting snapshot request or newly queued local spool writes, with the heads of step 1 as its condition. When nothing is dead the sweep is done: the mark is removed and the totals are recorded (`sweep-last.json`, `cloud_sync.sweep` of `/api/v2/status`, the `Cloud storage:` line of `lastdb status`).
 
 A snapshot this node named and has not verified (`snapshot-unverified`) never gets a sweep mark until lane step 4 finishes.
 

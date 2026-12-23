@@ -36,6 +36,12 @@ pub(crate) struct SidecarAddition {
 
 pub(crate) enum SidecarOp {
     Add(SidecarAddition),
+    Inherit {
+        from: String,
+        to: String,
+        sha256: String,
+        size_bytes: u64,
+    },
     Remove(String),
 }
 
@@ -79,6 +85,30 @@ fn node_dir(runtime: &PackRuntime) -> StorageResult<PathBuf> {
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| invalid("no node dir"))
+}
+
+pub(super) type Originals = std::collections::BTreeMap<String, Entry>;
+
+/// Pin only the encrypted sidecar. Later writes may replace it or prune
+/// entries before the first publication completes.
+pub(super) fn initial_catalog(
+    node: &Path,
+    content_key: &[u8; 32],
+) -> StorageResult<Option<Vec<u8>>> {
+    catalog::read_catalog(node, &run_node::local_refs_key(content_key)).map(|(_, raw)| raw)
+}
+
+/// The catalog uses the records frontier, not the combined records/files frontier.
+pub(super) fn initial_originals(
+    cut: &Path,
+    content_key: &[u8; 32],
+    main_frontier: u64,
+) -> StorageResult<Originals> {
+    let mut catalog = load_catalog(cut, &run_node::local_refs_key(content_key))?;
+    catalog
+        .files
+        .retain(|_, entry| entry.is_live_at(main_frontier));
+    Ok(catalog.files)
 }
 
 /// The space a snapshot needs to seal every local file reference into a private
@@ -126,7 +156,7 @@ pub(super) fn snapshot_rows(
         let bytes = Zeroizing::new(read_verified_local_file(&entry)?);
         let (sha256, row) = crate::storage::format::metadata::seal_row(content_key, &bytes)
             .map_err(|error| invalid(format!("snapshot file encryption: {error}")))?;
-        if sha256 != entry.sha256 {
+        if sha256 != entry.blob_id {
             return Err(invalid("snapshot file differs from its reference marker"));
         }
         accept(path, row)?;
@@ -321,7 +351,7 @@ pub(crate) fn referenced_path(
         .filter(|entry| entry.is_live_at(frontier))
         .cloned();
     let Some(entry) = entry else { return Ok(None) };
-    if entry.sha256 != marker.sha256 || entry.size_bytes != marker.size_bytes {
+    if entry.blob_id != marker.sha256 || entry.size_bytes != marker.size_bytes {
         return Err(invalid(
             "local file reference does not match its record marker",
         ));
@@ -356,7 +386,7 @@ fn read_verified_local_file(entry: &Entry) -> StorageResult<Vec<u8>> {
         .map_err(|_| StorageError::write_limit("alloc refused"))?;
     file.take(entry.size_bytes.saturating_add(1))
         .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 == held.len() && sha256_hex(&bytes) == entry.sha256 {
+    if bytes.len() as u64 == held.len() && sha256_hex(&bytes) == entry.blob_id {
         Ok(bytes)
     } else {
         bytes.zeroize();

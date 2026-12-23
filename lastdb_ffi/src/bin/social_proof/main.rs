@@ -1,4 +1,4 @@
-//! Create a node, two last-social databases, a photo and a post, and restore
+//! Create a node, two databases of the phone sample setup, a photo and a post, and restore
 //! a second device from the recovery phrase. Every call goes through
 //! `lastdb_ffi`. The phrase is checked and never printed. This program does
 //! not sleep.
@@ -14,7 +14,7 @@ use lastdb_ffi::{restore_from_recovery_phrase, AttachedBytes, Node, RecordWrite}
 const PHOTO_HASH: &str = "3b2f8b8022c71a82ee5a376fe6389489dfc35c669a5d6d1872ae05d0447dab14";
 const POST_KEY: &str = "post-1";
 const TURNS: u32 = 40;
-const SETUP: &[u8] = include_bytes!("../../../fixtures/last-social-v1.json");
+const SETUP: &[u8] = include_bytes!("../../../fixtures/phone-setup-v1.json");
 const RESERVED_SETUP: &[u8] =
     br#"[{"app_id":"lastdb:core:pairing","schema":{"name":"lastdb:core:pairing/Item"}}]"#;
 
@@ -206,7 +206,7 @@ fn refuse_other_schema(node: &Node, database: &str) -> Result<(), String> {
         inline_file: None,
     });
     if refused.is_ok() {
-        Err("a schema outside last-social-v1 was accepted".into())
+        Err("a schema outside the phone sample setup was accepted".into())
     } else {
         Ok(())
     }

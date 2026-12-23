@@ -1,13 +1,16 @@
 //! HTTP client for the relay protocol ([`relay_protocol`]). Entries travel as their frames.
 
 mod changed;
+mod discovery;
 mod http;
 mod http_metrics;
 mod reset;
 mod segments;
 
+#[cfg(feature = "direct-r2-dev")]
+pub(super) use http::sign_headers;
 pub(super) use http::CallError;
-pub(super) use segments::ReadEntry;
+pub(in crate::log_sync) use segments::{LogReadError, ReadEntry};
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -16,8 +19,7 @@ use std::time::{Duration, Instant};
 use app_identity_crypto::SigningKey;
 use mutation_log::{DatabaseId, SignedEntry, StreamId};
 use relay_protocol::{
-    LogAppend, LogAppendAnswer, LogAppendRequest, LogStreams, LogStreamsRequest, LogTrim,
-    LogTrimRequest,
+    LogAppend, LogAppendAnswer, LogAppendRequest, LogStreamsRequest, LogTrim, LogTrimRequest,
 };
 
 /// Bound a hung peer so the sync loop can return and re-push the log.
@@ -219,6 +221,12 @@ impl RelayClient {
         cursor: Option<&str>,
         limit: u32,
     ) -> Result<(Vec<SignedEntry>, Option<String>), String> {
+        if cursor.is_none() && limit == 1 {
+            if let Some(snapshot) = self.discovered_snapshot(database_id, signer, stream, from_seq)
+            {
+                return Ok((vec![snapshot], None));
+            }
+        }
         let page = self
             .read_page(database_id, signer, stream, from_seq, cursor, limit)
             .await?;
@@ -258,12 +266,20 @@ impl RelayClient {
         database_id: &str,
         signer: &str,
     ) -> Result<Vec<StreamHead>, String> {
-        self.streams_for(database_id, Some(signer)).await
+        self.streams_for(database_id, Some(signer), true).await
     }
 
     /// The streams of every writer in a database. Grant-only ListStreams admits every reader.
     pub(super) async fn all_streams(&self, database_id: &str) -> Result<Vec<StreamHead>, String> {
-        self.streams_for(database_id, None).await
+        self.streams_for(database_id, None, true).await
+    }
+
+    /// Snapshot publication and erase must fence the current authoritative state.
+    pub(super) async fn authoritative_streams(
+        &self,
+        database_id: &str,
+    ) -> Result<Vec<StreamHead>, String> {
+        self.streams_for(database_id, None, false).await
     }
 
     /// List the streams sweep inspects and fences: every writer (including expired grants) when
@@ -274,26 +290,23 @@ impl RelayClient {
         owner: &str,
         fence_members: bool,
     ) -> Result<Vec<StreamHead>, String> {
-        if fence_members {
-            self.all_streams(database_id).await
-        } else {
-            self.streams(database_id, owner).await
-        }
+        self.streams_for(database_id, (!fence_members).then_some(owner), false)
+            .await
     }
 
     async fn streams_for(
         &self,
         database_id: &str,
         scope: Option<&str>,
+        use_discovery: bool,
     ) -> Result<Vec<StreamHead>, String> {
         let request = LogStreamsRequest {
             database_id: database_id.to_owned(),
             signer: scope.map(str::to_owned),
         };
         let streams = self
-            .call::<LogStreams>(&request)
+            .stream_listing(&request, use_discovery)
             .await?
-            .streams
             .into_iter()
             .map(|head| {
                 let writer = match (scope, head.signer.as_deref()) {

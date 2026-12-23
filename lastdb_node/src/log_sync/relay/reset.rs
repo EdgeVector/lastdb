@@ -36,6 +36,7 @@ impl RelayClient {
                 .collect(),
         };
         for _ in 0..MAX_CALLS {
+            self.forget_discovery(database_id);
             let answer = self.call::<DatabaseReset>(&request).await?;
             tracing::info!(
                 target: "lastdbd::log_sync",

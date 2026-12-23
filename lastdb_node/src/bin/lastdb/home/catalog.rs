@@ -9,18 +9,16 @@ use lastdb_api::limits::headers::IDEMPOTENCY_KEY;
 use lastdb_api::limits::{READS_PER_REQUEST, READ_PAGE_CAP};
 use lastdb_api::read::{ReadByKey, ReadItem, ReadKeyList, ReadResult};
 use lastdb_api::route::{
-    AppsDeclareSchemaRoute, DatabaseAppsDeclareSchemaRoute, DatabaseListSchemasRoute,
-    DatabasesCreateRoute, DatabasesListRoute, DatabasesRoute, ListSchemasRoute, ReadRoute,
-    VersionRoute, WriteRoute,
+    AppsDeclareSchemaRoute, DatabasesCreateRoute, DatabasesListRoute, DatabasesRoute,
+    ListSchemasRoute, VersionRoute, WriteRoute,
 };
-use lastdb_api::schema_parts::{DeclaredSchemaType, SchemaType};
-use lastdb_api::tags::OnlyTrue;
 use lastdb_api::write::{OpCreate, WriteCreate, WriteItem, WriteReply, WriteRequest};
+use lastdb_api::Route;
 use lastdb_api::{
     AppDeclareSchemaRequest, CreateDatabaseRequest, DatabaseName, DatabaseSelector,
     DatabasesGrantsRequest, DatabasesListItem, DatabasesReply, DatabasesRequest, DatabasesSchema,
-    ErrorCode, Key, KeyInput, ListSchemasQuery, SchemaDefinition, SchemaFieldKey, SchemaListRow,
-    SchemaName, VersionReply,
+    DeclaredField, ErrorCode, Key, KeyInput, ListSchemasQuery, SchemaDefinition, SchemaFieldKey,
+    SchemaListRow, SchemaName, SchemaRecordKeyKind, VersionReply,
 };
 
 use crate::uds_client::{describe, Client};
@@ -31,6 +29,8 @@ struct AppNamespace {
     first_current: u32,
     current: String,
     legacy: String,
+    list_builds: Vec<String>,
+    pascal_map_builds: Vec<String>,
 }
 
 /// One primary key as `(hash, range)`.
@@ -48,12 +48,23 @@ pub(super) struct Endpoint {
 }
 
 impl Endpoint {
+    // Owner versions restarted at 1. Two pre-freeze nightlies also shared
+    // app API 6 with the current build before the catalog and route change.
+    fn previous_catalog(&self) -> bool {
+        self.version.app_api_version < 6
+            || self.namespace.list_builds.contains(&self.version.build)
+            || self
+                .namespace
+                .pascal_map_builds
+                .contains(&self.version.build)
+    }
+
     pub(super) fn connect(path: &Path) -> Result<Self, String> {
         let version = Client::at(path)
             .any_build()
             .timeout(lastdb_node::lastdb_uds::admin_handler_timeout())
             .get::<VersionRoute>()
-            .map_err(|error| format!("{}: {}", <VersionRoute as lastdb_api::Route>::PATH, describe(&error)))?;
+            .map_err(|error| format!("{}: {}", VersionRoute::PATH, describe(&error)))?;
         Ok(Self {
             namespace: serde_json::from_str(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -78,9 +89,13 @@ pub(super) fn client(socket: &Endpoint) -> Client {
 }
 
 pub(super) fn database_rows(socket: &Endpoint) -> Result<Vec<DatabasesListItem>, String> {
+    if socket.version.app_api_version == 5 {
+        return super::previous_databases::databases(&client(socket))
+            .map_err(|error| format!("{}: {}", DatabasesListRoute::PATH, describe(&error)));
+    }
     Ok(client(socket)
         .get::<DatabasesListRoute>()
-        .map_err(|error| format!("{}: {}", <DatabasesListRoute as lastdb_api::Route>::PATH, describe(&error)))?
+        .map_err(|error| format!("{}: {}", DatabasesListRoute::PATH, describe(&error)))?
         .databases)
 }
 
@@ -95,11 +110,11 @@ pub(super) fn split_databases(
     let default = rows.iter().find(|row| row.default == Some(true));
     let owned = rows
         .iter()
-        .filter(|row| row.default != Some(true) && row.publisher.is_none())
+        .filter(|row| row.default != Some(true) && row.owner.is_none())
         .collect();
     let joined = rows
         .iter()
-        .filter(|row| row.default != Some(true) && row.publisher.is_some())
+        .filter(|row| row.default != Some(true) && row.owner.is_some())
         .collect();
     (default, owned, joined)
 }
@@ -108,16 +123,20 @@ pub(super) fn catalog(
     socket: &Endpoint,
     database: Option<&str>,
 ) -> Result<BTreeMap<String, SchemaListRow>, String> {
+    let (client, database) = match database {
+        Some(db) if socket.previous_catalog() => (client(socket).previous_database_path(db), None),
+        db => (client(socket), db.map(str::to_owned)),
+    };
     let query = ListSchemasQuery {
+        database,
         include_full: Some(true),
         include_definition_ids: Some(true),
         include_definitions: Some(true),
     };
-    let reply = match database {
-        Some(db) => client(socket)
-            .param("database", db)
-            .call::<DatabaseListSchemasRoute>(&query),
-        None => client(socket).call::<ListSchemasRoute>(&query),
+    let reply = if socket.previous_catalog() {
+        client.call::<super::previous_catalog::PreviousCatalog>(&query)
+    } else {
+        client.call::<ListSchemasRoute>(&query)
     }
     .map_err(|error| format!("schemas: {}", describe(&error)))?;
     let mut out = BTreeMap::new();
@@ -142,9 +161,9 @@ pub(super) fn keys_of(
     let mut cursor = None;
     loop {
         let item = ReadItem::KeyList(ReadKeyList {
+            kind: lastdb_api::ReadKindKeyList,
             database: database.map(|db| DatabaseName(db.to_owned())),
             schema: SchemaName(schema.to_owned()),
-            keys_only: OnlyTrue,
             limit: Some(READ_PAGE_CAP),
             cursor,
         });
@@ -164,9 +183,9 @@ fn read_keys_page(
     item: ReadItem,
     schema: &str,
 ) -> Result<lastdb_api::read::ReadKeysPage, String> {
-    let reply = client(socket)
-        .call::<ReadRoute>(&lastdb_api::read::ReadRequest { reads: vec![item] })
-        .map_err(|error| format!("{schema}: {}", describe(&error)))?;
+    let reply =
+        super::previous_read::read(socket, &lastdb_api::read::ReadRequest { reads: vec![item] })
+            .map_err(|error| format!("{schema}: {}", describe(&error)))?;
     match reply.results.into_iter().next() {
         Some(ReadResult::Keys(page)) => Ok(page),
         Some(ReadResult::Error(envelope)) => {
@@ -195,6 +214,10 @@ pub(super) fn members_of(socket: &Endpoint, database_id: &str) -> Result<Vec<Str
         action: ActionGrants,
         database: Some(DatabaseSelector(database_id.to_owned())),
     });
+    if socket.version.app_api_version == 5 {
+        return super::previous_databases::grants(&client(socket), &request, database_id)
+            .map_err(|error| describe(&error));
+    }
     let reply = match client(socket).call::<DatabasesRoute>(&request) {
         Ok(reply) => reply,
         Err(error) if error.code == ErrorCode::NoCloudAccount => return Ok(Vec::new()),
@@ -203,7 +226,7 @@ pub(super) fn members_of(socket: &Endpoint, database_id: &str) -> Result<Vec<Str
     let DatabasesReply::Grants(grants) = reply else {
         return Err("the grants reply is not a grants body".into());
     };
-    let mut found: Vec<String> = grants.members.into_iter().map(|m| m.node_key).collect();
+    let mut found: Vec<String> = grants.members.into_iter().map(|m| m.signer).collect();
     if grants.any.is_some() {
         found.push("any".into());
     }
@@ -217,7 +240,7 @@ pub(super) fn create_database(
 ) -> Result<String, String> {
     let request = CreateDatabaseRequest {
         name: name.to_owned(),
-        database_id: None,
+        database: None,
     };
     let reply = client(socket)
         .header(IDEMPOTENCY_KEY, idempotency.to_owned())
@@ -235,52 +258,63 @@ pub(super) fn declare_schema(
     let app_id = schema_name
         .split_once('/')
         .map_or_else(|| schema_name.to_owned(), |(app, _)| app.to_owned());
+    let (client, database) = match database {
+        Some(db) if socket.previous_catalog() => (client(socket).previous_database_path(db), None),
+        db => (client(socket), db.map(str::to_owned)),
+    };
     let request = AppDeclareSchemaRequest {
+        database: database.map(DatabaseName),
         app_id,
         schema: to_declared(definition)?,
         intent: None,
         retention: None,
     };
-    let result = match database {
-        Some(db) => client(socket)
-            .param("database", db)
-            .call::<DatabaseAppsDeclareSchemaRoute>(&request),
-        None => client(socket).call::<AppsDeclareSchemaRoute>(&request),
-    };
-    result.map(|_| ()).map_err(|error| describe(&error))
+    client
+        .call::<AppsDeclareSchemaRoute>(&request)
+        .map(|_| ())
+        .map_err(|error| describe(&error))
 }
 
+/// The declaration that recreates a stored definition: each typed field with its key mark,
+/// description, classifications, interest category and version. The schema id depends only
+/// on the name, the primary key, the field types and file_required, so it does not move.
 fn to_declared(definition: &SchemaDefinition) -> Result<DatabasesSchema, String> {
-    let schema_type = match definition.schema_type {
-        SchemaType::Hash => DeclaredSchemaType::Hash,
-        SchemaType::HashRange => DeclaredSchemaType::HashRange,
-        SchemaType::Single | SchemaType::Range | SchemaType::Unknown => {
-            return Err(format!(
-                "schema_type {:?} cannot be declared; a declaration is Hash or HashRange",
-                definition.schema_type
-            ));
-        }
-    };
     let record_keys = definition
         .record_keys
         .clone()
         .ok_or_else(|| "the definition has no record_keys".to_owned())?;
+    if record_keys.primary.kind == SchemaRecordKeyKind::Unknown {
+        return Err(
+            "the primary key kind cannot be declared; a declaration is hash or hash_range"
+                .to_owned(),
+        );
+    }
+    let fields = definition
+        .field_types
+        .iter()
+        .map(|(name, field_type)| {
+            let field = DeclaredField {
+                field_type: field_type.clone(),
+                key: definition.field_keys.get(name).cloned(),
+                description: definition.field_descriptions.get(name).cloned(),
+                classifications: definition
+                    .field_classifications
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_default(),
+                interest_category: definition.field_interest_categories.get(name).cloned(),
+                version: definition.field_versions.get(name).copied(),
+            };
+            (name.clone(), field)
+        })
+        .collect();
     Ok(DatabasesSchema {
         name: definition.name.clone(),
         descriptive_name: definition.descriptive_name.clone(),
         purpose_statement: definition.purpose_statement.clone(),
-        schema_type: Some(schema_type),
         record_keys,
         file_required: definition.file_required,
-        fields: definition.fields.clone().unwrap_or_default(),
-        field_classifications: definition.field_classifications.clone(),
-        field_descriptions: definition.field_descriptions.clone(),
-        field_interest_categories: definition.field_interest_categories.clone(),
-        field_types: definition.field_types.clone(),
-        field_keys: definition.field_keys.clone(),
-        field_hashes: definition.field_hashes.clone(),
-        field_versions: definition.field_versions.clone(),
-        field_declarations: definition.field_declarations.clone(),
+        fields,
     })
 }
 
@@ -295,6 +329,7 @@ pub(super) fn read_by_keys(
         .iter()
         .map(|key| {
             ReadItem::ByKey(ReadByKey {
+                kind: lastdb_api::ReadKindKey,
                 database: database.map(|db| DatabaseName(db.to_owned())),
                 schema: SchemaName(schema.to_owned()),
                 key: key_input(key),
@@ -309,7 +344,11 @@ pub(super) fn read_by_keys(
         .collect())
 }
 
-pub(super) fn write_mutations(socket: &Endpoint, mutations: Vec<WriteItem>) -> Result<(), String> {
+pub(super) fn write_mutations(
+    socket: &Endpoint,
+    database: Option<&str>,
+    mutations: Vec<WriteItem>,
+) -> Result<(), String> {
     if mutations.is_empty() {
         return Ok(());
     }
@@ -318,7 +357,10 @@ pub(super) fn write_mutations(socket: &Endpoint, mutations: Vec<WriteItem>) -> R
         .max(lastdb_node::lastdb_uds::admin_handler_timeout());
     let reply = Client::at(&socket.path)
         .timeout(timeout)
-        .call::<WriteRoute>(&WriteRequest { mutations })
+        .call::<WriteRoute>(&WriteRequest {
+            database: database.map(|db| DatabaseName(db.to_owned())),
+            mutations,
+        })
         .map_err(|error| {
             format!(
                 "{}: {}",
@@ -340,12 +382,10 @@ pub(super) fn create_mutation(
     schema: &str,
     key: &RecordKey,
     record: lastdb_api::FieldValues,
-    database: Option<&str>,
     file: Option<lastdb_api::write::FileLink>,
     inline_file: Option<lastdb_api::write::FileLink>,
 ) -> WriteItem {
     WriteItem::Create(WriteCreate {
-        database: database.map(|db| DatabaseName(db.to_owned())),
         schema: SchemaName(schema.to_owned()),
         op: OpCreate,
         key: key_input(key),

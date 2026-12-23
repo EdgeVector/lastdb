@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Check the public signed stable list for a due rollout, without AWS credentials."""
+"""Check the public signed lists for a due rollout or a list to re-sign, without AWS credentials."""
 
 from __future__ import annotations
 
 import argparse
 import sys
 from node_list_read import node_index, pinned_keys, read_verified
-from node_list_rules import TARGETS, desired_rollout_percent, now_utc
+from node_list_rules import CHANNELS, TARGETS, desired_rollout_percent, now_utc
+from node_list_write import needs_refresh
 
 
 def needs_advance(env: str) -> bool:
@@ -32,7 +33,9 @@ def main() -> int:
     args = parser.parse_args()
     # Fail closed on any fetch, signature, or schema error. A skipped rollout
     # is safe only when the public signed list was read and verified.
-    print("true" if needs_advance(args.env) else "false")
+    keys = pinned_keys(args.env)
+    refresh = any(needs_refresh(args.env, channel, target, keys) for channel in CHANNELS for target in TARGETS)
+    print("true" if refresh or needs_advance(args.env) else "false")
     return 0
 
 

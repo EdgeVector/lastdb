@@ -1,5 +1,5 @@
-//! The uploads of a snapshot: the creation, the files the relay lacks, the manifest, and the check
-//! after the snapshot is named.
+//! The uploads of a snapshot: the creation, the files the relay lacks, the manifest, and the checks
+//! around the snapshot entry.
 
 use std::collections::BTreeMap;
 use std::io::Seek;
@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::snapshot_entry::snapshot_head;
 use super::snapshot_manifest::{FileEntry, Manifest};
+use super::snapshot_pending::Prepared;
 use super::snapshot_state::Last;
 use super::Ctx;
 use crate::host::cloud_sync::SnapshotState;
@@ -84,6 +85,7 @@ pub(super) async fn ensure_creation(
         .append(&ctx.database_id, std::slice::from_ref(&ctx.creation_entry))
         .await?;
     if stored + duplicate == 1 {
+        super::account::label(ctx, client).await;
         Ok(())
     } else {
         Err("the relay did not take the creation entry".into())
@@ -95,18 +97,18 @@ pub(super) struct UploadOpts<'a> {
     pub(super) first: bool,
     pub(super) cached_held: Option<&'a BTreeMap<String, u64>>,
     pub(super) existing_snap_seq: u64,
+    pub(super) prepared: &'a Prepared,
 }
 
-/// Upload missing files of `cut` and `list`, append the `snapshot` entry, and re-verify on the
-/// relay.
+/// Upload and verify the files before naming the snapshot, then recheck for older relays.
 pub(super) async fn upload_and_name(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     cut: &DatabaseSnapshot,
-    list: &Manifest,
     through: &[mutation_log::SnapshotThrough],
     opts: UploadOpts<'_>,
-) -> Result<(mutation_log::SignedEntry, String, usize, u64), String> {
+) -> Result<(mutation_log::StreamHead, String, usize, u64), String> {
+    let list = &opts.prepared.list;
     // A proof build names a later layout marker when the proof asks (`log_sync::proof_future`).
     #[cfg(feature = "proof-future-label")]
     let later = crate::log_sync::proof_future::later_layout(ctx.host, &ctx.database_id)
@@ -115,32 +117,33 @@ pub(super) async fn upload_and_name(
     let list = later.as_ref().unwrap_or(list);
     let ((uploaded_files, uploaded_bytes), (blob_id, length)) =
         stage_cut_blobs(ctx, client, cut, list, &opts).await?;
-    let entry = super::snapshot_entry::append_snapshot(
-        ctx,
-        client,
-        opts.first,
-        (blob_id.as_str(), length),
-        through,
-    )
-    .await?;
     let named = Named {
         list,
         blob_id: &blob_id,
         bytes: length,
-        first: opts.first,
+        opts: &opts,
     };
+    let (before_files, before_bytes) = verify_named(ctx, client, cut, &named).await?;
+    let head = super::snapshot_entry::append_snapshot(
+        ctx,
+        client,
+        opts.first,
+        (blob_id.as_str(), length),
+        opts.existing_snap_seq,
+        through,
+    )
+    .await?;
     let (again_files, again_bytes) = verify_named(ctx, client, cut, &named).await?;
     Ok((
-        entry,
+        head,
         blob_id,
-        uploaded_files + again_files,
-        uploaded_bytes + again_bytes,
+        uploaded_files + before_files + again_files,
+        uploaded_bytes + before_bytes + again_bytes,
     ))
 }
 
-/// Upload missing files of `cut` and `list` to the relay. Persists a sweep mark before the
-/// first blob upload whenever a prior snapshot exists so a crash or failure mid-upload cannot
-/// leave orphaned blobs unswept.
+/// Upload missing files of `cut` and `list` to the relay. Unnamed uploads are
+/// ineligible for cleanup until a signed snapshot replaces them.
 async fn stage_cut_blobs(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -155,11 +158,8 @@ async fn stage_cut_blobs(
         fetched = client.blob_list(&ctx.database_id).await?;
         &fetched
     };
-    if opts.existing_snap_seq > 0 {
-        super::sweep::mark_due(ctx, &client.base, opts.existing_snap_seq);
-    }
-    let uploaded = upload_files(ctx, client, cut, &list.files, held, opts.first).await?;
-    let manifest = put_manifest(ctx, client, list).await?;
+    let uploaded = upload_files(ctx, client, cut, &list.files, held, opts).await?;
+    let manifest = put_manifest(ctx, client, list, held).await?;
     Ok((uploaded, manifest))
 }
 
@@ -168,13 +168,22 @@ async fn put_manifest(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     list: &Manifest,
+    held: &BTreeMap<String, u64>,
 ) -> Result<(String, u64), String> {
     let bytes = list.upload_bytes()?;
     let blob_id = app_identity_crypto::hex_lower(&Sha256::digest(&bytes));
+    let len = bytes.len() as u64;
+    if held.get(&blob_id) == Some(&len) {
+        client
+            .snapshot_object(&ctx.database_id, &blob_id, len)
+            .await?
+            .ok_or("the relay lists the pending manifest but its bytes are missing")?;
+        return Ok((blob_id, len));
+    }
     client
-        .blob_put_bytes(&ctx.database_id, &blob_id, &bytes)
+        .put_recovery_bytes(&ctx.database_id, &blob_id, &bytes)
         .await?;
-    Ok((blob_id, bytes.len() as u64))
+    Ok((blob_id, len))
 }
 
 /// Upload each file of the cut that the relay does not hold with that digest and length, as a
@@ -186,7 +195,7 @@ async fn upload_files(
     cut: &DatabaseSnapshot,
     files: &[FileEntry],
     held: &BTreeMap<String, u64>,
-    first: bool,
+    opts: &UploadOpts<'_>,
 ) -> Result<(usize, u64), String> {
     let mut todo: Vec<&FileEntry> = files
         .iter()
@@ -208,7 +217,7 @@ async fn upload_files(
     };
     progress(0, 0);
     for entry in &todo {
-        put_file(ctx, client, cut, entry, first).await?;
+        put_file(ctx, client, cut, entry, opts).await?;
         uploaded_files += 1;
         uploaded_bytes += entry.bytes;
         progress(uploaded_files, uploaded_bytes);
@@ -235,14 +244,31 @@ async fn put_file(
     client: &RelayClient,
     cut: &DatabaseSnapshot,
     entry: &FileEntry,
-    first: bool,
+    opts: &UploadOpts<'_>,
 ) -> Result<(), String> {
+    let prepared = opts.prepared;
+    let auxiliary = match entry.path.as_str() {
+        super::attachment_index::PATH => Some(&prepared.attachments.bytes),
+        super::recovery_inventory::PATH => Some(&prepared.recovery),
+        super::snapshot_receipt::PATH => Some(&prepared.receipt),
+        _ => None,
+    };
+    if let Some(bytes) = auxiliary {
+        return client
+            .put_recovery_bytes(&ctx.database_id, &entry.blob_id, bytes)
+            .await;
+    }
+    if entry.path.starts_with(super::attachment_index::PREFIX) {
+        return Err(
+            "a referenced attachment disappeared, retry the snapshot before cleanup".into(),
+        );
+    }
     #[cfg(feature = "proof-future-label")]
     if entry.path == disk_format::layout::LAYOUT_FILE {
         if let Some(bytes) = crate::log_sync::proof_future::later_layout(ctx.host, &ctx.database_id)
         {
             return client
-                .blob_put_bytes(&ctx.database_id, &entry.blob_id, &bytes)
+                .put_recovery_bytes(&ctx.database_id, &entry.blob_id, &bytes)
                 .await;
         }
     }
@@ -251,7 +277,7 @@ async fn put_file(
         .map_err(|error| error.to_string())?;
     file.rewind().map_err(|error| error.to_string())?;
     client
-        .blob_put_file(
+        .put_snapshot_file(
             &ctx.database_id,
             &entry.blob_id,
             tokio::fs::File::from_std(file),
@@ -259,27 +285,23 @@ async fn put_file(
         .await
         .map_err(|error| {
             if error.starts_with(SIZE_REFUSED) {
-                too_large(client, entry, first)
+                too_large(client, entry, opts.first)
             } else {
                 error
             }
         })
 }
 
-/// The manifest of a snapshot whose entry is on the relay, with its digest and length.
+/// The manifest to be named, with its digest and length.
 struct Named<'a> {
     list: &'a Manifest,
     blob_id: &'a str,
     bytes: u64,
-    first: bool,
+    opts: &'a UploadOpts<'a>,
 }
 
-/// Ask the relay again, after the `snapshot` entry is appended: every file of the manifest and
-/// the manifest itself must be there with its length. A sweep that ran before the entry was
-/// appended may have dropped one, because nothing named it yet. Such a file goes up again from
-/// the cut, which is still pinned. A sweep that runs after the entry keeps them: the entry names
-/// the manifest, and the relay drops nothing once the head of the snapshot stream moved. Returns
-/// how many files and bytes went up again.
+/// Check the manifest and its files on the relay, restoring missing blobs from the pinned cut.
+/// The check also runs after append for older relays. Returns the file uploads made by this call.
 async fn verify_named(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -292,14 +314,27 @@ async fn verify_named(
         if held.get(&entry.blob_id) == Some(&entry.bytes) {
             continue;
         }
-        put_file(ctx, client, cut, entry, named.first).await?;
+        put_file(ctx, client, cut, entry, named.opts).await?;
         files += 1;
         bytes += entry.bytes;
     }
-    if held.get(named.blob_id) != Some(&named.bytes) {
-        let (blob_id, length) = put_manifest(ctx, client, named.list).await?;
+    let manifest_missing = held.get(named.blob_id) != Some(&named.bytes);
+    if manifest_missing {
+        let (blob_id, length) = put_manifest(ctx, client, named.list, &held).await?;
         if blob_id != named.blob_id || length != named.bytes {
-            return Err("the manifest changed after its snapshot entry was signed".into());
+            return Err("the snapshot manifest changed during upload".into());
+        }
+    }
+    if files > 0 || manifest_missing {
+        let held = client.blob_list(&ctx.database_id).await?;
+        if held.get(named.blob_id) != Some(&named.bytes)
+            || named
+                .list
+                .files
+                .iter()
+                .any(|file| held.get(&file.blob_id) != Some(&file.bytes))
+        {
+            return Err("the relay does not list every committed snapshot blob".into());
         }
     }
     if files > 0 {

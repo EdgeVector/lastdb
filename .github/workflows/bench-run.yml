@@ -18,6 +18,8 @@ on:
       investigation:
         type: boolean
         default: false
+      write_paths: {type: boolean, default: false}
+      compare_clients: {type: boolean, default: false}
       writer16:
         type: boolean
         default: false
@@ -59,11 +61,14 @@ jobs:
       fail-fast: false
       matrix:
         lane: >-
-          ${{ fromJSON(format('["disk", "growth"{0}{1}]',
+          ${{ fromJSON(format('["disk", "growth"{0}{1}{2}{3}{4}]',
               !inputs.resource_only && ', "speed", "capture"' || '',
-              !inputs.resource_only && inputs.writer16 && ', "writers"' || '')) }}
+              !inputs.resource_only && inputs.writer16 && ', "writers"' || '',
+              inputs.write_paths && ', "paths10", "paths100"' || '',
+              inputs.compare_clients && ', "clients"' || '',
+              !inputs.resource_only && inputs.profile != 'batch-insert' && ', "mixed"' || '')) }}
     env:
-      BENCH_PROFILE: ${{ inputs.profile }}
+      BENCH_PROFILE: ${{ matrix.lane == 'paths100' && 'nightly' || inputs.profile }}
       BENCH_INVESTIGATION: ${{ inputs.investigation }}
       BENCH_BASELINE_WORKERS: ${{ inputs.baseline_workers }}
       BENCH_CANDIDATE_WORKERS: ${{ inputs.candidate_workers }}
@@ -177,6 +182,29 @@ jobs:
               --output "$work"
           mkdir -p "$BENCH_OUTPUT/capture"
           cp "$work/capture-cost.json" "$BENCH_OUTPUT/capture/"
+
+      - name: Compare steady, paced, independent and joined mixed traffic
+        if: matrix.lane == 'mixed'
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate }}
+          BASELINE_SHA: ${{ inputs.baseline }}
+          DRIVER_SHA: ${{ inputs.driver }}
+        run: timeout --signal=TERM --kill-after=120s 65m python3 driver/scripts/benchmarks/mixed_comparison.py
+
+      - name: Compare read-first and revision reuse with the same verified candidate
+        if: matrix.lane == 'clients'
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate }}
+          DRIVER_SHA: ${{ inputs.driver }}
+        run: timeout --signal=TERM --kill-after=120s 75m python3 driver/scripts/benchmarks/client_comparison.py
+
+      - name: Compare three write paths on the verified candidate
+        if: matrix.lane == 'paths10' || matrix.lane == 'paths100'
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate }}
+          DRIVER_SHA: ${{ inputs.driver }}
+          WRITE_LANE: ${{ matrix.lane }}
+        run: timeout --signal=TERM --kill-after=120s 60m python3 driver/scripts/benchmarks/write_paths.py "$WRITE_LANE"
 
       - name: Compare 16 durable writers on six fresh generated homes
         if: matrix.lane == 'writers'

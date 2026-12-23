@@ -278,6 +278,14 @@ pub struct SchemaProvenance {
     pub sha: String,
     pub channel: String,
     pub api_version: u32,
+    /// The app contract version. Older output has only `api_version`.
+    #[serde(
+        default,
+        deserialize_with = "crate::some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "u32"))]
+    pub app_api_version: Option<u32>,
 }
 
 /// Catalog facts behind a finding. Every member is optional. `RankLinks` is the link count

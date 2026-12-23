@@ -15,7 +15,10 @@
 mod absent;
 #[macro_use]
 mod consts;
+#[macro_use]
+mod stored_enum;
 
+pub mod accepted_member;
 pub mod binary;
 pub mod crypto;
 pub mod dto_home;

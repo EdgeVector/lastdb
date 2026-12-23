@@ -63,8 +63,8 @@ marks are the map `field_keys`, one entry for each marked field:
 
 ```
 "fields": ["state", "symptom", "goal_slug", "updated_at", "severity", "slug"],
-"field_types": { "state": "String", "symptom": "String", "goal_slug": { "OneOf": ["String", "Null"] },
-                 "updated_at": "DateTime", "severity": "Integer", "slug": "String" },
+"field_types": { "state": "string", "symptom": "string", "goal_slug": { "one_of": ["string", "null"] },
+                 "updated_at": "date_time", "severity": "integer", "slug": "string" },
 "field_keys": {
   "state":      { "alternate_key": { "order_by": [ "severity",
                                                    { "field": "updated_at", "order": "largest_first" },
@@ -145,7 +145,7 @@ that value as a field of the record.
 
 ## 5. Reading
 
-A `/app/v5/read` with `via` and the field's name. The hash is the field's value, as text; a sorted
+A `/app/v6/read` with `via` and the field's name. The hash is the field's value, as text; a sorted
 field takes no hash. `prefix`, `start` and `end` are lists of typed values, one for each
 `order_by` part from the left: a leading run of whole parts. `start` is included and `end` is
 not, both in the key's own order, and either may be left out. `keys_only`, pages and cursors as
@@ -182,7 +182,7 @@ already holds.
   A declaration that names a key is refused, with a message that says to mark a field. A write that
   sends `alternates` is refused. The app API version rose by one, and the minimum an app must speak
   is that version, so an app built for the named form is refused by version.
-- **The sidecar.** `PUT` and `GET /app/v5/x/alternate-keys`, the `data/local/alt-keys/` folder, the
+- **The sidecar.** `PUT` and `GET /app/v6/x/alternate-keys`, the `data/local/alt-keys/` folder, the
   background follower, device-declared keys in `via` resolution, and the wait for lookups at the end
   of a catch-up (`catch-up-at-startup.md`). With them went the device-only key (section 8, question C).
 - **Old bytes.** A named key in a stored schema, or in a schema of a database's log or a snapshot,
@@ -256,7 +256,7 @@ How step 2 is built:
   one. Plan step 4 removed the named form. A value for a name the schema does not declare, in a
   stored record or in another device's entry, is dropped and never blocks the write or the replay.
   A local write that sends `alternates` is refused.
-- **The report.** `GET /api/v1/schemas` and `GET /api/v1/schema/<name>` show `key_states`; the reply of
+- **The report.** `GET /api/v2/schemas` and `GET /api/v2/schema/<name>` show `key_states`; the reply of
   `lastdb admin alternate-keys check --json` shows the work rows left.
 - **Other devices** (proven by part `keys` of `personal_database_proof.py`, steps K0 to K6 of
   `personal_proof_keys.py`, on real nodes and a reference relay). A schema update that reaches a

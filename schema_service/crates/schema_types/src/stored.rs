@@ -23,10 +23,11 @@ const fn order_to_row(order: FieldOrder) -> FieldOrderRow {
     }
 }
 
-const fn order_from_row(order: FieldOrderRow) -> FieldOrder {
+fn order_from_row(order: FieldOrderRow) -> Result<FieldOrder, String> {
     match order {
-        FieldOrderRow::Ascending => FieldOrder::Ascending,
-        FieldOrderRow::LargestFirst => FieldOrder::LargestFirst,
+        FieldOrderRow::Ascending => Ok(FieldOrder::Ascending),
+        FieldOrderRow::LargestFirst => Ok(FieldOrder::LargestFirst),
+        FieldOrderRow::Unknown => Err("stored key order needs a newer LastDB".into()),
     }
 }
 
@@ -40,14 +41,14 @@ fn order_part_to_row(part: &OrderPart) -> OrderPartRow {
     }
 }
 
-fn order_part_from_row(part: OrderPartRow) -> OrderPart {
-    match part {
+fn order_part_from_row(part: OrderPartRow) -> Result<OrderPart, String> {
+    Ok(match part {
         OrderPartRow::Field(name) => OrderPart::Field(name),
         OrderPartRow::Ordered(ordered) => OrderPart::Ordered(OrderedField {
             field: ordered.field,
-            order: order_from_row(ordered.order),
+            order: order_from_row(ordered.order)?,
         }),
-    }
+    })
 }
 
 /// The stored form of a field mark.
@@ -64,18 +65,23 @@ pub fn field_key_to_row(key: &FieldKey) -> FieldKeyRow {
     }
 }
 
-/// A field mark from its stored form.
-#[must_use]
-pub fn field_key_from_row(row: FieldKeyRow) -> FieldKey {
-    FieldKey {
-        alternate_key: row.alternate_key.map(|mark| match mark {
-            AlternateKeyMarkRow::Flag(flag) => AlternateKeyMark::Flag(flag),
-            AlternateKeyMarkRow::Ordered(by) => AlternateKeyMark::Ordered(OrderBy {
-                order_by: by.order_by.into_iter().map(order_part_from_row).collect(),
-            }),
-        }),
-        sorted: row.sorted.map(order_from_row),
-    }
+/// A field mark from its stored form, including deferred marks in replay rows.
+pub fn field_key_from_row(row: FieldKeyRow) -> Result<FieldKey, String> {
+    let alternate_key = match row.alternate_key {
+        None => None,
+        Some(AlternateKeyMarkRow::Flag(flag)) => Some(AlternateKeyMark::Flag(flag)),
+        Some(AlternateKeyMarkRow::Ordered(by)) => Some(AlternateKeyMark::Ordered(OrderBy {
+            order_by: by
+                .order_by
+                .into_iter()
+                .map(order_part_from_row)
+                .collect::<Result<_, _>>()?,
+        })),
+    };
+    Ok(FieldKey {
+        alternate_key,
+        sorted: row.sorted.map(order_from_row).transpose()?,
+    })
 }
 
 fn type_to_row(ty: &FieldValueType) -> FieldTypeRow {
@@ -101,29 +107,32 @@ fn type_to_row(ty: &FieldValueType) -> FieldTypeRow {
     }
 }
 
-fn type_from_row(row: FieldTypeRow) -> FieldValueType {
-    match row {
+fn type_from_row(row: FieldTypeRow) -> Result<FieldValueType, String> {
+    Ok(match row {
         FieldTypeRow::String => FieldValueType::String,
         FieldTypeRow::Integer => FieldValueType::Integer,
         FieldTypeRow::Float => FieldValueType::Float,
         FieldTypeRow::Number => FieldValueType::Number,
         FieldTypeRow::Boolean => FieldValueType::Boolean,
         FieldTypeRow::Null => FieldValueType::Null,
-        FieldTypeRow::Array(of) => FieldValueType::Array(Box::new(type_from_row(*of))),
-        FieldTypeRow::Map(of) => FieldValueType::Map(Box::new(type_from_row(*of))),
+        FieldTypeRow::Array(of) => FieldValueType::Array(Box::new(type_from_row(*of)?)),
+        FieldTypeRow::Map(of) => FieldValueType::Map(Box::new(type_from_row(*of)?)),
         FieldTypeRow::Object(members) => FieldValueType::Object(
             members
                 .into_iter()
-                .map(|(name, ty)| (name, type_from_row(ty)))
-                .collect(),
+                .map(|(name, ty)| type_from_row(ty).map(|value| (name, value)))
+                .collect::<Result<_, _>>()?,
         ),
-        FieldTypeRow::OneOf(of) => {
-            FieldValueType::OneOf(of.into_iter().map(type_from_row).collect())
-        }
+        FieldTypeRow::OneOf(of) => FieldValueType::OneOf(
+            of.into_iter()
+                .map(type_from_row)
+                .collect::<Result<_, _>>()?,
+        ),
         FieldTypeRow::Any => FieldValueType::Any,
         FieldTypeRow::Date => FieldValueType::Date,
         FieldTypeRow::DateTime => FieldValueType::DateTime,
-    }
+        FieldTypeRow::Unknown => return Err("stored field type needs a newer LastDB".into()),
+    })
 }
 
 fn keys_to_row(keys: &RecordKeys) -> RecordKeysRow {
@@ -139,19 +148,22 @@ fn keys_to_row(keys: &RecordKeys) -> RecordKeysRow {
     }
 }
 
-fn keys_from_row(row: RecordKeysRow) -> RecordKeys {
-    RecordKeys {
+fn keys_from_row(row: RecordKeysRow) -> Result<RecordKeys, String> {
+    Ok(RecordKeys {
         primary: RecordKeyDefinition {
             kind: match row.primary.kind {
                 RecordKeyKindRow::Hash => RecordKeyKind::Hash,
                 RecordKeyKindRow::HashRange => RecordKeyKind::HashRange,
+                RecordKeyKindRow::Unknown => {
+                    return Err("stored primary key kind needs a newer LastDB".into())
+                }
             },
             allow_absent: row.primary.allow_absent,
-            range_type: row.primary.range_type.map(type_from_row),
+            range_type: row.primary.range_type.map(type_from_row).transpose()?,
             fields: None,
         },
         marked: BTreeMap::new(),
-    }
+    })
 }
 
 fn sorted<V: Clone>(map: &std::collections::HashMap<String, V>) -> BTreeMap<String, V> {
@@ -167,9 +179,7 @@ impl DeclarativeSchemaDefinition {
             descriptive_name: self.descriptive_name.clone(),
             purpose_statement: self.purpose_statement.clone(),
             schema_type: match self.schema_type {
-                DeclarativeSchemaType::Single => SchemaTypeRow::Single,
                 DeclarativeSchemaType::Hash => SchemaTypeRow::Hash,
-                DeclarativeSchemaType::Range => SchemaTypeRow::Range,
                 DeclarativeSchemaType::HashRange => SchemaTypeRow::HashRange,
             },
             record_keys: self.record_keys.as_ref().map(keys_to_row),
@@ -199,21 +209,21 @@ impl DeclarativeSchemaDefinition {
     }
 
     /// The definition a stored row holds, member for member. The keys of the marked fields
-    /// are not in place yet and nothing is checked: the caller applies and validates, as it
-    /// does for a definition it reads from JSON.
-    #[must_use]
-    pub fn from_row(row: SchemaRow) -> Self {
-        Self {
+    /// are not in place yet. Refuse unfamiliar types and key layouts before applying
+    /// field marks. A new reader can still read the original bytes.
+    pub fn from_row(row: SchemaRow) -> Result<Self, String> {
+        Ok(Self {
             name: row.name,
             descriptive_name: row.descriptive_name,
             purpose_statement: row.purpose_statement,
             schema_type: match row.schema_type {
-                SchemaTypeRow::Single => DeclarativeSchemaType::Single,
                 SchemaTypeRow::Hash => DeclarativeSchemaType::Hash,
-                SchemaTypeRow::Range => DeclarativeSchemaType::Range,
                 SchemaTypeRow::HashRange => DeclarativeSchemaType::HashRange,
+                SchemaTypeRow::Unknown => {
+                    return Err("stored schema layout needs a newer LastDB".into())
+                }
             },
-            record_keys: row.record_keys.map(keys_from_row),
+            record_keys: row.record_keys.map(keys_from_row).transpose()?,
             file_required: row.file_required,
             fields: row.fields,
             field_classifications: row.field_classifications.into_iter().collect(),
@@ -222,13 +232,13 @@ impl DeclarativeSchemaDefinition {
             field_types: row
                 .field_types
                 .into_iter()
-                .map(|(name, ty)| (name, type_from_row(ty)))
-                .collect(),
+                .map(|(name, ty)| type_from_row(ty).map(|value| (name, value)))
+                .collect::<Result<_, _>>()?,
             field_keys: row
                 .field_keys
                 .into_iter()
-                .map(|(name, key)| (name, field_key_from_row(key)))
-                .collect(),
+                .map(|(name, key)| field_key_from_row(key).map(|value| (name, value)))
+                .collect::<Result<_, _>>()?,
             field_hashes: row.field_hashes.into_iter().collect(),
             field_versions: row.field_versions.into_iter().collect(),
             field_declarations: row.field_declarations.into_iter().collect(),
@@ -236,6 +246,6 @@ impl DeclarativeSchemaDefinition {
             identity_hash_algo_version: row.identity_hash_algo_version,
             owner_app_id: row.owner_app_id,
             extra: row.extra,
-        }
+        })
     }
 }

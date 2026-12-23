@@ -88,11 +88,7 @@ fn initialize(
     let target = FreshHome::preflight_empty(destination)?;
     let pair = Ed25519KeyPair::generate().map_err(|_| "cannot create fresh native identity")?;
     let seed = Zeroizing::new(pair.secret_key_bytes());
-    let phrase = Zeroizing::new(
-        bip39::Mnemonic::from_entropy(seed.as_ref())
-            .map_err(|_| "cannot encode fresh native recovery phrase")?
-            .to_string(),
-    );
+    let phrase = portable_formats::recovery::phrase(&seed);
     let account = user_hash_from_pubkey(&pair.public_key_base64())?;
     let mut target = target.create()?;
     target.write(IDENTITY_KEY_FILE, seed.as_ref())?;
@@ -101,7 +97,6 @@ fn initialize(
     print_backup(
         &CloudBackupInitJson {
             schema: BACKUP_INIT_SCHEMA.to_owned(),
-            ok: true,
             environment: env.as_str().to_owned(),
             account_id: account,
             home: destination.to_string_lossy().into_owned(),
@@ -116,7 +111,7 @@ fn initialize(
     )
 }
 
-fn account_from_seed_bytes(seed: &[u8]) -> Result<(Ed25519KeyPair, AccountId), String> {
+pub(super) fn account_from_seed_bytes(seed: &[u8]) -> Result<(Ed25519KeyPair, AccountId), String> {
     let pair = Ed25519KeyPair::from_secret_key(seed).map_err(|_| "invalid native identity")?;
     let account_id = AccountId::try_from(user_hash_from_pubkey(&pair.public_key_base64())?)
         .map_err(|_| "invalid native account identity".to_owned())?;
@@ -151,17 +146,21 @@ fn connect(
     let seed = dir.seed()?;
     let (pair, account_id) = account_from_seed_bytes(seed.as_ref())?;
     let emit = |registered: bool, api_key: Option<Zeroizing<String>>| -> Result<(), String> {
-        let restart_required = wake_and_check_restart(data_dir_explicit, home);
+        let enabled = lastdb_node::cloud::sync_enabled(home);
+        let restart_required = enabled && wake_and_check_restart(data_dir_explicit, home);
         lastdb_node::log_sync::request_wake(home);
-        let payment = prod_payment_guidance(env, &account_id, api_key, json);
+        let payment = if enabled {
+            prod_payment_guidance(env, &account_id, api_key, json)
+        } else {
+            PaymentGuidance::default()
+        };
         let out = CloudConnectJson {
             schema: CLOUD_CONNECT_SCHEMA.to_owned(),
-            ok: true,
             environment: env.as_str().to_owned(),
             account_id: account_id.as_str().to_owned(),
             home: home.to_string_lossy().into_owned(),
             credential_file: CLOUD_CREDENTIALS_FILE.to_owned(),
-            cloud_sync_off: false,
+            cloud_sync_off: !enabled,
             local_store_opened: false,
             local_store_read_only: false,
             database_writer_opened: false,
@@ -169,7 +168,7 @@ fn connect(
             credentials_saved: true,
             api_key_output: false,
             restored_home: false,
-            automatic_backup_enabled: !restart_required,
+            automatic_backup_enabled: enabled && !restart_required,
             restart_required: restart_required.then_some(true),
             subscription_status: payment.subscription_status,
             payment_required: payment.payment_required,
@@ -177,6 +176,9 @@ fn connect(
         };
         print_backup(&out, json)?;
         print_connect_guidance(restart_required, json);
+        if !json && !enabled {
+            println!("Cloud sync remains off. Resume with 'lastdb cloud sync on'.");
+        }
         Ok(())
     };
     if dir.finish_saved_credentials(env, &account_id)? {
@@ -259,16 +261,20 @@ fn connect_existing(
         &encoded,
     )
     .map_err(|e| e.to_string())?;
-    let restart_required = wake_and_check_restart(data_dir_explicit, home);
+    let enabled = lastdb_node::cloud::sync_enabled(home);
+    let restart_required = enabled && wake_and_check_restart(data_dir_explicit, home);
     lastdb_node::log_sync::request_wake(home);
-    let payment = prod_payment_guidance(env, &account_id, Some(api_key), json);
+    let payment = if enabled {
+        prod_payment_guidance(env, &account_id, Some(api_key), json)
+    } else {
+        PaymentGuidance::default()
+    };
     let out = CloudConnectExistingJson {
-        ok: true,
         environment: env.as_str().to_owned(),
         account_id: account_id.as_str().to_owned(),
         credentials_saved: true,
         registration_attempted: false,
-        automatic_backup_enabled: !restart_required,
+        automatic_backup_enabled: enabled && !restart_required,
         restart_required: restart_required.then_some(true),
         subscription_status: payment.subscription_status,
         payment_required: payment.payment_required,
@@ -276,6 +282,9 @@ fn connect_existing(
     };
     print_backup(&out, json)?;
     print_connect_guidance(restart_required, json);
+    if !json && !enabled {
+        println!("Cloud sync remains off. Resume with 'lastdb cloud sync on'.");
+    }
     Ok(())
 }
 
@@ -317,26 +326,28 @@ fn prod_payment_guidance(
             lastdb_cloud_api::route::PaymentsStatusRoute,
         >(code, &body)
         .ok()?;
-        if !parsed.ok {
-            return None;
-        }
-        Some((parsed.status.trim().to_owned(), parsed.configured))
+        Some((parsed.status, parsed.configured, parsed.payment_failed))
     });
-    let (sub_status, payment_required) = status.map_or((None, true), |(sub, configured)| {
-        let active = !configured || sub == lastdb_cloud_api::auth::PAYMENT_ACTIVE_STATUS;
-        (Some(sub), !active)
-    });
+    let (sub_status, payment_required, failed) =
+        status.map_or((None, true, false), |(sub, configured, failed)| {
+            let active = !configured || sub == lastdb_cloud_api::auth::SubscriptionStatus::Active;
+            (Some(sub.as_str().to_owned()), !active || failed, failed)
+        });
+    let guidance = if failed || failed_payment(sub_status.as_deref()) {
+        lastdb_node::cloud::PAYMENT_FAILED_MESSAGE
+    } else {
+        lastdb_node::cloud::PAYMENT_REQUIRED_MESSAGE
+    };
     if !json && payment_required {
-        println!(
-            "Note: {} before prod cloud writes can sync.",
-            lastdb_node::cloud::PAYMENT_REQUIRED_MESSAGE
-        );
+        println!("Note: {guidance}");
     }
     PaymentGuidance {
         subscription_status: sub_status,
         payment_required: Some(payment_required),
-        next_step: payment_required.then(|| {
-            "run 'lastdb cloud payment checkout' to activate prod cloud writes".to_owned()
-        }),
+        next_step: payment_required.then(|| guidance.to_owned()),
     }
+}
+
+pub(super) fn failed_payment(status: Option<&str>) -> bool {
+    matches!(status, Some("past_due" | "unpaid"))
 }

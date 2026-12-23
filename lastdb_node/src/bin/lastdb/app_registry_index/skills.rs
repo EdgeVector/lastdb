@@ -201,7 +201,7 @@ fn discover_app(app: &str) -> Result<Option<AppSkillsJson>, String> {
             && archive.entries.iter().any(|entry| {
                 entry.path == "lastdb-app.json"
                     && entry.kind == EntryKind::File
-                    && entry.sha256.as_deref() == Some(digest.as_str())
+                    && entry.blob_id.as_deref() == Some(digest.as_str())
             })
     } else {
         git_file_matches(
@@ -247,7 +247,7 @@ fn verify_tracked(version: &Path, source: &Path, skills: &[Skill]) -> Result<(),
             if !archive.entries.iter().any(|entry| {
                 entry.kind == EntryKind::File
                     && entry.path == skill.details.path
-                    && entry.sha256.as_deref() == Some(digest.as_str())
+                    && entry.blob_id.as_deref() == Some(digest.as_str())
             }) {
                 return Err(format!(
                     "skill '{}' differs from the installed archive",

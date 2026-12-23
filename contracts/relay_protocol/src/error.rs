@@ -98,6 +98,12 @@ pub struct ErrorAnswer {
 }
 
 impl ErrorAnswer {
+    /// A failed payment on an existing subscription, distinct from missing enrollment.
+    #[must_use]
+    pub fn is_payment_failed(&self) -> bool {
+        self.code == ErrorCode::PaymentRequired && self.field == crate::error_fields::PAYMENT_FAILED
+    }
+
     /// Decode a refusal only if the route, HTTP status and wire code agree.
     #[must_use]
     pub fn decode_for(route: crate::Route, status: u16, text: &str) -> Option<Self> {

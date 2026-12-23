@@ -21,7 +21,7 @@
 //! with one of those names shares the row. Once a key exists, recording it
 //! only adds to the counters.
 //!
-//! `write_phases` splits the time of committed `/app/v5/write` requests by phase
+//! `write_phases` splits the time of committed `/app/v6/write` requests by phase
 //! (see `phases`). It has no rows and no caps.
 
 mod body;
@@ -219,12 +219,12 @@ impl Ops {
         }
     }
 
-    /// Add the phases of one committed `/app/v5/write` request.
+    /// Add the phases of one committed `/app/v6/write` request.
     pub(crate) fn record_write(&self, times: &WriteTimes) {
         self.writes.add(times);
     }
 
-    pub(crate) fn snapshot(&self, uptime_secs: u64, user_hash: String) -> lastdb_api::CliOpsJson {
+    pub(crate) fn snapshot(&self, uptime_ms: u64) -> lastdb_api::CliOpsJson {
         let tables = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let mut calls: Vec<lastdb_api::OpsCallRow> =
             tables.calls.iter().map(view::call_row).collect();
@@ -234,9 +234,7 @@ impl Ops {
         view::sort_calls(&mut calls);
         view::sort_schemas(&mut schemas);
         lastdb_api::CliOpsJson {
-            ok: true,
-            user_hash,
-            uptime_secs,
+            uptime_ms,
             calls,
             schemas,
             write_phases: Some(self.writes.value()),

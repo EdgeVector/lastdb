@@ -188,7 +188,7 @@ impl From<&str> for PropValue {
     }
 }
 
-/// The request body of `POST /v1/usage`: one event in its envelope. Its JSON Schema is
+/// The request body of `POST /v5/usage`: one event in its envelope. Its JSON Schema is
 /// built from [`EVENTS`], [`CHANNELS`], [`OS_NAMES`] and [`ARCHES`] (see `schema.rs`), so
 /// the contract document lists every allowed value and nothing restates the list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

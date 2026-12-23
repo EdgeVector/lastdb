@@ -1,5 +1,5 @@
 //! Reduce per-record recovery candidates to their winning field, attachment,
-//! and creator entries before downloading at most one attachment blob per record.
+//! and creator entries before retaining their attachment references.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,7 +18,7 @@ use crate::profile::private_fs as disk;
 
 /// Reduce one record's ascending post-floor compatible entries to the minimal
 /// winner set (newest delete, fields, external file, inline file, and creator)
-/// and fetch/verify external attachment blobs before accepting any candidate.
+/// and verify attachment references before accepting any candidate.
 pub(super) async fn materialize_digest(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -153,23 +153,25 @@ fn merge_same_stamp(
     stamp: ReplayStamp,
     stream_mut: Mutation,
 ) {
-    if let Some(existing) = by_stamp.get_mut(&stamp) {
-        let keep_file = stream_mut.file_write.is_none() && existing.file_write.is_some();
-        let keep_inline = stream_mut.inline_write.is_none() && existing.inline_write.is_some();
-        let prev_file = existing.file.take();
-        let prev_file_write = existing.file_write.take();
-        let prev_inline_write = existing.inline_write.take();
-        *existing = stream_mut;
-        if keep_file {
-            existing.file = prev_file;
-            existing.file_write = prev_file_write;
+    let mut stamp = stamp;
+    let mut merged = stream_mut;
+    if let Some((snap_stamp, existing)) = by_stamp.remove_entry(&stamp) {
+        // An equal ordering stamp can carry a different binding. The
+        // snapshot has already been annotated with later repairs.
+        if existing.file_write.is_some()
+            && (merged.file_write.is_none()
+                || snap_stamp.has_repair_source()
+                || matches!(existing.file_write, Some(FileWrite::Missing)))
+        {
+            merged.file = existing.file;
+            merged.file_write = existing.file_write;
+            stamp = snap_stamp;
         }
-        if keep_inline {
-            existing.inline_write = prev_inline_write;
+        if merged.inline_write.is_none() {
+            merged.inline_write = existing.inline_write;
         }
-    } else {
-        by_stamp.insert(stamp, stream_mut);
     }
+    by_stamp.insert(stamp, merged);
 }
 
 #[derive(Default)]
@@ -191,16 +193,20 @@ async fn select_file_winner(
     for idx in (start..tail.len()).rev() {
         match &tail[idx].1.record.file {
             RecordFile::Keep => {}
-            RecordFile::Clear => {
-                tail[idx].1.record.mutation.file_write = Some(FileWrite::Clear);
+            RecordFile::Missing(_) | RecordFile::Clear => {
+                let record = &mut tail[idx].1.record;
+                if let RecordFile::Missing(marker) = &record.file {
+                    record.mutation.file = Some(marker.clone());
+                    record.mutation.file_write = Some(FileWrite::Missing);
+                } else {
+                    record.mutation.file_write = Some(FileWrite::Clear);
+                }
                 puts.file_idx = Some(idx);
                 return Ok(puts);
             }
             RecordFile::Put(_) => {
                 let (blob_path, remove_after) =
-                    match fetch_candidate_blob(ctx, client, &tail[idx].0, &tail[idx].1, snap)
-                        .await?
-                    {
+                    match fetch_candidate_blob(ctx, client, &mut tail[idx], snap).await? {
                         CandidateBlob::Ready(path, rm) => (path, rm),
                         CandidateBlob::SweepedBySnapshot => {
                             puts.swept_file_stamp = Some(tail[idx].0.clone());
@@ -288,7 +294,7 @@ async fn validate_non_winner_put(
         return Ok(true);
     }
     let (blob_path, remove_after) =
-        match fetch_candidate_blob(ctx, client, &tail[idx].0, &tail[idx].1, snap).await? {
+        match fetch_candidate_blob(ctx, client, &mut tail[idx], snap).await? {
             CandidateBlob::Ready(path, rm) => (path, rm),
             CandidateBlob::SweepedBySnapshot => {
                 puts.valid.insert(idx);
@@ -321,4 +327,25 @@ async fn validate_non_winner_put(
 
 fn has_inline(record: &RecordChange) -> bool {
     record.inline.is_some() || record.mutation.inline_write.is_some()
+}
+
+/// A record restored from a snapshot can arrive without a replayed notice.
+pub(super) fn protect_missing(
+    ctx: &super::super::Ctx<'_>,
+    out: &super::recover::RecoveredRecords,
+) -> Result<(), String> {
+    if out
+        .values()
+        .flatten()
+        .any(|(stamp, _)| stamp.has_repair_source())
+    {
+        super::super::attachment_missing::protect_repair(ctx)?;
+    } else if out
+        .values()
+        .flatten()
+        .any(|(_, m)| m.file.as_ref().is_some_and(|file| file.missing))
+    {
+        super::super::attachment_links::protect_missing(ctx)?;
+    }
+    Ok(())
 }

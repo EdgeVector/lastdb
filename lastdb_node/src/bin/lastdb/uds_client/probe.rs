@@ -53,7 +53,7 @@ pub(crate) struct RunningNode {
     pub(crate) app_api_version: u32,
 }
 
-/// The running node's build and app API version from `/app/v5/version`. When no node answers,
+/// The running node's build and app API version from `/app/v6/version`. When no node answers,
 /// the build of the sibling `lastdbd`, or of this CLI, and the app API version compiled in.
 pub(crate) fn running_node(home: &Path) -> RunningNode {
     let sock = crate::app_sandbox::caller_is_sandboxed()
@@ -106,5 +106,42 @@ pub(crate) fn running_node(home: &Path) -> RunningNode {
         build: lastdb_node::version::build_version().to_string(),
         source: "cli",
         app_api_version,
+    }
+}
+
+/// Read only the local owner's small version response. Fail open for offline commands.
+/// Never echo server-provided text, commands or URLs into a terminal or MCP.
+impl Client {
+    pub(crate) fn payment_warning(self) -> Option<crate::payment_warning::Warning> {
+        use super::framing;
+        use lastdb_api::{route::VersionRoute, Method, Route};
+
+        let client = self.timeout(Duration::from_millis(200));
+        let request = client
+            .request_bytes(Method::Get, VersionRoute::PATH, None)
+            .ok()?;
+        let raw = client.exchange(&request, false).ok()?;
+        let mut fields = [httparse::EMPTY_HEADER; framing::MAX_HEADERS];
+        let reply = framing::parse(&raw, &mut fields).ok()?;
+        let header = |name: &str| {
+            reply
+                .headers
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        };
+        if header("lastdb-cloud-sync")? != "payment_failed" {
+            return None;
+        }
+        // Accept only compiled-in origins, even when the socket was overridden.
+        let dev = lastdb_node::cloud::billing_page(Some("dev"));
+        Some(crate::payment_warning::Warning {
+            page: if header("lastdb-payment-help") == Some(dev) {
+                dev
+            } else {
+                lastdb_node::cloud::PAYMENT_HELP_URL
+            },
+            after_ms: header("lastdb-billing-after-ms").and_then(|v| v.parse().ok()),
+        })
     }
 }

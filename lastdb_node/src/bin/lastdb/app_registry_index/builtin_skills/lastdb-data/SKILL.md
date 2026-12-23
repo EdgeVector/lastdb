@@ -7,31 +7,51 @@ description: Inspect a LastDB node or database, resolve personal and shared targ
 
 ## Resolve the database and app
 
-- Use `lastdb status --json` for node health and `lastdb db list --json` to
-  resolve the database by name and ID. Record commands default to the
-  personal database. Pass `--db` with the resolved ID for a shared or
-  organization database.
-- For app-owned records, consult the installed app's workflow and use its
-  commands. `lastdb --db "$database_id" app run APP COMMAND ...` binds an
-  installed app command to the selected database. Check the command's access
-  before making changes.
-- Use the app's manifest or a schema browser to find the schema and key
-  layout. Preserve the full schema name, primary hash, and range value.
+- Use `lastdb status --json` and `lastdb db list --json` (MCP `node_status`
+  and `databases_list`) to check the node and resolve the database ID.
+  Put that ID in `database` on each read item targeting a shared or
+  organization database. Omit it to use the socket's default database.
+- For app-owned records, consult the installed app's workflow through
+  `lastdb-apps` or MCP `apps_list` and `app_skill`. Check the command's
+  access before making changes. To run an app command against a specific
+  database, use `lastdb --db "$database_id" app run APP COMMAND ...`.
+- Find the full schema name and key layout in the app's manifest or with
+  MCP `schemas_list` and `schema_get`.
 
 ## Read by key
 
+Send one JSON request to `lastdb read` on stdin or use
+`lastdb read /absolute/path/read.json`. The MCP tool `records_read` takes
+the same JSON for these reads. Batch 1 to 64 items. Replace the example
+schemas and keys with the target values. Include `key.range` only when
+the primary key has a range component.
+
 ```sh
-lastdb --db "$database_id" get "$schema" --key-hash "$hash_key" --json
-lastdb --db "$database_id" get "$schema" --key-hash "$hash_key" --key-range "$range_key" --json
-lastdb --db "$database_id" get-keys "$schema" --limit 100 --json
+lastdb read <<'JSON'
+{"reads": [
+  {"kind": "key", "schema": "notes/Note", "key": {"hash": "n1"}},
+  {"kind": "key", "schema": "notes/Tag", "key": {"hash": "work", "range": "n1"}}
+]}
+JSON
 ```
 
-Use the shape that matches the schema. For an approved inspection that needs
-enumeration, follow `next_cursor` with `--cursor` on the same key-list request.
-A list page returns keys. Read records by those keys, in batches when the
-app API is available. For alternate lookups, use a schema field marked as
-an alternate key and take the primary key from the result. LastDB reads by
-key and range, with no arbitrary field filters or joins.
+For an approved inspection across a schema, page through its primary keys.
+
+```sh
+lastdb read <<'JSON'
+{"reads": [{"kind": "key_list", "schema": "notes/Note", "limit": 100}]}
+JSON
+```
+
+Check each entry in `results` in request order. A successful command can
+still return `"kind": "error"` for individual items. For each `keys` page,
+read the needed keys in batches. Pass a non-null `next_cursor` back as
+`cursor` on the same `key_list` item. Stop at null.
+
+Use `"kind": "range"` for a range under one hash. Add `"keys_only": true` to
+that item for keys alone. For alternate lookups, name a marked field in
+`via` and keep the primary key from the result. LastDB has no arbitrary
+field filters or joins.
 
 ## Verify changes and sharing
 

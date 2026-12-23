@@ -13,10 +13,16 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "source", rename_all = "snake_case")]
 pub enum RegistryReadKeyFile {
+    /// The node seed derives the read key (a database this node's identity created).
     Derived,
+    /// A share link gave the read key.
     Given {
+        /// The read key, 64 lower-case hex digits.
         key: String,
+        /// The owner's node key, 64 lower-case hex digits.
         owner: String,
+        /// The share link the key came by: a share link v2 (`lastdb-read-v2.`,
+        /// `portable_formats::share_link`). Its database, owner and key equal this row's.
         link: String,
     },
 }
@@ -141,7 +147,7 @@ pub struct NativeBackupRegistrationFile {
     pub version: u32,
     pub account_id: String,
     pub environment: String,
-    pub device_id: String,
+    pub cloud_device: String,
     pub registration_attempted: bool,
 }
 
@@ -150,11 +156,13 @@ pub struct NativeBackupRegistrationFile {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct OriginAppFile {
     pub app_id: String,
+    // Seconds since the Unix epoch. A plain comment: a doc comment is a schema
+    // description, and it would change the disk format manifest and so the home format.
     pub recorded_at: u64,
 }
 
 /// Entry kind recorded inside [`TarballManifestEntryFile`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TarballEntryKindFile {
@@ -162,6 +170,12 @@ pub enum TarballEntryKindFile {
     Dir,
     Symlink,
 }
+
+read_stored_enum!(TarballEntryKindFile, "tarball entry kind", {
+    "file" => File,
+    "dir" => Dir,
+    "symlink" => Symlink,
+});
 
 /// One unpacked file, directory, or symlink entry inside [`TarballManifestFile`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,7 +186,7 @@ pub struct TarballManifestEntryFile {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub sha256: Option<String>,
+    pub blob_id: Option<String>,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]

@@ -1,0 +1,350 @@
+# Every label of LastDB: the bytes a signature, an id hash or a key derivation covers.
+#
+# One table, checked by scripts/lints/label_table.py in CI:
+# - no two labels have one value;
+# - each label is the value of the named constant, and every label-shaped constant of the
+#   contract crates (a name that ends in _LABEL, _DOMAIN, _INFO, _SALT or _TAG, signed
+#   document kinds in lastdb_cloud_api and every string constant of mutation_log::labels
+#   and unified_crypto) is in this table;
+# - a label is `area.name`: lowercase, one dot, no version and no product word. A key is always
+#   derive(seed, "area.name", context) (unified_crypto::derive). A label without that form is
+#   `frozen`: an identity outside the home or an opaque local id hash input that keeps its
+#   bytes for good. `frozen` says why; do not reopen it.
+# - `hash = "base64url-sha256"`: the label is a hash input, and the named constant holds its
+#   precomputed hash (base64url of SHA-256, no padding) instead of the label itself.
+# - `unused` says why no code writes or checks the label any more. The row stays, so that
+#   its value is never given to another label; its constant is gone.
+#
+# value: the text of the Rust literal, escapes as written.
+# use: sign (a signature covers it), id (an id or hash covers it), key (a key derivation).
+
+[[label]]
+value = 'log.create'
+use = "sign"
+at = "contracts/mutation_log/src/labels.rs"
+const = "LOG_CREATE"
+
+[[label]]
+value = 'log.grant'
+use = "sign"
+at = "contracts/mutation_log/src/labels.rs"
+const = "LOG_GRANT"
+
+[[label]]
+value = 'log.data'
+use = "sign"
+at = "contracts/mutation_log/src/labels.rs"
+const = "LOG_DATA"
+
+[[label]]
+value = 'log.proposal'
+use = "sign"
+at = "contracts/mutation_log/src/labels.rs"
+const = "LOG_PROPOSAL"
+
+[[label]]
+value = 'log.heads'
+use = "sign"
+at = "contracts/mutation_log/src/labels.rs"
+const = "LOG_HEADS"
+
+[[label]]
+value = 'log.snapshot'
+use = "sign"
+at = "contracts/mutation_log/src/labels.rs"
+const = "LOG_SNAPSHOT"
+
+[[label]]
+value = 'log.proof-future'
+use = "sign"
+at = "contracts/mutation_log/src/labels.rs"
+const = "LOG_PROOF_FUTURE"
+
+[[label]]
+value = 'id.database'
+use = "id"
+at = "contracts/mutation_log/src/labels.rs"
+const = "ID_DATABASE"
+
+[[label]]
+value = 'cloud.request'
+use = "sign"
+at = "contracts/relay_protocol/src/lib.rs"
+const = "REQUEST_LABEL"
+
+[[label]]
+value = 'cloud.snapshot-cleanup'
+use = "sign"
+at = "contracts/relay_protocol/src/snapshot_cleanup.rs"
+const = "CLEANUP_LABEL"
+
+[[label]]
+value = 'cloud.register'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/auth/register.rs"
+const = "REGISTER_LABEL"
+
+[[label]]
+value = 'node.list'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/node_release.rs"
+const = "NODE_LIST_KIND"
+
+[[label]]
+value = 'registry.list'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry.rs"
+const = "LIST_KIND"
+
+[[label]]
+value = 'registry.rank'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry_rank.rs"
+const = "RANK_KIND"
+
+[[label]]
+value = 'registry.recommend'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry_recommend.rs"
+const = "RECOMMEND_KIND"
+
+[[label]]
+value = 'registry.health'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry_health.rs"
+const = "HEALTH_KIND"
+
+[[label]]
+value = 'app.release'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry_statements.rs"
+const = "APP_RELEASE_KIND"
+
+[[label]]
+value = 'app.key-rotation'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry_rotation.rs"
+const = "APP_KEY_ROTATION_KIND"
+
+[[label]]
+value = 'lastdb:app-publisher-delegation:v1'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry.rs"
+const = "PUBLISHER_DELEGATION_KIND"
+frozen = "Existing publisher delegations carry this exact signed kind."
+
+[[label]]
+value = 'lastdb:app-tarball:v1'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry_tarball.rs"
+const = "APP_TARBALL_KIND"
+frozen = "Existing publisher signatures bind this kind to their source archives."
+
+[[label]]
+value = 'lastdb:app-revocation:v1'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry_revocation.rs"
+const = "APP_REVOCATION_KIND"
+frozen = "Existing revocations must remain verifiable under their original signed kind."
+
+[[label]]
+value = 'key.read'
+use = "key"
+at = "contracts/unified_crypto/src/lib.rs"
+const = "KEY_READ"
+
+[[label]]
+value = 'db.salt'
+use = "key"
+at = "contracts/unified_crypto/src/lib.rs"
+const = "DB_SALT"
+
+[[label]]
+value = 'seal.to-key'
+use = "key"
+at = "contracts/unified_crypto/src/lib.rs"
+const = "SEAL_TO_KEY"
+
+[[label]]
+value = 'store.content'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "STORE_CONTENT_LABEL"
+
+[[label]]
+value = 'store.records'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "STORE_RECORDS_LABEL"
+
+[[label]]
+value = 'store.blobs'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "STORE_BLOBS_LABEL"
+
+[[label]]
+value = 'store.file-refs'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "STORE_FILE_REFS_LABEL"
+
+[[label]]
+value = 'store.block'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "STORE_BLOCK_LABEL"
+
+[[label]]
+value = 'key.blob'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "KEY_BLOB"
+
+[[label]]
+value = 'key.blob-nonce'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "KEY_BLOB_NONCE"
+
+[[label]]
+value = 'key.blind'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "KEY_BLIND"
+
+[[label]]
+value = 'lastdb:app-registry:publisher-key:v1'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "APP_PUBLISHER_KEY_INFO"
+frozen = "an identity outside the home: the registry publisher key of every node that published an app, which LastDB Cloud holds. A new label would change every publisher key for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+
+[[label]]
+value = 'lastdb:credentials-recovery:device-id:v1'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "CREDENTIALS_RECOVERY_DEVICE_ID_INFO"
+frozen = "an identity outside the home: the recovery device id LastDB Cloud holds for each account. A new label would change every recovery id for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+
+[[label]]
+value = 'hk|v1\0'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "STORAGE_HASH_PREFIX"
+frozen = "an opaque local id hash input: a new label only moves every storage key hash for no gain (Tom 2026-12-15)"
+
+[[label]]
+value = 'lastdb:record-space:v1'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "RECORD_SPACE_DOMAIN"
+frozen = "an opaque local id hash input: a new label only moves every record space id for no gain (Tom 2026-12-15)"
+
+[[label]]
+value = 'lastdb:alternate-key:v1'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "ALTERNATE_KEY_DOMAIN"
+frozen = "an opaque local id hash input: a new label only moves every alternate key id for no gain (Tom 2026-12-15)"
+
+[[label]]
+value = 'lastdb:alternate-key-work:v1'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "ALTERNATE_KEY_WORK_ID"
+hash = "base64url-sha256"
+frozen = "an opaque local id hash input: the fixed id of the alternate-key work rows in every home. A new label only moves those rows for no gain"
+
+[[label]]
+value = 'lastdb-content-key-proof-v1'
+use = "key"
+at = "contracts/disk_format/src/crypto.rs"
+const = "CONTENT_KEY_PROOF_VALUE"
+frozen = "stored bytes in every home: the plaintext sealed under the content key that proves the key opens the home. A new label would make every existing proof fail for no gain"
+
+[[label]]
+value = 'lastdb-record-revision-v2\0'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "RECORD_REVISION_DOMAIN"
+frozen = "an opaque local id hash input: a new label only moves every record revision id for no gain (Tom 2026-12-15)"
+
+[[label]]
+value = 'lastdb:schema-id:v2\0'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "SCHEMA_ID_DOMAIN"
+frozen = "an identity outside the home: the schema id that app manifests and the schema service name. A new label would change every schema id for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+
+[[label]]
+value = 'lastdb-personal-schema-replace-v1'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "REPLAY_SCHEMA_REPLACE_DOMAIN"
+frozen = "an opaque local id hash input: a new label only moves every schema replace receipt id for no gain (Tom 2026-12-15)"
+
+[[label]]
+value = 'lastdb-personal-schema-drop-v1'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "REPLAY_SCHEMA_DROP_DOMAIN"
+frozen = "an opaque local id hash input: a new label only moves every schema drop receipt id for no gain (Tom 2026-12-15)"
+
+[[label]]
+value = 'lastdb-key-comparison-v2'
+use = "id"
+at = "contracts/disk_format/src/crypto.rs"
+const = "KEY_COMPARISON_TAG"
+frozen = "an opaque local id hash input: a new label only moves every key comparison tag for no gain (Tom 2026-12-15)"
+
+[[label]]
+value = 'lastdb-invite-voucher-v1'
+use = "id"
+at = "contracts/encrypted_mailbox/src/secret.rs"
+const = "VOUCHER_HASH_DOMAIN"
+frozen = "an identity outside the home: the invite voucher hash that LastDB Cloud checks. A new label would change every voucher hash for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+
+[[label]]
+value = 'lastdb-mailbox-seal-v1'
+use = "key"
+at = "contracts/encrypted_mailbox/src/object.rs"
+const = "MAILBOX_SEAL_HKDF_SALT"
+frozen = "an identity outside the home: the mailbox seal key of the encrypted mailbox. A new label would change every mailbox seal key for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+
+[[label]]
+value = 'lastdb-mailbox-seal-aes256gcm-v1'
+use = "key"
+at = "contracts/encrypted_mailbox/src/object.rs"
+const = "MAILBOX_SEAL_HKDF_INFO"
+frozen = "an identity outside the home: the mailbox seal key of the encrypted mailbox. A new label would change every mailbox seal key for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+
+[[label]]
+value = 'lastdb-deliver-v3'
+use = "id"
+at = "contracts/encrypted_mailbox/src/lib.rs"
+const = "DELIVER_ADDRESS_DOMAIN"
+unused = "the deliver-link address derivation was removed unused (2026-12-21); deliver objects (`d/`) stay, and apps choose their addresses"
+frozen = "an identity outside the home: the fixed deliver address that LastDB Cloud checks. A new label would change every deliver address for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+
+[[label]]
+value = 'lastdb-deliver-body-v1'
+use = "sign"
+at = "contracts/encrypted_mailbox/src/deliver.rs"
+const = "DELIVER_DOMAIN"
+unused = "the deliver-link body and its checks were removed unused (2026-12-21); deliver objects (`d/`) stay, and apps sign their own bodies"
+frozen = "an identity outside the home: the signed deliver body of the encrypted mailbox. A new label would change every deliver signature for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+
+[[label]]
+value = 'lastdb-app-mailbox-v1'
+use = "sign"
+at = "lastdb_node/src/mailbox/statement.rs"
+const = "APP_STATEMENT_DOMAIN"
+frozen = "an identity outside the home: the signature of every app mailbox statement that peers verify. A new label would break every statement between nodes of different versions for cosmetic gain only"
+
+[[label]]
+value = 'lastdb-invite-contact-v1'
+use = "id"
+at = "lastdb_node/src/embedded/mailbox.rs"
+const = "CONTACT_DOMAIN"
+frozen = "an identity outside the home: the pairwise contact address that both peers derive. A new label would move every contact address for cosmetic gain only"

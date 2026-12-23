@@ -22,7 +22,7 @@ NO_PERMISSION = "this node holds no permission to write in this database"
 
 def plain(node, key, note, database):
     item = v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": note}, database=database)
-    return node.post("/app/write", {"mutations": [item]})
+    return node.post("/app/write", v1.contract.write_request([item]))
 
 
 REMOVED = ("submit", "change", "submission_status")
@@ -87,7 +87,7 @@ def prove_marked_field(pub, writer, nodes, wait):
         sent = v1.create_item(SCHEMA, {"hash": "sent"}, {"id": "sent", "note": "sent"}, database=database)
         sent["alternates"] = {"note": {"hash": "sent", "range": "sent"}}
         # A mutation has no `alternates` field: the body breaks the contract on purpose.
-        status, reply = node.post("/app/write", {"mutations": [sent]}, unchecked=True)
+        status, reply = node.post("/app/write", {"database": sent.pop("database"), "mutations": [sent]}, unchecked=True)
         message = (reply.get("error") or {}).get("message", "")
         require(status == 400 and "alternates" in message,
                 f"{node.name}: a write that sends `alternates`: HTTP {status} {reply!r}")
@@ -117,7 +117,7 @@ def prove_write(pub, writer, reader, nodes, wait):
     # Two mutations cannot be one proposal: refused, with the reason, and nothing is signed.
     items = [v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": "two"}, database=database)
              for key in ("two-a", "two-b")]
-    status, reply = writer.post("/app/write", {"mutations": items})
+    status, reply = writer.post("/app/write", v1.contract.write_request(items))
     require(status == 400 and "one record at a time" in (reply.get("error") or {}).get("message", ""),
             f"a proposing write of two mutations: HTTP {status} {reply!r}")
     # A key that may do neither: refused.

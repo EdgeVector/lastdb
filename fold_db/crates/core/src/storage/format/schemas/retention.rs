@@ -106,7 +106,7 @@ pub(super) fn encode_state(change: StateChange<'_>) -> StorageResult<(&str, KvMu
             Ok((schema, put_json(schema.into(), state)?, false))
         }
         StateChange::Policy { schema, policy } => {
-            if policy.ttl_seconds == 0 || policy.hash_partitions.iter().any(String::is_empty) {
+            if policy.ttl_ms == 0 || policy.hash_partitions.iter().any(String::is_empty) {
                 return Err(StorageError::invalid("invalid schema retention policy"));
             }
             let op = put_json(retention_policy_key(schema), policy)?;

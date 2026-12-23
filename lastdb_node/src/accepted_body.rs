@@ -6,9 +6,12 @@
 //! body here.
 
 use disk_format::dto_store::accepted_kind;
+use disk_format::dto_store::accepted_member;
+use disk_format::versions::ACCEPTED_BODY_VERSION;
 use fold_db::record_replacement::RecordTarget;
 use fold_db::record_value::{FileMarker, InlineFile, InlineWrite};
 use fold_db::schema::types::{CasExpectation, Mutation, MutationType, Schema};
+use serde::Deserialize;
 
 type AcceptedBody = fold_db::storage::disk_backup::accepted::AcceptedBody<'static>;
 
@@ -24,6 +27,7 @@ pub(crate) struct SchemaChange {
     pub(crate) definition: Option<Schema>,
 }
 
+#[derive(Clone)]
 pub(crate) struct RecordChange {
     pub(crate) mutation: Mutation,
     pub(crate) file: RecordFile,
@@ -31,6 +35,7 @@ pub(crate) struct RecordChange {
 }
 
 /// What a record write does to the external file.
+#[derive(Clone)]
 pub(crate) enum RecordFile {
     /// The write does not touch the file.
     Keep,
@@ -38,6 +43,8 @@ pub(crate) enum RecordFile {
     Clear,
     /// The write sets a file. The bytes travel as a sealed blob.
     Put(FileMarker),
+    /// Owner notice about an exact file version. It carries no payload.
+    Missing(FileMarker),
 }
 
 const BAD: &str = "a sealed entry holds a body that is not an accepted write";
@@ -50,10 +57,46 @@ fn mutation_id_ok(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
-/// Read a canonical body.
+/// The members of a body read before the rest: they say whether this build can read it.
+#[derive(Deserialize)]
+struct Head {
+    #[serde(default)]
+    version: u16,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    crit: Vec<String>,
+}
+
+/// What this build does not understand of a body, read from `version`, `kind` and `crit`
+/// before any other member: a newer body version, a content kind, or a critical member. Such a
+/// body is not damage: a newer LastDB wrote it, and the stream that holds it waits for a build
+/// that reads it. A body that is not JSON, or whose first members are malformed, is not named
+/// here: [`parse`] refuses it as damage.
+pub(crate) fn not_understood(bytes: &[u8]) -> Option<String> {
+    let head: Head = serde_json::from_slice(bytes).ok()?;
+    if head.version > ACCEPTED_BODY_VERSION {
+        return Some(format!("sealed body version {}", head.version));
+    }
+    if !head.kind.is_empty() && !accepted_kind::known(&head.kind) {
+        return Some(format!("content kind {}", head.kind));
+    }
+    head.crit
+        .into_iter()
+        .find(|member| !accepted_member::known(member))
+        .map(|member| format!("critical member {member}"))
+}
+
+/// Batch replay and schema recovery also call this parser directly. A batch
+/// that sees an unfamiliar critical member must fall back to individual replay,
+/// where [`not_understood`] keeps the signed frame and holds the stream.
 pub(crate) fn parse(bytes: &[u8]) -> Result<AcceptedBody, String> {
     let body: AcceptedBody = serde_json::from_slice(bytes).map_err(|_| BAD.to_owned())?;
-    if body.version != disk_format::versions::ACCEPTED_BODY_VERSION
+    if body.version != ACCEPTED_BODY_VERSION
+        || body
+            .crit
+            .iter()
+            .any(|member| !accepted_member::known(member))
         || !mutation_id_ok(body.mutation_id.as_ref())
     {
         return Err(BAD.into());
@@ -61,16 +104,23 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<AcceptedBody, String> {
     Ok(body)
 }
 
-/// The kind of a body when this build does not know it. Such a body is not damage: a newer
-/// LastDB wrote it, and the stream that holds it waits for a build that knows the kind.
-pub(crate) fn unknown_kind(body: &AcceptedBody) -> Option<&str> {
-    let kind = body.kind.as_ref();
-    (!kind.is_empty() && !accepted_kind::known(kind)).then_some(kind)
-}
-
 /// The change of a body: a schema change or a record write.
 pub(crate) fn classify(body: &AcceptedBody) -> Result<Change, String> {
-    if body.schema.is_empty() || body.contribution.is_some() {
+    let repair = body.crit.iter().any(|c| c == "file.repaired");
+    if body.schema.is_empty()
+        || (repair
+            && (body.kind != accepted_kind::FILE
+                || body.action != "replace"
+                || body.file.is_none()
+                || body.inline_file.is_some()
+                || body.fields.as_ref().is_none_or(|f| !f.is_empty())))
+        || body.crit.iter().any(|c| c == "file.missing")
+            != body.file.as_ref().is_some_and(|file| file.missing)
+        || body
+            .file
+            .as_ref()
+            .is_some_and(|file| file.missing_at.is_some() && !file.missing && !repair)
+    {
         return Err(BAD.into());
     }
     match body.kind.as_ref() {
@@ -140,6 +190,10 @@ fn record_change(body: &AcceptedBody) -> Result<RecordChange, String> {
         CasExpectation::Absent,
     );
     mutation.definition_id = body.definition_id.as_deref().map(str::to_owned);
+    if matches!(file, RecordFile::Missing(_)) || body.crit.iter().any(|c| c == "file.repaired") {
+        mutation.missing_at = body.file.as_ref().and_then(|f| f.missing_at.clone());
+        mutation.missing_notice = true;
+    }
     Ok(RecordChange {
         mutation,
         file,
@@ -156,7 +210,8 @@ fn record_file(body: &AcceptedBody) -> Result<RecordFile, String> {
         };
     };
     if section.cleared {
-        let bare = section.content_sha256.is_none()
+        let bare = !section.missing
+            && section.content_sha256.is_none()
             && section.sealed_sha256.is_none()
             && section.size.is_none()
             && section.name.is_none()
@@ -167,10 +222,27 @@ fn record_file(body: &AcceptedBody) -> Result<RecordFile, String> {
             Err(BAD.into())
         };
     }
-    if body.kind != accepted_kind::FILE {
+    if section.missing_at.as_ref().is_some_and(|at| {
+        at.seq == 0
+            || !relay_protocol::is_hex64(&at.signer)
+            || !relay_protocol::is_hex64(&at.stream)
+            || !at.extra.is_empty()
+    }) {
+        return Err(BAD.into());
+    }
+    if section.missing {
+        if body.kind != accepted_kind::RECORD
+            || body.action != "replace"
+            || section.sealed_sha256.is_some()
+            || body.inline_file.is_some()
+        {
+            return Err(BAD.into());
+        }
+    } else if body.kind != accepted_kind::FILE {
         return Err(BAD.into());
     }
     let marker = FileMarker {
+        missing: section.missing,
         name: section.name.as_deref().map(str::to_owned),
         media_type: section.media_type.as_deref().map(str::to_owned),
         size_bytes: section.size.ok_or(BAD)?,
@@ -179,7 +251,11 @@ fn record_file(body: &AcceptedBody) -> Result<RecordFile, String> {
     if marker.has_valid_hash()
         && marker.size_bytes <= fold_db::storage_policy::native_write::LOCAL_FILE_INPUT_MEMORY_BYTES
     {
-        Ok(RecordFile::Put(marker))
+        Ok(if marker.missing {
+            RecordFile::Missing(marker)
+        } else {
+            RecordFile::Put(marker)
+        })
     } else {
         Err(BAD.into())
     }

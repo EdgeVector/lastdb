@@ -7,7 +7,7 @@ name: Node release list publish
 #
 # Order: list in DEV, prove the updater against that DEV list (scripts/release/node_updater_proof.py,
 # on a fresh synthetic home of a CI runner, for every target the DEV list holds), then list in PROD.
-# A failed proof leaves PROD unchanged. The proof writes to no list.
+# A failed proof leaves PROD unchanged. A signed DEV-only release stops after the proof.
 on:
   workflow_run:
     workflows: ['Nightly LastDB release', 'Stable Homebrew release']
@@ -31,7 +31,6 @@ concurrency:
   group: >-
     node-list-publish-${{
       github.event.workflow_run.name ||
-      inputs.channel ||
       (startsWith(inputs.tag, 'v') && 'Stable Homebrew release') ||
       (startsWith(inputs.tag, 'nightly-') && 'Nightly LastDB release') ||
       inputs.tag
@@ -66,6 +65,7 @@ jobs:
       tag: ${{ steps.list.outputs.tag }}
       channel: ${{ steps.list.outputs.channel }}
       already_prod: ${{ steps.list.outputs.already_prod }}
+      promote: ${{ steps.list.outputs.promote }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -82,15 +82,26 @@ jobs:
         id: list
         env:
           GH_TOKEN: ${{ github.token }}
+          NODE_LIST_BUCKET: ${{ vars.NODE_LIST_BUCKET }}
           ENV_NAME: dev
           TAG: ${{ inputs.tag }}
           RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_TITLE: ${{ github.event.workflow_run.display_title }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -euo pipefail
           if [ -n "$TAG" ]; then
             python3 scripts/release/node_list.py publish --env "$ENV_NAME" --tag "$TAG" --github-output "$GITHUB_OUTPUT"
           elif [ "$RUN_NAME" = 'Nightly LastDB release' ]; then
-            python3 scripts/release/node_list.py publish --env "$ENV_NAME" --latest nightly --github-output "$GITHUB_OUTPUT"
+            [[ "$RUN_SHA" =~ ^[0-9a-f]{40}$ && -n "$RUN_TITLE" ]]
+            extra=()
+            if [[ "$RUN_TITLE" == 'DEV only LastDB nightly'* ]]; then
+              [[ "$RUN_EVENT" == workflow_dispatch && "$RUN_TITLE" == "DEV only LastDB nightly $RUN_SHA" ]]
+              extra=(--expected-source "$RUN_SHA" --expected-dev-only true)
+            fi
+            python3 scripts/release/node_list.py publish --env "$ENV_NAME" --latest nightly \
+              "${extra[@]}" --github-output "$GITHUB_OUTPUT"
           elif [ "$RUN_NAME" = 'Stable Homebrew release' ]; then
             python3 scripts/release/node_list.py publish --env "$ENV_NAME" --latest stable --github-output "$GITHUB_OUTPUT"
           else
@@ -141,9 +152,11 @@ jobs:
           test -n "$TAG"
           if [[ "$TAG" == v* || "$RUN_NAME" == 'Stable Homebrew release' ]]; then channel=stable; else channel=nightly; fi
           targets=$(python3 scripts/release/node_updater_proof.py targets --channel "$channel" --tag "$TAG")
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-          echo "targets=$targets" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          {
+            echo "channel=$channel"
+            echo "targets=$targets"
+            echo "tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
           echo "Proof targets ($TAG): $targets"
 
   proof:
@@ -185,6 +198,8 @@ jobs:
     if: >-
       !cancelled() &&
       needs.publish-dev.result == 'success' &&
+      needs.publish-dev.outputs.promote == 'true' &&
+      !startsWith(github.event.workflow_run.display_title, 'DEV only LastDB nightly') &&
       needs.publish-dev.outputs.already_prod != 'true' &&
       needs.publish-dev.outputs.tag != '' &&
       needs.plan.result == 'success' &&
@@ -222,6 +237,7 @@ jobs:
       - name: List the release
         env:
           GH_TOKEN: ${{ github.token }}
+          NODE_LIST_BUCKET: ${{ vars.NODE_LIST_BUCKET }}
           ENV_NAME: prod
           TAG: ${{ needs.publish-dev.outputs.tag }}
         run: |
@@ -232,3 +248,38 @@ jobs:
         env:
           ENV_NAME: prod
         run: python3 scripts/release/node_list.py verify --env "$ENV_NAME" --allow-missing
+
+
+  delivery:
+    name: Verify complete stable delivery
+    needs: [publish-dev, plan, proof, publish-prod]
+    if: >-
+      !cancelled() && github.repository == 'EdgeVector/lastdb' &&
+      needs.proof.result == 'success' &&
+      ((needs.publish-dev.outputs.channel == 'stable' && needs.publish-prod.result == 'success') ||
+       (inputs.proof_only && startsWith(inputs.tag, 'v') && needs.publish-prod.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install --quiet cryptography==46.0.3
+      - name: Verify complete stable delivery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
+          TAG: ${{ needs.publish-dev.outputs.tag || inputs.tag }}
+          PROOF_ONLY: ${{ inputs.proof_only || false }}
+        run: |
+          set -euo pipefail
+          args=(--publication-tag "$TAG")
+          if [[ "$PROOF_ONLY" == true ]]; then args+=(--proof-only); fi
+          python3 scripts/release/stable_delivery.py "${args[@]}"

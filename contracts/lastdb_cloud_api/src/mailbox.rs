@@ -1,6 +1,6 @@
-//! Encrypted mailbox upload. Contract only.
+//! Encrypted mailbox upload.
 //!
-//! `POST /mailbox/v1/upload` returns one presigned HTTPS PUT for an
+//! `POST /mailbox/v5/upload` returns one presigned HTTPS PUT for an
 //! authenticated account that is currently paid. The URL lasts 5 minutes and
 //! is bound to the declared size and SHA-256. Mailbox objects (`m/<address>`)
 //! are write-once: any upload or invite-upload to an `m/<address>` that
@@ -9,6 +9,13 @@
 //! (`d/<address>`) are bound to their creating account; same-account uploads
 //! overwrite the object, while a cross-account overwrite is refused with
 //! [`crate::error::CloudErrorCode::Forbidden`] and field [`CROSS_ACCOUNT_FIELD`]. Every voucher is bound to its registered `m/<address>`.
+//!
+//! Retention: an object stays readable for [`MAILBOX_RETENTION_SECS`] (`m/`) or
+//! [`DELIVER_RETENTION_SECS`] (`d/`) after its upload is signed; a same-account `d/` overwrite
+//! starts the period again. Then LastDB Cloud deletes it and returns its bytes to the quota.
+//!
+//! A store write that loses a race with another request is 503 `unavailable`, retryable after
+//! `retry_after_ms`. A request object is closed; a reply object is open.
 //!
 //! Public reads are not this API. They use `GET /m/{address}` and
 //! `GET /d/{address}` on the environment's `mailbox_origin`
@@ -20,11 +27,16 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Paid upload of one mailbox or deliver object.
-pub const MAILBOX_UPLOAD_PATH: &str = "/mailbox/v1/upload";
+pub const MAILBOX_UPLOAD_PATH: &str = mailbox_path!("/upload");
 /// Paid registration of one invite voucher. LastDB Cloud stores the hash only.
-pub const MAILBOX_VOUCHER_PATH: &str = "/mailbox/v1/voucher";
+pub const MAILBOX_VOUCHER_PATH: &str = mailbox_path!("/voucher");
 /// One invite-request upload. The voucher replaces account authentication.
-pub const MAILBOX_INVITE_UPLOAD_PATH: &str = "/mailbox/v1/invite-upload";
+pub const MAILBOX_INVITE_UPLOAD_PATH: &str = mailbox_path!("/invite-upload");
+/// How long a mailbox object (`m/<address>`) is kept after its upload is signed, in seconds.
+pub const MAILBOX_RETENTION_SECS: u64 = 2 * 24 * 60 * 60;
+/// How long a deliver object (`d/<address>`) is kept after its latest upload is signed, in
+/// seconds.
+pub const DELIVER_RETENTION_SECS: u64 = 8 * 24 * 60 * 60;
 /// Presigned PUT lifetime, in seconds.
 pub const PRESIGN_TTL_SECONDS: u64 = 300;
 /// Mailbox object cap shared with the encrypted mailbox contract.
@@ -35,8 +47,9 @@ pub const MAX_VOUCHER_LIFETIME_MS: u64 = 24 * 60 * 60 * 1000;
 pub const VOUCHER_CLOCK_SKEW_MS: u64 = 5 * 60 * 1000;
 /// Cap for a deliver object, in bytes.
 pub const MAX_DELIVER_UPLOAD_BYTES: u64 = MAX_DELIVER_OBJECT_BYTES as u64;
-/// `field` of a [`crate::error::CloudErrorCode::RateLimited`] refusal when the storage quota,
-/// not the hourly upload count, is spent.
+/// `field` of a refusal of a spent storage quota: [`crate::error::CloudErrorCode::QuotaExceeded`]
+/// (HTTP 403), or, from a service older than that code, [`crate::error::CloudErrorCode::RateLimited`]
+/// (HTTP 429, `retryable` false). Read both with [`crate::error::CloudApiError::is_quota_exceeded`].
 pub const QUOTA_BYTES_FIELD: &str = "quota.bytes";
 /// Validation field returned when `size` exceeds the object kind's cap (HTTP 413).
 pub const SIZE_EXCEEDED_FIELD: &str = "size.max";
@@ -59,7 +72,7 @@ pub enum MailboxUploadKind {
     DeliverObject,
 }
 
-/// `POST /mailbox/v1/upload` body.
+/// `POST /mailbox/v5/upload` body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -77,7 +90,7 @@ pub struct MailboxUploadRequest {
 /// Presigned PUT for exactly one object key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub struct MailboxUploadResponse {
     /// Presigned HTTPS PUT URL. Valid for [`PRESIGN_TTL_SECONDS`] and bound to `size` and `sha256`
     /// (plus `If-None-Match: *` for write-once `m/<address>`).
@@ -117,7 +130,7 @@ pub fn check_upload(request: &MailboxUploadRequest) -> Result<(), &'static str> 
     Ok(())
 }
 
-/// `POST /mailbox/v1/voucher` body. The paid owner registers a hash bound exclusively
+/// `POST /mailbox/v5/voucher` body. The paid owner registers a hash bound exclusively
 /// to one invite request address (`m/<address>`), not the raw voucher.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -135,7 +148,7 @@ pub struct MailboxVoucherRequest {
 /// Confirmation that LastDB Cloud stored the voucher hash and its bound address.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub struct MailboxVoucherResponse {
     /// The hash that was stored.
     pub voucher_hash: String,
@@ -145,7 +158,7 @@ pub struct MailboxVoucherResponse {
     pub ends_at_ms: u64,
 }
 
-/// `POST /mailbox/v1/invite-upload` body. No account. One use of the voucher,
+/// `POST /mailbox/v5/invite-upload` body. No account. One use of the voucher,
 /// valid only for the `m/<address>` registered with that voucher.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

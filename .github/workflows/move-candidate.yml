@@ -1,0 +1,142 @@
+name: Signed LastDB migration candidate
+
+# Exact nightly versioning, gates and macOS packaging. The artifact is for the
+# move rehearsal only. No publish job, tag, tap update or updater rollout.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+
+env:
+  LASTDB_TELEMETRY: "off"
+  SOURCE_SHA: ${{ github.sha }}
+
+jobs:
+  qualify:
+    if: github.repository == 'EdgeVector/lastdb' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    outputs:
+      version: ${{ steps.source.outputs.version }}
+      epoch: ${{ steps.source.outputs.epoch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Plan the exact dispatch commit
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release/nightly_plan.py plan --output "$RUNNER_TEMP/nightly-plan.json"
+      - uses: EdgeVector/.github/generated-evidence@d449647f04e8ff727484074a7ec23053bc2d6d7e
+        with:
+          base: ${{ steps.source.outputs.base }}
+          head: ${{ steps.source.outputs.source }}
+      - name: Require exact-source CI, benchmarks, sync and security checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release/nightly_plan.py gates --plan "$RUNNER_TEMP/nightly-plan.json" --wait-seconds 5400
+
+  build:
+    needs: qualify
+    runs-on: macos-15
+    environment: node-release
+    timeout-minutes: 90
+    env:
+      NIGHTLY_VERSION: ${{ needs.qualify.outputs.version }}
+      SOURCE_EPOCH: ${{ needs.qualify.outputs.epoch }}
+      TARGET: aarch64-apple-darwin
+      CARGO_BUILD_JOBS: '3'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      RUSTC_WRAPPER: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Preflight Apple Developer agreement before the release build
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: python3 scripts/release/macos_sign.py preflight
+      - uses: ./.github/actions/setup-rust
+      - name: Check source syntax and the native host
+        shell: bash
+        env:
+          ARCHITECTURE: arm64
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(uname -m)" = "$ARCHITECTURE"
+          python3 -m py_compile scripts/release/nightly_*.py scripts/release/gh_include.py
+          mkdir "$RUNNER_TEMP/nightly-evidence"
+          { rustc --version; cargo --version; uname -a; printf '%s\n' "$SOURCE_SHA" "$NIGHTLY_VERSION"; } > "$RUNNER_TEMP/nightly-evidence/build.txt"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: release-${{ env.TARGET }}
+          save-if: false
+      - name: Build, sign, verify, and package the exact release CLI and daemon
+        env:
+          MACOS_SIGNING: developer-id
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: >-
+          python3 scripts/release/nightly_package.py build-target --target "$TARGET"
+          --out-dir "$RUNNER_TEMP/nightly-bundles" --git-oid "$SOURCE_SHA"
+          --expect-version "$NIGHTLY_VERSION" --source-epoch "$SOURCE_EPOCH"
+          --build-log "$RUNNER_TEMP/nightly-evidence/build.log"
+          --macos-signing "$MACOS_SIGNING"
+      - name: Use the packaged programs for isolated durable writes, reads, and recovery
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/release/nightly_probe.py \
+            --bundle "$RUNNER_TEMP/nightly-bundles/lastdb-$TARGET.tar.gz" \
+            --manifest "$RUNNER_TEMP/nightly-bundles/lastdb-$TARGET.manifest.json" \
+            --version "$NIGHTLY_VERSION" --source "$SOURCE_SHA" --output "$RUNNER_TEMP/nightly-evidence/probe"
+          cp "$RUNNER_TEMP/nightly-evidence/probe/probe.json" "$RUNNER_TEMP/nightly-bundles/lastdb-$TARGET.proof.json"
+      # Every one-node behavior the app contract promises to an installed app, on the packaged bytes.
+      # The `shared-` behaviors need a relay: the app contract job of ci-required proves them on this commit.
+      - name: The packaged programs keep the app contract
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/operations/app_contract_conformance.py \
+            --bundle "$RUNNER_TEMP/nightly-bundles/lastdb-$TARGET.tar.gz" \
+            --manifest "$RUNNER_TEMP/nightly-bundles/lastdb-$TARGET.manifest.json" \
+            --version "$NIGHTLY_VERSION" --source "$SOURCE_SHA" --output "$RUNNER_TEMP/nightly-evidence/app-contract"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload
+        with:
+          name: move-candidate-${{ github.run_id }}-${{ env.TARGET }}
+          overwrite: true
+          path: ${{ runner.temp }}/nightly-bundles/
+          if-no-files-found: error
+          retention-days: 3
+      - name: Verify the uploaded package metadata and expiration
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+          ARTIFACT_SHA256: ${{ steps.upload.outputs.artifact-digest }}
+          CANDIDATE_SHA: ${{ env.SOURCE_SHA }}
+        run: python3 scripts/benchmarks/artifact.py --output "$RUNNER_TEMP/nightly-evidence/upload"

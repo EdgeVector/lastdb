@@ -6,9 +6,9 @@ manifest_consts! {
     /// build opens a home when `HOME_FORMAT >= min_reader` of that home. A stored addition
     /// that an older build reads correctly (it ignores what it does not know) raises only
     /// this number.
-    pub const HOME_FORMAT: u32 = 34;
+    pub const HOME_FORMAT: u32 = 44;
 
-    /// The minimum reader format of a home this build writes: the oldest home format that
+    /// The default minimum reader format of a home this build writes: the oldest home format that
     /// reads what this build stores without misreading it, and keeps it correct when it
     /// writes. It rises only for a change an older build would misread or break: then CI
     /// asks for a declared reason (`scripts/ci/check_contracts.py`). Never above
@@ -16,18 +16,45 @@ manifest_consts! {
     // Each value HOME_MIN_READER takes, and why an older build would misread the home:
     // min_reader 33: the home marker itself became `writer=` and `min_reader=` lines; a build
     //   of format 32 or older reads only `format=<n>`.
-    pub const HOME_MIN_READER: u32 = 33;
+    // min_reader 36: the read link a received database's registry row keeps
+    //   (`databases/registry.json` `read_key.link`) is a share link v2 (`lastdb-read-v2.`,
+    //   contracts/portable_formats); a build of format 35 or older opens only
+    //   `lastdb-read-v1.` and refuses the registry.
+    // min_reader 37: every stored frame starts with the format byte 0x01 and its header holds a
+    //   two-byte feature level and no release version; a build of format 36 reads none of them.
+    // min_reader 38: stored replay stamps name `time_ms` and `stream`, the creation entry moved
+    //   to `share/cited/creation`, the content key comes from `store.content`, and the store
+    //   descriptor, data file footer and block header are big-endian; a build of format 37
+    //   misreads all four.
+    // min_reader 40: stored rows name their members with glossary words (stamps `seq`, `signer`,
+    //   `time_ms`; share heads and grants `stream`, `seq`, `entry_id`; stream heads `time_ms`,
+    //   `paused`; the spool `seq`, `signer`, `stream`, `opened_head`; retention `ttl_ms`, in
+    //   milliseconds); a build of format 39 reads none of those rows.
+    pub const HOME_MIN_READER: u32 = 40;
+
+    /// Only stores that rely on deferred file reads need this higher floor.
+    // min_reader 41: a format 40 reader can omit remote-only attachments from
+    //   a new snapshot because it inventories only resident file rows.
+    pub const DEFERRED_FILE_MIN_READER: u32 = 41;
+    // min_reader 42: only this version can preserve an explicitly missing
+    // file marker while carrying its record through another snapshot.
+    pub const MISSING_FILE_MIN_READER: u32 = 42;
+    // min_reader 44: an older reader would use the original edit position
+    // for the replacement ciphertext and could lose a repaired attachment.
+    pub const REPAIRED_FILE_MIN_READER: u32 = 44;
 
     /// The marker this build writes into a new home: `writer=<HOME_FORMAT>` and
     /// `min_reader=<HOME_MIN_READER>`, one line each, in that order. A reader reads those two
     /// lines and ignores later `name=value` lines ([`read_home_marker`]). The file is local
     /// to the home and never in a snapshot.
-    pub const HOME_FORMAT_BYTES: &[u8] = b"writer=34\nmin_reader=33\n";
+    pub const HOME_FORMAT_BYTES: &[u8] = b"writer=44\nmin_reader=40\n";
 
-    /// What `lastdbd --accepted-home-format` prints: `format=<HOME_FORMAT>` and a line feed.
-    /// `lastdb upgrade` of any build reads it and refuses a build whose format is below the
-    /// `min_reader` of a home marker.
-    pub const ACCEPTED_HOME_FORMAT_BYTES: &[u8] = b"format=34\n";
+    /// The `format=<HOME_FORMAT>` line of `lastdbd --accepted-home-format`. The daemon also
+    /// prints `min_reader=<HOME_MIN_READER>` on the next line. `lastdb upgrade` refuses a
+    /// build whose format is below a home marker's `min_reader`, and refuses a build whose
+    /// published `min_reader` is above a home's `writer` (that home still holds the older
+    /// shape; move with `lastdb home`).
+    pub const ACCEPTED_HOME_FORMAT_BYTES: &[u8] = b"format=44\n";
 
     /// The most bytes a home marker may have.
     pub const HOME_MARKER_MAX_BYTES: usize = 4096;
@@ -116,7 +143,7 @@ manifest_consts! {
     pub const MAX_ALTERNATE_ENTRIES: usize = 4096;
     /// Number of newest change-log entries kept per database in `metadata`.
     pub const CHANGES_KEEP: u64 = 250_000;
-    /// Exclusive upper bound on signed-log `ordering_ms` (`2100-01-01T00:00:00Z`),
+    /// Exclusive upper bound on signed-log `time_ms` (`2100-01-01T00:00:00Z`),
     /// matching `mutation_log::LAMPORT_LIMIT`.
     pub const MAX_ORDERING_MS: u64 = 4_102_444_800_000;
 }
@@ -126,6 +153,7 @@ manifest_consts! {
 /// `LAYOUT_VERSION`.
 const _: () = {
     assert!(HOME_MIN_READER <= HOME_FORMAT);
+    assert!(DEFERRED_FILE_MIN_READER <= HOME_FORMAT);
     let Some(marker) = read_home_marker(HOME_FORMAT_BYTES) else {
         panic!("HOME_FORMAT_BYTES is not a home marker");
     };

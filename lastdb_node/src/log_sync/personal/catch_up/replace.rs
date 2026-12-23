@@ -132,7 +132,7 @@ pub(in crate::log_sync::personal) async fn pull_tail(
 /// that this device made and the relay holds is in the store when the first request reads
 /// it. On `Err` the mark stays and the node serves the store as it is: the relay could not be
 /// reached, or it refused the read, or an entry of this device waits for one the relay does
-/// not hold. `/api/v1/status` then says `applying`, the cause and whether the relay was reached
+/// not hold. `/api/v2/status` then says `applying`, the cause and whether the relay was reached
 /// ([`waits`]), and the next turn that reaches the relay reads on. An error that says the
 /// store is behind again is the caller's to act on.
 pub(super) async fn finish(
@@ -193,7 +193,7 @@ async fn apply_own(
         .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex))
         .map_or(0, |stream| stream.head_seq);
     let held = ctx.own_head().await?;
-    if held.as_ref().is_some_and(|head| head.frozen) {
+    if held.as_ref().is_some_and(|head| head.paused) {
         // The stream carried an entry that is not valid. It is not read again, here or anywhere.
         return Ok(None);
     }
@@ -208,18 +208,20 @@ async fn apply_own(
 
 /// Step 3: the snapshot is installed and the own stream is kept, and the store that is open is
 /// the old one. Mark the move as begun: the start closes every store and opens them again
-/// before it serves, and that open moves the files in (`crate::snapshot_move`). A move that
-/// cannot begin goes back to `behind`, and the node serves the store it has.
-pub(super) fn hand_over(host: &Host, database_id: &str, place: &Place) -> Result<(), String> {
+/// before it serves, and that open moves the files in (`crate::snapshot_move`). A failed move
+/// preserves any unfinished own replay, and the node serves the store it has.
+pub(super) fn hand_over(
+    host: &Host,
+    database_id: &str,
+    place: &Place,
+    applying: Option<u64>,
+) -> Result<(), String> {
     let home = &host.home;
     let Err(error) = crate::snapshot_move::begin(&place.store) else {
         return Ok(());
     };
     let cause = format!("the move of the snapshot could not begin: {error}");
-    let mark = Mark::Behind {
-        cause: Some(cause.clone()),
-        at_ms: now_ms(),
-    };
+    let mark = super::pending(applying, cause.clone());
     write_mark(host, database_id, &mark)?;
     let _ = manifest::remove_tree(&place.staging());
     let _ = manifest::remove_tree(&file_of(home, database_id, KEPT));

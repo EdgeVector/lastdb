@@ -108,7 +108,7 @@ impl Chain {
         self.head = Some(StreamHead {
             entry_id: entry.id(),
             seq: header.seq,
-            time: header.time,
+            time: header.time_ms,
         });
     }
 

@@ -6,13 +6,15 @@ Decision: decision-2026-12-15-route-path-version-equals-contract-version.
 
 1. Each contract version is written once, in a macro of its contract crate, and each route
    prefix expands that macro: app `/app/v<APP_API_VERSION>/`, owner `/api/v<API_VERSION>/`,
-   relay `/relay/v<PROTOCOL>/`. A Rust route string that writes a version by hand is refused.
+   relay `/relay/v<PROTOCOL>/`, Cloud `/v<CLOUD_API_VERSION>/` and `/mailbox/v<CLOUD_API_VERSION>/`.
+   Signed files use the version of their own grammar.
+   A Rust route string that writes a version by hand is refused.
 2. Every path of a generated contract document is under its contract's prefix, and the
    document's `info.version` is the contract version.
 3. Any route-shaped string in the tree (code, scripts, docs, workflows) that names a version of
    a contract family names the current one. The only other prefixes allowed are the served
    aliases (`contracts/lastdb_api/src/route/aliases.rs`, each with a reason and a retire step)
-   and the entries of PENDING and HISTORY below, each with a reason.
+   and the exceptions below for stored objects and historical references.
 4. Additions do not raise a version: when a contract version rose against `--base`, some path
    or component schema of the base document changed or went away.
 """
@@ -33,44 +35,50 @@ CLOUD_RS = "contracts/lastdb_cloud_api/src/lib.rs"
 ALIASES_RS = "contracts/lastdb_api/src/route/aliases.rs"
 SNAP = "contracts/snapshots"
 
-# Cloud API routes that still carry `v1` while CLOUD_API_VERSION is higher. They are served by
-# LastDB Cloud (`/v1/usage`, `/mailbox/v1/*`) and by the app registry and its static signed
-# trees (`/v1/apps*`, `/v1/health`, `/v1/lists/*`, `/v1/rank/*`, `/v1/node/*`), whose clients are
-# released nodes. They move to `/v<CLOUD_API_VERSION>/` once LastDB Cloud and the registry serve
-# that prefix beside the old one; this list is then emptied. Each entry: (regex, reason).
-PENDING = [
-    (r"/v1/(usage|apps|health|lists|rank|node)\b",
-     "cloud API prefix not yet moved: LastDB Cloud and the app registry serve /v1 only "
-     "(decision-2026-12-15-route-path-version-equals-contract-version, cloud follow-up)"),
-    (r"/mailbox/v1/",
-     "cloud API prefix not yet moved: LastDB Cloud serves /mailbox/v1 only (same follow-up)"),
-]
+# These are permanent links to objects on mailbox_origin, outside the Cloud API.
+# Only a GET with the expected operation and origin can use either unversioned path.
+MAILBOX_OBJECTS = {"/m/{address}": "mailboxPublicRead", "/d/{address}": "deliverPublicRead"}
 
-# Text that names an old version on purpose, as history. (path glob, regex, reason).
-HISTORY = [
-    ("docs/home-format-change.md", r"/relay/v1/",
-     "describes the relay protocol 1 that an old node speaks during a home move"),
+# Each tree has its own signed document format. Only these GETs use its prefix.
+SIGNED_TREES = {
+    "lists": ("LIST_GRAMMAR", "registry.rs",
+              {"registrySignedReleaseList", "registryPrivateSignedReleaseList"}),
+    "rank": ("RANK_GRAMMAR", "registry_rank.rs", {"registrySignedRank"}),
+    "recommend": ("RECOMMEND_GRAMMAR", "registry_recommend.rs", {"registrySignedRecommend"}),
+    "health": ("HEALTH_GRAMMAR", "registry_health.rs", {"registrySignedHealth"}),
+    "node": ("NODE_LIST_GRAMMAR", "node_release.rs", {"nodeList", "nodeListSig"}),
+}
+
+# Deliberate mentions outside the API surface. (path glob, regex, reason).
+EXCEPTIONS = [
+    ("docs/designs/node-self-update.md", r"legacy `/v1/node` tree",
+     "documents when to retire the legacy node tree"),
+    ("scripts/release/node_list_read.py", r'^LEGACY_NODE_TREE = "/v1/node"$',
+     "the publisher also writes the legacy node tree until move day"),
     ("scripts/ci/route_versions.py", r".*", "this check names the families it checks"),
 ]
 
 FAMILIES = {
     # family: (regex with the version as group 1, contract)
+    **{tree: (rf"/{tree}/v(\d+)\b", name) for tree, (name, _, _) in SIGNED_TREES.items()},
     "app": (r"/app/v(\d+)/", "APP_API_VERSION"),
     "owner": (r"/api/v(\d+)/", "API_VERSION"),
     "relay": (r"/relay/v(\d+)/", "PROTOCOL"),
-    "mailbox": (r"/mailbox/v(\d+)/", "CLOUD_API_VERSION"),
-    "cloud": (r"(?<![A-Za-z0-9_/.])/v(\d+)/(?:usage|apps|health|lists|rank|node)\b", "CLOUD_API_VERSION"),
+    "mailbox": (r"""(?:/|["'])mailbox/v(\d+)/""", "CLOUD_API_VERSION"),
+    "cloud": (r"""(?<!/api)(?<!/app)(?<!/relay)(?<!/mailbox)(?:/|["'])v(\d+)/"""
+              r"(?:auth|developer|usage|apps|health|lists|rank|recommend|node)\b", "CLOUD_API_VERSION"),
 }
 
 DOCUMENTS = {
     "lastdb-app-api.openapi.json": ("APP_API_VERSION", "/app/v{}/"),
     "lastdb-owner-api.openapi.json": ("API_VERSION", "/api/v{}/"),
     "lastdb-cloud-relay.openapi.json": ("PROTOCOL", "/relay/v{}/"),
-    "lastdb-cloud.openapi.json": ("CLOUD_API_VERSION", None),
+    "lastdb-cloud.openapi.json": ("CLOUD_API_VERSION", "/v{}/"),
 }
 
 # Rust route tables write no version by hand.
-HAND_WRITTEN = re.compile(r'"/(?:app|api|relay)/v\d')
+HAND_WRITTEN = re.compile(r'"/?(?:(?:app|api|relay|mailbox|lists|rank|recommend|health|node)/v\d|v\d+/)')
+UNVERSIONED_CLOUD = re.compile(r"""(?:/|["'])api/(?:auth|developer)/""")
 RUST_ROOTS = ("contracts/", "lastdb_node/src/", "reference_relay/src/", "lastdb_app_client/")
 
 TEXT_SUFFIXES = {".rs", ".py", ".ts", ".js", ".mjs", ".md", ".json", ".yml", ".yaml", ".toml",
@@ -110,6 +118,8 @@ def versions(base: str | None = None) -> dict[str, int | None]:
         "API_VERSION": constant(api, "API_VERSION"),
         "PROTOCOL": constant(relay, "PROTOCOL", "&str"),
         "CLOUD_API_VERSION": constant(cloud, "CLOUD_API_VERSION"),
+        **{name: constant(read(f"contracts/lastdb_cloud_api/src/{file}", base) or "", name)
+           for name, file, _ in SIGNED_TREES.values()},
     }
 
 
@@ -137,6 +147,14 @@ def allowed(rel: str, line: str, patterns) -> bool:
     return any(Path(rel).match(glob) and re.search(rx, line) for glob, rx, _ in patterns)
 
 
+def mailbox_object(path: str, methods: dict) -> bool:
+    if path not in MAILBOX_OBJECTS or set(methods) != {"get"}:
+        return False
+    op = methods["get"]
+    return (op.get("operationId") == MAILBOX_OBJECTS[path]
+            and [server.get("url") for server in op.get("servers", [])] == ["https://{mailbox_host}"])
+
+
 def check_documents(current: dict[str, int | None], errors: list[str]) -> None:
     for name, (constant_name, prefix) in DOCUMENTS.items():
         text = read(f"{SNAP}/{name}")
@@ -148,16 +166,26 @@ def check_documents(current: dict[str, int | None], errors: list[str]) -> None:
         if str(document.get("info", {}).get("version")) != str(version):
             errors.append(f"{SNAP}/{name}: info.version {document.get('info', {}).get('version')} "
                           f"is not {constant_name} {version}")
-        if prefix is None:
-            continue
-        want = prefix.format(version)
-        for path in document.get("paths", {}):
+        for path, methods in document.get("paths", {}).items():
+            expected = constant_name
+            want = prefix.format(version)
+            if constant_name == "CLOUD_API_VERSION":
+                if mailbox_object(path, methods):
+                    continue
+                if any(op.get("operationId", "").startswith("mailbox") for op in methods.values()):
+                    want = f"/mailbox/v{version}/"
+                if set(methods) == {"get"}:
+                    operation = methods["get"].get("operationId")
+                    for tree, (grammar, _, operations) in SIGNED_TREES.items():
+                        if operation in operations:
+                            expected = grammar
+                            want = f"/{tree}/v{current[grammar]}/"
+                            break
             if not path.startswith(want):
-                errors.append(f"{SNAP}/{name}: {path} is not under {want} ({constant_name} {version})")
+                errors.append(f"{SNAP}/{name}: {path} is not under {want} ({expected})")
 
 
 def check_tree(current: dict[str, int | None], errors: list[str]) -> None:
-    pending = [("*", rx, reason) for rx, reason in PENDING]
     for rel in tracked_files():
         try:
             lines = (ROOT / rel).read_text(encoding="utf-8").splitlines()
@@ -168,11 +196,13 @@ def check_tree(current: dict[str, int | None], errors: list[str]) -> None:
             if rust_table and HAND_WRITTEN.search(line) and not line.lstrip().startswith("//"):
                 errors.append(f"{rel}:{number}: a route string writes its version by hand; "
                               "expand the contract's path macro instead")
+            if UNVERSIONED_CLOUD.search(line) and not allowed(rel, line, EXCEPTIONS):
+                errors.append(f"{rel}:{number}: unversioned Cloud API path")
             for family, (rx, constant_name) in FAMILIES.items():
                 for match in re.finditer(rx, line):
                     if int(match[1]) == current[constant_name]:
                         continue
-                    if allowed(rel, line, HISTORY) or allowed(rel, line, pending):
+                    if allowed(rel, line, EXCEPTIONS):
                         continue
                     errors.append(f"{rel}:{number}: {match[0]} names {family} version {match[1]}, "
                                   f"but {constant_name} is {current[constant_name]}")
@@ -225,8 +255,6 @@ def main() -> int:
         return 1
     print("route path versions equal their contract versions: "
           + ", ".join(f"{k} {v}" for k, v in current.items()))
-    for rx, reason in PENDING:
-        print(f"pending (not an alias): {rx}: {reason}")
     return 0
 
 

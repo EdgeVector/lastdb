@@ -2,12 +2,13 @@
 
 use super::*;
 use lastdb_api::route::{
-    DatabaseDbCleanupRequestRoute, DatabaseDbCleanupStatusRoute, DatabasesCreateRoute,
-    DatabasesListRoute, DbCleanupRequestRoute, DbCleanupStatusRoute, StatusRoute,
+    DatabasesCreateRoute, DatabasesListRoute, DbCleanupRequestRoute, DbCleanupStatusRoute,
+    StatusRoute,
 };
 use lastdb_api::{
-    CreateDatabaseRequest, DatabaseRowState, DatabasesListItem, DatabasesListReply, DbCleanupPhase,
-    DbCleanupReply, DbCleanupRequest, DbCleanupStatus, NodeStatusBody, StatusCloudSync,
+    CreateDatabaseRequest, DatabaseName, DatabaseRowState, DatabaseScopeQuery, DatabasesListItem,
+    DatabasesListReply, DbCleanupPhase, DbCleanupReply, DbCleanupRequest, DbCleanupStatus,
+    NodeStatusBody, StatusCloudSync,
 };
 use lastdb_node::lastdb_uds::{admin_handler_timeout_override, DEFAULT_CLI_UDS_TIMEOUT_SECS};
 use std::path::{Path, PathBuf};
@@ -63,7 +64,7 @@ pub(super) fn create_database(
     let target = DatabaseTarget::open(data_dir)?;
     let body = CreateDatabaseRequest {
         name: name.to_owned(),
-        database_id: None,
+        database: None,
     };
     let database = target
         .client()
@@ -116,10 +117,10 @@ pub(super) fn status(
         }
         _ => None,
     };
-    let status_val: Option<NodeStatusBody> =
-        reply.and_then(Result::ok).map(|reply| reply.status);
+    let status_val: Option<NodeStatusBody> = reply.and_then(Result::ok).map(|reply| reply.status);
     let daemon_build = status_val.as_ref().map(|s| s.build.version.as_str());
     let cloud_sync = status_val.as_ref().map(|s| s.cloud_sync.clone());
+    crate::payment_warning::status(cloud_sync.as_ref());
     let warm = super::status_lines::warm_set(running, &socket, budget);
     let daemon_status = health.as_ref().map_or_else(
         |e| format!("lastdbd: not reachable — {e}"),
@@ -158,7 +159,7 @@ pub(super) fn status(
             println!("Build: {ver}");
         }
         if let Some(status) = status_val.as_ref() {
-            println!("Uptime: {}s", status.uptime_secs);
+            println!("Uptime: {}s", status.uptime_ms / 1000);
         }
         if let Some(log) = status_val.as_ref().and_then(|s| s.commit_log.as_ref()) {
             println!("{}", super::status_lines::commit_log_line(log));
@@ -191,6 +192,9 @@ pub(super) fn status(
 }
 
 fn format_cloud_sync_line(sync: &StatusCloudSync) -> Option<String> {
+    if !sync.sync_enabled {
+        return Some("Cloud sync: off — local changes stay on this device. Resume with 'lastdb cloud sync on'.".into());
+    }
     let last_error = sync.last_error.as_deref();
     if !sync.connected && !sync.payment_hold && last_error.is_none() {
         return None;
@@ -205,9 +209,26 @@ fn format_cloud_sync_line(sync: &StatusCloudSync) -> Option<String> {
     } else {
         String::from("disconnected")
     };
-    if sync.payment_hold {
+    if sync.payment_failed && crate::payment_warning::shown_on_terminal() {
+        return Some("Cloud sync: STOPPED — payment hold".into());
+    }
+    if sync.payment_failed {
+        let warning = super::cloud_cmds::deletion_warning(sync.billing_after_ms);
+        let pending = if sync.billing_unavailable {
+            " Billing verification unavailable. Retrying automatically."
+        } else {
+            ""
+        };
+        Some(format!("Cloud sync: STOPPED — payment hold: {}{warning}{pending} Turn off with 'lastdb cloud sync off'.", lastdb_node::cloud::PAYMENT_FAILED_MESSAGE))
+    } else if sync.billing_unavailable {
+        Some(
+            "Cloud sync: billing verification unavailable. LastDB will retry automatically.".into(),
+        )
+    } else if sync.payment_hold {
         let detail = last_error.unwrap_or(lastdb_node::cloud::PAYMENT_REQUIRED_MESSAGE);
-        Some(format!("Cloud sync: {base} — payment hold: {detail}"))
+        Some(format!(
+            "Cloud sync: {base} — payment hold: {detail} Turn off with 'lastdb cloud sync off'."
+        ))
     } else if let Some(err) = last_error {
         Some(format!("Cloud sync: {base} — error: {err}"))
     } else {
@@ -231,10 +252,10 @@ pub(super) fn run_admin(data_dir: Option<PathBuf>, action: AdminCommand) -> Resu
         }
         AdminCommand::Backup(b) => admin_backup_command(data_dir, b),
         AdminCommand::AlternateKeys(AdminAlternateKeysCommand::Check(args)) => {
-            alternate_index(data_dir, lastdb_api::DbAlternateIndexAction::Check, &args)
+            alternate_index(data_dir, lastdb_api::DbAlternateKeysAction::Check, &args)
         }
         AdminCommand::AlternateKeys(AdminAlternateKeysCommand::Rebuild(args)) => {
-            alternate_index(data_dir, lastdb_api::DbAlternateIndexAction::Rebuild, &args)
+            alternate_index(data_dir, lastdb_api::DbAlternateKeysAction::Rebuild, &args)
         }
     }
 }
@@ -247,16 +268,15 @@ fn cleanup_call(
     timeout: Duration,
 ) -> Result<DbCleanupStatus, String> {
     let client = Client::at(socket).timeout(timeout);
-    let body = DbCleanupRequest::default();
-    let reply: Result<DbCleanupReply, lastdb_api::Error> = match (database, request) {
-        (None, false) => client.get::<DbCleanupStatusRoute>(),
-        (None, true) => client.call::<DbCleanupRequestRoute>(&body),
-        (Some(id), false) => client
-            .param("database", id)
-            .get::<DatabaseDbCleanupStatusRoute>(),
-        (Some(id), true) => client
-            .param("database", id)
-            .call::<DatabaseDbCleanupRequestRoute>(&body),
+    let reply: Result<DbCleanupReply, lastdb_api::Error> = if request {
+        client.call::<DbCleanupRequestRoute>(&DbCleanupRequest {
+            database: database.map(|id| DatabaseName(id.to_owned())),
+            request_id: None,
+        })
+    } else {
+        client.call::<DbCleanupStatusRoute>(&DatabaseScopeQuery {
+            database: database.map(str::to_owned),
+        })
     };
     let s = reply
         .map_err(|error| format!("cleanup: {}", describe(&error)))?
@@ -324,7 +344,7 @@ fn print_cleanup_status(s: &DbCleanupStatus, json: bool) {
     if let Some(b) = &s.completed_through {
         println!(
             "  completed through: main {}, file blobs {}",
-            b.main_frontier, b.cas_frontier
+            b.main_head, b.cas_head
         );
     }
     if let Some(err) = &s.last_error {

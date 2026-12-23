@@ -4,13 +4,12 @@ from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
+import runpy
 import secrets
 import shutil
-import runpy
 import tempfile
 
 from ci.python_sdk_gen import render
-
 from harness import send_unix_request
 from v1_records import contract
 from app_contract_cases import (
@@ -25,14 +24,21 @@ WRITE_ONLY_APP = "contract-write-only"
 RANKED = f"{RANKED_APP}/Ranked"
 
 
+def python_sdk():
+    with tempfile.TemporaryDirectory() as directory:
+        module = Path(directory) / "lastdb_app_python.py"
+        module.write_text(render(), encoding="utf-8")
+        return runpy.run_path(str(module))
+
+
 def ranked_schema():
     order = ["severity", {"field": "updated", "order": "largest_first"}, "title"]
     return schema(RANKED, HASH,
                   field("item_id", "Stable identifier of the ranked item."),
                   field("state", "State bucket with compound typed ordering.",
                         key={"alternate_key": {"order_by": order}}),
-                  field("severity", "Signed integer severity.", {"OneOf": ["Integer", "Null"]}),
-                  field("updated", "Timestamp ordered largest first.", "DateTime"),
+                  field("severity", "Signed integer severity.", {"one_of": ["integer", "null"]}),
+                  field("updated", "Timestamp ordered largest first.", "date_time"),
                   field("title", "Title tiebreaker that may hold #."))
 
 
@@ -93,22 +99,21 @@ def bound_capability_socket(app, tag, kept=False):
     parent_sock = Path(parent_bind["socket"])
     ver_status, ver = _sock_json(parent_sock, "GET", "/app/version")
     require(ver_status == 200 and ver.get("app_api_version") == contract.APP_API_VERSION
-            and set(ver) == {"app_api_version", "node_key", "build", "capabilities", "extensions"},
+            and set(ver) == {"app_api_version", "signer", "build", "extensions"},
             f"bound socket did not serve GET /app/version with its own reply: {ver_status} {ver!r}")
     shared_ver_status, shared_ver = _sock_json(app.sock, "GET", "/app/version", app_id=APP)
     require(shared_ver_status == 200 and shared_ver == ver,
             f"apps.sock did not serve the same GET /app/version: {shared_ver_status} {shared_ver!r}")
-    with tempfile.TemporaryDirectory() as directory:
-        module = Path(directory) / "lastdb_app_python.py"
-        module.write_text(render(), encoding="utf-8")
-        connect_app = runpy.run_path(str(module))["connect_app"]
+    connect_app = python_sdk()["connect_app"]
     for sock, app_id in ((parent_sock, None), (app.sock, APP)):
         client = connect_app(socket_path=str(sock), app_id=app_id)
         require(client.check_version() == ver, "Python SDK version differs from node")
         feature_status, features = client.call_with_status("appFeatures")
         operations = sorted(name for name, route in contract.ROUTES.items() if route["surface"] == "app")
-        require(feature_status == 200 and features["operations"] == operations,
-                "feature discovery must list exactly the app operations")
+        actions = {op: sorted(contract.ROUTES[op]["action_replies"]) for op in operations
+                   if contract.ROUTES[op]["action_replies"]}
+        require(feature_status == 200 and features["operations"] == operations and features.get("actions") == actions,
+                "feature discovery must match app operations and their action tables")
         owner_status, owner_ver = _sock_json(sock, "GET", "/api/version", app_id=app_id, expect_refusal=True)
         require(owner_status == 404 and (owner_ver.get("error") or {}).get("code") == "not_found",
                 f"an app socket served the owner route /api/version: {owner_status} {owner_ver!r}")
@@ -141,13 +146,13 @@ def bound_capability_socket(app, tag, kept=False):
             f"delegated socket did not serve GET /app/version: {cver_status} {cver!r}")
 
     child = _bound_app(app.node, child_sock)
-    child.refused("/app/read", {"reads": [{"schema": THING, "key": {"hash": record_key}}]},
+    child.refused("/app/read", {"reads": [{"kind": "key", "schema": THING, "key": {"hash": record_key}}]},
                   403, "permission_denied", app_id=APP)
     child.refused("/app/write", {"mutations": [create(THING, {"hash": f"spoof-{tag}"}, {"thing_id": "x"})]},
                   403, "permission_denied", app_id=APP)
     child.refused("/app/write", {"mutations": [item(f"denied-{tag}", None)]},
                   403, "permission_denied", app_id=None)
-    denied_read = _sock_json(child_sock, "POST", "/app/read", {"reads": [{"schema": ITEM, "key": {"hash": "x"}}]})
+    denied_read = _sock_json(child_sock, "POST", "/app/read", {"reads": [{"kind": "key", "schema": ITEM, "key": {"hash": "x"}}]})
     require(denied_read[0] == 200 and (denied_read[1]["results"][0].get("error") or {}).get("code") == "permission_denied",
             f"bound socket allowed reading an ungranted schema: {denied_read!r}")
 
@@ -159,7 +164,7 @@ def bound_capability_socket(app, tag, kept=False):
         require(wstatus == 200 and wreply.get("status") == "applied" and wreply.get("written") == 1,
                 f"bound database write failed: {wstatus} {wreply!r}")
     for selector in (None, db_name, db_id):
-        query = {"schema": THING, "key": {"hash": record_key}}
+        query = {"kind": "key", "schema": THING, "key": {"hash": record_key}}
         if selector is not None:
             query["database"] = selector
         rstatus, rreply = _sock_json(child_sock, "POST", "/app/read", {"reads": [query]})
@@ -168,18 +173,18 @@ def bound_capability_socket(app, tag, kept=False):
                 f"bound socket read with selector {selector!r} failed: {rstatus} {rreply!r}")
     cross_read = _sock_json(
         child_sock, "POST", "/app/read",
-        {"reads": [{"database": "default", "schema": THING, "key": {"hash": record_key}}]},
+        {"reads": [{"kind": "key", "database": "default", "schema": THING, "key": {"hash": record_key}}]},
     )
     require(cross_read[0] == 200 and (cross_read[1]["results"][0].get("error") or {}).get("code") == "permission_denied",
             f"bound socket did not refuse another database on read: {cross_read!r}")
     child.refused(
         "/app/write",
-        {"mutations": [{**create(THING, {"hash": f"cross-{tag}"}, {"thing_id": "x"}), "database": "default"}]},
+        {"database": "default", "mutations": [create(THING, {"hash": f"cross-{tag}"}, {"thing_id": "x"})]},
         403, "permission_denied", app_id=None,
     )
     require(other.one(THING, {"hash": record_key}) is None,
             "bound database write leaked into the default database")
-    in_named = other.read({"database": db_name, "schema": THING, "key": {"hash": record_key}})[0].get("records") or []
+    in_named = other.read({"kind": "key", "database": db_name, "schema": THING, "key": {"hash": record_key}})[0].get("records") or []
     require(len(in_named) == 1 and held(in_named[0]["record"]) == {"thing_id": record_key},
             f"unbound read of {db_name} did not find bound write: {in_named!r}")
 
@@ -268,17 +273,17 @@ def record_files_and_inline(app, tag, kept=False):
         "name": "thumb.bin",
         "media_type": "application/octet-stream",
         "size": len(inl_bytes),
-        "sha256": hashlib.sha256(inl_bytes).hexdigest(),
+        "blob_id": hashlib.sha256(inl_bytes).hexdigest(),
         "data": base64.b64encode(inl_bytes).decode("ascii"),
     }
     plain_file = {"name": "doc.bin", "media_type": "application/octet-stream", "size": len(ext_bytes), "local": ext_real}
     pages = app.read(
-        {"schema": ITEM, "key": {"hash": k_kept}},
-        {"schema": ITEM, "key": {"hash": k_kept}, "file": True},
-        {"schema": ITEM, "key": {"hash": k_clear}, "file": True},
-        {"schema": ITEM, "key": {"hash": k_lost}},
-        {"schema": ITEM, "key": {"hash": k_lost}, "file": True},
-        {"schema": ITEM, "key": {"hash": k_kept}, "file": True, "file_dir": str(stage)},
+        {"kind": "key", "schema": ITEM, "key": {"hash": k_kept}},
+        {"kind": "key", "schema": ITEM, "key": {"hash": k_kept}, "file": True},
+        {"kind": "key", "schema": ITEM, "key": {"hash": k_clear}, "file": True},
+        {"kind": "key", "schema": ITEM, "key": {"hash": k_lost}},
+        {"kind": "key", "schema": ITEM, "key": {"hash": k_lost}, "file": True},
+        {"kind": "key", "schema": ITEM, "key": {"hash": k_kept}, "file": True, "file_dir": str(stage)},
     )
     r0, r1, r2, r3 = (pages[idx]["records"][0] for idx in range(4))
     require(r0["file"] == plain_file and r0["inline_file"] == want_inline,
@@ -330,13 +335,13 @@ def compound_alternate_key_order(app, tag, kept=False):
             (v["severity"], -_instant(v["updated"]), v["title"], key) for key, v in indexed.items()
         )
     ]
-    full = ranked.read({"schema": RANKED, "via": "state", "range": {"hash": state}})[0]
+    full = ranked.read({"kind": "range", "schema": RANKED, "via": "state", "range": {"kind": "all", "hash": state}})[0]
     require([r["key"]["hash"] for r in full["records"]] == expected,
             f"compound order_by read differed: {[r['key']['hash'] for r in full['records']]!r} != {expected!r}")
 
     paged, cursor = [], None
     for _ in range(len(expected) + 1):
-        query = {"schema": RANKED, "via": "state", "range": {"hash": state}, "limit": 2}
+        query = {"kind": "range", "schema": RANKED, "via": "state", "range": {"kind": "all", "hash": state}, "limit": 2}
         if cursor is not None:
             query["cursor"] = cursor
         page = ranked.read(query)[0]
@@ -348,8 +353,8 @@ def compound_alternate_key_order(app, tag, kept=False):
     require(paged == expected and cursor is None, f"paged compound order_by differed: {paged!r} != {expected!r}")
 
     bounded = ranked.read(
-        {"schema": RANKED, "via": "state", "range": {"hash": state, "start": [2], "end": [100]}},
-        {"schema": RANKED, "via": "state", "range": {"hash": state, "prefix": [2, "2026-11-30T10:30:00Z"]}, "keys_only": True},
+        {"kind": "range", "schema": RANKED, "via": "state", "range": {"kind": "field_from", "hash": state, "start": [2], "end": [100]}},
+        {"kind": "range", "schema": RANKED, "via": "state", "range": {"kind": "field_prefix", "hash": state, "prefix": [2, "2026-11-30T10:30:00Z"]}, "keys_only": True},
     )
     want_mid = [k for k in expected if 2 <= indexed[k]["severity"] < 100]
     want_tie = [f"rk-{tag}-d", f"rk-{tag}-c"]
@@ -374,20 +379,20 @@ def asymmetric_access_and_restricted_schemas(app, tag, kept=False):
 
     row = asym.one(ITEM, {"hash": f"asym-item-{tag}"})
     require(row and held(row["record"])["body"] == "readable", f"read-granted app could not read {ITEM}: {row!r}")
-    denied_asym = asym.read({"schema": ENTRY, "key": {"hash": list_key, "range": "a"}})[0]
+    denied_asym = asym.read({"kind": "key", "schema": ENTRY, "key": {"hash": list_key, "range": "a"}})[0]
     require((denied_asym.get("error") or {}).get("code") == "permission_denied",
             f"write-only grant on {ENTRY} allowed /app/read: {denied_asym!r}")
-    denied_wo = writer_only.read({"schema": ENTRY, "key": {"hash": list_key, "range": "b"}})[0]
+    denied_wo = writer_only.read({"kind": "key", "schema": ENTRY, "key": {"hash": list_key, "range": "b"}})[0]
     require((denied_wo.get("error") or {}).get("code") == "permission_denied",
             f"write-only app was allowed /app/read: {denied_wo!r}")
-    entries = app.read({"schema": ENTRY, "range": {"hash": list_key}})[0]["records"]
+    entries = app.read({"kind": "range", "schema": ENTRY, "range": {"kind": "all", "hash": list_key}})[0]["records"]
     require([held(r["record"])["body"] for r in entries] == ["from-asym", "from-write-only"],
             f"asymmetric writes were not durable across rounds: {entries!r}")
 
     status, meta = asym.post("/app/x/databases", contract.action_request(
         "databases", "schemas", include_full=True, include_definition_ids=True))
     names = [s.get("name") for s in (meta.get("schemas") or [])]
-    require(status == 200 and names == [ITEM] and meta.get("count") == 1 and meta.get("user_hash") == ""
+    require(status == 200 and names == [ITEM] and meta.get("count") == 1 and "user_hash" not in meta
             and isinstance(meta["schemas"][0].get("definition_id"), str),
             f"restricted databases schemas reply leaked or omitted metadata: {status} {meta!r}")
     asym.refused("/app/x/databases", contract.action_request("databases", "list"), 403, "permission_denied")

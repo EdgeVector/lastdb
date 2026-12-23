@@ -16,7 +16,7 @@ pub(super) use disk_format::dto_ops::{
 };
 
 const CATALOG_FILE: &str = disk_format::layout::LOCAL_FILE_REFS_FILE;
-const CATALOG_AAD: &[u8] = disk_format::crypto::LOCAL_FILE_REFS_AAD;
+const CATALOG_AAD: &[u8] = disk_format::crypto::STORE_FILE_REFS_LABEL.as_bytes();
 
 pub(in crate::storage) struct LocalFileRefsState {
     lock: Mutex<()>,
@@ -119,25 +119,43 @@ fn parse_catalog(bytes: &[u8]) -> StorageResult<Catalog> {
 }
 
 fn read_file_nofollow(path: &Path) -> StorageResult<Option<Vec<u8>>> {
-    let mut file = match admit::open_nofollow_read(path) {
+    let file = match admit::open_nofollow_read(path) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     };
+    let held = file.metadata()?;
+    if !held.is_file() {
+        return Err(invalid(
+            "local file reference catalog must be a regular file",
+        ));
+    }
     let mut raw = Vec::new();
-    file.read_to_end(&mut raw)?;
+    file.take(held.len().saturating_add(1))
+        .read_to_end(&mut raw)?;
+    if raw.len() as u64 != held.len() {
+        return Err(invalid("local file reference catalog changed during read"));
+    }
     Ok(Some(raw))
 }
 
 pub(super) fn load_catalog(node: &Path, key: &[u8; 32]) -> StorageResult<Catalog> {
+    read_catalog(node, key).map(|(catalog, _)| catalog)
+}
+
+/// Keep the exact authenticated envelope when preserving a first cut.
+pub(super) fn read_catalog(
+    node: &Path,
+    key: &[u8; 32],
+) -> StorageResult<(Catalog, Option<Vec<u8>>)> {
     let Some(raw) = read_file_nofollow(&node.join(CATALOG_FILE))? else {
-        return Ok(empty_catalog());
+        return Ok((empty_catalog(), None));
     };
     let plain = Zeroizing::new(
         decrypt_envelope_with_aad(key, CATALOG_AAD, &raw)
             .map_err(|e| invalid(format!("local file reference catalog decrypt: {e}")))?,
     );
-    parse_catalog(&plain)
+    Ok((parse_catalog(&plain)?, Some(raw)))
 }
 
 fn remove_if_exists(path: &Path) -> StorageResult<()> {
@@ -203,17 +221,15 @@ pub(super) fn entry_needed(
     min_active_frontier: u64,
 ) -> bool {
     if entry
-        .added_after_frontier
+        .added_after_head
         .is_some_and(|added| added >= committed_frontier)
     {
         return false;
     }
-    match entry.removed_after_frontier {
+    match entry.removed_after_head {
         Some(removed) if removed < committed_frontier => {
             min_active_frontier <= removed
-                && entry
-                    .added_after_frontier
-                    .is_none_or(|added| removed > added)
+                && entry.added_after_head.is_none_or(|added| removed > added)
         }
         _ => true,
     }
@@ -236,17 +252,17 @@ pub(super) fn reconcile_entries(
     let mut changed = catalog.files.len() != before_len;
     for entry in catalog.files.values_mut() {
         if entry
-            .removed_after_frontier
+            .removed_after_head
             .is_some_and(|removed| removed >= committed_frontier)
         {
-            entry.removed_after_frontier = None;
+            entry.removed_after_head = None;
             changed = true;
         }
         if entry
-            .added_after_frontier
+            .added_after_head
             .is_some_and(|added| added < min_active)
         {
-            entry.added_after_frontier = None;
+            entry.added_after_head = None;
             changed = true;
         }
     }
@@ -264,13 +280,38 @@ pub(super) fn apply_plan_ops(
     let mut has_removals = false;
     for op in &plan.ops {
         match op {
+            SidecarOp::Inherit {
+                from,
+                to,
+                sha256,
+                size_bytes,
+            } => {
+                // Only a local link can be inherited. Never take a path
+                // from a peer. The read path verifies the actual bytes
+                // and falls back to the new signed source if necessary.
+                let Some(entry) = catalog.files.get(from).filter(|entry| {
+                    entry.removed_after_head.is_none()
+                        && &entry.blob_id == sha256
+                        && &entry.size_bytes == size_bytes
+                        && Path::new(&entry.path).is_absolute()
+                }) else {
+                    continue;
+                };
+                if catalog.files.contains_key(to) {
+                    return Err(invalid("a repaired file already has a local reference"));
+                }
+                let mut next = entry.clone();
+                next.added_after_head = Some(before_main_frontier);
+                catalog.files.insert(to.clone(), next);
+                changed = true;
+            }
             SidecarOp::Remove(key) => {
                 if let Some(entry) = catalog.files.get_mut(key) {
-                    if entry.added_after_frontier == Some(before_main_frontier) {
+                    if entry.added_after_head == Some(before_main_frontier) {
                         catalog.files.remove(key);
                         changed = true;
-                    } else if entry.removed_after_frontier.is_none() {
-                        entry.removed_after_frontier = Some(before_main_frontier);
+                    } else if entry.removed_after_head.is_none() {
+                        entry.removed_after_head = Some(before_main_frontier);
                         has_removals = true;
                         changed = true;
                     } else {
@@ -288,10 +329,10 @@ pub(super) fn apply_plan_ops(
                     addition.cas_key.clone(),
                     Entry {
                         path: path_text,
-                        sha256: addition.sha256.clone(),
+                        blob_id: addition.sha256.clone(),
                         size_bytes: addition.size_bytes,
-                        added_after_frontier: Some(before_main_frontier),
-                        removed_after_frontier: None,
+                        added_after_head: Some(before_main_frontier),
+                        removed_after_head: None,
                     },
                 );
                 changed = true;

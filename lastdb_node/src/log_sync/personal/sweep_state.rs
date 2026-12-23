@@ -3,16 +3,22 @@
 //! `sweep-due.json` says that a trim and sweep are due for one snapshot. The snapshot lane
 //! writes it as soon as it has named a snapshot, and the sweep removes it when nothing is left to
 //! drop. When the relay refused the drops turn after turn, the mark stays and says why the sweep
-//! stopped trying. `sweep-last.json` is what the relay held after the last finished sweep, which
-//! `lastdb status` shows. A request of `lastdb cloud sweep` uses the request files of
-//! `snapshot_state`. None of them is part of the store, so a restored device starts with none.
+//! stopped trying. `sweep-candidates.json` holds the verified replacement digests captured before
+//! `log.trim` removes their source entries, so a restart mid-sweep can finish dropping them; it is
+//! removed when the sweep completes. `sweep-last.json` is what the relay held after the last
+//! finished sweep, which `lastdb status` shows. A request of `lastdb cloud sweep` uses the request
+//! files of `snapshot_state`. None of them is part of the store, so a restored device starts with
+//! none.
 
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 pub(super) use disk_format::dto_sync::SweepDueFile as Due;
 use disk_format::dto_sync::SweepLastFile;
+use mutation_log::EntryId;
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::snapshot_known as known;
 use super::snapshot_state::{file_of, SWEEP};
@@ -23,7 +29,203 @@ use crate::profile::private_fs as disk;
 
 const DUE: &str = disk_format::layout::LOG_SYNC_SWEEP_DUE_FILE;
 const LAST: &str = disk_format::layout::LOG_SYNC_SWEEP_LAST_FILE;
+const CANDIDATES_FILE: &str = "sweep-candidates.json";
 const LIMIT: usize = 64 * 1024;
+/// Upper bound for `sweep-candidates.json` (262,144 hex64 digests is ~17.6 MiB in JSON).
+const CANDIDATES_LIMIT: usize = 20 * 1024 * 1024;
+
+/// Replacement evidence exists only until the sweep finishes or its snapshot is superseded.
+/// Never evict an unfinished sweep to make room for another after its source rows were trimmed.
+const MAX_CACHED_SWEEPS: usize = 32;
+pub(super) const MAX_CACHED_DIGESTS: usize = 262_144;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct CandidateScope {
+    home: PathBuf,
+    database: String,
+    relay: String,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct CandidateKey {
+    scope: CandidateScope,
+    snapshot: EntryId,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredCandidates {
+    relay: String,
+    snapshot: String,
+    digests: BTreeSet<String>,
+}
+
+pub(super) type Candidates = (EntryId, BTreeSet<String>);
+static CANDIDATES: LazyLock<Mutex<HashMap<CandidateKey, BTreeSet<String>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn candidate_scope(ctx: &Ctx<'_>, client: &RelayClient) -> CandidateScope {
+    CandidateScope {
+        home: ctx.host.home.clone(),
+        database: ctx.database_id.clone(),
+        // Keep the complete base, including any path that identifies a different relay.
+        relay: client.base.clone(),
+    }
+}
+
+fn candidates() -> std::sync::MutexGuard<'static, HashMap<CandidateKey, BTreeSet<String>>> {
+    CANDIDATES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn load_candidates(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    snapshot: EntryId,
+) -> Option<BTreeSet<String>> {
+    let path = file_of(&ctx.host.home, &ctx.database_id, CANDIDATES_FILE);
+    let bytes = match disk::read_limited(&path, CANDIDATES_LIMIT) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return None,
+        Err(error) => {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                %error,
+                "saved sweep candidate evidence could not be read; failing closed"
+            );
+            return None;
+        }
+    };
+    let stored: StoredCandidates = match serde_json::from_slice(&bytes) {
+        Ok(stored) => stored,
+        Err(error) => {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                %error,
+                "saved sweep candidate evidence is invalid; failing closed"
+            );
+            return None;
+        }
+    };
+    if stored.relay != client.base || stored.snapshot != snapshot.to_hex() {
+        return None;
+    }
+    if stored.digests.len() > MAX_CACHED_DIGESTS
+        || stored
+            .digests
+            .iter()
+            .any(|id| !relay_protocol::is_hex64(id))
+    {
+        tracing::warn!(
+            target: "lastdbd::log_sync",
+            "saved sweep candidate evidence failed validation; failing closed"
+        );
+        return None;
+    }
+    Some(stored.digests)
+}
+
+/// Restore evidence only for the exact signed snapshot whose source rows were read.
+pub(super) fn resume_candidates(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    snapshot: EntryId,
+    current: &mut Option<Candidates>,
+) {
+    if current.as_ref().is_some_and(|(id, _)| *id == snapshot) {
+        return;
+    }
+    let key = CandidateKey {
+        scope: candidate_scope(ctx, client),
+        snapshot,
+    };
+    let found = candidates()
+        .get(&key)
+        .cloned()
+        .or_else(|| load_candidates(ctx, client, snapshot));
+    *current = found.map(|ids| (snapshot, ids));
+}
+
+/// Persist and cache evidence before permitting the trim that removes its source.
+pub(super) fn remember_candidates(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    current: &Option<Candidates>,
+) -> Result<(), String> {
+    let (snapshot, ids) = current.as_ref().ok_or("missing sweep candidates")?;
+    let scope = candidate_scope(ctx, client);
+    let key = CandidateKey {
+        scope: scope.clone(),
+        snapshot: *snapshot,
+    };
+    if ids.iter().any(|id| !relay_protocol::is_hex64(id)) {
+        return Err("sweep evidence contains an invalid digest; no log was trimmed".into());
+    }
+    {
+        let saved = candidates();
+        if saved.contains_key(&key) {
+            return Ok(());
+        }
+        check_cache_limits(&saved, &scope, ids.len())?;
+    }
+    let stored = StoredCandidates {
+        relay: scope.relay.clone(),
+        snapshot: snapshot.to_hex(),
+        digests: ids.clone(),
+    };
+    let bytes = serde_json::to_vec(&stored).map_err(|error| error.to_string())?;
+    if bytes.len() > CANDIDATES_LIMIT {
+        return Err("sweep evidence exceeds disk limit; no log was trimmed".into());
+    }
+    let path = file_of(&ctx.host.home, &ctx.database_id, CANDIDATES_FILE);
+    disk::write_private(&path, &bytes).map_err(|error| {
+        format!("sweep evidence could not be saved; no log was trimmed: {error}")
+    })?;
+    let mut saved = candidates();
+    check_cache_limits(&saved, &scope, ids.len())?;
+    saved.retain(|key, _| key.scope != scope);
+    saved.insert(key, ids.clone());
+    Ok(())
+}
+
+fn check_cache_limits(
+    saved: &HashMap<CandidateKey, BTreeSet<String>>,
+    scope: &CandidateScope,
+    added: usize,
+) -> Result<(), String> {
+    // Capture has already carried forward any verified predecessor. Keep
+    // that cache intact until the replacement fits within both limits.
+    let others = saved.iter().filter(|(key, _)| key.scope != *scope);
+    let count = others.clone().count();
+    let total = others
+        .map(|(_, set)| set)
+        .fold(added, |n, set| n.saturating_add(set.len()));
+    if count >= MAX_CACHED_SWEEPS || total > MAX_CACHED_DIGESTS {
+        return Err("sweep evidence cache is full; no additional log was trimmed".into());
+    }
+    Ok(())
+}
+
+/// A finished sweep no longer needs the evidence retained across its turns or restarts.
+fn forget_candidates(ctx: &Ctx<'_>, client: &RelayClient) {
+    let scope = candidate_scope(ctx, client);
+    candidates().retain(|key, _| key.scope != scope);
+    let path = file_of(&ctx.host.home, &ctx.database_id, CANDIDATES_FILE);
+    if let Err(error) = disk::remove_private(&path) {
+        tracing::warn!(
+            target: "lastdbd::log_sync",
+            %error,
+            "the sweep candidate evidence file could not be removed"
+        );
+    }
+}
+
+/// Finish the sweep and release its retained evidence.
+pub(super) fn finish(ctx: &Ctx<'_>, client: &RelayClient, status: &SweepStatus) {
+    forget_candidates(ctx, client);
+    clear_due(ctx);
+    record_last(ctx, status);
+}
 
 /// True while a sweep request or an unheld due mark waits to run.
 pub(super) fn pending(home: &Path, database_id: &str) -> bool {
@@ -139,6 +341,29 @@ pub(super) fn record_last(ctx: &Ctx<'_>, status: &SweepStatus) {
     ctx.host
         .cloud_sync
         .record_sweep(&ctx.database_id, status.clone());
+}
+
+/// Turns in a row that ended with a refused or incomplete pass, for each home and database.
+static REFUSALS: LazyLock<Mutex<HashMap<(PathBuf, String), u32>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(super) fn clear_refusals(home: &Path, database_id: &str) {
+    refusals().remove(&(home.to_path_buf(), database_id.to_owned()));
+}
+
+pub(super) fn next_refusal(home: &Path, database_id: &str) -> u32 {
+    let mut map = refusals();
+    let turns = map
+        .entry((home.to_path_buf(), database_id.to_owned()))
+        .or_insert(0);
+    *turns += 1;
+    *turns
+}
+
+fn refusals() -> std::sync::MutexGuard<'static, HashMap<(PathBuf, String), u32>> {
+    REFUSALS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The last finished sweep of the database `database_id` recorded in `home`, and why a sweep

@@ -1,4 +1,4 @@
-//! Link a local file or inline file into an owned `/app/v5/write` mutation.
+//! Link a local file or inline file into an owned `/app/v6/write` mutation.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use fold_db::record_value::{FileMarker, InlineFile, InlineWrite, MAX_INLINE_FILE_BYTES};
@@ -61,6 +61,7 @@ pub(super) fn link_inline(
     let real = outside_home(host, path)?;
     let plain = read_inline_nofollow(&real, MAX_INLINE_FILE_BYTES)?;
     let marker = FileMarker {
+        missing: false,
         name,
         media_type,
         size_bytes: plain.len() as u64,

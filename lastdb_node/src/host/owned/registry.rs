@@ -323,7 +323,7 @@ fn check_given(id: &str, key: &str, owner: &str, link: &str) -> Result<(), Strin
     let opened =
         crate::share_link::open(link).map_err(|_| format!("database {id} has an invalid link"))?;
     if opened.database_id() != id
-        || opened.publisher_hex() != owner
+        || opened.owner_hex() != owner
         || opened.content_key() != &key_bytes
     {
         return Err(format!("database {id} link does not match its entry"));

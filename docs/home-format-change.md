@@ -6,8 +6,8 @@ Most releases never need this page. Each store of a home has a marker,
 `databases/<id>/data/home-format`, with two numbers:
 
 ```
-writer=33
-min_reader=33
+writer=40
+min_reader=40
 ```
 
 `writer` is the newest home format that wrote the home, and `min_reader` is the
@@ -17,12 +17,20 @@ own, never lowering either. A release that only adds to what a home stores
 raises `writer` alone: `lastdb upgrade` installs it as usual, and a rollback to
 the older build still opens the home. Only a change that an older build would
 misread raises `min_reader`. That is the SQLite read and write version rule.
-`lastdbd --accepted-home-format` prints a build's home format (`format=33`),
-and `lastdb upgrade` refuses a build whose format is below the `min_reader` of
-any store of the home:
+`lastdbd --accepted-home-format` prints a build's home format and its minimum
+reader (`format=40` then `min_reader=40`). `lastdb upgrade` refuses a build whose
+format is below the `min_reader` of any store of the home:
 
 ```
-this home needs home format 34 or newer and this build is home format 33; it would misread the home, so it is refused and this home is unchanged
+this home needs home format 41 or newer and this build is home format 40; it would misread the home, so it is refused and this home is unchanged
+```
+
+It also refuses a build whose published `min_reader` is above a store's `writer`
+(that home still holds the older shape; a raise of the minimum reader is never an
+in-place upgrade):
+
+```
+this build stores home format 40 or newer and this home is home format 39; a release that raises the minimum reader is never an upgrade. Copy this home once into a new home with `lastdb home` of the new build: https://github.com/EdgeVector/lastdb/blob/main/docs/home-format-change.md
 ```
 
 A home whose marker is the single `format=<n>` line of home format 32 or
@@ -44,11 +52,11 @@ moves to a build of the unified protocol with the one-time script in
 That move gives every database a new id, writes an id map, and erases no cloud backup:
 the "LastDB Cloud" section below does not apply to it (see that README).
 
-That move is a clean slate. Nothing carries an old database id over, and no step points an app at a new id. App-level
-setup that names a database (for example Org's database link in People, sharing, invitations) is set up again on the
-new home after the move. Before step 9, drop the data of People and Org on the new home and set them up again: the
-README section [Apps start from a clean slate](../scripts/one-time/README.md#apps-start-from-a-clean-slate) has the
-command.
+Keep all copied People schemas and records. The one-time script remaps live app, setup and circle links
+to verified new database ids and preserves contacts and sharing history. Review membership and re-share
+manually. See [People and sharing](../scripts/one-time/README.md#people-and-sharing). After reconnecting,
+[snapshot every owned database first and the personal database last](../scripts/one-time/README.md#back-up-the-new-home)
+for compatibility with older relays. The signed account directory discovers new backups independently.
 
 The old home is never written. Until the last step you can stop and delete the
 new home, and nothing has changed.
@@ -129,7 +137,10 @@ BIN="$HOME/lastdb-next-build"
    "$BIN/lastdb" home verify --source-socket "$SRC" --target-socket "$DST"
    ```
 
-   Both must exit 0. `verify` compares every key and every record. A second
+   Both must exit 0. `verify` compares every key, record and inline file. For
+   full files it reads the bytes from each node, checks the size against the
+   marker and compares SHA-256 digests. A missing or unreadable file stops
+   verification and prevents any requested backup erasure. A second
    `copy` writes only what is missing. On a difference, stop the new node,
    delete `$NEW`, and start again at step 3.
 
@@ -199,7 +210,7 @@ BIN="$HOME/lastdb-next-build"
 A database you created is copied: `lastdb home copy` creates it on the new home with the same name, declares
 its schemas, and copies its records and files. **Its id on the new home is different.** LastDB makes a
 database id at creation, and a copy cannot choose one. Use the name. An app that named a database by id is set
-up again on the new home; nothing points it at the new id (`copy` prints `old id -> new id` for a database with
+up again on the new home unless the one-time mover remapped the reference (`copy` prints `old id -> new id` for a database with
 members, and `database_ids` in the `--report` file lists every one, as a record of the move).
 
 ## Databases you shared
@@ -250,7 +261,8 @@ sockets swapped to list them first.
 
 A move from home format 16 (the one-time script) skips this section: every database of the new
 home has a new id, so its first backup does not meet the old one, and nothing is erased. The old
-backup stays until you delete it.
+backup stays in storage. Once Relay v1 retires, a client that requires v1 cannot access that backup through LastDB Cloud.
+Keep the local source home and verify a restore from the new backup.
 
 For a move between two later formats: if the old home backs up to LastDB Cloud, the new home takes over that backup
 once, after the copy and before it writes anything new:
@@ -283,8 +295,9 @@ The steps above handle the default database. Every other owned database has a ne
 - **New backup.** Each copied database publishes its own first snapshot on the new home. After step 9, run
   `lastdb cloud snapshot --database <name> --wait` for each one and check `lastdb status`. That makes
   sure the database is backed up before you rely on a restore.
-- **Record the new ids.** A restore needs the id of each non-default database (`lastdb cloud restore ... --database <id>`).
-  Use the new ids from the `copy` report, not the old ones.
+- **For legacy recovery clients only.** Once every owned snapshot succeeds, run `lastdb cloud snapshot --wait`
+  for the personal database. Keep the new ids in the private `copy` report for explicit restore with
+  `lastdb cloud restore ... --database <id>` if the personal snapshot predates the inventory.
 - **Erase the old copies.** `--erase-old-backup` on `lastdb home copy` erases the LastDB Cloud copy of each other
   database under its old id. The new home cannot do this (the copy has a new id), so the old node does it, and it
   does it last: after every database is copied and compared record by record. Run it while the old node still runs:
@@ -299,9 +312,8 @@ The steps above handle the default database. Every other owned database has a ne
   cannot be read there any more. The erase cannot be undone; the copy on the new home is the one that remains.
 - **A shared database keeps its old copy.** If you copied a database that has members with `--accept-new-id`, its
   old copy is kept, because the members still read it. Remove it after they have moved to the new database.
-- **Old nodes and relays.** The old node must be a build that has this erase; an older one refuses with
-  `the source node is too old`. The old node speaks relay protocol 1 (`/relay/v1/`), which LastDB Cloud still serves
-  for released builds; a relay that refuses the erase leaves the old copy. In both cases the copy itself is complete, and the old copy stays until you run the erase with a
-  newer build.
+- **Old nodes and relays.** An old node without erase support refuses with
+  `the source node is too old`. If the relay no longer serves that node's protocol, it cannot
+  erase the old backup either. The copy is complete in both cases and the old backup remains stored.
 
 Homes with no cloud connection can follow every step above.

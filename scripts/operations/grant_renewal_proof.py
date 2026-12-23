@@ -52,6 +52,7 @@ def connect_dev(pub):
         return
     pub.node.stop()
     result = subprocess.run(
+        # repo-layer-check-ok: CI uses a loopback relay and returns above before this developer-only path.
         [str(pub.cli), "--data-dir", str(pub.node.home), "cloud", "connect", "--dev", "--json"],
         capture_output=True, text=True, timeout=90, check=False,
         env={**os.environ, **pub.node.daemon_env()})
@@ -72,12 +73,12 @@ def sync_status(nodes):
 def member_grant(pub, key):
     """The member's row in the publisher's folded grants, or None."""
     rows = pub.act(action="grants", database=pub.db).get("members") or []
-    return next((row for row in rows if row.get("node_key") == key), None)
+    return next((row for row in rows if row.get("signer") == key), None)
 
 
 def write(pub, key, note):
     item = v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": note}, database=pub.db)
-    status, reply = pub.post("/app/write", {"mutations": [item]})
+    status, reply = pub.post("/app/write", v1.contract.write_request([item]))
     require(status == 200, f"{key} write: HTTP {status} {reply!r}")
 
 

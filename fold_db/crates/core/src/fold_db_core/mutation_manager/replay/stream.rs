@@ -66,7 +66,7 @@ impl MutationManager {
         runtime
             .replay_accepted(transaction::scope(Arc::clone(&runtime), async {
                 let held = metadata.replay_stream_head(stream).await?;
-                if held.as_ref().is_some_and(|head| head.frozen) {
+                if held.as_ref().is_some_and(|head| head.paused) {
                     return Err(SchemaError::Blocked("the stream is frozen".into()));
                 }
                 let held_seq = held.map_or(0, |head| head.seq);
@@ -102,7 +102,7 @@ impl MutationManager {
         runtime
             .replay_accepted(transaction::scope(Arc::clone(&runtime), async {
                 let held = metadata.replay_stream_head(stream).await?;
-                if held.as_ref().is_some_and(|head| head.frozen) {
+                if held.as_ref().is_some_and(|head| head.paused) {
                     return Err(SchemaError::Blocked("the stream is frozen".into()));
                 }
                 let held_seq = held.map_or(0, |head| head.seq);

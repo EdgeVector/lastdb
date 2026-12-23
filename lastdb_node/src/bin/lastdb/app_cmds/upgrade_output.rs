@@ -171,7 +171,7 @@ pub(super) fn emit(outcomes: &[UpgradeOutcome], json_mode: bool, polling: bool) 
     }
     if json_mode {
         let rows: Vec<UpgradeRow> = outcomes.iter().map(UpgradeOutcome::row).collect();
-        super::super::print_pretty_json(&rows);
+        super::super::print_items(&rows);
         return;
     }
     if outcomes.is_empty() {
@@ -254,7 +254,7 @@ pub(crate) fn status_apps(
     if table.is_some() {
         print_status_table(&lines);
     } else {
-        super::super::print_pretty_json(&rows);
+        super::super::print_items(&rows);
     }
     (!failed)
         .then_some(())

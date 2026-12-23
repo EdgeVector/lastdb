@@ -39,10 +39,15 @@ use super::{apply, cited, hold, incoming_kinds, member_streams, versions, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
 mod data;
+#[cfg(feature = "direct-r2-dev")]
+pub(in crate::log_sync::personal) mod direct;
 mod file;
+mod gap;
 mod merge;
 mod own;
 use data::{apply_data, DataStep};
+use gap::ReadFailure;
+pub(super) use gap::{Gap, Probe};
 pub(super) use own::{apply_spooled, reads_behind};
 
 /// What one run applied.
@@ -96,7 +101,7 @@ async fn run(
     client: &RelayClient,
     streams: &[RelayStream],
     own: bool,
-) -> Result<Applied, String> {
+) -> Result<Applied, ReadFailure> {
     file::clear_orphaned_incoming(ctx);
     // This device's own entries are in its store already, with their rows: a
     // member's proposal leaves its cited stub in the commit that signs it.
@@ -123,14 +128,14 @@ async fn run(
     let mut cursors = Vec::new();
     for ((stream, name), head) in others.iter().zip(names).zip(heads) {
         if let Some(held) = &head {
-            if held.frozen {
+            if held.paused {
                 continue;
             }
             if held.seq == stream.head_seq && held.hash != stream.head_entry_id {
-                return Err(format!(
+                return Err(ReadFailure::Other(format!(
                     "the relay's entry {} of a stream differs from the applied one",
                     held.seq
-                ));
+                )));
             }
             applied.tip = applied.tip.max(held.seq);
         }
@@ -158,17 +163,33 @@ type ReceiveResult = Result<(Vec<RelayStream>, Result<Applied, String>), String>
 /// Apply what the relay holds of a database: the owner's streams, and the streams of every
 /// member a grant let propose. Returns the last listing with what the read applied or why it
 /// stopped, so a caller can send on that listing after a failed read. `Err` when the relay
-/// gave no listing at all.
+/// gave no listing or a missing range could not be verified.
 #[inline(never)]
 pub(super) fn receive<'a>(
     ctx: &'a Ctx<'_>,
     client: &'a RelayClient,
     own: bool,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ReceiveResult> + Send + 'a>> {
-    Box::pin(receive_inner(ctx, client, own))
+    Box::pin(receive_inner(ctx, client, own, None))
 }
 
-async fn receive_inner(ctx: &Ctx<'_>, client: &RelayClient, own: bool) -> ReceiveResult {
+/// A fresh restore may retry in a new staging directory when a signed
+/// snapshot covers the exact range that went missing during replay.
+pub(super) async fn receive_for_restore(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    covered: &mut Option<(String, u64)>,
+) -> ReceiveResult {
+    *covered = None;
+    Box::pin(receive_inner(ctx, client, false, Some(covered))).await
+}
+
+async fn receive_inner(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    own: bool,
+    covered: Option<&mut Option<(String, u64)>>,
+) -> ReceiveResult {
     let mut total = Applied::default();
     let mut streams: Option<Vec<RelayStream>> = None;
     for _ in 0..PASSES {
@@ -183,7 +204,15 @@ async fn receive_inner(ctx: &Ctx<'_>, client: &RelayClient, own: bool) -> Receiv
         };
         let pass = match Box::pin(run(ctx, client, &listed.streams, own)).await {
             Ok(pass) => pass,
-            Err(error) => return Ok((listed.streams, Err(error))),
+            Err(ReadFailure::Other(error)) => return Ok((listed.streams, Err(error))),
+            Err(ReadFailure::Missing(gap)) => {
+                // Never send, sweep or restart based on an unverified gap.
+                gap.require_snapshot(ctx, client).await?;
+                if let Some(position) = covered {
+                    *position = Some(gap.position());
+                }
+                return Ok((listed.streams, Err(gap.behind())));
+            }
         };
         streams = Some(listed.streams);
         total.entries += pass.entries;
@@ -212,28 +241,29 @@ async fn receive_inner(ctx: &Ctx<'_>, client: &RelayClient, own: bool) -> Receiv
 /// Verify and apply one entry. `false` when it waits for an entry or schema not held yet.
 async fn apply_entry(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
+    client: Option<&RelayClient>,
     cursor: &mut Cursor,
     entry: &SignedEntry,
     applied: &mut Applied,
-) -> Result<bool, String> {
+) -> Result<bool, ReadFailure> {
     let head = cursor.head.as_ref().map(super::chain_head).transpose()?;
     let (writer, device) = (&cursor.reader.writer, &cursor.reader.device);
     let cites = cited::load(ctx, &entry.header().seen).await?;
     let hash = match verify::check(ctx, writer, device, head, entry, &cites)? {
         Verdict::Next { hash } => hash,
-        Verdict::Refused(reason) => return pause(ctx, cursor, &reason).await.map(|()| true),
+        Verdict::Refused(reason) => {
+            pause(ctx, cursor, &reason).await?;
+            return Ok(true);
+        }
         Verdict::Wait => return Ok(false),
         Verdict::NotUnderstood(label) => {
-            return wait_at(ctx, cursor, entry, label, applied)
-                .await
-                .map(|()| true)
+            wait_at(ctx, cursor, entry, label, applied).await?;
+            return Ok(true);
         }
     };
     if let Some(wrapper) = hold::unknown_wrapper(entry) {
-        return wait_at(ctx, cursor, entry, wrapper, applied)
-            .await
-            .map(|()| true);
+        wait_at(ctx, cursor, entry, wrapper, applied).await?;
+        return Ok(true);
     }
     let header = entry.header();
     let next = apply::head_of(header, &hash);
@@ -263,9 +293,8 @@ async fn apply_entry(
                 }
                 DataStep::Wait => return Ok(false),
                 DataStep::NotUnderstood(kind) => {
-                    return wait_at(ctx, cursor, entry, kind, applied)
-                        .await
-                        .map(|()| true)
+                    wait_at(ctx, cursor, entry, kind, applied).await?;
+                    return Ok(true);
                 }
             }
         }
@@ -324,12 +353,12 @@ async fn pause(ctx: &Ctx<'_>, cursor: &mut Cursor, reason: &str) -> Result<(), S
         "a device stream carried an invalid entry and is paused"
     );
     let paused = ReplayStreamHead {
-        frozen: true,
+        paused: true,
         ..cursor.head.clone().unwrap_or(ReplayStreamHead {
             seq: 0,
             hash: mutation_log::Hex32::ZERO.to_hex(),
-            order: 0,
-            frozen: false,
+            time_ms: 0,
+            paused: false,
         })
     };
     ctx.store

@@ -24,7 +24,7 @@ from harness import poll_until  # noqa: E402  (nightly_probe puts scripts/ on sy
 import v1_records as v1  # noqa: E402
 
 SDK_APP = "packagedsdk"
-SDK_FIELDS = {"id": "String", "text": "String"}
+SDK_FIELDS = {"id": "string", "text": "string"}
 
 
 TS_CONSUMER = """\
@@ -37,8 +37,8 @@ const written = await db.write({
   mutations: [{ schema, op: 'create', key: { hash: 'ts' }, record: { id: 'ts', text: 'from the npm package' } }],
 });
 if (written.status !== 'applied') throw new Error(`the write is ${written.status}`);
-const { results: [page] } = await db.read({ reads: [{ schema, key: { hash: 'ts' } }] });
-if (page === undefined || !('records' in page) || page.records[0]?.record['text'] !== 'from the npm package') {
+const { results: [page] } = await db.read({ reads: [{ kind: 'key', schema, key: { hash: 'ts' } }] });
+if (page === undefined || page.kind !== 'records' || page.records[0]?.record['text'] !== 'from the npm package') {
   throw new Error(`the read answered ${JSON.stringify(page)}`);
 }
 console.log(`ok: the npm package wrote and read a record on build ${version.build}`);
@@ -148,7 +148,7 @@ def packaged_sdks(node, work, log):
 
     node.start()
     node.call("/api/apps/declare-schema", {"app_id": SDK_APP, "schema": v1.contract.declared_schema(
-        "Item", "Hash", {"primary": {"kind": "hash"}}, SDK_FIELDS,
+        "Item", {"primary": {"kind": "hash"}}, SDK_FIELDS,
         {field: f"packaged SDK check {field}" for field in SDK_FIELDS})})
     # The node takes only a folder named `<app>/data` outside its home as an app's data folder.
     data = work / "app-data" / SDK_APP / "data"

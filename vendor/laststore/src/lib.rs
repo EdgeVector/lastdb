@@ -194,8 +194,8 @@ pub(crate) mod frame {
         if bytes[6..16] != [0; 10] {
             return Err(corrupt("reserved block header bytes are not zero"));
         }
-        let counter = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
-        let len = usize::try_from(u64::from_le_bytes(bytes[24..32].try_into().unwrap()))
+        let counter = u64::from_be_bytes(bytes[16..24].try_into().unwrap());
+        let len = usize::try_from(u64::from_be_bytes(bytes[24..32].try_into().unwrap()))
             .map_err(|_| corrupt("frame payload length too large"))?;
         let id =
             Uuid::from_slice(&bytes[32..48]).map_err(|e| Error::Corrupt(format!("uuid: {e}")))?;
@@ -223,38 +223,45 @@ pub(crate) mod frame {
         ctr: u64,
         payload: &[u8],
     ) -> Result<Vec<u8>> {
-        let (mut stored, mut flag) = (Vec::new(), 0);
-        if (256..=MAX_DECOMPRESSED_FRAME_BYTES).contains(&payload.len()) {
-            let compressed = Zeroizing::new(
+        let cipher = new_cipher(key, id)?;
+        // Leave room for the authenticated header and tag in the final buffer.
+        // Keep the same compression threshold and encoded length on disk.
+        let compressed = if (256..=MAX_DECOMPRESSED_FRAME_BYTES).contains(&payload.len()) {
+            let bytes = Zeroizing::new(
                 zstd::bulk::compress(payload, 3)
                     .map_err(|e| Error::Config(format!("zstd: {e}")))?,
             );
-            let saved = payload.len().saturating_sub(compressed.len() + LEN_BYTES);
-            if saved >= 64 && saved * 10 >= payload.len() {
-                stored.extend_from_slice(&(payload.len() as u64).to_le_bytes());
-                stored.extend_from_slice(&compressed);
-                flag = FLAG_ZSTD;
-            }
+            let saved = payload.len().saturating_sub(bytes.len() + LEN_BYTES);
+            (saved >= 64 && saved * 10 >= payload.len()).then_some(bytes)
+        } else {
+            None
+        };
+        let (flag, len) = compressed
+            .as_ref()
+            .map_or((0, payload.len()), |v| (FLAG_ZSTD, LEN_BYTES + v.len()));
+        let mut frame = Vec::with_capacity(HEADER_SIZE + len + TAG_SIZE);
+        frame.resize(HEADER_SIZE, 0);
+        if let Some(bytes) = compressed {
+            frame.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+            frame.extend_from_slice(&bytes);
+        } else {
+            frame.extend_from_slice(payload);
         }
-        if flag == 0 {
-            stored.extend_from_slice(payload);
-        }
-        let (mut header, nonce) = ([0u8; HEADER_SIZE], nonce_for(ctr));
+        let (header, stored) = frame.split_at_mut(HEADER_SIZE);
+        let nonce = nonce_for(ctr);
         header[..4].copy_from_slice(&MAGIC);
         header[4] = VERSION;
         header[5] = flag;
-        header[16..24].copy_from_slice(&ctr.to_le_bytes());
-        header[24..32].copy_from_slice(&(stored.len() as u64).to_le_bytes());
+        header[16..24].copy_from_slice(&ctr.to_be_bytes());
+        header[24..32].copy_from_slice(&(stored.len() as u64).to_be_bytes());
         header[32..48].copy_from_slice(id.as_bytes());
-        let Ok(tag) = new_cipher(key, id)?.encrypt_in_place_detached(
-            Nonce::from_slice(&nonce),
-            &header,
-            &mut stored,
-        ) else {
+        let Ok(tag) = cipher.encrypt_in_place_detached(Nonce::from_slice(&nonce), header, stored)
+        else {
             stored.zeroize();
             return Err(Error::AeadAuthFail);
         };
-        Ok([&header[..], &stored, &tag].concat())
+        frame.extend_from_slice(&tag);
+        Ok(frame)
     }
 
     pub(crate) fn decode_frame(
@@ -302,7 +309,7 @@ pub(crate) mod frame {
         let payload = Zeroizing::new(payload);
         let raw_len = payload
             .first_chunk::<LEN_BYTES>()
-            .map(|s| u64::from_le_bytes(*s));
+            .map(|s| u64::from_be_bytes(*s));
         let expected = raw_len
             .and_then(|n| usize::try_from(n).ok())
             .filter(|&n| n <= max_plain_bytes.min(MAX_DECOMPRESSED_FRAME_BYTES))

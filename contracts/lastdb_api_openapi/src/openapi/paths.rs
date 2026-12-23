@@ -61,9 +61,9 @@ fn response_description(operation_id: &str, status: &str) -> &'static str {
     match (operation_id, status) {
         ("read", _) => "One result per read, in order. An item error is inside this body, not an HTTP error.",
         ("write", "200") => "The list is on disk. revisions follows request order.",
-        ("write", _) => "The node may only propose changes to this database. It signed the one mutation as a proposal and wrote no record. The write_status action of /app/v5/x/databases says what became of it. Before it signs, the node runs the record rule of the database on the proposal from its own store, and a change that a node that decides would not accept is refused at once and not sent: a replace or delete, by a key with the submit role, of a record another node created is 403 not_record_creator, and a change whose expected state the record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A proposal that passes can still end not_accepted. A proposal carries one mutation and no file; a list or a file is 400.",
+        ("write", _) => "The node may only propose changes to this database. It signed the one mutation as a proposal and wrote no record. The write_status action of /app/v6/x/databases says what became of it. Before it signs, the node runs the record rule of the database on the proposal from its own store, and a change that a node that decides would not accept is refused at once and not sent: a replace or delete, by a key with the submit role, of a record another node created is 403 not_record_creator, and a change whose expected state the record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A proposal that passes can still end not_accepted. A proposal carries one mutation and no file; a list or a file is 400.",
         ("appBind", _) => "The bound socket path and scoped app data directory.",
-        ("appVersion", _) => "The app API version, the node key, the build, and the lists of capabilities and extensions; a client ignores a name it does not know. It does not carry api_version.",
+        ("appVersion", _) => "The app API version, the node key, the build, and the list of extensions; a client ignores a name it does not know. It does not carry api_version.",
         ("changes", _) => "A page of change entries, or a head with no entries.",
         ("databases", _) => "The action's success JSON. Without the databases extension, schemas and identity aggregates contain only schemas allowed by the app's read grant.",
         ("mailbox", _) => "The action result. Node private keys never leave the daemon.",
@@ -77,9 +77,9 @@ fn header_description(operation_id: &str, header: &str) -> &'static str {
         ("databases", IDEMPOTENCY_KEY) => "Optional retry key: create derives a deterministic database id and birth; grant durably binds exact parameters and returns the original acknowledgement on retry.",
         (_, IDEMPOTENCY_KEY) => "Optional retry key (not with database_id).",
         (_, X_LASTDB_CONSUMER_PID) => "Optional process ID above 1 of the process consuming the bound socket so the daemon retains the binding while that process or process group remains alive.",
-        ("appsDeclareSchema" | "databaseAppsDeclareSchema", X_LASTDB_APP) => "Optional calling app attribution. When present and different from app_id, cross-namespace retention and field_keys limits apply.",
+        ("appsDeclareSchema", X_LASTDB_APP) => "Optional calling app attribution. When present and different from app_id, cross-namespace retention and field_keys limits apply.",
         (_, X_LASTDB_APP) => "The app id. Required on the app socket; a bound capability socket and the owner socket do not need it.",
-        (_, X_LASTDB_CLIENT) => "Optional client label reported by GET /api/v1/ops.",
+        (_, X_LASTDB_CLIENT) => "Optional client label reported by GET /api/v2/ops.",
         (_, X_LASTDB_LAUNCHER_DIR) => "Optional launcher directory name to register for the app. Requires the app_bind extension.",
         (_, X_LASTDB_REGISTER_ONLY) => "Optional. 1 registers the launcher directory without binding a socket.",
         _ => "",
@@ -173,11 +173,7 @@ fn query_params(route: &RouteInfo) -> Vec<Value> {
 /// `x-lastdb-action-requests` and `x-lastdb-action-replies` of an action route: the request
 /// and the reply schema of each action.
 fn action_tables(operation_id: &str) -> Option<(Value, Value)> {
-    let table = match operation_id {
-        "databases" => lastdb_api::DATABASES_ACTION_REPLIES,
-        "mailbox" => lastdb_api::MAILBOX_ACTION_REPLIES,
-        _ => return None,
-    };
+    let table = lastdb_api::action_table(operation_id)?;
     let requests: Map<String, Value> = table
         .iter()
         .map(|(action, request, _)| ((*action).to_owned(), schema_ref(request)))
@@ -209,18 +205,15 @@ fn operation(route: &RouteInfo) -> Value {
         );
     }
     let error = json!({ "$ref": "#/components/responses/Error" });
-    match route.surface {
-        Surface::App => {
-            for code in super::normalize::error_codes() {
-                if route.surface.allows_error(code) {
-                    responses.insert(code.http_status().to_string(), error.clone());
-                }
+    if route.surface == Surface::App {
+        for code in super::normalize::error_codes() {
+            if route.surface.allows_error(code) {
+                responses.insert(code.http_status().to_string(), error.clone());
             }
         }
-        Surface::Owner => {
-            responses.insert("default".to_owned(), error);
-        }
     }
+    // New refusals share the same envelope. SDKs only use this fallback for a 4xx or 5xx.
+    responses.insert("default".to_owned(), error);
 
     let mut op = Map::new();
     op.insert("operationId".to_owned(), json!(route.operation_id));
@@ -258,7 +251,8 @@ fn operation(route: &RouteInfo) -> Value {
                 "reply_field": batch.reply_field,
                 "limit": batch.limit,
                 "constant": batch.constant,
-                "sum_field": batch.sum_field
+                "sum_field": batch.sum_field,
+                "split": batch.split
             }),
         );
     }

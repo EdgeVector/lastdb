@@ -13,10 +13,10 @@ use serde_json::Value;
 use crate::versions::{MAX_INLINE_FILE_BYTES, MAX_INLINE_LABEL_BYTES};
 
 pub use crate::dto_store_spool::{
-    accepted_kind, AcceptedBodyRow, AcceptedFileSectionRow, AcceptedInlineSectionRow,
-    AuthorClockRow, ChangeFeedRow, CloudScopeRow, LocalAuthorRow, ReplayStreamHeadRow,
-    RetentionSourceRow, SchemaRetentionPolicyRow, SpoolEntryMetaRow, SpoolStateRow,
-    SpoolUploadCheckpointRow, StreamProgressRow,
+    accepted_kind, accepted_member, AcceptedBodyRow, AcceptedFileSectionRow,
+    AcceptedInlineSectionRow, AuthorClockRow, ChangeFeedRow, CloudScopeRow, LocalAuthorRow,
+    ReplayStreamHeadRow, RetentionSourceRow, SchemaRetentionPolicyRow, SpoolEntryMetaRow,
+    SpoolStateRow, SpoolUploadCheckpointRow, StreamProgressRow,
 };
 
 /// Validation error for [`StreamId`], [`PositionRow`], and [`StreamProgressRow`].
@@ -129,19 +129,19 @@ impl fmt::Display for KeyValueRow {
     }
 }
 
-/// Logical stream position (`source_stream`, `sequence`).
+/// Logical stream position (`source_stream`, `seq`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct PositionRow {
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub source_stream: StreamId,
-    pub sequence: u64,
+    pub seq: u64,
 }
 
 impl PositionRow {
     /// Validate that the mutation sequence number starts at one.
     pub fn validate(&self) -> Result<(), PortableMutationError> {
-        if self.sequence == 0 {
+        if self.seq == 0 {
             return Err(PortableMutationError::Invalid(
                 "mutation sequence starts at one",
             ));
@@ -150,11 +150,11 @@ impl PositionRow {
     }
 }
 
-/// Last-writer-wins record stamp (`authored_at_ms`, `position`).
+/// Last-writer-wins record stamp (`time_ms`, `position`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct StampRow {
-    pub authored_at_ms: u64,
+    pub time_ms: u64,
     pub position: PositionRow,
 }
 
@@ -194,6 +194,9 @@ impl RecordMetadataRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct FileMarkerRow {
+    /// The owner confirmed this file version unavailable. Preserve its identity.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -217,7 +220,8 @@ impl FileMarkerRow {
     #[must_use]
     pub fn fits_inline(&self) -> bool {
         let ok = |s: &Option<String>| s.as_ref().is_none_or(|l| l.len() <= MAX_INLINE_LABEL_BYTES);
-        self.has_valid_hash()
+        !self.missing
+            && self.has_valid_hash()
             && ok(&self.name)
             && ok(&self.media_type)
             && usize::try_from(self.size_bytes).is_ok_and(|n| n <= MAX_INLINE_FILE_BYTES)
@@ -279,14 +283,14 @@ pub struct StoredRecordRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct AppliedDeleteRow {
-    pub authored_at_ms: u64,
+    pub time_ms: u64,
     pub delete_position: PositionRow,
 }
 
 impl From<StampRow> for AppliedDeleteRow {
     fn from(stamp: StampRow) -> Self {
         Self {
-            authored_at_ms: stamp.authored_at_ms,
+            time_ms: stamp.time_ms,
             delete_position: stamp.position,
         }
     }
@@ -295,7 +299,7 @@ impl From<StampRow> for AppliedDeleteRow {
 impl From<AppliedDeleteRow> for StampRow {
     fn from(delete: AppliedDeleteRow) -> Self {
         Self {
-            authored_at_ms: delete.authored_at_ms,
+            time_ms: delete.time_ms,
             position: delete.delete_position,
         }
     }

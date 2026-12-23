@@ -19,7 +19,7 @@ at the top of `CLAUDE.md` and the app API contract in `docs/app-api.md`. If a
 code comment disagrees with them, they win; fix the comment.
 
 `docs/app-api.md` is the app
-API contract. `docs/home-format.md` describes the format 20 home on disk as
+API contract. `docs/home-format.md` describes the current home on disk as
 built: the files, the rows, and what travels in a snapshot. Update it in the
 same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
 removed page with `git show 13a2cf188:<path>`.
@@ -72,7 +72,7 @@ Source file: 400 lines. Function: 100 lines. CI checks
 only the files and functions your PR touches. A new file or function over the
 limit fails. A file or function already over the limit may grow by at most 10
 lines per PR, so put new code in a new module or helper. Aim lower than the
-limit. Full rule and the local check commands: `CLAUDE.md`, section
+limit. Full rule: `CLAUDE.md`, section
 "Code size limits".
 
 ## No tests
@@ -81,6 +81,65 @@ This repository has no unit or integration test suite. Do not write, restore, or
 add tests or test coverage requirements. Use format, syntax, type, lint, and
 product build checks. The only test-like checks are the CI product operations
 below; each one is limited to the files it names.
+
+### Hosted DEV database logs (Tom, 2026-12-18)
+
+Tom requested one relay for personal, organization and shared databases.
+Keep the signed grants and proposal rules. On the configured hosted DEV
+endpoint, upload database snapshots and each stream's cloud logs to R2
+through the same signed upload and confirmation process. Attachments stay
+on the existing file route. A new DEV database needs no private-only mode,
+storage key or per-owner enrollment. Preserve previously bound storage and
+never silently convert a marked home.
+
+Use disposable DEV nodes and synthetic records to verify owner, writer,
+submitter, reader and recovery behavior. Verify storage placement as well
+as record delivery. Keep PR jobs offline, preserve the primary and leave
+production and releases alone. The isolated proof rules below apply to
+the earlier marked-home format and its dedicated commands.
+
+### Scoped extension for isolated direct R2 owner recovery (2026-12-17)
+
+The approved operation uses the `direct-r2-dev` feature and generated data.
+Its entry points are `lastdb_node/src/bin/direct_r2_genesis_proof.rs` and
+`lastdb_node/src/bin/direct_r2_restore_proof.rs`, their Cargo declarations
+and the opt-in direct R2 code under `lastdb_node/src/log_sync/`.
+The first bundle uses the feature-gated `write_direct_r2_fixture_record`
+helper and its re-export in `lastdb_node/src/exec.rs`,
+`lastdb_node/src/exec/app_api/mod.rs` and `lastdb_node/src/exec/app_api/write.rs`.
+This permits one generated schema and record through the normal owner API.
+The existing `.github/workflows/ci-required.yml` may compile and lint these
+targets and stage and reopen the initial snapshot and first bundle offline
+in fresh temporary homes. PR jobs must have no live provider access.
+
+Live qualification runs only from reviewed main through the protected
+DEV environment in the private infrastructure repository. Use one disposable
+owner and database, two distinct writer devices and a fresh third device
+restored from the generated owner key. Limit the run to bounded publication,
+polling, reconciliation and recovery. Verify consecutive file indexes with
+unequal mutation counts, stop at a genuine miss, and compare restored
+positions with the writers' confirmed positions.
+
+Tom also requested a one-device first step on December 17. The opt-in
+`lastdbd --direct-r2-dev` command stages a new disposable owner, one snapshot
+and one record. Public CI builds can only stage offline. The protected DEV
+workflow in the private infrastructure repository can build the daemon from
+reviewed main for one approved local run. Verify the run and artifact before
+binding its new owner. Publish once, restore into an empty home on that Mac
+and compare the record and file position. This leaves the multi-device
+milestone separate and changes no installed service.
+
+Tom requested a running DEV feature in addition to the one-shot command.
+The protected main Mac workflow may build the CLI and daemon for explicit
+`--sync-mode r2` with a fresh personal DEV home. Use normal DEV enrollment,
+signed v5 creation and per-object admission. Only the service publishes the
+discovery files. Clients publish signed, encrypted facts and verify them on
+read. Keep primary homes, migration, shared data, production and release
+builds outside this work. PR builds stay offline.
+
+Keep all credentials in the approved secret system. No primary or existing
+home, customer data, production access, live load, pruning, release changes
+or additional test targets are authorized by this scope.
 
 ### Scoped extension: record home product proofs
 
@@ -249,7 +308,7 @@ Rules:
 ### Scoped extension: Schema Advisor in the lastdb CLI
 
 Schema Advisor is built into the lastdb CLI rather than shipped as
-a separate registry app. This authorizes `lastdb app review|search|new`,
+a separate registry app. This authorizes `lastdb app review|search|recommend|new`,
 publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 
 - `scripts/operations/app_advisor_proof.py`
@@ -257,8 +316,10 @@ publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 - the `app_advisor` job in `.github/workflows/ci-required.yml`
 - `examples/schema-advisor/`
 
-The proof runs the CI-built CLI against the signed PROD rank file and the
-bundled examples. No unit tests. No real user data.
+The proof runs the CI-built CLI against the bundled examples and a temporary
+signed catalogue made from a local sample app. For `recommend` the proof also signs a
+recommendation document and writes one install receipt. Check both stable and next
+with a fresh DEV key. No live registry, real user data or unit tests.
 
 ### Scoped extension: embedded node proof (2026-12-09)
 
@@ -281,7 +342,7 @@ Linux runner and runs both proofs. `embedded_proof`: one device writes a
 record, and a second device of the same identity is behind the relay's trim.
 In-process catch-up installs the snapshot, and the other device's record is
 readable. `social_proof`: a new node returns its recovery phrase, creates
-Family and Friends from `last-social-v1`, writes a photo and a post, and
+Family and Friends from the phone sample setup (`lastdb_ffi/fixtures/phone-setup-v1.json`), writes a photo and a post, and
 restores a fresh home from the phrase. An open with no relay writes no
 device id until `deviceId`, which stores `log-sync/device-id`; the restored
 home stores a different id. The phrase is never printed. Neither proof sleeps.

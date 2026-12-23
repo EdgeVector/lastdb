@@ -43,7 +43,7 @@ SECOND_KEY = "candidate-record"
 
 
 def read(sock, key):
-    reply = call(sock, "/app/read", {"reads": [{"schema": SCHEMA, "key": {"hash": key}}]})
+    reply = call(sock, "/app/read", {"reads": [{"kind": "key", "schema": SCHEMA, "key": {"hash": key}}]})
     records = reply["results"][0]["records"]
     require(len(records) == 1, f"{key} reads as {records!r}")
     return records[0]["record"]["note"]
@@ -95,10 +95,13 @@ def inspect(candidate, pinned):
     marker = bytes.fromhex(versions["ACCEPTED_HOME_FORMAT_BYTES"]["hex"])
     require(query(pinned, "--accepted-home-format") == PINNED_MARKER,
             "pinned nightly marker differs from the format it was pinned for")
-    require(query(candidate, "--accepted-home-format") == marker,
+    accepted = query(candidate, "--accepted-home-format")
+    # Current builds print `format=<n>` then `min_reader=<n>`; the contract constant is the
+    # format line only.
+    require(accepted.startswith(marker),
             "candidate --accepted-home-format differs from the canonical disk format")
     same = marker == PINNED_MARKER
-    require(same or home_format(marker) > home_format(PINNED_MARKER),
+    require(same or home_format(accepted) > home_format(PINNED_MARKER),
             "a changed home marker must raise the home format number")
     return query(candidate, "--version").decode().split()[-1], same
 

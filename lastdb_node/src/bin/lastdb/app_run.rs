@@ -16,8 +16,8 @@ mod app_run_bind;
 use crate::app_registry_index::{dependency_state, launch};
 use crate::app_sandbox::{self, SandboxSpec};
 use crate::uds_client::{self, Client};
-use app_run_bind::utf8;
 use crate::AppCommand;
+use app_run_bind::utf8;
 
 pub(crate) const ENV_BOUND_APP_SOCKETS: &str =
     lastdb_api::LaunchEnvironment::LASTDB_BOUND_APP_SOCKETS;
@@ -66,6 +66,7 @@ pub(crate) fn run_if_app_command() -> Option<String> {
         Ok(home) => home,
         Err(error) => return Some(error),
     };
+    crate::payment_warning::interactive(Some(home.clone()), None);
     Some(run(&home, &app, &name, args.collect(), None))
 }
 
@@ -213,7 +214,7 @@ pub(crate) struct AppSandboxContext {
 }
 
 /// One entry of `LASTDB_BOUND_APP_SOCKETS` (app id to its bound socket and data folder): the
-/// reply of `/api/v1/apps/bind`, passed on to the child.
+/// reply of `/api/v2/apps/bind`, passed on to the child.
 pub(super) type BoundReply = lastdb_api::AppBindReply;
 
 fn bound_reply(socket: &Path, data_dir: &Path) -> BoundReply {

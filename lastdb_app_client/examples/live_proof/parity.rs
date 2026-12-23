@@ -116,7 +116,7 @@ pub fn child_bind_and_mailbox() -> Result<(), String> {
     let ver = child.check_version().map_err(|e| text(&e))?;
     check(
         ver.app_api_version == GENERATED_APP_API_VERSION,
-        "with_app_id connects to child app_bind socket and answers /app/v5/version",
+        "with_app_id connects to child app_bind socket and answers /app/v6/version",
     )?;
     let cleared_bound = Client::at(bound_path, "worker-label").with_app_id("");
     let (uninherited_bound_ok, shared_fallback_ok) = {
@@ -152,7 +152,7 @@ fn check_mailbox(parent: &Client, child: &Client) -> Result<(), String> {
         .mailbox_identity_action(&MailboxIdentityRequest::default(), &CallOptions::NONE)
         .map_err(|e| text(&e))?;
     check(
-        id.encryption_key.len() == 64 && id.node_key.len() == 64,
+        id.encryption_key.len() == 64 && id.signer.len() == 64,
         "mailbox identity returns the typed identity reply",
     )?;
     let greeting = {
@@ -227,7 +227,7 @@ pub fn grants_and_publication() -> Result<(), String> {
         .databases_grant_action(&grant_req, &key)
         .map_err(|e| text(&e))?;
     check(
-        again == granted && granted.ok && granted.writer_seq >= 1,
+        again == granted && granted.seq >= 1,
         "the grant action returns the identical acknowledgement for a repeated Idempotency-Key",
     )?;
     let mut different = grant_req;
@@ -244,10 +244,8 @@ pub fn grants_and_publication() -> Result<(), String> {
     let status = client
         .databases_publication_status_action(
             &{
-                let mut status = DatabasesPublicationStatusRequest::new(
-                    granted.entry_hash.clone(),
-                    granted.writer_seq,
-                );
+                let mut status =
+                    DatabasesPublicationStatusRequest::new(granted.entry_id.clone(), granted.seq);
                 status.database = Some(DatabaseSelector(db_id));
                 status
             },
@@ -255,8 +253,7 @@ pub fn grants_and_publication() -> Result<(), String> {
         )
         .map_err(|e| text(&e))?;
     check(
-        status.ok
-            && status.entry_hash == granted.entry_hash
+        status.entry_id == granted.entry_id
             && status.status == Some(GrantPublicationState::Pending),
         "the publication_status action reports pending status for an offline-authored grant",
     )

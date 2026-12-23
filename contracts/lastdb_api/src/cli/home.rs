@@ -34,7 +34,8 @@ pub struct HomeCopyReportJson {
     pub kept_old_databases: Option<Vec<HomeCopyKeptDatabaseJson>>,
     pub records_total: u64,
     pub records_copied: u64,
-    pub seconds: f64,
+    /// The time the copy took, in milliseconds.
+    pub elapsed_ms: u64,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<f64>"))]
@@ -50,7 +51,7 @@ pub struct HomeCopyJoinedDatabaseJson {
     pub id: String,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub name: Option<String>,
-    pub publisher: String,
+    pub owner: String,
     pub rejoin: String,
 }
 

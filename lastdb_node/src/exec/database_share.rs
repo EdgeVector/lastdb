@@ -4,12 +4,7 @@
 //! is no LastDB Cloud share/members or sealed-invitation route.
 use std::path::Path;
 
-use fold_db::access::AccessContext;
-use lastdb_api::tags::ConstFalse;
-use lastdb_api::{
-    DatabasesShareLinkReply, Error, ErrorCode, ErrorDetail, ErrorDetailShareConfiguration,
-    ShareConfigurationCode,
-};
+use lastdb_api::{DatabasesShareLinkReply, Error, ErrorCode};
 
 use super::reply::HostError;
 use crate::host::databases::Database;
@@ -35,19 +30,14 @@ fn cloud_failure(home: &Path) -> ConfigError {
     }
 }
 
-/// `POST /api/v1/databases/{database}/share/link` on any database of this node, through the one
-/// selector.
-pub(super) fn share_link(
-    selector: &str,
-    ctx: &AccessContext,
-    host: &Host,
-) -> Result<DatabasesShareLinkReply, Error> {
+/// The `databases` action `share_link` on any database of this node, through the one selector.
+pub(super) fn share_link(selector: &str, host: &Host) -> Result<DatabasesShareLinkReply, Error> {
     let target = super::app_api::target(Some(selector), host)?;
     let database = host
         .databases
         .get(&target.id)
         .ok_or_else(|| HostError::new(ErrorCode::Busy, "database store is unavailable"))?;
-    Ok(link(ctx, host, &database)?)
+    Ok(link(host, &database)?)
 }
 
 /// What a link is refused with where `admit` does not let this node's key make grants.
@@ -60,11 +50,8 @@ const MAY_NOT_SHARE: &str = "this node's key may not share this database";
 /// Minting checks local authority and saved connection metadata. Current payment,
 /// publication and delivery are checked by their respective cloud operations;
 /// retained sync errors remain diagnostic history for their own databases.
-fn link(
-    ctx: &AccessContext,
-    host: &Host,
-    database: &Database,
-) -> Result<DatabasesShareLinkReply, HostError> {
+fn link(host: &Host, database: &Database) -> Result<DatabasesShareLinkReply, HostError> {
+    host.require_relay_database_management()?;
     let id = database.id.as_str();
     let author = crate::database_author::of(&host.home, id);
     if author
@@ -79,9 +66,7 @@ fn link(
     }
     match crate::share_link::issue(host, database) {
         Ok(token) => Ok(DatabasesShareLinkReply {
-            ok: true,
-            user_hash: ctx.user_id.clone(),
-            database_id: id.to_owned(),
+            database: id.to_owned(),
             link: token,
         }),
         Err(error) => Err(link_error(host, &error)),
@@ -104,23 +89,11 @@ fn link_error(host: &Host, error: &crate::share_link::IssueError) -> HostError {
 }
 
 fn host_error(error: ConfigError) -> HostError {
-    let (code, detail_code, message) = match error {
-        ConfigError::NoAccount => (
-            ErrorCode::NoCloudAccount,
-            ShareConfigurationCode::NoCloudAccount,
-            NO_ACCOUNT,
-        ),
-        ConfigError::Unconfirmed => (
+    match error {
+        ConfigError::NoAccount => HostError::new(ErrorCode::NoCloudAccount, NO_ACCOUNT),
+        ConfigError::Unconfirmed => HostError::new(
             ErrorCode::ShareConfigurationUnconfirmed,
-            ShareConfigurationCode::ShareConfigurationUnconfirmed,
             "share configuration is not confirmed",
         ),
-    };
-    HostError::new(code, message).with_detail(ErrorDetail::ShareConfiguration(
-        ErrorDetailShareConfiguration {
-            ok: ConstFalse,
-            error: detail_code,
-            message: message.to_owned(),
-        },
-    ))
+    }
 }

@@ -149,10 +149,36 @@ def version_errors():
     if not errors and parsed_sdks and parsed_scaffolds:
         sdk_ver = next(iter(sdk_versions.values()))
         scaffold_ver = next(iter(scaffold_versions.values()))
+        errors.extend(consumer_pin_errors(scaffold_ver))
         if next(iter(parsed_scaffolds.values())) > next(iter(parsed_sdks.values())):
             errors.append(
                 f"app scaffold SDK version pin ({scaffold_ver}) is ahead of workspace SDKs ({sdk_ver})"
             )
+    return errors
+
+
+def consumer_pin_errors(version):
+    """Published pins in the developer journey follow the starter, independently of main."""
+    errors = []
+    for path, patterns in {
+        "docs/develop-app.md": ("npm", "rust"),
+        "docs/runbooks/app-sdk-release.md": ("npm", "rust"),
+        "lastdb_app_sdk/README.md": ("npm",),
+        "lastdb_app_client/src/lib.rs": ("rust",),
+    }.items():
+        text = (ROOT / path).read_text()
+        for language in patterns:
+            pattern = (r"bun add --exact @lastdb/app-sdk@(\d+\.\d+\.\d+)" if language == "npm"
+                       else r'lastdb_app_client = "=(\d+\.\d+\.\d+)"')
+            if set(re.findall(pattern, text)) != {version}:
+                errors.append(f"{path}: expected the starter {language} pin {version}")
+    for path in (ROOT / "examples").glob("*/package.json"):
+        pin = json.loads(path.read_text()).get("dependencies", {}).get("@lastdb/app-sdk")
+        if pin is None:
+            continue
+        lock = path.with_name("bun.lock")
+        if pin != version or not lock.is_file() or f'"@lastdb/app-sdk@{version}"' not in lock.read_text():
+            errors.append(f"{path}: pin the starter SDK {version} and refresh bun.lock")
     return errors
 
 
@@ -173,7 +199,7 @@ def emitted_errors(model, source, rust):
     if rust:
         impls = ("impl<const OWNER: bool> SocketClient<OWNER>", "impl SocketClient<true>")
         aliases = ("pub type AppClient = SocketClient<false>;", "pub type OwnerClient = SocketClient<true>;")
-        helpers = ({"connect", "at", "with_app_id", "with_timeout", "with_retry", "socket", "app_id", "check_version"},
+        helpers = ({"connect", "at", "with_app_id", "with_timeout", "with_retry", "socket", "app_id", "check_version", "update"},
                    {"check_owner_version"})
         pattern = r"^    pub fn (\w+)\([^\n]*\{\n(.*?)^    \}$"
         guard = "self.check_owner_version(options)?;"
@@ -181,7 +207,7 @@ def emitted_errors(model, source, rust):
     else:
         impls = ("export class AppClient", "export class LastDbClient extends AppClient")
         aliases = ("export { LastDbClient as OwnerClient };",)
-        helpers = ({"constructor", "withAppId", "checkVersion"}, {"constructor", "withAppId", "checkOwnerVersion"})
+        helpers = ({"constructor", "withAppId", "checkVersion", "update"}, {"constructor", "withAppId", "checkOwnerVersion"})
         pattern = r"^  (?:override )?(?:async )?(\w+)\([^\n]*\{\n(.*?)^  \}$"
         guard = "await this.checkOwnerVersion(options);"
         language, key = "TypeScript", "ts_name"

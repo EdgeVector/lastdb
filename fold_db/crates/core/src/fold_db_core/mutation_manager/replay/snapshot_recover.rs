@@ -1,6 +1,6 @@
 //! Extract compatible post-floor replay record candidates from a temporary snapshot store.
 
-use super::snapshot_subslots::{in_bounds, subslot_only_template, SnapshotScanCtx};
+use super::snapshot_subslots::{in_bounds, subslot_only_template, SnapshotFiles, SnapshotScanCtx};
 use super::{saved_fields, MutationManager};
 use crate::schema::types::schema::DeclarativeSchemaType;
 use crate::schema::types::{KeyValue, Mutation, Schema};
@@ -19,23 +19,26 @@ type SnapshotTombstones = BTreeMap<String, ReplayStamp>;
 
 impl MutationManager {
     /// Read compatible replay entries and tombstones in `(floor, ceiling]` from this read-only
-    /// snapshot store, re-sealing any owned `blobs` attachment blobs for `target_manager`.
+    /// snapshot store. A hosted caller supplies a list for the selected file
+    /// references and must persist them before applying the recovered records.
     pub async fn extract_snapshot_replay_entries(
         &self,
-        schema_name: &str,
+        deferred: Option<&mut SnapshotFiles>,
         bounds: (&ReplayStamp, Option<&ReplayStamp>),
         target: &Schema,
         filter_digests: Option<&BTreeSet<String>>,
         known_keys: &BTreeMap<String, KeyValue>,
         target_manager: &Self,
     ) -> Result<(SnapshotEntries, SnapshotTombstones), SchemaError> {
+        let schema_name = target.name.as_str();
         let runtime = self.db_ops.native_runtime();
         let snap_drop = transaction::scope(
             Arc::clone(&runtime),
             self.db_ops.metadata().replay_drop_winner(schema_name),
         )
         .await?;
-        let ctx = SnapshotScanCtx {
+        let mut ctx = SnapshotScanCtx {
+            deferred,
             bounds,
             snap_drop: snap_drop.as_ref(),
             target,
@@ -93,7 +96,7 @@ impl MutationManager {
                 }
                 let row_entries = self
                     .extract_one_snapshot_live(
-                        &ctx,
+                        &mut ctx,
                         &address,
                         &key,
                         !handled_known.contains(&digest),

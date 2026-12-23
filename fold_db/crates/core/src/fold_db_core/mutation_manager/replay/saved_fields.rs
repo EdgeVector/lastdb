@@ -15,7 +15,12 @@ use std::collections::HashMap;
 /// Whether the record holds an external file after `mutation` applies on top of `live`.
 pub(super) fn has_file(mutation: &Mutation, live: Option<&StoredRecord>) -> bool {
     match &mutation.file_write {
-        Some(FileWrite::Put(_) | FileWrite::LocalPath(_)) => true,
+        Some(
+            FileWrite::Put(_)
+            | FileWrite::LocalPath(_)
+            | FileWrite::Deferred(_)
+            | FileWrite::Missing,
+        ) => true,
         Some(FileWrite::Clear) => false,
         // An inline-only write leaves the external file slot alone.
         None => live.is_some_and(|record| record.file.is_some()),
@@ -41,7 +46,7 @@ pub(super) fn saved_from_mutation(
     let writer = mutation
         .writer
         .clone()
-        .unwrap_or_else(|| stamp.writer_key.clone());
+        .unwrap_or_else(|| stamp.signer.clone());
     let created_by = live
         .and_then(|r| r.created_by.clone())
         .or_else(|| Some(writer.clone()));
@@ -50,7 +55,7 @@ pub(super) fn saved_from_mutation(
         writer,
         created_by,
         meta: replacement_metadata(mutation),
-        ordering_ms: Some(stamp.ordering_ms),
+        time_ms: Some(stamp.time_ms),
         inline_file,
         extra: disk_format::dto_store::UnknownMembers::new(),
     })
@@ -73,7 +78,7 @@ pub(super) fn saved_from_live(
             .meta
             .clone()
             .and_then(RecordMeta::drop_reserved_authors),
-        ordering_ms: Some(live.stamp.authored_at_ms),
+        time_ms: Some(live.stamp.time_ms),
         inline_file,
         extra: disk_format::dto_store::UnknownMembers::new(),
     }
@@ -112,7 +117,7 @@ pub(super) fn mutation_from_saved(
     }
     mutation.writer = Some(saved.writer.clone());
     mutation.copied_authorship = Some((saved.created_by.clone(), Some(saved.writer.clone())));
-    mutation.imported_written_at = saved.ordering_ms.map(|ms| ms.saturating_mul(1_000_000));
+    mutation.imported_written_at = saved.time_ms.map(|ms| ms.saturating_mul(1_000_000));
     mutation.inline_write = saved.inline_file.clone().map(InlineWrite::Put);
     mutation
 }
@@ -222,7 +227,12 @@ pub(super) fn apply_attachment_patch(
     }
     if parts.file {
         match &mutation.file_write {
-            Some(fw @ (FileWrite::Put(_) | FileWrite::LocalPath(_))) => {
+            Some(
+                fw @ (FileWrite::Put(_)
+                | FileWrite::LocalPath(_)
+                | FileWrite::Deferred(_)
+                | FileWrite::Missing),
+            ) => {
                 patched.file = mutation.file.clone();
                 patched.file_write = Some(fw.clone());
             }

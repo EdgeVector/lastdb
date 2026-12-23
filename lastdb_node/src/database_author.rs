@@ -148,7 +148,7 @@ impl DatabaseAuthor {
                     Some(material) => {
                         let (entry, hash) =
                             crate::database_creation::owned(&material, database_id, &identity)?;
-                        let _ = known.set((hash, entry.header().time));
+                        let _ = known.set((hash, entry.header().time_ms));
                         Some(entry)
                     }
                     None => None,
@@ -220,7 +220,7 @@ impl DatabaseAuthor {
             return Err("the creation of this database does not name its owner".into());
         }
         let hash = creation.id();
-        self.bind_creation(hash, creation.header().time);
+        self.bind_creation(hash, creation.header().time_ms);
         Ok(())
     }
 }
@@ -286,7 +286,7 @@ impl CaptureAuthor for DatabaseAuthor {
         let entry = sign_direct(&author, &self.identity, &self.sealer, body, file, from)?;
         // The store stamped the write with this order value. An entry that could
         // only be signed under a higher one would disagree with its own record.
-        if entry.header().time != order {
+        if entry.header().time_ms != order {
             return Err("the order value of a write is not above the entry before it".into());
         }
         let hash = entry.id();

@@ -55,10 +55,55 @@ def read_home_marker(data):
     return writer, min_reader
 
 
+def parse_accepted_home(stdout: bytes):
+    """`(format, min_reader)` from `lastdbd --accepted-home-format` stdout, or None.
+
+    Current builds print `format=<n>` then `min_reader=<n>`. Builds that print only the
+    format line treat `min_reader` as `format`. Pre-33 builds print `format=<n>` plus
+    `home=` / `cas=` lines; those are format-only (`min_reader` equals `format`).
+    """
+    try:
+        text = stdout.decode("ascii").rstrip("\n")
+    except UnicodeDecodeError:
+        return None
+    lines = text.split("\n")
+    if not lines:
+        return None
+
+    def keyed(line: str, key: str):
+        if not line.startswith(f"{key}="):
+            return None
+        digits = line[len(key) + 1 :]
+        if not digits or digits.startswith("0") or not digits.isdigit():
+            return None
+        return int(digits)
+
+    fmt = keyed(lines[0], "format")
+    if fmt is None:
+        return None
+    rest = lines[1:]
+    if not rest:
+        return fmt, fmt
+    if rest[0].startswith("min_reader="):
+        min_reader = keyed(rest[0], "min_reader")
+        if min_reader is None or min_reader == 0 or min_reader > fmt or len(rest) != 1:
+            return None
+        return fmt, min_reader
+    # Legacy multi-line marker (format 16 and earlier): name=value lines after format=.
+    if all("=" in line and not line.startswith("min_reader=") for line in rest):
+        return fmt, fmt
+    return None
+
+
 if read_home_marker(HOME_FORMAT_BYTES) != (HOME_FORMAT, HOME_MIN_READER):
     raise ValueError("the authoritative home format and the home marker disagree")
 if ACCEPTED_HOME_FORMAT_BYTES != f"format={HOME_FORMAT}\n".encode():
     raise ValueError("the authoritative home format and --accepted-home-format disagree")
+if parse_accepted_home(ACCEPTED_HOME_FORMAT_BYTES + f"min_reader={HOME_MIN_READER}\n".encode()) != (
+    HOME_FORMAT,
+    HOME_MIN_READER,
+):
+    raise ValueError("the authoritative home format and published min_reader disagree")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -86,8 +131,26 @@ class UnixConnection(http.client.HTTPConnection):
         self.sock.connect(str(self.path))
 
 
+class JoinedRequest(UnixConnection):
+    """Collect the HTTP library's small fixed-size request and send it in one socket call."""
+
+    def request(self, *args, **kwargs):
+        parts = []
+        self._parts = parts
+        try:
+            super().request(*args, **kwargs)
+        finally:
+            self._parts = None
+        super().send(b"".join(parts))
+
+    def send(self, data):
+        if self._parts is None:
+            return super().send(data)
+        self._parts.append(data)
+
+
 def send_unix_request(socket_path, method, path, body=None, headers=None, *, timeout=30, max_bytes=None,
-                      contract_check=True, unchecked=False):
+                      contract_check=True, unchecked=False, clock=None, joined=False):
     """One HTTP exchange over a node socket: (status, raw, headers, elapsed_ms, request_bytes).
 
     Every exchange is checked against scripts/lib/lastdb_contract.py: the
@@ -103,13 +166,20 @@ def send_unix_request(socket_path, method, path, body=None, headers=None, *, tim
     checked = None
     if contract_check and not unchecked:
         checked = _contract().check_outgoing(method, path, payload, headers)
-    connection = UnixConnection(socket_path, timeout=timeout)
+    client = JoinedRequest if joined and payload and len(payload) <= 16384 else UnixConnection
+    connection = client(socket_path, timeout=timeout)
+    if clock is not None:
+        clock.update(cpu_before=time.thread_time_ns(), start_us=time.time_ns() // 1000)
     started = time.perf_counter_ns()
     try:
         connection.request(method, path, payload, headers or {})
+        if clock is not None:
+            clock["sent_us"] = time.time_ns() // 1000
         response = connection.getresponse()
         raw = response.read() if max_bytes is None else response.read(max_bytes + 1)
         elapsed_ms = (time.perf_counter_ns() - started) / 1e6
+        if clock is not None:
+            clock.update(end_us=time.time_ns() // 1000, cpu_ns=time.thread_time_ns() - clock.pop("cpu_before"))
         reply_headers = {k.lower(): v for k, v in response.getheaders()}
     finally:
         connection.close()
@@ -124,10 +194,10 @@ def send_unix_request(socket_path, method, path, body=None, headers=None, *, tim
 
 
 def node_key(owner_socket):
-    """This node's public key: `node_key` of the mailbox identity, read on the owner socket."""
+    """This node's public key: `signer` of the mailbox identity, read on the owner socket."""
     status, raw, *_ = send_unix_request(owner_socket, "POST", "/app/x/mailbox", {"action": "identity"},
                                         {"Content-Type": "application/json"})
-    key = (json.loads(raw) if raw else {}).get("node_key")
+    key = (json.loads(raw) if raw else {}).get("signer")
     if status != 200 or not isinstance(key, str) or len(key) != 64 or set(key) - set("0123456789abcdef"):
         raise RuntimeError(f"mailbox identity gave no node key: HTTP {status} {raw[:200]!r}")
     return key
@@ -140,6 +210,14 @@ def _contract():
     import lastdb_contract
 
     return lastdb_contract
+
+
+def app_api_version():
+    """`APP_API_VERSION` of this checkout, from its contract snapshot."""
+    value = _contract().APP_API_VERSION
+    if type(value) is not int or value <= 0:
+        raise ValueError("The contract snapshot names no app API version")
+    return value
 
 
 def marker_format(marker):
@@ -292,7 +370,7 @@ def _main():
 
 __all__ = [
     "ACCEPTED_HOME_FORMAT_BYTES", "CREDENTIALS_FILE", "FORMAT", "HOME_FORMAT", "HOME_FORMAT_BYTES", "HOME_FORMAT_FILE",
-    "HOME_MIN_READER", "read_home_marker", "LAYOUT", "NoRedirect",
+    "HOME_MIN_READER", "parse_accepted_home", "read_home_marker", "LAYOUT", "NoRedirect",
     "UnixConnection", "append_step_summary",
     "clean_local_cargo_packages", "file_sha256",
     "marker_format", "poll_until", "read_shutdown_receipt",

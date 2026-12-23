@@ -1,0 +1,169 @@
+//! Materialize signed snapshot files into a new, unpublished native data directory.
+
+use std::fs::OpenOptions;
+use std::io::{Read, Seek, Write};
+use std::os::unix::fs::OpenOptionsExt;
+
+use cloud_log_storage::snapshot_file_id;
+use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
+use relay_protocol::SnapshotFileEntry;
+use sha2::Sha256;
+use std::path::Path;
+
+use super::{db_key, hex_lower, native, open_object, seal_object, validate_native};
+use super::{decode_hex32, DirectRead, DirectSnapshotManifest, ObjectKey, OwnedDatabase};
+use super::{SelectedSnapshot, SnapshotScope};
+use sha2::Digest;
+
+// The direct transport currently returns Vec<u8>. Keep the owner-only staged path bounded;
+// larger native files require a verified streaming transport, not a larger unbounded GET.
+const MAX_IN_MEMORY_FILE: u64 = 128 * 1024 * 1024;
+const SEALED_OVERHEAD_ALLOWANCE: usize = 64;
+
+fn max_bytes(file: &SnapshotFileEntry) -> Result<usize, String> {
+    if file.bytes > MAX_IN_MEMORY_FILE {
+        return Err("a direct R2 snapshot file exceeds the staged transfer limit".into());
+    }
+    usize::try_from(file.bytes).map_err(|_| "invalid direct R2 snapshot file length".into())
+}
+
+fn verify_plain(file: &SnapshotFileEntry, bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() as u64 != file.bytes || hex_lower(&Sha256::digest(bytes)) != file.blob_id {
+        return Err("a direct R2 snapshot file differs from its signed manifest".into());
+    }
+    Ok(())
+}
+
+impl SnapshotScope<'_> {
+    /// Seal a frozen native file by its opaque digest-derived key. If it already exists,
+    /// the publisher must decrypt and compare its digest before reusing it, never overwrite it.
+    pub(in crate::log_sync) fn prepare_file(
+        &self,
+        id: &str,
+        generation: &str,
+        cut: &DatabaseSnapshot,
+        file: &SnapshotFileEntry,
+    ) -> Result<(ObjectKey, Vec<u8>), String> {
+        if !native::is_native(&file.path) {
+            return Err("a direct R2 snapshot tried to publish an unrecognized source path".into());
+        }
+        let max = max_bytes(file)?;
+        let mut plain = Vec::with_capacity(max);
+        // Pinned marker handles share their offset with the inventory reader.
+        // Start at byte zero even on a second preparation of this same cut.
+        let mut source = cut
+            .open_file(Path::new(&file.path))
+            .map_err(|error| error.to_string())?;
+        source.rewind().map_err(|error| error.to_string())?;
+        source
+            .take(file.bytes + 1)
+            .read_to_end(&mut plain)
+            .map_err(|error| error.to_string())?;
+        verify_plain(file, &plain)?;
+        let key = db_key(self.seed, id)?;
+        let path = self.file_path(id, generation, &key, file)?;
+        let sealed =
+            seal_object(&path, &key, &plain, rand::random()).map_err(|error| error.to_string())?;
+        Ok((path, sealed))
+    }
+
+    /// Stage complete verified files into a caller-owned scratch location. The caller
+    /// verifies native heads and adoption before atomically publishing the enclosing home.
+    /// This function never replaces a local store, deletes a prior home, or touches its spool.
+    pub(in crate::log_sync) async fn stage(
+        &self,
+        reader: &DirectRead,
+        owned: &OwnedDatabase,
+        selected: &SelectedSnapshot,
+        data: &Path,
+    ) -> Result<(), String> {
+        let manifest = &selected.manifest;
+        if manifest.creation_id != owned.creation_id {
+            return Err("direct R2 staging was requested for another database creation".into());
+        }
+        validate_native(manifest)?;
+        let total = manifest.files.iter().try_fold(0u64, |sum, file| {
+            max_bytes(file)?;
+            sum.checked_add(file.bytes)
+                .ok_or("direct R2 snapshot bytes overflow".to_owned())
+        })?;
+        if data
+            .ancestors()
+            .find(|folder| folder.exists())
+            .and_then(|folder| rustix::fs::statvfs(folder).ok())
+            .is_some_and(|stats| stats.f_bavail.saturating_mul(stats.f_frsize) < total)
+        {
+            return Err("not enough free space to stage the direct R2 snapshot".into());
+        }
+        native::reserve_destination(data).map_err(|error| error.to_string())?;
+        if let Err(error) = self
+            .install_files(reader, &owned.database_id, manifest, data)
+            .await
+        {
+            let _ = native::remove_tree(data);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    async fn install_files(
+        &self,
+        reader: &DirectRead,
+        id: &str,
+        manifest: &DirectSnapshotManifest,
+        data: &Path,
+    ) -> Result<(), String> {
+        let key = db_key(self.seed, id)?;
+        native::create_layout(data).map_err(|error| error.to_string())?;
+        for file in manifest
+            .files
+            .iter()
+            .filter(|file| native::is_native(&file.path))
+        {
+            let path = self.file_path(id, &manifest.generation, &key, file)?;
+            let max = max_bytes(file)? + SEALED_OVERHEAD_ALLOWANCE;
+            let crate::log_sync::direct_r2::Fetch::Found(raw) = reader.get(&path, max).await?
+            else {
+                return Err("direct R2 snapshot is missing a signed file dependency".into());
+            };
+            let plain = open_object(&path, &key, &raw.bytes).map_err(|error| error.to_string())?;
+            verify_plain(file, &plain)?;
+            if file.path == disk_format::layout::LAYOUT_FILE
+                && !matches!(
+                    disk_format::snapshot::read_layout(&plain),
+                    disk_format::snapshot::Layout::Known
+                )
+            {
+                return Err("direct R2 snapshot has an unknown or damaged native layout".into());
+            }
+            let mut target = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(disk_format::layout::PRIVATE_FILE_MODE)
+                .open(data.join(&file.path))
+                .map_err(|error| error.to_string())?;
+            target
+                .write_all(&plain)
+                .and_then(|()| target.sync_all())
+                .map_err(|error| error.to_string())?;
+        }
+        native::sync_layout(data).map_err(|error| error.to_string())
+    }
+
+    fn file_path(
+        &self,
+        id: &str,
+        generation: &str,
+        key: &[u8; 32],
+        file: &SnapshotFileEntry,
+    ) -> Result<ObjectKey, String> {
+        let digest =
+            decode_hex32(&file.blob_id).ok_or("invalid direct R2 snapshot file checksum")?;
+        ObjectKey::snapshot_file(
+            &self.locator,
+            id,
+            generation,
+            &snapshot_file_id(key, &digest),
+        )
+    }
+}

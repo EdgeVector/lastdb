@@ -156,6 +156,22 @@ fn resolve_attachments(
         Some(FileWrite::LocalPath(f)) => {
             Some(mutation.file.clone().unwrap_or_else(|| f.marker().clone()))
         }
+        Some(FileWrite::Deferred(file)) => {
+            if mutation.file.as_ref() != Some(file.marker()) {
+                return Err(SchemaError::InvalidData(
+                    "a deferred file differs from its signed marker".into(),
+                ));
+            }
+            mutation.file.clone()
+        }
+        Some(FileWrite::Missing) => {
+            let marker = mutation
+                .file
+                .as_ref()
+                .filter(|file| file.missing && file.has_valid_hash())
+                .ok_or_else(|| SchemaError::InvalidData("invalid missing file marker".into()))?;
+            Some(marker.clone())
+        }
         Some(FileWrite::Clear) => {
             if mutation.file.is_some() {
                 return Err(SchemaError::InvalidData(
@@ -188,6 +204,22 @@ pub(super) fn finish_record(
     };
     let live_before = before.filter(|r| r.is_live());
     let mut stored = StoredRecord::replacement(replacement, stamp, live_before, keep_file);
+    if mutation.missing_notice && matches!(mutation.file_write, Some(FileWrite::Deferred(_))) {
+        // A repair can arrive before the notice. Keep this device's native
+        // bytes or linked original even when it had no local outage.
+        stored.file_version = live_before.and_then(|old| old.file_version.clone());
+    } else if matches!(mutation.file_write, Some(FileWrite::Missing)) {
+        if let Some(old) = live_before.filter(|old| {
+            old.file.as_ref().is_some_and(|file| {
+                let mut expected = file.clone();
+                expected.missing = true;
+                stored.file.as_ref() == Some(&expected)
+            })
+        }) {
+            // A notification must never delete the original on another replica.
+            stored.file_version.clone_from(&old.file_version);
+        }
+    }
     stamp_authors(&mut stored, mutation, live_before);
     stored
 }

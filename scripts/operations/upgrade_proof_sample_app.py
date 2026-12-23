@@ -27,17 +27,16 @@ def sample_manifest(app, version, origin, schema, key):
         "schemas": [{
             "name": schema,
             "purpose_statement": "An item of the sample app that the LastDB upgrade proof installs.",
-            "schema_type": "Hash",
             "record_keys": {"primary": {"kind": "hash"}},
-            "fields": ["item_id", key],
-            "field_types": {"item_id": "String", key: "String"},
-            "field_descriptions": {"item_id": "Stable opaque identifier of this item.",
-                                   key: "Label that finds the items that carry it."},
-            "field_keys": {key: {"alternate_key": True}},
+            "fields": {
+                "item_id": {"type": "string", "description": "Stable opaque identifier of this item."},
+                key: {"type": "string", "description": "Label that finds the items that carry it.",
+                      "key": {"alternate_key": True}},
+            },
         }],
         "install": {
             "links": [{"source": launcher, "command": app}],
-            "probe": [{"argv": [f"./{launcher}", "--version"], "timeout_s": 10}],
+            "probe": [{"argv": [f"./{launcher}", "--version"], "timeout_ms": 10_000}],
         },
     }
     return contract.validate("AppManifest", manifest)
@@ -98,7 +97,7 @@ def publish_sample_app(host, folder, app, version, origin, schema, key):
     index = host.root / "index"
     write_catalog(index, registry, entry["api_version"], 1, [entry], [entry])
     host.env["LASTDB_DEV_ENVIRONMENTS_JSON"] = json.dumps(
-        {"registry_list_key": encode(registry.public_key().public_bytes_raw())})
+        {"registry_list_keys": [encode(registry.public_key().public_bytes_raw())]})
     return index
 
 

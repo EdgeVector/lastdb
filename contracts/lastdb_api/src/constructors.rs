@@ -43,6 +43,7 @@ impl crate::owner::AppDeclareSchemaRequest {
     #[must_use]
     pub fn new(app_id: String, schema: DatabasesSchema) -> Self {
         Self {
+            database: None,
             app_id,
             schema,
             intent: None,
@@ -129,16 +130,8 @@ impl crate::sdk_routes::CreateDatabaseRequest {
     pub fn new(name: String) -> Self {
         Self {
             name,
-            database_id: None,
+            database: None,
         }
-    }
-}
-
-impl crate::owner_admin::DatabaseWriteStatusRequest {
-    /// The value with the required fields; every optional field is absent.
-    #[must_use]
-    pub fn new(mutation_id: String) -> Self {
-        Self { mutation_id }
     }
 }
 
@@ -172,7 +165,7 @@ impl crate::databases_req::DatabasesCreateRequest {
         Self {
             action: crate::databases_req::ActionCreate,
             name,
-            database_id: None,
+            database: None,
         }
     }
 }
@@ -243,12 +236,12 @@ impl crate::databases_req::DatabasesListRequest {
 impl crate::databases_req::DatabasesPublicationStatusRequest {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
-    pub fn new(entry_hash: String, writer_seq: u64) -> Self {
+    pub fn new(entry_id: String, seq: u64) -> Self {
         Self {
             action: crate::databases_req::ActionPublicationStatus,
             database: None,
-            entry_hash,
-            writer_seq,
+            entry_id,
+            seq,
         }
     }
 }
@@ -279,10 +272,9 @@ impl crate::databases_req::DatabasesRemoveMemberRequest {
 impl crate::databases_req::DatabasesRetention {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(ttl_ms: u64) -> Self {
         Self {
-            ttl_days: None,
-            ttl_seconds: None,
+            ttl_ms,
             confirm_expire_existing: None,
         }
     }
@@ -296,18 +288,24 @@ impl crate::schema_def::DatabasesSchema {
             name,
             descriptive_name: None,
             purpose_statement: None,
-            schema_type: None,
             record_keys,
             file_required: false,
-            fields: Vec::new(),
-            field_classifications: std::collections::BTreeMap::new(),
-            field_descriptions: std::collections::BTreeMap::new(),
-            field_interest_categories: std::collections::BTreeMap::new(),
-            field_types: std::collections::BTreeMap::new(),
-            field_keys: std::collections::BTreeMap::new(),
-            field_hashes: std::collections::BTreeMap::new(),
-            field_versions: std::collections::BTreeMap::new(),
-            field_declarations: std::collections::BTreeMap::new(),
+            fields: std::collections::BTreeMap::new(),
+        }
+    }
+}
+
+impl crate::schema_def::DeclaredField {
+    /// The value with the required fields; every optional field is absent.
+    #[must_use]
+    pub fn new(field_type: SchemaFieldValueType) -> Self {
+        Self {
+            field_type,
+            key: None,
+            description: None,
+            classifications: Vec::new(),
+            interest_category: None,
+            version: None,
         }
     }
 }
@@ -348,11 +346,28 @@ impl crate::databases_req::DatabasesWriteStatusRequest {
     }
 }
 
-impl crate::owner_admin::DbAlternateIndexRequest {
+impl crate::owner_admin::DatabaseScopeRequest {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
-    pub fn new(action: DbAlternateIndexAction) -> Self {
+    pub fn new() -> Self {
+        Self { database: None }
+    }
+}
+
+impl crate::route::DatabaseScopeQuery {
+    /// The value with the required fields; every optional field is absent.
+    #[must_use]
+    pub fn new() -> Self {
+        Self { database: None }
+    }
+}
+
+impl crate::owner_admin::DbAlternateKeysRequest {
+    /// The value with the required fields; every optional field is absent.
+    #[must_use]
+    pub fn new(action: DbAlternateKeysAction) -> Self {
         Self {
+            database: None,
             action,
             schema: None,
         }
@@ -363,15 +378,21 @@ impl crate::owner_admin::DbCleanupRequest {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new() -> Self {
-        Self { request_id: None }
+        Self {
+            database: None,
+            request_id: None,
+        }
     }
 }
 
-impl crate::owner_admin::DbNativeStatusRequest {
+impl crate::owner_admin::DbStorageRequest {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new() -> Self {
-        Self { inventory: false }
+        Self {
+            database: None,
+            inventory: false,
+        }
     }
 }
 
@@ -380,9 +401,10 @@ impl crate::owner_admin::DbSchemaRetentionRequest {
     #[must_use]
     pub fn new(action: DbSchemaRetentionAction, schema: String) -> Self {
         Self {
+            database: None,
             action,
             schema,
-            ttl_seconds: None,
+            ttl_ms: None,
             hash_partitions: Vec::new(),
             confirm_expire_existing: false,
             cursor: None,
@@ -395,7 +417,10 @@ impl crate::route::DeleteLedgerQuery {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new() -> Self {
-        Self { limit: None }
+        Self {
+            database: None,
+            limit: None,
+        }
     }
 }
 
@@ -404,6 +429,7 @@ impl crate::owner::DropSchemaByName {
     #[must_use]
     pub fn new(schema: String) -> Self {
         Self {
+            database: None,
             schema,
             must_exist: false,
         }
@@ -415,6 +441,7 @@ impl crate::owner::DropSchemasOfApp {
     #[must_use]
     pub fn new(owner_app: String) -> Self {
         Self {
+            database: None,
             owner_app,
             must_exist: false,
         }
@@ -446,6 +473,7 @@ impl crate::route::ListSchemasQuery {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            database: None,
             include_full: None,
             include_definition_ids: None,
             include_definitions: None,
@@ -580,7 +608,10 @@ impl crate::range::RangeAll {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new(hash: String) -> Self {
-        Self { hash }
+        Self {
+            kind: crate::range::RangeKindAll,
+            hash,
+        }
     }
 }
 
@@ -588,7 +619,12 @@ impl crate::range::RangeBounds {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new(hash: String, start: String, end: String) -> Self {
-        Self { hash, start, end }
+        Self {
+            kind: crate::range::RangeKindBounds,
+            hash,
+            start,
+            end,
+        }
     }
 }
 
@@ -597,6 +633,7 @@ impl crate::range::RangeFieldFrom {
     #[must_use]
     pub fn new(start: Vec<OrderValue>) -> Self {
         Self {
+            kind: crate::range::RangeKindFieldFrom,
             hash: None,
             start,
             end: None,
@@ -608,7 +645,11 @@ impl crate::range::RangeFieldPrefix {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new(prefix: Vec<OrderValue>) -> Self {
-        Self { hash: None, prefix }
+        Self {
+            kind: crate::range::RangeKindFieldPrefix,
+            hash: None,
+            prefix,
+        }
     }
 }
 
@@ -616,7 +657,11 @@ impl crate::range::RangeFieldUntil {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new(end: Vec<OrderValue>) -> Self {
-        Self { hash: None, end }
+        Self {
+            kind: crate::range::RangeKindFieldUntil,
+            hash: None,
+            end,
+        }
     }
 }
 
@@ -624,7 +669,11 @@ impl crate::range::RangePrefix {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new(hash: String, prefix: String) -> Self {
-        Self { hash, prefix }
+        Self {
+            kind: crate::range::RangeKindPrefix,
+            hash,
+            prefix,
+        }
     }
 }
 
@@ -633,6 +682,7 @@ impl crate::read::ReadByKey {
     #[must_use]
     pub fn new(schema: SchemaName, key: KeyInput) -> Self {
         Self {
+            kind: crate::read::ReadKindKey,
             database: None,
             schema,
             key,
@@ -651,6 +701,7 @@ impl crate::read::ReadByRange {
     #[must_use]
     pub fn new(schema: SchemaName, range: Range) -> Self {
         Self {
+            kind: crate::read::ReadKindRange,
             database: None,
             schema,
             range,
@@ -669,9 +720,9 @@ impl crate::read::ReadKeyList {
     #[must_use]
     pub fn new(schema: SchemaName) -> Self {
         Self {
+            kind: crate::read::ReadKindKeyList,
             database: None,
             schema,
-            keys_only: crate::tags::OnlyTrue,
             limit: None,
             cursor: None,
         }
@@ -711,7 +762,6 @@ impl crate::schema_parts::SchemaRecordKeyDefinition {
     pub fn new(kind: SchemaRecordKeyKind) -> Self {
         Self {
             kind,
-            allow_absent: None,
             range_type: None,
         }
     }
@@ -730,6 +780,7 @@ impl crate::owner::SeedSystemSchemaRequest {
     #[must_use]
     pub fn new(schema: DatabasesSchema) -> Self {
         Self {
+            database: None,
             schema,
             isolated_copy: false,
         }
@@ -741,7 +792,6 @@ impl crate::write::WriteCreate {
     #[must_use]
     pub fn new(schema: SchemaName, key: KeyInput, record: FieldValues) -> Self {
         Self {
-            database: None,
             schema,
             op: crate::write::OpCreate,
             key,
@@ -757,7 +807,6 @@ impl crate::write::WriteDelete {
     #[must_use]
     pub fn new(schema: SchemaName, key: KeyInput, revision: String) -> Self {
         Self {
-            database: None,
             schema,
             op: crate::write::OpDelete,
             key,
@@ -771,7 +820,6 @@ impl crate::write::WriteReplace {
     #[must_use]
     pub fn new(schema: SchemaName, key: KeyInput, record: FieldValues, revision: String) -> Self {
         Self {
-            database: None,
             schema,
             op: crate::write::OpReplace,
             key,
@@ -787,6 +835,9 @@ impl crate::write::WriteRequest {
     /// The value with the required fields; every optional field is absent.
     #[must_use]
     pub fn new(mutations: Vec<WriteItem>) -> Self {
-        Self { mutations }
+        Self {
+            database: None,
+            mutations,
+        }
     }
 }

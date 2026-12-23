@@ -4,7 +4,6 @@
 //! fails to compile here instead of failing at a request. The store counts in `usize` and
 //! `u32`; the contract counts in `u64`.
 
-use chrono::SecondsFormat;
 use disk_format::dto_store::RecordDeleteLedgerRow;
 use disk_format::dto_store_replay::{KeyWorkPhaseRow, KeyWorkRow};
 use fold_db::db_operations::{AlternateIndexReport, SchemaStorage, SchemaStorageReport};
@@ -16,7 +15,7 @@ use fold_db::storage::disk_pack::{
     NativeFlushReceipt, NativeStorageDiagnostics, RunHomeDiagnostics,
 };
 use lastdb_api::{
-    DbAlternateIndexSchema, DbAlternateIndexWork, DbAlternateIndexWorkPhase, DbCasDeleteRecovery,
+    DbAlternateKeysSchema, DbAlternateKeysWork, DbAlternateKeysWorkPhase, DbCasDeleteRecovery,
     DbCasDeleteRecoveryOutcome, DbCleanupBoundary, DbCleanupHome, DbCleanupPhase, DbCleanupStatus,
     DbCoreWarmBytes, DbDeleteLedgerEntry, DbLogicalInventory, DbNativeDisk, DbNativeFlush,
     DbRetentionPolicy, DbRetentionSource, DbRunHomeDiagnostics, DbSchemaStorage,
@@ -29,11 +28,14 @@ fn count(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
 }
 
+/// Milliseconds since the Unix epoch as the contract's `u64`. A time before the epoch is 0.
+fn epoch_ms(millis: i64) -> u64 {
+    u64::try_from(millis).unwrap_or(0)
+}
+
 pub(in crate::exec) fn schema_storage_report(report: SchemaStorageReport) -> DbSchemaStorageReport {
     DbSchemaStorageReport {
-        measured_at: report
-            .measured_at
-            .to_rfc3339_opts(SecondsFormat::AutoSi, true),
+        measured_at_ms: epoch_ms(report.measured_at.timestamp_millis()),
         heavy: report.heavy,
         per_schema: report.per_schema.into_iter().map(schema_storage).collect(),
         total_logical_bytes: report.total_logical_bytes,
@@ -56,9 +58,9 @@ fn schema_storage(storage: SchemaStorage) -> DbSchemaStorage {
 pub(in crate::exec) fn native_flush(receipt: &NativeFlushReceipt) -> DbNativeFlush {
     DbNativeFlush {
         generation: receipt.generation,
-        frontier: receipt.frontier,
-        target_sequence: receipt.target_sequence,
-        completed_sequence: receipt.completed_sequence,
+        head: receipt.frontier,
+        target_seq: receipt.target_sequence,
+        completed_seq: receipt.completed_sequence,
     }
 }
 
@@ -71,9 +73,9 @@ pub(in crate::exec) fn cleanup_status(status: NativeCleanupStatus) -> DbCleanupS
         scope: status.scope,
         main_home: status.main_home,
         cas_home: status.cas_home,
-        requested_at: status.requested_at,
+        requested_at_ms: status.requested_at.map(|secs| secs.saturating_mul(1000)),
         target: status.target.map(cleanup_boundary),
-        completed_at: status.completed_at,
+        completed_at_ms: status.completed_at.map(|secs| secs.saturating_mul(1000)),
         completed_through: status.completed_through.map(cleanup_boundary),
         merge_steps_since_resume: status.merge_steps_since_resume,
         main: cleanup_home(&status.main),
@@ -98,8 +100,8 @@ fn cleanup_phase(phase: NativeCleanupPhase) -> DbCleanupPhase {
 
 fn cleanup_boundary(boundary: NativeCleanupBoundary) -> DbCleanupBoundary {
     DbCleanupBoundary {
-        main_frontier: boundary.main_frontier,
-        cas_frontier: boundary.cas_frontier,
+        main_head: boundary.main_frontier,
+        cas_head: boundary.cas_frontier,
         main_generation: boundary.main_generation,
         cas_generation: boundary.cas_generation,
     }
@@ -120,11 +122,11 @@ pub(in crate::exec) fn native_disk(status: NativeDiskStatus) -> DbNativeDisk {
     DbNativeDisk {
         cleanup: cleanup_status(status.cleanup),
         generation: status.generation,
-        frontier: status.frontier,
+        head: status.frontier,
         accepted_batch: status.accepted_batch,
         accepted_batches: count(status.accepted_batches),
-        accepted_sequence: status.accepted_sequence,
-        completed_sequence: status.completed_sequence,
+        accepted_seq: status.accepted_sequence,
+        completed_seq: status.completed_sequence,
         writer_failed: status.writer_failed,
         cas_delete_recovery: status.cas_delete_recovery.map(cas_delete_recovery),
         warm_records: count(status.warm_records),
@@ -149,9 +151,9 @@ fn cas_delete_recovery(recovery: CasDeleteRecovery) -> DbCasDeleteRecovery {
             }
         },
         intent_keys: recovery.intent_keys,
-        main_frontier: recovery.main_frontier,
-        cas_frontier_before: recovery.cas_frontier_before,
-        cas_frontier_after: recovery.cas_frontier_after,
+        main_head: recovery.main_frontier,
+        cas_head_before: recovery.cas_frontier_before,
+        cas_head_after: recovery.cas_frontier_after,
         intent_released: recovery.intent_released,
     }
 }
@@ -179,7 +181,7 @@ pub(in crate::exec) fn storage_diagnostics(
 fn run_home_diagnostics(home: &RunHomeDiagnostics) -> DbRunHomeDiagnostics {
     DbRunHomeDiagnostics {
         generation: home.generation,
-        frontier: home.frontier,
+        head: home.frontier,
         inventory: home.inventory.as_ref().map(logical_inventory),
     }
 }
@@ -194,7 +196,10 @@ fn logical_inventory(inventory: &LogicalInventory) -> DbLogicalInventory {
 pub(in crate::exec) fn delete_ledger_entry(row: RecordDeleteLedgerRow) -> DbDeleteLedgerEntry {
     DbDeleteLedgerEntry {
         verb: row.verb,
-        at: row.at,
+        // The ledger stores an RFC 3339 time that this node wrote; a row that does not parse
+        // reports 0.
+        at_ms: chrono::DateTime::parse_from_rfc3339(&row.at)
+            .map_or(0, |time| epoch_ms(time.timestamp_millis())),
         caller: row.caller,
         schema: row.schema,
         key_fingerprint: row.key_fingerprint,
@@ -205,20 +210,20 @@ pub(in crate::exec) fn delete_ledger_entry(row: RecordDeleteLedgerRow) -> DbDele
 
 pub(in crate::exec) fn retention_policy(policy: SchemaRetentionPolicy) -> DbRetentionPolicy {
     DbRetentionPolicy {
-        ttl_seconds: policy.ttl_seconds,
+        ttl_ms: policy.ttl_ms,
         source: match policy.source {
             RetentionSource::Operator => DbRetentionSource::Operator,
             RetentionSource::Manifest => DbRetentionSource::Manifest,
         },
-        overridden_manifest_ttl_seconds: policy.overridden_manifest_ttl_seconds,
+        overridden_manifest_ttl_ms: policy.overridden_manifest_ttl_ms,
         hash_partitions: policy.hash_partitions,
     }
 }
 
 pub(in crate::exec) fn alternate_index_schema(
     report: AlternateIndexReport,
-) -> DbAlternateIndexSchema {
-    DbAlternateIndexSchema {
+) -> DbAlternateKeysSchema {
+    DbAlternateKeysSchema {
         schema: report.schema,
         alternate_keys: count(report.alternate_keys),
         records: report.records,
@@ -232,16 +237,16 @@ pub(in crate::exec) fn alternate_index_schema(
     }
 }
 
-pub(in crate::exec) fn alternate_index_work(row: KeyWorkRow) -> DbAlternateIndexWork {
-    DbAlternateIndexWork {
+pub(in crate::exec) fn alternate_index_work(row: KeyWorkRow) -> DbAlternateKeysWork {
+    DbAlternateKeysWork {
         id: row.id,
         schema: row.schema,
         name: row.name,
         phase: match row.phase {
-            KeyWorkPhaseRow::Count => DbAlternateIndexWorkPhase::Count,
-            KeyWorkPhaseRow::Rows => DbAlternateIndexWorkPhase::Rows,
-            KeyWorkPhaseRow::Records => DbAlternateIndexWorkPhase::Records,
-            KeyWorkPhaseRow::Remove => DbAlternateIndexWorkPhase::Remove,
+            KeyWorkPhaseRow::Count => DbAlternateKeysWorkPhase::Count,
+            KeyWorkPhaseRow::Rows => DbAlternateKeysWorkPhase::Rows,
+            KeyWorkPhaseRow::Records => DbAlternateKeysWorkPhase::Records,
+            KeyWorkPhaseRow::Remove => DbAlternateKeysWorkPhase::Remove,
         },
         after: row.after,
         done: row.done,

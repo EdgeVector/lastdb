@@ -19,6 +19,14 @@ pub mod home;
 pub mod node;
 pub mod upgrade;
 
+/// The `--json` output of a command that prints a list: one object whose `items` holds the
+/// list. No command prints a top-level array, so a later member can be added beside `items`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct CliItems<T> {
+    pub items: T,
+}
+
 /// Register every CLI output type in the owner OpenAPI document.
 #[cfg(feature = "schema")]
 pub fn register_schemas(generator: &mut schemars::SchemaGenerator) {

@@ -38,10 +38,12 @@
 //! so a request signed for one relay (DEV) does not verify at another (PROD). The protocol
 //! number is not in the signed bytes. Nothing stored is signed with this label.
 
+mod account;
 mod auth;
 mod blob;
 mod caps;
 mod cleanup;
+pub mod discovery;
 mod error;
 mod fields;
 mod log;
@@ -52,9 +54,12 @@ pub mod openapi;
 pub mod presigned;
 mod reset;
 mod segment;
+pub mod snapshot_cleanup;
+pub mod snapshot_files;
 mod stored;
 mod validate;
 
+pub use account::*;
 pub use auth::*;
 pub use blob::*;
 pub use caps::*;
@@ -118,6 +123,8 @@ pub mod headers {
     pub const NONCE: &str = "X-LastDB-Nonce";
     /// Ed25519 signature of [`crate::signed_message`] by the signer, base64url without padding.
     pub const SIGNATURE: &str = "X-LastDB-Signature";
+    /// Optional signed attachment path hash on both stages of a named file upload.
+    pub const FILE_NAME: &str = "X-LastDB-File-Name";
 }
 
 /// The `User-Agent` a LastDB node sends on every relay request: `lastdb/<build version>`. It is
@@ -154,6 +161,7 @@ pub fn signed_message(
 /// Every relay route. Each is `POST` with a JSON body and a JSON answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Route {
+    AccountDatabases,
     /// Store signed entries, or one log segment, on the caller's stream.
     LogAppend,
     /// Read one signer's entries.
@@ -178,7 +186,8 @@ pub enum Route {
 
 impl Route {
     /// Every route, in the order the OpenAPI document lists them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
+        Self::AccountDatabases,
         Self::LogAppend,
         Self::LogRead,
         Self::LogStreams,
@@ -195,6 +204,7 @@ impl Route {
     #[must_use]
     pub const fn path(self) -> &'static str {
         match self {
+            Self::AccountDatabases => relay_path!("account/databases"),
             Self::LogAppend => relay_path!("log/append"),
             Self::LogRead => relay_path!("log/read"),
             Self::LogStreams => relay_path!("log/streams"),
@@ -224,7 +234,7 @@ impl Route {
             Self::LogRead => &[400, 401, 403, 404, 410, 426, 429, 500],
             Self::LogStreams | Self::BlobList | Self::LogChanged => &[400, 401, 403, 426, 429, 500],
             Self::LogTrim | Self::BlobGet => &[400, 401, 403, 404, 426, 429, 500],
-            Self::DatabaseReset => &[400, 401, 403, 409, 426, 429, 500],
+            Self::AccountDatabases | Self::DatabaseReset => &[400, 401, 403, 409, 426, 429, 500],
         }
     }
 }
@@ -337,8 +347,16 @@ endpoint!(
     DatabaseResetRequest, DatabaseResetAnswer
 );
 
+endpoint!(
+    /// Signed owner directory and retirement requests.
+    AccountDatabases, AccountDatabases, "accountDatabases",
+    "List or manage the signing account's cloud databases.",
+    AccountDatabasesRequest, AccountDatabasesAnswer
+);
+
 /// Every relay route, in the order the OpenAPI document lists them.
 pub const ROUTES: &[RouteInfo] = &[
+    AccountDatabases::INFO,
     LogAppend::INFO,
     LogRead::INFO,
     LogStreams::INFO,

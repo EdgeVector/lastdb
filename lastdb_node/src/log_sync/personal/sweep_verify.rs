@@ -10,22 +10,19 @@ use super::Ctx;
 use crate::host::cloud_sync::SweepStatus;
 use crate::log_sync::relay::StreamHead as RelayStream;
 
-/// Last verified entry read of a stream, its hash and time order, and whether a member stream
-/// stopped early at an invalid entry.
+/// Last verified entry read of a stream, its hash and time order.
 #[derive(Clone, Copy)]
 pub(super) struct Position {
     pub(super) seq: u64,
     pub(super) hash: Option<EntryId>,
     pub(super) time: Option<u64>,
-    pub(super) halted: bool,
 }
 
 /// Result of checking one entry read from the relay during a sweep tail scan.
 pub(super) enum EntryCheck {
     /// Entry passed all integrity and signature checks.
     Valid { hash: EntryId, time: u64 },
-    /// A non-owner member stream carried an invalid entry; stop reading that stream cleanly
-    /// at its last valid predecessor without aborting the sweep.
+    /// A non-owner member stream carried an invalid entry. Cleanup must stop.
     InvalidMember(String),
 }
 
@@ -133,9 +130,9 @@ pub(super) fn verify_entry(
             ),
         );
     }
-    if header.time == 0
-        || header.time >= TIME_LIMIT
-        || prev.time.is_some_and(|last| header.time <= last)
+    if header.time_ms == 0
+        || header.time_ms >= TIME_LIMIT
+        || prev.time.is_some_and(|last| header.time_ms <= last)
     {
         return reject_entry(
             is_member,
@@ -166,12 +163,13 @@ pub(super) fn verify_entry(
     }
     Ok(EntryCheck::Valid {
         hash,
-        time: header.time,
+        time: header.time_ms,
     })
 }
 
 /// What one pass saw: the newest snapshot, the entries after it, and the listing of the relay.
 pub(super) struct Seen<'a> {
+    pub(super) through: &'a [mutation_log::SnapshotThrough],
     pub(super) seq: u64,
     pub(super) manifest_blob_id: String,
     pub(super) manifest_bytes: u64,

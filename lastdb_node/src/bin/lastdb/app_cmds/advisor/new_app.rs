@@ -7,7 +7,7 @@ use lastdb_api::local::{
     AppAudience, AppInstall, AppManifest, AppMetadata, AppSkill, InstallLink, InstallStep,
 };
 use lastdb_api::{
-    DatabasesSchema, DeclaredSchemaType, SchemaFieldValueType, SchemaRecordKeyDefinition,
+    DatabasesSchema, DeclaredField, SchemaFieldValueType, SchemaRecordKeyDefinition,
     SchemaRecordKeyKind, SchemaRecordKeys,
 };
 use serde::Serialize;
@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SDK_VERSION: &str = "5.5.0";
+const SDK_VERSION: &str = "7.20.0";
 const SKILL_DIR: &str = "skills/notes-usage";
 const SKILL: &str = include_str!("../../../../../../scripts/dev/starter-skill.md");
 
@@ -74,9 +74,9 @@ fn is_valid_scaffold_app_id(value: &str) -> bool {
 fn manifest(app_id: &str) -> AppManifest {
     let schema = format!("{app_id}/Note");
     let launcher = format!("bin/{app_id}");
-    let step = |argv: Vec<String>, timeout_s: u64| InstallStep {
+    let step = |argv: Vec<String>, timeout_ms: u64| InstallStep {
         argv,
-        timeout_s,
+        timeout_ms,
         accept_exit: vec![0],
     };
     let fields = [
@@ -98,11 +98,11 @@ fn manifest(app_id: &str) -> AppManifest {
         install: AppInstall {
             prepare: vec![step(
                 vec!["bun".into(), "install".into(), "--frozen-lockfile".into()],
-                300,
+                300_000,
             )],
             post_install: Vec::new(),
             uninstall: Vec::new(),
-            probe: vec![step(vec![format!("./{launcher}"), "--version".into()], 10)],
+            probe: vec![step(vec![format!("./{launcher}"), "--version".into()], 10_000)],
             links: vec![InstallLink {
                 source: launcher,
                 command: app_id.to_owned(),
@@ -119,30 +119,27 @@ fn manifest(app_id: &str) -> AppManifest {
             name: "Note".to_owned(),
             descriptive_name: None,
             purpose_statement: Some("A short note owned by this app.".to_owned()),
-            schema_type: Some(DeclaredSchemaType::Hash),
             record_keys: SchemaRecordKeys {
                 primary: SchemaRecordKeyDefinition {
                     kind: SchemaRecordKeyKind::Hash,
-                    allow_absent: None,
                     range_type: None,
                 },
             },
             file_required: false,
-            fields: fields.iter().map(|(name, _)| (*name).to_owned()).collect(),
-            field_classifications: BTreeMap::new(),
-            field_descriptions: fields
+            fields: fields
                 .iter()
-                .map(|(name, text)| ((*name).to_owned(), (*text).to_owned()))
+                .map(|(name, text)| {
+                    let field = DeclaredField {
+                        field_type: SchemaFieldValueType::String,
+                        key: None,
+                        description: Some((*text).to_owned()),
+                        classifications: Vec::new(),
+                        interest_category: None,
+                        version: None,
+                    };
+                    ((*name).to_owned(), field)
+                })
                 .collect(),
-            field_interest_categories: BTreeMap::new(),
-            field_types: fields
-                .iter()
-                .map(|(name, _)| ((*name).to_owned(), SchemaFieldValueType::String))
-                .collect(),
-            field_keys: BTreeMap::new(),
-            field_hashes: BTreeMap::new(),
-            field_versions: BTreeMap::new(),
-            field_declarations: BTreeMap::new(),
         }],
         skills: BTreeMap::from([(
             "notes-usage".to_owned(),
@@ -209,7 +206,7 @@ if (command === '--version') {
     throw new Error(`Expected a local write to apply, received ${write.status}.`);
   }
 
-  const { results: [result] } = await db.read({ reads: [{ schema, key }] });
+  const { results: [result] } = await db.read({ reads: [{ kind: 'key', schema, key }] });
   if (result && 'error' in result) {
     throw new Error(`${result.error.code}: ${result.error.message}`);
   }

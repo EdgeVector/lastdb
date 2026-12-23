@@ -63,12 +63,7 @@ fn load_phrase(data_dir: Option<PathBuf>) -> Result<Zeroizing<String>, String> {
     })?;
     let _pair =
         Ed25519KeyPair::from_secret_key(seed.as_ref()).map_err(|_| "invalid home identity key")?;
-    let phrase = Zeroizing::new(
-        bip39::Mnemonic::from_entropy(seed.as_ref())
-            .map_err(|_| "cannot encode recovery phrase from identity key")?
-            .to_string(),
-    );
-    Ok(phrase)
+    Ok(portable_formats::recovery::phrase(&seed))
 }
 
 /// Interactive setup step: show the phrase, then ask for two words by position until both
@@ -135,7 +130,7 @@ fn show_recovery_phrase(data_dir: Option<PathBuf>, yes: bool) -> Result<(), Stri
     println!("===========================================================");
     println!("Use 'lastdb cloud restore --recovery-phrase-stdin --into <DIR>' on a new Mac to recover your account.");
     println!(
-        "Note: 'lastdb cloud restore' recovers your default personal database from this phrase; owned non-default databases also require '--database <id>', and joined shared databases require their share links or re-invitation."
+        "Note: 'lastdb cloud restore' recovers your default personal database from this phrase; it also recovers owned databases indexed in the personal snapshot. For older backups, supply '--database <id>' for each additional database. Joined databases require their share links or re-invitation."
     );
     Ok(())
 }

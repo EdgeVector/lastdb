@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use crate::model::{
-    fail, header_option, is_ident, ref_name, snake, template_params, text, Action, Batch, Body,
-    Fallible, Header, Operation, Query, HEADER_SOURCES, REF_PREFIX,
+    fail, header_option, is_ident, is_list, properties, ref_name, snake, template_params, text,
+    Action, Batch, Body, Fallible, Header, Operation, Query, HEADER_SOURCES, REF_PREFIX,
 };
 
 fn success_responses(op: &Value, location: &str) -> Fallible<BTreeMap<String, String>> {
@@ -29,17 +29,6 @@ fn success_responses(op: &Value, location: &str) -> Fallible<BTreeMap<String, St
         return fail(location, "no success response");
     }
     Ok(out)
-}
-
-fn properties<'a>(schemas: &'a Map<String, Value>, name: &str) -> Option<&'a Map<String, Value>> {
-    schemas.get(name)?.get("properties")?.as_object()
-}
-
-fn is_list(schemas: &Map<String, Value>, name: &str, field: &str) -> bool {
-    properties(schemas, name)
-        .and_then(|props| props.get(field))
-        .and_then(|prop| text(prop, "type"))
-        == Some("array")
 }
 
 fn batch_model(
@@ -78,6 +67,9 @@ fn batch_model(
             &format!("exactly one success response must hold the list {reply_field}"),
         );
     };
+    let Some(split) = batch.get("split").and_then(Value::as_bool) else {
+        return fail(location, "x-lastdb-batch-limit needs split true or false");
+    };
     let sum_field = text(batch, "sum_field").map(str::to_owned);
     if let Some(sum) = &sum_field {
         if !properties(schemas, schema).is_some_and(|props| props.contains_key(sum)) {
@@ -88,6 +80,7 @@ fn batch_model(
         field: field.to_owned(),
         reply_field: reply_field.to_owned(),
         limit,
+        split,
         sum_field,
         status: (*status).clone(),
         schema: (*schema).clone(),

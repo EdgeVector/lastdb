@@ -8,6 +8,11 @@ use zeroize::Zeroizing;
 
 #[path = "cloud_cmds/account.rs"]
 mod account;
+#[path = "cloud_cmds/preference.rs"]
+mod preference;
+pub(crate) use preference::deletion_warning;
+#[path = "cloud_cmds/databases.rs"]
+mod databases;
 #[path = "cloud_cmds/dev_key_cmds.rs"]
 mod dev_key_cmds;
 #[path = "cloud_cmds/dev_keys.rs"]
@@ -26,12 +31,14 @@ pub(crate) use dev_keys::{
     check_publishing_account, issue_bound_developer_key, list_developer_keys_for_home,
     normalize_developer_key_prefix, revoke_developer_key_for_home, with_publishing_credential,
 };
-pub(crate) use earnings::{developer_bill_credit, developer_earnings};
+pub(crate) use earnings::{
+    developer_bill_credit, developer_earnings, developer_payout, developer_payout_setup,
+};
 
 /// The longest a `--wait` snapshot or sweep waits. A large store uploads for a while.
 const SNAPSHOT_WAIT: Duration = Duration::from_secs(1800);
 
-/// One kind of request that `/api/v1/backup/snapshot` queues for the sync loop.
+/// One kind of request that `/api/v2/backup/snapshot` queues for the sync loop.
 struct Queued {
     /// True for a sweep (`"sweep": true` in the body), false for a snapshot.
     sweep: bool,
@@ -124,7 +131,7 @@ fn queue(
         println!("{}", kind.queued);
         return Ok(());
     }
-    wait_for(&socket, &reply.nonce, &reply.database_id, kind)
+    wait_for(&socket, &reply.nonce, &reply.database, kind)
 }
 
 /// Wait until the daemon answered the request `nonce` of the database `database_id`, then print

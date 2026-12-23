@@ -115,15 +115,11 @@ impl ApiError {
         self.error.code
     }
 
-    /// The same request can pass later ([`RETRYABLE_CODES`]). A code this build does not know
-    /// ([`ErrorCode::Unknown`]) is retryable only as a 503 with `Retry-After`
-    /// ([`ErrorCode::retry_unknown`], `x-lastdb-retry-unknown`).
+    /// The same request can pass later: the refusal's own `retryable`, also for a code this
+    /// build does not know ([`ErrorCode::Unknown`]).
     #[must_use]
     pub fn retryable(&self) -> bool {
-        if self.error.code == ErrorCode::Unknown {
-            return ErrorCode::retry_unknown(self.status, self.retry_after.is_some());
-        }
-        RETRYABLE_CODES.contains(&self.error.code)
+        self.error.retryable
     }
 
 @@CODE_METHODS@@
@@ -216,10 +212,10 @@ impl std::error::Error for Error {}
 pub struct Retry {
     /// Runs in all, the first one included. 1 sends once.
     pub attempts: u32,
-    /// The wait before the second run when the node sent no `Retry-After`; it doubles on each
+    /// The wait before the second run when the node specified no delay. It doubles on each
     /// run, up to eight times.
     pub first_delay: Duration,
-    /// The longest `Retry-After` obeyed.
+    /// A longer wait returns the refusal without retrying early.
     pub max_wait: Duration,
 }
 
@@ -228,7 +224,7 @@ impl Retry {
     pub const DEFAULT: Self = Self {
         attempts: @@RETRY_ATTEMPTS@@,
         first_delay: Duration::from_millis(@@RETRY_DELAY_MS@@),
-        max_wait: Duration::from_secs(@@RETRY_MAX_WAIT@@),
+        max_wait: Duration::from_millis(@@RETRY_MAX_WAIT_MS@@),
     };
 
     /// Send once; never again.
@@ -237,13 +233,13 @@ impl Retry {
         ..Self::DEFAULT
     };
 
-    fn wait(self, run: u32, retry_after: Option<u64>) -> Duration {
-        retry_after.map_or_else(
-            || {
-                self.first_delay
-                    .saturating_mul(1u32 << run.saturating_sub(1).min(3))
-            },
-            |seconds| Duration::from_secs(seconds).min(self.max_wait),
+    fn wait_error(self, run: u32, error: &lastdb_api::Error, seconds: Option<u64>) -> Duration {
+        if let Some(ms) = error.retry_after_ms {
+            return Duration::from_millis(ms);
+        }
+        seconds.map_or_else(
+            || self.first_delay.saturating_mul(1u32 << run.saturating_sub(1).min(3)),
+            Duration::from_secs,
         )
     }
 }
@@ -336,16 +332,9 @@ fn parse<T: DeserializeOwned>(route: &RouteFacts, reply: &http::Response) -> Res
     })
 }
 
-/// The joined reply of a split list, as the route's reply type.
-fn retype<A: Serialize, B: DeserializeOwned>(route: &RouteFacts, joined: &A) -> Result<B> {
-    let bytes = body(joined)?;
-    serde_json::from_slice(&bytes).map_err(|error| {
-        Error::Unexpected(format!("{}: the joined reply: {error}", route.id))
-    })
-}
-
 fn refusal(route: &RouteFacts, reply: &http::Response) -> Result<ApiError> {
-    if !route.errors.contains(&"default") && !route.errors.contains(&reply.status.to_string().as_str()) {
+    let declared = route.errors.contains(&reply.status.to_string().as_str());
+    if !(400..600).contains(&reply.status) || (!declared && !route.errors.contains(&"default")) {
         return Err(Error::Unexpected(format!(
             "{} answered undeclared status {}", route.id, reply.status
         )));
@@ -359,10 +348,12 @@ fn refusal(route: &RouteFacts, reply: &http::Response) -> Result<ApiError> {
         ))
     })?;
     let expected = envelope.error.code.http_status();
-    // A code this build does not know (a newer node sent it) has no status to check.
+    // A code this build does not know (a newer node sent it) has no status to check. A known
+    // code on a status the route does not declare reads under `default` when the status is the
+    // code's own.
     if envelope.error.code != ErrorCode::Unknown && expected != reply.status {
         return Err(Error::Unexpected(format!(
-            "{} answered HTTP {} with error code {}, which maps to HTTP {expected}",
+            "{} answered HTTP {} with incompatible error code {} (HTTP {expected})",
             route.id,
             reply.status,
             envelope.error.code.as_str()
@@ -373,6 +364,11 @@ fn refusal(route: &RouteFacts, reply: &http::Response) -> Result<ApiError> {
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("retry-after"))
         .and_then(|(_, value)| value.trim().parse::<u64>().ok());
+    let retry_after = envelope
+        .error
+        .retry_after_ms
+        .map(|ms| ms.div_ceil(1000))
+        .or(retry_after);
     Ok(ApiError {
         status: reply.status,
         error: envelope.error,

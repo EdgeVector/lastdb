@@ -7,15 +7,16 @@ use std::sync::Arc;
 use crate::accept::StreamHead;
 use crate::creation::author_creation;
 use crate::entry::{DataBody, DeviceHead, GrantBody, SignedEntry, SnapshotBody};
-use crate::frame::{author_frame, Frame, FrameHeader};
+use crate::frame::{author_frame, Frame, FrameHeader, MAX_SEEN};
 use crate::frame_body::FrameBody;
 use crate::ids::{DatabaseId, EntryId, Hex32, NodeKey, StreamId};
 use crate::kinds::{Grantee, Role, StreamKind};
 use crate::unified::{entry_id, FrameError};
-use crate::versions::{needs_of, Version, THIS_BUILD};
+use crate::versions::{needs_of, FeatureLevel};
 
-/// Maximum causal heads [`AuthorCtx::cite`] attaches to an authored entry.
-pub const MAX_AUTHOR_SEEN: usize = 64;
+/// Maximum causal heads [`AuthorCtx::cite`] attaches to an authored entry: the most a frame may
+/// cite ([`MAX_SEEN`]), read and written.
+pub const MAX_AUTHOR_SEEN: usize = MAX_SEEN;
 
 /// Inputs shared by every author helper.
 #[derive(Clone, Debug)]
@@ -63,8 +64,7 @@ impl AuthorCtx {
     }
 
     /// The header of the next change of the stream, for a change that needs `needs`.
-    /// `written_by` is this build.
-    fn header(&self, needs: Version) -> FrameHeader {
+    fn header(&self, needs: FeatureLevel) -> FrameHeader {
         let (seq, prev, prev_time) = match self.stream_head {
             None => (1, EntryId::ZERO, 0),
             Some(h) => (h.seq + 1, h.entry_id, h.time),
@@ -81,24 +81,24 @@ impl AuthorCtx {
             stream: self.stream,
             seq,
             prev,
-            time,
+            time_ms: time,
             needs,
-            written_by: THIS_BUILD,
             seen,
         }
     }
 
     /// Sign one change at the next position of the stream and return its typed entry. Its
-    /// `needs` comes from the table of the contract, by its label: no caller passes one.
+    /// `needs` comes from the table of the contract, by the features its body uses: no caller
+    /// passes one.
     fn sign(&self, signing_key: &SigningKey, body: FrameBody) -> Result<SignedEntry, FrameError> {
-        let needs = needs_of(body.label());
+        let needs = needs_of(&body.features());
         self.sign_with(signing_key, needs, body)
     }
 
     fn sign_with(
         &self,
         signing_key: &SigningKey,
-        needs: Version,
+        needs: FeatureLevel,
         body: FrameBody,
     ) -> Result<SignedEntry, FrameError> {
         let header = self.header(needs);
@@ -110,7 +110,7 @@ impl AuthorCtx {
 /// The typed entry of a frame this process just signed. The frame is not verified again.
 fn typed(header: FrameHeader, body: FrameBody, bytes: Vec<u8>) -> Result<SignedEntry, FrameError> {
     let signature = bytes
-        .get(32..96)
+        .get(33..97)
         .and_then(|raw| <[u8; 64]>::try_from(raw).ok())
         .ok_or(FrameError::Short)?;
     let frame = Frame {
@@ -147,15 +147,17 @@ pub fn author_data(
 }
 
 /// Proof builds only: author a data entry as a newer LastDB would that puts a later addition
-/// in it. The label and the body are those of [`author_data`]; `needs` is this build's
-/// version, which is above the table value, so an older LastDB keeps the entry and waits at it.
+/// in it. The label and the body are those of [`author_data`]; `needs` is the level of the
+/// proof feature ([`crate::Feature::ProofFuture`]), above every release level, so a release
+/// keeps the entry and waits at it.
 #[cfg(feature = "proof-future-label")]
 pub fn author_data_as_newer(
     ctx: &AuthorCtx,
     signing_key: &SigningKey,
     body: DataBody,
 ) -> Result<SignedEntry, FrameError> {
-    ctx.sign_with(signing_key, THIS_BUILD, data_frame_body(body)?)
+    let needs = crate::versions::level_of(crate::versions::Feature::ProofFuture);
+    ctx.sign_with(signing_key, needs, data_frame_body(body)?)
 }
 
 /// The frame body of a direct or proposal data entry.
@@ -197,12 +199,14 @@ pub fn author_grant(
     ctx.sign(signing_key, FrameBody::Grant(body))
 }
 
-/// Author a heads attestation.
+/// Author a heads attestation. The heads are written ascending by stream; two heads of one
+/// stream are refused.
 pub fn author_heads(
     ctx: &AuthorCtx,
     signing_key: &SigningKey,
-    heads: Vec<DeviceHead>,
+    mut heads: Vec<DeviceHead>,
 ) -> Result<SignedEntry, FrameError> {
+    heads.sort_by_key(|head| head.stream);
     ctx.sign(signing_key, FrameBody::Heads(heads))
 }
 

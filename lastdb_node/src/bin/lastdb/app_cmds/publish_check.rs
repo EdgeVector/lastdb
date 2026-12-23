@@ -183,7 +183,7 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
         Ok(plan) => {
             canonical = String::from_utf8_lossy(&plan.statement).into_owned();
             listing = RawValue::from_string(canonical.clone()).ok();
-            listing_sig = plan.payload.publisher_sig.clone();
+            listing_sig = plan.payload.request.publisher_sig.clone();
             let tarball = steps.step(
                 "source_tarball",
                 prepare_tarball(&args.manifest, &plan.payload),

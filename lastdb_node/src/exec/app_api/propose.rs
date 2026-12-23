@@ -18,10 +18,7 @@ use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 use crate::log_sync::{ContributionError, WritePath};
 use lastdb_api::limits::headers::IDEMPOTENCY_KEY;
 use lastdb_api::write::StatusPending;
-use lastdb_api::{
-    ErrorCode, ErrorDetail, ErrorDetailRuleRefusal, RuleRefusalCode, WriteItem, WritePending,
-    WriteReply,
-};
+use lastdb_api::{ErrorCode, WriteItem, WritePending, WriteReply};
 
 const NO_PERMISSION: &str = "this node holds no permission to write in this database";
 const ONE_MUTATION: &str = "this node may only propose changes to this database, and a \
@@ -44,7 +41,7 @@ impl Pending {
         let payload = WriteReply::Pending(WritePending {
             status: StatusPending,
             mutation_id: self.mutation_id.to_string(),
-            submission_sequence: self.sequence,
+            submission_seq: self.sequence,
         });
         let mut response = json_ok(&payload);
         if response.status == 200 {
@@ -183,23 +180,13 @@ fn contribution_error(error: &ContributionError) -> HostError {
         ContributionError::Invalid => HostError::new(ErrorCode::InvalidRequest, message),
         ContributionError::Conflict => HostError::new(ErrorCode::Conflict, message),
         ContributionError::NeedsUpgrade => HostError::new(ErrorCode::NeedsUpgrade, message),
-        ContributionError::NotCreator => rule_refusal(RuleRefusalCode::NotRecordCreator, message),
-        ContributionError::ExpectedState => {
-            rule_refusal(RuleRefusalCode::ExpectedStateMismatch, message)
-        }
+        ContributionError::NotCreator => rule_refusal(ErrorCode::NotRecordCreator, message),
+        ContributionError::ExpectedState => rule_refusal(ErrorCode::ExpectedStateMismatch, message),
     }
 }
 
 /// The member's device ran the owner's record rule on its own proposal and refused it.
 /// Nothing was signed, so nothing waits and nothing is sent.
-fn rule_refusal(code: RuleRefusalCode, message: String) -> HostError {
-    let wire = match code {
-        RuleRefusalCode::NotRecordCreator => ErrorCode::NotRecordCreator,
-        RuleRefusalCode::ExpectedStateMismatch => ErrorCode::ExpectedStateMismatch,
-    };
-    let detail = ErrorDetail::RuleRefusal(ErrorDetailRuleRefusal {
-        error: code,
-        message: message.clone(),
-    });
-    HostError::new(wire, message).with_detail(detail)
+fn rule_refusal(code: ErrorCode, message: String) -> HostError {
+    HostError::new(code, message)
 }

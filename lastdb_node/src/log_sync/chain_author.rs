@@ -156,7 +156,7 @@ pub(super) async fn author_owner_rows(
             ctx.cite(*hash, *time);
         }
         let entry = build(ctx).map_err(|error| fail(error, "entry build failed"))?;
-        if entry.header().time != order {
+        if entry.header().time_ms != order {
             return Err(fail(
                 ChainError::Unconfirmed,
                 "the entry's order value is not the one the store gave",

@@ -70,25 +70,28 @@ fn draft(schema: &DatabasesSchema) -> Result<Draft, String> {
             schema.fields.len()
         ));
     }
-    Ok(Draft {
-        fields: schema.fields.clone(),
-        types: schema
-            .field_types
-            .iter()
-            .map(|(name, kind)| Ok((name.clone(), kind.clone().try_into()?)))
-            .collect::<Result<_, String>>()?,
-        descriptions: schema
-            .field_descriptions
-            .iter()
-            .map(|(name, text)| (name.clone(), text.clone()))
-            .collect(),
-        versions: schema
-            .field_versions
-            .iter()
-            .map(|(name, version)| (name.clone(), *version))
-            .collect(),
-        classified: schema.field_classifications.keys().cloned().collect(),
-    })
+    let mut draft = Draft {
+        fields: schema.fields.keys().cloned().collect(),
+        types: HashMap::new(),
+        descriptions: HashMap::new(),
+        versions: HashMap::new(),
+        classified: BTreeSet::new(),
+    };
+    for (name, field) in &schema.fields {
+        draft
+            .types
+            .insert(name.clone(), field.field_type.clone().try_into()?);
+        if let Some(text) = &field.description {
+            draft.descriptions.insert(name.clone(), text.clone());
+        }
+        if let Some(version) = field.version {
+            draft.versions.insert(name.clone(), version);
+        }
+        if !field.classifications.is_empty() {
+            draft.classified.insert(name.clone());
+        }
+    }
+    Ok(draft)
 }
 
 fn finding(

@@ -219,10 +219,7 @@ fn review_document(
         }
     }
     if machine_readable {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&reports).map_err(|error| error.to_string())?
-        );
+        crate::uds_client::print_items(&reports);
     } else if schemas.is_empty() {
         println!("This app declares no schemas.");
     }

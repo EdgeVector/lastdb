@@ -14,7 +14,7 @@ proof follows the People "direct" recipe:
 5. At `submit`, B's own device refuses its replace of A's record, and A's a stale
    change; A's own is `published`. A short `write` grant then lets B apply one
    direct replace; that grant ends before later proposal steps (`shared_proof_rule.py`).
-6. A second publisher device joins by `database_id`. A keyed create is born and retries to one id.
+6. A second publisher device joins by `database`. A keyed create is born and retries to one id.
    Both publisher devices then create one key at the same time, before either sees the
    other's write. Every node ends with one record and the same creator, whatever the order
    in which the two entries reached it. The two devices share the publisher key, so the
@@ -97,6 +97,9 @@ class Member:
         metrics_file = os.environ.get("LASTDB_RELAY_HTTP_METRICS_FILE")
         if metrics_file:
             environment["LASTDB_RELAY_HTTP_METRICS_FILE"] = metrics_file
+        hosted_log_put = os.environ.get("LASTDB_HOSTED_LOG_PUT")
+        if hosted_log_put:
+            environment["LASTDB_HOSTED_LOG_PUT"] = hosted_log_put
         self.node = Node(Path(args.daemon), args.revision, out, environment=environment,
                          version_marker=getattr(args, "version_marker", None))
         self.sock = Path(self.node.socket).with_name("apps.sock")
@@ -133,12 +136,13 @@ class Member:
 
     def write(self, op, key, record, expected, mid):
         """The plain write call for one record, under the id `mid`. `expected` names the revision."""
-        item = {"database": self.db, "schema": SCHEMA, "op": op, "key": {"hash": key}}
+        item = {"schema": SCHEMA, "op": op, "key": {"hash": key}}
         if record is not None:
             item["record"] = record
         if expected.get("type") == "revision":
             item["revision"] = expected["revision"]
-        return self.post("/app/write", {"mutations": [item]}, extra_headers={"Idempotency-Key": mid})
+        return self.post("/app/write", {"database": self.db, "mutations": [item]},
+                         extra_headers={"Idempotency-Key": mid})
 
     def propose(self, op, key, record, expected):
         """A write by a node that may only propose: it waits (`pending`). The id of the proposal."""
@@ -165,9 +169,9 @@ def relay_entries(relay_data, database_id):
     paths = sorted(Path(relay_data).rglob("*")) if relay_data and database_id else []
     entries = [entry for path in paths if path.is_file() and database_id in str(path)
                for entry in iter_entries(path.read_bytes())]
-    return ["  {} seq={} signer={:.8} stream={:.8} time={}".format(
+    return ["  {} seq={} signer={:.8} stream={:.8} time_ms={}".format(
         entry.get("kind"), entry.get("seq"), str(entry.get("signer")), str(entry.get("stream")),
-        entry.get("time")) for entry in entries] or ["  (none)"]
+        entry.get("time_ms")) for entry in entries] or ["  (none)"]
 
 
 def dump(members, proposals, relay_data=None):
@@ -232,7 +236,7 @@ def prove_keyed_create(pub, schema):
     require((pub.node.home / "log-sync" / keyed / "creation.json").is_file(), "a keyed create must mint a creation")
     pub.act(action="declare_schema", database=keyed, schema=schema)
     item = v1.create_item(SCHEMA, {"hash": "keyed"}, {"id": "keyed", "note": "keyed"}, database=keyed)
-    status, reply = pub.post("/app/write", {"mutations": [item]})
+    status, reply = pub.post("/app/write", v1.contract.write_request([item]))
     require(status == 200, f"keyed database write: HTTP {status} {reply!r}")
     print(f"keyed create: retry returned {keyed[:12]}..., born, declared and written", flush=True)
     return keyed
@@ -247,7 +251,7 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     pub.act(action="declare_schema", database=pub.db, schema=schema)
     keyed = prove_keyed_create(pub, schema)
     seed = v1.create_item(SCHEMA, {"hash": "seed"}, {"id": "seed", "note": "seed"}, database=pub.db)
-    status, reply = pub.post("/app/write", {"mutations": [seed]})
+    status, reply = pub.post("/app/write", v1.contract.write_request([seed]))
     require(status == 200, f"seed write: HTTP {status} {reply!r}")
     enroll_publisher(pub)
     link = pub.act(action="share_link", database=pub.db)["link"]
@@ -302,21 +306,21 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     require(pub2.key == pub.key, "second publisher device must share the publisher node key")
     enroll_publisher(pub2)
     pub2.db = pub.db
-    pub2.act(action="create", name="circles", database_id=pub.db)
+    pub2.act(action="create", name="circles", database=pub.db)
     require(not (pub2.node.home / "log-sync" / pub.db / "creation.json").exists(),
             "second publisher device must not mint a local creation.json")
     converge((pub2,), "seed", "seed", pub.key, pub.key)
     converge((pub2,), "k1", "a2", a.key, a.key)
     converge((pub2,), "k2", note, winner.key, winner.key)
     p1 = v1.create_item(SCHEMA, {"hash": "p1"}, {"id": "p1", "note": "from-pub1"}, database=pub.db)
-    status, reply = pub.post("/app/write", {"mutations": [p1]})
+    status, reply = pub.post("/app/write", v1.contract.write_request([p1]))
     require(status == 200, f"pub1 write: HTTP {status} {reply!r}")
     converge((pub2,), "p1", "from-pub1", pub.key, pub.key)
     p1_row = pub2.row("p1")
     p1_rep = v1.replace_item(SCHEMA, {"hash": "p1"}, {"id": "p1", "note": "from-pub2-replace"},
                              p1_row["revision"], database=pub.db)
     p2_new = v1.create_item(SCHEMA, {"hash": "p2"}, {"id": "p2", "note": "from-pub2"}, database=pub.db)
-    status, reply = pub2.post("/app/write", {"mutations": [p1_rep, p2_new]})
+    status, reply = pub2.post("/app/write", v1.contract.write_request([p1_rep, p2_new]))
     require(status == 200, f"pub2 write: HTTP {status} {reply!r}")
     converge(all_nodes, "p2", "from-pub2", pub.key, pub.key)
     converge(all_nodes, "p1", "from-pub2-replace", pub.key, pub.key)

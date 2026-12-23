@@ -22,7 +22,7 @@ pub fn check_shared_record_size(
     let fields: BTreeMap<String, Value> =
         fields.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     let stamp: RecordStamp = serde_json::from_str(
-        r#"{"authored_at_ms":18446744073709551615,"position":{"source_stream":"ffffffff-ffff-4fff-8fff-ffffffffffff","sequence":18446744073709551615}}"#,
+        r#"{"time_ms":18446744073709551615,"position":{"source_stream":"ffffffff-ffff-4fff-8fff-ffffffffffff","seq":18446744073709551615}}"#,
     )
     .map_err(|e| SchemaError::InvalidData(e.to_string()))?;
     let replacement = RecordReplacement {

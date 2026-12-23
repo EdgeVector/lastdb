@@ -4,8 +4,9 @@ use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
 use mutation_log::{DataBody, EntryHeader, NodeKey, SealOpener};
 
 use super::super::body::{self, Change};
-use super::super::{apply, hold, Ctx};
+use super::super::{apply, Ctx};
 use super::file::{self, invalid_file_reason};
+use super::gap::ReadFailure;
 use super::{pause, Cursor};
 use crate::log_sync::relay::RelayClient;
 use crate::profile::private_fs as disk;
@@ -46,13 +47,13 @@ async fn open_direct_change(
         pause(ctx, cursor, "a payload does not open").await?;
         return Ok(Opened::Paused);
     };
+    if let Some(what) = body::not_understood(&plain) {
+        return Ok(Opened::NotUnderstood(what));
+    }
     let Ok(accepted) = body::parse(&plain) else {
         pause(ctx, cursor, "a payload is not an accepted write").await?;
         return Ok(Opened::Paused);
     };
-    if let Some(kind) = body::unknown_kind(&accepted) {
-        return Ok(Opened::NotUnderstood(hold::named_kind(kind)));
-    }
     let Ok(mut change) = body::classify(&accepted) else {
         pause(ctx, cursor, "a payload is not a valid change").await?;
         return Ok(Opened::Paused);
@@ -80,13 +81,13 @@ async fn open_direct_change(
 /// Open and apply a direct data entry.
 pub(super) async fn apply_data(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
+    client: Option<&RelayClient>,
     cursor: &mut Cursor,
     (header, data, proposer): (&EntryHeader, &DataBody, Option<NodeKey>),
     next: &ReplayStreamHead,
     (rows, earlier_paused): (&[LogRow], bool),
-) -> Result<DataStep, String> {
-    let change = match open_direct_change(ctx, cursor, header, data, proposer).await? {
+) -> Result<DataStep, ReadFailure> {
+    let mut change = match open_direct_change(ctx, cursor, header, data, proposer).await? {
         Opened::Change(change) => change,
         Opened::Paused => return Ok(DataStep::Stopped),
         Opened::NotUnderstood(kind) => return Ok(DataStep::NotUnderstood(kind)),
@@ -107,10 +108,11 @@ pub(super) async fn apply_data(
             return Ok(DataStep::Wait);
         }
     }
-    let blob = match file::fetch(ctx, client, cursor, header, data, &change).await? {
+    let blob = match file::fetch(ctx, client, cursor, header, data, &mut change).await? {
         file::FetchedFile::Ready(blob) => blob,
         file::FetchedFile::InvalidEntry(reason) => {
-            return pause(ctx, cursor, reason).await.map(|()| DataStep::Stopped);
+            pause(ctx, cursor, reason).await?;
+            return Ok(DataStep::Stopped);
         }
         file::FetchedFile::MissingBlob => {
             tracing::warn!(
@@ -143,7 +145,8 @@ pub(super) async fn apply_data(
     match outcome? {
         apply::ApplyOutcome::Applied => Ok(DataStep::Applied),
         apply::ApplyOutcome::InvalidEntry(reason) => {
-            pause(ctx, cursor, reason).await.map(|()| DataStep::Stopped)
+            pause(ctx, cursor, reason).await?;
+            Ok(DataStep::Stopped)
         }
         apply::ApplyOutcome::MissingSchema => {
             tracing::warn!(

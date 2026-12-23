@@ -1,17 +1,17 @@
 //! Owner-only admin, storage maintenance, schema-retention, and isolated system-seed routes.
 //!
 //! Each route acts on the store of the database the request runs in (`Host::records`):
-//! the one `/api/v1/databases/{id}/...` names, or the default database when the path names none.
+//! the one the request's `database` member names, or the default database when it names none.
 
 use fold_db::access::AccessContext;
 use fold_db::schema::types::DeclarativeSchemaDefinition;
 use fold_db::schema::SchemaRetentionPolicy;
 use lastdb_api::{
     AdminShedReply, DbCleanupReply, DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply,
-    DbNativeStatusReply, DbNativeStatusRequest, DbSchemaRetentionAction,
-    DbSchemaRetentionPartitionsReply, DbSchemaRetentionPolicyReply, DbSchemaRetentionReply,
-    DbSchemaRetentionRequest, DbSchemasReply, DeleteLedgerBody, DeleteLedgerQuery, Error,
-    SeedSystemSchemaReply, SeedSystemSchemaRequest, ShedOutcome,
+    DbSchemaRetentionAction, DbSchemaRetentionPartitionsReply, DbSchemaRetentionPolicyReply,
+    DbSchemaRetentionReply, DbSchemaRetentionRequest, DbSchemasReply, DbStorageReply,
+    DbStorageRequest, DeleteLedgerBody, DeleteLedgerQuery, Error, SeedSystemSchemaReply,
+    SeedSystemSchemaRequest, ShedOutcome,
 };
 
 use super::reply::{map_host_err, HostError};
@@ -24,7 +24,7 @@ pub(super) fn require_owner(ctx: &AccessContext, msg: &'static str) -> Result<()
         .ok_or_else(|| HostError::new(lastdb_api::ErrorCode::PermissionDenied, msg))
 }
 
-pub(super) async fn admin_shed(ctx: &AccessContext, host: &Host) -> Result<AdminShedReply, Error> {
+pub(super) async fn admin_shed(host: &Host) -> Result<AdminShedReply, Error> {
     let store = host.records().map_err(HostError::from)?;
     let rt = store.db_ops().native_runtime();
     let flush_err = rt.flush_native().await.err().map(|e| e.to_string());
@@ -33,8 +33,6 @@ pub(super) async fn admin_shed(ctx: &AccessContext, host: &Host) -> Result<Admin
         Err(e) => (false, 0, Some(e.to_string())),
     };
     Ok(AdminShedReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         shed: ShedOutcome {
             target_met,
             records_purged,
@@ -43,7 +41,7 @@ pub(super) async fn admin_shed(ctx: &AccessContext, host: &Host) -> Result<Admin
     })
 }
 
-pub(super) async fn db_schemas(ctx: &AccessContext, host: &Host) -> Result<DbSchemasReply, Error> {
+pub(super) async fn db_schemas(host: &Host) -> Result<DbSchemasReply, Error> {
     let report = host
         .records()
         .map_err(HostError::from)?
@@ -57,13 +55,11 @@ pub(super) async fn db_schemas(ctx: &AccessContext, host: &Host) -> Result<DbSch
             )
         })?;
     Ok(DbSchemasReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         schema_storage: store_contract::schema_storage_report(report),
     })
 }
 
-/// `GET /api/v1/db/cleanup`: the state of the native cleanup.
+/// `GET /api/v2/db/cleanup`: the state of the native cleanup.
 pub(super) fn db_cleanup_status(ctx: &AccessContext, host: &Host) -> Result<DbCleanupReply, Error> {
     require_owner(ctx, "native cleanup is owner-only")?;
     let rt = host
@@ -72,13 +68,11 @@ pub(super) fn db_cleanup_status(ctx: &AccessContext, host: &Host) -> Result<DbCl
         .db_ops()
         .native_runtime();
     Ok(DbCleanupReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         cleanup: store_contract::cleanup_status(rt.status_cleanup()),
     })
 }
 
-/// `POST /api/v1/db/cleanup`: request a native cleanup.
+/// `POST /api/v2/db/cleanup`: request a native cleanup.
 pub(super) async fn db_cleanup_request(
     request: DbCleanupRequest,
     ctx: &AccessContext,
@@ -106,8 +100,6 @@ pub(super) async fn db_cleanup_request(
         .await
         .map_err(|e| map_host_err("native cleanup request failed", e.into()))?;
     Ok(DbCleanupReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         cleanup: store_contract::cleanup_status(cleanup),
     })
 }
@@ -128,18 +120,16 @@ pub(super) async fn db_flush(ctx: &AccessContext, host: &Host) -> Result<DbFlush
             )
         })?;
     Ok(DbFlushReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         durable: true,
         native_flush: store_contract::native_flush(&r),
     })
 }
 
 pub(super) async fn db_native_status(
-    request: DbNativeStatusRequest,
+    request: DbStorageRequest,
     ctx: &AccessContext,
     host: &Host,
-) -> Result<DbNativeStatusReply, Error> {
+) -> Result<DbStorageReply, Error> {
     require_owner(ctx, "the native status route is owner-only")?;
     let rt = host
         .records()
@@ -158,9 +148,7 @@ pub(super) async fn db_native_status(
             storage_diagnostics = Some(store_contract::storage_diagnostics(&r));
         }
     }
-    Ok(DbNativeStatusReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
+    Ok(DbStorageReply {
         native_disk: store_contract::native_disk(rt.status_native()),
         storage_diagnostics,
     })
@@ -168,7 +156,6 @@ pub(super) async fn db_native_status(
 
 pub(super) async fn db_delete_ledger(
     query: DeleteLedgerQuery,
-    ctx: &AccessContext,
     host: &Host,
 ) -> Result<DbDeleteLedgerReply, Error> {
     let limit = query.limit.unwrap_or(0);
@@ -190,8 +177,6 @@ pub(super) async fn db_delete_ledger(
         .map(store_contract::delete_ledger_entry)
         .collect();
     Ok(DbDeleteLedgerReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         delete_ledger: DeleteLedgerBody {
             count: entries.len(),
             entries,
@@ -207,15 +192,15 @@ fn check_clear_expiry(
     let Some(res) = SchemaRetentionPolicy::after_operator_clear(prev) else {
         return Ok(false);
     };
-    if res.ttl_seconds >= op.ttl_seconds {
+    if res.ttl_ms >= op.ttl_ms {
         return Ok(false);
     }
     if !confirm {
         return Err(HostError::new(
             lastdb_api::ErrorCode::Conflict,
             format!(
-                "clearing the operator policy of {}s puts the manifest TTL of {}s in force. existing_records_may_expire: every record older than {}s is deleted for good, a Range schema's at the next sweep.",
-                op.ttl_seconds, res.ttl_seconds, res.ttl_seconds
+                "clearing the operator policy of {} ms puts the manifest TTL of {} ms in force. existing_records_may_expire: every record older than {} ms is deleted for good, a Range schema's at the next sweep.",
+                op.ttl_ms, res.ttl_ms, res.ttl_ms
             ),
         ));
     }
@@ -252,8 +237,6 @@ pub(super) async fn db_retention(
             .map_err(ret_err)?;
         return Ok(DbSchemaRetentionReply::Partitions(
             DbSchemaRetentionPartitionsReply {
-                ok: true,
-                user_hash: ctx.user_id.clone(),
                 schema: b.schema,
                 observed_hash_partitions,
                 next_cursor,
@@ -268,16 +251,16 @@ pub(super) async fn db_retention(
     let policy = match b.action {
         DbSchemaRetentionAction::Get | DbSchemaRetentionAction::Partitions => prev,
         DbSchemaRetentionAction::Set => {
-            let ttl_seconds = b.ttl_seconds.ok_or_else(|| {
+            let ttl_ms = b.ttl_ms.ok_or_else(|| {
                 HostError::new(
                     lastdb_api::ErrorCode::InvalidRequest,
-                    "ttl_seconds is required for set",
+                    "ttl_ms is required for set",
                 )
             })?;
             store
                 .set_schema_retention_policy(
                     &b.schema,
-                    SchemaRetentionPolicy::operator(ttl_seconds, b.hash_partitions),
+                    SchemaRetentionPolicy::operator(ttl_ms, b.hash_partitions),
                 )
                 .await
                 .map_err(ret_err)?;
@@ -301,8 +284,6 @@ pub(super) async fn db_retention(
     let retention_policy = policy.map(store_contract::retention_policy);
     Ok(DbSchemaRetentionReply::Policy(
         DbSchemaRetentionPolicyReply {
-            ok: true,
-            user_hash: ctx.user_id.clone(),
             anchor: b.schema.clone(),
             schema: b.schema,
             retention_policy,
@@ -313,7 +294,6 @@ pub(super) async fn db_retention(
 
 pub(super) async fn seed_system(
     request: SeedSystemSchemaRequest,
-    ctx: &AccessContext,
     host: &Host,
 ) -> Result<SeedSystemSchemaReply, Error> {
     if !request.isolated_copy || !fold_db::env_flag::var_truthy("LASTDB_ISOLATED_COPY") {
@@ -345,8 +325,6 @@ pub(super) async fn seed_system(
         .map_err(|e| map_host_err("system seed setup failed", e.into()))?;
     crate::log_sync::wake_loop(&host.active_database_id());
     Ok(SeedSystemSchemaReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         system_seed_schema: name,
         source: lastdb_api::owner::SeedSourceSystem,
     })

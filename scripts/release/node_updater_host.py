@@ -10,7 +10,6 @@ import sys
 import tempfile
 import time
 
-from launchd_labels import label_for
 from node_updater_cleanup import OwnedCleanup
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -54,83 +53,173 @@ int main(int argc, char **argv) {
 
 # ---------------------------------------------------------------- the node
 
+def _unique(paths):
+    seen = set()
+    return [path for path in paths if path not in seen and not seen.add(path)]
+
+
+def _owner_path_candidates(path):
+    """Owner paths to try, newest first: versioned current, alias, then pre-rename forms."""
+    current = _contract().current_path(path)
+    alias = app_namespace.alias_form(current)
+    previous = app_namespace.previous_owner_path(path)
+    paths = [current, alias]
+    if previous != alias:
+        paths.extend([_contract().current_path(previous), previous])
+    return _unique(paths)
+
+
+def _app_path_candidates(path, app_api_version):
+    """App paths to try, newest first: versioned current, `/app/...`, then pre-`/app` legacy."""
+    current = _contract().current_path(path)
+    return _unique([current, app_namespace.alias_form(current),
+                    app_namespace.wire_path(path, app_api_version)])
+
+
+def _exchange(sock, method, candidates, body):
+    """Send along `candidates` until one is not a 404.
+
+    Older builds answer a missing path as plain `Not Found`; current builds use the JSON
+    unknown-route envelope. Either way the path is absent, so try the next form.
+    """
+    status, raw, wire_path = None, None, None
+    for wire_path in candidates:
+        status, raw, _, _, _ = send_unix_request(
+            sock, method, wire_path, body,
+            {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"},
+            timeout=60, contract_check=False,
+        )
+        if status != 404:
+            return wire_path, status, raw
+    return wire_path, status, raw
+
+
 def call(sock, path, body=None):
-    """One owner-socket call; the request and the reply are checked against the contract."""
+    """One owner-socket call; the request and the reply are checked against the contract. A
+    released build below app API 6 gets its own forms, unchecked: its version decides, never a
+    refusal. Paths try the versioned contract route first, then the forms older builds serve."""
     method = "GET" if body is None else "POST"
-    wire_path = path
+    app_api_version, _ = _version(sock)
+    released = app_api_version < app_namespace.BATCH_APP_API
     operation = None
-    contract = _contract()
     if path.startswith(app_namespace.CURRENT):
-        operation = contract.operation_for(method, path)
-        contract.check_request(operation, body)
-        app_api_version = _app_api_version(sock)
-        wire_path = app_namespace.wire_path(path, app_api_version)
-    status, raw, _, _, _ = send_unix_request(
-        sock, method, wire_path, body,
-        {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"},
-        timeout=60, contract_check=operation is None,
-    )
+        if released:
+            body = app_namespace.previous_form(path, body, app_api_version)
+        else:
+            operation = _contract().operation_for(method, path)
+            _contract().check_request(operation, body)
+        candidates = _app_path_candidates(path, app_api_version)
+    else:
+        if not released:
+            operation = _contract().operation_for(method, path)
+            _contract().check_request(operation, body)
+        candidates = _owner_path_candidates(path)
+    wire_path, status, raw = _exchange(sock, method, candidates, body)
     require(status == 200, f"{wire_path}: HTTP {status}: {raw[:300]!r}")
     reply = json.loads(raw) if raw else {}
-    if operation is not None:
-        contract.check_reply(operation, status, reply, body)
+    if operation is not None and wire_path == candidates[0]:
+        _contract().check_reply(operation, status, reply, body)
     return reply
 
 
-def _app_api_version(sock):
+def _version(sock):
     # An upgrade or rollback replaces the daemon behind the same socket.
     # The pinned pre-strict writer has an older VersionReply (including a
     # capabilities map). Read its discriminator before selecting the contract.
-    status, raw, _, _, _ = send_unix_request(
-        sock, "GET", "/api/version", headers={"X-LastDB-Client": "node-updater-proof"},
-        timeout=60, contract_check=False)
-    require(status == 200, f"/api/version: HTTP {status}: {raw[:300]!r}")
+    path, status, raw = _exchange(
+        sock, "GET",
+        _unique([_contract().current_path("/api/version"), "/api/version"]),
+        None)
+    require(status == 200, f"{path}: HTTP {status}: {raw[:300]!r}")
     reply = json.loads(raw)
     version = reply.get("app_api_version")
     require(type(version) is int and version > 0, "missing or invalid app API version")
-    if version >= app_namespace.FIRST_CURRENT:
+    if version >= app_namespace.FIRST_CURRENT and path == _contract().current_path("/api/version"):
         _contract().check_exchange("GET", "/api/version", None, status, raw)
-    return version
+    return version, reply.get("build")
 
 
-def seed_and_write(sock, value):
-    fields = ["id", "note"]
-    schema = {
+def _seed_old_list(sock, fields):
+    """Seed with the pre-map list form (unchecked). Uses owner path candidates so a versioned
+    previous nightly still receives the request."""
+    old_form = {
         "name": SCHEMA, "descriptive_name": SCHEMA, "schema_type": "Hash",
         "record_keys": {"primary": {"kind": "hash"}},
         "fields": fields, "field_types": {f: "String" for f in fields},
         "field_descriptions": {f: "Updater proof " + f for f in fields}, "field_versions": {f: 1 for f in fields},
     }
-    call(sock, "/api/schemas/seed-system", {"isolated_copy": True, "schema": schema})
+    wire_path, status, raw = _exchange(
+        sock, "POST", _owner_path_candidates("/api/schemas/seed-system"),
+        {"isolated_copy": True, "schema": old_form},
+    )
+    require(
+        status == 200,
+        f"{wire_path} refused the old list form: HTTP {status}: {raw[:300]!r}",
+    )
+
+
+def _seed_schema(sock):
+    """Select the declaration from the signed build before sending any seed."""
+    fields = ["id", "note"]
+    form = app_namespace.schema_form(*_version(sock))
+    if form == "list":
+        _seed_old_list(sock, fields)
+        return
+    schema = {
+        "name": SCHEMA, "descriptive_name": SCHEMA, "record_keys": {"primary": {"kind": "hash"}},
+        "fields": {f: {"type": "string", "description": "Updater proof " + f, "version": 1} for f in fields},
+    }
+    body = {"isolated_copy": True, "schema": schema}
+    if form == "pascal_map":
+        for field in schema["fields"].values():
+            field["type"] = "String"
+        path, status, raw = _exchange(sock, "POST", _owner_path_candidates("/api/schemas/seed-system"), body)
+        require(status == 200, f"{path} refused the previous declaration: HTTP {status}: {raw[:300]!r}")
+        return
+    call(sock, "/api/schemas/seed-system", body)
+
+
+def seed_and_write(sock, value):
+    _seed_schema(sock)
     reply = call(sock, "/app/write", {"mutations": [
         {"schema": SCHEMA, "op": "create", "key": {"hash": KEY}, "record": {"id": KEY, "note": value}}]})
     require(reply.get("written") == 1, f"the known record was not written: {reply!r}")
 
 
 def read_record(sock):
-    reply = call(sock, "/app/read", {"reads": [{"schema": SCHEMA, "key": {"hash": KEY}}]})
+    reply = call(sock, "/app/read", {"reads": [{"kind": "key", "schema": SCHEMA, "key": {"hash": KEY}}]})
     records = reply["results"][0]["records"]
     require(len(records) == 1, f"the known record reads as {records!r}")
     return records[0]["record"]
 
 
-def running_build(sock):
-    return call(sock, "/api/system/boot-identity")["build"].split()[0]
+def running_build(sock, *, legacy=False):
+    # A previously listed daemon may use the older BootReply within app API 6.
+    # VersionReply identifies that daemon using the same build string. Keep
+    # boot validation for the build under test.
+    path = "/api/version" if legacy else "/api/system/boot"
+    return call(sock, path)["build"].split()[0]
 
 
 class Host:
-    def __init__(self):
+    def __init__(self, *, default_home=False):
         require(os.environ.get("GITHUB_ACTIONS") == "true", "the updater operation runs only in CI")
         require(sys.platform == "darwin", "the updater proof runs on macOS, the one release target")
-        self.owned_cleanup = OwnedCleanup()
         self.root = Path(tempfile.mkdtemp(prefix="lu-", dir="/tmp")).resolve()
-        self.home = self.root / "home"
+        try:
+            self.owned_cleanup = OwnedCleanup(self.root if default_home else None)
+        except BaseException:
+            self.root.rmdir()
+            raise
+        self.home = self.root / (".lastdb" if default_home else "home")
         self.owned_cleanup.bind(self.root, self.home)
         try:
             self.home.mkdir()
             keep_lastdb = ("LASTDB_DEV_ENVIRONMENTS_JSON", "LASTDB_DEV_ENVIRONMENTS_FILE")
             self.env = {k: v for k, v in os.environ.items()
                         if k in keep_lastdb or not k.startswith(("LASTDB", "FOLD"))}
+            if default_home:
+                self.env["HOME"] = str(self.root)
             # Registry reads also write a signed-list cache. Keep that real
             # client state inside the owned root, separate from the optional
             # poll job's HOME-based state directory.
@@ -227,7 +316,8 @@ class Host:
                     print(f"== {name}")
                     print("\n".join(path.read_text(errors="replace").splitlines()[-40:]))
             print("== home top level:", sorted(p.name for p in self.home.iterdir()) if self.home.is_dir() else "missing")
-            done = self.manager("/bin/launchctl", "print", f"gui/{os.getuid()}/{label_for(LABEL, self.home)}")
+            label = self.owned_cleanup.labels[LABEL][-1]
+            done = self.manager("/bin/launchctl", "print", f"gui/{os.getuid()}/{label}")
             print(f"== launchctl print: exit {done.returncode}; raw environment output omitted")
         except Exception as error:
             print(f"diagnostics unavailable: {type(error).__name__}; original failure retained")

@@ -1,14 +1,9 @@
 //! Install the newest snapshot of a database into a new home.
 //!
-//! A restore lists the owner's streams on the relay. When the snapshot stream has
-//! an entry, the newest one is read and checked (the relay keeps that one only): its signature is the owner's, it
-//! is on the snapshot stream of this database, and it cites the creation. The
-//! manifest it names is fetched and checked against the digest and length in the
-//! entry, and each file is fetched and checked against the digest and length in
-//! the manifest. The files go into the data directory of the new home while no
-//! store is open on it. The home itself is staged by the caller and published by
-//! one rename, so a kill at any point leaves no home at the destination or a
-//! complete one, never a mix.
+//! Check the owner's signed snapshot stream and creation citation, then verify the
+//! manifest and each download by digest and length. Version 1 installs both native
+//! stores. Version 2 installs the record store and rebuilds the file store from
+//! authenticated references. The caller publishes the staged home by one rename.
 //!
 //! After the store opens on the installed files, [`adopt`] gives it its own
 //! author stream and checks that its head rows are exactly the positions the
@@ -22,11 +17,11 @@ use app_identity_crypto::SigningKey;
 use fold_db::storage::disk_backup::accepted::OwnStream;
 use mutation_log::{DatabaseId, NodeKey, SnapshotThrough};
 
-use super::member_creation;
-use super::snapshot_entry::{read_verified_head, SnapshotStream};
+use super::snapshot_entry::{read_verified_head, SnapshotStream, VerifiedSnapshot};
 use super::snapshot_known::{self as known, Taken};
 use super::snapshot_manifest::{self as manifest, Manifest, MANIFEST_LIMIT};
 use super::Ctx;
+use super::{attachment_index, attachment_restore, member_creation};
 use crate::host::cloud_sync::SnapshotState;
 use crate::log_sync::device;
 use crate::log_sync::relay::RelayClient;
@@ -75,16 +70,15 @@ impl SnapshotBase {
     }
 }
 
-/// Fetch the newest snapshot of the database `database_id` of the node with `seed` and
-/// install its files into `home/databases/<id>/data`. The creation comes from the relay and is
-/// verified: signed by the database key, owned by this node's key. The caller compares its hash
-/// with the creation the database runs with ([`SnapshotBase::creation_entry_id`]). `None` when the relay holds no creation or no
-/// snapshot of it, and then nothing is written. The store of the database must not be open.
+/// Install the newest owned snapshot into an unopened store. The caller compares the
+/// verified [`SnapshotBase::creation_entry_id`] with its local creation. No creation
+/// or snapshot on the relay means `None` and no writes.
 pub(super) async fn install_newest_snapshot(
     home: &Path,
     seed: &[u8; 32],
     relay_url: &str,
     database_id: &str,
+    inventory: Option<&mut super::recovery_inventory::Inventory>,
 ) -> Result<Option<SnapshotBase>, String> {
     let signing_key = SigningKey::from_bytes(seed);
     let node_hex = NodeKey::from_bytes(signing_key.verifying_key().to_bytes()).to_hex();
@@ -104,9 +98,11 @@ pub(super) async fn install_newest_snapshot(
     };
     let snapshot_device = mutation_log::SNAPSHOT_STREAM;
     let snapshot_device_hex = snapshot_device.to_hex();
+    let content_key = crate::host::owned::content_encryption_key(seed, database_id)?;
     let stream = SnapshotStream {
         database_id,
         database,
+        content_key: &content_key,
         node_hex: &node_hex,
         signer: creation.header().signer,
         device: snapshot_device,
@@ -114,7 +110,14 @@ pub(super) async fn install_newest_snapshot(
         creation_entry_id: creation.id(),
     };
     let data = crate::host::owned::Tables::data_dir(home, database_id);
-    install_database_snapshot(&data, &stream, &client, &streams).await
+    install_with_inventory(
+        &data,
+        &stream,
+        &client,
+        &streams,
+        inventory.map(|out| (seed, out)),
+    )
+    .await
 }
 
 /// Install a verified database snapshot into a fresh directory. The caller selects
@@ -125,10 +128,33 @@ pub(super) async fn install_database_snapshot(
     client: &RelayClient,
     streams: &[crate::log_sync::relay::StreamHead],
 ) -> Result<Option<SnapshotBase>, String> {
+    install_with_inventory(data, stream, client, streams, None).await
+}
+
+async fn install_with_inventory(
+    data: &Path,
+    stream: &SnapshotStream<'_>,
+    client: &RelayClient,
+    streams: &[crate::log_sync::relay::StreamHead],
+    inventory: Option<(&[u8; 32], &mut super::recovery_inventory::Inventory)>,
+) -> Result<Option<SnapshotBase>, String> {
     // The relay keeps one snapshot: the newest. There is no older one to fall back to.
     let Some(verified) = read_verified_head(stream, client, streams).await? else {
         return Ok(None);
     };
+    install_verified(data, stream, client, verified, inventory)
+        .await
+        .map(Some)
+}
+
+/// Fetch exactly the snapshot whose signed positions were checked by the caller.
+pub(super) async fn install_verified(
+    data: &Path,
+    stream: &SnapshotStream<'_>,
+    client: &RelayClient,
+    verified: VerifiedSnapshot,
+    inventory: Option<(&[u8; 32], &mut super::recovery_inventory::Inventory)>,
+) -> Result<SnapshotBase, String> {
     let started = Instant::now();
     let manifest_blob_id = verified.body.manifest_blob_id.to_hex();
     let list = fetch_manifest(
@@ -138,6 +164,9 @@ pub(super) async fn install_database_snapshot(
         verified.body.manifest_bytes,
     )
     .await?;
+    if let Some((seed, out)) = inventory {
+        *out = super::recovery_inventory::discover(client, stream.database_id, seed, &list).await?;
+    }
     // A snapshot that does not fit is refused before anything is written.
     // The folder of the store does not exist yet: the nearest folder that does is on the same disk.
     let free = data
@@ -145,24 +174,24 @@ pub(super) async fn install_database_snapshot(
         .find(|folder| folder.exists())
         .and_then(|folder| rustix::fs::statvfs(folder).ok())
         .map(|vfs| vfs.f_bavail.saturating_mul(vfs.f_frsize));
-    if free.is_some_and(|free| free < list.bytes()) {
+    let (files, bytes) = attachment_restore::installed_size(client, &list);
+    if free.is_some_and(|free| free < bytes) {
         return Err(format!(
-            "not enough free disk space for the snapshot of this database: it holds {} bytes",
-            list.bytes()
+            "not enough free disk space for the snapshot of this database: it holds {bytes} bytes"
         ));
     }
     // Reserve the destination before installing files. Cleanup is confined to a directory
     // created by this attempt, even when another restore selected the same destination.
     manifest::reserve_destination(data)
         .map_err(|error| format!("reserve snapshot destination: {error}"))?;
-    if let Err(error) = install_files(client, stream.database_id, data, &list).await {
+    if let Err(error) = install_files(client, stream, data, &list).await {
         let _ = manifest::remove_tree(data);
         return Err(error);
     }
-    Ok(Some(SnapshotBase {
+    Ok(SnapshotBase {
         seq: verified.head.seq,
-        files: list.files.len(),
-        bytes: list.bytes(),
+        files,
+        bytes,
         download_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         owner: stream.signer,
         creation_entry_id: stream.creation_entry_id.to_hex(),
@@ -170,7 +199,7 @@ pub(super) async fn install_database_snapshot(
         taken_at_ms: verified.time,
         manifest_blob_id,
         relay: client.base.clone(),
-    }))
+    })
 }
 
 /// Fetch the manifest `sha256` of `bytes` bytes from the relay in memory and check its files.
@@ -225,30 +254,35 @@ async fn check_layout(
     }
 }
 
-/// Fetch every file of the manifest into `data`, checking length and digest.
+/// Install native files and, for version 2, rebuild the file store before syncing it.
 async fn install_files(
     client: &RelayClient,
-    database_id: &str,
+    stream: &SnapshotStream<'_>,
     data: &Path,
     list: &Manifest,
 ) -> Result<(), String> {
-    check_layout(client, database_id, list).await?;
-    manifest::create_layout(data).map_err(|error| error.to_string())?;
-    // S4: a file this build does not know is skipped; the manifest still names it.
-    for file in list
-        .files
-        .iter()
-        .filter(|file| manifest::is_native(&file.path))
-    {
+    let db = stream.database_id;
+    check_layout(client, db, list).await?;
+    let rebuild = list.version == attachment_index::VERSION;
+    if rebuild {
+        manifest::create_record_layout(data)
+    } else {
+        manifest::create_layout(data)
+    }
+    .map_err(|error| error.to_string())?;
+    // validate_native already refused a native file store in a version 2 manifest.
+    for file in &list.files {
+        if !manifest::is_native(&file.path) {
+            continue;
+        }
         client
-            .blob_get(
-                database_id,
-                &file.blob_id,
-                file.bytes,
-                &data.join(&file.path),
-            )
+            .blob_get(db, &file.blob_id, file.bytes, &data.join(&file.path))
             .await?;
     }
+    if rebuild {
+        attachment_restore::restore(client, stream, data, list).await?;
+    }
+    attachment_restore::protect(data, stream.content_key).await?;
     manifest::sync_layout(data).map_err(|error| error.to_string())
 }
 
@@ -286,7 +320,7 @@ pub(super) async fn adopt(
         let same = head.is_some_and(|held| {
             held.seq == position.seq
                 && held.hash == position.entry_id.to_hex()
-                && held.order == position.time
+                && held.time_ms == position.time
         });
         if !same {
             return Err(
@@ -354,7 +388,7 @@ async fn restored_clock_floor(
         .map(|grant| clamp_remote(grant.position.time, true))
         .max()
         .unwrap_or(0);
-    let creation_floor = clamp_remote(ctx.creation_entry.header().time, true);
+    let creation_floor = clamp_remote(ctx.creation_entry.header().time_ms, true);
     Ok((
         through_floor
             .max(grant_floor)

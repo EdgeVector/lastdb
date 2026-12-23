@@ -11,9 +11,9 @@ and normal LastDB read links retain their existing formats.
 
 ## App capability
 
-An app declares the `mailbox` extension and calls `POST /app/v5/x/mailbox` on its
+An app declares the `mailbox` extension and calls `POST /app/v6/x/mailbox` on its
 restricted capability socket. The node advertises the extension in
-`GET /api/v1/version`. Mailbox is on by default; an explicit process or home opt-out
+`GET /api/v2/version`. Mailbox is on by default; an explicit process or home opt-out
 still refuses the capability. See the [App API](../app-api.md#opaque-mailbox-extension)
 for request and reply fields.
 
@@ -56,8 +56,8 @@ The cloud binds address, size and SHA-256 to the upload reservation. Identical
 retries can obtain a renewed upload URL without a second charge; changed bytes
 conflict. Presigned URL validity cannot exceed the original permission deadline.
 
-The service retains its deployed transport paths: `/mailbox/v1/upload`,
-`/mailbox/v1/voucher`, and the legacy-named `/mailbox/v1/invite-upload` alias for
+The Cloud contract defines `/mailbox/v5/upload`,
+`/mailbox/v5/voucher`, and the legacy-named `/mailbox/v5/invite-upload` alias for
 opaque voucher uploads. That path name and the voucher hash domain remain stable;
 neither gives LastDB Cloud knowledge of an invitation. The canonical transport fields
 and bounds are in [lastdb_cloud_api](../../contracts/lastdb_cloud_api/src/mailbox.rs).

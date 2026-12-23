@@ -1,16 +1,11 @@
 //! Send the entries of the spool to the relay: the personal database's, those
 //! of each shared database this node owns, and the proposals of each replica.
 //!
-//! Every commit lands in the spool before the caller is told, and it lands
-//! there finished: the store made the write the next entry of this device's
-//! stream in the transaction that committed it, sealed with the database read
-//! key and signed with the node key (`crate::database_author`). A file that an
-//! entry names is in the spool beside it, sealed. The sender changes nothing in
-//! the store and signs nothing. It reads the entries past the acknowledged
-//! position, sends their files and then the entries as one log segment (`send`), asks the relay for each
-//! file again (a sweep drops a file that no entry named yet, and such a file goes
-//! up again), writes the head row of its own stream, and tells the spool to
-//! retire them.
+//! A commit spools a signed entry and its sealed file together. After grant
+//! checks, relays supporting named files get staged owned files and linked
+//! files directly from the spool. The sender uploads before append, confirms
+//! again after append to handle concurrent sweeps, then advances the head
+//! and retires the acknowledged spool entries.
 //!
 //! An entry is the same bytes however often it is read, so a retry sends what
 //! the first try sent, and the relay counts an entry it already holds as a
@@ -24,6 +19,9 @@
 //!   the spool position. The next turn sends the entries once more, the relay
 //!   answers with duplicates, and the spool confirms.
 
+mod boundary;
+#[cfg(feature = "direct-r2-dev")]
+pub(in crate::log_sync::personal) mod direct;
 use std::sync::Arc;
 
 use fold_db::storage::disk_backup::accepted::{
@@ -32,7 +30,7 @@ use fold_db::storage::disk_backup::accepted::{
 use fold_db::storage::disk_pack::PackRuntime;
 use mutation_log::SignedEntry;
 
-use super::{apply, normalize_error, Ctx};
+use super::{apply, normalize_error, shared_send, Ctx};
 use crate::host::cloud_sync::BlockedUploadStatus;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::log_sync::send::{self, Transport};
@@ -93,7 +91,7 @@ pub(super) fn record_streams_error(ctx: &Ctx<'_>, error: &str) {
             message.clone(),
             BlockedUploadStatus {
                 seq: status.acked + 1,
-                time: None,
+                time_ms: None,
                 reason: message,
             },
             owned(ctx),
@@ -147,13 +145,13 @@ fn oldest_blocked(
     if let Some((seq, time)) = first {
         return Some(BlockedUploadStatus {
             seq,
-            time,
+            time_ms: time,
             reason: reason.to_owned(),
         });
     }
     (head > acked).then(|| BlockedUploadStatus {
         seq: acked + 1,
-        time: None,
+        time_ms: None,
         reason: reason.to_owned(),
     })
 }
@@ -180,7 +178,10 @@ async fn drain(
         let first = batch
             .entries
             .first()
-            .map(|entry| (entry.header().seq, Some(entry.header().time)));
+            .map(|entry| (entry.header().seq, Some(entry.header().time_ms)));
+        let batch = boundary::resume_or_save(ctx, client, batch)
+            .await
+            .map_err(|err| (err, first))?;
         finish(ctx, client, &batch, &mut creation_known, &mut relay_head)
             .await
             .map_err(|err| (err, first))?;
@@ -338,25 +339,31 @@ async fn finish(
             .append(&ctx.database_id, std::slice::from_ref(&ctx.creation_entry))
             .await?;
         send::expect_all(stored, 1)?;
+        super::account::label(ctx, client).await;
         *creation_known = true;
     }
-    let files: Vec<_> = batch
-        .files
-        .iter()
-        .map(|f| (f.sha256.as_str(), f.path.as_path()))
-        .collect();
-    send::send_batch(
+    let owner = ctx.may(mutation_log::Operation::DepositSegment);
+    let member_segments = !owner && client.uses_hosted_log_put();
+    if member_segments {
+        shared_send::authorize_segments(ctx, &batch.entries).await?;
+    }
+    let sources = super::attachment_name::stage(ctx, batch, client.uses_named_files()).await?;
+    let files: Vec<_> = sources.iter().map(|source| source.upload()).collect();
+    let confirmed = send::send_batch(
         client,
         &ctx.database_id,
         &batch.entries,
         &files,
-        if ctx.may(mutation_log::Operation::DepositSegment) {
+        if owner || member_segments {
             Transport::SegmentAfter(*relay_head)
         } else {
             Transport::Inline
         },
     )
     .await?;
+    if !confirmed.is_empty() || (owner && !sources.is_empty()) {
+        super::attachment_cache::sent(ctx, batch, &sources, confirmed).await?;
+    }
     let last = batch.entries.last().ok_or("a batch holds no entry")?;
     *relay_head = (*relay_head).max(last.header().seq);
     commit_head(ctx, last).await?;

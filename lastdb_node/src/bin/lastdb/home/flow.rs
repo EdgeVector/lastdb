@@ -45,8 +45,8 @@ pub(super) fn run(args: &Args) -> Result<i32, String> {
     for row in &report.joined_databases {
         let label = row.name.as_deref().unwrap_or(row.id.as_str());
         println!(
-            "NOT COPIED: database {label} is joined from {}; its data stays with the publisher. To join it again: {}",
-            row.publisher, row.rejoin
+            "NOT COPIED: database {label} is joined from {}; its data stays with the owner. To join it again: {}",
+            row.owner, row.rejoin
         );
     }
     let files = prepare_files_dir(args)?;
@@ -156,9 +156,9 @@ fn joined_line(row: &DatabasesListItem) -> JoinedDatabase {
     JoinedDatabase {
         id: row.id.clone(),
         name,
-        publisher: row.publisher.clone().unwrap_or_default(),
+        owner: row.owner.clone().unwrap_or_default(),
         rejoin: format!(
-            "accept a new invitation to {label} from the publisher, in the app you share with"
+            "accept a new invitation to {label} from the owner, in the app you share with"
         ),
     }
 }
@@ -232,7 +232,7 @@ fn target_database(
     mode: Mode,
 ) -> Result<Option<String>, String> {
     for there in catalog::database_rows(dst)? {
-        if there.name == row.name && there.default != Some(true) && there.publisher.is_none() {
+        if there.name == row.name && there.default != Some(true) && there.owner.is_none() {
             return Ok(Some(there.id));
         }
     }

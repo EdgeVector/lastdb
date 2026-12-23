@@ -21,18 +21,78 @@ Sustained diagnostics also retain the private `write_reads` event as a separate 
 Its four numeric reuse/retention counters and lifecycle bounds receive strict validation.
 The report does not infer a duration or invent phase timings for this event.
 
+## Compare the two update clients
+
+Select `compare_clients` in the manual historical comparison with `standard` or `nightly`.
+The additional `clients` job uses one verified candidate binary and its default workers.
+Four alternating pairs run the complete speed recipe. Each side has a fresh generated database.
+The baseline reads the records before editing. The candidate keeps the 256 complete point reads
+from the existing warm-up and advances them with each applied write. All requested reads
+still go to the node. Both timers include the client work and every revision read and retry.
+Compare within this job to isolate client behavior. Ordinary product comparisons use the same
+client for both program revisions and retain the existing gates and confirmation rules.
+
+The job counts physical requests, verifies the revisions of the retained records after restart
+and compares the final content of all eight databases. A separate two-writer workload edits
+different fields on 256 shared keys from independent snapshots. It times competing writes
+and requires one initial success and one successful rebased edit per key. A revision conflict can
+precede visibility of the competing write. Each of up to eight retries must follow a revision
+conflict and a successful keyed read. CI counts edits needing multiple refreshes separately and
+checks both fields and the last acknowledged revision on every key after restart. The artifact includes the raw timings, summary,
+client counts, readback digests and cleanup receipts.
+
+## Mixed traffic
+
+On paired standard and nightly runs, the mixed job compares the same two binaries in four
+alternating pairs. Each fresh generated home runs 32 clients and 2,048 operations per mode.
+The order rotates once per pair. Each mode has 1,024 reads and 1,024 edits. Steady measures
+closed-loop throughput, paced schedules 800 operations/s with a 20 ms start lead, process splits
+the same closed-loop load over four independent Python processes and joined sends each small
+request in one socket call. The paced timer excludes intentional sleep from request latency.
+Inspect achieved rate, start lateness and missed slots before comparing paced latency. Process
+creation and result transfer stay outside timed work. The parent checks key ownership, final
+revisions and records after restart. Compare the two request and result digests within each pair.
+
+The mixed job and ordinary speed measurements retain socket stages in mixed-timing.jsonl.gz
+and per-case coverage and tail means in mixed-timing.json. Only isolated numeric request IDs
+enable correlation. Join the final RPC of each logical call within one case and home. Header
+and body times partition receive time, including waiting for bytes. The client may read a
+reply while the server finishes bookkeeping. Review overlapping physical writes and syncs
+separately from the writer’s own append in commit-timing.json. The pressure files bracket
+each mixed request with host-wide Linux I/O pressure totals sampled about every 10 ms.
+Clock gaps on older programs and unavailable host counters remain unknown. All stage times
+include scheduling effects. Compare runs with the same driver. These measurements preserve
+the worker count, admission budgets and durable acknowledgement policy.
+
+## Cost of reading before a write
+
+On the manual historical comparison, `write_paths` adds `paths10` and `paths100` for the verified candidate with default workers.
+Each runner measures inserts, updates with the latest returned revision, and read-modify-write in all six orders on fresh generated homes.
+Each update changes the same fields on the same keys. The extra read fetches current records in groups of at most 64.
+The timer includes request construction and reply decoding. Direct read time measures the read exchanges alone.
+Compare paired elapsed times separately from time inside the reads. Queueing, batching and disk stalls can change the difference.
+Review `write-paths.json`, per-home compressed samples, write counts, flushes, verified values and revisions after restart, and cleanup.
+This optional comparison leaves the required benchmark cases and limits unchanged.
+
 ## Paired current 16-writer comparison
 
 The optional `writer16` comparison reuses the normal verified build artifact in a separate hosted measurement job.
 It is available in the manual historical comparison.
 Three alternating pairs each use a fresh 100,000-record home, one schema, one hash, and 16 clients with disjoint keys.
 Each ordinary case completes 2,048 single-record durable writes and verifies the final values.
-The final pair also records native clocks after a restart; instrumented latency stays separate from the ordinary comparison.
-The summary compares median P95 and throughput, and retains logical preparation phases and actual read/decode counts.
-Candidate-only write-read-reuse counters remain explicit; absent baseline instrumentation is unreported.
+The final pair records native clocks after a restart. Only ordinary runs contribute to the latency comparison.
+The summary compares median p95 and throughput and reports physical log appends separately from request phases.
+Each `*-samples.json` includes the write RPCs and any revision reads involved in a logical update.
 All generated daemons stop and their owned homes are removed.
 Speed changes remain advisory. Required standard speed, growth, disk/delete and upload checks still run.
 The additional job uses the same source revisions and programs, without another build or local operation.
+
+Select both `writer16` and `investigation` for a separate storage comparison after the six homes.
+On hosted Linux runners with a second mounted block disk, the candidate program repeats three
+alternating pairs on `/tmp` and `/mnt` with the same durability policy. The job records the devices,
+verified program, clocks and cleanup under `writers/volume-control`. It reports an unavailable
+comparison when the runner lacks a second disk or scratch space. Distinct virtual disks do
+not guarantee distinct physical media. These extra cases never enter the ordinary speed result.
 
 The current 16-writer measurement is `write_gate.py`. The optional comparison is the `writer16` job above.
 
@@ -61,7 +121,7 @@ Use the CI summary and run link in the PR. Do not commit a duplicate report or r
 The required `generated-evidence` check keeps raw output outside Git.
 
 Benchmarks run only on GitHub-hosted runners, through the PR process, not on developer machines.
-Builds, format checks and source lints can run locally; see CONTRIBUTING.md. The repository has no test suite.
+LastDB builds run in CI. Format and source lint checks can run locally.
 
 ## Recipes
 
@@ -99,13 +159,13 @@ Each case uses actual product requests through the daemon's Unix socket:
 - Concurrent reads, writes, and mixed work use 1, 4, 16, and 32 clients.
 - Mixed work has equal read and write request counts. Its report separates their response times.
 - Each mixed client alternates reads and writes. Adjacent clients start with opposite kinds.
-- The CI summary verifies each client's sequence and shows the first and last completion times for both kinds.
+- The CI summary verifies each client's sequence and reports completed reads and writes.
 - Mixed readers and writers use the same hot keys.
 
 Each read requires a complete result with valid generated values and a storage receipt.
 Mixed clients retain equal call counts, so both kinds continue through the case, apart from the final calls.
 The raw samples record the client and its request number. The summary checks actual completed calls after the case.
-Completion windows require complete request-phase coverage. Larger cases can exceed the current request ring and leave these windows unavailable.
+The aggregate write count cannot identify individual server completion times.
 The summary also partitions mixed reads by client request order: read-first clients' turn 0,
 write-first clients' turn 1, and later reads. Every sample stays in the original aggregate metrics
 and advisories. Per-group RPC, socket queue, storage percentiles and payload-fetch counts remain
@@ -142,8 +202,8 @@ The recipe and summary record both counts. Startup checks each explicit count ag
 Use two revisions with identical product source for a worker comparison. Retain the fresh candidate build and separate executable identities.
 The worker count also controls active mutation replies and the request-byte allowance. These measurements cover the combined change.
 Compare latency, request rate, queue wait, and sampled daemon memory before a recommendation.
-The native diagnostic pass also joins slow single-record updates to their exact write scopes and physical commits.
-Process observations for those calls stay outside their RPC timer and run only in the separate diagnostic pass.
+The native diagnostic pass collects process observations around single-record updates.
+Those observations stay outside the RPC timer and run only in the separate diagnostic pass.
 
 The driver uses the workflow's exact source revision, separate from both product checkouts.
 For a PR, this is the event's merge tree, which includes the current base driver.
@@ -326,22 +386,27 @@ Do not compare these ratios with a different workload.
 The resource-growth disk fields describe database storage. Other home files and the whole home stay in their own columns.
 Before/after comparisons use the same driver and category rules. Do not compare an older whole-home ratio with the database ratio.
 
-## Request phases
+## Request phases and physical log appends
 
-Each measured call carries a unique request ID.
-After each write case, the driver requests the current request records from the explicit diagnostic status route.
-It matches records by the exact request ID and the `github-benchmark` client name.
-The samples retain each match. The `request-phases/` directory retains the full diagnostic response and the match count.
-The diagnostic call starts after the timed calls, the memory samples, and the final disk-size observation.
-It does not enter those measurements. It can give maintenance extra time between cases.
-Compare base and candidate runs from the same driver. Do not reuse old measurements for this comparison.
+Before and after each timed write or mixed case, CI reads the default database's `commit_log` from
+`/api/status` and the daemon's `write_phases` from `/api/ops`. These calls stay outside the latency
+and throughput timers. They can give maintenance extra time between cases, so compare revisions with
+the same driver. The artifact keeps the counter observations and case deltas in `request-phases/`.
 
-The request ring holds 256 records. A standard case has 256 calls; a nightly case has 2,048 calls.
-Other calls can displace measured records. An older baseline can also return a cached request list with no matches.
-The artifact states the exact coverage. An absent record or phase is unreported, not zero.
-The report lists the five largest reported phases for each slow call.
-Socket queue wait precedes server duration. Parent and child phases can overlap, so their values must not be added.
-These phases locate time in the request code. They do not prove a physical disk flush or storage correctness.
+The difference in `flushes` counts each physical commit log append once. The difference in
+`total_flush_micros` measures time spent writing and synchronizing the log file. Divide by flushes
+for the mean. The cumulative maximum cannot be subtracted to obtain a case maximum.
+Requests per flush divides the observed write count by flushes only when the successful request
+count agrees with the daemon and at least one flush occurred. Other database work can also append
+to the log. This ratio cannot identify which writes shared an append.
+
+`phase_coverage.complete` describes agreement between aggregate write counts. It does not match
+request IDs to individual phase samples. The daemon charges the same group commit time to every
+participant. `commit.log_flush` includes other store work around the append and ordered sync.
+Gate wait is measured inside the handler. The mean time outside the handler covers the rest of the
+server write call, including admission and scheduling. CI subtracts the handler total from server write
+time only when both counts agree with the benchmark. That remainder cannot isolate a semaphore wait.
+Dotted sub-phases overlap their parents. Unsupported counters remain unreported.
 
 Each single-client 128-record update request retains bounded Linux counter observations before and after its RPC.
 The observations occur outside the response-time timer and keep each exact request ID.
@@ -353,29 +418,31 @@ Thread runqueue totals can overlap across CPUs. Do not subtract process CPU time
 These observations affect throughput and can change the work schedule. Compare only runs from the same driver.
 
 The summary shows each update run's p50, p95, and p99, followed by its five slowest exact requests.
-Each slow request keeps its own RPC time, request phases, resident stages, and counter deltas together.
+Each slow update keeps its own elapsed time, physical RPCs, available resident stages and counter deltas together.
 No difference between unrelated percentiles supplies a stage duration.
 The `apply_us` request phase is residual batch time after named stages, not a direct CPU or disk measurement.
 
 ## Manual investigation mode
 
 The manual bench-compare `investigation` input uses four ordinary base/candidate pairs with the standard request sizes and case order.
-This repeat retains the mixed-read P99 for each pair. The ordinary daemon has native diagnostics off.
+This repeat retains the mixed-read P99 for each pair. The ordinary daemon leaves snapshot diagnostics off.
 Pull requests, main pushes, and nightly runs leave that input off.
 
-A separate diagnostic pair uses fresh generated homes and enables the existing `LASTDB_SNAPSHOT_TIMING` output.
+A separate diagnostic pair uses fresh generated homes with `LASTDB_SNAPSHOT_TIMING=1` and `LASTDB_COMMIT_TIMING=1`.
 This mode requires a GitHub-hosted Actions runner. It follows the ordinary measurements and uses the same exact programs.
 The diagnostic results stay in `native-diagnostics/` within the run artifact.
 They supply phase evidence, not the ordinary speed comparison.
 
-Each timed case records its outer UTC bounds outside the response-time measurement.
-Each native scope must match one physical commit through its sequence and enclosed time interval.
-The scope count must equal the actual successful write-call count for that case.
-Missing or ambiguous evidence fails the diagnostic capture.
-Each physical commit enters the totals once, even when it serves several requests.
-The artifact retains request counts, phase coverage, physical counts, and the slowest native records.
-Missing phase fields stay unreported. Parent and child phase totals can overlap.
-The physical request count can include background work. It is not an exclusive cost for each client call.
+The native speed pass requires the daemon's committed write count to match successful write calls for each case.
+The artifact retains the UTC case bounds, the physical counters and request phase summaries.
+The separate `commit-timing.json` contains the available numeric clocks for writes, synchronization,
+lock waits and background maintenance. The final pair of the focused writer comparison uses the
+same opt-in diagnostics for its `native-16` case. Ordinary speed runs also retain commit timing for mixed cases. Ordinary focused writer runs leave it off.
+For each diagnostic write, join the client's numeric `diagnostic_id` to the server admission,
+then the task to its queued sequence and the queue turn to its one enclosed append. Read
+`append_index` in the same case's `physical_appends`. Missing or ambiguous data leaves
+`complete` false. Historical binaries without clocks have no case data. `sync_overlap` covers
+the sync itself. A maintenance interval can overlap without causing the stall.
 
 ## Results and limits
 
@@ -397,9 +464,13 @@ CAUTION: Shared GitHub machines vary. A small change does not establish a produc
 The report shows every change. A p95 increase or request-rate decrease of 20% starts an automatic confirmation pass.
 CI repeats only the affected suite: speed, resource growth, or both. No suspect measure means no extra pass.
 Each suite repeats at most once. It keeps all cases and their order to preserve the prior work on each home.
-The repeat uses the same verified programs, source revisions, driver, worker counts, profile, and pair count.
+The repeat uses the same verified programs, source revisions, driver, worker counts, and profile. Growth retains its pair count.
 It adds no build or cache restore. Both versions use fresh generated homes on the same GitHub machine.
-Standard runs retain two alternating pairs in each pass. Nightly runs retain three pairs in each pass.
+Initial standard runs use two alternating pairs and nightly runs use three. A speed confirmation
+uses at least four pairs and at least 2,048 requests at each mixed client count. Candidate-only
+speed confirmations use four or more fresh homes. The summary shows individual p95 values,
+tail counts and how many writes crossed both the overall and write-only cutoffs. The two
+warnings can refer to the same requests. Each keeps its own advisory decision.
 Each speed pass has a 65-minute standard limit or a 90-minute nightly limit. Each resource and disk pass has a separate 40-minute limit.
 A warning requires the same case and measure across its original limit in both complete comparisons.
 A p95 change cannot confirm a request-rate change. One resource measure cannot confirm another.
@@ -443,8 +514,8 @@ Linux runners flush much faster than a Mac; the macOS capture lane stays advisor
 
 Cold means a LastDB warm-set miss. The operating system file cache stays uncontrolled.
 The workflow does not claim a physical-device cold read.
-Response time starts at socket request dispatch and ends after the full response arrives.
-Payload preparation and response validation stay outside that timer.
+Each physical RPC measures socket dispatch through receipt of the complete response.
+Logical updates include all required revision reads and client work as described below.
 Throughput includes client validation and scheduler costs. It does not prove maximum daemon throughput.
 The workload uses a closed loop. It sends each client's next request after the prior response.
 Memory samples occur every 200 ms during a case. They exclude seed and startup.
@@ -458,10 +529,15 @@ The workload has no cloud, external file blobs, or crash-recovery phase.
 
 Benchmark drivers explicitly opt into `RecordProtocol` in `node.py` (`record_protocol=True`). Operational
 proofs do not use this adapter.
-Current declarations carry explicit key definitions. Partial-edit benchmark
-workloads perform a batched client read, edit the complete record, and condition
-the replacement on its revision. The timer includes these reads, serialization,
-conflicts, and up to eight CAS retries. Physical RPC IDs and byte counts accompany
+Current declarations carry explicit key definitions. The speed and 16-writer workloads supply the complete
+records and revisions from their existing hot-key reads. Each successful replacement
+advances the record and revision together. Drafts without a supplied record use point
+reads in groups of at most 64. Disk and growth cases retain their read-first workload.
+An edit always sends a complete replacement conditioned on its revision. Only an
+edit expressed only as changed fields can be rebuilt after a revision conflict. The client fetches
+the current row and reapplies the original edit. Explicit revision conditions, creates,
+deletes and other errors never trigger that refresh. The timer includes required reads,
+merging, serialization, conflicts, and up to eight revision refreshes. Physical RPC IDs and byte counts accompany
 the sample; `client-protocol.json` retains totals.
 No payload cache, retry suppression, or write-interface compatibility path is added
 to the engine. Speed advisories and disk/completion gates retain their existing rules.

@@ -46,7 +46,7 @@ pub mod error_fields {
     pub const ENTRIES_SIGNER: &str = "entries.signer";
     /// An entry's `stream` is not 64 lowercase hex.
     pub const ENTRIES_STREAM: &str = "entries.stream";
-    /// A member `data` entry's order value `time` is too far in the future.
+    /// A member entry's signed `time_ms` is too far in the future.
     pub const ENTRIES_TIME: &str = "entries.time";
 
     /// `segment` object is missing, duplicated with `entries`, or malformed.
@@ -66,6 +66,8 @@ pub mod error_fields {
 
     /// Blob `sha256` field is malformed, missing, or names a protected manifest.
     pub const BLOB_ID: &str = "blob_id";
+    /// The opaque attachment filename is malformed or on the wrong route.
+    pub const FILE_NAME: &str = "file_name";
     /// Blob `bytes` field is zero, mismatched, or above the relay's blob limit.
     pub const BYTES: &str = "bytes";
     /// `blob.put` `stage` field is not `begin` or `commit`.
@@ -81,6 +83,8 @@ pub mod error_fields {
     /// Presigned URL signing secret (`presign.secret`) is malformed.
     pub const PRESIGN_SECRET: &str = "presign.secret";
 
+    /// The publisher's subscription reports a failed payment. Sent with PaymentRequired.
+    pub const PAYMENT_FAILED: &str = "payment.failed";
     /// Caller is not the database's owner or the database has no installed creation yet.
     pub const OWNER: &str = "owner";
     /// Caller's grant role does not permit the requested operation.

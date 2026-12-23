@@ -102,8 +102,8 @@ pub(super) enum Command {
     Identity(crate::identity_cmds::IdentityCommand),
     /// Pair a phone with this node (`lastdb pair qr`), or a device that shows a code.
     ///
-    /// `pair qr` is the owner's command and needs no flag. The other pairing
-    /// commands are off unless `LASTDB_PAIRING=1`. None opens the app socket.
+    /// `pair qr` and `pair import` need no flag. `show-code`, `export` and
+    /// `seal-canary` are off unless `LASTDB_PAIRING=1`. None opens the app socket.
     #[command(subcommand)]
     Pair(crate::pair_cmds::PairCommand),
     /// Enable, disable, or inspect opt-in crash reports and the anonymous usage counts.
@@ -115,6 +115,15 @@ pub(super) enum Command {
     /// Operator tasks: storage cleanup, cloud backup credentials, alternate-key index checks.
     #[command(subcommand)]
     Admin(AdminCommand),
+    /// Serve LastDB and installed app tools over MCP on stdin and stdout as the local owner.
+    Mcp {
+        /// Expose only inspection tools. Excludes app execution and all writes.
+        #[arg(long)]
+        read_only: bool,
+        /// Also allow signed grant changes. Use only with a trusted client.
+        #[arg(long)]
+        allow_sharing: bool,
+    },
     /// Show whether the node is running, its version, and its cloud sync state.
     Status {
         #[arg(long)]
@@ -146,16 +155,20 @@ pub(super) enum Command {
         #[arg(long, value_name = "DURATION")]
         since: Option<String>,
     },
-    /// Send one `ReadRequest` to `POST /app/v5/read` and print the `ReadReply`.
+    /// Send one `ReadRequest` to `POST /app/v6/read` and print the `ReadReply`.
     ///
     /// The request is the contract JSON as is: each read names its schema, and its
     /// database when it is not the default one.
     Read {
+        /// Inspect an unconnected DEV R2 restore locally before enrolling another device.
+        #[cfg(feature = "direct-r2-dev")]
+        #[arg(long)]
+        restored: bool,
         /// Absolute path of the request file. Absent or `-`: read the request from stdin.
         #[arg(value_name = "REQUEST")]
         request: Option<PathBuf>,
     },
-    /// Send one `WriteRequest` to `POST /app/v5/write` and print the `WriteReply`.
+    /// Send one `WriteRequest` to `POST /app/v6/write` and print the `WriteReply`.
     ///
     /// The request is the contract JSON as is. A file link names a path; the node
     /// does not copy the file, so it must stay where it is.

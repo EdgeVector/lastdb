@@ -24,10 +24,17 @@ fn component_schemas() -> Map<String, Value> {
     let _ = generator.subschema_for::<crate::node_release::Release>();
     let _ = generator.subschema_for::<crate::node_release::Binary>();
     let _ = generator.subschema_for::<crate::node_release::Rollout>();
-    // The payloads of the signed list and rank envelopes. No route serves them bare; a
-    // reader decodes them from `SignedInterfaceListEnvelope.payload`.
+    // The payloads of the signed list, rank, recommendation and health envelopes, and the signed
+    // statements. No route serves them bare; a reader decodes them from the base64 member that carries them.
     let _ = generator.subschema_for::<crate::registry::VersionedInterfaceListDoc>();
     let _ = generator.subschema_for::<crate::registry::RankDocumentDto>();
+    let _ = generator.subschema_for::<crate::registry::RecommendDocumentDto>();
+    let _ = generator.subschema_for::<crate::registry::HealthDocumentDto>();
+    let _ = generator.subschema_for::<crate::registry::AppReleaseStatement>();
+    let _ = generator.subschema_for::<crate::registry::AppKeyRotationStatement>();
+    // What `lastdb app list --json` prints: a list as a reader holds it after verification.
+    let _ = generator.subschema_for::<crate::registry::VerifiedInterfaceList>();
+    let _ = generator.subschema_for::<crate::registry::VerifiedListEntry>();
     normalize::schemas(generator.definitions().clone())
 }
 
@@ -41,7 +48,7 @@ pub fn document() -> Value {
             "title": "LastDB Cloud API (non-relay)",
             "version": crate::CLOUD_API_VERSION.to_string(),
             "description": format!(
-                "{GENERATED_MARK} by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{{address}}` and `GET /d/{{address}}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration. Every request object and every reply object is closed: an unknown field is refused."
+                "{GENERATED_MARK} by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed app list (`/lists/v3`), rank (`/rank/v2`) and node release list (`/node/v2`) documents, whose trees are versioned by their own grammar, and the encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{{address}}` and `GET /d/{{address}}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration. A request object is closed: an unknown field is refused (400 invalid_request). A reply object, a refusal and a signed document are open: a reader ignores a member it does not know, and reads an enum value it does not know as unknown. A refusal is CloudApiError: one snake_case code, retryable, an optional retry_after_ms (also the Retry-After header) and an optional request_id; a client with an unknown code retries 429 and 503 only. The Stripe webhook and the app registry's developer key check are internal routes, not part of this contract."
             )
         },
         "servers": [
@@ -57,7 +64,7 @@ pub fn document() -> Value {
             },
             {
                 "url": "https://{index_host}",
-                "description": "Signed static app list, rank, and node release index origin (environments.json: registry_index / node_index)",
+                "description": "Signed app list, rank, and node release list trees (environments.json: registry_api)",
                 "variables": { "index_host": { "default": "index.lastdb-cloud.example" } }
             }
         ],
@@ -67,7 +74,7 @@ pub fn document() -> Value {
                 "bearerAuth": {
                     "type": "http",
                     "scheme": "bearer",
-                    "description": "Account API key (from /api/auth/cli/register) or developer API key (ldc_<48 hex>; older keys em_<48 hex>)"
+                    "description": format!("Device API key (from {}) or developer API key. A key is opaque: at most {} visible ASCII characters.", crate::auth::CLI_REGISTER_PATH, crate::auth::MAX_API_KEY_BYTES)
                 }
             },
             "schemas": schemas

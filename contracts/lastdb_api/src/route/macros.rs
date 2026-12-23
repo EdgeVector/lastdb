@@ -21,13 +21,20 @@ macro_rules! route_batch {
     () => {
         None
     };
-    ($field:literal => $reply:literal max $limit:ident $(sum $sum:literal)?) => {
+    (@split max) => {
+        true
+    };
+    (@split whole) => {
+        false
+    };
+    ($field:literal => $reply:literal $mode:ident $limit:ident $(sum $sum:literal)?) => {
         Some(BatchLimit {
             field: $field,
             reply_field: $reply,
             limit: $limit,
             constant: stringify!($limit),
             sum_field: route_batch!(@sum $($sum)?),
+            split: route_batch!(@split $mode),
         })
     };
 }
@@ -76,7 +83,7 @@ macro_rules! routes {
         $marker:ident: $surface:ident $method:ident $path:expr, $id:literal,
         $body:ident($req:ident) => $reply:ident $([$($status:literal $ok:ident),+])?,
         headers [$($header:expr),*],
-        $(batch $bfield:literal => $breply:literal max $blimit:ident $(sum $bsum:literal)?,)?
+        $(batch $bfield:literal => $breply:literal $bmode:ident $blimit:ident $(sum $bsum:literal)?,)?
         $(retry $item_retry:ident,)?
         $(action $decode:ident,)?
         $summary:literal;
@@ -102,7 +109,7 @@ macro_rules! routes {
                     reply: stringify!($reply),
                     responses: route_responses!($reply; $($($status $ok),+)?),
                     headers: &[CLIENT_HEADER, $($header),*],
-                    batch: route_batch!($($bfield => $breply max $blimit $(sum $bsum)?)?),
+                    batch: route_batch!($($bfield => $breply $bmode $blimit $(sum $bsum)?)?),
                     item_retry: route_item_retry!($($item_retry)?),
                 };
                 type Request = $req;
@@ -159,29 +166,6 @@ macro_rules! routes {
         pub fn query_schema(operation_id: &str) -> Option<schemars::Schema> {
             $( route_query_schema!(operation_id, $id, $body, $req); )+
             None
-        }
-    };
-}
-
-// Keep the published marker names, operation IDs and route order. Only the
-// database selector differs between the two paths of each operation.
-macro_rules! database_routes {
-    ({ $($single:tt)* } $(
-        $default:ident, $named:ident: $method:ident $suffix:literal, $id:literal, $named_id:literal,
-        $body:ident($req:ident) => $reply:ident,
-        headers $headers:tt,
-        $summary:literal;
-    )+) => {
-        routes! {
-            $($single)*
-            $(
-                $default: Owner $method owner_path!($suffix), $id,
-                    $body($req) => $reply, headers $headers, $summary;
-            )+
-            $(
-                $named: Owner $method owner_path!(concat!("/databases/{database}", $suffix)), $named_id,
-                    $body($req) => $reply, headers $headers, $summary;
-            )+
         }
     };
 }

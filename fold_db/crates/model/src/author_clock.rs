@@ -1,6 +1,6 @@
 //! Monotonic per-device author clock and signed-log ordering bound.
 
-/// Exclusive upper bound on signed-log `ordering_ms` (`2100-01-01T00:00:00Z`),
+/// Exclusive upper bound on signed-log `time_ms` (`2100-01-01T00:00:00Z`),
 /// matching `mutation_log::TIME_LIMIT`.
 pub const MAX_ORDERING_MS: u64 = disk_format::versions::MAX_ORDERING_MS;
 

@@ -16,6 +16,57 @@ pub type OwnerClient = SocketClient<true>;
 /// Existing callers retain the original combined client.
 pub type Client = OwnerClient;
 
+/// Top-level changes to a complete record returned by read. Omitted fields survive.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct RecordUpdate<'a> {
+    pub schema: lastdb_api::SchemaName,
+    pub database: Option<lastdb_api::DatabaseName>,
+    pub current: &'a lastdb_api::Record,
+    pub set: lastdb_api::FieldValues,
+    pub remove: Vec<String>,
+}
+
+impl<'a> RecordUpdate<'a> {
+    /// Edit the record in its original schema. Set database for a non-default database.
+    #[must_use]
+    pub fn new(schema: lastdb_api::SchemaName, current: &'a lastdb_api::Record) -> Self {
+        Self {
+            schema,
+            database: None,
+            current,
+            set: lastdb_api::FieldValues::default(),
+            remove: Vec::new(),
+        }
+    }
+
+    fn replacement(self) -> Result<WriteRequest> {
+        let current = self.current;
+        let hash = current.key.hash.as_deref().filter(|s| !s.is_empty())
+            .ok_or_else(|| Error::Request("update needs the primary key".into()))?;
+        if current.revision.is_empty() {
+            return Err(Error::Request("update needs the read revision".into()));
+        }
+        if self.set.0.is_empty() && self.remove.is_empty() {
+            return Err(Error::Request("update needs fields to set or remove".into()));
+        }
+        let mut record = current.record.clone();
+        for name in self.remove {
+            if name.is_empty() || self.set.0.contains_key(&name) {
+                return Err(Error::Request(format!("invalid or conflicting removal: {name}")));
+            }
+            record.0.remove(&name);
+        }
+        record.0.extend(self.set.0);
+        let mut key = lastdb_api::KeyInput::new(hash.to_owned());
+        key.range.clone_from(&current.key.range);
+        let item = lastdb_api::WriteReplace::new(self.schema, key, record, current.revision.clone());
+        let mut request = WriteRequest::new(vec![WriteItem::Replace(item)]);
+        request.database = self.database;
+        Ok(request)
+    }
+}
+
 impl<const OWNER: bool> SocketClient<OWNER> {
     /// Resolve the selected socket (honoring the launcher path) and name this client (`X-LastDB-Client`). The app id
     /// is [`app_id`].
@@ -84,7 +135,7 @@ impl<const OWNER: bool> SocketClient<OWNER> {
         self.app_id.as_deref()
     }
 
-    /// `GET /app/v5/version`, and [`Error::VersionMismatch`] when the node's `app_api_version`
+    /// `GET /app/v6/version`, and [`Error::VersionMismatch`] when the node's `app_api_version`
     /// is not this client's.
     ///
     /// # Errors
@@ -100,6 +151,14 @@ impl<const OWNER: bool> SocketClient<OWNER> {
             });
         }
         Ok(node)
+    }
+
+    /// Apply changes at the original revision, preserving both attachment slots.
+    ///
+    /// # Errors
+    /// Returns an invalid edit or the original write error, including a stale revision.
+    pub fn update(&self, edit: RecordUpdate<'_>, options: &CallOptions) -> Result<WriteReply> {
+        self.write(&edit.replacement()?, options)
     }
 
 @@METHODS@@
@@ -171,7 +230,11 @@ impl<const OWNER: bool> SocketClient<OWNER> {
             if !failure.retryable() || run >= retry.attempts {
                 return Err(Error::Api(Box::new(failure)));
             }
-            sleep(retry.wait(run, failure.retry_after));
+            let wait = retry.wait_error(run, &failure.error, failure.retry_after);
+            if wait > retry.max_wait {
+                return Err(Error::Api(Box::new(failure)));
+            }
+            sleep(wait);
             run += 1;
         }
     }

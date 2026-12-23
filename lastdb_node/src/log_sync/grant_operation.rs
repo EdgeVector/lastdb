@@ -31,23 +31,26 @@ const fn role_to_row(role: mutation_log::Role) -> GrantRoleRow {
 }
 
 /// The reply a retry of the request gets: the one the first call got.
-fn reply_from_row(grant: GrantOperationGrantRow) -> DatabasesGrantReply {
-    DatabasesGrantReply {
-        ok: true,
-        user_hash: grant.user_hash,
-        database_id: grant.database_id,
-        entry_hash: grant.entry_hash,
-        writer_seq: grant.writer_seq,
+fn reply_from_row(grant: GrantOperationGrantRow) -> Result<DatabasesGrantReply, ChainError> {
+    Ok(DatabasesGrantReply {
+        database: grant.database_id,
+        entry_id: grant.entry_id,
+        seq: grant.seq,
         role: match grant.role {
             GrantRoleRow::Read => lastdb_api::Role::Read,
             GrantRoleRow::Submit => lastdb_api::Role::Submit,
             GrantRoleRow::Write => lastdb_api::Role::Write,
+            GrantRoleRow::Unknown => {
+                return Err(ChainError::NeedsUpgrade(
+                    "stored grant role needs a newer LastDB".into(),
+                ))
+            }
         },
         until_ms: grant.until_ms,
         period_ms: grant.period_ms,
         renew_until_ms: grant.renew_until_ms,
         status: None,
-    }
+    })
 }
 
 impl Marker {
@@ -59,11 +62,11 @@ impl Marker {
         let grant = GrantOperationGrantRow {
             user_hash: self.user_hash.clone(),
             database_id: self.database.clone(),
-            entry_hash: entry.id().to_hex(),
-            writer_seq: head.seq,
+            entry_id: entry.id().to_hex(),
+            seq: head.seq,
             role: role_to_row(body.role),
             until_ms: body.until_ms,
-            period_ms: body.until_ms.saturating_sub(head.time),
+            period_ms: body.until_ms.saturating_sub(head.time_ms),
             renew_until_ms: body.renew_until_ms,
         };
         let value = serde_json::to_vec(&GrantOperationRow {
@@ -132,8 +135,9 @@ pub(crate) async fn grant(
                 "Idempotency-Key was used with different grant parameters",
             ));
         }
+        let reply = reply_from_row(stored.grant)?;
         super::wake::wake_retry_database(&id);
-        return Ok(reply_from_row(stored.grant));
+        return Ok(reply);
     }
     require_enrolled(host, &id)?;
     let now = chain_grant::now_ms();
@@ -150,7 +154,7 @@ pub(crate) async fn grant(
         key,
         request_hash,
         database: id,
-        user_hash: user_hash.clone(),
+        user_hash,
     };
-    chain_grant::grant_locked(host, selector, request, user_hash, Some(marker), &signing).await
+    chain_grant::grant_locked(host, selector, request, Some(marker), &signing).await
 }

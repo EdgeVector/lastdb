@@ -19,6 +19,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
+#[cfg(feature = "direct-r2-dev")]
+#[path = "restore/direct.rs"]
+mod direct;
+
 const INTENT: &str = disk_format::layout::NATIVE_BACKUP_REGISTRATION_FILE;
 const RECOVERY_ERRS: [&str; 4] = [
     "registration result is uncertain; retain this credentials home and its device intent; do not retry automatically",
@@ -31,6 +35,10 @@ const RECOVERY_ERRS: [&str; 4] = [
 /// home named by `--data-dir`, if any. It is used only to find saved cloud credentials for
 /// the relay URL.
 pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), String> {
+    #[cfg(feature = "direct-r2-dev")]
+    if args.sync_mode.is_some() {
+        return direct::run(home, &args);
+    }
     let phrase = read_stdin_secret(4096, "recovery phrase")?;
     let relay_override = args.relay_url;
     let env_override = args
@@ -76,7 +84,7 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
     let databases = restored
         .iter()
         .map(|report| CloudRestoredDatabase {
-            database_id: report.database_id.clone(),
+            database: report.database_id.clone(),
             devices: report.devices as u64,
             through: report.through,
             replayed: report.replayed,
@@ -91,7 +99,6 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
         .collect();
     print_backup(
         &CloudRestoreJson {
-            ok: true,
             databases,
             peak_memory_bytes: peak_memory_bytes(),
             destination: destination.to_string_lossy().into_owned(),
@@ -114,7 +121,7 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
             "Next: start LastDB ('lastdb {flag}setup') and run 'lastdb {flag}cloud connect --env {env_flag}' to resume cloud sync."
         );
         println!(
-            "Note: 'lastdb cloud restore' recovers your default personal database from the recovery phrase; owned non-default databases also require '--database <id>', and joined shared databases require their share links or re-invitation."
+            "Note: 'lastdb cloud restore' recovers your default personal database from the recovery phrase; it also recovers owned databases indexed in the personal snapshot. For older backups, supply '--database <id>' for each additional database. Joined databases require their share links or re-invitation."
         );
     }
     Ok(())
@@ -145,19 +152,11 @@ async fn restore_into_staged(
     plan: SignedRestorePlan<'_>,
 ) -> Result<Vec<lastdb_node::log_sync::RestoreReport>, String> {
     let seed = Zeroizing::new(lastdb_node::cloud::seed_from_phrase(plan.phrase)?);
-    let staged_path = plan
-        .parent
-        .join(format!(".lastdb-signed-restore-{}", uuid::Uuid::new_v4()));
-    let mut fresh = FreshHome::preflight_empty(&staged_path)?.create()?;
-    fresh.write(IDENTITY_KEY_FILE, seed.as_ref())?;
-    fresh.commit()?;
-    drop(fresh);
-    let staged = StagedHome::open(staged_path)?;
-    let reports = lastdb_node::log_sync::restore_databases(
-        &staged.path,
+    let (staged, reports) = lastdb_node::log_sync::RestoreReport::restore_staged(
         &seed,
         plan.relay_url,
         plan.databases,
+        || StagedHome::create(plan.parent, &seed),
     )
     .await?;
     staged.publish(plan.destination).map(|()| reports)
@@ -186,8 +185,19 @@ struct StagedHome {
     inode: DirInode,
 }
 
+impl AsRef<Path> for StagedHome {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
 impl StagedHome {
-    fn open(path: PathBuf) -> Result<Self, String> {
+    fn create(parent: &Path, seed: &[u8; 32]) -> Result<Self, String> {
+        let path = parent.join(format!(".lastdb-signed-restore-{}", uuid::Uuid::new_v4()));
+        let mut fresh = FreshHome::preflight_empty(&path)?.create()?;
+        fresh.write(IDENTITY_KEY_FILE, seed)?;
+        fresh.commit()?;
+        drop(fresh);
         let inode = DirInode::of_dir(&path).map_err(|_| "the staged recovery home changed")?;
         Ok(Self { path, inode })
     }
@@ -238,7 +248,7 @@ pub(super) fn recover_credentials_home(
         version: disk_format::versions::NATIVE_BACKUP_REGISTRATION_VERSION,
         account_id: account.as_str().to_owned(),
         environment: env.as_str().to_owned(),
-        device_id: device.clone(),
+        cloud_device: device.clone(),
         registration_attempted: true,
     })
     .map_err(|_| "cannot encode registration intent")?;
@@ -250,10 +260,9 @@ pub(super) fn recover_credentials_home(
     if args.json {
         let receipt = CloudCredentialsRecoveryJson {
             schema: CREDENTIALS_RECOVERY_SCHEMA.to_owned(),
-            ok: true,
             environment: env.as_str().to_owned(),
             account_id: account.as_str().to_owned(),
-            device_id: device,
+            stream: device,
             credentials_only: true,
             cloud_sync_off: true,
             data_directory_created: false,

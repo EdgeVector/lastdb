@@ -58,6 +58,12 @@ def mismatch(schema, value, path="$"):
         return mismatch(SCHEMAS[schema["$ref"].rsplit("/", 1)[1]], value, path)
     if value is None and schema.get("nullable"):
         return None
+    if "not" in schema and mismatch(schema["not"], value, path) is None:
+        return f"{path}: matches an excluded schema"
+    for branch in schema.get("allOf", []):
+        problem = mismatch(branch, value, path)
+        if problem:
+            return problem
     if "oneOf" in schema or "anyOf" in schema:
         found = _union(schema, value, path)
         if found:
@@ -226,6 +232,11 @@ def check_reply(operation_id, status, reply, request=None):
     where = f"{operation_id} {status} reply"
     if schema == "ErrorEnvelope":
         checked = check_error_status(status, reply, where)
+        # This operational client checks the matching producer. The SDK fallback
+        # for future codes must not admit owner-only statuses on an app route.
+        entry = route(operation_id)
+        if CHECKS and entry["surface"] == "app" and str(status) not in entry["replies"]:
+            raise ContractError(f"{where}: undeclared app refusal")
     else:
         checked = validate(schema, reply, where)
     _check_batch(operation_id, status, checked, request)
@@ -315,29 +326,47 @@ def key(hash, range=None):
     return build("KeyInput", hash=hash, range=range or None)
 
 def read_by_key(schema, key_input, **options):
-    return build("ReadByKey", schema=schema, key=key_input, **options)
+    return build("ReadByKey", kind="key", schema=schema, key=key_input, **options)
 
 def read_by_range(schema, range_input, **options):
-    return build("ReadByRange", schema=schema, range=range_input, **options)
+    return build("ReadByRange", kind="range", schema=schema, range=range_input, **options)
 
 def read_key_list(schema, **options):
-    return build("ReadKeyList", schema=schema, keys_only=True, **options)
+    return build("ReadKeyList", kind="key_list", schema=schema, **options)
 
 def read_request(reads):
     return validate("ReadRequest", {"reads": list(reads)})
 
-def write_create(schema, key_input, record, **options):
-    return build("WriteCreate", schema=schema, op="create", key=key_input, record=record, **options)
+def _with_database(item, database):
+    """A mutation keeps the `database` it was built with beside it; write_request lifts it to the
+    request, which names one database for every mutation."""
+    if database is not None:
+        item["database"] = database
+    return item
 
-def write_replace(schema, key_input, record, revision, **options):
-    return build("WriteReplace", schema=schema, op="replace", key=key_input, record=record,
-                 revision=revision, **options)
+def write_create(schema, key_input, record, database=None, **options):
+    return _with_database(
+        build("WriteCreate", schema=schema, op="create", key=key_input, record=record, **options), database)
 
-def write_delete(schema, key_input, revision, **options):
-    return build("WriteDelete", schema=schema, op="delete", key=key_input, revision=revision, **options)
+def write_replace(schema, key_input, record, revision, database=None, **options):
+    return _with_database(
+        build("WriteReplace", schema=schema, op="replace", key=key_input, record=record,
+              revision=revision, **options), database)
 
-def write_request(mutations):
-    return validate("WriteRequest", {"mutations": list(mutations)})
+def write_delete(schema, key_input, revision, database=None, **options):
+    return _with_database(
+        build("WriteDelete", schema=schema, op="delete", key=key_input, revision=revision, **options), database)
+
+def write_request(mutations, database=None):
+    """The write request. A mutation built with `database=` gives the request its database; every
+    mutation of one write names the same one."""
+    items = [dict(item) for item in mutations]
+    named = {item.pop("database") for item in items if "database" in item}
+    if database is not None:
+        named.add(database)
+    if len(named) > 1:
+        raise ContractError(f"one write names one database, got {sorted(named)}")
+    return build("WriteRequest", database=next(iter(named), None), mutations=items)
 
 def action_request(operation_id, action, **fields):
     """One request of an action-tagged route (databases, mailbox). A None field is omitted."""
@@ -347,15 +376,22 @@ def action_request(operation_id, action, **fields):
     body = {"action": action, **{name: value for name, value in fields.items() if value is not None}}
     return validate(entry["request"], body, f"{operation_id} {action} request")
 
-def declared_schema(name, schema_type, record_keys, field_types, descriptions=None, field_keys=None, **extra):
-    """A DatabasesSchema in its list form. The field list is sorted, as the node stores it."""
-    body = {"name": name, "schema_type": schema_type, "record_keys": record_keys,
-            "fields": sorted(field_types), "field_types": dict(field_types), **extra}
-    if descriptions:
-        body["field_descriptions"] = dict(descriptions)
-    if field_keys:
-        body["field_keys"] = dict(field_keys)
-    return validate("DatabasesSchema", body)
+def declared_schema(name, record_keys, field_types, descriptions=None, field_keys=None, versions=None, **extra):
+    """A DatabasesSchema: `fields` maps each name to {type, key?, description?, version?}.
+
+    `field_types` maps a field to its type; `descriptions`, `field_keys` and `versions` map a
+    field to its description, its key mark and its canonical field version."""
+    fields = {}
+    for field, field_type in field_types.items():
+        entry = {"type": field_type}
+        if field_keys and field in field_keys:
+            entry["key"] = field_keys[field]
+        if descriptions and field in descriptions:
+            entry["description"] = descriptions[field]
+        if versions and field in versions:
+            entry["version"] = versions[field]
+        fields[field] = entry
+    return validate("DatabasesSchema", {"name": name, "record_keys": record_keys, "fields": fields, **extra})
 
 def limit(component, field, keyword):
     """A numeric bound from the contract, for example limit("ReadRequest", "reads", "maxItems")."""

@@ -4,6 +4,15 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// Optional HTTP placement preference on a blob begin, outside the signed JSON.
+/// A relay may ignore it. It never authorizes a write, identifies a provider,
+/// changes the digest or the charge, or overrides a previously bound location.
+pub const RECOVERY_PLACEMENT: (&str, &str) = ("x-lastdb-blob-placement", "recovery");
+
+/// Hosted log and snapshot uploads use the same signed begin and commit
+/// bodies as file uploads. The signature covers this path on both calls.
+pub const CLOUD_LOG_PUT_PATH: &str = crate::relay_path!("log/put");
+
 /// The two steps of a `blob.put`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

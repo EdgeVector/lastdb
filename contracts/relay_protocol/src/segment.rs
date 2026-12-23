@@ -4,8 +4,12 @@
 //! magic: `"LDBSEG01" ‖ count × (length(4, big-endian) ‖ frame)`. The frames are the exact bytes
 //! their writer signed. Each frame is at most [`MAX_SEGMENT_FRAME_BYTES`].
 
+mod data;
+
+pub use data::*;
+
 use app_identity_crypto::hex_lower;
-use mutation_log::SignedEntry;
+use mutation_log::{EntryReadError, FrameError, SignedEntry};
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -95,17 +99,29 @@ pub fn segment_frames(bytes: &[u8]) -> Option<Vec<&[u8]>> {
     Some(frames)
 }
 
+/// The entries of a fetched log segment ([`decode_segment`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SegmentEntries {
+    /// The entries, from `first_seq`, in order.
+    pub entries: Vec<SignedEntry>,
+    /// The format byte of the first frame this build does not understand, when the segment
+    /// holds one: `entries` stop before it, and the stream waits there until a build that knows
+    /// the format reads it.
+    pub stopped_at_format: Option<u8>,
+}
+
 /// Decode and validate the bytes of a fetched log segment against its [`SegmentRef`].
 ///
 /// Verifies byte bounds, the framing, the signature of every frame over its bytes, stream
 /// identity (`signer`, `stream`), contiguous sequence numbers `first_seq..=last_seq`, and
 /// that the id of the last entry is `last_entry_id`. The chain links remain the caller's
-/// responsibility.
+/// responsibility. A frame of a format this build does not know ends the entries there
+/// ([`SegmentEntries::stopped_at_format`]); the last-entry check is then not made.
 ///
 /// # Errors
 ///
 /// Returns a descriptive error naming `segment.blob_id` if any framing or metadata check fails.
-pub fn decode_segment(segment: &SegmentRef, bytes: &[u8]) -> Result<Vec<SignedEntry>, String> {
+pub fn decode_segment(segment: &SegmentRef, bytes: &[u8]) -> Result<SegmentEntries, String> {
     let bad = |what: &str| format!("log segment {}: {what}", segment.blob_id);
     if segment.bytes == 0 || segment.bytes > MAX_SEGMENT_BYTES {
         return Err(bad("has an unusable length"));
@@ -119,7 +135,16 @@ pub fn decode_segment(segment: &SegmentRef, bytes: &[u8]) -> Result<Vec<SignedEn
     let frames = segment_frames(bytes).ok_or_else(|| bad("not a list of entries"))?;
     let mut entries = Vec::with_capacity(frames.len());
     for (offset, frame) in frames.into_iter().enumerate() {
-        let entry = SignedEntry::from_frame(frame).map_err(|_| bad("holds an invalid entry"))?;
+        let entry = match SignedEntry::from_frame(frame) {
+            Ok(entry) => entry,
+            Err(EntryReadError::Invalid(FrameError::UnknownFormat(format))) => {
+                return Ok(SegmentEntries {
+                    entries,
+                    stopped_at_format: Some(format),
+                });
+            }
+            Err(_) => return Err(bad("holds an invalid entry")),
+        };
         let header = entry.header();
         if header.signer.to_hex() != segment.signer
             || header.stream.to_hex() != segment.stream
@@ -133,7 +158,10 @@ pub fn decode_segment(segment: &SegmentRef, bytes: &[u8]) -> Result<Vec<SignedEn
     if last.header().seq != segment.last_seq || last.id().to_hex() != segment.last_entry_id {
         return Err(bad("does not end at the entry the relay named"));
     }
-    Ok(entries)
+    Ok(SegmentEntries {
+        entries,
+        stopped_at_format: None,
+    })
 }
 
 impl SegmentAppend {

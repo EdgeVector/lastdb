@@ -1,0 +1,22 @@
+[
+  {
+    "name": "grant_member",
+    "description": "Sign a grant for this database after the user confirms the member, role and expiry. Grants add access. The default duration is 24 hours. A weaker grant does not reduce an existing grant.",
+    "properties": {
+      "database": { "type": "string", "minLength": 1 },
+      "grantee": { "type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Member node key in lowercase hex." },
+      "role": { "type": "string", "enum": ["read", "submit", "write"] },
+      "until_ms": { "type": "integer", "minimum": 1, "description": "Exclusive expiry in Unix milliseconds, within one day." }
+    },
+    "required": ["database", "grantee", "role"], "read_only": false
+  },
+  {
+    "name": "remove_member",
+    "description": "After user confirmation, stop renewing the named member's access. Existing access continues until the current grant expires.",
+    "properties": {
+      "database": { "type": "string", "minLength": 1 },
+      "grantee": { "type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Member node key in lowercase hex." }
+    },
+    "required": ["database", "grantee"], "read_only": false
+  }
+]

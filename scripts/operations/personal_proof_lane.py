@@ -4,37 +4,51 @@ A snapshot of a home uploads tens of megabytes. On a slow uplink that takes minu
 run inside the sync turn, so no entry was sent or acknowledged and no other device was read until
 it ended. Now a turn freezes the files, and the upload runs in a lane beside the turns.
 
-The reference relay reads an upload of 256 KiB or more at LANE_BYTES_PER_SECOND. Device W holds a
-record with a file of LANE_FILE_BYTES, so its snapshot has one large file. Device X restored from
-the phrase and follows W.
+The reference relay reads an upload of 256 KiB or more at LANE_BYTES_PER_SECOND. W writes enough
+record data in two batches for the snapshot itself to take time. The attachment travels separately
+with its write and stays out of the snapshot. Device X restores from the phrase and follows W.
 
     while the snapshot uploads: W writes. The spool of W is acknowledged, X reads the writes, and the
         relay holds no snapshot entry yet. `lastdb status` says the snapshot is uploading and how far.
-    kill -9 of W in the middle of the upload: nothing is lost and nothing repeats. The restart finds the
+    kill -9 of W after at least one snapshot file commits. The restart finds the
         request and takes the snapshot again from a new cut. Its files are the cut it freezes then.
     during the second upload: W writes again, with the same three checks.
     after it publishes: the relay holds one snapshot entry. Its position for W is the last entry that
         was acknowledged when the cut was frozen, and W signed more entries after it. W's stream on
         the relay has every sequence number once. A home Y restored from the phrase installs the
         snapshot, replays exactly the entries after that position, and equals W and X.
+    with W and X stopped, Y signs the next snapshot and sweeps the previous one, including the
+        encrypted receipt for the interrupted upload. Every file still named must survive.
 
 Not proven here: a stop of the daemon (not a kill) while the lane uploads. The code path is an abort
 of the lane at an await, which kill -9 covers in its effect on disk and on the relay.
 """
 from pathlib import Path
+import base64
+import json
+import os
 import re
 import subprocess
 import time
 
 from personal_proof_cleanup import cleanup_owned
 from personal_proof_nodes import GAMMA, Device, Relay, require, wait
+from personal_proof_reconcile import audit_binary, check_blobs, run_audit
 from personal_proof_snapshot import newest_snapshot_entry, snapshot_stream, stored_seqs
 from personal_proof_status import status_lines, swept
 from personal_proof_steps import gamma_create
+from personal_proof_trim import blob_names, check_dropped, manifest_files
 from personal_proof_uplink import home_with_file
 
-LANE_BYTES_PER_SECOND = 24 * 1024
+# Each encoded note is 60 KiB, leaving space under the 64 KiB record cap.
+# Six compressed notes still carry 270 KiB of random bytes, enough for a
+# slow upload. Each batch stays inside the client's 30 s response budget.
+LANE_BYTES_PER_SECOND = 64 * 1024
 LANE_FILE_BYTES = 500_000
+LANE_RECORD_BYTES = 45 * 1024
+LANE_BATCH = 18
+LANE_RECORDS = 2 * LANE_BATCH
+SLOW_FILE_BYTES = 256 * 1024
 SLOW_UPLOAD_MS = 5000
 
 
@@ -67,6 +81,52 @@ def records_of(device):
         return None
 
 
+def stop_after_commit(relay, writer, before):
+    """Interrupt after a real snapshot commit while more files are still uploading."""
+    def committed():
+        progress = uploading(writer)
+        return progress if progress and progress[0] > 0 else None
+
+    progress = wait("W to finish a snapshot file with more in flight", committed, seconds=90)
+    writer.crash()
+    # The tiny L writes also entered the relay. Keep only the large native
+    # files, which the node uploads first and counts only after confirmation.
+    blobs = relay.data / "blobs"
+    completed = {digest for digest in blob_names(relay) - before
+                 if (blobs / digest).stat().st_size >= SLOW_FILE_BYTES}
+    require(completed, "no large snapshot file committed before the interruption")
+    return progress, completed
+
+
+def successor(relay, owner, previous, interrupted):
+    """A restored owner with no local retry plan can retire W's interrupted upload."""
+    old_manifest, old_files = manifest_files(relay, previous)
+    blobs = relay.data / "blobs"
+    files = json.loads((blobs / old_manifest).read_text())["files"]
+    receipts = {f["blob_id"] for f in files if f["path"] == "recovery/replaced-v1"}
+    require(len(receipts) == 1 and (receipts | interrupted) <= blob_names(relay),
+            "W's snapshot did not retain the interrupted upload and its encrypted receipt")
+    owner.write([gamma_create("y1", "grp-x", "from-restored-owner")])
+    wait("Y to upload its own write", owner.synced_up, seconds=60)
+    report = owner.snapshot_now()
+    require(report["seq"] == 2, "Y did not publish the successor snapshot")
+    swept(owner, 2)
+    seq, entry = newest_snapshot_entry(relay, owner.database)
+    require(seq == 2 and stored_seqs(snapshot_stream(relay, owner.database)) == [2],
+            "Y did not retire the previous snapshot entry")
+    require(check_dropped(relay, owner.database, entry) == 0, "Y left uncovered history")
+    manifest, current = manifest_files(relay, entry)
+    current.add(manifest)
+    retired = ({old_manifest} | old_files | interrupted) - current
+    held = blob_names(relay)
+    require(receipts <= retired and old_manifest in retired and retired.isdisjoint(held),
+            "Y left superseded snapshot objects or the encrypted receipt")
+    require(current <= held, "Y removed a current snapshot object")
+    audit = run_audit(audit_binary(relay), "disk", str(relay.data))
+    check_blobs(relay, audit, {})
+    return len(retired)
+
+
 def write_during_upload(relay, writer, reader, keys, label):
     """Writes made while the files upload are acknowledged and read by the other device, before the
     relay holds a snapshot entry. The snapshot is still uploading when all three are true."""
@@ -93,17 +153,23 @@ def prove_lane(args):
         home_with_file(w, LANE_FILE_BYTES)
         phrase = (w.node.home / "recovery-phrase.txt").read_text().strip()
         wait("W to upload the record with its file", w.synced_up, seconds=180)
+        for start in range(0, LANE_RECORDS, LANE_BATCH):
+            w.write([gamma_create(f"body{i}", "grp-b", base64.b64encode(os.urandom(LANE_RECORD_BYTES)).decode("ascii"))
+                     for i in range(start, start + LANE_BATCH)])
+            wait("W to upload the batch of records", w.synced_up, seconds=180)
         x.restore(phrase)
         x.start()
-        wait("X to hold the record with the file", lambda: "f1" in (records_of(x) or {}))
+        wait("X to hold the records and attachment", lambda: len(records_of(x) or {}) == LANE_RECORDS + 1)
 
         # First upload: writes go on, then kill -9.
+        before = blob_names(relay)
         request_snapshot(w)
         wait("the files of the snapshot to upload", lambda: uploading(w), seconds=90)
         lines = status_lines(w)
         require(any(line.startswith("Snapshot uploading: uploaded ") for line in lines), f"status: {lines!r}")
-        first = write_during_upload(relay, w, x, ["l1", "l2", "l3"], "during-first")
-        w.crash()
+        write_during_upload(relay, w, x, ["l1", "l2", "l3"], "during-first")
+        first, interrupted = stop_after_commit(relay, w, before)
+        require(len(list(w.log_dir().glob("snapshot-pending-v1-*"))) == 1, "no unique retry plan after interruption")
         w.start()
 
         # The restart finds the request and freezes a new cut. Nothing was added since the kill.
@@ -115,6 +181,8 @@ def prove_lane(args):
         wait("W to upload", w.synced_up, seconds=60)
         # The lane then asks the relay to drop what the snapshot covers, and the next turns sweep.
         swept(w, 1)
+        require(not any(w.log_dir().glob("snapshot-pending-v1-*")), "retry plan remained after publication")
+        require(not any(w.store_dir().glob(".snapshot-files-*")), "snapshot staging remained after restart")
 
         # What the snapshot says, and what the relay holds.
         seq, entry = newest_snapshot_entry(relay, w.database)
@@ -135,7 +203,10 @@ def prove_lane(args):
         y.start()
         wait("Y to equal W", lambda: records_of(y) == records_of(w) and records_of(y) is not None)
         wait("X to equal W", lambda: records_of(x) == records_of(w))
-        require(len(records_of(w)) == 7, f"W holds {sorted(records_of(w))!r}")
+        require(len(records_of(w)) == LANE_RECORDS + 7, f"W holds {sorted(records_of(w))!r}")
+        w.stop()
+        x.stop()
+        retired = successor(relay, y, entry, interrupted)
 
         slow = [int(line.split("upload_ms=")[1]) for line in relay.lines() if "upload_ms=" in line]
         slow = [ms for ms in slow if ms >= SLOW_UPLOAD_MS]
@@ -145,10 +216,14 @@ def prove_lane(args):
               f"acknowledged and read by X before the relay held a snapshot entry (file {first[0]} of {first[1]} done "
               f"at the first check, {second[0]} of {second[1]} at the second); kill -9 of W in the first upload lost "
               f"and repeated nothing; the snapshot names W through entry {cut} and W signed up to {head}; Y restored "
-              f"it and replayed {restored['replayed']} entries and equals W and X ({seconds:.0f} s)", flush=True)
+              f"it and replayed {restored['replayed']} entries to equal W and X. Y then published snapshot 2 and "
+              f"retired {retired} objects including W's encrypted receipt ({seconds:.0f} s)", flush=True)
         return {"cut": cut, "head": head, "replayed": restored["replayed"], "slow_uploads_ms": slow,
-                "files_done_first": first, "files_done_second": second, "secs": round(seconds)}
+                "files_done_first": first, "files_done_second": second, "secs": round(seconds),
+                "interrupted_files": len(interrupted), "retired_by_successor": retired}
     except Exception:
+        print("Completed relay uploads:", [line for line in relay.lines()
+                                           if re.fullmatch(r"relay upload_bytes=\d+ upload_ms=\d+", line)][-12:], flush=True)
         for device in (w, x, y):
             print(f"{device.name} sync status: {device.sync_status()}", flush=True)
             print("\n".join(device.warnings()), flush=True)

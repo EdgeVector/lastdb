@@ -10,6 +10,23 @@ pub enum Environment {
     Prod,
 }
 
+/// The DEV portal is supplied by the same private profile as its API.
+#[must_use]
+pub fn dev_billing_page() -> Option<&'static str> {
+    let page = super::dev_endpoints::get()?.billing_page;
+    let url = reqwest::Url::parse(page).ok()?;
+    (url.scheme() == "https"
+        && url.host_str()?.ends_with(".lastdb.com")
+        && url.host_str()? != "cloud.lastdb.com"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/billing"
+        && url.fragment().is_none()
+        && url.query().is_none())
+    .then_some(page)
+}
+
 static EXPLICIT_ENV: OnceLock<Option<Environment>> = OnceLock::new();
 static HOME_ENV: OnceLock<Environment> = OnceLock::new();
 
@@ -46,10 +63,10 @@ pub fn registry_api_url_for(env: Environment) -> &'static str {
 }
 
 #[must_use]
-pub fn registry_list_key_for(env: Environment) -> &'static str {
+pub fn registry_list_keys_for(env: Environment) -> &'static [&'static str] {
     match env {
-        Environment::Dev => super::dev_endpoints::get().map_or("", |d| d.registry_list_key),
-        Environment::Prod => gen::PROD_REGISTRY_LIST_KEY,
+        Environment::Dev => super::dev_endpoints::get().map_or(&[], |d| d.registry_list_keys),
+        Environment::Prod => gen::PROD_REGISTRY_LIST_KEYS,
     }
 }
 
@@ -243,6 +260,14 @@ pub fn mailbox_origin_for(env: Environment) -> &'static str {
     match env {
         Environment::Dev => super::dev_endpoints::get().map_or("", |d| d.mailbox_origin),
         Environment::Prod => gen::PROD_MAILBOX_ORIGIN,
+    }
+}
+
+#[must_use]
+pub fn direct_r2_read_origin_for(env: Environment) -> &'static str {
+    match env {
+        Environment::Dev => super::dev_endpoints::get().map_or("", |d| d.direct_r2_read_origin),
+        Environment::Prod => "",
     }
 }
 

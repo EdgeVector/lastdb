@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use mutation_log::{GrantState, Operation, SignedEntry, SnapshotThrough};
+use mutation_log::{GrantState, Operation, SnapshotThrough, StreamHead};
 
 use super::snapshot_disk_codec::{last_from_disk, last_to_disk};
 use super::snapshot_known::{self as known, Taken};
@@ -20,7 +20,7 @@ use crate::host::cloud_sync::{disk_convert, SnapshotState};
 use crate::host::Host;
 use crate::profile::private_fs as disk;
 
-pub(super) const LAST_LIMIT: usize = 8 * 1024 * 1024;
+pub(super) const LAST_LIMIT: usize = relay_protocol::MANIFEST_LIMIT as usize + 1024 * 1024;
 
 /// What a published snapshot looked like. It is also the answer to a request.
 pub(super) use disk_format::dto_sync::SnapshotReportFile as Report;
@@ -37,7 +37,7 @@ pub(super) struct Last {
     pub(super) report: Report,
 }
 
-fn dir(home: &Path, database_id: &str) -> std::path::PathBuf {
+pub(super) fn dir(home: &Path, database_id: &str) -> std::path::PathBuf {
     home.join(disk_format::layout::LOG_SYNC_DIR)
         .join(database_id)
 }
@@ -94,6 +94,18 @@ impl RequestFiles {
             .filter(|nonce| is_valid_nonce(nonce))
     }
 
+    fn check_previous(&self, home: &Path, database_id: &str) -> Result<(), String> {
+        let path = file_of(home, database_id, self.result);
+        if let Some(bytes) = disk::read_limited(&path, LAST_LIMIT)
+            .map_err(|_| format!("cannot read the existing {} result", self.what))?
+        {
+            serde_json::from_slice::<disk_format::dto_sync::AsyncOpResultFile>(&bytes).map_err(
+                |_| format!("unreadable {} result may require a newer LastDB", self.what),
+            )?;
+        }
+        Ok(())
+    }
+
     /// Ask now. Returns the database id and the nonce that names the request.
     pub(super) fn ask(
         &self,
@@ -115,6 +127,7 @@ impl RequestFiles {
         if host.relay_base_url().is_none() {
             return Err("no relay is configured for this home".into());
         }
+        self.check_previous(&host.home, &database_id)?;
         let nonce = uuid::Uuid::new_v4().simple().to_string();
         let _ = disk::remove_private(&file_of(&host.home, &database_id, self.result));
         let _ = disk::remove_private(&file_of(&host.home, &database_id, self.error));
@@ -133,7 +146,6 @@ impl RequestFiles {
         host: &Host,
         selector: Option<&str>,
         nonce: &str,
-        user_hash: String,
     ) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
         let database_id = selected(host, selector)?;
         let read = |name: &str| {
@@ -148,10 +160,8 @@ impl RequestFiles {
                 serde_json::from_slice(&result).map_err(|_| format!("bad {} result", self.what))?;
             if answer.request() == nonce {
                 return Ok(lastdb_api::BackupSnapshotGetReply {
-                    ok: true,
-                    user_hash,
                     ready: true,
-                    database_id: Some(database_id),
+                    database: Some(database_id),
                     report: Some(disk_convert::report_from_disk(answer)),
                     error: None,
                 });
@@ -163,10 +173,8 @@ impl RequestFiles {
             })
             .and_then(|entry| (entry.request == nonce).then_some(entry.error));
         Ok(lastdb_api::BackupSnapshotGetReply {
-            ok: true,
-            user_hash,
             ready: false,
-            database_id: None,
+            database: None,
             report: None,
             error,
         })
@@ -180,9 +188,11 @@ impl RequestFiles {
         nonce: &str,
         report: &T,
     ) -> Result<(), String> {
+        let path = file_of(home, database_id, self.result);
+        self.check_previous(home, database_id)?;
         let answer = report.result(nonce);
         let bytes = serde_json::to_vec(&answer).map_err(|_| "cannot encode the report")?;
-        disk::write_private(&file_of(home, database_id, self.result), &bytes)
+        disk::write_private(&path, &bytes)
             .map_err(|_| format!("cannot record the {} result", self.what))?;
         self.retire(home, database_id, nonce)
             .map_err(|_| format!("cannot retire the {} request", self.what))
@@ -257,9 +267,8 @@ pub(crate) fn status(
     host: &Host,
     selector: Option<&str>,
     nonce: &str,
-    user_hash: String,
 ) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
-    SNAPSHOT.state(host, selector, nonce, user_hash)
+    SNAPSHOT.state(host, selector, nonce)
 }
 
 /// The state of the sweep request `nonce` of the database `selector` names (the personal
@@ -268,9 +277,8 @@ pub(crate) fn sweep_status(
     host: &Host,
     selector: Option<&str>,
     nonce: &str,
-    user_hash: String,
 ) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
-    SWEEP.state(host, selector, nonce, user_hash)
+    SWEEP.state(host, selector, nonce)
 }
 
 /// The mark that a `snapshot` entry of this device is on the relay and the check of its files
@@ -321,7 +329,7 @@ pub(super) fn load_last(home: &Path, database_id: &str) -> Result<Option<Last>, 
 }
 
 pub(super) struct PublishedCut {
-    pub(super) entry: SignedEntry,
+    pub(super) head: StreamHead,
     pub(super) blob_id: String,
     pub(super) list: Manifest,
     pub(super) through: Vec<SnapshotThrough>,
@@ -343,7 +351,7 @@ pub(super) fn record_published(
         .find(|position| position.owner_stream() == Some(ctx.identity.stream))
         .map_or(0, |position| position.seq);
     let report = Report {
-        seq: published.entry.header().seq,
+        seq: published.head.seq,
         files: published.list.files.len(),
         snapshot_bytes: published.list.bytes(),
         uploaded_files: published.uploaded_files,
@@ -375,7 +383,7 @@ pub(super) fn record_published(
         &Taken {
             state: SnapshotState::Published,
             relay_base,
-            taken_at_ms: published.entry.header().time,
+            taken_at_ms: published.head.time,
             files: last.manifest.files.len(),
             bytes: last.manifest.bytes(),
             manifest_blob_id: &published.blob_id,

@@ -57,6 +57,27 @@ pub(crate) async fn database_reset(
             ..DatabaseResetAnswer::default()
         }));
     }
+    // The same grant lock serializes account commands with a migration reset.
+    let path = state
+        .store
+        .root()
+        .join("logs")
+        .join(&req.database_id)
+        .join("account.json");
+    match fs::read(path).await {
+        Ok(bytes) => {
+            let row: relay_protocol::AccountDatabase = serde_json::from_slice(&bytes)
+                .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?;
+            if row.database_id != req.database_id
+                || row.state != "active"
+                || row.delete_after_ms != 0
+            {
+                return Err(ApiError::conflict("account.retirement"));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(_) => return Err(ApiError::unavailable(error_fields::DATA_DIR)),
+    }
     let (mut blobs_deleted, mut released_bytes) = (0u64, 0u64);
     for (blob_id, _) in state.store.blobs_of(&req.database_id).await? {
         if let Some(bytes) = state.store.drop_blob(&req.database_id, &blob_id).await? {

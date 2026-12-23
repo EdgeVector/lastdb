@@ -47,18 +47,18 @@ A grant, a proposal decision and a `heads` entry are signed through the store as
 
 Every shared database has a birth. A create without a key picks a random database key and salt and writes `log-sync/<id>/creation.json` (`database_birth::mint`). A create with an `Idempotency-Key` is a retry key: the database key seed is HKDF-SHA256 of the node seed with `info` `lastdb:shared-database:v1:keyed-seed:` and the key, the birth salt uses `...:keyed-salt:` and the key, and the birth is authored at time 0 (`database_birth::keyed`). A retry therefore returns the same database, and every device of the owner that uses the same key signs byte-identical births, so nothing equivocates.
 
-A second publisher device under the same node key joins an existing database with `database_id` on create and has no `creation.json`. Its store opens with capture, but it refuses writes and schema declarations with 503 `birth_pending` and `Retry-After` until the birth pulled from the relay is in its store (`share/cited/birth`); then it signs on its own device stream. No other owned shared database is ever without a birth, so no write is stored unsigned. A database made by an older build with an app-chosen id has no birth and is moved by a one-time copy into a new database.
+A second publisher device under the same node key joins an existing database with `database_id` on create and has no `creation.json`. Its store opens with capture, but it refuses writes and schema declarations with 503 `birth_pending` and `Retry-After` until the birth pulled from the relay is in its store (`share/cited/creation`); then it signs on its own device stream. No other owned shared database is ever without a birth, so no write is stored unsigned. A database made by an older build with an app-chosen id has no birth and is moved by a one-time copy into a new database.
 
 ## Proposal path
 
-1. A member calls the one write call, `POST /app/v5/write`, with one mutation (an `Idempotency-Key` names the proposal). Its key may only propose, so the write becomes a proposal. The member's device first runs the record rule the owner will run (`mutation_log::proposal_may_write`, with its inputs built by `log_sync/proposal/rule.rs` on both sides) on what its replica holds: its role now, the record's `created_by`, and the record's winning stamp. A change the owner would not accept is refused at once (403 `not_record_creator`, 409 `expected_state_mismatch`), and nothing is signed or sent (`acceptance-rules.md`, section 3a). The check is a prediction, and the owner still decides. The node seals the change to the owner's node key, not with the read key, so no other member can read it (`cloud-api.md`, "Proposals are sealed to the owner"). The replica's store signs a `data` entry with `stream = proposal` as the next entry of this device's stream and puts it in the replica's spool (`append_log_entry`), in one commit with its `share/mine/<idempotency key>` row. The entry cites the birth and the newest grant to this member. The same key with the same body returns the same entry; with a different body it is a conflict. A proposal carries the change (`create`, `replace` or `delete`) and the stamp of the write that won the record on the replica (`{"type":"stamp","stamp":...}`), or `{"type":"absent"}` for a create. The owner's store keeps the same stamp for the same write, so the check needs no entry hash.
+1. A member calls the one write call, `POST /app/v6/write`, with one mutation (an `Idempotency-Key` names the proposal). Its key may only propose, so the write becomes a proposal. The member's device first runs the record rule the owner will run (`mutation_log::proposal_may_write`, with its inputs built by `log_sync/proposal/rule.rs` on both sides) on what its replica holds: its role now, the record's `created_by`, and the record's winning stamp. A change the owner would not accept is refused at once (403 `not_record_creator`, 409 `expected_state_mismatch`), and nothing is signed or sent (`acceptance-rules.md`, section 3a). The check is a prediction, and the owner still decides. The node seals the change to the owner's node key, not with the read key, so no other member can read it (`cloud-api.md`, "Proposals are sealed to the owner"). The replica's store signs a `data` entry with `stream = proposal` as the next entry of this device's stream and puts it in the replica's spool (`append_log_entry`), in one commit with its `share/mine/<idempotency key>` row. The entry cites the birth and the newest grant to this member. The same key with the same body returns the same entry; with a different body it is a conflict. A proposal carries the change (`create`, `replace` or `delete`) and the stamp of the write that won the record on the replica (`{"type":"stamp","stamp":...}`), or `{"type":"absent"}` for a create. The owner's store keeps the same stamp for the same write, so the check needs no entry hash.
 2. The member's turn sends the spool. The relay stores it when the member still holds `submit` or `write`. Other members also receive it, since the publisher's decision cites it, but only as ciphertext they cannot open.
 3. An owner device reads the member streams. Each proposal that counts becomes an inbox row (`share/inbox/<lamport>/<hash>`). After the read, the device decides each inbox row once, in the order the members signed them (Lamport order). The decision deletes the inbox row and writes `share/decided/<hash>` in its own commit, so a restart never decides a proposal twice, and an entry from another owner device that decided it first takes it out of the inbox too:
    - Accepted: the change is an ordinary owner write. The store validates it and signs it in the commit (capture), as a direct entry that cites the proposal and names it in `incorporated_from`. An acceptance is never committed without its entry. Its mutation id is `accept-<proposal entry hash>` on every owner device. The proposing member is the record's writer.
    - A proposal whose Lamport value is at or past the owner's clock waits for a later turn, with the rest of its stream, because the accepting entry must order after it.
    - Not accepted: the publisher signs a `heads` entry that cites the proposal. This happens when the grant does not allow it (the role at the proposal's order value; a `submit` member may change only a record whose `created_by` is its key), or when the record's winning stamp is no longer the one the proposal expected.
    - A failure that is not about the proposal (storage, signing) decides nothing; the next turn retries.
-4. The member reads the decision from the publisher's stream and keeps it as a `share/decided/<hash>` row. `POST /api/v1/databases/{id}/write/status` answers from the `mine` and `decided` rows:
+4. The member reads the decision from the publisher's stream and keeps it as a `share/decided/<hash>` row. `POST /api/v2/databases/{id}/write/status` answers from the `mine` and `decided` rows:
 
 | Status | Meaning |
 |---|---|
@@ -79,7 +79,7 @@ A shared database keeps no files of entries. Its store keeps, under `share/`, as
 
 | Row | Holds |
 |---|---|
-| `share/cited/birth` | The signed birth, which names the owner. |
+| `share/cited/creation` | The signed birth, which names the owner. |
 | `share/cited/<hash>` | The header stub of a grant or a proposal that later entries cite. |
 | `share/grant/<grantee>/<hash>` | Each owner grant. The rows rebuild the grant book. |
 | `share/inbox/<lamport>/<hash>` | An owner device only: a proposal no owner device decided yet. |
@@ -89,7 +89,7 @@ A shared database keeps no files of entries. Its store keeps, under `share/`, as
 
 A restart replays nothing: the rows, the head rows and the spool agree. `creation.json` under `log-sync/<id>/` holds the birth salt of a database this device minted (`../home-format.md`).
 
-A device that is behind what the relay kept after the owner's snapshot (`log.read` answers 410) takes that snapshot in the same home. A device that already wrote or proposed keeps its own stream: its numbering goes on, its unsent entries are sent, and a member keeps the status of its proposals (the `share/mine` rows are kept with the stream). The catch-up runs when the node starts, before it serves, with the code the personal database uses; a running node that reads behind restarts in place (`catch-up-at-startup.md`). While a database is not caught up, `/api/v1/status` says so in `cloud_sync.databases.<id>.catch_up`.
+A device that is behind what the relay kept after the owner's snapshot (`log.read` answers 410) takes that snapshot in the same home. A device that already wrote or proposed keeps its own stream: its numbering goes on, its unsent entries are sent, and a member keeps the status of its proposals (the `share/mine` rows are kept with the stream). The catch-up runs when the node starts, before it serves, with the code the personal database uses; a running node that reads behind restarts in place (`catch-up-at-startup.md`). While a database is not caught up, `/api/v2/status` says so in `cloud_sync.databases.<id>.catch_up`.
 
 ## What is not built
 
@@ -103,7 +103,7 @@ database. The file is sealed by that same database's read key, the same way.
 The only distinction in the log is that an entry shows it was written by a
 different user node and device id (one log per `(node_key, device_id)`).
 
-The publisher's direct writes (`/app/v5/write`)
+The publisher's direct writes (`/app/v6/write`)
 may attach an external `file` and an `inline_file`. Authoring, sealing, staging,
 relay `blob_put` / `blob_get`, and apply all go through one path:
 `Sealer` + `record_files` + `seal_record_file`. There is no share-specific

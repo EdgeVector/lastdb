@@ -1,4 +1,4 @@
-//! The snapshot lines of `lastdb status`, from `cloud_sync.snapshot` of `/api/v1/status`, and the
+//! The snapshot lines of `lastdb status`, from `cloud_sync.snapshot` of `/api/v2/status`, and the
 //! cloud storage line, from `cloud_sync.sweep`.
 
 use lastdb_api::{StatusCloudSync, StatusSnapshot, StatusSnapshotState};

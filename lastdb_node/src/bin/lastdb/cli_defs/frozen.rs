@@ -3,6 +3,7 @@
 //! An app, an installer, a CI job and another LastDB build run these commands, so their
 //! name, arguments, exit codes and `--json` output are listed here. Every other command is
 //! for the owner and stays free.
+//! lint:file-size-ok one flat table entry per frozen command, no logic
 //!
 //! [`FROZEN`] marks a command by its path and adds what clap does not know: the exit codes
 //! and the type printed as JSON. The arguments are read from the clap definitions of this
@@ -24,6 +25,8 @@ struct JsonOut {
     when: &'static str,
     #[serde(rename = "type")]
     name: &'static str,
+    /// The output is `{"items": [<type>, ...]}` (`lastdb_api::cli::CliItems`), never a
+    /// top-level array.
     list: bool,
     document: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -45,7 +48,9 @@ const fn output(
     }
 }
 
-/// `(code, meaning)`. Every command also ends with 2 for a command line that clap refuses.
+/// `(code, meaning)`. Every command also ends with 2 for a command line that clap refuses, and
+/// only then: 2 is never a runtime failure. Under `--json` a failure prints one `ErrorEnvelope`
+/// on stdout.
 type Exit = (i32, &'static str);
 
 struct Frozen {
@@ -66,17 +71,17 @@ const WITH_APP: &[Exit] = &[OK, FAILED, NO_APP];
 const UPGRADE: &[Exit] = &[
     (0, "upgraded, or already current"),
     (1, "failed before the upgrade began"),
-    (2, "refused before any change"),
     (3, "rolled back"),
     (4, "needs a human"),
     (5, "busy: another upgrade holds the lock"),
+    (6, "refused before any change"),
 ];
 const SERVICE: &[Exit] = &[
     OK,
     (1, "failed before the service was touched"),
-    (2, "refused before any change"),
     (4, "needs a human"),
     (5, "busy: another upgrade holds the lock"),
+    (6, "refused before any change"),
 ];
 /// A step reports its own failure as `ok: false` in the reply and still ends with 0.
 const STEP: &[Exit] = &[(0, "the reply was printed"), (1, "no reply")];
@@ -118,7 +123,7 @@ const FROZEN: &[Frozen] = &[
     ),
     with(
         "status",
-        &[(0, "the node is running"), (1, "the node is not running")],
+        &[(0, "the node is running"), (7, "the node is not running")],
         &[output("--json", "CliStatusJson", false, "owner")],
     ),
     plain(
@@ -128,6 +133,7 @@ const FROZEN: &[Frozen] = &[
             output("--json --since", "CliOpsSinceJson", false, "owner"),
         ],
     ),
+    plain("mcp", &[]),
     plain("read", &[output("always", "ReadReply", false, "app")]),
     plain("write", &[output("always", "WriteReply", false, "app")]),
     with(
@@ -169,7 +175,12 @@ const FROZEN: &[Frozen] = &[
                 false,
                 "owner",
             ),
-            output("--prepare FILE --json", "PublishAppRequest", false, "cloud"),
+            output(
+                "--prepare FILE --json",
+                "AppReleaseStatement",
+                false,
+                "cloud",
+            ),
             output("--check --json", "PublishCheckSummary", false, "owner"),
             JsonOut {
                 failure_type: Some(stringify!(PreviewFailed)),
@@ -185,10 +196,10 @@ const FROZEN: &[Frozen] = &[
         "app list",
         WITH_APP,
         &[
-            output("--json", "VersionedInterfaceListDoc", false, "cloud"),
+            output("--json", "VerifiedInterfaceList", false, "cloud"),
             output(
                 "APP --json, or APP --catalog-entry",
-                "VersionedInterfaceListEntry",
+                "VerifiedListEntry",
                 false,
                 "cloud",
             ),
@@ -235,7 +246,7 @@ const FROZEN: &[Frozen] = &[
     with("service restart", SERVICE, &[OUTCOME]),
     with(
         "pair qr",
-        &[OK, (1, "failed, or the code expired")],
+        &[OK, FAILED, (8, "the code expired")],
         &[
             output("--json, the first line", "PairQrLineJson", false, "owner"),
             output(
@@ -363,7 +374,7 @@ fn daemon_flag() -> CommandOut {
         exit_codes: vec![
             ExitOut {
                 code: 0,
-                meaning: "this build's home format is on stdout: `format=<n>` and a line feed; it opens a home whose `min_reader` is at most n",
+                meaning: "this build's home format is on stdout: `format=<n>` then `min_reader=<n>`, each with a line feed; it opens a home whose `min_reader` is at most format, and refuses a home whose `writer` is below min_reader",
             },
             ExitOut {
                 code: 1,

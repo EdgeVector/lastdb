@@ -103,6 +103,19 @@ def copy_later(relay, copy, database):
         shutil.copy2(path, target)
 
 
+def first_uploads(device, report, held):
+    """A fresh snapshot reuses the exact attachments that were sent with the writes."""
+    manifest = last_record(device)["manifest"]
+    files = manifest["files"]
+    reused = [f for f in files if held.get(f["blob_id"]) == f["bytes"]]
+    references = [f for f in files if f["path"].startswith("attachments/data/")]
+    require(report["seq"] == 1 and report["files"] == len(files) >= 5
+            and report["uploaded_files"] == len(files) - len(reused), f"first snapshot: {report!r}")
+    require(manifest["version"] == 2 and references and references == reused
+            and not any(f["path"].startswith("blobs/") for f in files),
+            "file references were repackaged or do not match the uploaded attachments")
+
+
 def last_record(device):
     """What the daemon kept of its last snapshot: the manifest, and the stream positions."""
     return json.loads((device.log_dir() / "snapshot-last.json").read_text())
@@ -157,7 +170,7 @@ def snapshot_restore_equals_replay(relay, relay2, devices, phrase, state):
     wait("B to hold what A wrote before the snapshot", lambda: converged((b,), state))
     shutil.copytree(relay.data, relay2.data)
     first = a.snapshot_now()
-    require(first["uploaded_files"] == first["files"] and first["files"] >= 5, f"first snapshot: {first!r}")
+    first_uploads(a, first, {p.name: p.stat().st_size for p in (relay2.data / "blobs").iterdir() if p.is_file()})
     published = prove_taken(a, first, newest_snapshot_entry(relay, a.database), relay, "published")
     swept(a, 1)
     write_after(a, state, expected)

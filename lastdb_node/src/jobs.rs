@@ -178,11 +178,9 @@ pub mod ttl_sweep {
             return Ok(None);
         };
         let source = match &schema.schema_type {
-            DeclarativeSchemaType::Hash | DeclarativeSchemaType::Single => Source::Ages(None),
-            DeclarativeSchemaType::Range | DeclarativeSchemaType::HashRange => {
-                let hashes = if schema.schema_type == DeclarativeSchemaType::Range {
-                    vec![String::new()]
-                } else {
+            DeclarativeSchemaType::Hash => Source::Ages(None),
+            DeclarativeSchemaType::HashRange => {
+                let hashes = {
                     let mut h = policy.hash_partitions;
                     h.extend(
                         host.records()?
@@ -210,7 +208,7 @@ pub mod ttl_sweep {
             fields: schema.fields.as_ref().map_or(1, |f| f.len().max(1)),
             alternates: schema.record_keys.as_ref().map_or(0, |k| k.marked.len()),
             batch_cap: usize::MAX,
-            cutoff: now.saturating_sub(policy.ttl_seconds),
+            cutoff: now.saturating_sub(policy.ttl_ms / 1000),
             source,
             keys: Vec::new(),
             abandoned: 0,

@@ -58,7 +58,7 @@
     {
       "id": "bound-capability-socket",
       "since": 1,
-      "promise": "A per-app capability socket bound directly or through `app_bind` serves `GET /app/v5/version`, enforces the bound app's grant regardless of `X-LastDB-App`, and pins reads and writes to its bound database."
+      "promise": "A per-app capability socket bound directly or through `app_bind` serves `GET /app/v6/version`, enforces the bound app's grant regardless of `X-LastDB-App`, and pins reads and writes to its bound database."
     },
     {
       "id": "changes-feed",
@@ -88,7 +88,7 @@
     {
       "id": "wildcard-schema-access",
       "since": 1,
-      "promise": "A `*` read or write grant authorizes all schemas independently for `/app/v5/read`, `/app/v5/write`, restricted `databases` `schemas`, and `changes`."
+      "promise": "A `*` read or write grant authorizes all schemas independently for `/app/v6/read`, `/app/v6/write`, restricted `databases` `schemas`, and `changes`."
     },
     {
       "id": "record-author-attribution",
@@ -352,13 +352,13 @@
         "json": [
           {
             "when": "--json",
-            "type": "VersionedInterfaceListDoc",
+            "type": "VerifiedInterfaceList",
             "list": false,
             "document": "cloud"
           },
           {
             "when": "APP --json, or APP --catalog-entry",
-            "type": "VersionedInterfaceListEntry",
+            "type": "VerifiedListEntry",
             "list": false,
             "document": "cloud"
           }
@@ -558,7 +558,7 @@
           },
           {
             "when": "--prepare FILE --json",
-            "type": "PublishAppRequest",
+            "type": "AppReleaseStatement",
             "list": false,
             "document": "cloud"
           },
@@ -1109,6 +1109,37 @@
       },
       {
         "program": "lastdb",
+        "path": "mcp",
+        "args": [
+          {
+            "name": "--allow-sharing",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--read-only",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "relations": [],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          }
+        ],
+        "json": [],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
         "path": "ops",
         "args": [
           {
@@ -1182,7 +1213,11 @@
           },
           {
             "code": 1,
-            "meaning": "failed, or the code expired"
+            "meaning": "failed; the reason is on stderr"
+          },
+          {
+            "code": 8,
+            "meaning": "the code expired"
           }
         ],
         "json": [
@@ -1262,16 +1297,16 @@
             "meaning": "failed before the service was touched"
           },
           {
-            "code": 2,
-            "meaning": "refused before any change"
-          },
-          {
             "code": 4,
             "meaning": "needs a human"
           },
           {
             "code": 5,
             "meaning": "busy: another upgrade holds the lock"
+          },
+          {
+            "code": 6,
+            "meaning": "refused before any change"
           }
         ],
         "json": [
@@ -1306,16 +1341,16 @@
             "meaning": "failed before the service was touched"
           },
           {
-            "code": 2,
-            "meaning": "refused before any change"
-          },
-          {
             "code": 4,
             "meaning": "needs a human"
           },
           {
             "code": 5,
             "meaning": "busy: another upgrade holds the lock"
+          },
+          {
+            "code": 6,
+            "meaning": "refused before any change"
           }
         ],
         "json": [
@@ -1440,7 +1475,7 @@
             "meaning": "the node is running"
           },
           {
-            "code": 1,
+            "code": 7,
             "meaning": "the node is not running"
           }
         ],
@@ -1551,10 +1586,6 @@
             "meaning": "failed before the upgrade began"
           },
           {
-            "code": 2,
-            "meaning": "refused before any change"
-          },
-          {
             "code": 3,
             "meaning": "rolled back"
           },
@@ -1565,6 +1596,10 @@
           {
             "code": 5,
             "meaning": "busy: another upgrade holds the lock"
+          },
+          {
+            "code": 6,
+            "meaning": "refused before any change"
           }
         ],
         "json": [
@@ -1792,7 +1827,7 @@
         "exit_codes": [
           {
             "code": 0,
-            "meaning": "this build's home format is on stdout: `format=<n>` and a line feed; it opens a home whose `min_reader` is at most n"
+            "meaning": "this build's home format is on stdout: `format=<n>` then `min_reader=<n>`, each with a line feed; it opens a home whose `min_reader` is at most format, and refuses a home whose `writer` is below min_reader"
           },
           {
             "code": 1,

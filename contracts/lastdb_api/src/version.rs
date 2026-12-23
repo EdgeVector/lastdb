@@ -3,6 +3,8 @@
 //! These constants are the only hand-edited interface version numbers.
 //! `scripts/lints/api_surface.py` and the release workflows read them from this file.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// The owner socket version and the app API version, each written once. The version
@@ -12,7 +14,7 @@ use serde::{Deserialize, Serialize};
 #[macro_export]
 macro_rules! owner_api_version {
     () => {
-        1
+        2
     };
 }
 
@@ -21,7 +23,7 @@ macro_rules! owner_api_version {
 #[macro_export]
 macro_rules! app_api_version {
     () => {
-        5
+        6
     };
 }
 
@@ -54,7 +56,8 @@ macro_rules! app_path {
 ///
 /// It was reset to 1 on 2026-12-15 (decision-2026-12-15-route-path-version-equals-contract-version):
 /// before then it rose on every change, additions included, and reached 72. A daemon of that
-/// era serves no `/api/v1/` path, so a 1 never matches one of them.
+/// era serves no versioned owner path, so a small number never matches one of them. The
+/// pre-freeze batch raised it to 2 once, with APP_API_VERSION 6.
 pub const API_VERSION: u32 = owner_api_version!();
 
 /// The app API version an installed app is built against.
@@ -112,20 +115,7 @@ macro_rules! closed_names {
 }
 
 closed_names! {
-    /// A capability the node advertises on `/api/v1/health`, `/api/v1/version` and `/app/v5/version`. The
-    /// list is sorted; a newer node may name more.
-    Capability, CAPABILITIES {
-        AtomicOwnedMutationsV1 => "atomic_owned_mutations_v1",
-        CompoundAlternateKeysV1 => "compound_alternate_keys_v1",
-        IndependentHashRangeV1 => "independent_hash_range_v1",
-        NamedSchemaWriteGrantsV1 => "named_schema_write_grants_v1",
-        OwnedAppSchemasV1 => "owned_app_schemas_v1",
-        WholeDatabaseCreateRetryV1 => "whole_database_create_retry_v1",
-    }
-}
-
-closed_names! {
-    /// An app API extension served under `/app/v5/x/<name>`. The list is sorted; a newer node may
+    /// An app API extension served under `/app/v6/x/<name>`. The list is sorted; a newer node may
     /// name more.
     Extension, EXTENSIONS {
         AppBind => "app_bind",
@@ -143,9 +133,19 @@ closed_names! {
 pub struct AppFeaturesReply {
     /// Sorted app operation IDs from the route table. Owner-only operations never appear.
     pub operations: Vec<String>,
+    /// Sorted action names by app operation ID. Older nodes may omit this map.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, Vec<String>>"))]
+    pub actions: Option<BTreeMap<String, Vec<String>>>,
+    /// Explicitly supported optional request fields by operation. Older nodes may omit this map.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, Vec<String>>"))]
+    pub request_options: Option<BTreeMap<String, Vec<String>>>,
 }
 
-/// `GET /app/v5/version` reply body: what an app checks before it calls the node. It carries the
+/// `GET /app/v6/version` reply body: what an app checks before it calls the node. It carries the
 /// app API version and never the build's own `api_version`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -158,9 +158,8 @@ pub struct AppVersionReply {
         feature = "schema",
         schemars(extend("pattern" = crate::limits::HEX_64_PATTERN))
     )]
-    pub node_key: String,
+    pub signer: String,
     /// The build of the node that answers.
     pub build: String,
-    pub capabilities: Vec<Capability>,
     pub extensions: Vec<Extension>,
 }

@@ -1,7 +1,7 @@
 //! App subcommands for the `lastdb` CLI.
 
 use super::relations::LinkedArg as _;
-use super::{AppNewArgs, AppReviewArgs, AppSearchArgs};
+use super::{AppNewArgs, AppRecommendArgs, AppReviewArgs, AppSearchArgs};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
@@ -24,6 +24,21 @@ pub(crate) enum AppEarningsAction {
     /// Apply cleared developer earnings as a billing credit toward this home's LastDB Cloud subscription.
     Credit {
         /// Exact amount in USD cents (>= 100). Defaults to all available cleared cents.
+        #[arg(long, value_name = "CENTS")]
+        amount_cents: Option<u64>,
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Start or resume Stripe Connect payout onboarding, or open the Express Dashboard when ready.
+    PayoutSetup {
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pay out cleared earnings as a Stripe Connect cash transfer (US, minimum $50.00 / 5000¢).
+    Payout {
+        /// Exact amount in USD cents (>= 5000). Defaults to all available cleared cents.
         #[arg(long, value_name = "CENTS")]
         amount_cents: Option<u64>,
         /// Machine-readable output.
@@ -97,7 +112,7 @@ pub(crate) struct WithdrawAppArgs {
     #[arg(long)]
     pub channel: String,
     /// Exact app API interface. Without `--version`, every version on this interface is withdrawn.
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, alias = "app-api-version", value_parser = clap::value_parser!(u32).range(1..))]
     pub api_version: u32,
     /// Optional single app version to yank without withdrawing other versions on this interface.
     #[arg(long, value_name = "VERSION")]
@@ -131,7 +146,7 @@ pub(crate) struct RevokeAppArgs {
     #[arg(long)]
     pub channel: Option<String>,
     /// Exact app API interface (defaults to 1).
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..), default_value_t = 1)]
+    #[arg(long, alias = "app-api-version", value_parser = clap::value_parser!(u32).range(1..), default_value_t = 1)]
     pub api_version: u32,
     #[command(flatten)]
     pub target: RevokeTargetArgs,
@@ -179,7 +194,7 @@ pub(crate) enum PublishKeyCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Revoke a CI publish key by its `ldc_...` prefix (older keys: `em_...`).
+    /// Revoke a CI publish key by its prefix, as `lastdb app publish-key list` prints it.
     Revoke {
         prefix: String,
         #[arg(long)]
@@ -194,7 +209,7 @@ pub(crate) enum AppCommand {
         app_id: Option<String>,
         #[arg(long)]
         check: bool,
-        /// Print the full JSON array, whatever the output is.
+        /// Print the full JSON object (`{"items": [...]}`), whatever the output is.
         #[arg(long, conflicts_with = "table")]
         json: bool,
         /// Print the table, even when the output is not a terminal.
@@ -240,6 +255,8 @@ pub(crate) enum AppCommand {
     Show(OwnerAppArgs),
     /// Search public apps in the signed registry catalog.
     Search(AppSearchArgs),
+    /// Recommend public apps that go with the apps installed on this machine.
+    Recommend(AppRecommendArgs),
     /// Discover and read an app's versioned agent instructions.
     Skills {
         #[command(subcommand)]
@@ -339,7 +356,7 @@ pub(crate) enum AppCommand {
     },
     /// Review a LastDB app manifest or a standalone schema draft.
     Review(AppReviewArgs),
-    /// Inspect Origin App developer earnings or apply cleared balances as LastDB Cloud billing credits.
+    /// Inspect Origin App developer earnings, apply bill credits, or request Stripe Connect cash payouts.
     Earnings(AppEarningsArgs),
     /// Scaffold a minimal LastDB app checkout.
     New(AppNewArgs),

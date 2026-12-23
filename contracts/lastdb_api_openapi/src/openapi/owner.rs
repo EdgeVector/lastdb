@@ -16,19 +16,19 @@ fn register_cli_outputs(generator: &mut schemars::SchemaGenerator) {
         AppShowSummary, PreviewSummary, PublishCheckSummary, SchemaFindings, StatusRow, UpgradeRow,
     };
     use lastdb_cloud_api::registry::{
-        EntrySignedFields, OwnerAppInterface, OwnerAppTarball, PublishAppRequest, RankLinksDto,
-        SignedAppKeyRotation, SignedAppRevocation,
+        AppReleaseStatement, KeyRotationRecord, OwnerAppInterface, OwnerAppTarball, RankLinksDto,
+        SignedAppRevocation,
     };
     use portable_formats::install_receipt::InstallReceipt as Receipt;
     lastdb_api::cli::register_schemas(generator);
     let _ = generator.subschema_for::<StatusRow<Receipt>>();
     let _ = generator.subschema_for::<UpgradeRow<Receipt, SignedAppRevocation>>();
-    let _ = generator.subschema_for::<PublishCheckSummary<EntrySignedFields>>();
-    let _ = generator.subschema_for::<PreviewSummary<PublishAppRequest>>();
+    let _ = generator.subschema_for::<PublishCheckSummary<AppReleaseStatement>>();
+    let _ = generator.subschema_for::<PreviewSummary<AppReleaseStatement>>();
     let _ = generator.subschema_for::<SchemaFindings<RankLinksDto>>();
     let _ = generator.subschema_for::<AppShowSummary<
         OwnerAppInterface,
-        SignedAppKeyRotation,
+        KeyRotationRecord,
         SignedAppRevocation,
         OwnerAppTarball,
     >>();
@@ -44,7 +44,7 @@ pub fn owner_api_document() -> Value {
             "title": "LastDB owner socket API",
             "version": API_VERSION.to_string(),
             "description": format!(
-                "{GENERATED_MARK} by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi -- --owner`. Do not edit: change the types under `contracts/lastdb_api`. Owner-only control and maintenance API served on `{OWNER_SOCKET_FILE_NAME}`. info.version is the node api_version; any change to this document changes it. The owner socket also serves every `/app/v5/*` route of `contracts/snapshots/lastdb-app-api.openapi.json` without requiring `X-LastDB-App` or enforcing the app body cap (an `X-LastDB-App` header is honored on `declare_schema`, `/api/v1/apps/declare-schema`, and `/api/v1/databases/{{database}}/apps/declare-schema` to apply cross-namespace `retention` and `field_keys` limits when it differs from `app_id`). A request object is closed; a reply object and a CLI output are open (additionalProperties true), and a reader ignores a member it does not know. Every refusal is an ErrorEnvelope."
+                "{GENERATED_MARK} by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi -- --owner`. Do not edit: change the types under `contracts/lastdb_api`. Owner-only control and maintenance API served on `{OWNER_SOCKET_FILE_NAME}`. info.version is the node api_version; any change to this document changes it. The owner socket also serves every `/app/v6/*` route of `contracts/snapshots/lastdb-app-api.openapi.json` without requiring `X-LastDB-App` or enforcing the app body cap (an `X-LastDB-App` header is honored on `declare_schema` and `/api/v2/apps/declare-schema` to apply cross-namespace `retention` and `field_keys` limits when it differs from `app_id`). A request object is closed; a reply object and a CLI output are open (additionalProperties true), and a reader ignores a member it does not know. Every refusal is an ErrorEnvelope."
             )
         },
         "x-lastdb-socket": socket_rule(),

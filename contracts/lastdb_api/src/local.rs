@@ -19,15 +19,15 @@ use crate::tags::OnlyTrue;
 pub struct LaunchEnvironment {
     /// Selected node home directory. Location only; app permissions still use the capability socket.
     pub lastdb_home: String,
-    /// Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/v1/apps/bind, or <LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock when the daemon is unavailable or the app is unbound.
+    /// Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/v2/apps/bind, or <LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock when the daemon is unavailable or the app is unbound.
     pub lastdb_socket_path: String,
-    /// The app id from the installed receipt, set on launches and registered lifecycle steps (probe, post_install). The app sends it as the X-LastDB-App header. POST /api/v1/apps/register echoes the app id it was sent, and install sends this id.
+    /// The app id from the installed receipt, set on launches and registered lifecycle steps (probe, post_install). The app sends it as the X-LastDB-App header. POST /api/v2/apps/register echoes the app id it was sent, and install sends this id.
     pub lastdb_app: String,
     /// The app data directory, <apps root>/<app>/data. It stays in place across an upgrade and a launch. The grant records this path at install.
     pub lastdb_app_data: String,
     /// Temporary directory the launcher creates at LASTDB_APP_DATA/tmp.
     pub tmpdir: String,
-    /// Set only for an app that declares the app_bind extension: the socket a `lastdb app run` inside the app sends POST /app/v5/x/app_bind to.
+    /// Set only for an app that declares the app_bind extension: the socket a `lastdb app run` inside the app sends POST /app/v6/x/app_bind to.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
@@ -37,7 +37,7 @@ pub struct LaunchEnvironment {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub lastdb_launcher_dir: Option<String>,
-    /// Set only for an app with declared dependencies: a JSON object of app id to the reply of POST /api/v1/apps/bind (socket and data_dir) for each dependency, bound with that dependency's own grant.
+    /// Set only for an app with declared dependencies: a JSON object of app id to the reply of POST /api/v2/apps/bind (socket and data_dir) for each dependency, bound with that dependency's own grant.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
@@ -114,6 +114,22 @@ pub enum AppAudience {
     #[default]
     Public,
     Private,
+    /// An audience from a newer manifest. It confers no right to install or publish.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
+}
+
+impl AppAudience {
+    /// Only recognized audiences can appear in a new listing.
+    #[must_use]
+    pub const fn listing_name(self) -> Option<&'static str> {
+        match self {
+            Self::Public => Some("public"),
+            Self::Private => Some("private"),
+            Self::Unknown => None,
+        }
+    }
 }
 
 /// What a person sees about an app.
@@ -140,8 +156,8 @@ pub struct AppRun {
     pub entrypoint: String,
 }
 
-const fn default_step_timeout_s() -> u64 {
-    30
+const fn default_step_timeout_ms() -> u64 {
+    30_000
 }
 
 fn default_accept_exit() -> Vec<i32> {
@@ -155,9 +171,9 @@ fn default_accept_exit() -> Vec<i32> {
 pub struct InstallStep {
     /// The program and its arguments. No shell runs it.
     pub argv: Vec<String>,
-    /// Seconds before the step is stopped. Default 30.
-    #[serde(default = "default_step_timeout_s")]
-    pub timeout_s: u64,
+    /// Milliseconds before the step is stopped, from 1000 to 600000. Default 30000.
+    #[serde(default = "default_step_timeout_ms")]
+    pub timeout_ms: u64,
     /// Exit codes that count as success. Default `[0]`.
     #[serde(default = "default_accept_exit")]
     pub accept_exit: Vec<i32>,
@@ -240,7 +256,8 @@ pub struct AppSkill {
     pub description: String,
 }
 
-/// The app manifest, `lastdb-app.json`. Unknown keys are refused.
+/// The app manifest, `lastdb-app.json`. A key this build does not know is ignored, so a newer
+/// manifest still installs on an older node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]

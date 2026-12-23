@@ -28,6 +28,13 @@ test = false
 name = "log_sync_relay_timeout_probe"
 path = "src/bin/log_sync_relay_timeout_probe.rs"
 
+[[bin]]
+bench = false
+test = false
+name = "direct_r2_restore_proof"
+path = "src/bin/direct_r2_restore_proof.rs"
+required-features = ["direct-r2-dev"]
+
 [features]
 # Sentry fault reporting is compiled in by default, but runtime reporting is
 # strictly opt-in (off by default). Enable via LASTDB_TELEMETRY=1 or
@@ -37,6 +44,8 @@ sentry-telemetry = ["observability/sentry"]
 # In-process node for an app (the iOS shard client). Compiles out the Unix
 # socket server and peer credentials. Default features stay the shipping daemon.
 embedded = ["fold_db/embedded"]
+# DEV owner-device transport, gated to protected proof builds and signed DEV nightlies.
+direct-r2-dev = ["dep:cloud_log_storage"]
 # Proof builds only: the node knows and can sign one extra log label, `log.proof-future`, for
 # the proof that a build without it pauses and a build with it resumes (`log-sync-proofs.yml`,
 # job `pause_resume`). No release build turns this on.
@@ -56,6 +65,7 @@ mutation_log = { path = "../contracts/mutation_log" }
 reference_relay = { path = "../reference_relay" }
 relay_protocol = { path = "../contracts/relay_protocol" }
 relay_transfer = { path = "../relay_transfer" }
+cloud_log_storage = { path = "../cloud_log_storage", optional = true, features = ["node"] }
 shared_record = { path = "../shared_record" }
 zeroize = { workspace = true }
 fold_db = { workspace = true }
@@ -64,7 +74,7 @@ observability = { workspace = true }
 schema_types = { workspace = true }
 schema_service_core = { workspace = true }
 semver = { workspace = true }
-app_identity_crypto = { workspace = true }
+app_identity_crypto = { workspace = true, features = ["registry"] }
 clap = { workspace = true, features = ["unstable-ext"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -78,7 +88,6 @@ libc = "0.2"
 # deliberately not workspace deps, feature sets diverge per member).
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2", "json", "stream"] }
 chrono = "0.4"
-bip39 = "2"
 # Recipient contact / cache-key derivation (mirrors fold_db_node crypto).
 hkdf = "0.12"
 sha2 = { workspace = true }
@@ -91,3 +100,10 @@ uuid = { workspace = true, features = ["v4"] }
 test = false
 doctest = false
 bench = false
+
+[[bin]]
+bench = false
+test = false
+name = "direct_r2_genesis_proof"
+path = "src/bin/direct_r2_genesis_proof.rs"
+required-features = ["direct-r2-dev"]

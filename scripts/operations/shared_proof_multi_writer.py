@@ -32,7 +32,7 @@ def now_ms():
 
 def member_grant(owner, key):
     rows = owner.act(action="grants", database=owner.db).get("members") or []
-    return next((row for row in rows if row.get("node_key") == key), None)
+    return next((row for row in rows if row.get("signer") == key), None)
 
 
 def applied(result):
@@ -54,7 +54,7 @@ def attached_write(writer):
     file.write_bytes(FILE_BYTES)
     item = v1.create_item(SCHEMA, {"hash": "attachment"}, {"id": "attachment", "note": "file"},
                          database=writer.db, file={"path": str(file), "media_type": "text/plain"})
-    reply = writer.node.call("/app/write", {"mutations": [item]})[0]
+    reply = writer.node.call("/app/write", v1.contract.write_request([item]))[0]
     require(reply.get("status") == "applied", f"member file write: {reply!r}")
 
 
@@ -184,7 +184,7 @@ def sign_deferred_missing_schema_entry(owner, member, device_hex, seen_heads, ti
     """Sign a direct data frame that targets an undeclared schema (it waits for its schema).
     Returns the frame and its entry id."""
     link = owner.act(action="share_link", database=owner.db)["link"]
-    prefix = "lastdb-read-v1."
+    prefix = "lastdb-read-v2."
     require(link.startswith(prefix), f"unexpected share link prefix: {link!r}")
     token = link[len(prefix):]
     read_key = json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)))["content_key"]
@@ -218,7 +218,7 @@ def deferred_bad_sig_reclaim(args, owner, a, b, reader, restored):
     ])
     template = a_entries[-1]
     deferred_device = secrets.token_hex(32)
-    time_ms = max(int(template["time"]), now_ms())
+    time_ms = max(int(template["time_ms"]), now_ms())
     seq1, entry1_hash = sign_deferred_missing_schema_entry(
         owner, a, deferred_device, template["seen"], time_ms,
     )
@@ -308,6 +308,38 @@ def exercise(args, owner, a, b, reader, restored, joined_writer, expiring):
              joined_writer.key, joined_writer.key)
     bad_sig_and_expiry(args, owner, a, b, reader, restored, joined_writer, expiring)
     deferred_bad_sig_reclaim(args, owner, a, b, reader, restored)
+    prove_hosted_segment_file_split(args, b, reader)
+
+
+def prove_hosted_segment_file_split(args, writer, reader):
+    """When hosted log-put is active, a batch referencing > 46 distinct files splits into >= 2 segments."""
+    if os.environ.get("LASTDB_HOSTED_LOG_PUT") != "1":
+        return
+    before_segments = set(held_entries(args.relay, writer, writer.db)[1])
+    split_dir = writer.out / "split-files"
+    split_dir.mkdir(exist_ok=True)
+    count = 47
+    try:
+        os.kill(args.relay_pid, signal.SIGSTOP)
+        for index in range(count):
+            file = split_dir / f"f-{index:02d}.txt"
+            file.write_bytes(f"hosted-segment-split-file-{index:02d}".encode())
+            key = f"split-{index:02d}"
+            item = v1.create_item(
+                SCHEMA, {"hash": key}, {"id": key, "note": f"split-{index:02d}"},
+                database=writer.db, file={"path": str(file), "media_type": "text/plain"},
+            )
+            reply = writer.node.call("/app/write", v1.contract.write_request([item]))[0]
+            require(reply.get("status") == "applied", f"split file write {index}: {reply!r}")
+    finally:
+        os.kill(args.relay_pid, signal.SIGCONT)
+    converge((reader,), f"split-{count - 1:02d}", f"split-{count - 1:02d}", writer.key, writer.key)
+    after_segments = set(held_entries(args.relay, writer, writer.db)[1])
+    added_segments = after_segments - before_segments
+    require(len(added_segments) >= 2,
+            f"expected >= 2 segments for {count} distinct files (> MAX_SEGMENT_FILE_REFS=46), got {len(added_segments)}")
+    print(f"A {count}-file member batch split into {len(added_segments)} hosted segments and converged on reader.",
+          flush=True)
 
 
 def main():

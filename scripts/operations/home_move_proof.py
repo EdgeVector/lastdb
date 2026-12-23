@@ -2,26 +2,25 @@
 """Move day, rehearsed: a home of the old protocol moves to the build under test by the one-time copy.
 
 Step 8 of the unified protocol. The source is a published build of the old protocol (home format 16, API 55): the
-stable release 0.23.104 that the alpha install runs, or the pinned nightly f42f42d8d that the primary runs. The target
+stable release 0.23.104 or the pinned nightly f42f42d8d. The old home stays offline throughout. The target
 is a fresh home of the build under test with the same `identity.key`. Synthetic data only.
 
 1. The old build makes a home: the personal database (a hash schema with a marked field, a hash+range schema, a
    schema whose records hold files), a second owned database (records and a file), and a third owned database shared
-   with a member (a read grant). With `--relay-url` (LastDB Cloud DEV) the old home also backs up to DEV first.
+   with a member (a read grant).
 2. `scripts/one-time/strict_move.py` (the move-day command): precheck; a copy without --accept-new-id refuses the
-   shared database by name and copies the rest; a copy with it copies the shared one too, prints VERIFIED and writes
+   shared database by name and its dependent bindings; a copy with it copies the shared one too, prints VERIFIED and writes
    the id map. Every database has a new id; the id map names each old id, new id and the member with its role.
 3. A second copy writes nothing and keeps every new id. `verify` prints VERIFIED; no record's authors change.
 4. The new node restarts on the copied home. This script reads every record of every database by key on both nodes,
-   by its own reads, and compares them (fields, file, authors).
+   by its own reads. It checks definitions, alternate keys, People bindings, authors and both kinds of file.
 5. The new home connects to a relay (a reference relay, or LastDB Cloud DEV) and publishes the first snapshot of
    each database under its new id. A fresh home of the build under test restores all of them from the recovery
    phrase alone and equals the new home. On a reference relay, the relay holds nothing under an old id.
-   On DEV, a fresh home of the OLD build restores the old backup from the phrase after the move and equals the old
-   home: the old backup is untouched.
+   Compare the restored databases directly with the offline source, including files and author information.
 
-With `--cloud prod` (lastdb-infra `prod-move-rehearsal.yml`) the relay is LastDB Cloud PROD and the old home never
-connects (no steps 1b and 7). The new home connects as a fresh account; `--after-connect` runs with its id first (PROD
+With `--cloud prod` (lastdb-infra `prod-move-rehearsal.yml`) the relay is LastDB Cloud PROD.
+The new home reconnects to a synthetic account provisioned before copying (PROD
 takes writes only from a paid account). Step 8 erases every database of the run (`database/reset`) and reads back that
 the relay holds nothing of them. The PROD part is `home_move_prod.py`.
 
@@ -29,6 +28,7 @@ This script starts programs, calls their routes and commands, and compares what 
 writes no format bytes.
 """
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -43,10 +43,11 @@ _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent), str(_OPS.parent / "release"), str(_OPS.parent / "lib")]
 import app_namespace  # noqa: E402
 from harness import append_step_summary, send_unix_request  # noqa: E402
-from personal_proof_nodes import DeployedRelay, Device, Relay, require, wait  # noqa: E402
+from personal_proof_nodes import DeployedRelay, Device, Relay, require  # noqa: E402
 from previous_build import PreviousBuildNode  # noqa: E402
-from shared_proof_relay import enroll_publisher  # noqa: E402
+from shared_proof_relay import enroll_publisher, pending_owner_request, require_dev_account_scope  # noqa: E402
 import home_copy_proof  # noqa: E402
+from home_move_contents import APP, EXTRA, SHARED, check_author_reassignment, equal_homes, seed_people  # noqa: E402
 import home_move_prod  # noqa: E402
 import upgrade_proof  # noqa: E402
 from upgrade_stable import fetch_stable  # noqa: E402
@@ -55,8 +56,6 @@ import v1_records as v1  # noqa: E402
 
 ONE_TIME = Path(__file__).resolve().parents[1] / "one-time"
 STABLE_TAG = "v0.23.104"
-EXTRA, SHARED = "move-extra", "move-shared"
-APP = "moveproof"
 SYNTHETIC_DEV_ENV = json.dumps({"cloud_api": "https://dev-proof.invalid"})
 
 
@@ -92,7 +91,10 @@ def seed(node, media, database=None, items=150, ranged=60, docs=4):
     for n in range(docs):
         v1.write_items(node, [v1.create_item(f"{APP}/Doc", {"hash": f"d{n}"}, {"id": f"d{n}", "tag": "f"}, database=database,
                                              file=write_file(media, f"{prefix}-doc-{n}.bin", 20_000 + n))])
-    return {f"{APP}/Item": items, f"{APP}/Ranged": ranged, f"{APP}/Doc": docs}
+    inline = write_file(media, f"{prefix}-inline.bin", 1024)
+    v1.write_items(node, [v1.contract.write_create(f"{APP}/Doc", v1.contract.key("inline"),
+                                                  {"id": "inline", "tag": "i"}, database=database, inline_file=inline)])
+    return {f"{APP}/Item": items, f"{APP}/Ranged": ranged, f"{APP}/Doc": docs + 1}
 
 
 def app_call(device, path, body):
@@ -130,52 +132,6 @@ def databases(node):
     return found
 
 
-def schemas(node, database):
-    path = "/api/schemas" if database is None else f"/api/databases/{database}/schemas"
-    return sorted(r["name"] for r in node.call(path)[0]["schemas"] if r["name"].startswith(f"{APP}/"))
-
-
-def contents(node, database, files):
-    """Every record of every proof schema of one database, read by key: {(schema, key): (fields, file bytes, authors)}."""
-    found = {}
-    for schema in schemas(node, database):
-        keys, cursor = [], None
-        while True:
-            page = v1.read_items(node, [v1.key_list(schema, limit=200, cursor=cursor, database=database)])[0]
-            keys += [(k["hash"], k.get("range") or None) for k in page["keys"]]
-            cursor = page.get("next_cursor")
-            if not cursor:
-                break
-        folder = Path(tempfile.mkdtemp(prefix="move-read-", dir=files))
-        named = {} if database is None else {"database": database}
-        reads = [v1.point(schema, {"hash": h, **({"range": r} if r else {})}, file=True, file_dir=str(folder), **named)
-                 for h, r in keys]
-        for (h, r), page in zip(keys, v1.read_all(node, reads)):
-            require(len(page["records"]) == 1, f"{schema} {h} {r}: {len(page['records'])} records")
-            row = page["records"][0]
-            path = (row.get("file") or {}).get("path")
-            data = Path(path).read_bytes() if path else None
-            found[(schema, h, r)] = (row["record"], data, row.get("created_by"), row.get("updated_by"))
-        shutil.rmtree(folder, ignore_errors=True)
-    return found
-
-
-def equal_homes(old, new, old_ids, new_ids, files, what):
-    """Read every record of every database on both nodes and compare. Returns counts."""
-    counts = {"databases": 0, "schemas": 0, "records": 0, "files": 0}
-    for name, old_id in old_ids.items():
-        a = contents(old, None if name == "(default)" else old_id, files)
-        b = contents(new, None if name == "(default)" else new_ids[name], files)
-        require(set(a) == set(b), f"{what}: {name}: keys differ ({len(a)} vs {len(b)})")
-        for key in a:
-            require(a[key] == b[key], f"{what}: {name} {key}: differs")
-        counts["databases"] += 1
-        counts["schemas"] += len({k[0] for k in a})
-        counts["records"] += len(a)
-        counts["files"] += sum(1 for v in a.values() if v[1] is not None)
-    return counts
-
-
 def move(args, mode, source, target, work, *extra):
     command = [sys.executable, str(ONE_TIME / "strict_move.py"), mode, "--source-socket", str(source.node.socket),
                "--target-socket", str(target.node.socket), *extra]
@@ -201,22 +157,21 @@ def prove(args, relay, out, work, run):
     print(f"0. the old build: {previous['tag']} ({previous['version']}, commit {previous['source_git_oid'][:12]})", flush=True)
     old_args = argparse.Namespace(daemon=str(previous["daemon"]), cli=str(previous["cli"]), revision=previous["source_git_oid"],
                                   version_marker=previous["version"])
-    old_online = relay.deployed and args.cloud == "dev"  # on PROD the old home never connects
-    old_relay = relay if old_online else argparse.Namespace(url=DeployedRelay.OFFLINE_URL)
+    old_relay = argparse.Namespace(url=DeployedRelay.OFFLINE_URL)
     old = Device("old-home", old_args, out, old_relay, node_class=PreviousBuildNode)
     new = Device("new-home", args, out, relay)
     restored = Device("restored-new", args, out, relay)
     devices = [old, new, restored]
     run["devices"] = devices
+    old.node.environment["LASTDB_DEV_ENVIRONMENTS_JSON"] = SYNTHETIC_DEV_ENV
     if not relay.deployed or args.cloud == "prod":
-        for device in devices:
+        for device in (new, restored):
             device.node.environment["LASTDB_DEV_ENVIRONMENTS_JSON"] = SYNTHETIC_DEV_ENV
-    report = {"source": previous["tag"], "cloud": cloud_name(args, relay)}
+    report = {"source": previous["tag"], "revision": args.revision, "version": args.version_marker, "cloud": cloud_name(args, relay)}
+    report["offline_author_check"] = check_author_reassignment(previous, args, work)
     phrase = old.init()
     old.start()
     require(old.node.api_version == 55, f"the old build speaks API {old.node.api_version}, not 55")
-    if old_online:
-        enroll_publisher(old)
     media = work / "media"
     media.mkdir(mode=0o700)
     seeded = {"(default)": seed(old.node, media)}
@@ -224,16 +179,13 @@ def prove(args, relay, out, work, run):
         made = old.node.call("/api/databases", {"name": name})[0]["database"]["id"]
         seeded[name] = seed(old.node, media, database=made, items=size, ranged=8 if name == EXTRA else 0, docs=2 if name == EXTRA else 1)
     old_ids = databases(old.node)
+    seeded["(default)"].update(seed_people(old.node, old_ids))
     member = share(old, old_ids[SHARED])
     total = sum(sum(v.values()) for v in seeded.values())
     print(f"1. the old home holds {total} records in {sum(len(v) for v in seeded.values())} schemas of 3 databases "
           f"{ {k: v[:12] for k, v in old_ids.items()} }; {SHARED} is shared with member {member[:12]} (read)", flush=True)
-    old_backup = None
-    if old_online:
-        wait("the old home to upload", old.synced_up, seconds=600)
-        old_backup = old.snapshot_now()
-        print(f"1b. the old home backed up to DEV with the old protocol: snapshot {old_backup.get('snapshot_seq')}", flush=True)
 
+    existing = home_move_prod.prepare(new, old, args, work) if args.cloud == "prod" else None
     # 2. The new home: the same identity, a fresh home of the build under test, no relay while it is filled.
     new.node.home.mkdir(mode=0o700)
     shutil.copy2(old.node.home / "identity.key", new.node.home / "identity.key")
@@ -243,7 +195,7 @@ def prove(args, relay, out, work, run):
     files, id_map = work / "copied-files", work / "home-move.id-map.json"
     require(move(args, "precheck", old, new, work).returncode == 0, "precheck failed")
     refused = move(args, "copy", old, new, work, "--files-dir", str(files), "--id-map", str(id_map))
-    require(refused.returncode == 1 and f"FAILED database {SHARED}" in refused.stdout and "has members" in refused.stdout
+    require(refused.returncode == 1 and not id_map.exists() and f"FAILED database {SHARED}" in refused.stdout and "has members" in refused.stdout
             and member[:12] in refused.stdout, "the shared database was not refused by name with its member")
     held = databases(new.node)
     require(EXTRA in held and SHARED not in held, f"after the refused copy the new home holds {sorted(held)}")
@@ -260,6 +212,7 @@ def prove(args, relay, out, work, run):
     for name, entry in entries.items():
         require(entry["old_id"] == old_ids[name] and entry["new_id"] == new_ids[name] and entry["old_id"] != entry["new_id"],
                 f"{name}: id map {entry!r}, old {old_ids[name]}, new {new_ids[name]}")
+    # The one-time id map uses node_key (not the API word signer); see strict_move.py members_of.
     require([m["node_key"] for m in entries[SHARED]["members"]] == [member] and entries[SHARED]["members"][0]["role"] == "read",
             f"the id map does not name the member and its role: {entries[SHARED]!r}")
     report["id_map"] = {name: {"old": e["old_id"], "new": e["new_id"]} for name, e in entries.items()}
@@ -277,8 +230,10 @@ def prove(args, relay, out, work, run):
     checked = move(args, "verify", old, new, work, "--report", str(work / "verify.json"))
     require(checked.returncode == 0 and "VERIFIED:" in checked.stdout, "verify did not pass")
     verified = json.loads((work / "verify.json").read_text())["verified"]
-    require(verified["records"] == total and verified["authors_now_owner"] == 0 and verified["files"] == 7,
-            f"verify counted {verified!r}, expected {total} records, 7 files, no author changed")
+    expected = {"databases": len(seeded), "schemas": sum(map(len, seeded.values())), "records": total,
+                "files": 7, "inline_files": 3}
+    require(all(verified[k] == v for k, v in expected.items()) and verified["authors_now_owner"] == 0
+            and verified["people_records_relinked"] == 3, f"unexpected verification counts: {verified!r}")
     report["verified"] = verified
     print(f"3. a second copy wrote nothing and kept every id; verify: {json.dumps(verified, sort_keys=True)}", flush=True)
 
@@ -286,17 +241,25 @@ def prove(args, relay, out, work, run):
     new.stop()
     new.start()
     counts = equal_homes(old.node, new.node, old_ids, new_ids, work, "after a restart")
+    expected["people_records"] = 5
+    require(counts == expected, f"unexpected counts after restart: {counts}")
     report["read_back"] = counts
     print(f"4. the new node restarted on the copied home; every record read by key equals the old node's: {counts}", flush=True)
 
     # 5. The new home connects and publishes a first snapshot of each database under its new id.
     new.stop()
-    new.node.environment["LASTDB_RELAY_URL"] = url
+    if existing:
+        report.update(home_move_prod.reconnect(new, existing))
+        del existing
+    else:
+        new.node.environment["LASTDB_RELAY_URL"] = url
     new.start()
-    if relay.deployed:
-        report.update(home_move_prod.connect(new, args))
+    if relay.deployed and args.cloud == "dev":
+        enroll_publisher(new)
     published = {}
-    for name, new_id in new_ids.items():
+    # Snapshot Personal first so its snapshot cannot be required to discover later backups.
+    check_owner = not relay.deployed or args.verify_dev_account
+    for name, new_id in sorted(new_ids.items(), key=lambda pair: (pair[0] == "(default)") != check_owner):
         published[name] = snapshot(new, None if name == "(default)" else new_id)["seq"]
     report["published"] = published
     print(f"5. the new home connected to {cloud_name(args, relay)} and published a "
@@ -304,23 +267,26 @@ def prove(args, relay, out, work, run):
     if not relay.deployed:
         left = [n for n, i in old_ids.items() if (relay.data / "logs" / i).exists()]
         require(not left, f"the relay holds something under an old id: {left}")
-    restored.restore(phrase, databases=tuple(i for n, i in new_ids.items() if n != "(default)"))
+    # The deployed production rehearsal performs no owner scheduling.
+    with pending_owner_request(new, restored, new_ids, new_ids[EXTRA], url, report) if check_owner else nullcontext():
+        # Phone keyboards can capitalize the first word or insert extra spaces.
+        entered = "  ".join(phrase.split()).capitalize()
+        recovered = restored.restore(entered)
+        require({r["database"] for r in recovered["databases"]} == set(new_ids.values()),
+                "phrase-only restore did not discover all owned databases")
+        report["restore_explicit_ids"] = 0
     restored.start()
     held = databases(restored.node)
-    require(set(new_ids.values()) <= set(held.values()), f"the restored home holds {held}, not every new id {new_ids}")
+    require(new_ids == held, f"the restored home holds {held}, not every new id {new_ids}")
     again_counts = equal_homes(new.node, restored.node, new_ids, new_ids, work, "restore of the new backup")
+    require(again_counts == expected, f"unexpected counts after restore: {again_counts}")
+    report["restored"] = again_counts
     print(f"6. a fresh home restored the new backup from the recovery phrase alone and equals the new home: {again_counts}",
           flush=True)
-    if old_online:
-        from_old = Device("restored-old", old_args, out, relay, node_class=PreviousBuildNode)
-        devices.append(from_old)
-        from_old.restore(phrase)
-        from_old.start()
-        untouched = equal_homes(old.node, from_old.node, {"(default)": old_ids["(default)"]}, {"(default)": old_ids["(default)"]},
-                                work, "restore of the old backup")
-        report["old_backup"] = untouched
-        print(f"7. after the move a fresh home of the old build restored the OLD backup from DEV and equals the old home: "
-              f"the old backup is untouched: {untouched}", flush=True)
+    source_counts = equal_homes(old.node, restored.node, old_ids, new_ids, work, "offline source and phrase restore")
+    require(source_counts == expected, f"unexpected counts against the offline source: {source_counts}")
+    report["offline_source_verified"] = source_counts
+    print(f"7. every restored database matches the offline source: {source_counts}", flush=True)
     return report, devices
 
 
@@ -329,16 +295,21 @@ def main():
     for name in ("daemon", "cli", "revision"):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--source", choices=("stable", "pinned"), default="stable")
+    parser.add_argument("--version-marker", help="verified signed package version (default: CI build marker)")
     where = parser.add_mutually_exclusive_group(required=True)
     where.add_argument("--relay-bin", help="run a reference_relay of this binary")
     where.add_argument("--relay-url", help="LastDB Cloud DEV (or PROD with --cloud prod), through its routes only")
     parser.add_argument("--cloud", choices=("dev", "prod"), default="dev",
-                        help="which LastDB Cloud --relay-url is; prod: the old home never connects, the run erases itself")
+                        help="which LastDB Cloud --relay-url is; prod: the run erases its synthetic databases")
+    parser.add_argument("--verify-dev-account", action="store_true")
     parser.add_argument("--after-connect", help="with --cloud prod: a command run with the account id once the new home connects")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("this proof runs only on an isolated CI runner")
+    if args.verify_dev_account:
+        require(args.cloud == "dev" and args.relay_url, "DEV account check needs the DEV relay")
+        require_dev_account_scope(args.relay_url)
     if args.cloud == "prod" and not args.relay_url:
         raise SystemExit("--cloud prod needs --relay-url")
     args.output.mkdir(parents=True, exist_ok=True)

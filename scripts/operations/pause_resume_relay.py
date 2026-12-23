@@ -22,7 +22,7 @@ from record_runs import require
 
 # The fields of a not-understood entry that the parts compare or report. The frame text stays out.
 NOT_UNDERSTOOD_FIELDS = ("database_id", "signer", "stream", "seq", "label", "hash", "known_label", "needs",
-                         "written_by", "frame_bytes")
+                         "frame_bytes")
 
 
 # Seconds between the reads of `keep_reading`: well inside the read window of a database.
@@ -97,7 +97,7 @@ def audit(args, relay):
                 said = {"database_id": entry["database_id"], "signer": entry["signer"],
                         "stream": entry["stream"], "seq": entry["seq"], "label": entry["label"],
                         "hash": entry["id"], "known_label": entry["known_label"], "needs": entry["needs"],
-                        "written_by": entry["written_by"], "frame_bytes": entry["frame_bytes"]}
+                        "frame_bytes": entry["frame_bytes"]}
                 after = following.get(entry["seq"] + 1)
                 # The id the writer gave this frame when it signed the next entry of its stream.
                 said["next_names"] = after["prev"] if after else None
@@ -113,7 +113,7 @@ def read_back(held, signed_hash, whose):
     require(held["hash"] == signed_hash,
             f"the frame the relay serves at entry {held['seq']} hashes to {held['hash']}; {whose} signed {signed_hash}")
     return (f"the frame the relay serves at entry {held['seq']} ({held['frame_bytes']} bytes, label {held['label']}, "
-            f"needs LastDB {held['needs']}, written by LastDB {held['written_by']}) hashes to {held['hash']}, "
+            f"needs protocol level {held['needs']}) hashes to {held['hash']}, "
             f"the id {whose} gave the frame it signed: the relay stored and served it byte for byte")
 
 

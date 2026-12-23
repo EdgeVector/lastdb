@@ -1,9 +1,8 @@
-//! `POST /api/v1/db/alternate-index`: check or rebuild the alternate-key index of a store.
+//! `POST /api/v2/db/alternate-keys`: check or rebuild the alternate-key index of a store.
 
 use fold_db::access::AccessContext;
 use lastdb_api::{
-    AlternateIndexBody, DbAlternateIndexAction, DbAlternateIndexReply, DbAlternateIndexRequest,
-    Error,
+    AlternateIndexBody, DbAlternateKeysAction, DbAlternateKeysReply, DbAlternateKeysRequest, Error,
 };
 
 use super::admin_routes::require_owner;
@@ -11,29 +10,29 @@ use super::reply::{map_host_err, HostError};
 use super::store_contract;
 use crate::host::Host;
 
-/// `POST /api/v1/db/alternate-index {"action": "check" | "rebuild", "schema": "<name>"}`
+/// `POST /api/v2/db/alternate-keys {"action": "check" | "rebuild", "schema": "<name>"}`
 /// compares the alternate-key index rows of a schema with its records, or makes
 /// them match. Without `schema` it does every schema that declares alternate keys.
 /// The rows are derived from the records, so a rebuild changes no record, signs
 /// nothing for the spool, and is safe to run again. `work` in the reply lists
 /// the keys the store is filling or removing after a schema update.
 pub(super) async fn db_alternate_index(
-    request: DbAlternateIndexRequest,
+    request: DbAlternateKeysRequest,
     ctx: &AccessContext,
     host: &Host,
-) -> Result<DbAlternateIndexReply, Error> {
+) -> Result<DbAlternateKeysReply, Error> {
     require_owner(
         ctx,
         "the alternate-key index check and rebuild are owner-only",
     )?;
-    if request.action == DbAlternateIndexAction::Unknown {
+    if request.action == DbAlternateKeysAction::Unknown {
         return Err(HostError::new(
             lastdb_api::ErrorCode::InvalidRequest,
             "action is not check or rebuild",
         )
         .into());
     }
-    let rebuild = request.action == DbAlternateIndexAction::Rebuild;
+    let rebuild = request.action == DbAlternateKeysAction::Rebuild;
     let records = host.records().map_err(HostError::from)?;
     let schemas = records.schema_manager();
     let names = match request.schema {
@@ -70,9 +69,7 @@ pub(super) async fn db_alternate_index(
         .alternate_key_work()
         .await
         .map_err(|e| map_host_err("alternate-key index failed", e.into()))?;
-    Ok(DbAlternateIndexReply {
-        ok: true,
-        user_hash: ctx.user_id.clone(),
+    Ok(DbAlternateKeysReply {
         alternate_index: AlternateIndexBody {
             action: request.action,
             schemas: reports,

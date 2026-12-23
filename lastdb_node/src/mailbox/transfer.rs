@@ -57,7 +57,7 @@ impl MailboxClient {
         })
     }
 
-    /// `POST /mailbox/v1/upload`, returning the 5-minute presigned PUT metadata.
+    /// `POST /mailbox/v5/upload`, returning the 5-minute presigned PUT metadata.
     pub async fn presign_upload(
         &self,
         object: &[u8],
@@ -90,7 +90,7 @@ impl MailboxClient {
         store(&self.transfer, &prepared, response, object).await
     }
 
-    /// `POST /mailbox/v1/upload`, then PUT the object to the 5-minute URL.
+    /// `POST /mailbox/v5/upload`, then PUT the object to the 5-minute URL.
     pub async fn upload(&self, object: &[u8]) -> Result<StoredObject, MailboxError> {
         let result = match self.presign_upload(object).await {
             Ok(response) => self.put_presigned(object, &response).await,
@@ -99,7 +99,7 @@ impl MailboxClient {
         confirm_upload(self.env, object, result).await
     }
 
-    /// `POST /mailbox/v1/voucher`. LastDB Cloud stores the hash, not a raw voucher.
+    /// `POST /mailbox/v5/voucher`. LastDB Cloud stores the hash, not a raw voucher.
     pub async fn register_voucher(
         &self,
         request: &MailboxVoucherRequest,

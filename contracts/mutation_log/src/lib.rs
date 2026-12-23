@@ -12,10 +12,11 @@
 //! # The unified protocol
 //!
 //! A signed change is one frame of exact bytes ([`read_frame`], [`author_frame`]):
-//! `signer(32) ‖ signature(64) ‖ label ‖ 0x00 ‖ header ‖ body`. The header carries two LastDB
-//! versions: `needs`, from the one table [`needs`], and `written_by`, this build
-//! ([`THIS_BUILD`]). A frame that needs a newer LastDB than the reader reads as one of a label
-//! the reader does not know. Its entry id is
+//! `format(1) ‖ signer(32) ‖ signature(64) ‖ label ‖ 0x00 ‖ header ‖ body`. The format byte is
+//! [`FRAME_FORMAT`] (`0x01`: Ed25519, SHA-256 and this layout). The header carries `needs`, a
+//! protocol feature level from the one table [`FEATURES`]. A frame that needs a higher level
+//! than the reader's ([`THIS_LEVEL`]) reads as one of a label the reader does not know. No build
+//! version is signed, so the same content has the same id on every build. Its entry id is
 //! `SHA-256(frame)`. One function signs ([`sign_labelled`]) and one verifies, over the bytes as
 //! received ([`verify_labelled`]). The six labels and their bodies are in [`FrameBody`]. A
 //! database id is [`database_id`], and a database is created by one `log.create` frame
@@ -90,14 +91,15 @@ pub use author::{
 };
 #[cfg(feature = "proof-future-label")]
 pub use author::{author_data_as_newer, author_proof_future};
-pub use creation::{
-    author_creation, check_creation, CreationError, CREATION_TIME, CREATION_WRITTEN_BY,
-};
+pub use creation::{author_creation, check_creation, CreationError, CREATION_TIME};
 pub use entry::{
     CreationBody, DataBody, DeviceHead, EntryHeader, EntryReadError, GrantBody, HeadsBody,
     SignedEntry, SnapshotBody, SnapshotThrough,
 };
-pub use frame::{author_frame, read_frame, Frame, FrameHeader, CREATION_STREAM, SNAPSHOT_STREAM};
+pub use frame::{
+    author_frame, label_allowed_on, read_frame, Frame, FrameHeader, CREATION_STREAM, FIXED_STREAMS,
+    MAX_SEEN, SNAPSHOT_STREAM,
+};
 pub use frame_body::FrameBody;
 pub use grant_book::{
     may_propose, proposal_may_write, BookGrant, GrantBook, GrantTip, NewestGrant, ProposalBase,
@@ -121,5 +123,11 @@ pub use proposal::{
 pub use record_key::{join_record_key, split_record_key, RANGE_SEPARATOR};
 pub use sealed::{pack_hiding_namespace, unpack_hiding_namespace, SealOpener};
 pub use signature_text::{decode_signature_b64url, encode_signature_b64url, SignatureTextError};
-pub use unified::{database_id, entry_id, sign_labelled, verify_labelled, FrameError, Labelled};
-pub use versions::{needs, reads, SeenVersions, Version, FIRST_UNIFIED_VERSION, THIS_BUILD};
+pub use unified::{
+    database_id, entry_id, frame_format, sign_labelled, verify_labelled, FrameError, Labelled,
+    FRAME_FORMAT, MAX_AUTHORED_FRAME_BYTES, MAX_FRAME_BYTES,
+};
+pub use versions::{
+    label_feature, level_of, needs_of, reads, Feature, FeatureLevel, FEATURES, FIRST_LEVEL,
+    THIS_LEVEL,
+};

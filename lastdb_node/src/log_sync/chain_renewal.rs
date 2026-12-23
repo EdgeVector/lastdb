@@ -45,7 +45,6 @@ pub(super) async fn renew_owned(
             host,
             database_id,
             grantee,
-            String::new(),
             |time, fresh_book| {
                 let Some(current) = fresh_book
                     .newest()

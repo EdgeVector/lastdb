@@ -1,6 +1,77 @@
 {
   "components": {
     "schemas": {
+      "AccountDatabase": {
+        "properties": {
+          "billing_after_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "database_id": {
+            "type": "string"
+          },
+          "delete_after_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sealed_name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "database_id",
+          "sealed_name",
+          "state",
+          "delete_after_ms",
+          "billing_after_ms"
+        ],
+        "type": "object"
+      },
+      "AccountDatabasesAnswer": {
+        "properties": {
+          "databases": {
+            "items": {
+              "$ref": "#/components/schemas/AccountDatabase"
+            },
+            "type": "array"
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "databases",
+          "more"
+        ],
+        "type": "object"
+      },
+      "AccountDatabasesRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string"
+          },
+          "database_id": {
+            "type": "string"
+          },
+          "sealed_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "database_id",
+          "action",
+          "after",
+          "sealed_name"
+        ],
+        "type": "object"
+      },
       "BlobDropAnswer": {
         "description": "The answer to a `blob.drop`.",
         "properties": {
@@ -777,9 +848,10 @@
         "type": "object"
       },
       "ReadItem": {
-        "description": "One item of a `log.read` page, tagged by `kind`: `{\"kind\": \"entry\", \"entry\": <frame>}` or\n`{\"kind\": \"segment\", \"segment\": {...}}`. A reader skips an item of a kind it does not know\n([`ReadItem::Unknown`]): its stream reads as having a gap there, so the reader stops that\nstream at it, as at any gap, until an upgrade reads the item.",
+        "description": "One item of a `log.read` page, tagged by `kind`: `{\"kind\": \"entry\", \"entry\": <frame>}` or\n`{\"kind\": \"segment\", \"segment\": {...}}`. A reader skips an item of a kind it does not know\n([`ReadItem::Unknown`]): its stream reads as having a gap there, so the reader stops that\nstream at it, as at any gap, until an upgrade reads the item. An entry whose frame is of a\nformat this build does not know (`mutation_log::FrameError::UnknownFormat`) reads the same\nway: it is applied nowhere and its stream waits there until a build that knows the format\nreads it. Members of an item that this build does not know are ignored.",
         "oneOf": [
           {
+            "additionalProperties": true,
             "description": "One signed entry (boxed: the enum would otherwise trip `large_enum_variant`).",
             "properties": {
               "entry": {
@@ -798,6 +870,7 @@
             "type": "object"
           },
           {
+            "additionalProperties": true,
             "description": "A stored log segment, in its place in the stream.",
             "properties": {
               "kind": {
@@ -816,10 +889,16 @@
             "type": "object"
           },
           {
+            "additionalProperties": true,
             "description": "An item of a kind this build does not know. A relay never sends it; a reader skips it.",
             "properties": {
               "kind": {
-                "const": "unknown",
+                "not": {
+                  "enum": [
+                    "entry",
+                    "segment"
+                  ]
+                },
                 "type": "string"
               }
             },
@@ -828,7 +907,9 @@
             ],
             "type": "object"
           }
-        ]
+        ],
+        "type": "object",
+        "x-lastdb-open": true
       },
       "SegmentAppend": {
         "additionalProperties": false,
@@ -937,7 +1018,7 @@
         "type": "object"
       },
       "SignedEntry": {
-        "description": "One signed change: the exact bytes of its frame (signer(32) ‖ signature(64) ‖ label ‖ 0x00 ‖ header ‖ body), in base64url without padding.",
+        "description": "One signed change: the exact bytes of its frame (format(1) ‖ signer(32) ‖ signature(64) ‖ label ‖ 0x00 ‖ header ‖ body), in base64url without padding.",
         "pattern": "^[A-Za-z0-9_-]+$",
         "type": "string"
       },
@@ -1167,6 +1248,160 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/relay/v5/account/databases": {
+      "post": {
+        "operationId": "accountDatabases",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-LastDB-Relay-Protocol",
+            "required": true,
+            "schema": {
+              "const": "5",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LastDB-Signer",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LastDB-Database-Id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LastDB-Issued-At",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LastDB-Nonce",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LastDB-Signature",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountDatabasesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDatabasesAnswer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused"
+          }
+        },
+        "summary": "List or manage the signing account's cloud databases."
+      }
+    },
     "/relay/v5/blob/drop": {
       "post": {
         "operationId": "blobDrop",

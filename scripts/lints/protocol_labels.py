@@ -3,7 +3,7 @@
 
 A label (`log.data`, `key.read`, `cloud.request`, ...) is a byte of the format: the signature of a
 frame, a derived key and a request signature all cover it. The contract crates under `contracts/`
-define each label once (`mutation_log::labels`, `unified_crypto`, `relay_protocol::REQUEST_LABEL`).
+define each label once (`mutation_log::labels`, `unified_crypto`, `relay_protocol::REQUEST_LABEL`, `lastdb_cloud_api::auth::REGISTER_LABEL`).
 A Rust or Python file outside `contracts/` that writes one as a string literal holds a second copy
 of the format, which is how a script or a program comes to sign or read bytes by hand.
 
@@ -27,10 +27,10 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 LABELS = ("log.create", "log.grant", "log.data", "log.proposal", "log.heads", "log.snapshot",
-          "key.read", "db.salt", "seal.to-key", "cloud.request")
+          "key.read", "db.salt", "seal.to-key", "cloud.request", "cloud.register")
 # The store bytes of a snapshot (`disk_format::crypto`, `disk_format::binary`, `disk_format::layout`,
 # `disk_format::versions`).
-STORE = ("store.records", "store.blobs", "store.block", "key.blob", "key.blob-nonce", "key.blind",
+STORE = ("store.records", "store.blobs", "store.content", "store.file-refs", "store.block", "key.blob", "key.blob-nonce", "key.blind",
          "LDBSTORE", "LDBCUR", "LDBF", "LDBRUN", "LDRCAS1", "LDRCLN1", "lastdb-store", "LDBSEG01")
 LABEL = re.compile(r"(?<![\w.-])(?:" + "|".join(re.escape(label) for label in LABELS + STORE) + r")(?![\w-])")
 LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')

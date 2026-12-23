@@ -66,12 +66,12 @@ fn read_descriptor(path: &Path) -> Result<Uuid> {
         return Err(corrupt("home descriptor length"));
     }
     file.read_exact(&mut buf)?;
-    let crc = u32::from_le_bytes(buf[CRC_AT..].try_into().unwrap());
+    let crc = u32::from_be_bytes(buf[CRC_AT..].try_into().unwrap());
     if buf[..VERSION_AT] != DESCRIPTOR_MAGIC[..] || crc != crc32fast::hash(&buf[..CRC_AT]) {
         return Err(corrupt("damaged store descriptor"));
     }
     // S3: another descriptor version is a later layout, not damage.
-    let version = u32::from_le_bytes(buf[VERSION_AT..VERSION_AT + 4].try_into().unwrap());
+    let version = u32::from_be_bytes(buf[VERSION_AT..VERSION_AT + 4].try_into().unwrap());
     if version != disk_format::binary::RUN_HOME_VERSION {
         return Err(Error::NeedsNewer(format!(
             "the store descriptor has version {version}"
@@ -174,9 +174,9 @@ impl RunHome {
             let (id, mut desc) = (Uuid::new_v4(), [0u8; disk_format::binary::RUN_HOME_BYTES]);
             desc[..VERSION_AT].copy_from_slice(DESCRIPTOR_MAGIC);
             desc[VERSION_AT..VERSION_AT + 4]
-                .copy_from_slice(&disk_format::binary::RUN_HOME_VERSION.to_le_bytes());
+                .copy_from_slice(&disk_format::binary::RUN_HOME_VERSION.to_be_bytes());
             desc[ID_AT..ID_AT + 16].copy_from_slice(id.as_bytes());
-            let crc = crc32fast::hash(&desc[..CRC_AT]).to_le_bytes();
+            let crc = crc32fast::hash(&desc[..CRC_AT]).to_be_bytes();
             desc[CRC_AT..].copy_from_slice(&crc);
             write_private_file(&dir.join(RUN_HOME_MARKER), &desc)?;
             let empty = Manifest {

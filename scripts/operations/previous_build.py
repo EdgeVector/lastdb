@@ -9,9 +9,11 @@ with the build under test still is.
 import json
 from pathlib import Path
 import sys
+from urllib.parse import quote
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
+import app_namespace  # noqa: E402
 from benchmarks.node import Node  # noqa: E402
 from harness import send_unix_request  # noqa: E402
 
@@ -24,6 +26,9 @@ class PreviousBuildNode(Node):
     def _exchange(self, path, body=None, receipt=False, request_id=None, transport=None, timeout=60,
                   method=None, check=True):
         method = method or ("GET" if body is None else "POST")
+        if isinstance(body, (bytes, bytearray)):
+            body = json.loads(body)
+        body = app_namespace.previous_form(path, body, self.app_api_version, self.version_marker)
         path = self.wire_path(path)
         headers = {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"}
         if request_id is not None:
@@ -44,6 +49,83 @@ class PreviousBuildNode(Node):
             error.status = status
             raise error
         return result, elapsed, None
+
+
+def schema_form(node):
+    """A previous release is identified by the exact build selected by the proof."""
+    if getattr(node, "contract_bound", True):
+        return "current"
+    return app_namespace.schema_form(node.app_api_version, node.version_marker)
+
+
+def database_route(node, method, path, database, body=None):
+    """(path, body) of owner schema or store route `path` on `database`; None is the default database.
+    A GET names the database in its query string and a POST in its body. A previous build (an
+    unchecked `PreviousBuildNode`) of an older owner API names it in the path."""
+    if database is None:
+        return path, body
+    if schema_form(node) != "current":
+        return path.replace("/api/", f"/api/databases/{database}/", 1), body
+    if method == "GET":
+        return f"{path}{'&' if '?' in path else '?'}database={quote(database, safe='')}", body
+    return path, {**(body or {}), "database": database}
+
+
+# Each member of a declared field and the per-field map of the old list form that carries it.
+OLD_FIELD_MAPS = {"type": "field_types", "key": "field_keys", "description": "field_descriptions",
+                  "classifications": "field_classifications", "interest_category": "field_interest_categories",
+                  "version": "field_versions"}
+
+
+# The snake_case field type names of this contract and the PascalCase names an older build reads.
+OLD_TYPE_NAMES = {"string": "String", "integer": "Integer", "float": "Float", "number": "Number",
+                  "boolean": "Boolean", "null": "Null", "any": "Any", "date": "Date", "date_time": "DateTime",
+                  "array": "Array", "map": "Map", "object": "Object", "one_of": "OneOf"}
+
+
+def old_type(field_type):
+    """A field type with the PascalCase names of a build from before the snake_case type names."""
+    if isinstance(field_type, str):
+        return OLD_TYPE_NAMES[field_type]
+    (name, inner), = field_type.items()
+    if name == "object":
+        inner = {member: old_type(value) for member, value in inner.items()}
+    elif name == "one_of":
+        inner = [old_type(variant) for variant in inner]
+    else:
+        inner = old_type(inner)
+    return {OLD_TYPE_NAMES[name]: inner}
+
+
+def pascal_map(schema):
+    """The interim signed build reads a field map, with PascalCase types throughout."""
+    primary = dict(schema["record_keys"]["primary"])
+    if "range_type" in primary:
+        primary["range_type"] = old_type(primary["range_type"])
+    fields = {name: {**field, "type": old_type(field["type"])} for name, field in schema["fields"].items()}
+    return {**schema, "record_keys": {**schema["record_keys"], "primary": primary}, "fields": fields}
+
+
+def old_list_form(schema):
+    """A declaration in the list form of a build from before the `fields` map: `schema_type`, a
+    `fields` list, one map per field member (`field_types`, `field_keys`, ...), and PascalCase type
+    names. This contract no longer has that form, so only an unchecked exchange with a previous
+    build sends it."""
+    fields = schema["fields"]
+    old = {k: v for k, v in schema.items() if k != "fields"}
+    primary = dict(schema["record_keys"]["primary"])
+    if "range_type" in primary:
+        primary["range_type"] = old_type(primary["range_type"])
+    old["record_keys"] = {**schema["record_keys"], "primary": primary}
+    old["schema_type"] = "HashRange" if primary["kind"] == "hash_range" else "Hash"
+    old["fields"] = list(fields)
+    for member, old_name in OLD_FIELD_MAPS.items():
+        values = {name: field[member] for name, field in fields.items() if member in field}
+        if member == "type":
+            values = {name: old_type(value) for name, value in values.items()}
+        if values:
+            old[old_name] = values
+    return old
 
 
 def previous_build(device):

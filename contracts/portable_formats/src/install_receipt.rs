@@ -38,6 +38,11 @@ pub struct InstallReceipt {
     pub sha: String,
     /// The app's own version, as the listing names it.
     pub app_version: String,
+    // Explicit name outside the publisher-signed bytes. Original receipts
+    // still carry the same value under listing.api_version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u32"))]
+    pub app_api_version: Option<u32>,
     pub channel: InstallChannel,
     /// The registry index the app came from (a private index is a `private:` locator).
     pub index: String,
@@ -45,8 +50,13 @@ pub struct InstallReceipt {
     /// The id of the registry list key that `trust` names. Absent for a local checkout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trust_key: Option<String>,
-    /// The publisher key of the listing.
+    /// The publisher key of the listing. `owner` is the preferred name of the same value.
     pub publisher: String,
+    /// The publisher key of the listing (the same value as `publisher`, under its preferred
+    /// name). Output of the owner API and the `lastdb app` commands fills it; a receipt file on
+    /// disk may lack it, so read `publisher` when it is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     /// The hash of the install steps and access the person consented to.
     pub consent_hash: String,
     /// Installed but not started (a rejected or held version).
@@ -148,6 +158,12 @@ impl InstallTrust {
 }
 
 impl InstallReceipt {
+    /// App interface in the signed listing, independent of the owner API.
+    #[must_use]
+    pub const fn app_api_version(&self) -> u32 {
+        self.listing.api_version
+    }
+
     /// The trust label (`pinned:<key id>`, …) the node's registry code compares.
     #[must_use]
     pub fn trust_label(&self) -> String {
@@ -187,7 +203,14 @@ impl InstallReceipt {
         if version != RECEIPT_VERSION {
             return Err(ReceiptError::Invalid);
         }
-        serde_json::from_slice(bytes).map_err(|_| ReceiptError::Invalid)
+        let receipt: Self = serde_json::from_slice(bytes).map_err(|_| ReceiptError::Invalid)?;
+        if receipt
+            .app_api_version
+            .is_some_and(|api| api != receipt.app_api_version())
+        {
+            return Err(ReceiptError::Invalid);
+        }
+        Ok(receipt)
     }
 }
 

@@ -66,7 +66,7 @@ manifest_consts! {
     /// compatible schema declaration history (`signed-replay-created:schema-decl:<sha256(schema)>:...`).
     pub const REPLAY_CREATED_PREFIX: &str = "signed-replay-created:";
     /// Compatible live-epoch schema declaration history prefix
-    /// (`signed-replay-created:schema-decl:<sha256(schema)>:<ordering_ms_hex>:<writer_seq_hex>:<stream_sha256>`).
+    /// (`signed-replay-created:schema-decl:<sha256(schema)>:<time_ms_hex>:<seq_hex>:<stream_sha256>`).
     pub const REPLAY_CREATED_SCHEMA_DECL_PREFIX: &str = "signed-replay-created:schema-decl:";
     pub const REPLAY_DROP_WINNER_PREFIX: &str = "signed-replay-drop-winner:";
     /// Schema-level replay fence prefix (`signed-replay-drop-winner:schema-fence:<sha256(schema)>`).
@@ -78,7 +78,7 @@ manifest_consts! {
     pub const SIGNED_LOG_PREFIX: &str = "signed-log:";
     pub const SIGNED_LOG_MAX_KEY_BYTES: usize = 512;
     /// `signed-log:` sub-key storing the database's verified signed birth entry.
-    pub const SIGNED_LOG_SHARE_BIRTH: &str = "share/cited/birth";
+    pub const SIGNED_LOG_SHARE_CREATION: &str = "share/cited/creation";
     /// `signed-log:` sub-key storing the owner's latest device heads.
     pub const SIGNED_LOG_SHARE_HEADS: &str = "share/heads";
     /// `signed-log:` sub-prefix storing cited grant/proposal header stubs.
@@ -95,9 +95,9 @@ manifest_consts! {
     /// that this build does not understand (`share/held/<signer>:<stream>`). The stream waits
     /// at that frame while a row is there and the build does not understand it.
     pub const SIGNED_LOG_SHARE_HELD_PREFIX: &str = "share/held/";
-    /// `signed-log:` sub-prefix storing, by stream, the LastDB versions this node saw in the
-    /// entries it read of that stream (`share/versions/<signer>:<stream>`): 12 bytes, the
-    /// highest `needs` and then the `written_by` of the newest entry.
+    /// `signed-log:` sub-prefix storing, by stream, the highest protocol feature level (`needs`)
+    /// among the entries this node read of that stream (`share/versions/<signer>:<stream>`):
+    /// 2 bytes, big-endian.
     pub const SIGNED_LOG_SHARE_VERSIONS_PREFIX: &str = "share/versions/";
     /// The two values of a `share/decided/<proposal hash>` row: the row is this text, not JSON.
     pub const SHARE_DECIDED_PUBLISHED: &str = "published";

@@ -156,7 +156,8 @@ def smoke_release(plan_path, bundles, output):
     write_json(output / "smoke.json", {
         "schema": "lastdb.stable.smoke.v1", "source": plan["source"], "version": plan["version"],
         "target": TARGET, "bundle_sha256": digest(bundle), **signature,
-        "api_version": version["api_version"], "home_format": HOME_FORMAT,
+        "api_version": version["api_version"], "app_api_version": version["app_api_version"],
+        "home_format": HOME_FORMAT,
         "started_at": started.isoformat(), "ended_at": datetime.now(timezone.utc).isoformat(),
         "duration_seconds": round(duration, 1),
         "checks": {name: True for name in checks}, "passed": True,

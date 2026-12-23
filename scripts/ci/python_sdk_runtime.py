@@ -9,7 +9,7 @@ import os
 import re
 import socket
 from pathlib import Path
-from typing import Any, Literal, Mapping, Optional, TypedDict, Union
+from typing import Any, Literal, Mapping, Optional, Sequence, TypedDict, Union
 from urllib.parse import quote, urlencode
 
 # --- generated contract data ---
@@ -42,38 +42,64 @@ class ApiError(RuntimeError):
 
     @property
     def retryable(self) -> bool:
-        """The same request can pass later. A code this client does not know (a newer node may
-        send one) is retryable only as a 503 with Retry-After (`x-lastdb-retry-unknown`)."""
-        if self.code in ERROR_HTTP_STATUS:
-            return self.code in RETRYABLE_CODES
-        return self.status == 503 and self.retry_after is not None
+        """The same request can pass later: the refusal's own `retryable`, also for a code this
+        client does not know."""
+        error = self.envelope.get("error", {}) if isinstance(self.envelope, dict) else {}
+        return error.get("retryable") is True
+
+    @property
+    def retry_after_ms(self) -> Optional[int]:
+        """The wait the refusal names, else the Retry-After header, in milliseconds."""
+        error = self.envelope.get("error", {}) if isinstance(self.envelope, dict) else {}
+        wait = error.get("retry_after_ms")
+        if isinstance(wait, int) and not isinstance(wait, bool):
+            return wait
+        return None if self.retry_after is None else self.retry_after * 1000
 
 
-def _mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
-    """The first mismatch, or None. An object takes members its schema does not name unless the
-    schema closes it (every request type). An open enum (`x-lastdb-open`) also takes a value a
-    newer node may send: any string, or an object with one member."""
-    problem = _shape_mismatch(schema, value, where)
-    if problem and isinstance(schema, dict) and schema.get("x-lastdb-open") is True:
-        if isinstance(value, str) or (isinstance(value, dict) and len(value) == 1):
+def _mismatch(schema: Any, value: Any, where: str, strict: bool = False) -> Optional[str]:
+    """Allow unfamiliar values only in the shapes an open enum declares."""
+    problem = _shape_mismatch(schema, value, where, strict)
+    if not problem or strict or not isinstance(schema, dict) or schema.get("x-lastdb-open") is not True:
+        return problem
+    if schema.get("type") == "object":
+        return problem  # Tagged replies already include a fallback branch.
+    branches = schema.get("oneOf", [])
+    types = {schema.get("type")} | {branch.get("type") for branch in branches}
+    if isinstance(value, str) and "string" in types:
+        return None
+    if isinstance(value, dict) and len(value) == 1 and "object" in types:
+        known = {name for branch in branches for name in branch.get("properties", {})}
+        if next(iter(value)) not in known:
             return None
     return problem
 
 
-def _shape_mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
+def _shape_mismatch(schema: Any, value: Any, where: str, strict: bool) -> Optional[str]:
     if isinstance(value, float) and not math.isfinite(value):
         return f"{where}: number is not finite"
+    if schema is SCHEMAS["FieldValues"] and isinstance(value, dict):
+        problem = _record_problem(value, where)
+        if problem:
+            raise ContractError(problem)
+        return None
     if schema is True:
         return None
     if schema is False:
         return f"{where}: no value is allowed here"
     if "$ref" in schema:
-        return _mismatch(SCHEMAS[schema["$ref"].rsplit("/", 1)[1]], value, where)
+        return _mismatch(SCHEMAS[schema["$ref"].rsplit("/", 1)[1]], value, where, strict)
     if value is None and schema.get("nullable"):
         return None
+    if "not" in schema and _mismatch(schema["not"], value, where, strict) is None:
+        return f"{where}: matches an excluded schema"
+    for branch in schema.get("allOf", []):
+        problem = _mismatch(branch, value, where, strict)
+        if problem:
+            return problem
     branches = schema.get("oneOf") or schema.get("anyOf")
     if branches:
-        problems = [_mismatch(branch, value, where) for branch in branches]
+        problems = [_mismatch(branch, value, where, strict) for branch in branches]
         matches = problems.count(None)
         if not matches or ("oneOf" in schema and matches != 1):
             return f"{where}: does not match the required alternatives"
@@ -95,7 +121,7 @@ def _shape_mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
             child = properties.get(name, extra)
             if child is False:
                 return f"{where}: unknown field {name}"
-            problem = _mismatch(child, item, f"{where}.{name}")
+            problem = _mismatch(child, item, f"{where}.{name}", strict)
             if problem:
                 return problem
         if len(value) < schema.get("minProperties", 0):
@@ -110,7 +136,7 @@ def _shape_mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
         if schema.get("uniqueItems") and len({json.dumps(item, sort_keys=True) for item in value}) != len(value):
             return f"{where}: items must be unique"
         for index, item in enumerate(value):
-            problem = _mismatch(schema.get("items", True), item, f"{where}[{index}]")
+            problem = _mismatch(schema.get("items", True), item, f"{where}[{index}]", strict)
             if problem:
                 return problem
     elif isinstance(value, str):
@@ -230,7 +256,7 @@ class LastDbClient:
         if body is not None and not route["request"]:
             raise ContractError(f"{operation_id}: no request body declared")
         if body is not None:
-            problem = _mismatch(SCHEMAS[route["request"]], body, f"{operation_id} request")
+            problem = _mismatch(SCHEMAS[route["request"]], body, f"{operation_id} request", True)
             if problem:
                 raise ContractError(problem)
             action = body.get("action")
@@ -246,7 +272,7 @@ class LastDbClient:
             if path_params is None or name not in path_params:
                 raise ContractError(f"{operation_id}: missing path parameter {name}")
             value = str(path_params[name])
-            problem = _mismatch(parameter["schema"], value, f"{operation_id} path {name}")
+            problem = _mismatch(parameter["schema"], value, f"{operation_id} path {name}", True)
             if problem:
                 raise ContractError(problem)
             path = path.replace("{" + name + "}", quote(value, safe=""))
@@ -258,7 +284,7 @@ class LastDbClient:
                 if parameter["required"] and name not in query:
                     raise ContractError(f"{operation_id}: missing query parameter {name}")
             for name, value in query.items():
-                problem = _mismatch(route["query_params"][name]["schema"], value, f"{operation_id} query {name}")
+                problem = _mismatch(route["query_params"][name]["schema"], value, f"{operation_id} query {name}", True)
                 if problem:
                     raise ContractError(problem)
             path += "?" + urlencode(query, doseq=True)
@@ -274,7 +300,7 @@ class LastDbClient:
                 raise ContractError(f"{operation_id}: header {name!r} is not declared")
             parameter = route["header_params"].get(name.lower())
             if parameter:
-                problem = _mismatch(parameter["schema"], value, f"{operation_id} header {name}")
+                problem = _mismatch(parameter["schema"], value, f"{operation_id} header {name}", True)
                 if problem:
                     raise ContractError(problem)
         for name, parameter in route["header_params"].items():
@@ -310,6 +336,8 @@ class LastDbClient:
             if problem:
                 raise ContractError(problem)
             code = decoded["error"]["code"]
+            # A known code on a status the route does not declare reads under `default` when the
+            # status is the code's own, on app and owner routes alike.
             if code in ERROR_HTTP_STATUS and ERROR_HTTP_STATUS[code] != status:
                 raise ContractError(f"{operation_id}: HTTP {status} does not match {code}")
             raise ApiError(operation_id, status, decoded, retry_after)
@@ -323,6 +351,13 @@ class LastDbClient:
             raise ContractError(problem)
         _check_batch(route, body, status, decoded, operation_id)
         return status, decoded
+
+    def update(self, *, schema: str, current: Record, set: Optional[Mapping[str, Any]] = None,
+               remove: Sequence[str] = (), database: Optional[str] = None,
+               headers: Optional[Mapping[str, str]] = None) -> WriteReply:
+        """Edit top-level fields at the read revision. None as a field value stores JSON null."""
+        request = _replacement(schema, current, {} if set is None else set, remove, database)
+        return self.call("write", request, headers=headers)
 
     def check_version(self) -> Any:
         reply = self.call("appVersion")

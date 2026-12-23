@@ -4,6 +4,7 @@ use mutation_log::{SealOpener, SignedEntry, StreamKind};
 
 use super::super::body;
 use super::file::invalid_file_reason;
+use super::gap::{Gap, ReadFailure};
 use super::{apply as entry_apply, apply_entry, cited, verify, Applied, Ctx, Cursor};
 use crate::log_sync::relay::RelayClient;
 
@@ -13,13 +14,8 @@ pub(super) async fn apply(
     client: &RelayClient,
     cursors: &mut [Cursor],
     applied: &mut Applied,
-) -> Result<(), String> {
-    while let Some((index, entry)) =
-        crate::log_sync::stream_reader::next_ordered(&ctx.database_id, client, cursors, |cursor| {
-            &mut cursor.reader
-        })
-        .await?
-    {
+) -> Result<(), ReadFailure> {
+    while let Some((index, entry)) = next_ordered(ctx, client, cursors).await? {
         if cursors.len() == 1 && !applied.paused_earlier && batchable(&entry) {
             let mut entries = vec![entry.clone()];
             entries.extend(cursors[index].reader.peek_batch(89, batchable));
@@ -34,7 +30,7 @@ pub(super) async fn apply(
                 continue;
             }
         }
-        if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
+        if !apply_entry(ctx, Some(client), &mut cursors[index], &entry, applied).await? {
             cursors[index].reader.stop();
             applied.waited = true;
             if cursors[index].reader.writer == ctx.owner_hex {
@@ -111,7 +107,7 @@ async fn apply_batch(
             body::RecordFile::Clear => {
                 record.mutation.file_write = Some(fold_db::schema::types::FileWrite::Clear);
             }
-            body::RecordFile::Put(_) => return Ok(false),
+            body::RecordFile::Put(_) | body::RecordFile::Missing(_) => return Ok(false),
         }
         record.mutation.inline_write = record.inline.take();
         let next = entry_apply::head_of(entry.header(), &hash);
@@ -131,4 +127,24 @@ async fn apply_batch(
     applied.tip = applied.tip.max(through);
     cursor.head = Some(next);
     Ok(true)
+}
+
+/// Read all available streams in signed time order. Return the exact gap to the caller.
+async fn next_ordered(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    cursors: &mut [Cursor],
+) -> Result<Option<(usize, SignedEntry)>, ReadFailure> {
+    let mut earliest = None;
+    for (index, cursor) in cursors.iter_mut().enumerate() {
+        let reader = &mut cursor.reader;
+        if let Err(error) = reader.fill(&ctx.database_id, client).await {
+            return Err(ReadFailure::Missing(Gap::from_read(reader, error)?));
+        }
+        if let Some(order) = reader.front() {
+            let candidate = (order, index);
+            earliest = Some(earliest.map_or(candidate, |held| std::cmp::min(held, candidate)));
+        }
+    }
+    Ok(earliest.and_then(|(_, index)| cursors[index].reader.pop().map(|entry| (index, entry))))
 }

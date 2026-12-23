@@ -38,7 +38,12 @@ impl MutationManager {
             && parts.file
             && matches!(
                 mutation.file_write,
-                Some(FileWrite::Put(_) | FileWrite::LocalPath(_))
+                Some(
+                    FileWrite::Put(_)
+                        | FileWrite::LocalPath(_)
+                        | FileWrite::Deferred(_)
+                        | FileWrite::Missing
+                )
             );
         let puts_inline = !deletes
             && parts.inline
@@ -56,7 +61,7 @@ impl MutationManager {
             .updated_by
             .as_deref()
             .or(mutation.writer.as_deref())
-            .unwrap_or(&stamp.writer_key);
+            .unwrap_or(&stamp.signer);
         if schema.file_required && !has_file(&patched, Some(live)) {
             let inline =
                 resolve_saved_inline(self, address, patched.inline_write.as_ref(), Some(live))
@@ -157,7 +162,7 @@ impl MutationManager {
             live.map_or(CasExpectation::Absent, |current| CasExpectation::Revision {
                 revision: lastdb_model::record_value::stamp_revision(&current.stamp),
             });
-        self.write_mutations_receipt(vec![mutation]).await?;
+        self.write_record_batch(vec![mutation]).await?;
         Ok(())
     }
 }

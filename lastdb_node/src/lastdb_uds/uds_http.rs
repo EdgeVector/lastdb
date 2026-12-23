@@ -131,7 +131,11 @@ enum ReadKind {
     Oversize(UdsRequest),
 }
 
-fn read_request<R: BufRead>(mut reader: R, policy: &ReadPolicy) -> Result<ReadKind, HttpErr> {
+fn read_request<R: BufRead>(
+    mut reader: R,
+    policy: &ReadPolicy,
+    headers_received: impl FnOnce(),
+) -> Result<ReadKind, HttpErr> {
     let line = read_line(&mut reader)?.ok_or(HttpErr::Silent)?;
     let s = std::str::from_utf8(&line).map_err(|_| HttpErr::Bad)?;
     let [method, target, version] = s.split(' ').collect::<Vec<_>>()[..] else {
@@ -170,6 +174,8 @@ fn read_request<R: BufRead>(mut reader: R, policy: &ReadPolicy) -> Result<ReadKi
     {
         return Err(HttpErr::Bad);
     }
+    // The read buffer can already hold some or all of the body here.
+    headers_received();
     match read_body(&mut reader, &headers, policy) {
         Ok(body) => Ok(ReadKind::Ready(UdsRequest {
             method,
@@ -241,7 +247,7 @@ fn read_body(
 
 /// A full worker queue, on either socket: a whole-request `busy`, sent with `Retry-After: 1`.
 pub(super) const QUEUE_FULL_BODY: &[u8] =
-    br#"{"error":{"code":"busy","message":"the socket is busy"}}"#;
+    br#"{"kind":"error","error":{"code":"busy","message":"the socket is busy","retryable":true,"retry_after_ms":1000}}"#;
 
 /// The reason phrase of an HTTP status this node answers with.
 #[must_use]
@@ -269,7 +275,7 @@ pub const fn reason_phrase(status: u16) -> &'static str {
 #[must_use]
 pub fn envelope_response(status: u16, error: lastdb_api::Error) -> UdsResponse {
     let body = serde_json::to_vec(&lastdb_api::ErrorEnvelope::from(error)).unwrap_or_else(|_| {
-        br#"{"error":{"code":"internal","message":"internal error"}}"#.to_vec()
+        br#"{"kind":"error","error":{"code":"internal","message":"internal error","retryable":false}}"#.to_vec()
     });
     UdsResponse::new(status, reason_phrase(status), body)
         .with_header("Content-Type", "application/json")
@@ -316,11 +322,13 @@ pub fn receive_connection(
     stream: &mut UnixStream,
     owner: &str,
     policy: &ReadPolicy,
+    headers_received: impl FnOnce(),
 ) -> io::Result<Received> {
     let r = stream.try_clone()?;
     match read_request(
         io::BufReader::new(DeadlineStream(&r, Instant::now() + UDS_CONN_BUDGET)),
         policy,
+        headers_received,
     ) {
         Ok(ReadKind::Ready(req)) => Ok(Received::Ready(req, AccessContext::owner(owner))),
         Ok(ReadKind::Oversize(req)) if policy.defer_oversize => Ok(Received::BodyTooLarge(req)),

@@ -6,6 +6,7 @@ use crate::schema::types::{
     cas::CasExpectation, FileWrite, KeyValue, Mutation, MutationType, Schema,
 };
 use crate::schema::SchemaError;
+use crate::storage::current_keys::families::record_file_path;
 use crate::storage::disk_pack::transaction;
 use crate::storage::format::metadata::{
     ReplayCreation, ReplayStamp, ReplayTarget, DELETE_SLOT, FILE_SLOT, INLINE_SLOT,
@@ -25,11 +26,36 @@ pub(super) struct SnapshotRecordMeta {
     pub(super) creation: Option<ReplayCreation>,
 }
 
+pub(super) type SnapshotFiles = Vec<(String, FileMarker, ReplayStamp)>;
+
 pub(super) struct SnapshotScanCtx<'a> {
+    pub(super) deferred: Option<&'a mut SnapshotFiles>,
     pub(super) bounds: (&'a ReplayStamp, Option<&'a ReplayStamp>),
     pub(super) snap_drop: Option<&'a ReplayStamp>,
     pub(super) target: &'a Schema,
     pub(super) target_manager: &'a MutationManager,
+}
+
+fn snapshot_file_stamp(
+    meta: &SnapshotRecordMeta,
+    winner: &ReplayStamp,
+    compatible: bool,
+) -> Result<Option<ReplayStamp>, SchemaError> {
+    if !compatible {
+        return Ok(meta.file.clone().filter(|s| s != winner));
+    }
+    let file = meta.file.clone().unwrap_or_else(|| winner.clone());
+    // An unsigned original still uses its previous fallback for ordering.
+    // The signed repair supplies only the position used to open its bytes.
+    if file.seq == 0 && file.time_ms == 0 && file.has_repair_source() {
+        let source = file.file_source().map_err(SchemaError::InvalidData)?;
+        let target = file.repair_target().map_err(SchemaError::InvalidData)?;
+        return winner
+            .with_repair_source(&source, target.as_ref())
+            .map(Some)
+            .map_err(SchemaError::InvalidData);
+    }
+    Ok(Some(file))
 }
 
 impl MutationManager {
@@ -56,7 +82,7 @@ impl MutationManager {
 
     pub(super) async fn extract_one_snapshot_live(
         &self,
-        ctx: &SnapshotScanCtx<'_>,
+        ctx: &mut SnapshotScanCtx<'_>,
         address: &str,
         key: &KeyValue,
         include_delete: bool,
@@ -100,29 +126,24 @@ impl MutationManager {
         {
             return Ok(by_stamp.into_iter().collect());
         }
-        let w_stamp = meta.winner.unwrap_or_else(|| fallback_stamp(live));
+        let w_stamp = meta.winner.clone().unwrap_or_else(|| fallback_stamp(live));
         if fields_compatible && in_bounds(&w_stamp, ctx.bounds) {
             by_stamp.insert(w_stamp.clone(), template.clone());
         }
-        let f_stamp_opt = if fields_compatible {
-            Some(meta.file.clone().unwrap_or_else(|| w_stamp.clone()))
-        } else {
-            meta.file.clone().filter(|s| s != &w_stamp)
-        };
+        let f_stamp_opt = snapshot_file_stamp(&meta, &w_stamp, fields_compatible)?;
         if let Some(f_stamp) = f_stamp_opt.filter(|s| in_bounds(s, ctx.bounds)) {
             if let Some((fm, fw)) = self
-                .extract_snapshot_file(
-                    address,
-                    live,
-                    meta.file.as_ref(),
-                    meta.delete.as_ref(),
-                    ctx.target_manager,
-                )
+                .extract_snapshot_file(address, live, &f_stamp, &meta, ctx)
                 .await?
             {
-                let entry = by_stamp.entry(f_stamp).or_insert_with(|| template.clone());
+                // BTreeMap keeps the old key on an equal insert. The fields
+                // winner can have identical order without the file's repair binding.
+                let mut entry = by_stamp
+                    .remove(&f_stamp)
+                    .unwrap_or_else(|| template.clone());
                 entry.file = fm;
                 entry.file_write = Some(fw);
+                by_stamp.insert(f_stamp, entry);
             }
         }
         let i_stamp_opt = if fields_compatible {
@@ -156,11 +177,39 @@ impl MutationManager {
         &self,
         address: &str,
         live: &StoredRecord,
-        file_stamp: Option<&ReplayStamp>,
-        delete_stamp: Option<&ReplayStamp>,
-        target_manager: &Self,
+        stamp: &ReplayStamp,
+        meta: &SnapshotRecordMeta,
+        ctx: &mut SnapshotScanCtx<'_>,
     ) -> Result<Option<(Option<FileMarker>, FileWrite)>, SchemaError> {
+        if let Some(marker) = live.file.as_ref().filter(|m| m.missing) {
+            return Ok(Some((Some(marker.clone()), FileWrite::Missing)));
+        }
         if let Some((marker, ver)) = live.file.as_ref().zip(live.file_version.as_ref()) {
+            let target_manager = ctx.target_manager;
+            if let Some(selected) = ctx.deferred.as_deref_mut() {
+                let path = record_file_path(address, ver)
+                    .map_err(|err| SchemaError::InvalidData(err.to_string()))?;
+                let records = target_manager.db_ops.records();
+                // A text edit advances the record stamp but leaves a pre-sync
+                // file at its own, unsigned slot. Only use the record fallback
+                // if the snapshot has no file slot. The caller must verify the
+                // exact versioned path against this snapshot's attachment index.
+                let source = stamp.file_source().map_err(SchemaError::InvalidData)?;
+                let write = if source.seq == 0
+                    && meta
+                        .file
+                        .as_ref()
+                        .map_or_else(|| *stamp == fallback_stamp(live), |slot| slot == stamp)
+                    && marker.has_valid_hash()
+                    && marker.size_bytes <= crate::storage::MAX_RECORD_FILE_BYTES
+                {
+                    records.format.defer_replay_file(marker, stamp)
+                } else {
+                    records.defer_replay_file(marker, &source)?
+                };
+                selected.push((path, marker.clone(), stamp.clone()));
+                return Ok(Some((Some(marker.clone()), write)));
+            }
             let bytes = self
                 .db_ops
                 .read_scope()
@@ -173,9 +222,12 @@ impl MutationManager {
                 )
                 .await
                 .map_err(|err| SchemaError::InvalidData(err.to_string()))?;
-            let Some(plain) = bytes else {
-                return Ok(None);
-            };
+            // A legacy snapshot has no external reference index.
+            let plain = bytes.ok_or_else(|| {
+                SchemaError::InvalidData(
+                    "the recovery snapshot lacks a required attachment row".into(),
+                )
+            })?;
             let sealed = target_manager
                 .db_ops
                 .records()
@@ -183,7 +235,11 @@ impl MutationManager {
                 .map_err(|err| SchemaError::InvalidData(err.to_string()))?;
             return Ok(Some((Some(marker.clone()), sealed)));
         }
-        if file_stamp.is_some_and(|fs| delete_stamp != Some(fs)) {
+        if meta
+            .file
+            .as_ref()
+            .is_some_and(|fs| meta.delete.as_ref() != Some(fs))
+        {
             return Ok(Some((None, FileWrite::Clear)));
         }
         Ok(None)
@@ -259,10 +315,10 @@ pub(super) fn in_bounds(
 
 fn fallback_stamp(live: &StoredRecord) -> ReplayStamp {
     ReplayStamp {
-        ordering_ms: live.stamp.authored_at_ms,
-        writer_key: live.updated_by.clone().unwrap_or_default(),
-        writer_device: "local".to_owned(),
-        writer_seq: 0,
+        time_ms: live.stamp.time_ms,
+        signer: live.updated_by.clone().unwrap_or_default(),
+        stream: "local".to_owned(),
+        seq: 0,
         extra: disk_format::dto_store::UnknownMembers::new(),
     }
 }

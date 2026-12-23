@@ -29,7 +29,11 @@ NIGHTLY_VERSION = re.compile(r"\d+\.\d+\.\d+-nightly\.\d{8}\.g([0-9a-f]{9})\Z")
 LIST_KEYS = set(_contract.NODE_LIST_KEYS)
 OPTIONAL_LIST_KEYS = set(_contract.OPTIONAL_LIST_KEYS)
 ENTRY_KEYS = set(_contract.ENTRY_KEYS)
-WITHDRAWN_KEYS = set(_contract.WITHDRAWN_KEYS)
+# The optional members of an entry: the withdrawal pair, and the app API of the release.
+APP_API_KEY = "app_api_version"
+if APP_API_KEY not in _contract.WITHDRAWN_KEYS:
+    raise RuntimeError(f"The contract's Release has no optional {APP_API_KEY}")
+WITHDRAWN_KEYS = set(_contract.WITHDRAWN_KEYS) - {APP_API_KEY}
 BINARY_KEYS = set(_contract.BINARY_KEYS)
 ROLLOUT_KEYS = set(_contract.ROLLOUT_KEYS)
 
@@ -102,11 +106,13 @@ def is_int(value):
 def check_entry(entry, channel, target):
     if type(entry) is not dict:
         raise ListError("A release entry is not an object")
-    keys = set(entry)
+    keys = set(entry) - {APP_API_KEY}
     withdrawn = entry.get("status") == "withdrawn"
     allowed = ENTRY_KEYS | (WITHDRAWN_KEYS if withdrawn else set())
     if keys != allowed:
         raise ListError(f"Release entry fields differ from the contract: {sorted(keys ^ allowed)}")
+    if APP_API_KEY in entry and (not is_int(entry[APP_API_KEY]) or entry[APP_API_KEY] <= 0):
+        raise ListError(f"{APP_API_KEY} is not a positive integer")
     version = entry["version"]
     oid = entry["source_git_oid"]
     if type(oid) is not str or not HEX40.fullmatch(oid):
@@ -163,16 +169,33 @@ def check_entry(entry, channel, target):
         parse_time(entry["withdrawn_at"], "withdrawn_at")
 
 
-def check_list(doc, channel, target):
+# The kind of a node release list, and the label of its signature (from the contract).
+NODE_LIST_KIND = _contract.SIGNED_KINDS["NodeList"]
+# How long a signed list stays valid. node-rollout re-signs a list when less than
+# REFRESH_BEFORE of this is left, so a list never expires while the hourly job runs.
+VALID_FOR = timedelta(days=30)
+REFRESH_BEFORE = timedelta(days=14)
+
+# The grammar of the legacy tree (`v1/node`), which released LastDB builds read until move day.
+# Retire with that tree: delete these and every `legacy` branch in node_list_*.
+V1_LIST_KEYS = {"list_version", "kind", "channel", "target", "generated_at", "seq", "releases"}
+V1_OPTIONAL_LIST_KEYS = {"expires_at", "environment"}
+
+
+def check_list(doc, channel, target, legacy=False):
     if type(doc) is not dict:
         raise ListError("The list is not an object")
     keys = set(doc)
-    if not LIST_KEYS.issubset(keys) or not keys.issubset(LIST_KEYS | OPTIONAL_LIST_KEYS):
+    required, optional = (V1_LIST_KEYS, V1_OPTIONAL_LIST_KEYS) if legacy else (LIST_KEYS, OPTIONAL_LIST_KEYS)
+    if not required.issubset(keys) or not keys.issubset(required | optional):
         raise ListError("The list has fields other than those of the contract")
-    if doc["list_version"] != 1 or type(doc["list_version"]) is not int:
-        raise ListError("list_version is not 1")
-    if doc["kind"] != "lastdb-node":
-        raise ListError("kind is not lastdb-node")
+    if legacy:
+        if doc["list_version"] != 1 or type(doc["list_version"]) is not int:
+            raise ListError("list_version is not 1")
+        if doc["kind"] != "lastdb-node":
+            raise ListError("kind is not lastdb-node")
+    elif doc["kind"] != NODE_LIST_KIND:
+        raise ListError(f"kind is not {NODE_LIST_KIND}")
     if doc["channel"] != channel or doc["target"] != target:
         raise ListError("The list channel or target differs from its path")
     if "environment" in doc and doc["environment"] not in ("prod", "dev"):

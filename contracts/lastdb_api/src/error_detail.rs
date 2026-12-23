@@ -1,196 +1,116 @@
-//! The typed detail of a refusal: one closed object per refusal kind, told apart by its
-//! literal `error` field. [`ErrorDetail`] is the `detail` of [`crate::error::Error`].
+//! The typed detail of a refusal: the extra data of the refusals that have some, told apart
+//! by `kind`. [`ErrorDetail`] is the `detail` of [`crate::error::Error`]. The code, the
+//! message, `retryable` and `retry_after_ms` live on the error itself and are never repeated
+//! here.
 
 use serde::{Deserialize, Serialize};
 
-use crate::define_literal_tag;
-use crate::tags::{ConstFalse, ConstTrue};
+use crate::types::Key;
 
-define_literal_tag!(const DetailUpgrading = "upgrading");
-define_literal_tag!(const DetailBirthPending = "birth_pending");
-define_literal_tag!(const DetailSchemaBlocked = "schema_blocked");
-define_literal_tag!(const DetailReadResourceLimit = "read_resource_limit");
-define_literal_tag!(const DetailCasConflict = "cas_conflict");
-define_literal_tag!(const DetailFieldValueTooLarge = "field_value_too_large");
-define_literal_tag!(const DetailStorageFull = "storage_full");
-define_literal_tag!(const DetailUnknownFields = "unknown_fields");
-define_literal_tag!(const DetailScopeRecord = "record");
-define_literal_tag!(const DetailReadLimitHint = "request fewer records or fields");
-define_literal_tag!(int DetailRetryAfter1 = 1);
-define_literal_tag!(int DetailRetryAfter2 = 2);
-
-/// A write refused while a prepare-stop hold is set (status 503).
+/// A compare-and-set conflict (status 409): the record and the revisions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct ErrorDetailUpgrading {
-    pub error: DetailUpgrading,
-    pub retry_after_ms: u64,
-}
-
-/// A write or schema declaration on a joined database before its birth arrived (status 503).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct ErrorDetailBirthPending {
-    pub error: DetailBirthPending,
-    pub message: String,
-    pub retry_after_ms: u64,
-}
-
-/// A blocked schema (status 503).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct ErrorDetailSchemaBlocked {
-    pub error: DetailSchemaBlocked,
-    pub retryable: ConstTrue,
-    pub retry_after_secs: DetailRetryAfter1,
-    pub message: String,
-}
-
-/// A read over its resource limit (status 400).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct ErrorDetailReadResourceLimit {
-    pub error: DetailReadResourceLimit,
-    pub retryable: ConstFalse,
-    pub message: String,
-    pub hint: DetailReadLimitHint,
-}
-
-/// The code of a write-side resource refusal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub enum WriteLimitCode {
-    WriteResourceLimit,
-    CompactionBehind,
-}
-
-/// A write over its resource limit, or compaction behind (status 503).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct ErrorDetailWriteResourceLimit {
-    pub error: WriteLimitCode,
-    pub retryable: ConstTrue,
-    pub retry_after_secs: DetailRetryAfter2,
-    pub message: String,
-}
-
-/// A compare-and-set conflict (status 409).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct ErrorDetailCasConflict {
-    pub ok: ConstFalse,
-    pub error: DetailCasConflict,
+pub struct CasConflictDetail {
+    /// The schema of the record.
     pub schema: String,
-    pub key: String,
+    /// The key of the record.
+    pub key: Key,
+    /// The revision the write expected; `<absent>` for a create.
     pub expected: String,
-    #[cfg_attr(feature = "schema", schemars(with = "crate::types::Nullable<String>"))]
+    /// The revision the node found. Omitted when no record holds the key.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub actual: Option<String>,
-    pub message: String,
 }
 
-/// A record over the record cap (status 413).
+/// A record over the record cap (status 413): its size and the cap, in bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct ErrorDetailFieldValueTooLarge {
-    pub ok: ConstFalse,
-    pub error: DetailFieldValueTooLarge,
-    pub scope: DetailScopeRecord,
+pub struct FieldValueTooLargeDetail {
+    /// The size of the record value in bytes.
     pub size: u64,
+    /// The record cap in bytes.
     pub limit: u64,
-    pub hint: String,
-    pub message: String,
 }
 
-/// The host filesystem is full (status 507).
+/// The host filesystem is full (status 507): what the store saw.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct ErrorDetailStorageFull {
-    pub ok: ConstFalse,
-    pub error: DetailStorageFull,
-    pub detail: String,
-    pub retryable: ConstTrue,
-    pub hint: String,
-    pub message: String,
+pub struct StorageFullDetail {
+    /// The cause the store reported.
+    pub cause: String,
 }
 
 /// A mutation names fields the schema does not have (status 400).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct ErrorDetailUnknownFields {
-    pub ok: ConstFalse,
-    pub error: DetailUnknownFields,
-    pub message: String,
-    pub schema_name: String,
+pub struct UnknownFieldsDetail {
+    /// The schema of the mutation.
+    pub schema: String,
+    /// The fields the schema does not have.
     pub unknown_fields: Vec<String>,
+    /// The fields the schema has.
     pub available_fields: Vec<String>,
 }
 
-/// The code of a share configuration refusal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub enum ShareConfigurationCode {
-    NoCloudAccount,
-    ShareConfigurationUnconfirmed,
-}
-
-/// A share link call: no cloud account (409) or unconfirmed configuration (503).
+/// The extra data of a refusal, tagged by `kind`. A client reads a `kind` it does not know as
+/// [`ErrorDetail::Unknown`] and acts on the error's `code` alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct ErrorDetailShareConfiguration {
-    pub ok: ConstFalse,
-    pub error: ShareConfigurationCode,
-    pub message: String,
-}
-
-/// The code of a proposal refused by the member's own record rule.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub enum RuleRefusalCode {
-    NotRecordCreator,
-    ExpectedStateMismatch,
-}
-
-/// A proposal the member's own record rule refused (403 or 409).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct ErrorDetailRuleRefusal {
-    pub error: RuleRefusalCode,
-    pub message: String,
-}
-
-/// The structured detail the node builds for a refusal. Each variant is a closed object;
-/// its literal `error` field tells them apart.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
+#[cfg_attr(
+    feature = "schema",
+    schemars(extend("x-lastdb-open" = true), transform = open_error_details)
+)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum ErrorDetail {
-    Upgrading(ErrorDetailUpgrading),
-    BirthPending(ErrorDetailBirthPending),
-    SchemaBlocked(ErrorDetailSchemaBlocked),
-    ReadResourceLimit(ErrorDetailReadResourceLimit),
-    WriteResourceLimit(ErrorDetailWriteResourceLimit),
-    CasConflict(ErrorDetailCasConflict),
-    FieldValueTooLarge(ErrorDetailFieldValueTooLarge),
-    StorageFull(ErrorDetailStorageFull),
-    UnknownFields(ErrorDetailUnknownFields),
-    ShareConfiguration(ErrorDetailShareConfiguration),
-    RuleRefusal(ErrorDetailRuleRefusal),
+    CasConflict(CasConflictDetail),
+    FieldValueTooLarge(FieldValueTooLargeDetail),
+    StorageFull(StorageFullDetail),
+    UnknownFields(UnknownFieldsDetail),
+    /// A detail this build does not know: a newer node sent it. Never sent.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
+}
+
+/// Schemars puts the tag beside the payload reference. The OpenAPI normalizer
+/// discards siblings of a reference, so put the payload under `allOf` first.
+/// Derive the fallback from those same tags. It must never match a known kind
+/// whose payload is malformed.
+#[cfg(feature = "schema")]
+fn open_error_details(schema: &mut schemars::Schema) {
+    use serde_json::{json, Value};
+
+    let object = schema.ensure_object();
+    object.insert("type".into(), json!("object"));
+    let variants = object
+        .get_mut("oneOf")
+        .and_then(Value::as_array_mut)
+        .expect("ErrorDetail is an internally tagged enum");
+    let mut known = Vec::new();
+    for variant in &mut *variants {
+        let kind = variant
+            .pointer("/properties/kind/const")
+            .and_then(Value::as_str)
+            .expect("each ErrorDetail has a kind");
+        known.push(kind.to_owned());
+        variant["type"] = json!("object");
+        variant["properties"]["kind"]["type"] = json!("string");
+        let fields = variant.as_object_mut().expect("tagged detail object");
+        if let Some(payload) = fields.remove("$ref") {
+            fields.insert("allOf".into(), json!([{ "$ref": payload }]));
+        }
+    }
+    variants.push(json!({
+        "type": "object",
+        "properties": { "kind": { "type": "string", "not": { "enum": known } } },
+        "required": ["kind"],
+        "additionalProperties": true
+    }));
 }

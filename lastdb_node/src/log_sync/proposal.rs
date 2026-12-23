@@ -203,7 +203,7 @@ pub(crate) async fn submit(
         .flatten();
     let min_order = now
         .max(prev.map_or(0, |h| h.time.saturating_add(1)))
-        .max(creation.header().time.saturating_add(1));
+        .max(creation.header().time_ms.saturating_add(1));
     let max_order = now.saturating_add(crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS);
     let (grant_hash, grant_time, grant_until_ms) = book
         .propose_grant_for_bounded(Grantee::Member(identity.signer), now, min_order, max_order)
@@ -215,7 +215,7 @@ pub(crate) async fn submit(
     let draft = Draft {
         database: DatabaseId::from_hex(database_id).map_err(|_| ContributionError::Unavailable)?,
         owner,
-        creation: (creation.id(), creation.header().time),
+        creation: (creation.id(), creation.header().time_ms),
         grant: (grant_hash, grant_time),
         grant_until_ms,
         namespace: &proposed.namespace,

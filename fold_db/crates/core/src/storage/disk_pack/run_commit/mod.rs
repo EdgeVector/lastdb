@@ -1,6 +1,7 @@
 //! Accepted write-queue batching, sealing, and post-commit delivery.
 
 mod publish;
+pub(super) mod timing;
 
 use super::transaction::phases::Mark;
 use super::transaction::PendingBatch;
@@ -77,7 +78,7 @@ impl PackRuntime {
 
     pub(in crate::storage) async fn enter_write(self: &Arc<Self>) -> GatePair {
         loop {
-            let (gate, target) = (self.enter_prepare().await, self.seal_queue());
+            let (gate, target) = (self.enter_prepare().await.0, self.seal_queue());
             let done = *self.completed.borrow();
             if target <= done || self.requires_recovery() {
                 return (gate, Arc::clone(&self.write_gate).lock_owned().await);
@@ -89,16 +90,23 @@ impl PackRuntime {
 
     pub(in crate::storage::disk_pack) async fn enter_prepare(
         self: &Arc<Self>,
-    ) -> OwnedMutexGuard<()> {
+    ) -> (OwnedMutexGuard<()>, std::time::Duration) {
+        let mut sealed = std::time::Duration::ZERO;
         loop {
             let gate = Arc::clone(&self.prepare_gate).lock_owned().await;
             let target = {
                 let q = self.lock_queue();
                 (q.sealed && !self.requires_recovery()).then_some(q.next_sequence)
             };
-            let Some(target) = target else { return gate };
+            let Some(target) = target else {
+                return (gate, sealed);
+            };
             drop(gate);
+            let wait = timing::enabled().then(std::time::Instant::now);
             let _ = self.wait_for_queue(target).await;
+            if let Some(start) = wait {
+                sealed += start.elapsed();
+            }
         }
     }
 
@@ -265,8 +273,13 @@ impl PackRuntime {
         let rt = Arc::clone(&self);
         let res = run_blocking(move || {
             let _held = (prep, gate);
-            rt.commit_queue()
-                .inspect_err(|_| rt.failed.store(true, Ordering::Release))
+            let timer = timing::turn_start();
+            let result = rt
+                .commit_queue()
+                .inspect_err(|_| rt.failed.store(true, Ordering::Release))?;
+            drop(_held);
+            timing::end_turn(timer, result.0, result.1.len());
+            Ok(result)
         })
         .await;
         let Ok((seq, requests)) = res.inspect_err(|error| {

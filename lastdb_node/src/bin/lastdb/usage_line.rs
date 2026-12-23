@@ -1,4 +1,4 @@
-//! The cloud usage, upgrade and version lines of `lastdb status`, from `cloud_sync.databases.<id>` of `/api/v1/status`.
+//! The cloud usage, upgrade and version lines of `lastdb status`, from `cloud_sync.databases.<id>` of `/api/v2/status`.
 
 use lastdb_api::StatusCloudSync;
 
@@ -79,9 +79,9 @@ fn blocked_upload_lines(sync: &StatusCloudSync) -> Vec<String> {
             } else {
                 "one member stream waits. Local reads and writes continue."
             };
-            // The daemon says its own version in the same row; the CLI is the same build.
+            // The daemon says its own level in the same row; the CLI is the same build.
             let this = database.versions.as_ref().map_or_else(
-                || mutation_log::THIS_BUILD.to_string(),
+                || mutation_log::THIS_LEVEL.to_string(),
                 |seen| seen.this.clone(),
             );
             let why = needs.needs.as_ref().map_or_else(
@@ -93,7 +93,7 @@ fn blocked_upload_lines(sync: &StatusCloudSync) -> Vec<String> {
                 },
                 |newer| {
                     format!(
-                        "`{}` (entry {}) needs LastDB {newer} or newer; this is {this}",
+                        "`{}` (entry {}) needs protocol level {newer}; this LastDB reads up to level {this}",
                         needs.unknown, needs.seq
                     )
                 },
@@ -106,9 +106,9 @@ fn blocked_upload_lines(sync: &StatusCloudSync) -> Vec<String> {
     lines
 }
 
-/// The LastDB versions in each database: this node's own, and for every stream it read, the
-/// LastDB that signed the newest entry and the newest LastDB that an entry needs. A stream is
-/// named by the first characters of its signer key and of its stream id.
+/// The protocol levels in each database: the highest this node reads, and for every stream it
+/// read, the highest level an entry needs. A stream is named by the first characters of its
+/// signer key and of its stream id.
 fn version_lines(sync: &StatusCloudSync) -> Vec<String> {
     let mut lines = Vec::new();
     for (id, database) in &sync.databases {
@@ -117,7 +117,7 @@ fn version_lines(sync: &StatusCloudSync) -> Vec<String> {
         };
         let label = id.get(..8).unwrap_or(id);
         lines.push(format!(
-            "LastDB versions ({label}): this LastDB is {}; {} streams read",
+            "Protocol levels ({label}): this LastDB reads up to level {}; {} streams read",
             versions.this,
             versions.streams.len()
         ));
@@ -127,10 +127,9 @@ fn version_lines(sync: &StatusCloudSync) -> Vec<String> {
                 .split_once(':')
                 .unwrap_or((stream.stream.as_str(), ""));
             lines.push(format!(
-                "  stream {}:{} written by LastDB {}, needs LastDB {} or newer",
+                "  stream {}:{} needs level {}",
                 signer.get(..8).unwrap_or(signer),
                 device.get(..8).unwrap_or(device),
-                stream.written_by,
                 stream.needs
             ));
         }

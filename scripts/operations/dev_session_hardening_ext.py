@@ -45,7 +45,7 @@ st = subprocess.run(
     capture_output=True, text=True, timeout=30, check=False,
 )
 assert st.returncode == 0, f"sandbox status --check failed: {st.returncode} {st.stdout} {st.stderr}"
-rows = json.loads(st.stdout)
+rows = json.loads(st.stdout)["items"]
 assert rows[0]["state"] == "current" and rows[0]["probe"] is None, f"unexpected status: {rows}"
 assert (app_data / "tmp/last-steps.log").is_file(), "sandbox step_log did not write under app_data/tmp"
 
@@ -296,12 +296,11 @@ def _verify_seatbelt_status_and_cache(source, directory, prefix, exec_node, r10_
     schema = {
         "name": "Item",
         "purpose_statement": "Synthetic item with alternate key for sandboxed status --check proof.",
-        "schema_type": "Hash",
         "record_keys": {"primary": {"kind": "hash"}},
-        "fields": ["item_id", "tag"],
-        "field_types": {"item_id": "String", "tag": "String"},
-        "field_descriptions": {"item_id": "Primary item identifier.", "tag": "Tag alternate key."},
-        "field_keys": {"tag": {"alternate_key": True}},
+        "fields": {
+            "item_id": {"type": "string", "description": "Primary item identifier."},
+            "tag": {"type": "string", "description": "Tag alternate key.", "key": {"alternate_key": True}},
+        },
     }
     fq = f"{SELF_STATUS_APP}/Item"
     _init_repo(repo, origin, SELF_STATUS_APP, "0.1.0",

@@ -6,7 +6,7 @@ Proves Tom's approved Declaration (by hash) -> Schema superset (by name) model:
    `superset-a/Item` with `{a, c (sorted)}` -> merges into superset `{a, b, c}`,
    preserving `b`'s `alternate_key`, preserving `a`'s description when omitted,
    and sparsely indexing `c` (records missing `c` have no `c` entry).
-3. App B re-declaring `superset-a/Item` with `{a}` (no `field_keys`) returns
+3. App B re-declaring `superset-a/Item` with `{a}` (no key marks) returns
    `resolution: "reuse"` with the superset `definition_id`/`identity_hash` and
    does NOT wipe `b`'s `alternate_key` or `c`'s `sorted` key.
 4. App B attempting to modify `b`'s existing `field_key` (to a sorted mark or to
@@ -39,21 +39,24 @@ PRIMARY_HASH = {"primary": {"kind": "hash"}}
 
 
 def decl(name, types, descriptions=None, keys=None, **extra):
-    """A declaration in the stored list form. `types` maps each field to its type, in field order."""
-    body = {"name": name, "schema_type": "Hash", "record_keys": PRIMARY_HASH,
-            "fields": list(types), "field_types": dict(types), **extra}
-    if descriptions:
-        body["field_descriptions"] = descriptions
-    if keys is not None:
-        body["field_keys"] = keys
-    return body
+    """A declaration. `types` maps each field to its type; `descriptions` and `keys` map a declared
+    field to its description and its key mark."""
+    fields = {}
+    for field, kind in types.items():
+        entry = {"type": kind}
+        if descriptions and field in descriptions:
+            entry["description"] = descriptions[field]
+        if keys and field in keys:
+            entry["key"] = keys[field]
+        fields[field] = entry
+    return {"name": name, "record_keys": PRIMARY_HASH, "fields": fields, **extra}
 
 
 ALTERNATE = {"alternate_key": True}
 SORTED = {"sorted": "ascending"}
-DECL_A = decl(SCHEMA, {"a": "String", "b": "String"}, {"a": "item id"}, {"b": ALTERNATE})
-DECL_B = decl(SCHEMA, {"a": "String", "c": "String"}, keys={"c": SORTED})
-SUBSET_B = decl(SCHEMA, {"a": "String"})
+DECL_A = decl(SCHEMA, {"a": "string", "b": "string"}, {"a": "item id"}, {"b": ALTERNATE})
+DECL_B = decl(SCHEMA, {"a": "string", "c": "string"}, keys={"c": SORTED})
+SUBSET_B = decl(SCHEMA, {"a": "string"})
 
 
 def exercise(node, sock, database):
@@ -108,30 +111,30 @@ def prove_reuse_without_wiping(sock, database, row):
             "cross-namespace subset declaration wiped alternate_key b")
     require(read_via_sorted(sock, APP_B, database, "c") == ["r3", "r1"],
             "cross-namespace subset declaration wiped sorted key c")
-    same_mark_b = decl(SCHEMA, {"a": "String", "b": "String"}, keys={"b": ALTERNATE})
+    same_mark_b = decl(SCHEMA, {"a": "string", "b": "string"}, keys={"b": ALTERNATE})
     declare_ok(sock, APP_B, database, same_mark_b, app_id=APP_A, expect_resolution="reuse")
 
 
 def prove_cross_namespace_refusals(sock, database):
-    edit_mark = decl(SCHEMA, {"a": "String", "b": "String"}, keys={"b": SORTED})
+    edit_mark = decl(SCHEMA, {"a": "string", "b": "string"}, keys={"b": SORTED})
     key_msg = f"app '{APP_B}' may not modify existing field_key 'b' on namespace '{APP_A}'"
     expect_refused(sock, APP_B, declare_request(database, edit_mark, APP_A), 403, "permission_denied", key_msg)
-    clear_mark = decl(SCHEMA, {"a": "String", "b": "String"}, keys={"b": {"alternate_key": False}})
+    clear_mark = decl(SCHEMA, {"a": "string", "b": "string"}, keys={"b": {"alternate_key": False}})
     expect_refused(sock, APP_B, declare_request(database, clear_mark, APP_A), 403, "permission_denied", key_msg)
-    expect_refused(sock, APP_B, declare_request(database, SUBSET_B, APP_A, retention={"ttl_days": 7}),
+    expect_refused(sock, APP_B, declare_request(database, SUBSET_B, APP_A, retention={"ttl_ms": 604_800_000}),
                    403, "permission_denied", f"app '{APP_B}' may not configure retention on namespace '{APP_A}'")
 
     for bad_schema in (
-        decl(SCHEMA, {"a": "Integer"}),
-        decl(SCHEMA, {"a": "String"}, {"a": "conflicting description"}),
-        decl(SCHEMA, {"a": "String"}, file_required=True),
+        decl(SCHEMA, {"a": "integer"}),
+        decl(SCHEMA, {"a": "string"}, {"a": "conflicting description"}),
+        decl(SCHEMA, {"a": "string"}, file_required=True),
     ):
         expect_refused(sock, APP_B, declare_request(database, bad_schema, APP_A), 409, "conflict")
 
 
 def prove_same_namespace_control(sock, database):
     declare_ok(sock, APP_A, database, DECL_A, expect_resolution="reuse")
-    drop_b_key = decl(SCHEMA, {"a": "String", "b": "String"}, {"a": "item id"})
+    drop_b_key = decl(SCHEMA, {"a": "string", "b": "string"}, {"a": "item id"})
     declare_ok(sock, APP_A, database, drop_b_key, expect_resolution="register")
     after_drop = fetch_schema(sock, APP_A, database, SCHEMA)
     require(after_drop.get("fields") == ["a", "b", "c"]
@@ -149,17 +152,17 @@ def prove_same_namespace_control(sock, database):
 
 def prove_owner_socket_cross_namespace_attribution(node, sock, database):
     """Owner-socket declare-schema with X-LastDB-App enforces CrossNamespace (place_schemas path)."""
-    path = f"/api/databases/{database}/apps/declare-schema"
-    subset = decl(SCHEMA, {"a": "String", "c": "String"})
-    status, reply = owner_post_as(node.socket, APP_B, path, {"app_id": APP_A, "schema": subset})
+    path = "/api/apps/declare-schema"
+    subset = decl(SCHEMA, {"a": "string", "c": "string"})
+    status, reply = owner_post_as(node.socket, APP_B, path, {"database": database, "app_id": APP_A, "schema": subset})
     require(status == 200 and reply.get("resolution") == "reuse",
             f"owner-socket cross-namespace subset did not reuse: {status} {reply!r}")
     after = fetch_schema(sock, APP_A, database, SCHEMA)
     require(after.get("field_keys") == {"c": {"sorted": "ascending"}},
             f"owner-socket cross-namespace subset wiped c key: {after!r}")
 
-    edit_c = decl(SCHEMA, {"a": "String", "c": "String"}, keys={"c": ALTERNATE})
-    status, reply = owner_post_as(node.socket, APP_B, path, {"app_id": APP_A, "schema": edit_c})
+    edit_c = decl(SCHEMA, {"a": "string", "c": "string"}, keys={"c": ALTERNATE})
+    status, reply = owner_post_as(node.socket, APP_B, path, {"database": database, "app_id": APP_A, "schema": edit_c})
     error = reply.get("error") or {}
     require(status == 403 and error.get("code") == "permission_denied"
             and f"app '{APP_B}' may not modify existing field_key 'c'" in str(error.get("message")),
@@ -168,16 +171,16 @@ def prove_owner_socket_cross_namespace_attribution(node, sock, database):
 
 def prove_cross_namespace_hardening(sock, database):
     """CrossNamespace cannot narrow Any or squat descriptions/purpose; owner strips no-ops & reclaims keys."""
-    initial = decl(HARDENED, {"a": "Any", "tag": "String"}, keys={"tag": {"alternate_key": False}})
+    initial = decl(HARDENED, {"a": "any", "tag": "string"}, keys={"tag": {"alternate_key": False}})
     declare_ok(sock, APP_A, database, initial, expect_resolution="register")
     row = fetch_schema(sock, APP_A, database, HARDENED)
     require(row.get("field_keys") == {}, f"no-op alternate_key:false was not stripped on New: {row!r}")
 
-    narrow = decl(HARDENED, {"a": "String"})
+    narrow = decl(HARDENED, {"a": "string"})
     expect_refused(sock, APP_B, declare_request(database, narrow, APP_A), 403, "permission_denied",
                    f"app '{APP_B}' may not narrow field 'a' on namespace '{APP_A}'")
 
-    squat = decl(HARDENED, {"a": "Any", "ext": "String"}, {"a": "squatted description"},
+    squat = decl(HARDENED, {"a": "any", "ext": "string"}, {"a": "squatted description"},
                  {"ext": ALTERNATE}, purpose_statement="squatted purpose")
     declare_ok(sock, APP_B, database, squat, app_id=APP_A, expect_resolution="register")
     after_squat = fetch_schema(sock, APP_A, database, HARDENED)
@@ -186,32 +189,23 @@ def prove_cross_namespace_hardening(sock, database):
             and after_squat.get("field_keys") == {"ext": {"alternate_key": True}},
             f"cross-namespace squatted owner metadata: {after_squat!r}")
 
-    owner_upgrade = {
-        "name": HARDENED, "schema_type": "Hash", "record_keys": PRIMARY_HASH,
-        "purpose_statement": "owner purpose",
-        "fields": ["a", "tag"],
-        "field_types": {"a": "String", "tag": "String"},
-        "field_descriptions": {"a": "owner description"},
-        "field_keys": {"ext": {"alternate_key": False}},
-    }
+    # The owner reclaims the foreign key mark on `ext` by declaring the field with the mark cleared.
+    owner_upgrade = decl(HARDENED, {"a": "string", "tag": "string", "ext": "string"}, {"a": "owner description"},
+                         {"ext": {"alternate_key": False}}, purpose_statement="owner purpose")
     declare_ok(sock, APP_A, database, owner_upgrade, expect_resolution="register")
     reclaimed = fetch_schema(sock, APP_A, database, HARDENED)
     require(reclaimed.get("purpose_statement") == "owner purpose"
             and reclaimed.get("field_descriptions", {}).get("a") == "owner description"
-            and reclaimed.get("field_types", {}).get("a") == "String"
+            and reclaimed.get("field_types", {}).get("a") == "string"
             and reclaimed.get("field_keys") == {},
             f"owner upgrade / foreign key reclaim failed: {reclaimed!r}")
 
 
 def prove_omitted_fields_list_merge(sock, database):
-    """A declaration omitting `fields` (only `field_types`) merges cleanly with later declarations."""
-    first = {
-        "name": NO_FIELDS, "schema_type": "Hash", "record_keys": PRIMARY_HASH,
-        "field_types": {"a": "String"},
-        "field_keys": {"a": {"alternate_key": True}},
-    }
+    """A one-field declaration with a marked field merges cleanly with a later declaration."""
+    first = decl(NO_FIELDS, {"a": "string"}, keys={"a": {"alternate_key": True}})
     declare_ok(sock, APP_A, database, first, expect_resolution="register")
-    second = decl(NO_FIELDS, {"b": "String"})
+    second = decl(NO_FIELDS, {"b": "string"})
     declare_ok(sock, APP_B, database, second, app_id=APP_A, expect_resolution="register")
     merged = fetch_schema(sock, APP_A, database, NO_FIELDS)
     require(merged.get("fields") == ["a", "b"]
@@ -220,7 +214,7 @@ def prove_omitted_fields_list_merge(sock, database):
 
 
 def prove_cross_namespace_fresh_schema(sock, database):
-    fresh = decl(FRESH, {"a": "String", "slug": "String"}, keys={"slug": ALTERNATE})
+    fresh = decl(FRESH, {"a": "string", "slug": "string"}, keys={"slug": ALTERNATE})
     declare_ok(sock, APP_B, database, fresh, app_id=APP_A, expect_resolution="register")
     fresh_row = fetch_schema(sock, APP_B, database, FRESH)
     require(fresh_row.get("field_keys") == {"slug": {"alternate_key": True}},
@@ -265,8 +259,8 @@ def fetch_schema(sock, caller, database, name):
 
 
 def write_record(sock, caller, database, key, record):
-    item = create(SCHEMA, {"hash": key}, record, database=database)
-    status, reply = app_post(sock, caller, "/app/write", {"mutations": [item]})
+    item = create(SCHEMA, {"hash": key}, record)
+    status, reply = app_post(sock, caller, "/app/write", {"database": database, "mutations": [item]})
     require(status == 200 and reply.get("written") == 1, f"write {key} failed: {status} {reply!r}")
 
 

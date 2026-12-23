@@ -13,9 +13,10 @@ Apps declare schemas and read and write records by key through the app API.
 
 - **Install:** [Install on an Apple Silicon Mac](#install-on-an-apple-silicon-mac)
 - **Build an app:** [the app developer guide](docs/develop-app.md) takes a new app from `lastdb dev init` to a published release.
+- **Codex and MCP** — [Connect to LastDB and use installed apps](docs/mcp.md) with `lastdb mcp`.
 - **App API:** [docs/app-api.md](docs/app-api.md), with the OpenAPI contract in `contracts/snapshots/lastdb-app-api.openapi.json`.
-- **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md) covers prerequisites, building, the CI checks and pull requests.
-- **SDKs:** TypeScript [`@lastdb/app-sdk`](lastdb_app_sdk/README.md) and Rust [`lastdb_app_client`](lastdb_app_client/README.md).
+- **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md) says how to report a problem or ask for a change, how changes land, and how to build from source.
+- **SDKs:** TypeScript [`@lastdb/app-sdk`](lastdb_app_sdk/README.md) and Rust [`lastdb_app_client`](lastdb_app_client/README.md). See [SDK changes and upgrade notes](docs/sdk-changes.md).
 
 ## What you can do with LastDB
 
@@ -138,7 +139,7 @@ Existing homes move by a copy into a fresh home, not by an in-place conversion.
 
 Every record write also appends one entry to a numbered list of changed keys, in the same transaction.
 An entry holds a number, the schema, the record key, and a delete flag. It holds no values.
-An app reads `POST /app/v5/x/changes` with `after`, `limit`, and `schemas`, keeps the returned `id` and `through`, and reads the records by key.
+An app reads `POST /app/v6/x/changes` with `after`, `limit`, and `schemas`, keeps the returned `id` and `through`, and reads the records by key.
 LastDB keeps the newest 250,000 entries and no state for a reader. When `gap` is true or `id` differs, the app rebuilds from key pages.
 
 The app API is defined in `contracts/lastdb_api` (`contracts/snapshots/lastdb-app-api.openapi.json`).
@@ -197,7 +198,7 @@ workspace version in the change that adds a `needs` line above it.
 
 ## Record size limit
 
-A record write (`POST /app/v5/write`) enforces a 64 KiB record cap. An oversized
+A record write (`POST /app/v6/write`) enforces a 64 KiB record cap. An oversized
 record returns HTTP 413 with app API error code `too_large`. Store larger
 payloads as a record file (or an inline file up to 64 KiB).
 
@@ -267,7 +268,7 @@ For the released binaries, follow [Install on an Apple Silicon Mac](#install-on-
 A `Snapshot:` line (after the `Cloud sync:` line when there is one) says where the newest snapshot of the personal database is: when it
 was taken (local time), its files and size, the relay, and how far it covers this device
 (`Snapshot: none yet` before the first). If a relay refuses a snapshot file for its size, a
-`Snapshot blocked:` line says which file and why. The same facts are in `/api/v1/status` as
+`Snapshot blocked:` line says which file and why. The same facts are in `/api/v2/status` as
 `cloud_sync.snapshot`.
 
 Use `lastdb --help` to see the commands in the installed release.
@@ -280,7 +281,7 @@ Use `lastdb --help` to see the commands in the installed release.
 | `read` | Send a contract `ReadRequest` (an absolute file path, or stdin) and print the `ReadReply`. |
 | `write` | Send a contract `WriteRequest` (an absolute file path, or stdin) and print the reply. |
 | `app` | Browse the signed registry and install, upgrade, inspect, or remove apps. |
-| `cloud` | Connect to LastDB Cloud, manage snapshots/sweep/restore, billing, and developer keys (`backup` alias kept). |
+| `cloud` | Connect to LastDB Cloud, list owned backups, schedule or undo deletion, manage snapshots, restore, billing and developer keys (`backup` alias kept). |
 | `db` | Create and list databases on this node. |
 | `upgrade` | Safely upgrade the installed LastDB release with verification and automatic rollback. |
 | `service` | Install, restart, or take over the macOS LaunchAgent service for `lastdbd`. |
@@ -289,7 +290,7 @@ Use `lastdb --help` to see the commands in the installed release.
 | `dev` | Run isolated local developer nodes, loopback relay, and manifest checks (`dev up\|check\|down`). |
 | `admin` | Diagnose or maintain a home. |
 
-`lastdb read` and `lastdb write` take exactly the `/app/v5/read` and `/app/v5/write` bodies of
+`lastdb read` and `lastdb write` take exactly the `/app/v6/read` and `/app/v6/write` bodies of
 [the app API](docs/app-api.md), and print the reply exactly as the node sends it.
 A write links a record's file with the `file` member of the mutation (an absolute path).
 
@@ -311,8 +312,8 @@ External developers need no AWS or S3 credentials:
   computes `tarball_sha256` and `size`, signs
   `{kind: "lastdb:app-tarball:v1", app_id, sha, tarball_sha256, size}` with your
   publisher or delegated CI Ed25519 key, and uploads it via
-  `POST /v1/apps/{app_id}/tarballs` (where the Registry validates archive safety
-  and stores it in S3) before listing on `POST /v1/apps`.
+  `POST /v5/apps/{app_id}/tarballs` (where the Registry validates archive safety
+  and stores it in S3) before listing on `POST /v5/apps/{app_id}/releases`.
 - The account is the home's LastDB Cloud account. LastDB asks LastDB Cloud for a temporary
   developer API key, sends the publish with it and revokes it when the request
   ends. LastDB Cloud issues and accepts that key only for an active paid account
@@ -392,10 +393,13 @@ changes are refused. Before publishing, `lastdb app install --from-checkout <dir
 installs an unlisted local checkout directory through the same managed pipeline.
 
 Versioned publications use only the atomic signed
-`<channel>/api/v1/<n>/releases.signed.json` catalogue (`list_version: 2`, under
-the public or private index) and `<channel>/api/v1/<n>/rank.signed.json` for schema
-and dependency ranking; legacy `<channel>/api/v1/<n>.json` (`list_version: 1`)
-projections and detached `.json`/`.sig` files are retired. The catalogue
+`/lists/v3/<channel>/api/<n>/releases.signed.json` list (`kind: registry.list`, under
+the public or private tree), `/rank/v2/<channel>/api/<n>/rank.signed.json` for schema
+and dependency ranking, and `/recommend/v1/<channel>/api/<n>/recommend.signed.json`
+(`kind: registry.recommend`) for the apps that go together. Each tree is versioned by its
+own document grammar. Each release
+row carries the exact bytes of its publisher-signed `app.release` statement; a reader
+verifies those bytes, then reads them, and skips a row it cannot verify or read. The catalogue
 includes current eligible release history, signed key-rotation links, signed
 revocations, and publisher-signed registry source tarball metadata
 (`tarballs/<app>/<sha>.tar.gz`), which `lastdb app install` and
@@ -407,7 +411,11 @@ catalogue, not cached history. Each `*.signed.json` bundle delivers `payload`
 and `signature` in one atomic object, so a concurrent publication cannot mix the
 payload of one document with the signature of another.
 
-Browse public registry apps with `lastdb app search [query]`. Scaffold a new
+Browse public registry apps with `lastdb app search [query]`. `lastdb app
+recommend` lists the public apps that go with the apps installed on this
+machine: the registry signs which apps go together and why, and the CLI joins
+that document with the local install receipts, so the registry never learns
+what is installed. Scaffold a new
 app with `lastdb app new <id>`. Check schemas with `lastdb app review`: the CLI
 runs the advisor in-process, fetches and verifies the signed registry rank file
 for `--env`, and orders similar schemas by rank (falling back to offline built-in
@@ -417,14 +425,13 @@ links (dependencies, reads of other apps' schemas, and indexer opt-ins when
 `indexers` is present); advice never blocks a publish.
 
 Write each schema field once. In `schemas`, `fields` is an object from the
-field name to an object with a required `type` and optional `description`,
-`classifications`, `interest_category`, `version`, `declaration`, and `hash`.
-`schema_type` and `descriptive_name` can be left out. When `record_keys` is
-present, `schema_type` follows `record_keys.primary.kind`; otherwise it defaults
-to `Hash`. A blank
+field name to an object with a required `type` and optional `key` (the field's
+alternate-key or sort mark), `description`, `classifications`,
+`interest_category`, and `version`. `record_keys` is required, and the layout
+follows `record_keys.primary.kind`. `descriptive_name` can be left out; a blank
 `descriptive_name` becomes the schema's local name. Names in the object are
-stored in sorted order. The older form, a `fields` array plus separate
-`field_*` maps, is still read. Do not mix the two in one entry.
+stored in sorted order. The node computes the field hashes. The older form, a
+`fields` array plus separate `field_*` maps and `schema_type`, is refused.
 
 ```json
 {
@@ -433,11 +440,11 @@ stored in sorted order. The older form, a `fields` array plus separate
   "record_keys": { "primary": { "kind": "hash" } },
   "fields": {
     "secret_metadata_bucket_key": {
-      "type": "String",
+      "type": "string",
       "description": "Bucket that holds the secret metadata."
     },
-    "secret_metadata_list_json": { "type": "String" },
-    "secret_metadata_updated_at": { "type": "DateTime" }
+    "secret_metadata_list_json": { "type": "string" },
+    "secret_metadata_updated_at": { "type": "date_time" }
   }
 }
 ```
@@ -462,9 +469,20 @@ The personal database is sealed: the relay stores the
 streams of every device of the owner and cannot read them, and a new device
 or a restore needs only the recovery phrase
 (`lastdb cloud restore --recovery-phrase-stdin --into <dir>`). The recovery
-phrase restores the default personal database; owned non-default databases
-also require `--database <id>`, and joined shared databases require their
-share links or re-invitation. Each write goes into the
+phrase discovers your owned cloud databases regardless of snapshot order.
+Use `--database <id>` to select specific databases alongside Personal, or
+to recover an ID missing from an older relay's snapshot inventory. Databases
+shared with you still require their share links or re-invitation.
+
+Use `lastdb cloud databases` to check the account, owned IDs and deadlines.
+To schedule deletion of one cloud copy, repeat its full ID with
+`lastdb cloud databases --delete ID --confirm ID`. Undo during the 30-day
+window with `lastdb cloud databases --cancel-delete ID`. Permanent removal
+ends cloud access for all members. Local copies stay on their devices.
+A payment lapse alone does not authorize deletion.
+[Account directory and recovery](docs/designs/relay-protocol.md#account-directory)
+
+Each write goes into the
 spool of accepted writes, is signed as the next entry of its device's stream,
 and is applied on the other devices by the store's last-writer stamp, so the
 later edit wins. A snapshot of the store's own files, named by a signed

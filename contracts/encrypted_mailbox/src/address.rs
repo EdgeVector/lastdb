@@ -1,11 +1,6 @@
-//! Fixed address derivation. The address does not include a day.
+//! Object addresses and their object keys.
 
-use sha2::{Digest, Sha256};
-
-use crate::{
-    ContractError, Hex32, NodeKey, ADDRESS_SEPARATOR, DELIVER_ADDRESS_DOMAIN, DELIVER_KEY_PREFIX,
-    MAILBOX_KEY_PREFIX,
-};
+use crate::{ContractError, Hex32, DELIVER_KEY_PREFIX, MAILBOX_KEY_PREFIX};
 
 /// SHA-256 address of one object, lowercase hex on the wire and in object headers.
 #[derive(
@@ -53,10 +48,6 @@ impl ObjectAddress {
     pub fn as_bytes(&self) -> &[u8; 32] {
         self.0.as_bytes()
     }
-
-    pub(crate) fn from_digest(bytes: [u8; 32]) -> Self {
-        Self(Hex32::from_bytes(bytes))
-    }
 }
 
 impl std::fmt::Debug for ObjectAddress {
@@ -69,21 +60,4 @@ impl std::fmt::Display for ObjectAddress {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(&self.hex())
     }
-}
-
-/// Fixed deliver address for one publisher and one secret.
-///
-/// The secret is 32 bytes.
-#[must_use]
-pub fn deliver_address(publisher: &NodeKey, secret: &[u8; 32]) -> ObjectAddress {
-    derive(DELIVER_ADDRESS_DOMAIN, publisher.as_bytes(), secret)
-}
-
-fn derive(domain: &[u8], public_key: &[u8; 32], secret: &[u8; 32]) -> ObjectAddress {
-    let mut hasher = Sha256::new();
-    hasher.update(domain);
-    hasher.update([ADDRESS_SEPARATOR]);
-    hasher.update(public_key);
-    hasher.update(secret);
-    ObjectAddress::from_digest(hasher.finalize().into())
 }

@@ -10,7 +10,7 @@ use fold_db::schema::types::{KeyValue, Mutation, Schema};
 use mutation_log::{EntryHeader, EntryId, SealOpener, SignedEntry, StreamKind};
 
 use super::super::apply::{failed, stamp_of};
-use super::super::body::{self, Change, RecordChange, RecordFile};
+use super::super::body::{self, Change, RecordChange};
 use super::super::{cited, member_streams, Ctx};
 use super::recover_blob::MaterializedStream;
 use super::recover_select::{combine_with_snapshot, materialize_digest};
@@ -42,13 +42,13 @@ pub(super) struct RecoveryScope<'a> {
     digests: Option<&'a BTreeSet<String>>,
 }
 
+#[derive(Clone)]
 pub(super) struct Candidate {
     pub(super) digest: String,
     pub(super) header: EntryHeader,
     pub(super) file_sha256: Option<String>,
     pub(super) record: RecordChange,
-    /// The member proposal this owner write accepts. Its signer is the writer of the record.
-    pub(super) accepted: Option<EntryId>,
+    pub(super) accepted: Option<EntryId>, // proposal whose signer is the record writer
     pub(super) spooled_file: Option<PathBuf>,
     pub(super) snapshot_covered: bool,
 }
@@ -162,6 +162,7 @@ async fn collect_materialized(
     )
     .await?;
     collect_from_spool(ctx, scope, &mut candidates).await?;
+    let notices = super::recover_blob::Notices::extract(&mut candidates)?;
     name_proposers(ctx, &mut candidates).await?;
     let (mut snap_entries, snap_tombstones) = if has_snapshot || used_snapshot {
         let mut all_known_keys = known_keys.clone();
@@ -171,6 +172,7 @@ async fn collect_materialized(
                 .or_insert_with(|| cand.record.mutation.key_value.clone());
         }
         let snap_query = SnapshotQuery {
+            notices: &notices,
             bounds: (scope.floor, scope.ceiling),
             target: scope.target,
             filter_digests: scope.digests,
@@ -203,6 +205,7 @@ async fn collect_materialized(
             out.insert(digest, combined);
         }
     }
+    super::recover_select::protect_missing(ctx, &out)?;
     Ok((out, snap_tombstones))
 }
 
@@ -338,22 +341,20 @@ pub(super) fn consider_entry(
     else {
         return;
     };
-    if record.mutation.schema_name != scope.target.name {
+    let by_owner = header.signer == ctx.owner_key();
+    if record.mutation.schema_name != scope.target.name
+        || record.mutation.missing_notice && !by_owner
+    {
         return;
     }
-    let by_owner = header.signer == ctx.owner_key();
     if !by_owner {
         record.mutation.writer = Some(header.signer.to_hex());
     }
     let accepted = body.incorporated_from.filter(|_| by_owner);
-    let file_marker = match &record.file {
-        RecordFile::Put(marker) => {
-            if body.file.is_none() || marker.size_bytes > fold_db::storage::MAX_RECORD_FILE_BYTES {
-                return;
-            }
-            Some(marker)
-        }
-        RecordFile::Keep | RecordFile::Clear => None,
+    let Ok(file_marker) =
+        super::recover_blob::verified_marker(&record.file, body.file.is_some(), by_owner)
+    else {
+        return;
     };
     let inline_ref = record
         .inline

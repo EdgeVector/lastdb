@@ -120,8 +120,29 @@ def point(schema, key, **options):
     return contract.read_by_key(schema, key_input(key), **options)
 
 
+def range_span(span):
+    """The range `span` with its `kind`. A span that names its kind is sent as it is; the
+    others get the kind of their members: {hash} all, {hash, prefix} prefix, {hash, start,
+    end} bounds, {} sorted, and lists of typed values field_prefix, field_from, field_until."""
+    if "kind" in span:
+        return span
+    names = set(span) - {"hash"}
+    typed = any(isinstance(span[name], list) for name in names)
+    if not names:
+        kind = "all" if "hash" in span else "sorted"
+    elif names == {"prefix"}:
+        kind = "field_prefix" if typed else "prefix"
+    elif "start" in names:
+        kind = "field_from" if typed else "bounds"
+    elif names == {"end"}:
+        kind = "field_until"
+    else:
+        raise contract.ContractError(f"no range form has the members {sorted(span)}")
+    return {"kind": kind, **span}
+
+
 def range_read(schema, span, **options):
-    return contract.read_by_range(schema, span, **options)
+    return contract.read_by_range(schema, range_span(span), **options)
 
 
 def key_list(schema, *, limit=None, cursor=None, database=None):

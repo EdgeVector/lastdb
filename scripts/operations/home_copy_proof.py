@@ -34,7 +34,7 @@ import upgrade_proof  # noqa: E402
 import home_copy_members_proof  # noqa: E402
 import home_copy_strict  # noqa: E402
 import lastdb_contract  # noqa: E402
-from previous_build import PreviousBuildNode  # noqa: E402
+from previous_build import PreviousBuildNode, database_route  # noqa: E402
 import v1_records as v1  # noqa: E402
 
 from pinned_home_proof import PIN  # noqa: E402
@@ -49,12 +49,12 @@ WORDS = "alpha record note design decision papercut sync relay snapshot key sche
 
 
 def declare(node, app, name, fields, marks=None, hash_range=False, database=None):
-    primary = {"kind": "hash_range", "range_type": "String"} if hash_range else {"kind": "hash"}
+    primary = {"kind": "hash_range", "range_type": "string"} if hash_range else {"kind": "hash"}
     schema = v1.contract.declared_schema(
-        name, "HashRange" if hash_range else "Hash", {"primary": primary},
-        dict.fromkeys(fields, "String"), {f: f"home copy {f}" for f in fields}, marks)
-    path = "/api/apps/declare-schema" if database is None else f"/api/databases/{database}/apps/declare-schema"
-    node.call(path, {"app_id": app, "schema": home_copy_strict.old_declare_form(node, schema)})
+        name, {"primary": primary},
+        dict.fromkeys(fields, "string"), {f: f"home copy {f}" for f in fields}, marks)
+    node.call(*database_route(node, "POST", "/api/apps/declare-schema", database,
+                              {"app_id": app, "schema": home_copy_strict.old_declare_form(node, schema)}))
 
 
 def text(rng, size):
@@ -131,7 +131,8 @@ def database_by_name(node, name):
 
 
 def schemas_in(node, database):
-    path = f"/api/databases/{database}/schemas?include_full=true&include_definitions=true&include_definition_ids=true"
+    path, _ = database_route(node, "GET", "/api/schemas?include_full=true&include_definitions=true"
+                             "&include_definition_ids=true", database)
     return {r["name"]: r.get("field_keys") for r in node.call(path)[0]["schemas"] if r["name"].startswith("copyextra/")}
 
 

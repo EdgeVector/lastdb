@@ -1,4 +1,4 @@
-//! `POST /app/v5/read`: a list of keyed reads, each with its own result or error.
+//! `POST /app/v6/read`: a list of keyed reads, each with its own result or error.
 
 use fold_db::access::AccessContext;
 use fold_db::fold_db_core::query::RecordMetadata;
@@ -9,6 +9,7 @@ use lastdb_api::{
     DatabaseName, FieldValues, FileInfo, InlineFileInfo, Key, Range, ReadItem, ReadKeyList,
     ReadKeysPage, ReadRecordsPage, ReadReply, ReadRequest, ReadResult, Record, SchemaName,
 };
+use serde::Deserialize;
 
 use super::super::calling_app::active_app;
 use super::{
@@ -77,6 +78,30 @@ pub(in crate::exec) async fn read_route(
         Ok(items) => items,
         Err(error) => return fail(&error),
     };
+    ok::<lastdb_api::route::ReadRoute>(execute_reads(host, items).await)
+}
+
+#[cfg(feature = "direct-r2-dev")]
+pub(in crate::exec) async fn restored(
+    host: &Host,
+    request: ReadRequest,
+) -> Result<ReadReply, String> {
+    if !(1..=MAX_READS).contains(&request.reads.len())
+        || request.reads.iter().any(|item| match item {
+            ReadItem::KeyList(keys) => keys.database.is_some(),
+            _ => {
+                common(item).is_none_or(|r| r.database.is_some() || r.file || r.file_dir.is_some())
+            }
+        })
+    {
+        return Err(
+            "restored reads require a bounded default-database request without file export".into(),
+        );
+    }
+    Ok(execute_reads(host, request.reads).await)
+}
+
+async fn execute_reads(host: &Host, items: Vec<ReadItem>) -> ReadReply {
     // Point reads share one lookup per schema. Every other read, and every
     // point read that path does not answer, runs on its own.
     let found = points::read(host, &items).await;
@@ -95,18 +120,14 @@ pub(in crate::exec) async fn read_route(
         .buffered(CONCURRENT_READS)
         .collect()
         .await;
-    ok::<lastdb_api::route::ReadRoute>(ReadReply { results })
+    ReadReply { results }
 }
 
 /// A read names a key, a range, or `keys_only` alone. Any other read does not parse
 /// and refuses the request with HTTP 400.
 fn parse(body: &[u8]) -> Result<Vec<ReadItem>, HostError> {
-    let parsed: ReadRequest = serde_json::from_slice(body).map_err(|error| {
-        super::refused_body(format!(
-            "invalid {} body: {error}",
-            <lastdb_api::route::ReadRoute as lastdb_api::Route>::PATH
-        ))
-    })?;
+    let parsed: ReadRequest =
+        serde_json::from_slice(body).map_err(|error| parse_error(body, &error))?;
     if parsed.reads.is_empty() {
         return Err(bad("reads must hold at least one read"));
     }
@@ -117,6 +138,31 @@ fn parse(body: &[u8]) -> Result<Vec<ReadItem>, HostError> {
         )));
     }
     Ok(parsed.reads)
+}
+
+/// When the list parses, name the first read whose shape the contract rejects.
+fn parse_error(body: &[u8], error: &serde_json::Error) -> HostError {
+    #[derive(Deserialize)]
+    struct Listed<'a> {
+        #[serde(borrow)]
+        reads: Vec<&'a serde_json::value::RawValue>,
+    }
+    let refused = serde_json::from_slice::<Listed<'_>>(body)
+        .ok()
+        .and_then(|listed| {
+            listed.reads.iter().enumerate().find_map(|(index, raw)| {
+                serde_json::from_str::<ReadItem>(raw.get())
+                    .err()
+                    .map(|error| (index, error))
+            })
+        });
+    match refused {
+        Some((index, error)) => super::refused_body(format!("read {index}: {error}")).at(index),
+        None => super::refused_body(format!(
+            "invalid {} body: {error}",
+            <lastdb_api::route::ReadRoute as lastdb_api::Route>::PATH
+        )),
+    }
 }
 
 /// The filter of a primary-key read. The forms through a marked field are
@@ -175,6 +221,7 @@ async fn list_keys(host: &Host, item: ReadKeyList) -> Result<ReadKeysPage, HostE
             })
             .collect();
         Ok(ReadKeysPage {
+            kind: lastdb_api::ResultKindKeys,
             keys,
             next_cursor: report.next_cursor,
         })
@@ -248,6 +295,7 @@ async fn read_in(
         let (mut records, metadata, next_cursor) = records_page(page)?;
         super::file_place::attach(host, schema, &mut records, &metadata, with_paths, dir).await?;
         Ok(ReadResult::Records(ReadRecordsPage {
+            kind: lastdb_api::ResultKindRecords,
             records,
             next_cursor,
         }))
@@ -284,6 +332,7 @@ fn key_of(key: fold_db::schema::types::KeyValue) -> Key {
 
 fn keys_page(page: QueryPage) -> Result<ReadKeysPage, HostError> {
     Ok(ReadKeysPage {
+        kind: lastdb_api::ResultKindKeys,
         next_cursor: next_cursor(&page)?,
         keys: page.rows.into_iter().map(|row| key_of(row.key)).collect(),
     })
@@ -314,6 +363,7 @@ fn records_page(page: QueryPage) -> Result<RecordsPage, HostError> {
             .as_ref()
             .and_then(|m| m.file.as_ref())
             .map(|marker| FileInfo {
+                missing: marker.missing,
                 name: marker.name.clone(),
                 media_type: marker.media_type.clone(),
                 size: marker.size_bytes,
@@ -328,7 +378,7 @@ fn records_page(page: QueryPage) -> Result<RecordsPage, HostError> {
                 name: marker.name.clone(),
                 media_type: marker.media_type.clone(),
                 size: marker.size_bytes,
-                sha256: marker.sha256.clone(),
+                blob_id: marker.sha256.clone(),
                 // `file_place` fills the bytes.
                 data: String::new(),
             });

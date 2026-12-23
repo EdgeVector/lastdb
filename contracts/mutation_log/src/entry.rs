@@ -15,16 +15,16 @@
 //! | [`EntryHeader::signer`] | the signer |
 //! | [`EntryHeader::stream`] | `stream` |
 //! | [`EntryHeader::seq`], [`EntryHeader::prev`] | `seq`, `prev` |
-//! | [`EntryHeader::time`] | `time`, the one clock of an entry |
-//! | [`EntryHeader::needs`], [`EntryHeader::written_by`] | `needs`, `written_by` |
+//! | [`EntryHeader::time_ms`] | `time_ms`, the one clock of an entry |
+//! | [`EntryHeader::needs`] | `needs`, the protocol feature level |
 //! | [`EntryHeader::seen`] | `seen` |
 //! | [`SignedEntry::Creation`] | `log.create`; the owner is the signer |
 //! | [`SignedEntry::Data`] with [`StreamKind::Direct`] | `log.data`; the payload is the sealed bytes |
 //! | [`SignedEntry::Data`] with [`StreamKind::Proposal`] | `log.proposal`; the payload is `one_time_public(32) ‖ sealed` |
 //! | [`DataBody::incorporated_from`] | the entry id of the accepted proposal |
 //!
-//! A frame of a label this build does not know, or of any label with a `needs` newer than this
-//! build, verifies and reads as
+//! A frame of a label this build does not know, or of any label with a `needs` above this
+//! build's level, verifies and reads as
 //! [`SignedEntry::NotUnderstood`]: its header is typed, its body is only the bytes of the frame.
 //! A holder checks its signature and its chain link, keeps and passes on its exact bytes, and
 //! applies nothing of it ([`SignedEntry::understood`]).
@@ -41,7 +41,7 @@ use crate::frame_body::FrameBody;
 use crate::ids::{DatabaseId, EntryId, Hex32, NodeKey, StreamId};
 use crate::kinds::{EntryKind, Grantee, Role, StreamKind};
 use crate::unified::FrameError;
-use crate::versions::Version;
+use crate::versions::FeatureLevel;
 
 pub use crate::snapshot_body::{SnapshotBody, SnapshotThrough};
 
@@ -68,13 +68,10 @@ pub struct EntryHeader {
     pub prev: EntryId,
     /// The one clock of an entry: the order value, a time in milliseconds. It is above the
     /// previous entry of the stream and every cited entry, and below [`crate::TIME_LIMIT`].
-    pub time: u64,
-    /// The oldest LastDB that understands the entry. An entry that needs a newer LastDB than
-    /// this build reads as [`SignedEntry::NotUnderstood`], whatever its label.
-    pub needs: Version,
-    /// The LastDB version of the build that signed the entry. It is shown in readouts and is
-    /// never a basis for access.
-    pub written_by: Version,
+    pub time_ms: u64,
+    /// The protocol feature level the entry needs. An entry that needs a higher level than
+    /// this build's reads as [`SignedEntry::NotUnderstood`], whatever its label.
+    pub needs: FeatureLevel,
     /// The ids of the entries this entry cites, ascending.
     pub seen: Vec<EntryId>,
     id: EntryId,
@@ -194,8 +191,8 @@ pub enum SignedEntry {
         /// The body.
         body: SnapshotBody,
     },
-    /// A frame of a label this build does not know, or one that needs a newer LastDB than this
-    /// build. Its signature verified and its header is read; its body is not. The bytes of the
+    /// A frame of a label this build does not know, or one that needs a higher feature level
+    /// than this build's. Its signature verified and its header is read; its body is not. The bytes of the
     /// frame are kept as received.
     NotUnderstood {
         /// The header.
@@ -228,9 +225,8 @@ impl SignedEntry {
             stream: frame.header.stream,
             seq: frame.header.seq,
             prev: frame.header.prev,
-            time: frame.header.time,
+            time_ms: frame.header.time_ms,
             needs: frame.header.needs,
-            written_by: frame.header.written_by,
             seen: frame.header.seen,
             id: frame.id,
             frame: bytes,
@@ -369,7 +365,7 @@ impl schemars::JsonSchema for SignedEntry {
         schemars::json_schema!({
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]+$",
-            "description": "One signed change: the exact bytes of its frame (signer(32) ‖ signature(64) ‖ label ‖ 0x00 ‖ header ‖ body), in base64url without padding."
+            "description": "One signed change: the exact bytes of its frame (format(1) ‖ signer(32) ‖ signature(64) ‖ label ‖ 0x00 ‖ header ‖ body), in base64url without padding."
         })
     }
 }

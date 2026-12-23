@@ -98,7 +98,7 @@ def checked(device, cli):
     With `cli` the check is `lastdb admin alternate-keys check --json`; otherwise the route it calls.
     """
     if not cli:
-        reply = v1.reply_body(device.node.call("/api/db/alternate-index", {"action": "check", "schema": SCHEMA},
+        reply = v1.reply_body(device.node.call("/api/db/alternate-keys", {"action": "check", "schema": SCHEMA},
                                                timeout=300))
         return reply["alternate_index"], 0
     environment = device.cli_env() | {"LASTDB_HOME": str(device.node.home), "LASTDB_SOCKET_PATH": str(device.node.socket)}

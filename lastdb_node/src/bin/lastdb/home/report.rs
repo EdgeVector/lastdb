@@ -14,10 +14,10 @@ pub(super) use lastdb_api::cli::home::{
 pub(super) fn finish(report: &mut HomeCopyReportJson, moved: u64, started: Instant) {
     report.records_total = report.schemas.values().map(|row| row.source as u64).sum();
     report.records_copied = moved;
-    report.seconds = (started.elapsed().as_secs_f64() * 100.0).round() / 100.0;
+    report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if moved > 0 {
-        report.records_per_second =
-            Some(((moved as f64) / report.seconds.max(0.001) * 10.0).round() / 10.0);
+        let seconds = (report.elapsed_ms.max(1) as f64) / 1000.0;
+        report.records_per_second = Some(((moved as f64) / seconds * 10.0).round() / 10.0);
     }
 }
 

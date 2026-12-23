@@ -158,6 +158,11 @@ where
     else {
         return MailboxError::Status(status);
     };
+    // `quota_exceeded`, or the older `rate_limited` with field `quota.bytes` that a deployed
+    // mailbox still sends: one meaning, never retried.
+    if error.is_quota_exceeded() {
+        return MailboxError::StorageFull;
+    }
     match (error.code, error.field.as_deref()) {
         (CloudErrorCode::AlreadyExists, _) if kind == Some(MailboxUploadKind::Mailbox) => {
             MailboxError::WriteOnce
@@ -170,6 +175,8 @@ where
         }
         (CloudErrorCode::InvalidRequest, Some(SIZE_EXCEEDED_FIELD)) => MailboxError::SizeExceeded,
         (CloudErrorCode::RateLimited, _) => MailboxError::RateLimited,
+        // A code this build does not know is read by its status alone.
+        (CloudErrorCode::Unknown, _) if status == 429 => MailboxError::RateLimited,
         _ => MailboxError::Status(status),
     }
 }

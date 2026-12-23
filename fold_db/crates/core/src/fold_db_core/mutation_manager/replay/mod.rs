@@ -23,7 +23,7 @@ use crate::schema::types::{KeyValue, Mutation, MutationType, Schema};
 use crate::schema::SchemaError;
 use crate::storage::disk_backup::accepted::LocalEntry;
 use crate::storage::format::metadata::{
-    ReplayCreation, ReplayStamp, ReplayTarget, DELETE_SLOT, FILE_SLOT, INLINE_SLOT,
+    LocalWriteState, ReplayCreation, ReplayStamp, ReplayTarget, DELETE_SLOT, FILE_SLOT, INLINE_SLOT,
 };
 use crate::storage::format::records::RecordAddress;
 use lastdb_model::record_value::StoredRecord;
@@ -63,9 +63,9 @@ impl LocalCreation {
 
 impl MutationManager {
     /// Raise the durable author clock past a verified cloud ordering time.
-    pub async fn observe_replay_time(&self, ordering_ms: u64) -> Result<(), SchemaError> {
+    pub async fn observe_replay_time(&self, time_ms: u64) -> Result<(), SchemaError> {
         self.db_ops.metadata().require_replay_scope()?;
-        let Some(next_ms) = ordering_ms
+        let Some(next_ms) = time_ms
             .checked_add(1)
             .filter(|&next| next < MAX_ORDERING_MS)
         else {
@@ -85,24 +85,19 @@ impl MutationManager {
     }
 
     /// Give each mutation its author time. Every local write takes a
-    /// millisecond of its own, floored above `previous.order` (when captured)
+    /// millisecond of its own, floored above `previous.time` (when captured)
     /// and any existing replay winner (`existing_floor`) and below
     /// `MAX_ORDERING_MS`, before staging the updated clock.
     pub(super) async fn prepare_mutation_author_clocks(
         &self,
         mutations: &mut [Mutation],
-        previous: Option<&LocalEntry>,
-        existing_floor: Option<u64>,
+        inputs: &mut LocalWriteState,
         captured: bool,
         replaying: bool,
     ) -> Result<(), SchemaError> {
         let exhausted = || SchemaError::InvalidData("mutation author-clock range exhausted".into());
-        let mut state = self
-            .db_ops
-            .metadata()
-            .author_clock(&self.writer_id)
-            .await?
-            .unwrap_or_default();
+        let state = &mut inputs.clock;
+        let existing_floor = inputs.existing_floor;
         if replaying {
             let (mut times, _) = state
                 .advance_local_batch(clock::unix_nanos(), mutations.len())
@@ -114,7 +109,9 @@ impl MutationManager {
                 }
             }
         } else {
-            let floor = previous
+            let floor = inputs
+                .previous
+                .as_ref()
                 .filter(|_| captured)
                 .map(|prev| prev.time)
                 .into_iter()
@@ -140,7 +137,7 @@ impl MutationManager {
         }
         self.db_ops
             .metadata()
-            .stage_author_clock(&self.writer_id, &state)
+            .stage_author_clock(&self.writer_id, state)
             .await
     }
 

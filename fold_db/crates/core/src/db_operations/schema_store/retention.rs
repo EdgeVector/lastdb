@@ -49,10 +49,8 @@ impl SchemaStore {
     ) -> Result<(), SchemaError> {
         self.require_installed_schema(schema_name).await?;
         self.require_retention_format(schema_name).await?;
-        if policy.ttl_seconds == 0 {
-            return Err(invalid(
-                "schema retention ttl_seconds must be greater than zero",
-            ));
+        if policy.ttl_ms == 0 {
+            return Err(invalid("schema retention ttl_ms must be greater than zero"));
         }
         if policy.hash_partitions.iter().any(String::is_empty) {
             return Err(invalid(
@@ -62,7 +60,7 @@ impl SchemaStore {
         let current = self.get_policy(schema_name).await?;
         let policy = SchemaRetentionPolicy::operator_over(
             current.as_ref(),
-            policy.ttl_seconds,
+            policy.ttl_ms,
             policy.hash_partitions,
         );
         if current.as_ref() != Some(&policy) {
@@ -74,10 +72,10 @@ impl SchemaStore {
     pub async fn plan_manifest_retention(
         &self,
         schema_name: &str,
-        ttl_seconds: u64,
+        ttl_ms: u64,
     ) -> Result<ManifestRetentionPlan, SchemaError> {
         let current = self.get_policy(schema_name).await?;
-        let (next, status, shortened) = next_manifest_policy(current.as_ref(), ttl_seconds);
+        let (next, status, shortened) = next_manifest_policy(current.as_ref(), ttl_ms);
         Ok(ManifestRetentionPlan {
             anchor: schema_name.to_string(),
             current,
@@ -90,7 +88,7 @@ impl SchemaStore {
     pub async fn apply_manifest_retention(
         &self,
         schema_name: &str,
-        ttl_seconds: u64,
+        ttl_ms: u64,
         owner_app: &str,
         allow_shorter: bool,
     ) -> Result<ManifestRetentionOutcome, SchemaError> {
@@ -104,17 +102,15 @@ impl SchemaStore {
             )));
         }
         self.require_retention_format(schema_name).await?;
-        if ttl_seconds == 0 {
+        if ttl_ms == 0 {
             return Err(invalid(
-                "manifest retention ttl_seconds must be greater than zero",
+                "manifest retention ttl_ms must be greater than zero",
             ));
         }
-        let plan = self
-            .plan_manifest_retention(schema_name, ttl_seconds)
-            .await?;
+        let plan = self.plan_manifest_retention(schema_name, ttl_ms).await?;
         if plan.shortened && !allow_shorter {
             return Err(invalid(format!(
-                "the manifest TTL of {schema_name} would be shortened to {ttl_seconds}s, and records between the two TTLs would expire. Confirm it explicitly"
+                "the manifest TTL of {schema_name} would be shortened to {ttl_ms} ms, and records between the two TTLs would expire. Confirm it explicitly"
             )));
         }
         let effective = match plan.next {
@@ -310,31 +306,29 @@ impl SchemaStore {
 
 fn next_manifest_policy(
     current: Option<&SchemaRetentionPolicy>,
-    ttl_seconds: u64,
+    ttl_ms: u64,
 ) -> (Option<SchemaRetentionPolicy>, ManifestRetentionStatus, bool) {
     match current {
         None => (
-            Some(SchemaRetentionPolicy::manifest(ttl_seconds)),
+            Some(SchemaRetentionPolicy::manifest(ttl_ms)),
             ManifestRetentionStatus::Applied,
             false,
         ),
-        Some(p) if p.source == RetentionSource::Manifest && p.ttl_seconds == ttl_seconds => {
+        Some(p) if p.source == RetentionSource::Manifest && p.ttl_ms == ttl_ms => {
             (None, ManifestRetentionStatus::Unchanged, false)
         }
         Some(p) if p.source == RetentionSource::Manifest => (
             Some(SchemaRetentionPolicy {
-                ttl_seconds,
+                ttl_ms,
                 ..p.clone()
             }),
             ManifestRetentionStatus::Updated,
-            ttl_seconds < p.ttl_seconds,
+            ttl_ms < p.ttl_ms,
         ),
         Some(p) => (
-            (p.overridden_manifest_ttl_seconds != Some(ttl_seconds)).then(|| {
-                SchemaRetentionPolicy {
-                    overridden_manifest_ttl_seconds: Some(ttl_seconds),
-                    ..p.clone()
-                }
+            (p.overridden_manifest_ttl_ms != Some(ttl_ms)).then(|| SchemaRetentionPolicy {
+                overridden_manifest_ttl_ms: Some(ttl_ms),
+                ..p.clone()
             }),
             ManifestRetentionStatus::OperatorOverride,
             false,

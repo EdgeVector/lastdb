@@ -1,7 +1,7 @@
 //! Rows of a shared database under `metadata/signed-log:` that the node writes from its own
 //! types: the owner's device heads and the kept reply of a grant request.
 //!
-//! The signed entries a node keeps verbatim (`share/cited/birth`, `share/inbox/*`) are values
+//! The signed entries a node keeps verbatim (`share/cited/creation`, `share/inbox/*`) are values
 //! of the mutation log contract, not of this one; [`crate::stored`] names them.
 
 #[cfg(feature = "schema")]
@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct ShareHeadRow {
     /// 64 lowercase hex characters.
-    pub device_id: String,
-    pub writer_seq: u64,
+    pub stream: String,
+    pub seq: u64,
     /// 64 lowercase hex characters.
-    pub entry_hash: String,
+    pub entry_id: String,
 }
 
 /// The role a grant gives.
@@ -27,6 +27,10 @@ pub enum GrantRoleRow {
     Read,
     Submit,
     Write,
+    /// Reader only. Leave the original row untouched until a newer node can use it.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// The signed grant a request produced, kept so a retry of the request answers the same.
@@ -36,8 +40,8 @@ pub struct GrantOperationGrantRow {
     pub user_hash: String,
     pub database_id: String,
     /// 64 lowercase hex characters.
-    pub entry_hash: String,
-    pub writer_seq: u64,
+    pub entry_id: String,
+    pub seq: u64,
     pub role: GrantRoleRow,
     pub until_ms: u64,
     pub period_ms: u64,

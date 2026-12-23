@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 autotests = false
-description = "Encrypted mailbox and Deliver contract: addresses, links, envelopes, and signing. No I/O."
+description = "Encrypted mailbox and Deliver contract: addresses, envelopes, and signing. No I/O."
 
 [dependencies]
-app_identity_crypto = { path = "../../app_identity_crypto" }
+app_identity_crypto = { path = "../../app_identity_crypto", features = ["jcs"] }
 base64 = { workspace = true }
 mutation_log = { path = "../mutation_log" }
 mailbox_limits = { path = "../mailbox_limits" }

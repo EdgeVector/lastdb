@@ -13,6 +13,7 @@ use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 pub(super) struct SnapshotStream<'a> {
     pub(super) database_id: &'a str,
     pub(super) database: DatabaseId,
+    pub(super) content_key: &'a [u8; 32],
     pub(super) node_hex: &'a str,
     pub(super) signer: NodeKey,
     pub(super) device: StreamId,
@@ -25,6 +26,7 @@ impl<'a> SnapshotStream<'a> {
         Self {
             database_id: &ctx.database_id,
             database: ctx.database,
+            content_key: ctx.sealer.content_key(),
             node_hex: &ctx.owner_hex,
             signer: ctx.creation_entry.header().signer,
             device: ctx.snapshot_device,
@@ -65,7 +67,11 @@ pub(super) fn through_of(
         };
         let hash = EntryId::from_hex(&head.hash).map_err(|_| "a stream head row has a bad hash")?;
         through.push(SnapshotThrough::new(
-            owner, stream, head.seq, hash, head.order,
+            owner,
+            stream,
+            head.seq,
+            hash,
+            head.time_ms,
         ));
     }
     through.sort_by_key(|position| position.stream_id(owner));
@@ -166,18 +172,18 @@ pub(super) async fn read_verified_head(
         .first()
         .ok_or("the relay lacks the head of the snapshot stream")?;
     let hash = entry.id();
-    // A snapshot entry of a newer LastDB: install nothing and say which LastDB it needs.
+    // A snapshot entry of a newer LastDB: install nothing and say which level it needs.
     if let Some(needs) = entry.needs_newer() {
         return Err(format!(
-            "the newest snapshot needs LastDB {needs} or newer; this is {}",
-            mutation_log::THIS_BUILD
+            "the newest snapshot needs protocol level {needs}; this LastDB reads up to level {}",
+            mutation_log::THIS_LEVEL
         ));
     }
     if let Some(label) = entry.not_understood_label() {
         return Err(format!(
-            "the newest snapshot is a {label} entry, which this LastDB ({}) does not know; it \
-             needs a newer LastDB",
-            mutation_log::THIS_BUILD
+            "the newest snapshot is a {label} entry, which this LastDB (protocol level {}) does \
+             not know; it needs a newer LastDB",
+            mutation_log::THIS_LEVEL
         ));
     }
     let SignedEntry::Snapshot { header, body, .. } = entry else {
@@ -191,7 +197,7 @@ pub(super) async fn read_verified_head(
         && header.stream == stream.device
         && (listed.head_seq == 1) == (header.prev == EntryId::ZERO)
         && header.seen == [stream.creation_entry_id]
-        && header.time < TIME_LIMIT
+        && header.time_ms < TIME_LIMIT
         && body.manifest_bytes > 0
         && body.manifest_bytes <= MANIFEST_LIMIT;
     if !valid {
@@ -203,10 +209,10 @@ pub(super) async fn read_verified_head(
         head: StreamHead {
             entry_id: hash,
             seq: listed.head_seq,
-            time: header.time,
+            time: header.time_ms,
         },
         body: body.clone(),
-        time: header.time,
+        time: header.time_ms,
     }))
 }
 
@@ -230,7 +236,7 @@ pub(super) async fn require_covers_latest(
     client: &RelayClient,
     streams: &[RelayStream],
     through: &[SnapshotThrough],
-) -> Result<Option<StreamHead>, String> {
+) -> Result<Option<(StreamHead, SnapshotBody)>, String> {
     let Some((head, previous)) = snapshot_head(ctx, client, streams).await? else {
         return Ok(None);
     };
@@ -245,19 +251,17 @@ pub(super) async fn require_covers_latest(
             );
         }
     }
-    Ok(Some(head))
+    Ok(Some((head, previous)))
 }
 
 /// Sign the `snapshot` entry as the next entry of the snapshot stream.
-async fn sign(
+fn sign(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
-    streams: &[RelayStream],
-    manifest_blob_id: &str,
-    manifest_bytes: u64,
+    head: Option<StreamHead>,
+    manifest: (&str, u64),
     through: &[SnapshotThrough],
 ) -> Result<SignedEntry, String> {
-    let head = require_covers_latest(ctx, client, streams, through).await?;
+    let (manifest_blob_id, manifest_bytes) = manifest;
     // The order value of the entry is above every position it covers and above the
     // previous snapshot entry, so a reader sees it as made after them.
     let floor = through
@@ -291,13 +295,31 @@ pub(super) async fn append_snapshot(
     client: &RelayClient,
     first: bool,
     manifest: (&str, u64),
+    expected_seq: u64,
     through: &[SnapshotThrough],
-) -> Result<SignedEntry, String> {
+) -> Result<StreamHead, String> {
     let streams = super::list_streams(ctx, client).await?.unwrap_or_default();
     if first {
         require_empty_for_first(ctx, client, &streams).await?;
     }
-    let entry = sign(ctx, client, &streams, manifest.0, manifest.1, through).await?;
+    let previous = require_covers_latest(ctx, client, &streams, through).await?;
+    if let Some((head, body)) = &previous {
+        // An interrupted append can already be the verified owner head. Do not
+        // advance the stream twice for the same manifest and positions.
+        if body.manifest_blob_id.to_hex() == manifest.0
+            && body.manifest_bytes == manifest.1
+            && body.through == through
+        {
+            return Ok(*head);
+        }
+    }
+    let head = previous.map(|(head, _)| head);
+    if head.as_ref().map_or(0, |h| h.seq) != expected_seq {
+        return Err(
+            "snapshot head moved while uploading; retry with its recovery inventory".into(),
+        );
+    }
+    let entry = sign(ctx, head, manifest, through)?;
     super::snapshot_state::mark_unverified(ctx)?;
     let stored = match client
         .append(&ctx.database_id, std::slice::from_ref(&entry))
@@ -314,5 +336,9 @@ pub(super) async fn append_snapshot(
     if stored.0 + stored.1 != 1 {
         return Err("the relay did not take the snapshot entry".into());
     }
-    Ok(entry)
+    Ok(StreamHead {
+        entry_id: entry.id(),
+        seq: entry.header().seq,
+        time: entry.header().time_ms,
+    })
 }

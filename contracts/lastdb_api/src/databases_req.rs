@@ -1,4 +1,4 @@
-//! `POST /app/v5/x/databases` requests (all 14 actions) and the reply type of each action.
+//! `POST /app/v6/x/databases` requests (all 14 actions) and the reply type of each action.
 
 use serde::{Deserialize, Serialize};
 
@@ -58,20 +58,14 @@ impl schemars::JsonSchema for GrantPeriodMs {
     }
 }
 
-/// ttl_days or ttl_seconds, not both. It sits beside schema, not inside it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Retention of one schema. It sits beside schema, not inside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesRetention {
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub ttl_days: Option<u64>,
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub ttl_seconds: Option<u64>,
+    /// How long a record is kept, in milliseconds: at least one hour, at most 3650 days.
+    pub ttl_ms: u64,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
@@ -87,7 +81,7 @@ pub struct DatabasesListRequest {
     pub action: ActionList,
 }
 
-/// POST /api/v1/databases. Every database is made the same way. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply.
+/// POST /api/v2/databases. Every database is made the same way. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -95,21 +89,21 @@ pub struct DatabasesListRequest {
 pub struct DatabasesCreateRequest {
     pub action: ActionCreate,
     pub name: String,
-    /// A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After.
+    /// A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 creation_pending with Retry-After.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     #[serde(deserialize_with = "crate::some")]
-    pub database_id: Option<String>,
+    pub database: Option<String>,
 }
 
-/// POST /api/v1/databases/accept. Registers open material as a received signed_log database. This action has no database field. The token is opaque, not a URL. An app may carry it inside its own message.
+/// POST /api/v2/databases/accept. Registers open material as a received signed_log database. This action has no database field. The token is opaque, not a URL. An app may carry it inside its own message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesAcceptLinkRequest {
     pub action: ActionAccept,
-    /// Opaque lastdb-read-v1 token.
+    /// Opaque share link token (`lastdb-read-v2.`).
     pub link: String,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -117,7 +111,7 @@ pub struct DatabasesAcceptLinkRequest {
     pub name: Option<String>,
 }
 
-/// List the schemas of a database. The reply is the GET /api/v1/schemas reply.
+/// List the schemas of a database. The reply is the GET /api/v2/schemas reply.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -263,7 +257,7 @@ pub struct DatabasesBootstrapRelayRequest {
     pub database: Option<DatabaseSelector>,
 }
 
-/// POST /api/v1/databases/{id}/share/link. Mint local open material from saved credentials and the home identity. Empty owner body. Does not call LastDB Cloud blob/bytes or share members. No cloud account is 409 no_cloud_account. Saved credentials that cannot be verified is 503 busy.
+/// POST /api/v2/databases/{id}/share/link. Mint local open material from saved credentials and the home identity. Empty owner body. Does not call LastDB Cloud blob/bytes or share members. No cloud account is 409 no_cloud_account. Saved credentials that cannot be verified is 503 busy.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -276,7 +270,7 @@ pub struct DatabasesShareLinkRequest {
     pub database: Option<DatabaseSelector>,
 }
 
-/// POST /api/v1/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the default database.
+/// POST /api/v2/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the default database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -302,8 +296,8 @@ pub struct DatabasesPublicationStatusRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
-    pub entry_hash: String,
-    pub writer_seq: u64,
+    pub entry_id: String,
+    pub seq: u64,
 }
 
 action_contract! {

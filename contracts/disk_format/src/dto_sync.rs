@@ -1,7 +1,7 @@
 //! Canonical on-disk DTOs for `<home>/log-sync/<database_id>/*` state files.
 //!
-//! These types decouple disk persistence from HTTP status responses (`GET /api/v1/status`,
-//! `GET /api/v1/backup/snapshot`) and replace ad-hoc `serde_json::json!` error/result files.
+//! These types decouple disk persistence from HTTP status responses (`GET /api/v2/status`,
+//! `GET /api/v2/backup/snapshot`) and replace ad-hoc `serde_json::json!` error/result files.
 
 use std::collections::BTreeMap;
 
@@ -58,7 +58,7 @@ pub struct SnapshotReportFile {
 }
 
 /// Persisted state tag in `<home>/log-sync/<id>/snapshot-known.json`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SnapshotKnownState {
@@ -69,6 +69,14 @@ pub enum SnapshotKnownState {
     Installed,
     Blocked,
 }
+
+read_stored_enum!(SnapshotKnownState, "snapshot state", {
+    "none" => None,
+    "in_progress" => InProgress,
+    "published" => Published,
+    "installed" => Installed,
+    "blocked" => Blocked,
+});
 
 /// Persisted snapshot status in `<home>/log-sync/<id>/snapshot-known.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -258,6 +266,8 @@ pub struct SnapshotThroughFile {
     pub stream: String,
     pub seq: u64,
     pub entry_id: String,
+    // Milliseconds since the Unix epoch. A plain comment: a doc comment is a schema
+    // description, and it would change the disk format manifest and so the home format.
     pub time: u64,
 }
 

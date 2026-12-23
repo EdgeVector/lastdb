@@ -34,9 +34,10 @@ from types import SimpleNamespace
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from benchmarks.node import Node  # noqa: E402
+from benchmarks.seed import seed  # noqa: E402
 from harness import append_step_summary  # noqa: E402
 from personal_proof_nodes import ALPHA, FIELDS, MEBIBYTE, Device, Relay, wait  # noqa: E402
-from record_runs import definition, require, system_seed  # noqa: E402
+from record_runs import definition, require  # noqa: E402
 import v1_records as v1  # noqa: E402
 
 WARM, SINGLES, BATCHES, BATCH = 100, 1000, 30, 128
@@ -72,7 +73,7 @@ def make_files(folder):
 
 def workload(node, files, settle):
     """Run every class of write on one fresh home. `settle` runs between classes. Class -> times in ms."""
-    system_seed(node, definition(ALPHA, "Hash", FIELDS, description_prefix="Capture cost "))
+    seed(node, definition(ALPHA, "Hash", FIELDS, description_prefix="Capture cost "))
     for index in range(WARM):
         v1.write_items(node, [record(f"warm-{index}")])
     settle()

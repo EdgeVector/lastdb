@@ -172,8 +172,8 @@ def place_other_namespace(sock, database):
 
 
 def write_refused(sock, database, schema):
-    item = create(schema, {"hash": "one"}, {"id": "one", "note": "no"}, database=database)
-    status, reply = v1_post(sock, "/app/write", {"mutations": [item]})
+    item = create(schema, {"hash": "one"}, {"id": "one", "note": "no"})
+    status, reply = v1_post(sock, "/app/write", {"database": database, "mutations": [item]})
     error = reply.get("error") or {}
     require(status == 403 and error.get("code") == "permission_denied" and error.get("index") == 0
             and error.get("message") == f"the app {APP} did not declare that it writes {schema}",
@@ -185,7 +185,7 @@ def same_schemas(node, sock, database):
         "action": "schemas", "database": database,
         "include_full": True, "include_definition_ids": True,
     })
-    path = f"/api/databases/{database}/schemas?include_full=true&include_definition_ids=true"
+    path = f"/api/schemas?database={database}&include_full=true&include_definition_ids=true"
     owner_status, raw = owner_exchange(node, "GET", path, None)
     require(status == 200 and owner_status == 200 and reply == json.loads(raw),
             f"schemas differ: extension {status} owner {owner_status}")
@@ -248,8 +248,8 @@ def prove_chain(sock, database):
 
 
 def round_trip(sock, database, schema=SCHEMA, note=NOTE):
-    item = create(schema, {"hash": "one"}, {"id": "one", "note": note}, database=database)
-    status, reply = v1_post(sock, "/app/write", {"mutations": [item]})
+    item = create(schema, {"hash": "one"}, {"id": "one", "note": note})
+    status, reply = v1_post(sock, "/app/write", {"database": database, "mutations": [item]})
     require(status == 200 and reply.get("written") == 1, f"named write failed: {status} {reply.get('error')!r}")
     status, reply = v1_post(sock, "/app/read", {"reads": [
         v1.point(schema, {"hash": "one"}, database=database),

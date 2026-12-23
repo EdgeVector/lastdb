@@ -180,7 +180,8 @@ def load_plan(path):
     plan = _read_json(path)
     if (not isinstance(plan, dict) or plan.get("repository") != REPOSITORY
             or plan.get("event_name") not in {"pull_request", "workflow_dispatch", "schedule", "push"}
-            or type(plan.get("publish")) is not bool):
+            or type(plan.get("publish")) is not bool
+            or type(plan.get("dev_only")) is not bool):
         raise ValueError("The nightly plan identity is invalid")
     _sha(plan.get("source"), "source")
     _sha(plan.get("base"), "base")
@@ -198,6 +199,8 @@ def load_plan(path):
         raise ValueError("The nightly plan run URL is invalid")
     if plan["event_name"] == "pull_request" and plan["publish"]:
         raise ValueError("A pull request cannot publish a nightly release")
+    if plan["dev_only"] and (plan["event_name"] != "workflow_dispatch" or not plan["publish"]):
+        raise ValueError("A DEV-only nightly needs a protected main dispatch")
     return plan
 
 
@@ -215,6 +218,12 @@ def make_plan(output):
     if event not in {"pull_request", "workflow_dispatch", "schedule", "push"}:
         raise ValueError("The nightly event is unsupported")
     publish = event != "pull_request" and os.environ.get("GITHUB_REF") == "refs/heads/main"
+    dev_only = os.environ.get("NIGHTLY_DEV_ONLY", "false")
+    if dev_only not in {"false", "true"}:
+        raise ValueError("Unknown nightly distribution scope")
+    if dev_only == "true" and (not publish or event != "workflow_dispatch"
+                               or os.environ.get("GITHUB_REF_PROTECTED") != "true"):
+        raise ValueError("A DEV-only nightly needs a protected main dispatch")
     if publish:
         _git("merge-base", "--is-ancestor", source, "refs/remotes/origin/main")
         from nightly_gates import choose_source
@@ -247,7 +256,7 @@ def make_plan(output):
         raise ValueError("The nightly run identity is invalid")
     plan = {"repository": REPOSITORY, "event_name": event, "source": source,
             "version": f"{core}-nightly.{date}.g{source[:9]}", "tag": f"nightly-{date}-{source[:9]}",
-            "epoch": epoch, "base": base, "publish": publish,
+            "epoch": epoch, "base": base, "publish": publish, "dev_only": dev_only == "true",
             "run_url": f"https://github.com/{REPOSITORY}/actions/runs/{run_id}"}
     encoded = json.dumps(plan, indent=2, sort_keys=True) + "\n"
     if len(encoded.encode()) > MAX_PLAN_BYTES:

@@ -5,16 +5,8 @@ use fold_db::error::FoldDbError;
 use fold_db::fold_db_core::query::fill_wait::FILLING;
 use fold_db::schema::SchemaError;
 use fold_db::storage::StorageError;
-use lastdb_api::error::{
-    DetailCasConflict, DetailFieldValueTooLarge, DetailReadLimitHint, DetailReadResourceLimit,
-    DetailRetryAfter1, DetailRetryAfter2, DetailSchemaBlocked, DetailScopeRecord,
-    DetailStorageFull,
-};
-use lastdb_api::tags::{ConstFalse, ConstTrue};
 use lastdb_api::{
-    ErrorCode, ErrorDetail, ErrorDetailCasConflict, ErrorDetailFieldValueTooLarge,
-    ErrorDetailReadResourceLimit, ErrorDetailSchemaBlocked, ErrorDetailStorageFull,
-    ErrorDetailWriteResourceLimit, WriteLimitCode,
+    CasConflictDetail, ErrorCode, ErrorDetail, FieldValueTooLargeDetail, Key, StorageFullDetail,
 };
 
 use super::reply::HostError;
@@ -52,78 +44,50 @@ impl From<SchemaError> for HostError {
             SchemaError::NotFound(m) => Self::new(ErrorCode::NotFound, m),
             SchemaError::StorageRead { .. } => Self::internal(message),
             SchemaError::Blocked(m) if m == FILLING => Self::key_filling(),
-            SchemaError::Blocked(m) => Self::new(ErrorCode::SchemaBlocked, m.clone())
-                .with_detail(ErrorDetail::SchemaBlocked(ErrorDetailSchemaBlocked {
-                    error: DetailSchemaBlocked,
-                    retryable: ConstTrue,
-                    retry_after_secs: DetailRetryAfter1,
-                    message: m,
-                })),
+            SchemaError::Blocked(m) => Self::new(ErrorCode::SchemaBlocked, m),
             SchemaError::InvalidCursor(m) => Self::new(ErrorCode::InvalidRequest, m),
             SchemaError::CasConflict {
                 schema,
                 key,
                 expected,
                 actual,
-            } => Self::new(ErrorCode::CasConflict, message.clone())
-                .with_detail(ErrorDetail::CasConflict(ErrorDetailCasConflict {
-                    ok: ConstFalse,
-                    error: DetailCasConflict,
+            } => {
+                let detail = CasConflictDetail {
                     schema,
-                    key,
+                    key: conflict_key(&key),
                     expected,
                     actual,
-                    message,
-                })),
-            SchemaError::RecordTooLarge { size, limit } => Self::new(ErrorCode::FieldValueTooLarge, message.clone())
-                .with_detail(ErrorDetail::FieldValueTooLarge(
-                    ErrorDetailFieldValueTooLarge {
-                        ok: ConstFalse,
-                        error: DetailFieldValueTooLarge,
-                        scope: DetailScopeRecord,
-                        size: size as u64,
-                        limit: limit as u64,
-                        hint: fold_db::record_value::RECORD_TOO_LARGE_HINT.to_owned(),
-                        message,
-                    },
-                )),
-            SchemaError::ReadResourceLimit { detail } => Self::new(ErrorCode::ReadResourceLimit, detail.clone())
-                .with_detail(ErrorDetail::ReadResourceLimit(
-                    ErrorDetailReadResourceLimit {
-                        error: DetailReadResourceLimit,
-                        retryable: ConstFalse,
-                        message: detail,
-                        hint: DetailReadLimitHint,
-                    },
-                )),
-            SchemaError::WriteResourceLimit { detail } => {
-                let (code, kind) = if detail.starts_with("compaction_behind:") {
-                    (ErrorCode::CompactionBehind, WriteLimitCode::CompactionBehind)
-                } else {
-                    (
-                        ErrorCode::WriteResourceLimit,
-                        WriteLimitCode::WriteResourceLimit,
-                    )
                 };
-                Self::new(code, detail.clone())
-                    .with_detail(
-                    ErrorDetail::WriteResourceLimit(ErrorDetailWriteResourceLimit {
-                        error: kind,
-                        retryable: ConstTrue,
-                        retry_after_secs: DetailRetryAfter2,
-                        message: detail,
-                    }),
-                )
+                Self::new(ErrorCode::CasConflict, message)
+                    .with_detail(ErrorDetail::CasConflict(detail))
             }
-            SchemaError::StorageFull { detail } => Self::new(ErrorCode::StorageFull, message.clone())
-                .with_detail(ErrorDetail::StorageFull(ErrorDetailStorageFull {
-                    ok: ConstFalse,
-                    error: DetailStorageFull,
-                    detail,
-                    retryable: ConstTrue,
-                    hint: "the host filesystem is out of space; free disk space, then retry the same write".to_owned(),
-                    message,
-                })),
+            SchemaError::RecordTooLarge { size, limit } => Self::new(
+                ErrorCode::FieldValueTooLarge,
+                format!("{message}; {}", fold_db::record_value::RECORD_TOO_LARGE_HINT),
+            )
+            .with_detail(ErrorDetail::FieldValueTooLarge(
+                FieldValueTooLargeDetail {
+                    size: size as u64,
+                    limit: limit as u64,
+                },
+            )),
+            SchemaError::ReadResourceLimit { detail } => Self::new(
+                ErrorCode::ReadResourceLimit,
+                format!("{detail}; request fewer records or fields"),
+            ),
+            SchemaError::WriteResourceLimit { detail } => {
+                let code = if detail.starts_with("compaction_behind:") {
+                    ErrorCode::CompactionBehind
+                } else {
+                    ErrorCode::WriteResourceLimit
+                };
+                Self::new(code, detail)
+            }
+            SchemaError::StorageFull { detail } => Self::new(
+                ErrorCode::StorageFull,
+                format!("{message}; the host filesystem is out of space: free disk space, then send the same write again"),
+            )
+            .with_detail(ErrorDetail::StorageFull(StorageFullDetail { cause: detail })),
             _ => Self::new(ErrorCode::InvalidRequest, message),
         }
     }
@@ -150,4 +114,19 @@ pub(in crate::exec) fn map_host_err(op: &str, err: FoldDbError) -> HostError {
         m.message = format!("{op}: {}", m.message);
     }
     m
+}
+
+/// The key of a compare-and-set conflict. The store names it as the JSON of its key value
+/// (`{"hash": .., "range": ..}`); a key it cannot read keeps the text as the hash.
+pub(in crate::exec) fn conflict_key(key: &str) -> Key {
+    serde_json::from_str::<fold_db::schema::types::KeyValue>(key).map_or_else(
+        |_| Key {
+            hash: Some(key.to_owned()),
+            range: None,
+        },
+        |value| Key {
+            hash: value.hash,
+            range: value.range,
+        },
+    )
 }

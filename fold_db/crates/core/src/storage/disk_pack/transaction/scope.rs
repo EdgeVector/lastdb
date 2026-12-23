@@ -226,7 +226,7 @@ pub(crate) async fn scope<T, E: From<StorageError>>(
         return future.await;
     }
     let asked = Instant::now();
-    let (gate, held_from) = (runtime.enter_prepare().await, Instant::now());
+    let ((gate, sealed), held_from) = (runtime.enter_prepare().await, Instant::now());
     let gate_wait = held_from.duration_since(asked);
     let pending = Arc::new(PendingBatch::new(&runtime));
     let (read_rt, write_pend) = (Arc::clone(&runtime), Arc::clone(&pending));
@@ -295,16 +295,24 @@ pub(crate) async fn scope<T, E: From<StorageError>>(
     let queued = Instant::now();
     drop((pub_gate, gate));
     runtime.wait_for_queue(sequence).await?;
+    let resumed = Instant::now();
     let queue = queued.duration_since(staged).saturating_sub(pub_wait);
-    pending
-        .clock
-        .add_commit_parts(queue, queued, Instant::now());
+    pending.clock.add_commit_parts(queue, queued, resumed);
     phases::add(
         gate_wait + pub_wait,
         staged.duration_since(held_from),
-        staged.elapsed().saturating_sub(pub_wait),
+        resumed.duration_since(staged).saturating_sub(pub_wait),
     );
-    blocked::note(held_from.elapsed());
+    blocked::note(resumed.duration_since(held_from));
+    crate::storage::disk_pack::run_commit::timing::request(
+        sequence,
+        asked,
+        resumed,
+        gate_wait,
+        sealed,
+        pub_wait,
+        staged.duration_since(held_from),
+    );
     Ok(result)
 }
 
@@ -346,10 +354,14 @@ pub(crate) fn after_commit(
 impl PackRuntime {
     pub(in crate::storage) fn adopt_merged_root(&self) -> StorageResult<()> {
         match self.view.try_write() {
-            Ok(mut v) => drop(crate::storage::disk_pack::physical::adopt(
-                &mut v,
-                self.physical.current_root(),
-            )),
+            Ok(mut v) => {
+                let retired = crate::storage::disk_pack::physical::adopt(
+                    &mut v,
+                    self.physical.current_root(),
+                );
+                drop(v);
+                drop(retired);
+            }
             Err(std::sync::TryLockError::WouldBlock) => {}
             Err(std::sync::TryLockError::Poisoned(_)) => {
                 self.failed.store(true, Ordering::Release);

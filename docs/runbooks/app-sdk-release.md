@@ -7,8 +7,8 @@ are unpublished generators. On a contract change both SDKs and `lastdb_api`
 ship together at one fresh version.
 Workflow: `.github/workflows/sdk-release.yml`. Package check: `scripts/release/sdk_package_check.py`.
 
-The SDKs speak exactly one `app_api_version` and carry no supported range, so
-there is no older-node compatibility proof. `Client.checkVersion` /
+The SDKs speak exactly one `app_api_version` and carry no supported range.
+`Client.checkVersion` /
 `check_version` refuses a node whose `app_api_version` differs; administrative methods
 separately require the matching owner `api_version` except for health and
 version discovery. The SDKs have their own semver, apart from `APP_API_VERSION`
@@ -18,8 +18,9 @@ change of the Rust types alone (6.0.0 made every contract type `#[non_exhaustive
 by hand as a new major. Both clients use
 the app and owner OpenAPI documents. A change to either document or the shared
 Rust contract source requires a release, even for a new error code within the
-same API version. CI checks the generated clients against the node from the same
-commit. Apps pinned to an older release need a dependency update to see the change.
+same API version. CI exercises both the generated clients and a fixed pair of
+published clients against the candidate node. Apps can keep their existing pin
+when they use only the operations covered by the frozen contract.
 
 ## One time, by the owner
 
@@ -86,17 +87,19 @@ Only after step 5 confirms `<version>` is live on both npm and crates.io, open a
 
 1. Update `STARTER_SDK_VERSION` in `scripts/dev/scaffold.py` and `SDK_VERSION` in `lastdb_node/src/bin/lastdb/app_cmds/advisor/new_app.rs` to `<version>` (`scripts/lints/sdk_interface.py` requires them to match and stay `<=` the workspace SDK version).
 2. Update the pinned install examples in `docs/runbooks/app-sdk-release.md`, `lastdb_app_sdk/README.md`, `lastdb_app_client/src/lib.rs`, and `docs/develop-app.md`.
-3. Verify `ci-required` and `SDK release` pass before merging.
+3. Advance each example's exact dependency and regenerate its `bun.lock`.
+   Leave the independent compatibility pin in `contracts/freeze.toml` unchanged.
+4. Verify `ci-required` and `SDK release` pass before merging.
 
 Changes to either SDK run the packaging checks on pull requests.
 
 ## Pin and update the SDK in an app
 
 Pin the published npm package exactly in `package.json`. This command adds
-version 5.5.0 and updates `bun.lock`.
+version 7.20.0 and updates `bun.lock`.
 
 ```sh
-bun add --exact @lastdb/app-sdk@5.5.0
+bun add --exact @lastdb/app-sdk@7.20.0
 ```
 
 Commit `package.json` and `bun.lock` together. The app registry installs with
@@ -106,7 +109,7 @@ For Rust, pin the published crates.io release under `[dependencies]` in
 `Cargo.toml`.
 
 ```toml
-lastdb_app_client = "=5.5.0"
+lastdb_app_client = "=7.20.0"
 ```
 
 Commit `Cargo.toml` and `Cargo.lock` together. Use the same exact pin format

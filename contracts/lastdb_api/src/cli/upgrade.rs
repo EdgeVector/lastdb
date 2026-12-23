@@ -62,12 +62,12 @@ pub struct UpgradeStatusJson {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct UpgradeStopWindowJson {
-    /// Seconds the service manager waits before it kills the node; null is no limit.
+    /// Milliseconds the service manager waits before it kills the node; null is no limit.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub granted_secs: Option<u64>,
-    /// Seconds a clean stop of the node needs.
-    pub needed_secs: u64,
-    /// The setting `granted_secs` was read from.
+    pub granted_ms: Option<u64>,
+    /// Milliseconds a clean stop of the node needs.
+    pub needed_ms: u64,
+    /// The setting `granted_ms` was read from.
     pub source: String,
 }
 
@@ -88,8 +88,12 @@ pub struct UpgradeAvailableJson {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct UpgradeAttemptJson {
-    pub started_at: String,
-    pub finished_at: String,
+    /// When the attempt started, in milliseconds since the Unix epoch.
+    pub started_at_ms: u64,
+    /// When the attempt finished, in milliseconds since the Unix epoch; null when the history
+    /// line names no finish time.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub finished_at_ms: Option<u64>,
     pub from: String,
     pub to: String,
     pub trigger: String,

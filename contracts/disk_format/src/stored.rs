@@ -91,7 +91,9 @@ const HOME: &[Stored] = &[
     own!("home", "databases/registry.json", "json", home::DatabaseRegistryFile),
     plain!("home", "databases/<id>/data.restore/moving", "marker"),
     plain!("home", "databases/<id>/.signed-initial-snapshot{,-staging}/*", "a copy of the snapshot files of `data`, and `source-frontier` (text: one number)"),
+    own!("home", "databases/<id>/.signed-initial-snapshot{,-staging}/local-file-refs.enc", "sealed json", ops::LocalFileRefsCatalogFile),
     plain!("home", "log-sync/device-id", "text: 64 lowercase hex characters"),
+    plain!("home", "log-sync/disabled", "marker"),
     plain!("home", "log-sync/wake", "marker"),
     own!("home", "log-sync/pairing-session", "json", home::PairingSessionFile),
     plain!("home", "log-sync/pairing-new-stores", "text: one database id per line"),
@@ -196,14 +198,14 @@ const KV_METADATA: &[Stored] = &[
     own!("kv:metadata", "signed-replay-chain:<device>", "json", sync::LocalEntryFile),
     own!("kv:metadata", "signed-replay-head:<stream>", "json", store::ReplayStreamHeadRow),
     plain!("kv:metadata", "signed-replay-receipt:<mutation id hex>", "32 raw bytes: a digest"),
-    foreign!("kv:metadata", "signed-log:share/cited/birth", "bytes: the frame of a signed entry", "mutation_log::SignedEntry"),
+    foreign!("kv:metadata", "signed-log:share/cited/creation", "bytes: the frame of a signed entry", "mutation_log::SignedEntry"),
     own!("kv:metadata", "signed-log:share/heads", "json array", share::ShareHeadRow),
     own!("kv:metadata", "signed-log:share/cited/<hash>, signed-log:share/grant/<grantee>/<hash>", "json", replay::ShareStubRow),
     plain!("kv:metadata", "signed-log:share/decided/<proposal hash>", "text: kv.SHARE_DECIDED_PUBLISHED or kv.SHARE_DECIDED_NOT_ACCEPTED"),
     foreign!("kv:metadata", "signed-log:share/inbox/<lamport:020>/<hash>", "bytes: the frame of a signed entry", "mutation_log::SignedEntry"),
     own!("kv:metadata", "signed-log:share/mine/<mutation id>", "json", replay::ShareMineRow),
     foreign!("kv:metadata", "signed-log:share/held/<signer>:<stream>", "bytes: the frame of a signed entry", "mutation_log::SignedEntry"),
-    foreign!("kv:metadata", "signed-log:share/versions/<signer>:<stream>", "12 bytes: needs(6) then written_by(6), each major(2) minor(2) patch(2) big-endian", "mutation_log::SeenVersions"),
+    foreign!("kv:metadata", "signed-log:share/versions/<signer>:<stream>", "2 bytes: the highest needs read, a protocol feature level, u16 big-endian", "mutation_log::FeatureLevel"),
     own!("kv:metadata", "signed-log:operation/grant/<sha256(scope)>", "json", share::GrantOperationRow),
     own!("kv:metadata", "mutation_author_clock:<stream>", "json", store::AuthorClockRow),
     own!("kv:metadata", "changes:<stream>:<seq>", "json", store::ChangeFeedRow),
@@ -251,9 +253,32 @@ pub(crate) fn sections() -> (Value, Value) {
     check_row_kinds();
     let mut schemas = generator.definitions().clone();
     for schema in schemas.values_mut() {
+        flatten_string_enum(schema);
         normalize(schema);
     }
     (json!(stored), Value::Object(schemas))
+}
+
+// A reader-only catch-all produces a oneOf with one string enum. Keep
+// the writer vocabulary in its original form, including every variant.
+fn flatten_string_enum(value: &mut Value) {
+    let Some(schema) = value.as_object_mut() else {
+        return;
+    };
+    let Some(Value::Array(branches)) = schema.get("oneOf") else {
+        return;
+    };
+    let [Value::Object(fields)] = branches.as_slice() else {
+        return;
+    };
+    if fields.len() == 2
+        && fields.contains_key("enum")
+        && fields.get("type").and_then(Value::as_str) == Some("string")
+    {
+        let fields = fields.clone();
+        schema.remove("oneOf");
+        schema.extend(fields);
+    }
 }
 
 /// Every kv row of this list has exactly one kind in `snapshot::ROW_KINDS`, and every kind

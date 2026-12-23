@@ -76,7 +76,7 @@ pub use databases_reply::{
     DatabasesGrantReply, DatabasesGrantsReply, DatabasesHead, DatabasesHeadsReply,
     DatabasesListItem, DatabasesListReply, DatabasesMay, DatabasesPublish, DatabasesPublishAttempt,
     DatabasesRelaysReply, DatabasesReply, DatabasesShareLinkReply, DatabasesStatusReply,
-    GrantPublicationState, PendingWriteState,
+    DatabasesSyncNotice, GrantPublicationState, PendingWriteState,
 };
 pub use databases_req::{
     DatabasesAcceptLinkRequest, DatabasesBootstrapRelayRequest, DatabasesCreateRequest,
@@ -87,13 +87,10 @@ pub use databases_req::{
     DATABASES_ACTION_REPLIES,
 };
 pub use error::{
-    Error, ErrorCode, ErrorDetail, ErrorDetailBirthPending, ErrorDetailCasConflict,
-    ErrorDetailFieldValueTooLarge, ErrorDetailReadResourceLimit, ErrorDetailRuleRefusal,
-    ErrorDetailSchemaBlocked, ErrorDetailShareConfiguration, ErrorDetailStorageFull,
-    ErrorDetailUnknownFields, ErrorDetailUpgrading, ErrorDetailWriteResourceLimit, ErrorEnvelope,
-    ErrorReason, RuleRefusalCode, ShareConfigurationCode, WriteLimitCode,
+    CasConflictDetail, EnvelopeKindError, Error, ErrorCode, ErrorDetail, ErrorEnvelope,
+    ErrorReason, FieldValueTooLargeDetail, StorageFullDetail, UnknownFieldsDetail,
 };
-pub use error::{RETRY_ATTEMPTS, RETRY_FIRST_DELAY_MS, RETRY_MAX_WAIT_SECS};
+pub use error::{RETRY_ATTEMPTS, RETRY_FIRST_DELAY_MS, RETRY_MAX_WAIT_MS};
 pub use grantee::GranteeSelector;
 pub use limits::sockets::{SocketRule, SOCKET_RULE};
 pub use local::{
@@ -111,26 +108,26 @@ pub use mailbox::{
 pub use owner::{
     AppBindReply, AppBindRequest, AppDeclareSchemaReply, AppDeclareSchemaRequest,
     AppRegisterAccess, AppRegisterNameList, AppRegisterReply, AppRegisterRequest,
-    AppUnregisterReply, AppUnregisterRequest, BootIdentityReply, DropSchemaByName, DropSchemaReply,
+    AppUnregisterReply, AppUnregisterRequest, BootReply, DropSchemaByName, DropSchemaReply,
     DropSchemaRequest, DropSchemasOfApp, HealthOkReply, PrepareStopCancelReply, PrepareStopReply,
     PrepareStopRequest, SeedSystemSchemaReply, SeedSystemSchemaRequest,
 };
 pub use owner_admin::{
     AdminShedReply, AlternateIndexBody, BackupSnapshotGetReply, BackupSnapshotPostReply,
-    BackupSnapshotRequest, BuildInfo, CloudWakeReply, DatabaseWriteStatusRequest,
-    DbAlternateIndexAction, DbAlternateIndexReply, DbAlternateIndexRequest, DbCleanupReply,
-    DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply, DbNativeStatusReply,
-    DbNativeStatusRequest, DbSchemaRetentionAction, DbSchemaRetentionPartitionsReply,
+    BackupSnapshotRequest, BuildInfo, CloudWakeReply, DatabaseScopeRequest, DbAlternateKeysAction,
+    DbAlternateKeysReply, DbAlternateKeysRequest, DbCleanupReply, DbCleanupRequest,
+    DbDeleteLedgerReply, DbFlushReply, DbSchemaRetentionAction, DbSchemaRetentionPartitionsReply,
     DbSchemaRetentionPolicyReply, DbSchemaRetentionReply, DbSchemaRetentionRequest, DbSchemasReply,
-    DeleteLedgerBody, NodeStatusBody, ShedOutcome, StatusDatabasesSummary, StatusReply,
+    DbStorageReply, DbStorageRequest, DeleteLedgerBody, NodeStatusBody, ShedOutcome,
+    StatusDatabasesSummary, StatusReply,
 };
 pub use owner_db::{
-    BackupReport, BackupSnapshotReport, BackupSweepReport, DbAlternateIndexSchema,
-    DbAlternateIndexWork, DbAlternateIndexWorkPhase, DbCasDeleteRecovery,
-    DbCasDeleteRecoveryOutcome, DbCleanupBoundary, DbCleanupHome, DbCleanupPhase, DbCleanupStatus,
-    DbCoreWarmBytes, DbDeleteLedgerEntry, DbLogicalInventory, DbNativeDisk, DbNativeFlush,
-    DbRetentionPolicy, DbRetentionSource, DbRunHomeDiagnostics, DbSchemaStorage,
-    DbSchemaStorageReport, DbStorageDiagnostics,
+    BackupReport, BackupSnapshotReport, BackupSweepReport, DbAlternateKeysSchema,
+    DbAlternateKeysWork, DbAlternateKeysWorkPhase, DbCasDeleteRecovery, DbCasDeleteRecoveryOutcome,
+    DbCleanupBoundary, DbCleanupHome, DbCleanupPhase, DbCleanupStatus, DbCoreWarmBytes,
+    DbDeleteLedgerEntry, DbLogicalInventory, DbNativeDisk, DbNativeFlush, DbRetentionPolicy,
+    DbRetentionSource, DbRunHomeDiagnostics, DbSchemaStorage, DbSchemaStorageReport,
+    DbStorageDiagnostics,
 };
 pub use owner_status::{
     ClosedDatabaseState, StatusBlockedUpload, StatusCatchUp, StatusCatchUpPhase,
@@ -140,29 +137,31 @@ pub use owner_status::{
     StatusSweep, StatusUdsPool, StatusUnavailableDatabase, StatusUploadSync, StatusVersions,
 };
 pub use range::{
-    Range, RangeAll, RangeBounds, RangeFieldFrom, RangeFieldPrefix, RangeFieldUntil, RangePrefix,
-    RangeSorted,
+    Range, RangeAll, RangeBounds, RangeFieldFrom, RangeFieldPrefix, RangeFieldUntil, RangeKindAll,
+    RangeKindBounds, RangeKindFieldFrom, RangeKindFieldPrefix, RangeKindFieldUntil,
+    RangeKindPrefix, RangeKindSorted, RangePrefix, RangeSorted,
 };
 pub use read::{
     FileInfo, InlineFileInfo, ReadByKey, ReadByRange, ReadItem, ReadKeyList, ReadKeysPage,
-    ReadRecordsPage, ReadReply, ReadRequest, ReadResult, Record,
+    ReadKindKey, ReadKindKeyList, ReadKindRange, ReadRecordsPage, ReadReply, ReadRequest,
+    ReadResult, Record, ResultKindKeys, ResultKindRecords,
 };
 pub use route::{
-    BackupSnapshotQuery, Body, DeleteLedgerQuery, ListSchemasQuery, Method, NoRequest, Route,
-    RouteInfo, RouteResponse, Surface, ROUTES,
+    BackupSnapshotQuery, Body, DatabaseScopeQuery, DeleteLedgerQuery, ListSchemasQuery, Method,
+    NoRequest, Route, RouteInfo, RouteResponse, Surface, ROUTES,
 };
 pub use route::{BatchLimit, HeaderSource, RouteHeader};
 pub use schema_def::{
     AlternateKeyFill, AppDeclareRetention, AppDeclareRetentionApplied,
-    AppDeclareRetentionStillRunning, DatabasesSchema, DeclaredSchemaType, RetentionChange,
+    AppDeclareRetentionStillRunning, DatabasesSchema, DeclaredField, RetentionChange,
     RetentionStatus, SchemaAlternateKeyMark, SchemaAlternateKeyState, SchemaDefinition,
     SchemaFieldKey, SchemaFieldOrder, SchemaFieldValueType, SchemaListRow, SchemaOrderBy,
     SchemaOrderPart, SchemaOrderedField, SchemaRecordKeyDefinition, SchemaRecordKeyKind,
-    SchemaRecordKeys, SchemaState, SchemaType, SchemaWithState,
+    SchemaRecordKeys, SchemaState, SchemaWithState,
 };
 pub use sdk_routes::{
-    AcceptDatabaseLinkRequest, AutoIdentityReply, CliOpsCommitLog, CliOpsJson, CliOpsSinceJson,
-    CliOpsWindow, CliStatusJson, CliWarmSet, CreateDatabaseRequest, OpsCallRow, OpsSchemaRow,
+    AcceptDatabaseLinkRequest, CliOpsCommitLog, CliOpsJson, CliOpsSinceJson, CliOpsWindow,
+    CliStatusJson, CliWarmSet, CreateDatabaseRequest, IdentityReply, OpsCallRow, OpsSchemaRow,
     OpsWritePhaseRow, OpsWritePhases, SchemaDetailReply, SchemasListReply, VersionReply,
 };
 pub use tags::{
@@ -174,10 +173,28 @@ pub use types::{
 };
 pub use unions::ActionRequest;
 pub use version::{
-    AppFeaturesReply, AppVersionReply, Capability, Extension, API_VERSION, APP_API_VERSION,
-    APP_PREFIX, CAPABILITIES, EXTENSIONS, OWNER_PREFIX,
+    AppFeaturesReply, AppVersionReply, Extension, API_VERSION, APP_API_VERSION, APP_PREFIX,
+    EXTENSIONS, OWNER_PREFIX,
 };
 pub use write::{
     FileLink, FilePatch, WriteCreate, WriteDelete, WriteItem, WritePending, WriteReplace,
     WriteReply, WriteRequest, WriteResult,
 };
+
+/// An action name, its request schema and its reply schema.
+pub type ActionRow = (&'static str, &'static str, &'static str);
+
+/// Shared by app feature discovery and the OpenAPI generator.
+#[must_use]
+pub fn action_table(operation_id: &str) -> Option<&'static [ActionRow]> {
+    match operation_id {
+        "databases" => Some(DATABASES_ACTION_REPLIES),
+        "mailbox" => Some(MAILBOX_ACTION_REPLIES),
+        _ => None,
+    }
+}
+
+/// The `kind` member of a JSON object, when it is a string.
+pub(crate) fn kind_of(value: &serde_json::Value) -> Option<&str> {
+    value.get("kind")?.as_str()
+}

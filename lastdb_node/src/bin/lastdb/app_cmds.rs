@@ -57,7 +57,7 @@ pub(super) mod skills;
 #[path = "app_cmds/withdraw.rs"]
 mod withdraw;
 
-/// Substring identifying a catalog entry that requires a newer LastDB build.
+/// Substring identifying an app the list may carry in a form that needs a newer LastDB build.
 pub(super) const INCOMPATIBLE_APP_NEEDLE: &str = "uses a newer registry format";
 
 pub(super) fn incompatible_app_error(app: &str) -> String {
@@ -69,7 +69,8 @@ pub(super) fn incompatible_app_error(app: &str) -> String {
 /// The apps the running node can install, with where and how they were read.
 struct Catalog {
     list: registry::InterfaceList,
-    incompatible: Vec<registry::IncompatibleEntry>,
+    /// List members this build skipped because it cannot read or verify them.
+    skipped: usize,
     location: registry::IndexLocation,
     trust: String,
     /// Build and where it was read from.
@@ -79,10 +80,10 @@ struct Catalog {
 }
 
 impl Catalog {
+    /// The list skipped members this build cannot read, and `app_id` is not among those it
+    /// read: the app may be listed in a form that needs a newer LastDB.
     fn has_incompatible_app(&self, app_id: &str) -> bool {
-        self.incompatible
-            .iter()
-            .any(|inc| inc.in_apps && inc.app_id == app_id)
+        self.skipped > 0 && !self.list.apps.iter().any(|entry| entry.app_id == app_id)
     }
 }
 
@@ -154,7 +155,7 @@ fn load_catalog(
     });
     Ok(Catalog {
         list,
-        incompatible: loaded.incompatible,
+        skipped: loaded.skipped,
         location: loc,
         trust,
         node: (build, node_src),
@@ -190,12 +191,45 @@ pub(super) fn app_not_found_error(app: &str, channel: &str) -> String {
 }
 
 /// The exit status for a failed `lastdb` command.
+/// The exit status of `lastdb status` when no node answers.
+pub(super) const NOT_RUNNING_EXIT: i32 = 7;
+/// The exit status of a command whose code or list expired (`lastdb pair qr`).
+pub(super) const EXPIRED_EXIT: i32 = 8;
+/// The message of a pairing code that expired before a phone took it.
+const PAIRING_EXPIRED: &str = "pairing code expired";
+
+/// The exit status of a failed command. 2 is only a command line the parser refuses.
 pub(super) fn exit_status_for(error: &str) -> i32 {
     if error.starts_with(APP_NOT_FOUND_PREFIX) {
         APP_NOT_FOUND_EXIT
+    } else if error == PAIRING_EXPIRED {
+        EXPIRED_EXIT
     } else {
         1
     }
+}
+
+/// A failure under `--json`: the one `ErrorEnvelope` of the sockets, on stdout (the message also
+/// goes to stderr). A message that
+/// ends with a contract code in parentheses (`uds_client::describe`) keeps that code; a missing
+/// app is `not_found`; any other failure is `invalid_request`.
+pub(super) fn print_json_failure(error: &str) {
+    if crate::uds_client::JSON_PRINTED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let code = error
+        .strip_suffix(')')
+        .and_then(|head| head.rsplit_once(" ("))
+        .and_then(|(_, code)| lastdb_api::ErrorCode::from_wire(code))
+        .unwrap_or(if error.starts_with(APP_NOT_FOUND_PREFIX) {
+            lastdb_api::ErrorCode::NotFound
+        } else {
+            lastdb_api::ErrorCode::InvalidRequest
+        });
+    let mut failure = lastdb_api::Error::new(code, error);
+    failure.retryable = false;
+    failure.retry_after_ms = None;
+    print_pretty_json(&lastdb_api::ErrorEnvelope::from(failure));
 }
 
 fn missing_app_error(
@@ -247,6 +281,10 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             pin_app_env(&home, args.registry.env.as_deref())?;
             advisor::search(&args)
         }
+        AppCommand::Recommend(args) => {
+            pin_app_env(&home, args.registry.env.as_deref())?;
+            advisor::recommend(&args)
+        }
         AppCommand::Skills { .. } => unreachable!("skills dispatch before node app commands"),
         AppCommand::Withdraw(args) => withdraw::run(&home, &args),
         AppCommand::Revoke(args) => revoke::run(&home, &args),
@@ -289,6 +327,12 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
         AppCommand::Earnings(args) => match args.action {
             Some(AppEarningsAction::Credit { amount_cents, json }) => {
                 crate::cloud_cmds::developer_bill_credit(&home, amount_cents, json || args.json)
+            }
+            Some(AppEarningsAction::PayoutSetup { json }) => {
+                crate::cloud_cmds::developer_payout_setup(&home, json || args.json)
+            }
+            Some(AppEarningsAction::Payout { amount_cents, json }) => {
+                crate::cloud_cmds::developer_payout(&home, amount_cents, json || args.json)
             }
             None => crate::cloud_cmds::developer_earnings(&home, args.json),
         },

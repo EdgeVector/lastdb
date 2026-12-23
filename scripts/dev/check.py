@@ -250,7 +250,7 @@ def check_hook_env(cli, directory, env, app, data, probe_home):
         default = Path.home() / folder
         if configured or default.is_dir():
             hook[variable] = configured or str(default)
-    hook.update(LASTDB_APP_ID=app, LASTDB_APP_SOURCE_DIR=str(directory),
+    hook.update(LASTDB_APP_ID=app, LASTDB_APP_SOURCE_DIR=str(directory), LASTDB_TELEMETRY="off",
                 LASTDB_HOME=str(probe_home), LASTDB_DATA_DIR=str(probe_home),
                 LASTDB_APP_DATA=str(data), TMPDIR=str(data / "tmp"),
                 LAST_STACK_SETUP_PRESERVE_SERVICES="1")
@@ -273,9 +273,9 @@ def check_steps(steps, directory, env, sandbox_profile=None):
         argv = ["/usr/bin/sandbox-exec", "-p", sandbox_profile, *raw_argv] if sandbox_profile else raw_argv
         with check_process(argv, step_env, directory=directory, stdout=sys.stderr) as child:
             try:
-                code = child.wait(timeout=step["timeout_s"])
+                code = child.wait(timeout=step["timeout_ms"] / 1000)
             except subprocess.TimeoutExpired:
-                raise RuntimeError(f"step {index} ({raw_argv[0]}) timed out after {step['timeout_s']} seconds") from None
+                raise RuntimeError(f"step {index} ({raw_argv[0]}) timed out after {step['timeout_ms']} ms") from None
             if code not in step["accept_exit"]:
                 raise RuntimeError(f"step {index} ({raw_argv[0]}) exited {code}; expected {step['accept_exit']}")
 

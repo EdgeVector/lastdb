@@ -1,4 +1,4 @@
-//! The parts of a schema definition: field types, schema types, record keys, field order
+//! The parts of a schema definition: field types, record keys, field order
 //! and alternate-key marks. [`crate::schema_def`] builds the declared and stored definitions
 //! from them.
 
@@ -6,12 +6,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::tags::ConstFalse;
-
-/// A field type. A bare name, or a one-key object for Array, Map, Object and OneOf. A reader
-/// takes a name, or a one-key object, that it does not know as [`Self::Unknown`].
+/// A field type. A bare snake_case name, or a one-key object for array, map, object and
+/// one_of. A reader takes a name, or a one-key object, that it does not know as
+/// [`Self::Unknown`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum SchemaFieldValueType {
@@ -65,15 +65,15 @@ impl<'de> Deserialize<'de> for SchemaFieldValueType {
         }
         match value {
             serde_json::Value::String(name) => Ok(match name.as_str() {
-                "String" => Self::String,
-                "Integer" => Self::Integer,
-                "Float" => Self::Float,
-                "Number" => Self::Number,
-                "Boolean" => Self::Boolean,
-                "Null" => Self::Null,
-                "Any" => Self::Any,
-                "Date" => Self::Date,
-                "DateTime" => Self::DateTime,
+                "string" => Self::String,
+                "integer" => Self::Integer,
+                "float" => Self::Float,
+                "number" => Self::Number,
+                "boolean" => Self::Boolean,
+                "null" => Self::Null,
+                "any" => Self::Any,
+                "date" => Self::Date,
+                "date_time" => Self::DateTime,
                 _ => Self::Unknown,
             }),
             serde_json::Value::Object(map) if map.len() == 1 => {
@@ -81,10 +81,10 @@ impl<'de> Deserialize<'de> for SchemaFieldValueType {
                     return Err(D::Error::custom("a field type object has one key"));
                 };
                 Ok(match name.as_str() {
-                    "Array" => Self::Array(Box::new(inner::<_, D::Error>(value)?)),
-                    "Map" => Self::Map(Box::new(inner::<_, D::Error>(value)?)),
-                    "Object" => Self::Object(inner::<_, D::Error>(value)?),
-                    "OneOf" => Self::OneOf(inner::<_, D::Error>(value)?),
+                    "array" => Self::Array(Box::new(inner::<_, D::Error>(value)?)),
+                    "map" => Self::Map(Box::new(inner::<_, D::Error>(value)?)),
+                    "object" => Self::Object(inner::<_, D::Error>(value)?),
+                    "one_of" => Self::OneOf(inner::<_, D::Error>(value)?),
                     _ => Self::Unknown,
                 })
             }
@@ -93,31 +93,6 @@ impl<'de> Deserialize<'de> for SchemaFieldValueType {
             )),
         }
     }
-}
-
-/// Stored schema layout. A declaration accepts only Hash and HashRange.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
-pub enum SchemaType {
-    Single,
-    Hash,
-    Range,
-    HashRange,
-    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
-    #[serde(other, skip_serializing)]
-    #[cfg_attr(feature = "schema", schemars(skip))]
-    Unknown,
-}
-
-/// The layout a declaration may name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub enum DeclaredSchemaType {
-    Hash,
-    HashRange,
 }
 
 /// The kind of a primary key.
@@ -141,11 +116,6 @@ pub enum SchemaRecordKeyKind {
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SchemaRecordKeyDefinition {
     pub kind: SchemaRecordKeyKind,
-    /// Omitted when false. A primary key cannot allow an absent address.
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "ConstFalse"))]
-    pub allow_absent: Option<ConstFalse>,
     /// Required for hash_range, refused for hash.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]

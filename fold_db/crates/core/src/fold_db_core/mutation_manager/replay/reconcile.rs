@@ -180,8 +180,8 @@ impl MutationManager {
             .filter(|stamp| stamp > floor);
         let stamp_for_removal = prior_delete.as_ref().unwrap_or(floor);
         let mut del = saved_fields::as_mutation(&live_schema.name, key, None);
-        del.imported_written_at = Some(stamp_for_removal.ordering_ms.saturating_mul(1_000_000));
-        self.apply_replay_record(live_schema, del, &stamp_for_removal.writer_key)
+        del.imported_written_at = Some(stamp_for_removal.time_ms.saturating_mul(1_000_000));
+        self.apply_replay_record(live_schema, del, &stamp_for_removal.signer)
             .await?;
         metadata
             .reset_incompatible_record_replay(address, prior_delete.as_ref())

@@ -14,10 +14,10 @@ use super::super::{files, Ctx};
 /// device id and the sequence number. This is the order of the store's stamp row.
 pub(in crate::log_sync::personal) fn stamp_of(header: &EntryHeader) -> ReplayStamp {
     ReplayStamp {
-        ordering_ms: header.time,
-        writer_key: header.signer.to_hex(),
-        writer_device: header.stream.to_hex(),
-        writer_seq: header.seq,
+        time_ms: header.time_ms,
+        signer: header.signer.to_hex(),
+        stream: header.stream.to_hex(),
+        seq: header.seq,
         extra: disk_format::dto_store::UnknownMembers::new(),
     }
 }
@@ -70,11 +70,11 @@ pub(in crate::log_sync::personal) fn observed_stamp_order(
     stamp: &ReplayStamp,
 ) -> u64 {
     if !ctx.may(mutation_log::Operation::DepositSegment) {
-        stamp.ordering_ms.min(local_member_replay_ceiling())
-    } else if stamp.writer_key == ctx.owner_hex {
-        stamp.ordering_ms
+        stamp.time_ms.min(local_member_replay_ceiling())
+    } else if stamp.signer == ctx.owner_hex {
+        stamp.time_ms
     } else {
-        clamp_member_order(stamp.ordering_ms)
+        clamp_member_order(stamp.time_ms)
     }
 }
 
@@ -123,9 +123,30 @@ pub(in crate::log_sync::personal) fn prepare(
             return Ok(Some("the inline file of a record is invalid"));
         }
     }
+    if change.mutation.missing_notice && matches!(change.file, RecordFile::Put(_)) {
+        if header.signer != ctx.owner_key() {
+            return Ok(Some("only an owner can repair a file"));
+        }
+        super::super::attachment_missing::protect_repair(ctx)?;
+    }
     match &change.file {
         RecordFile::Keep => {}
         RecordFile::Clear => change.mutation.file_write = Some(FileWrite::Clear),
+        RecordFile::Missing(marker) => {
+            if header.signer != ctx.owner_key() || !marker.missing || blob.is_some() {
+                return Ok(Some(
+                    "only an owner can mark a file unavailable without a blob",
+                ));
+            }
+            change.mutation.file = Some(marker.clone());
+            super::super::attachment_links::protect_missing(ctx)?;
+            change.mutation.file_write = Some(FileWrite::Missing);
+        }
+        // A verified remote file already has a store-issued replay capability.
+        RecordFile::Put(marker)
+            if blob.is_none()
+                && change.mutation.file.as_ref() == Some(marker)
+                && matches!(change.mutation.file_write, Some(FileWrite::Deferred(_))) => {}
         RecordFile::Put(marker) => {
             let path = blob.ok_or_else(|| "a fetched record file is missing on disk".to_owned())?;
             let sealed = std::fs::read(path)
@@ -142,9 +163,14 @@ pub(in crate::log_sync::personal) fn prepare(
                 .records()
                 .seal_record_file(&plain, marker.name.clone(), marker.media_type.clone())
                 .map_err(|error| format!("a record file could not be sealed: {error}"))?;
+            drop(plain);
             if !matches!(&write, FileWrite::Put(sealed) if sealed.marker() == marker) {
                 return Ok(Some("the file marker of a record is not canonical"));
             }
+            let native = write
+                .sealed_row()
+                .ok_or("the prepared file has no native row")?;
+            super::super::attachment_cache::received(ctx, header, change, &sealed, native)?;
             change.mutation.file = Some(marker.clone());
             change.mutation.file_write = Some(write);
         }
@@ -163,7 +189,7 @@ pub(in crate::log_sync::personal) fn head_of(
     ReplayStreamHead {
         seq: header.seq,
         hash: hash.to_hex(),
-        order: header.time,
-        frozen: false,
+        time_ms: header.time_ms,
+        paused: false,
     }
 }

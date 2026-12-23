@@ -5,7 +5,11 @@ A scaffold or an example pins `@lastdb/app-sdk` exactly. The pull request that r
 main until the SDK release publishes it, pin a version npm does not serve yet. Then the app must
 install the SDK of this checkout, packed at the same version, so the proof covers the code it ships.
 
-`use_local_sdk(app_dir)` does nothing when npm serves the pin. Otherwise it packs this checkout's
+A published pin can still be unlocked: the committed lockfile names an older SDK until the pull
+request that follows the release locks the new one, and `bun install --frozen-lockfile` refuses
+that checkout. Then the lockfile is deleted, so the next `bun install` locks the published pin.
+
+`use_local_sdk(app_dir)` does nothing when npm serves the pin and the lockfile locks it. Otherwise it packs this checkout's
 SDK once (into `$LASTDB_LOCAL_SDK_DIR`, else a fixed folder under `$RUNNER_TEMP` or the temporary
 directory), rewrites the dependency in `package.json` to `file:<tarball>` and deletes the lockfile,
 so the next `bun install` reads the tarball and never asks npm. `bun add file:<tarball>` is not
@@ -35,6 +39,14 @@ def published(version):
         print(f"npm did not answer for {SDK_NAME}@{version} within 60 s; using the local SDK", flush=True)
         return False
     return done.returncode == 0 and done.stdout.strip() == version
+
+
+def locked(app_dir, version):
+    """Whether the committed lockfile locks `SDK_NAME@version`. No lockfile has nothing stale."""
+    lockfile = app_dir / "bun.lock"
+    if not lockfile.is_file():
+        return not any((app_dir / name).is_file() for name in LOCKFILES)
+    return f'"{SDK_NAME}@{version}"' in lockfile.read_text()
 
 
 def pack_dir():
@@ -71,13 +83,24 @@ def local_tarball(version):
 
 
 def use_local_sdk(app_dir):
-    """Point `app_dir` at the packed SDK of this checkout when npm does not serve its pin. Returns the tarball or None."""
+    """Point `app_dir` at the packed SDK of this checkout when npm does not serve its pin, or drop
+    a lockfile that does not lock a published pin. Returns what changed (the tarball, or the
+    deleted lockfile), or None; after a change the caller runs `bun install` before a frozen one."""
     app_dir = Path(app_dir).resolve()
     manifest = app_dir / "package.json"
     package = json.loads(manifest.read_text())
     pin = package.get("dependencies", {}).get(SDK_NAME)
-    if pin is None or pin.startswith("file:") or published(pin):
+    if pin is None or pin.startswith("file:"):
         return None
+    if published(pin):
+        if locked(app_dir, pin):
+            return None
+        stale = app_dir / "bun.lock"
+        for lockfile in LOCKFILES:
+            (app_dir / lockfile).unlink(missing_ok=True)
+        print(f"{SDK_NAME} {pin} is on npm but {app_dir.name}'s lockfile locks another version: "
+              "the next bun install locks it again", file=sys.stderr, flush=True)
+        return stale
     tarball = local_tarball(pin)
     package["dependencies"][SDK_NAME] = f"file:{tarball}"
     manifest.write_text(json.dumps(package, indent=2) + "\n")
