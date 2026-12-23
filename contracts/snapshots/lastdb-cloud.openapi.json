@@ -695,6 +695,117 @@
         "description": "Empty JSON object body (`{}`) sent to POST endpoints with no parameters.",
         "type": "object"
       },
+      "HealthAppDto": {
+        "description": "One app row inside [`HealthDocumentDto`].",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "reasons": {
+            "description": "Short registry-written reasons, strongest first. Plain text with no control characters.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          "score": {
+            "description": "Overall health score from 0 to 100. Weighted blend of [`HealthSignalsDto`].",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "signals": {
+            "$ref": "#/components/schemas/HealthSignalsDto"
+          }
+        },
+        "required": [
+          "app_id",
+          "score",
+          "signals",
+          "reasons"
+        ],
+        "type": "object"
+      },
+      "HealthDocumentDto": {
+        "description": "Signed health document: the payload of the bundle at\n`GET /health/v1/{channel}/api/{api_version}/health.signed.json`. `kind` is [`HEALTH_KIND`].\n`api_version` is the app API version it is filed under; a reader refuses a document that\nstates another kind, channel, app API version or environment than it asked for, or whose\n`expires_at` has passed.",
+        "properties": {
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "apps": {
+            "description": "One row per listed public app. No app has two rows. Highest score first.",
+            "items": {
+              "$ref": "#/components/schemas/HealthAppDto"
+            },
+            "type": "array"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "generated_at": {
+            "type": "string"
+          },
+          "kind": {
+            "const": "registry.health",
+            "type": "string"
+          },
+          "seq": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "channel",
+          "api_version",
+          "generated_at",
+          "expires_at",
+          "environment",
+          "seq",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "HealthSignalsDto": {
+        "description": "Per-signal scores inside one [`HealthAppDto`]. Each is 0–100.",
+        "properties": {
+          "dependencies": {
+            "description": "Whether declared dependencies resolve to listed, unrevoked apps.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ecosystem": {
+            "description": "Dependency, schema, and recommendation pull in the catalog.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "freshness": {
+            "description": "How recently the listed release was published or updated.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "signing": {
+            "description": "Signing, tarball, and publisher-key health for the listed release.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "signing",
+          "freshness",
+          "dependencies",
+          "ecosystem"
+        ],
+        "type": "object"
+      },
       "IndexSignatureEnvelope": {
         "description": "Detached Ed25519 signature of a signed document.\n\n`sig` is Ed25519 over `label ‖ 0x00 ‖ SHA-256(payload)`, with `label` the `kind` of the\ndocument the reader asked for. `key_id` selects the key among the reader's pinned keys.",
         "properties": {
@@ -1763,10 +1874,10 @@
         "type": "object"
       },
       "SignedInterfaceListEnvelope": {
-        "description": "Atomic signed object; `payload` is base64 of the exact signed bytes: an app list\n(`releases.signed.json`), a rank document (`rank.signed.json`) or a recommendation document\n(`recommend.signed.json`).",
+        "description": "Atomic signed object; `payload` is base64 of the exact signed bytes: an app list\n(`releases.signed.json`), a rank document (`rank.signed.json`), a recommendation document\n(`recommend.signed.json`) or a health document (`health.signed.json`).",
         "properties": {
           "payload": {
-            "description": "Base64 of the exact bytes of a [`VersionedInterfaceListDoc`], a [`RankDocumentDto`] or a\n[`RecommendDocumentDto`].",
+            "description": "Base64 of the exact bytes of a [`VersionedInterfaceListDoc`], a [`RankDocumentDto`], a\n[`RecommendDocumentDto`] or a [`HealthDocumentDto`].",
             "type": "string"
           },
           "signature": {
@@ -4322,6 +4433,50 @@
           }
         ],
         "summary": "Public GET of one deliver object"
+      }
+    },
+    "/health/v1/{channel}/api/{api_version}/health.signed.json": {
+      "get": {
+        "operationId": "registrySignedHealth",
+        "parameters": [
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedInterfaceListEnvelope"
+                }
+              }
+            },
+            "description": "Fetch atomic signed health document and signature"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch atomic signed health document and signature"
       }
     },
     "/lists/v3/private/{prefix}/{channel}/api/{api_version}/releases.signed.json": {
