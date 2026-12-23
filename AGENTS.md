@@ -24,6 +24,10 @@ built: the files, the rows, and what travels in a snapshot. Update it in the
 same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
 removed page with `git show 13a2cf188:<path>`.
 
+Public text in this repository does not name people, private records, or particular
+machines or installs: state the rule itself. `scripts/lints/private_notes.py`, run by
+`scripts/lints/source_lints.py`, fails CI on them.
+
 Unshipped protocol drafts, spikes, and pre-activation cloud designs stay out of this
 public repository. Wire contracts and design docs enter it only when approved for
 `lastdb_node` implementation.

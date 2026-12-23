@@ -382,6 +382,8 @@ def main() -> int:
     ok = check_contracts_purity(repo) and ok
     from workflows_lint import check_workflows
     ok = check_workflows(repo) and ok
+    from private_notes import check_private_notes
+    ok = check_private_notes(repo, tracked) and ok
     if not ok:
         print("ERROR: one or more source lints failed", file=sys.stderr)
         return 1
