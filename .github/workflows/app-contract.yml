@@ -1,6 +1,6 @@
 name: App contract conformance
 
-# LastDB keeps a contract; apps prove themselves against it (Tom, 2026-12-07). The app
+# LastDB keeps a contract; apps prove themselves against it. The app
 # contract is the shape of the app API (the OpenAPI snapshot, gated by the `contracts`
 # job) and the behaviors of `APP_BEHAVIORS` in contracts/lastdb_api/src/behaviors.rs.
 # This check proves every behavior on a real node of the build under test, with a

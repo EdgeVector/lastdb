@@ -48,7 +48,7 @@ the value:
 
 1. a key cannot change once records exist, because LastDB cannot compute it for old records;
 2. every app carries the composing logic and must send the complete set on every write and delete;
-3. replay trouble when another device's entries predate a key (an open p1 papercut);
+3. replay trouble when another device's entries predate a key (an open defect);
 4. in a shared database, key values ride in members' proposals.
 
 With LastDB computing the key from fields, none of the four remains.
@@ -289,7 +289,7 @@ is removed from the node while an installed app still uses it.
   (section 9); the CI proof prints the time for 8000 records.
 - The size of the entries on disk and in a snapshot for the primary. The old index held the same
   entries until 2026-11-30, so this is a return to that size, not a new cost.
-- Decided, no longer open: computing keys on replay closes the papercut about entries that
+- Decided, no longer open: computing keys on replay fixes the defect about entries that
   predate a key, for marked fields (step K1 of the device proof). An entry of another device that
   lacks the value of a named, app-sent key was not applied while that form existed; the named form
   went away in plan step 4, and such a value is now ignored.

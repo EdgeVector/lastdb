@@ -8,7 +8,7 @@
 //!   secret.
 //!
 //! Only these transfer codes expire. The pairing they make is a plain copy of the node's
-//! identity, with no expiry and no wipe (decision-2026-12-15-phone-pairing-no-expiry-no-wipe).
+//! identity, with no expiry and no wipe.
 //!
 //! ## Text
 //!

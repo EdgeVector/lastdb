@@ -1,6 +1,6 @@
 """The node side of the updater proof: a fresh synthetic home, the launchd service, the owner
 socket, and the broken candidate. Used by node_updater_proof.py. macOS only: Apple silicon is
-the one release target (Tom, 2026-11-29)."""
+the one release target."""
 import json
 import os
 from pathlib import Path

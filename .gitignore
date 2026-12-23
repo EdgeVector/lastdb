@@ -32,7 +32,7 @@
 .env
 .env.local
 
-# Local agent/tool state (gstack, scratch)
+# Local agent and tool state
 .gstack/
 .agent-scratch/
 .portal-worktree
@@ -40,7 +40,7 @@
 # blobs). Root-anchored so it never matches nested fixture/test `data/` dirs.
 /data/
 
-# Generated operational output stays outside Git (Tom, 2026-10-23).
+# Generated operational output stays outside Git.
 /.evidence/
 /.benchmark-output/
 /benchmark-results/

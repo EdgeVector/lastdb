@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """CI check: the version in a route path is the version of the route's contract.
 
-Tom, 2026-12-15: "I don't want the route version and the API version to disagree."
-Decision: decision-2026-12-15-route-path-version-equals-contract-version.
+The version in a route path and the version of its contract never disagree
+(contracts/README.md, "Route paths carry the contract version").
 
 1. Each contract version is written once, in a macro of its contract crate, and each route
    prefix expands that macro: app `/app/v<APP_API_VERSION>/`, owner `/api/v<API_VERSION>/`,

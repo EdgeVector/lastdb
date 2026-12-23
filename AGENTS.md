@@ -46,7 +46,7 @@ the hosted LastDB Cloud service, which is not in this repository. `scripts/lints
 (`_check_reference_relay_ceiling`) enforces its `Cargo.toml` dependency
 allowlist and scans `reference_relay/src/` for cloud/AWS markers.
 
-Since 2026-12-14 (the clean-slate protocol, Tom: "Do not worry about breaking main")
+Since 2026-12-14 (the clean-slate protocol)
 the check `log-sync-proofs-complete` of that workflow is not a merge gate: its ruleset
 on main is removed, and a pull request that rewrites the sync protocol merges while the
 proofs are red. The check stays a release gate: the nightly and the stable release are
@@ -82,9 +82,9 @@ add tests or test coverage requirements. Use format, syntax, type, lint, and
 product build checks. The only test-like checks are the CI product operations
 below; each one is limited to the files it names.
 
-### Hosted DEV database logs (Tom, 2026-12-18)
+### Hosted DEV database logs (2026-12-18)
 
-Tom requested one relay for personal, organization and shared databases.
+One relay serves personal, organization and shared databases.
 Keep the signed grants and proposal rules. On the configured hosted DEV
 endpoint, upload database snapshots and each stream's cloud logs to R2
 through the same signed upload and confirmation process. Attachments stay
@@ -120,7 +120,7 @@ polling, reconciliation and recovery. Verify consecutive file indexes with
 unequal mutation counts, stop at a genuine miss, and compare restored
 positions with the writers' confirmed positions.
 
-Tom also requested a one-device first step on December 17. The opt-in
+A one-device first step was added on December 17. The opt-in
 `lastdbd --direct-r2-dev` command stages a new disposable owner, one snapshot
 and one record. Public CI builds can only stage offline. The protected DEV
 workflow in the private infrastructure repository can build the daemon from
@@ -129,7 +129,7 @@ binding its new owner. Publish once, restore into an empty home on that Mac
 and compare the record and file position. This leaves the multi-device
 milestone separate and changes no installed service.
 
-Tom requested a running DEV feature in addition to the one-shot command.
+A running DEV feature exists in addition to the one-shot command.
 The protected main Mac workflow may build the CLI and daemon for explicit
 `--sync-mode r2` with a fresh personal DEV home. Use normal DEV enrollment,
 signed v5 creation and per-object admission. Only the service publishes the

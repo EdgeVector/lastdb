@@ -1,7 +1,7 @@
 //! The old route paths a node still answers, each mapped onto the current path.
 //!
 //! A route path carries its contract version: `/app/v<APP_API_VERSION>/...` and
-//! `/api/v<API_VERSION>/...` (decision-2026-12-15-route-path-version-equals-contract-version).
+//! `/api/v<API_VERSION>/...` (contracts/README.md, "Route paths carry the contract version").
 //! Apps, SDKs and LastDB builds released before that send the same routes without the version
 //! segment. The node answers those paths as aliases of the current ones until move day is over
 //! for the primary and the alpha install; then each alias is deleted

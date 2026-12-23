@@ -1,6 +1,6 @@
 //! One dependency-aware path for requested installs and registry upgrades.
 //! Dependencies install, upgrade and change automatically; no person approves
-//! a dependency plan (Tom, 2026-12-11). Resolver refusals still fail.
+//! a dependency plan. Resolver refusals still fail.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

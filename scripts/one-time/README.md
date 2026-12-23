@@ -1,8 +1,8 @@
 # One-time move of a home of the old protocol to the unified protocol
 
-Delete this folder once no home runs a build of the old protocol. Decisions:
-`decision-2026-12-12-first-strict-move-one-time-local-script` (a one-time local script) and the unified protocol's
-clean slate (every database gets a new id; history is not carried; the old home and its cloud backup stay).
+Delete this folder once no home runs a build of the old protocol. Two decisions shape it: the move is
+a one-time local script, and the unified protocol is a clean slate (every database gets a new id;
+history is not carried; the old home and its cloud backup stay).
 
 The old build is stable `0.23.104` or nightly `0.1.0-nightly.20261211.gf42f42d8d` (home format 16, API 55, the old
 sync protocol). It cannot move to a build of the unified protocol with `lastdb upgrade` (it refuses a home format
@@ -68,7 +68,7 @@ home and its backup available until you have verified that every owned database 
 
 ## After move day: retire the route aliases
 
-Since decision-2026-12-15-route-path-version-equals-contract-version a route path carries its
+Since 2026-12-15 a route path carries its
 contract version (`/app/v<APP_API_VERSION>/`, `/api/v<API_VERSION>/`). The node still answers the
 old unversioned forms (`/app/...`, `/api/...`, `/health`) as aliases, listed with their reasons in
 `contracts/lastdb_api/src/route/aliases.rs`. This move uses them: these scripts and the old build

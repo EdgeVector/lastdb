@@ -45,7 +45,7 @@ from upgrade_cross_format import needs_cross_format_refuse, prove_cross_format  
 from node_updater_host import (Fail, Host, broken_pair, read_record, require, running_build,  # noqa: E402
                                say, seed_and_write)
 
-# Apple silicon only (Tom, 2026-11-29): the one listed target and its hosted runner.
+# Apple silicon only: the one listed target and its hosted runner.
 TARGETS = {
     "aarch64-apple-darwin": "macos-15",
 }

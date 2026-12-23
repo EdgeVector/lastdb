@@ -15,7 +15,7 @@ if str(_SCRIPTS_LIB) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_LIB))
 import lastdb_contract as _contract  # noqa: E402
 
-# Apple silicon only (Tom, 2026-11-29). One list covers one channel and one target, so a list
+# Apple silicon only. One list covers one channel and one target, so a list
 # validates on its own; no rule needs more than this one target.
 TARGETS = ("aarch64-apple-darwin",)
 CHANNELS = ("stable", "nightly")

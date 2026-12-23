@@ -294,7 +294,7 @@ fn append_apps_rules(
         ));
     }
     // A declared dependency runs as itself inside this app's sandbox, with its
-    // own data folder (decision-2026-12-11-declared-dependency-is-callable).
+    // own data folder: a declared dependency is callable.
     for data in spec.dependency_data {
         let data = canonical_path(data);
         rules.push(format!(

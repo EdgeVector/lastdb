@@ -117,7 +117,7 @@ fn fetch_and_unpack(checkout: &Path, resolution: &Resolution) -> Result<bool, St
         .parent()
         .ok_or("tarball staging parent is missing")?;
     write_manifest(parent, &entry.sha, &actual_sha256, entries)?;
-    // Prepare scripts (lastcorp, papercuts) call `git rev-parse HEAD` for the
+    // Some apps' prepare scripts call `git rev-parse HEAD` for the
     // release tag. The archive has no `.git`; plant a detached HEAD stub.
     write_tarball_head_stub(checkout, &entry.sha)?;
     Ok(true)

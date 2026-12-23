@@ -121,7 +121,7 @@ jobs:
     name: build (${{ matrix.target }})
     needs: plan
     if: needs.plan.outputs.skip != 'true'
-    # Apple silicon only (Tom, 2026-11-29): the Homebrew formula and the primary use only this target.
+    # Apple silicon only: the Homebrew formula uses only this target.
     strategy:
       fail-fast: false
       matrix:

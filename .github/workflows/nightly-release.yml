@@ -139,7 +139,7 @@ jobs:
           - os: macos-15
             target: aarch64-apple-darwin
             architecture: arm64
-    # Apple silicon only (Tom, 2026-11-29): the primary and the Homebrew formula use only this target.
+    # Apple silicon only: the Homebrew formula uses only this target.
     # Only fixed standard hosted labels; never larger or self-hosted runners.
     runs-on: ${{ matrix.os }}
     # The macOS cell signs and notarizes with the Apple credentials of this environment, which

@@ -2,7 +2,7 @@ name: Log sync proofs
 
 # Full recovery, grant-renewal, large-transfer and fault matrices use reference_relay.
 # No job calls a deployed relay or checks out an app repository: CI points down the layers
-# only (Tom, 2026-12-11). LastDB Cloud's deploy.yml checks DEV after each deploy, and it runs
+# only. LastDB Cloud's deploy.yml checks DEV after each deploy, and it runs
 # scripts/operations/daily_dev_recovery_sharing.py from this source against DEV. The People
 # repository proves the Org developer preset (scripts/operations/dev_org_session.py and the
 # shared-list example) with its own checkout on a released LastDB.
@@ -10,7 +10,7 @@ name: Log sync proofs
 # Every CI proof uses generated data and real LastDB nodes; the reference relay keeps all
 # synthetic volume and injected faults local.
 #
-# Clean-slate protocol (Tom, 2026-12-14: "Do not worry about breaking main"): this workflow is
+# Clean-slate protocol (since 2026-12-14): this workflow is
 # NOT a merge gate. Its ruleset on main is removed, so a pull request that rewrites the sync
 # protocol merges while these proofs are red. log-sync-proofs-complete stays a RELEASE gate:
 # the nightly and the stable release are cut only from a commit where it passed
@@ -395,7 +395,7 @@ jobs:
     name: a home of the previous nightly continues on the build under test (reference_relay)
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
-    # The previous build is a published nightly, and nightlies ship only Apple silicon (Tom, 2026-11-29).
+    # The previous build is a published nightly, and nightlies ship only Apple silicon.
     runs-on: macos-15
     timeout-minutes: 75
     env:

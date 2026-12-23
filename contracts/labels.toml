@@ -218,35 +218,35 @@ value = 'lastdb:app-registry:publisher-key:v1'
 use = "key"
 at = "contracts/disk_format/src/crypto.rs"
 const = "APP_PUBLISHER_KEY_INFO"
-frozen = "an identity outside the home: the registry publisher key of every node that published an app, which LastDB Cloud holds. A new label would change every publisher key for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+frozen = "an identity outside the home: the registry publisher key of every node that published an app, which LastDB Cloud holds. A new label would change every publisher key for cosmetic gain only, the same rule as the LastDB Cloud account id"
 
 [[label]]
 value = 'lastdb:credentials-recovery:device-id:v1'
 use = "key"
 at = "contracts/disk_format/src/crypto.rs"
 const = "CREDENTIALS_RECOVERY_DEVICE_ID_INFO"
-frozen = "an identity outside the home: the recovery device id LastDB Cloud holds for each account. A new label would change every recovery id for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+frozen = "an identity outside the home: the recovery device id LastDB Cloud holds for each account. A new label would change every recovery id for cosmetic gain only, the same rule as the LastDB Cloud account id"
 
 [[label]]
 value = 'hk|v1\0'
 use = "id"
 at = "contracts/disk_format/src/crypto.rs"
 const = "STORAGE_HASH_PREFIX"
-frozen = "an opaque local id hash input: a new label only moves every storage key hash for no gain (Tom 2026-12-15)"
+frozen = "an opaque local id hash input: a new label only moves every storage key hash for no gain"
 
 [[label]]
 value = 'lastdb:record-space:v1'
 use = "id"
 at = "contracts/disk_format/src/crypto.rs"
 const = "RECORD_SPACE_DOMAIN"
-frozen = "an opaque local id hash input: a new label only moves every record space id for no gain (Tom 2026-12-15)"
+frozen = "an opaque local id hash input: a new label only moves every record space id for no gain"
 
 [[label]]
 value = 'lastdb:alternate-key:v1'
 use = "id"
 at = "contracts/disk_format/src/crypto.rs"
 const = "ALTERNATE_KEY_DOMAIN"
-frozen = "an opaque local id hash input: a new label only moves every alternate key id for no gain (Tom 2026-12-15)"
+frozen = "an opaque local id hash input: a new label only moves every alternate key id for no gain"
 
 [[label]]
 value = 'lastdb:alternate-key-work:v1'
@@ -268,56 +268,56 @@ value = 'lastdb-record-revision-v2\0'
 use = "id"
 at = "contracts/disk_format/src/crypto.rs"
 const = "RECORD_REVISION_DOMAIN"
-frozen = "an opaque local id hash input: a new label only moves every record revision id for no gain (Tom 2026-12-15)"
+frozen = "an opaque local id hash input: a new label only moves every record revision id for no gain"
 
 [[label]]
 value = 'lastdb:schema-id:v2\0'
 use = "id"
 at = "contracts/disk_format/src/crypto.rs"
 const = "SCHEMA_ID_DOMAIN"
-frozen = "an identity outside the home: the schema id that app manifests and the schema service name. A new label would change every schema id for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+frozen = "an identity outside the home: the schema id that app manifests and the schema service name. A new label would change every schema id for cosmetic gain only, the same rule as the LastDB Cloud account id"
 
 [[label]]
 value = 'lastdb-personal-schema-replace-v1'
 use = "id"
 at = "contracts/disk_format/src/crypto.rs"
 const = "REPLAY_SCHEMA_REPLACE_DOMAIN"
-frozen = "an opaque local id hash input: a new label only moves every schema replace receipt id for no gain (Tom 2026-12-15)"
+frozen = "an opaque local id hash input: a new label only moves every schema replace receipt id for no gain"
 
 [[label]]
 value = 'lastdb-personal-schema-drop-v1'
 use = "id"
 at = "contracts/disk_format/src/crypto.rs"
 const = "REPLAY_SCHEMA_DROP_DOMAIN"
-frozen = "an opaque local id hash input: a new label only moves every schema drop receipt id for no gain (Tom 2026-12-15)"
+frozen = "an opaque local id hash input: a new label only moves every schema drop receipt id for no gain"
 
 [[label]]
 value = 'lastdb-key-comparison-v2'
 use = "id"
 at = "contracts/disk_format/src/crypto.rs"
 const = "KEY_COMPARISON_TAG"
-frozen = "an opaque local id hash input: a new label only moves every key comparison tag for no gain (Tom 2026-12-15)"
+frozen = "an opaque local id hash input: a new label only moves every key comparison tag for no gain"
 
 [[label]]
 value = 'lastdb-invite-voucher-v1'
 use = "id"
 at = "contracts/encrypted_mailbox/src/secret.rs"
 const = "VOUCHER_HASH_DOMAIN"
-frozen = "an identity outside the home: the invite voucher hash that LastDB Cloud checks. A new label would change every voucher hash for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+frozen = "an identity outside the home: the invite voucher hash that LastDB Cloud checks. A new label would change every voucher hash for cosmetic gain only, the same rule as the LastDB Cloud account id"
 
 [[label]]
 value = 'lastdb-mailbox-seal-v1'
 use = "key"
 at = "contracts/encrypted_mailbox/src/object.rs"
 const = "MAILBOX_SEAL_HKDF_SALT"
-frozen = "an identity outside the home: the mailbox seal key of the encrypted mailbox. A new label would change every mailbox seal key for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+frozen = "an identity outside the home: the mailbox seal key of the encrypted mailbox. A new label would change every mailbox seal key for cosmetic gain only, the same rule as the LastDB Cloud account id"
 
 [[label]]
 value = 'lastdb-mailbox-seal-aes256gcm-v1'
 use = "key"
 at = "contracts/encrypted_mailbox/src/object.rs"
 const = "MAILBOX_SEAL_HKDF_INFO"
-frozen = "an identity outside the home: the mailbox seal key of the encrypted mailbox. A new label would change every mailbox seal key for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+frozen = "an identity outside the home: the mailbox seal key of the encrypted mailbox. A new label would change every mailbox seal key for cosmetic gain only, the same rule as the LastDB Cloud account id"
 
 [[label]]
 value = 'lastdb-deliver-v3'
@@ -325,7 +325,7 @@ use = "id"
 at = "contracts/encrypted_mailbox/src/lib.rs"
 const = "DELIVER_ADDRESS_DOMAIN"
 unused = "the deliver-link address derivation was removed unused (2026-12-21); deliver objects (`d/`) stay, and apps choose their addresses"
-frozen = "an identity outside the home: the fixed deliver address that LastDB Cloud checks. A new label would change every deliver address for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+frozen = "an identity outside the home: the fixed deliver address that LastDB Cloud checks. A new label would change every deliver address for cosmetic gain only, the same rule as the LastDB Cloud account id"
 
 [[label]]
 value = 'lastdb-deliver-body-v1'
@@ -333,7 +333,7 @@ use = "sign"
 at = "contracts/encrypted_mailbox/src/deliver.rs"
 const = "DELIVER_DOMAIN"
 unused = "the deliver-link body and its checks were removed unused (2026-12-21); deliver objects (`d/`) stay, and apps sign their own bodies"
-frozen = "an identity outside the home: the signed deliver body of the encrypted mailbox. A new label would change every deliver signature for cosmetic gain only, the same rule as the LastDB Cloud account id (Tom 2026-12-15)"
+frozen = "an identity outside the home: the signed deliver body of the encrypted mailbox. A new label would change every deliver signature for cosmetic gain only, the same rule as the LastDB Cloud account id"
 
 [[label]]
 value = 'lastdb-app-mailbox-v1'
