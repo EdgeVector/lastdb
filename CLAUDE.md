@@ -78,8 +78,8 @@ at a real `~/.lastdb`.
   `generated-evidence` check enforces this
   ([policy](https://github.com/EdgeVector/.github/tree/main/generated-evidence)).
 - Public text here does not name people, private records, or particular
-  machines or installs; state the rule itself. The source lints run
-  `scripts/lints/private_notes.py`, which fails on them.
+  machines or installs; state the rule itself. The `generated-evidence`
+  check fails on them (rule `internal-process-note`).
 
 ## CI checks
 
