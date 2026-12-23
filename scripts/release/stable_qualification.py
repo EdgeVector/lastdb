@@ -6,6 +6,7 @@ import re
 import time
 
 from git_refs import read_ref
+from stable_formula import qualified_formula_text
 from stable_plan import TAP, TARGET
 from stable_tap import api
 
@@ -13,7 +14,7 @@ WORKFLOW = "post-promotion-qualification.yml"
 
 
 def exact_formula(plan, mac_hash, ref):
-    from stable_publish import formula_text
+    formula_text = qualified_formula_text(plan.get("source"))
     url = f'https://github.com/{TAP}/releases/download/{plan["tag"]}/lastdb-{TARGET}.tar.gz'
     for name in ("lastdb", "folddb"):
         row = api(f"repos/{TAP}/contents/Formula/{name}.rb?ref={ref}")
