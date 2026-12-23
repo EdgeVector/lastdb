@@ -1286,6 +1286,11 @@
             "description": "Whether payments are configured in this environment.",
             "type": "boolean"
           },
+          "free_until_ms": {
+            "description": "End of the current no-charge period in Unix milliseconds, or zero when the account is not in one.",
+            "minimum": 0,
+            "type": "integer"
+          },
           "payment_failed": {
             "description": "Cloud transfers are suspended for nonpayment, even during a replacement checkout.",
             "type": "boolean"

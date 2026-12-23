@@ -273,6 +273,9 @@ pub struct PaymentStatusResponse {
     /// Earliest cloud deletion eligibility in Unix milliseconds, or zero without a known deadline.
     #[serde(default)]
     pub billing_after_ms: u64,
+    /// End of the current no-charge period in Unix milliseconds, or zero when the account is not in one.
+    #[serde(default)]
+    pub free_until_ms: u64,
 }
 
 /// 2xx response body for `POST /v5/auth/payments/checkout` and `POST /v5/auth/payments/portal`.
