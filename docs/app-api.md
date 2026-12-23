@@ -627,7 +627,9 @@ list has no HTTP status of its own. The list can still return HTTP 200.
 
 Starting with SDK 7.12.0, a new error code with an unfamiliar 4xx or 5xx
 status uses the route's `default` response. A valid `ErrorEnvelope` is required.
-Known codes must still match the declared status on that socket. Redirects
+Starting with SDK 7.20.0, a known code on a status the route does not declare
+also uses `default`, when the status is that code's own. A known code on any
+other status remains a protocol error. Redirects
 and undeclared successes remain protocol errors. Older clients may reject a
 new status, so the node must keep sending the established statuses to them.
 
