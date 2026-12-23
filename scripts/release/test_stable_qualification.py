@@ -10,13 +10,14 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import stable_formula
+from stable_plan import TAP, TARGET
 from stable_publish import formula_text as current_formula_text
 from stable_qualification import exact_formula
 
 SOURCE = "79b19138f69b7442ff345743bd5d11821e6097d9"
 PLAN = {"tag": "v0.24.3", "version": "0.24.3", "source": SOURCE}
 MAC_HASH = "ba6d519bcf6f85d4e3a905e4353a5fc1c4f0f44cc36e266eef8cc7a8f7093992"
-URL = "https://github.com/EdgeVector/homebrew-lastdb/releases/download/v0.24.3/lastdb-aarch64-apple-darwin.tar.gz"
+URL = f"https://github.com/{TAP}/releases/download/v0.24.3/lastdb-{TARGET}.tar.gz"
 OLD_PUBLISH = '''
 FORMULA_BODY = """  desc "@DESC@"
   homepage "https://lastdb.com"
@@ -68,7 +69,7 @@ class ExactFormulaSourceTests(unittest.TestCase):
         self.fetches.append(path)
         if path == f"repos/EdgeVector/lastdb/contents/scripts/release/stable_publish.py?ref={SOURCE}":
             return _contents(self.publisher)
-        prefix = "repos/EdgeVector/homebrew-lastdb/contents/Formula/"
+        prefix = f"repos/{TAP}/contents/Formula/"
         if path.startswith(prefix) and path.endswith(".rb?ref=abc123"):
             name = path[len(prefix):-len(".rb?ref=abc123")]
             return _contents(self.formulas[name])
@@ -116,7 +117,7 @@ class ExactFormulaSourceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 exact_formula(PLAN, MAC_HASH, "abc123")
         self.assertTrue(any("stable_publish.py?ref=" + SOURCE in path for path in self.fetches))
-        self.assertFalse(any(path.startswith("repos/EdgeVector/homebrew-lastdb/") for path in self.fetches))
+        self.assertFalse(any(path.startswith(f"repos/{TAP}/") for path in self.fetches))
 
 
 if __name__ == "__main__":
