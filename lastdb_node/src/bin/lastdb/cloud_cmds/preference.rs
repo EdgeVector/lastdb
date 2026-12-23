@@ -76,14 +76,14 @@ pub(crate) fn free_months_line(until_ms: Option<u64>) -> Option<String> {
     let until = until_ms
         .filter(|&ms| cloud::free_months_end_within(ms, std::time::Duration::MAX))?;
     free_date(until).map(|date| {
-        format!("Free months end: {date}. Add a card with 'lastdb cloud payment portal' to keep syncing.")
+        format!("Free months end: {date}. To keep syncing after that, keep a card on file: 'lastdb cloud payment portal'.")
     })
 }
 
 /// The one-line reminder of interactive commands shortly before the free months end.
 pub(crate) fn free_reminder(until_ms: u64) -> String {
     let date = free_date(until_ms).map_or_else(|| "soon".to_owned(), |date| format!("on {date}"));
-    format!("Reminder: free LastDB Cloud months end {date}. Add a card with 'lastdb cloud payment portal' to keep syncing.")
+    format!("Reminder: free LastDB Cloud months end {date}. To keep syncing after that, keep a card on file: 'lastdb cloud payment portal'.")
 }
 
 pub(super) fn report(
