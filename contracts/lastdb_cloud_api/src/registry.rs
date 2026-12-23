@@ -1,5 +1,6 @@
 //! Wire DTOs and path constants for the LastDB Cloud App Registry API and the signed static
-//! documents it serves: app lists (`/lists/v3/*`) and rank documents (`/rank/v2/*`).
+//! documents it serves: app lists (`/lists/v3/*`), rank documents (`/rank/v2/*`),
+//! recommendation documents (`/recommend/v1/*`) and health documents (`/health/v1/*`).
 //!
 //! The signed static trees are versioned by their own document grammar, in the path, not by
 //! [`crate::CLOUD_API_VERSION`]. Within one grammar a document only grows: a reader ignores a
@@ -10,9 +11,17 @@
 //! `bytes` are the exact bytes as sent. A reader verifies those bytes as received and parses them
 //! only after the signature holds; it never rebuilds the signed bytes from the fields it knows.
 
+pub use crate::registry_health::{
+    HealthAppDto, HealthDocumentDto, HealthSignalsDto, HEALTH_GRAMMAR, HEALTH_KIND,
+    MAX_HEALTH_REASONS, MAX_HEALTH_REASON_BYTES, REGISTRY_SIGNED_HEALTH_PATH_TEMPLATE,
+};
 pub use crate::registry_rank::{
     RankDocumentDto, RankLinksDto, RankedAppDto, RankedSchemaDto, RANK_GRAMMAR, RANK_KIND,
     REGISTRY_SIGNED_RANK_PATH_TEMPLATE,
+};
+pub use crate::registry_recommend::{
+    RecommendAppDto, RecommendDocumentDto, RelatedAppDto, MAX_RECOMMEND_REASON_BYTES,
+    MAX_RELATED_APPS, RECOMMEND_GRAMMAR, RECOMMEND_KIND, REGISTRY_SIGNED_RECOMMEND_PATH_TEMPLATE,
 };
 pub use crate::registry_statements::{
     AppReleaseStatement, AppTarballStatement, PublisherDelegationStatement, APP_RELEASE_KIND,
@@ -100,6 +109,20 @@ pub fn rank_base_path() -> &'static str {
 pub fn rank_bundle_path(channel: &str, api: u32) -> String {
     bundle_key(REGISTRY_SIGNED_RANK_PATH_TEMPLATE, channel, api)
 }
+
+/// Recommendation tree relative to the registry origin (`/recommend/v1`).
+#[must_use]
+pub fn recommend_base_path() -> &'static str {
+    crate::route::bundle_parts(REGISTRY_SIGNED_RECOMMEND_PATH_TEMPLATE).0
+}
+
+/// Signed recommendation object relative to the recommendation tree.
+#[must_use]
+pub fn recommend_bundle_path(channel: &str, api: u32) -> String {
+    bundle_key(REGISTRY_SIGNED_RECOMMEND_PATH_TEMPLATE, channel, api)
+}
+
+pub use crate::registry_health::{health_base_path, health_bundle_path};
 
 /// Bounded JSON response byte cap for `registry_api` calls (256 KiB).
 pub const MAX_REGISTRY_JSON_BYTES: usize = 262_144;
@@ -360,11 +383,13 @@ pub struct VersionedInterfaceListDoc {
 }
 
 /// Atomic signed object; `payload` is base64 of the exact signed bytes: an app list
-/// (`releases.signed.json`) or a rank document (`rank.signed.json`).
+/// (`releases.signed.json`), a rank document (`rank.signed.json`), a recommendation document
+/// (`recommend.signed.json`) or a health document (`health.signed.json`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct SignedInterfaceListEnvelope {
-    /// Base64 of the exact bytes of a [`VersionedInterfaceListDoc`] or a [`RankDocumentDto`].
+    /// Base64 of the exact bytes of a [`VersionedInterfaceListDoc`], a [`RankDocumentDto`], a
+    /// [`RecommendDocumentDto`] or a [`HealthDocumentDto`].
     pub payload: String,
     pub signature: IndexSignatureEnvelope,
 }

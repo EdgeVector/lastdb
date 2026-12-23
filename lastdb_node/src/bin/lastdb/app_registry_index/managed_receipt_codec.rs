@@ -173,7 +173,8 @@ pub(crate) fn listing_from_disk(file: InstallListing) -> ListEntry {
 pub(crate) trait ReceiptExt {
     /// The signed registry listing this receipt installed.
     fn entry(&self) -> ListEntry;
-    /// A copy whose private registry locator is redacted, for output.
+    /// A copy for output: the private registry locator is redacted, and `owner` names the
+    /// publisher key beside `publisher`.
     #[must_use]
     fn redacted(&self) -> Self;
 }
@@ -186,6 +187,7 @@ impl ReceiptExt for InstallReceipt {
     fn redacted(&self) -> Self {
         let mut out = self.clone();
         out.index = super::private_lists::redact_locator(&out.index);
+        out.owner = Some(out.publisher.clone());
         out
     }
 }

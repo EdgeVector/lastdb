@@ -1123,10 +1123,13 @@ teammate machines without GitHub credentials and external developers need zero
 AWS or S3 setup. Before publishing, `lastdb app install --from-checkout <dir>`
 stages and activates an unlisted local checkout through the same managed pipeline
 (`trust: "local-checkout"`). Public catalogue listings can be browsed with
-`lastdb app search [query]`.
+`lastdb app search [query]`. `lastdb app recommend` lists the listed public apps
+that the registry's signed recommendation document relates to the apps installed
+on this machine; it sends nothing about the installed apps.
 
-For local `app search` and `app review` on DEV, set `LASTDB_REGISTRY_INDEX`
-to an absolute directory path. Place both signed objects under
+For local `app search`, `app recommend` and `app review` on DEV, set `LASTDB_REGISTRY_INDEX`
+to an absolute directory path. Place the signed objects (`releases.signed.json`,
+`rank.signed.json` and, for `app recommend`, `recommend.signed.json`) under
 `<channel>/api/<app-api-version>/` and the signed list's source archives
 under `tarballs/<app_id>/<sha>.tar.gz`. The CLI verifies the DEV profile's
 pinned list key and uses only local archives. PROD always uses its HTTPS

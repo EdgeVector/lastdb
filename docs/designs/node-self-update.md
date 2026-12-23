@@ -64,7 +64,8 @@ update check, and read `lastdb upgrade --status` and `<home>/upgrade/history.jso
       ],
       "signing": "developer-id",
       "rollout": {"percent": 10, "started_at": "2026-12-01T09:00:00Z"},
-      "status": "active"
+      "status": "active",
+      "app_api_version": 6
     }
   ]
 }
@@ -93,6 +94,12 @@ Rules. A reader refuses the whole list if any rule fails.
 - `rollout.percent` is an integer from 0 to 100.
 - `status` is `active` or `withdrawn`. A `withdrawn` entry also carries
   `withdrawn_reason` (one line, at most 200 characters) and `withdrawn_at`.
+- `app_api_version` is optional: the app API version the release binds, a positive integer.
+  The build writes it into its bundle manifest and the writer copies it from the verified
+  manifest; an entry listed before the member existed has none. LastDB does not read it: a
+  node knows its own app API. A reader outside LastDB (the App Registry page) uses it to
+  choose the app list that the newest release of a channel reads. The legacy tree never
+  carries it, because its readers refuse a member they do not know.
 - Unknown fields are refused, so a field is never silently ignored.
 
 ## 4. The signature

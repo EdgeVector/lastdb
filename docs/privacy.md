@@ -199,9 +199,11 @@ can also remove the job or timer. A manual `lastdb upgrade` always fetches the l
 
 ## App registry and app updates
 
-`lastdb app search`, `info`, `install` and `upgrade` read the signed App Registry
+`lastdb app search`, `recommend`, `info`, `install` and `upgrade` read the signed App Registry
 lists from the registry bucket in `environments.json` (`registry_index`). They send
-plain `GET` requests with no account and no identifying header. Installing from a
+plain `GET` requests with no account and no identifying header. `lastdb app recommend`
+fetches the same signed recommendation document for everyone and compares it with the
+installed apps on your machine; the list of installed apps is not sent. Installing from a
 GitHub source fetches `raw.githubusercontent.com` and GitHub release archives, so
 GitHub sees your IP address and the repository you fetch.
 

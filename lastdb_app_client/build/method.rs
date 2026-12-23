@@ -120,7 +120,6 @@ pub fn route_const(op: &Operation) -> String {
         ),
         format!("        id: {},", rs_str(&op.id)),
         format!("        method: {},", rs_str(&op.method)),
-        format!("        owner_only: {},", op.owner_only),
         format!("        statuses: &[{}],", statuses.join(", ")),
         format!("        errors: &[{}],", errors.join(", ")),
         "        headers: &[".to_owned(),

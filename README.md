@@ -15,7 +15,7 @@ Apps declare schemas and read and write records by key through the app API.
 - **Build an app:** [the app developer guide](docs/develop-app.md) takes a new app from `lastdb dev init` to a published release.
 - **Codex and MCP** — [Connect to LastDB and use installed apps](docs/mcp.md) with `lastdb mcp`.
 - **App API:** [docs/app-api.md](docs/app-api.md), with the OpenAPI contract in `contracts/snapshots/lastdb-app-api.openapi.json`.
-- **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md) covers prerequisites, building, the CI checks and pull requests.
+- **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md) says how to report a problem or ask for a change, how changes land, and how to build from source.
 - **SDKs:** TypeScript [`@lastdb/app-sdk`](lastdb_app_sdk/README.md) and Rust [`lastdb_app_client`](lastdb_app_client/README.md). See [SDK changes and upgrade notes](docs/sdk-changes.md).
 
 ## What you can do with LastDB
@@ -394,8 +394,10 @@ installs an unlisted local checkout directory through the same managed pipeline.
 
 Versioned publications use only the atomic signed
 `/lists/v3/<channel>/api/<n>/releases.signed.json` list (`kind: registry.list`, under
-the public or private tree) and `/rank/v2/<channel>/api/<n>/rank.signed.json` for schema
-and dependency ranking. Each tree is versioned by its own document grammar. Each release
+the public or private tree), `/rank/v2/<channel>/api/<n>/rank.signed.json` for schema
+and dependency ranking, and `/recommend/v1/<channel>/api/<n>/recommend.signed.json`
+(`kind: registry.recommend`) for the apps that go together. Each tree is versioned by its
+own document grammar. Each release
 row carries the exact bytes of its publisher-signed `app.release` statement; a reader
 verifies those bytes, then reads them, and skips a row it cannot verify or read. The catalogue
 includes current eligible release history, signed key-rotation links, signed
@@ -409,7 +411,11 @@ catalogue, not cached history. Each `*.signed.json` bundle delivers `payload`
 and `signature` in one atomic object, so a concurrent publication cannot mix the
 payload of one document with the signature of another.
 
-Browse public registry apps with `lastdb app search [query]`. Scaffold a new
+Browse public registry apps with `lastdb app search [query]`. `lastdb app
+recommend` lists the public apps that go with the apps installed on this
+machine: the registry signs which apps go together and why, and the CLI joins
+that document with the local install receipts, so the registry never learns
+what is installed. Scaffold a new
 app with `lastdb app new <id>`. Check schemas with `lastdb app review`: the CLI
 runs the advisor in-process, fetches and verifies the signed registry rank file
 for `--env`, and orders similar schemas by rank (falling back to offline built-in

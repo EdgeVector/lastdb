@@ -7,7 +7,7 @@
 //! - [`error`]: the one refusal type, [`error::CloudApiError`], with the open [`error::CloudErrorCode`].
 //! - [`auth`]: signed device registration, payments status/checkout/portal, developer API keys, earnings, bill credits, and Stripe Connect cash payouts.
 //! - [`mailbox`]: Encrypted mailbox upload; paid accounts upload objects, and one invite voucher pays for a single 64 KiB request.
-//! - [`registry`]: App registry publish/inspect/withdraw/health and signed list (`/lists/v3`) and rank (`/rank/v2`) documents.
+//! - [`registry`]: App registry publish/inspect/withdraw/health and signed list (`/lists/v3`), rank (`/rank/v2`) and recommendation (`/recommend/v1`) documents.
 //! - [`node_release`]: Signed node release list (`/node/v2/{channel}/{target}.json`).
 //! - [`route`]: Every HTTP route as a marker type in [`route::ROUTES`]; OpenAPI paths come from that table.
 //!   Includes `POST /v5/usage` (body [`usage_events::UsageEvent`]).
@@ -54,7 +54,9 @@ pub mod node_release;
 #[cfg(feature = "schema")]
 pub mod openapi;
 pub mod registry;
+mod registry_health;
 mod registry_rank;
+mod registry_recommend;
 mod registry_revocation;
 mod registry_rotation;
 mod registry_statements;
