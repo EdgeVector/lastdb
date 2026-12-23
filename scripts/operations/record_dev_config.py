@@ -1,7 +1,8 @@
 """Exercise runtime DEV trust configuration through the native backup command, offline.
 
 Only the existing isolated CI record-home operation calls this. The synthetic
-credentials home has no daemon and the existing-account path makes no network request.
+credentials home has no daemon, and its reserved .invalid endpoint cannot reach a
+cloud provider.
 """
 
 import json
@@ -23,24 +24,20 @@ def exercise(node, cli):
     base = {"cloud_api": "https://runtime-dev-config.invalid",
         "registry_list_keys": [prod["registry_list_keys"][0]]}
     cases = [
-        (base, "registry_list_keys[0] equals_prod_key", False),
+        (base, "registry_list_keys[0] equals_prod_key"),
         ({**base, "registry_list_key_shared_with_prod": True,
-            "node_release_keys": [prod["node_release_keys"][0]]}, "node_release_keys[0] equals_prod_key", False),
+            "node_release_keys": [prod["node_release_keys"][0]]}, "node_release_keys[0] equals_prod_key"),
         ({**base, "registry_list_key_shared_with_prod": True,
-            "registry_list_keys": [prod["node_release_keys"][0]]}, "registry_list_keys[0] equals_prod_key", False),
+            "registry_list_keys": [prod["node_release_keys"][0]]}, "registry_list_keys[0] equals_prod_key"),
         ({**base, "registry_list_key_shared_with_prod": True,
-            "cloud_api": prod["cloud_api"]}, "cloud_api equals_prod_url", False),
-        ({**base, "registry_list_key_shared_with_prod": True}, "", True),
+            "cloud_api": prod["cloud_api"]}, "cloud_api equals_prod_url"),
+        ({**base, "registry_list_key_shared_with_prod": True}, "cloud API request failed"),
     ]
-    for config, reason, allowed in cases:
+    for config, reason in cases:
         result = subprocess.run([str(cli), "--data-dir", str(home), "cloud", "connect",
             "--existing", "--env", "dev", "--api-key-stdin", "--json"],
             input="synthetic-ci-only-not-a-cloud-key\n", env={**env, "LASTDB_DEV_ENVIRONMENTS_JSON": json.dumps(config)},
             capture_output=True, text=True, timeout=30, check=False)
-        require((result.returncode == 0) == allowed, "runtime DEV trust configuration decision differed")
-        if not allowed:
-            require(reason in result.stderr, "runtime DEV configuration omitted its specific rejection reason")
-        else:
-            reply = json.loads(result.stdout)
-            require(reply["registration_attempted"] is False, "configuration proof attempted cloud registration")
-    print("DEV configuration: legacy endpoint alias and matching pairs work; conflicting aliases, PROD URLs and node keys remain refused", flush=True)
+        require(result.returncode != 0, "runtime DEV trust configuration decision differed")
+        require(reason in result.stderr, "runtime DEV configuration omitted its specific rejection reason")
+    print("DEV configuration: matching pairs reach mandatory offline account verification; conflicting aliases, PROD URLs and node keys remain refused", flush=True)
