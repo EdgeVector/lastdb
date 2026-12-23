@@ -1,5 +1,5 @@
-"""Rules of the signed node release list: canonical JSON, times, and section 3 of
-docs/designs/node-self-update.md. Used by node_list.py."""
+"""Rules of the signed node release list: canonical JSON, times and the entry rules.
+Used by node_list.py."""
 
 from __future__ import annotations
 

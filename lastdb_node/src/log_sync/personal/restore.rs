@@ -11,7 +11,7 @@
 //! A database that this node received from another node has a read key that its link gave. The
 //! phrase does not derive it, the relay holds no database of that id under this node's key, and
 //! a restore of it ends with the refusal below. How a node gets that key back after it loses
-//! its home is not decided yet (`docs/designs/one-database-type.md`, section 9).
+//! its home is not decided yet.
 
 use std::path::Path;
 use std::sync::Arc;

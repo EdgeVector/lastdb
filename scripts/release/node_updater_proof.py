@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Updater proof: the real `lastdb upgrade` works on a real service before PROD lists a release.
 
-Contract: docs/designs/node-self-update.md section 1 (M6). The proof reads the DEV list that
+The proof reads the DEV list that
 node-list-publish.yml has just signed with the DEV role (a binary reads the DEV list when
 LASTDB_ENV=dev; nothing overrides the pinned keys). It writes nothing to any list and runs on
 a fresh synthetic home under /tmp of a CI runner.

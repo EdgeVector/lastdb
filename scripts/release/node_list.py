@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write and verify the signed LastDB node release lists.
 
-The contract is docs/designs/node-self-update.md, sections 2 to 7. One list covers one
+One list covers one
 channel and one target. This script reads and verifies the current list, applies one
 change, writes canonical JSON with seq + 1, signs `node.list ‖ 0x00 ‖ SHA-256(bytes)` with the
 environment's KMS key, uploads the .json and then the .sig, and downloads both again to

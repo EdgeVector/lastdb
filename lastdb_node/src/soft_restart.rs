@@ -1,7 +1,7 @@
 //! The soft restart: the daemon stops cleanly and runs its own program again in place.
 //!
 //! A database that is behind what the relay kept catches up when the node starts
-//! (`log_sync` catch-up, `docs/designs/catch-up-at-startup.md`). A running node that finds a
+//! (`log_sync` catch-up). A running node that finds a
 //! database behind therefore starts again. It does not exit and wait for a service manager:
 //! one does not always start an exited job again, and a node started by hand has none. After
 //! the clean stop it replaces its own process image with the program it was started from, with
