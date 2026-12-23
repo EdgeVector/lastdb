@@ -20,6 +20,8 @@ use lastdb_api::LaunchEnvironment;
 
 #[path = "managed_step_log.rs"]
 mod log_file;
+#[path = "managed_step_error.rs"]
+mod step_error;
 
 const PASS: &str = "HOME PATH TMPDIR USER LOGNAME LASTDB_APPS_ROOT LANG LAST_STACK_APPS_OFF LASTDB_IN_APP_SANDBOX LASTDB_DISABLE_APP_SANDBOX LASTDB_BOUND_APP_SOCKETS";
 
@@ -181,10 +183,12 @@ fn log_tail(log: Option<&Path>) -> String {
 }
 
 fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
+    let what = step_error::describe(invoke, step);
+    step_error::require_program(invoke, step, &what)?;
     let (mut cmd, _probe_home) = command(invoke, step)?;
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("cannot run {}: {e}", step.argv[0]))?;
+        .map_err(|e| format!("cannot run {}: {e} ({what})", step.argv[0]))?;
     let start = Instant::now();
     loop {
         if let Some(st) = child.try_wait().map_err(str_err)? {
@@ -192,8 +196,9 @@ fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
                 break;
             }
             return Err(format!(
-                "install step {} exited {st}{}",
+                "install step {} exited {st} ({what}{}){}",
                 step.argv[0],
+                step_error::not_found_hint(st.code()),
                 log_tail(invoke.log)
             ));
         }
@@ -205,7 +210,7 @@ fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!(
-                "install step {} exceeded {} ms{}",
+                "install step {} exceeded {} ms ({what}){}",
                 step.argv[0],
                 step.timeout_ms,
                 log_tail(invoke.log)
