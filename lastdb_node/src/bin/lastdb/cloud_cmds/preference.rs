@@ -120,10 +120,11 @@ pub(super) fn report(
     };
     let deadline = (report.billing_after_ms > 0).then_some(report.billing_after_ms);
     // Ended free months: a deletion date, no failed payment and no running subscription.
+    // An unfinished Checkout leaves the status pending while the deletion date still applies.
     let free_ended = enabled
         && !failed
         && deadline.is_some()
-        && parsed.status == lastdb_cloud_api::auth::SubscriptionStatus::Canceled;
+        && parsed.status != lastdb_cloud_api::auth::SubscriptionStatus::Active;
     if free_ended {
         crate::payment_warning::Warning::FreeEnded { after_ms: deadline }.print();
     }
