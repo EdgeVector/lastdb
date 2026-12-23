@@ -1,5 +1,13 @@
 # LastDB SDK changes
 
+## 7.23.0 · Deletion time on `payment_required`
+
+- **Show the time when it is there.** A `sync_notice` in state
+  `payment_required` can now include `billing_after_ms`, for example after free
+  months end with no subscription. No type changes.
+- **Owner status.** `status.cloud_sync` can now include `free_until_ms`, the end
+  of a free period. Apps don't read it.
+
 ## 7.21.0 and 7.22.0 · No change for apps
 
 7.21.0 adds `lastdb app recommend`, an owner command. 7.22.0 rewords contract comments.

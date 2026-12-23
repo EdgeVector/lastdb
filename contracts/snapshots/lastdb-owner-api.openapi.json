@@ -7884,6 +7884,12 @@
               "null"
             ]
           },
+          "free_until_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "last_error": {
             "type": [
               "string",

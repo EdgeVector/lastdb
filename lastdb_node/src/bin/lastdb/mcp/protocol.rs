@@ -211,6 +211,23 @@ impl Session<'_> {
 // Preserve structuredContent, the first text block and the success bit even
 // when sync has stopped. Some agents only see the text blocks.
 fn attach_warning(reply: &mut Document, warning: &crate::payment_warning::Warning) {
+    use crate::payment_warning::Warning;
+    // The reminder before free months end is for interactive commands only.
+    let (code, after_ms, page, command) = match *warning {
+        Warning::PaymentFailed { after_ms, page } => (
+            "payment_failed",
+            after_ms,
+            Some(page),
+            "lastdb cloud payment portal",
+        ),
+        Warning::FreeEnded { after_ms } => (
+            "free_ended",
+            after_ms,
+            None,
+            "lastdb cloud payment checkout",
+        ),
+        Warning::FreeEnding { .. } => return,
+    };
     let text = warning.text();
     if let Some(content) = reply["content"].as_array_mut() {
         content.push(object([
@@ -219,13 +236,15 @@ fn attach_warning(reply: &mut Document, warning: &crate::payment_warning::Warnin
         ]));
     }
     let mut notice = object([
-        ("code", "payment_failed".into()),
+        ("code", code.into()),
         ("message", text.into()),
-        ("payment_help_url", warning.page.into()),
         ("sync_off_command", "lastdb cloud sync off".into()),
-        ("payment_command", "lastdb cloud payment portal".into()),
+        ("payment_command", command.into()),
     ]);
-    if let Some(ms) = warning.after_ms {
+    if let Some(page) = page {
+        notice["payment_help_url"] = page.into();
+    }
+    if let Some(ms) = after_ms {
         notice["billing_after_ms"] = ms.into();
     }
     reply["_meta"]["lastdb.cloud/syncWarning"] = notice;

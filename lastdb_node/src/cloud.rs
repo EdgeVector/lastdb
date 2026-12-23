@@ -9,8 +9,8 @@ pub use enrollment::{
 };
 pub(crate) use sync_control::refresh_billing;
 pub use sync_control::{
-    billing_page, set_sync_enabled, sync_enabled, PAYMENT_FAILED_MESSAGE, PAYMENT_HELP_URL,
-    PAYMENT_REQUIRED_MESSAGE,
+    billing_page, free_months_end_within, set_sync_enabled, sync_enabled, PAYMENT_FAILED_MESSAGE,
+    PAYMENT_HELP_URL, PAYMENT_REQUIRED_MESSAGE,
 };
 
 use crate::offline_home::read_private_named;

@@ -386,6 +386,10 @@ pub struct StatusCloudSync {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub billing_after_ms: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
+    pub free_until_ms: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub last_error: Option<String>,
     /// Sync progress by database id.
