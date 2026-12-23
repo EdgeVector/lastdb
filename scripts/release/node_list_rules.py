@@ -29,7 +29,11 @@ NIGHTLY_VERSION = re.compile(r"\d+\.\d+\.\d+-nightly\.\d{8}\.g([0-9a-f]{9})\Z")
 LIST_KEYS = set(_contract.NODE_LIST_KEYS)
 OPTIONAL_LIST_KEYS = set(_contract.OPTIONAL_LIST_KEYS)
 ENTRY_KEYS = set(_contract.ENTRY_KEYS)
-WITHDRAWN_KEYS = set(_contract.WITHDRAWN_KEYS)
+# The optional members of an entry: the withdrawal pair, and the app API of the release.
+APP_API_KEY = "app_api_version"
+if APP_API_KEY not in _contract.WITHDRAWN_KEYS:
+    raise RuntimeError(f"The contract's Release has no optional {APP_API_KEY}")
+WITHDRAWN_KEYS = set(_contract.WITHDRAWN_KEYS) - {APP_API_KEY}
 BINARY_KEYS = set(_contract.BINARY_KEYS)
 ROLLOUT_KEYS = set(_contract.ROLLOUT_KEYS)
 
@@ -102,11 +106,13 @@ def is_int(value):
 def check_entry(entry, channel, target):
     if type(entry) is not dict:
         raise ListError("A release entry is not an object")
-    keys = set(entry)
+    keys = set(entry) - {APP_API_KEY}
     withdrawn = entry.get("status") == "withdrawn"
     allowed = ENTRY_KEYS | (WITHDRAWN_KEYS if withdrawn else set())
     if keys != allowed:
         raise ListError(f"Release entry fields differ from the contract: {sorted(keys ^ allowed)}")
+    if APP_API_KEY in entry and (not is_int(entry[APP_API_KEY]) or entry[APP_API_KEY] <= 0):
+        raise ListError(f"{APP_API_KEY} is not a positive integer")
     version = entry["version"]
     oid = entry["source_git_oid"]
     if type(oid) is not str or not HEX40.fullmatch(oid):

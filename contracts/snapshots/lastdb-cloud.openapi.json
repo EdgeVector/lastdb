@@ -1553,6 +1553,14 @@
       "Release": {
         "description": "One candidate or withdrawn LastDB node release inside [`NodeList`].",
         "properties": {
+          "app_api_version": {
+            "description": "The app API version this release binds: the `APP_API_VERSION` of its build. A reader\noutside LastDB uses it to choose the app list this release reads\n(`/lists/v3/{channel}/api/{app_api_version}`). The release states it in its bundle\nmanifest; a release listed before the member existed has none. The legacy tree that\nolder builds read never carries it.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "archive_bytes": {
             "minimum": 0,
             "type": "integer"
