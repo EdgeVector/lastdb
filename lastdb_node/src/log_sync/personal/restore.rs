@@ -305,7 +305,8 @@ pub(super) async fn opened(host: &Host, id: &str) -> Result<Arc<Database>, Strin
 }
 
 /// The steps of an ordinary sync turn that read, for one open database: learn its creation, keep
-/// it in the store, adopt the installed snapshot, read every stream.
+/// it in the store, adopt the installed snapshot, read every stream. A deferred member-file replay
+/// leaves a fresh restore incomplete, so its staged home is not published.
 async fn restore_one(
     host: &Host,
     relay_url: &str,
