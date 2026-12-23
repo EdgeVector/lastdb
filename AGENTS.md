@@ -94,7 +94,7 @@ never silently convert a marked home.
 
 Use disposable DEV nodes and synthetic records to verify owner, writer,
 submitter, reader and recovery behavior. Verify storage placement as well
-as record delivery. Keep PR jobs offline, preserve the primary and leave
+as record delivery. Keep PR jobs offline, leave every real home unchanged and leave
 production and releases alone. The isolated proof rules below apply to
 the earlier marked-home format and its dedicated commands.
 
@@ -134,10 +134,10 @@ The protected main Mac workflow may build the CLI and daemon for explicit
 `--sync-mode r2` with a fresh personal DEV home. Use normal DEV enrollment,
 signed v5 creation and per-object admission. Only the service publishes the
 discovery files. Clients publish signed, encrypted facts and verify them on
-read. Keep primary homes, migration, shared data, production and release
+read. Keep real homes, migration, shared data, production and release
 builds outside this work. PR builds stay offline.
 
-Keep all credentials in the approved secret system. No primary or existing
+Keep all credentials in the approved secret system. No real or existing
 home, customer data, production access, live load, pruning, release changes
 or additional test targets are authorized by this scope.
 

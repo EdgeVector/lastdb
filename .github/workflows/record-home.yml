@@ -67,7 +67,7 @@ jobs:
             echo "## Record home product proof"
             echo "Source: $GITHUB_SHA"
             echo "Result: $RESULT"
-            echo "Fresh generated home only. No primary access, local build, or benchmark."
+            echo "Fresh generated home only. No real home, local build, or benchmark."
             echo "Daemon scope: conditional record writes, alternate keys, warm set, TTL retention, schema drop, and inline/blob files."
             echo "App API: POST /app/v6/read and POST /app/v6/write with list bodies, create only when absent, replace and delete only at the read revision, keys only, cursors, a database identifier, the one error shape, a file as a path on write and on read, the changes extension at POST /app/v6/x/changes, and the app socket held to an app session and its declared schemas."
             echo "Named databases: create owned siblings beside personal, keep their ids across the daemon restart, and isolate one key across personal and those siblings."

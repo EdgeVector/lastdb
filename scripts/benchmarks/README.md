@@ -257,7 +257,7 @@ A missing library, symbol, or required version fails the job. Compiler differenc
 The transfer receipt records the producer image, consumer image, native packages, and resolved runtime dependencies.
 The transfer adds no build and does not restore another cached candidate.
 Each pair reverses the prior pair's base/candidate order.
-Every run starts with independent generated data. No primary data or archive data enters a run.
+Every run starts with independent generated data. No data from a real home and no archive data enters a run.
 Old benchmark numbers and generated database homes never supply a new measurement.
 Both versions run on the current GitHub machine, even when the baseline program comes from the cache.
 The daemon uses its default storage, memory limits, and automatic maintenance settings.

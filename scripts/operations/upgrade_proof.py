@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A home written and connected by the previous published build continues on the build under test.
 
-Every future upgrade of a primary node is this: the home that the PREVIOUS build made and wrote
+Every future upgrade of an installed node is this: the home that the PREVIOUS build made and wrote
 goes on with the NEW build. The other proofs start from an empty home made by the build under
 test, so none of them reads a file that an older build wrote. This one does.
 

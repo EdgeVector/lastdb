@@ -70,7 +70,7 @@ The download cursor advances only after replay has durably handled its
 preceding entries. A retry after a committed receipt skips that entry. A
 failed native transaction keeps the pending state and does not acknowledge
 the failed change. Native snapshots retain their existing settled-replay
-requirements. This change does not upgrade a running primary or change cloud
+requirements. This change does not upgrade a running node or change cloud
 retention policy.
 
 ## Source

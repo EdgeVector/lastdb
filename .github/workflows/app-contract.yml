@@ -18,7 +18,7 @@ name: App contract conformance
 # LastDB CI installs no registry app and reads no app repository. When an app breaks on
 # a build that passed this check, add the missing behavior and its case. Do not run the
 # app here.
-# Synthetic data on a fresh generated home. No primary access, no cloud, no registry.
+# Synthetic data on a fresh generated home. No real home is read, no cloud, no registry.
 on:
   workflow_call:
   workflow_dispatch:

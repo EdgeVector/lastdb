@@ -45,7 +45,7 @@ from upgrade_cross_format import accepted_format  # noqa: E402
 from node_updater_proof import prove_refusal, sha256, step_install  # noqa: E402
 from upgrade_proof_sample_app import install_command, publish_sample_app  # noqa: E402
 
-# The stable release current when the strict contract landed (the alpha install's channel).
+# The stable release current when the strict contract landed (the channel of existing installs).
 # Its upgrader waits on owner.sock only (the one socket a strict-contract daemon serves).
 # Keep the writer fixed after it ages out.
 HOME_WRITER = "0.23.104"

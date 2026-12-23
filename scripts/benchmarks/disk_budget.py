@@ -261,5 +261,5 @@ def render(comparison):
                   "A database increase of at least 10% and 64 KiB produces an advisory from this pass.",
                   "Equality passes. Relative database growth remains advisory.",
                   "The absolute limit fails even if the baseline also exceeds it; this does not prove PR causation.",
-                  "The generated v2 workload supplies a guard for this data shape, not a measurement of the primary.", ""])
+                  "The generated v2 workload supplies a guard for this data shape, not a measurement of a real home.", ""])
     return "\n".join(lines)

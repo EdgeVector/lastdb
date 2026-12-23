@@ -24,7 +24,7 @@ from nightly_gates import RELEASE_GATE_WAIT_SECONDS, choose_source, wait_gates
 from nightly_plan import _capture
 from stable_tap import TAP, api
 
-# The one shipped target (the Homebrew formula and the primary). The smoke test runs
+# The one shipped target (the Homebrew formula). The smoke test runs
 # this bundle, so the tested bytes are the bytes Homebrew installs.
 TARGET = "aarch64-apple-darwin"
 

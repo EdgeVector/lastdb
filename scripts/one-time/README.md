@@ -72,7 +72,7 @@ Since 2026-12-15 a route path carries its
 contract version (`/app/v<APP_API_VERSION>/`, `/api/v<API_VERSION>/`). The node still answers the
 old unversioned forms (`/app/...`, `/api/...`, `/health`) as aliases, listed with their reasons in
 `contracts/lastdb_api/src/route/aliases.rs`. This move uses them: these scripts and the old build
-send unversioned paths. Once the primary and the alpha install have both moved, and People, Brain
+send unversioned paths. Once existing installs have moved, and People, Brain
 and the other installed apps run on an SDK that sends versioned paths:
 
 1. Delete every entry of `ROUTE_ALIASES` with its fallback in `lastdb_node/src/bin/lastdb/uds_client.rs`

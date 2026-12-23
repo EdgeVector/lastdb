@@ -332,7 +332,7 @@ def prepare(folder, plan):
              **({"dev_only": True} if plan.get("dev_only") else {}),
              "source_git_oid": plan["source"], "version": plan["version"], "tag": plan["tag"],
              "run_url": plan["run_url"], "source_epoch": plan["epoch"], "platforms": platforms,
-             "limits": "Prerelease; macOS Developer ID signed and notarized; no stable, Homebrew, registry, or primary promotion."}
+             "limits": "Prerelease; macOS Developer ID signed and notarized; no stable, Homebrew or registry promotion."}
     (folder / INDEX).write_text(json.dumps(index, indent=2, sort_keys=True) + "\n")
     files = sorted(names() - {SUMS})
     (folder / SUMS).write_text("".join(f"{digest(folder / name)}  {name}\n" for name in files))

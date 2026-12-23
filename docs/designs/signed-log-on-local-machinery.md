@@ -4,7 +4,7 @@ Date: 2026-11-22. Status: approved. Steps 1 to 6 are built: step 1 earlier, step
 
 Basis (2026-11-22): reuse as much of the existing machinery as possible. The logs can take any form; the current snapshot is reused, and the only major change is the cloud portion. The database format stays as it is as far as possible, and the snapshot stays exactly the same.
 
-Read from lastdb main `fb90abaf` and from `d06054159`, the build the primary ran. Claims marked (inferred) were not checked in code. Section 9 follows the code as built.
+Read from lastdb main `fb90abaf` and from `d06054159`, the build the maintainers' node ran. Claims marked (inferred) were not checked in code. Section 9 follows the code as built.
 
 ## 1. The finding
 
@@ -135,14 +135,14 @@ Each step has a real-node proof in CI.
 | 5 | A home that holds data gets a relay | A home written with no relay publishes its files as the first snapshot and matches key by key | Medium |
 | 6 | The relay drops entries a snapshot covers | A trimmed relay still restores | Medium |
 
-Steps 1 to 5 are required before the primary moves. Step 6 can wait.
+Steps 1 to 5 are required before an existing home moves. Step 6 can wait.
 
 ## 7. Differences to accept, and risks
 
 1. **Order is a hybrid time, not the cloud-capped time.** Section 4a. A fast clock is no longer capped by the cloud.
 2. **The relay holds the only copy of old entries.** If it lost them after a trim, the snapshot still restores the state. The relay keeps one snapshot, the newest (since 2026-11-24, section 16): if its files were damaged on the provider, the local database is the only other copy until the next snapshot. A device that has not read the entries a trim dropped cannot read them from the relay any more; it is told so and restores into a new home (section 14).
 3. **One signed entry per write.** A bulk import would make many entries. The move does not, because it publishes the existing files as the first snapshot.
-4. **The primary's home.** #1843 refuses a home whose personal database id is not derived from the recovery phrase. The move maps the registry onto the derived id while the store files stay as they are (inferred that they do not embed the id). So the primary can move in place by a snapshot of its existing files, without copying every record through the write call.
+4. **An existing home.** #1843 refuses a home whose personal database id is not derived from the recovery phrase. The move maps the registry onto the derived id while the store files stay as they are (inferred that they do not embed the id). So an existing home can move in place by a snapshot of its existing files, without copying every record through the write call.
 5. **LastDB Cloud.** The relay needs the stream listing, and the trim call (section 14). Its file routes use presigned uploads. Section 13 says what is proven against the deployed DEV relay.
 
 ## 8. Decisions
@@ -467,7 +467,7 @@ Basis (2026-11-24): keep only the latest snapshot, with a way to reclaim the pre
 
 ### The problem, measured
 
-On 2026-11-24 the primary's store held 184 data files, 133.8 MB. The relay held 955 files, 1,157 MB, plus 75 MB of entries. A snapshot uploads every data file that changed, compaction rewrites data files, and the relay never deleted a file: `log/trim` drops entries only. A failed snapshot upload also left its files behind for good.
+On 2026-11-24 the store of the maintainers' node held 184 data files, 133.8 MB. The relay held 955 files, 1,157 MB, plus 75 MB of entries. A snapshot uploads every data file that changed, compaction rewrites data files, and the relay never deleted a file: `log/trim` drops entries only. A failed snapshot upload also left its files behind for good.
 
 ### The rule
 

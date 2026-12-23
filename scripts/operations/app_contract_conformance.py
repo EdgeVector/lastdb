@@ -37,7 +37,7 @@ on a build that passed this check, add the missing behavior and its case. Do not
   --relay-url/--relay-data/--all        with --daemon/--cli: also the `shared-` behaviors, on that relay
   --bundle/--manifest/--version/--source  the packaged release bundle (nightly and stable)
 
-Synthetic data only. No primary access, no cloud, no registry, no app repository.
+Synthetic data only. No real home is read, no cloud, no registry, no app repository.
 """
 import argparse
 import json
