@@ -2,7 +2,7 @@
 use std::io::ErrorKind;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use disk_format::layout::{LOG_SYNC_DIR, LOG_SYNC_DISABLED_FILE};
 use lastdb_cloud_api::auth::{PaymentStatusResponse, MAX_AUTH_JSON_BYTES, PAYMENTS_STATUS_PATH};
@@ -29,6 +29,16 @@ pub const PAYMENT_FAILED_MESSAGE: &str = concat!(
     "Payment failed. Cloud uploads and downloads are paused. Local changes stay queued. Cloud copies may be permanently deleted after 30 days of nonpayment. The owner can run 'lastdb cloud payment portal' to pay, or 'lastdb cloud payment checkout' if the subscription ended. Then run 'lastdb cloud payment status'. Payment help: ", payment_help!());
 pub const PAYMENT_REQUIRED_MESSAGE: &str = concat!(
     "active paid cloud subscription required — run 'lastdb cloud payment checkout' first. Payment help: ", payment_help!());
+
+/// True while `until_ms` (Unix milliseconds) is in the future and no more than `window` away.
+#[must_use]
+pub fn free_months_end_within(until_ms: u64, window: Duration) -> bool {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis());
+    let until = u128::from(until_ms);
+    until > now && until - now <= window.as_millis()
+}
 
 /// Only an absent marker enables transfers. Keep capture and credentials intact while off.
 #[must_use]

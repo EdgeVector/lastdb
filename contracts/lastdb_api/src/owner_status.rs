@@ -376,7 +376,7 @@ pub struct StatusCloudSync {
     pub environment: Option<String>,
     pub captures_accepted: bool,
     pub payment_hold: bool,
-    #[serde(default = "sync_default")]
+    #[serde(default = "crate::absent::sync_enabled")]
     pub sync_enabled: bool,
     #[serde(default)]
     pub payment_failed: bool,
@@ -386,13 +386,14 @@ pub struct StatusCloudSync {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub billing_after_ms: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
+    pub free_until_ms: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub last_error: Option<String>,
     /// Sync progress by database id.
     pub databases: BTreeMap<String, StatusCloudSyncDatabase>,
     pub snapshot: StatusSnapshot,
     pub sweep: StatusSweep,
-}
-fn sync_default() -> bool {
-    true
 }

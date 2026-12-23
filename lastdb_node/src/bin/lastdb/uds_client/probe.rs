@@ -130,18 +130,29 @@ impl Client {
                 .find(|(key, _)| key == name)
                 .map(|(_, value)| value.as_str())
         };
-        if header("lastdb-cloud-sync")? != "payment_failed" {
-            return None;
+        let ms = |name: &str| header(name).and_then(|v| v.parse::<u64>().ok());
+        let after_ms = ms("lastdb-billing-after-ms");
+        match header("lastdb-cloud-sync") {
+            Some("payment_failed") => {}
+            Some("free_ended") => {
+                return Some(crate::payment_warning::Warning::FreeEnded { after_ms })
+            }
+            Some(_) => return None,
+            None => {
+                return ms("lastdb-free-until-ms").map(|until_ms| {
+                    crate::payment_warning::Warning::FreeEnding { until_ms }
+                })
+            }
         }
         // Accept only compiled-in origins, even when the socket was overridden.
         let dev = lastdb_node::cloud::billing_page(Some("dev"));
-        Some(crate::payment_warning::Warning {
+        Some(crate::payment_warning::Warning::PaymentFailed {
             page: if header("lastdb-payment-help") == Some(dev) {
                 dev
             } else {
                 lastdb_node::cloud::PAYMENT_HELP_URL
             },
-            after_ms: header("lastdb-billing-after-ms").and_then(|v| v.parse().ok()),
+            after_ms,
         })
     }
 }

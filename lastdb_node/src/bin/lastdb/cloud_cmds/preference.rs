@@ -43,16 +43,47 @@ pub(super) fn change(
     Ok(())
 }
 
+fn utc(ms: u64) -> Option<chrono::DateTime<chrono::Utc>> {
+    i64::try_from(ms)
+        .ok()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+}
+
 pub(crate) fn deletion_warning(deadline: Option<u64>) -> String {
-    let date = deadline
-        .and_then(|value| i64::try_from(value).ok())
-        .and_then(chrono::DateTime::from_timestamp_millis);
-    date.map_or_else(String::new, |when| {
+    deadline.and_then(utc).map_or_else(String::new, |when| {
         format!(
             " Cloud copies are eligible for permanent deletion from {} if payment remains overdue.",
             when.format("%Y-%m-%d %H:%M UTC")
         )
     })
+}
+
+pub(crate) fn free_deletion_warning(deadline: Option<u64>) -> String {
+    deadline.and_then(utc).map_or_else(String::new, |when| {
+        format!(
+            " Cloud copies are eligible for permanent deletion from {} unless you subscribe.",
+            when.format("%Y-%m-%d %H:%M UTC")
+        )
+    })
+}
+
+fn free_date(until_ms: u64) -> Option<String> {
+    utc(until_ms).map(|when| when.format("%Y-%m-%d").to_string())
+}
+
+/// The `lastdb status` line, while the end of the free months is still ahead.
+pub(crate) fn free_months_line(until_ms: Option<u64>) -> Option<String> {
+    let until = until_ms
+        .filter(|&ms| cloud::free_months_end_within(ms, std::time::Duration::MAX))?;
+    free_date(until).map(|date| {
+        format!("Free months end: {date}. Add a card with 'lastdb cloud payment portal' to keep syncing.")
+    })
+}
+
+/// The one-line reminder of interactive commands shortly before the free months end.
+pub(crate) fn free_reminder(until_ms: u64) -> String {
+    let date = free_date(until_ms).map_or_else(|| "soon".to_owned(), |date| format!("on {date}"));
+    format!("Reminder: free LastDB Cloud months end {date}. Add a card with 'lastdb cloud payment portal' to keep syncing.")
 }
 
 pub(super) fn report(
@@ -87,10 +118,19 @@ pub(super) fn report(
         payment_help_url: (enabled && failed)
             .then(|| cloud::billing_page(Some(environment)).to_owned()),
     };
+    let deadline = (report.billing_after_ms > 0).then_some(report.billing_after_ms);
+    // Ended free months: a deletion date, no failed payment and no running subscription.
+    let free_ended = enabled
+        && !failed
+        && deadline.is_some()
+        && parsed.status == lastdb_cloud_api::auth::SubscriptionStatus::Canceled;
+    if free_ended {
+        crate::payment_warning::Warning::FreeEnded { after_ms: deadline }.print();
+    }
     if enabled && failed {
-        crate::payment_warning::Warning {
+        crate::payment_warning::Warning::PaymentFailed {
             page: cloud::billing_page(Some(environment)),
-            after_ms: (report.billing_after_ms > 0).then_some(report.billing_after_ms),
+            after_ms: deadline,
         }
         .print();
     }
@@ -103,12 +143,23 @@ pub(super) fn report(
     println!("Configured:      {}", report.configured);
     println!("Status:          {}", report.status);
     if enabled && failed && !crate::payment_warning::shown_on_terminal() {
-        let deadline = (report.billing_after_ms > 0).then_some(report.billing_after_ms);
         println!(
             "{}{} Turn off with 'lastdb cloud sync off'.",
             cloud::PAYMENT_FAILED_MESSAGE,
             deletion_warning(deadline)
         );
+    }
+    if free_ended && !crate::payment_warning::shown_on_terminal() {
+        println!(
+            "Free months ended. Cloud uploads and downloads are paused.{} Run 'lastdb cloud payment checkout' to restore sync.",
+            free_deletion_warning(deadline)
+        );
+    }
+    if let Some(date) = (parsed.free_until_ms > 0)
+        .then_some(parsed.free_until_ms)
+        .and_then(free_date)
+    {
+        println!("Free months end: {date}");
     }
     println!("Can checkout:    {}", report.can_checkout);
     println!("Can manage:      {}", report.can_manage);

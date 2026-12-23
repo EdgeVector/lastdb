@@ -168,6 +168,12 @@ pub(super) fn status(
         if let Some(line) = cloud_sync.as_ref().and_then(format_cloud_sync_line) {
             println!("{line}");
         }
+        if let Some(line) = cloud_sync
+            .as_ref()
+            .and_then(|sync| super::cloud_cmds::free_months_line(sync.free_until_ms))
+        {
+            println!("{line}");
+        }
         for line in cloud_sync
             .iter()
             .flat_map(super::snapshot_line::snapshot_lines)
@@ -224,6 +230,12 @@ fn format_cloud_sync_line(sync: &StatusCloudSync) -> Option<String> {
         Some(
             "Cloud sync: billing verification unavailable. LastDB will retry automatically.".into(),
         )
+    } else if crate::payment_warning::free_ended(sync) {
+        if crate::payment_warning::shown_on_terminal() {
+            return Some("Cloud sync: STOPPED — free months ended".into());
+        }
+        let warning = super::cloud_cmds::free_deletion_warning(sync.billing_after_ms);
+        Some(format!("Cloud sync: STOPPED — free months ended.{warning} Run 'lastdb cloud payment checkout' to restore sync. Turn off with 'lastdb cloud sync off'."))
     } else if sync.payment_hold {
         let detail = last_error.unwrap_or(lastdb_node::cloud::PAYMENT_REQUIRED_MESSAGE);
         Some(format!(

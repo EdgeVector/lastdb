@@ -10,7 +10,9 @@ use zeroize::Zeroizing;
 mod account;
 #[path = "cloud_cmds/preference.rs"]
 mod preference;
-pub(crate) use preference::deletion_warning;
+pub(crate) use preference::{
+    deletion_warning, free_deletion_warning, free_months_line, free_reminder,
+};
 #[path = "cloud_cmds/databases.rs"]
 mod databases;
 #[path = "cloud_cmds/dev_key_cmds.rs"]

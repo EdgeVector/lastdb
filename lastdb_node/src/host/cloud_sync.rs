@@ -279,7 +279,11 @@ impl CloudSyncTracker {
             billing_after_ms: guard
                 .billing
                 .after_ms
-                .filter(|_| sync_enabled && guard.payment_failure()),
+                .filter(|_| sync_enabled && guard.payment_hold),
+            free_until_ms: guard
+                .billing
+                .free_until_ms
+                .filter(|_| sync_enabled && !guard.payment_hold),
             billing_unavailable: sync_enabled && guard.unavailable(),
             last_error: guard.effective_last_error(),
             databases,
