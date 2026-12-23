@@ -180,11 +180,51 @@ fn log_tail(log: Option<&Path>) -> String {
     )
 }
 
+/// The app, the phase and the whole command of a step, for an error.
+fn describe(invoke: &StepInvoke<'_>, step: &InstallStep) -> String {
+    let phase = match invoke.phase {
+        StepPhase::Prepare => "prepare",
+        StepPhase::Registered => "probe or post_install",
+        StepPhase::Uninstall => "uninstall",
+    };
+    format!(
+        "app '{}', {phase} step `{}`",
+        invoke.app,
+        step.argv.join(" ")
+    )
+}
+
+/// A bare program name that no directory of `PATH` holds. A name with a slash is a path, and
+/// the spawn reports it.
+fn missing_program(program: &str) -> Option<&str> {
+    if program.contains('/') {
+        return None;
+    }
+    let path = std::env::var_os("PATH")?;
+    let found = std::env::split_paths(&path).any(|dir| dir.join(program).is_file());
+    (!found).then_some(program)
+}
+
+/// Exit status 127 is the shell's "command not found".
+fn not_found_hint(code: Option<i32>) -> &'static str {
+    if code == Some(127) {
+        "; exit status 127 means a program this step runs is not on PATH"
+    } else {
+        ""
+    }
+}
+
 fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
+    let what = describe(invoke, step);
+    if let Some(program) = missing_program(&step.argv[0]) {
+        return Err(format!(
+            "install step {program} cannot run: the program '{program}' is not on PATH ({what})"
+        ));
+    }
     let (mut cmd, _probe_home) = command(invoke, step)?;
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("cannot run {}: {e}", step.argv[0]))?;
+        .map_err(|e| format!("cannot run {}: {e} ({what})", step.argv[0]))?;
     let start = Instant::now();
     loop {
         if let Some(st) = child.try_wait().map_err(str_err)? {
@@ -192,8 +232,9 @@ fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
                 break;
             }
             return Err(format!(
-                "install step {} exited {st}{}",
+                "install step {} exited {st} ({what}{}){}",
                 step.argv[0],
+                not_found_hint(st.code()),
                 log_tail(invoke.log)
             ));
         }
@@ -205,7 +246,7 @@ fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!(
-                "install step {} exceeded {} ms{}",
+                "install step {} exceeded {} ms ({what}){}",
                 step.argv[0],
                 step.timeout_ms,
                 log_tail(invoke.log)
