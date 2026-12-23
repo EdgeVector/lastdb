@@ -19,7 +19,7 @@ at the top of `CLAUDE.md` and the app API contract in `docs/app-api.md`. If a
 code comment disagrees with them, they win; fix the comment.
 
 `docs/app-api.md` is the app
-API contract. `docs/home-format.md` describes the format 40 home on disk as
+API contract. `docs/home-format.md` describes the current home on disk as
 built: the files, the rows, and what travels in a snapshot. Update it in the
 same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
 removed page with `git show 13a2cf188:<path>`.
@@ -72,7 +72,7 @@ Source file: 400 lines. Function: 100 lines. CI checks
 only the files and functions your PR touches. A new file or function over the
 limit fails. A file or function already over the limit may grow by at most 10
 lines per PR, so put new code in a new module or helper. Aim lower than the
-limit. Full rule and the local check commands: `CLAUDE.md`, section
+limit. Full rule: `CLAUDE.md`, section
 "Code size limits".
 
 ## No tests
