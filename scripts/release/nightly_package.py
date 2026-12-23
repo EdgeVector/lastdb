@@ -20,7 +20,7 @@ _SCRIPTS = str(Path(__file__).resolve().parents[1])
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
-from harness import file_sha256  # noqa: E402
+from harness import app_api_version, file_sha256  # noqa: E402
 from macos_sign import apple_credentials, developer_id_sign  # noqa: E402
 
 # Apple silicon only (Tom, 2026-11-29): the Homebrew formula and the primary use only this
@@ -150,6 +150,9 @@ def package_bundle(target, bin_dir, out_dir, git_oid, version, epoch, *, nightly
         "schema": "lastdb.mini.bundle.v1", "target": target,
         **({"dev_only": True} if dev_only else {}),
         "source_git_oid": git_oid, "version": version,
+        # The app API of this build, from the contract snapshot of the same checkout. The node
+        # release list copies it into the release's entry (node_list_release.build_entry).
+        "app_api_version": app_api_version(),
         "artifact": {"file": archive.name, "sha256": digest(archive), "size": archive.stat().st_size},
         "binaries": binaries, "platform": {"os": system, "arch": architecture},
         "build_host": {"system": platform.system(), "release": platform.release(), "machine": platform.machine()},

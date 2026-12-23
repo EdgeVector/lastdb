@@ -25,8 +25,8 @@ enum FetchOutcome {
 }
 
 pub(crate) struct RegistryClient {
-    environment: Environment,
-    channel: String,
+    pub(super) environment: Environment,
+    pub(super) channel: String,
     local_index: Option<String>,
 }
 
@@ -53,7 +53,7 @@ impl RegistryClient {
     /// Fetch and verify `{channel}/api/{APP_API_VERSION}/rank.signed.json`.
     pub(crate) fn load_rank(&self) -> Result<RankDocument, String> {
         let trust = self.trust_keys()?;
-        let base = self.rank_base()?;
+        let base = self.tree_base(lastdb_cloud_api::registry::rank_base_path())?;
         let bundle_url = format!(
             "{base}/{}",
             rank_bundle_path(&self.channel, lastdb_api::APP_API_VERSION)
@@ -155,7 +155,7 @@ impl RegistryClient {
         lastdb_node::profile::endpoints::dev_setting_not_configured(self.environment, what)
     }
 
-    fn trust_keys(&self) -> Result<Vec<VerifyingKey>, String> {
+    pub(super) fn trust_keys(&self) -> Result<Vec<VerifyingKey>, String> {
         let raw_keys = registry_list_keys_for(self.environment);
         if raw_keys.is_empty() {
             return Err(self.missing_config("registry list keys"));
@@ -183,7 +183,9 @@ impl RegistryClient {
         Ok(index.to_owned())
     }
 
-    fn rank_base(&self) -> Result<String, String> {
+    /// The base of a sibling signed tree (`tree` is its path from the registry origin). A local
+    /// DEV catalogue keeps every tree in one directory.
+    pub(super) fn tree_base(&self, tree: &str) -> Result<String, String> {
         let index = self.index_base()?;
         if self.local_index.is_some() {
             return Ok(index);
@@ -191,10 +193,7 @@ impl RegistryClient {
         let Some(root) = index.strip_suffix(lastdb_cloud_api::registry::list_base_path()) else {
             return Err(format!("invalid registry list endpoint: {index}"));
         };
-        Ok(format!(
-            "{root}{}",
-            lastdb_cloud_api::registry::rank_base_path()
-        ))
+        Ok(format!("{root}{tree}"))
     }
 
     /// Fetch and verify `{channel}/api/{APP_API_VERSION}/releases.signed.json`.
@@ -350,7 +349,7 @@ impl RegistryClient {
         }
     }
 
-    fn fetch_bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, String> {
+    pub(super) fn fetch_bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, String> {
         match self.fetch_outcome(url, limit)? {
             FetchOutcome::Bytes(bytes) => Ok(bytes),
             FetchOutcome::Absent(error) => {

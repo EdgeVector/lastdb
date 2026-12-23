@@ -281,6 +281,10 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             pin_app_env(&home, args.registry.env.as_deref())?;
             advisor::search(&args)
         }
+        AppCommand::Recommend(args) => {
+            pin_app_env(&home, args.registry.env.as_deref())?;
+            advisor::recommend(&args)
+        }
         AppCommand::Skills { .. } => unreachable!("skills dispatch before node app commands"),
         AppCommand::Withdraw(args) => withdraw::run(&home, &args),
         AppCommand::Revoke(args) => revoke::run(&home, &args),

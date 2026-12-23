@@ -33,6 +33,7 @@ pub(crate) fn hint_environment(home: Option<&Path>, cmd: Option<&Command>) {
                 action: AppSkillsCommand::Catalog { source, .. },
             } => source.env.as_deref(),
             AppCommand::Search(a) => a.registry.env.as_deref(),
+            AppCommand::Recommend(a) => a.registry.env.as_deref(),
             AppCommand::Review(a) => a.registry.env.as_deref(),
             AppCommand::Show(a) => a.env.as_deref(),
             AppCommand::Publish(a) => a.env.as_deref(),

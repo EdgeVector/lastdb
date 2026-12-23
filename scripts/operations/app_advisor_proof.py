@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Exercise the built Schema Advisor CLI with the bundled examples and a signed local catalogue."""
+"""Exercise the built Schema Advisor CLI with the bundled examples and a signed local catalogue.
+
+`app recommend` reads a signed recommendation document from the same catalogue and one
+install receipt that this proof writes."""
 
 from __future__ import annotations
 
@@ -26,6 +29,9 @@ from v1_records import contract
 CHANNELS = {"stable": 17, "next": 23}
 VERSION = "0.1.0"
 SCHEMA = f"{APP}/Note"
+# An installed app that the catalogue does not list, and what the registry says goes with it.
+INSTALLED = "advisor-installed"
+RELATED = {"score": 100, "reason": f"Hand-picked to go with {INSTALLED}."}
 
 
 def run(bin_path: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -56,6 +62,54 @@ def write_rank(index, key, listing, score):
     }
     path = contract.SIGNED_OBJECTS["registrySignedRank"][1].format(channel=channel, api_version=api)
     write_signed_document(index / path, key, doc)
+
+
+def write_recommend(index, key, listing):
+    """Sign one row for the installed app and one for the listed app, which names it back."""
+    now = datetime.now(timezone.utc)
+    channel, api = listing["channel"], listing["api_version"]
+    doc = {
+        "kind": contract.SIGNED_KINDS["RecommendDocumentDto"], "environment": "dev",
+        "channel": channel, "api_version": api, "seq": 1,
+        "generated_at": now.isoformat(timespec="seconds"),
+        "expires_at": (now + timedelta(days=1)).isoformat(timespec="seconds"),
+        "apps": [{"app_id": INSTALLED, "related": [{"app_id": APP, **RELATED}]},
+                 {"app_id": APP, "related": [{"app_id": INSTALLED, "score": 60,
+                                              "reason": f"{INSTALLED} requires it."}]}],
+    }
+    path = contract.SIGNED_OBJECTS["registrySignedRecommend"][1].format(channel=channel, api_version=api)
+    write_signed_document(index / path, key, doc)
+
+
+def write_receipt(work: Path, entry) -> None:
+    """Put one install receipt under HOME. `app recommend` reads only which apps have one."""
+    listing = {name: entry[name] for name in (
+        "channel", "app_version", "source", "sha", "api_version", "lastdb_build",
+        "publisher_account", "publisher_key", "publisher_sig", "status", "published_at")}
+    receipt = {"version": 1, "app_id": INSTALLED, "sha": entry["sha"], "app_version": entry["app_version"],
+               "channel": entry["channel"], "index": "local", "trust": "local_checkout",
+               "publisher": entry["publisher_key"], "consent_hash": "0" * 64, "inactive": False,
+               "installed_at_ms": 0, "listing": {"app_id": INSTALLED, **listing}}
+    target = work / ".local/share/lastdb-apps" / INSTALLED / "current" / "lastdb-app-install.json"
+    target.parent.mkdir(parents=True)
+    target.write_text(json.dumps(receipt))
+
+
+def check_recommend(bin_path: Path, channel: str, installed: bool) -> None:
+    flags = ["--env", "dev", "--channel", channel]
+    found = json.loads(run(bin_path, ["app", "recommend", *flags, "--json"]).stdout)
+    expected = {"channel": channel, "environment": "dev", "installed": [], "apps": []}
+    if installed:
+        expected["installed"] = [INSTALLED]
+        row = found.get("apps", [{}])[0] if found.get("apps") else {}
+        expected["apps"] = [{**row, "app_id": APP, "version": VERSION, "score": RELATED["score"],
+                             "reasons": [{"installed_app": INSTALLED, **RELATED}]}]
+    if found != expected:
+        raise SystemExit(f"unexpected app recommend output on {channel}: {found!r}")
+    table = run(bin_path, ["app", "recommend", *flags]).stdout
+    wanted = (APP, RELATED["reason"]) if installed else ("No apps are installed",)
+    if any(text not in table for text in wanted):
+        raise SystemExit(f"unexpected app recommend table on {channel}: {table!r}")
 
 
 def prepare_catalog(bin_path: Path, work: Path) -> tuple[str, Path]:
@@ -93,6 +147,11 @@ def prepare_catalog(bin_path: Path, work: Path) -> tuple[str, Path]:
         write_catalog(index, registry, listing["api_version"], 1, [entry], [entry],
                       tarballs=tarballs, channel=channel)
         write_rank(index, registry, listing, score)
+        write_recommend(index, registry, listing)
+        check_recommend(bin_path, channel, installed=False)
+    write_receipt(work, entry)
+    for channel in CHANNELS:
+        check_recommend(bin_path, channel, installed=True)
     return sha, draft
 
 

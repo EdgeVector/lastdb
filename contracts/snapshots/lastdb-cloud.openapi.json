@@ -353,6 +353,7 @@
           "already_exists",
           "invalid_request",
           "rate_limited",
+          "quota_exceeded",
           "internal",
           "unavailable",
           "app_api_version_mismatch",
@@ -692,6 +693,117 @@
       "EmptyRequest": {
         "additionalProperties": false,
         "description": "Empty JSON object body (`{}`) sent to POST endpoints with no parameters.",
+        "type": "object"
+      },
+      "HealthAppDto": {
+        "description": "One app row inside [`HealthDocumentDto`].",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "reasons": {
+            "description": "Short registry-written reasons, strongest first. Plain text with no control characters.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          "score": {
+            "description": "Overall health score from 0 to 100. Weighted blend of [`HealthSignalsDto`].",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "signals": {
+            "$ref": "#/components/schemas/HealthSignalsDto"
+          }
+        },
+        "required": [
+          "app_id",
+          "score",
+          "signals",
+          "reasons"
+        ],
+        "type": "object"
+      },
+      "HealthDocumentDto": {
+        "description": "Signed health document: the payload of the bundle at\n`GET /health/v1/{channel}/api/{api_version}/health.signed.json`. `kind` is [`HEALTH_KIND`].\n`api_version` is the app API version it is filed under; a reader refuses a document that\nstates another kind, channel, app API version or environment than it asked for, or whose\n`expires_at` has passed.",
+        "properties": {
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "apps": {
+            "description": "One row per listed public app. No app has two rows. Highest score first.",
+            "items": {
+              "$ref": "#/components/schemas/HealthAppDto"
+            },
+            "type": "array"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "generated_at": {
+            "type": "string"
+          },
+          "kind": {
+            "const": "registry.health",
+            "type": "string"
+          },
+          "seq": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "channel",
+          "api_version",
+          "generated_at",
+          "expires_at",
+          "environment",
+          "seq",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "HealthSignalsDto": {
+        "description": "Per-signal scores inside one [`HealthAppDto`]. Each is 0–100.",
+        "properties": {
+          "dependencies": {
+            "description": "Whether declared dependencies resolve to listed, unrevoked apps.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ecosystem": {
+            "description": "Dependency, schema, and recommendation pull in the catalog.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "freshness": {
+            "description": "How recently the listed release was published or updated.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "signing": {
+            "description": "Signing, tarball, and publisher-key health for the listed release.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "signing",
+          "freshness",
+          "dependencies",
+          "ecosystem"
+        ],
         "type": "object"
       },
       "IndexSignatureEnvelope": {
@@ -1404,6 +1516,74 @@
         ],
         "type": "object"
       },
+      "RecommendAppDto": {
+        "description": "One app row inside [`RecommendDocumentDto`]: the apps that go with `app_id`.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "related": {
+            "description": "Strongest first. No entry names the row's own app, and no app appears twice.",
+            "items": {
+              "$ref": "#/components/schemas/RelatedAppDto"
+            },
+            "maxItems": 32,
+            "type": "array"
+          }
+        },
+        "required": [
+          "app_id",
+          "related"
+        ],
+        "type": "object"
+      },
+      "RecommendDocumentDto": {
+        "description": "Signed recommendation document: the payload of the bundle at\n`GET /recommend/v1/{channel}/api/{api_version}/recommend.signed.json`. `kind` is\n[`RECOMMEND_KIND`]. `api_version` is the app API version it is filed under; a reader refuses\na document that states another kind, channel, app API version or environment than it asked\nfor, or whose `expires_at` has passed.",
+        "properties": {
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "apps": {
+            "description": "One row for each app that has related apps. No app has two rows.",
+            "items": {
+              "$ref": "#/components/schemas/RecommendAppDto"
+            },
+            "type": "array"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "generated_at": {
+            "type": "string"
+          },
+          "kind": {
+            "const": "registry.recommend",
+            "type": "string"
+          },
+          "seq": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "channel",
+          "api_version",
+          "generated_at",
+          "expires_at",
+          "environment",
+          "seq",
+          "apps"
+        ],
+        "type": "object"
+      },
       "RegistryHealthResponse": {
         "description": "2xx response body for `GET /v5/health`.",
         "properties": {
@@ -1456,9 +1636,42 @@
         ],
         "type": "object"
       },
+      "RelatedAppDto": {
+        "description": "One app that goes with the app of its row in a [`RecommendDocumentDto`].",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "One short sentence, written by the registry, that says why the apps go together. Plain\ntext with no control characters.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "score": {
+            "description": "How strongly the registry relates the two apps. A reader adds the scores of one app\nacross the rows it uses and shows the highest sum first. The number has no other meaning.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app_id",
+          "score",
+          "reason"
+        ],
+        "type": "object"
+      },
       "Release": {
         "description": "One candidate or withdrawn LastDB node release inside [`NodeList`].",
         "properties": {
+          "app_api_version": {
+            "description": "The app API version this release binds: the `APP_API_VERSION` of its build. A reader\noutside LastDB uses it to choose the app list this release reads\n(`/lists/v3/{channel}/api/{app_api_version}`). The release states it in its bundle\nmanifest; a release listed before the member existed has none. The legacy tree that\nolder builds read never carries it.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "archive_bytes": {
             "minimum": 0,
             "type": "integer"
@@ -1661,10 +1874,10 @@
         "type": "object"
       },
       "SignedInterfaceListEnvelope": {
-        "description": "Atomic signed object; `payload` is base64 of the exact signed bytes: an app list\n(`releases.signed.json`) or a rank document (`rank.signed.json`).",
+        "description": "Atomic signed object; `payload` is base64 of the exact signed bytes: an app list\n(`releases.signed.json`), a rank document (`rank.signed.json`), a recommendation document\n(`recommend.signed.json`) or a health document (`health.signed.json`).",
         "properties": {
           "payload": {
-            "description": "Base64 of the exact bytes of a [`VersionedInterfaceListDoc`] or a [`RankDocumentDto`].",
+            "description": "Base64 of the exact bytes of a [`VersionedInterfaceListDoc`], a [`RankDocumentDto`], a\n[`RecommendDocumentDto`] or a [`HealthDocumentDto`].",
             "type": "string"
           },
           "signature": {
@@ -4222,6 +4435,50 @@
         "summary": "Public GET of one deliver object"
       }
     },
+    "/health/v1/{channel}/api/{api_version}/health.signed.json": {
+      "get": {
+        "operationId": "registrySignedHealth",
+        "parameters": [
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedInterfaceListEnvelope"
+                }
+              }
+            },
+            "description": "Fetch atomic signed health document and signature"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch atomic signed health document and signature"
+      }
+    },
     "/lists/v3/private/{prefix}/{channel}/api/{api_version}/releases.signed.json": {
       "get": {
         "operationId": "registryPrivateSignedReleaseList",
@@ -4408,7 +4665,7 @@
                 }
               }
             },
-            "description": "unknown, expired, already used, or wrong-address voucher"
+            "description": "unknown, expired, already used, or wrong-address voucher; or quota_exceeded: the storage quota of the registering account is spent (field quota.bytes)"
           },
           "409": {
             "content": {
@@ -4438,7 +4695,7 @@
                 }
               }
             },
-            "description": "rate_limited: per-IP rate limit or registering account quota.bytes",
+            "description": "rate_limited: the hourly upload count of the registering account; a service older than quota_exceeded also sends it, not retryable, for its storage quota (field quota.bytes)",
             "headers": {
               "Retry-After": {
                 "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
@@ -4476,7 +4733,7 @@
     },
     "/mailbox/v5/upload": {
       "post": {
-        "description": "An authenticated account that is currently paid receives one presigned HTTPS PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes, use key `m/<address>`, are kept 172800 seconds, and are write-once: any upload to an `m/<address>` that already exists is refused atomically with code `already_exists`, and presigned `m/` PUTs enforce `If-None-Match: *`. A deliver object is at most 10485760 bytes, uses key `d/<address>`, is kept 691200 seconds after its latest upload, and while live is bound to its creating account: same-account uploads overwrite the object and restart its retention, while a cross-account overwrite is refused with code `forbidden` and field `address`. Over quota is refused with code `rate_limited` and field `quota.bytes`. A `size` over the cap is refused with code `invalid_request` and field `size.max`. A store write that loses a race is 503 `unavailable`, retryable. Public reads use GET /m/{address} and GET /d/{address} against the environment's `mailbox_origin` (`lastdb_node/environments.json` and runtime DEV config).",
+        "description": "An authenticated account that is currently paid receives one presigned HTTPS PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes, use key `m/<address>`, are kept 172800 seconds, and are write-once: any upload to an `m/<address>` that already exists is refused atomically with code `already_exists`, and presigned `m/` PUTs enforce `If-None-Match: *`. A deliver object is at most 10485760 bytes, uses key `d/<address>`, is kept 691200 seconds after its latest upload, and while live is bound to its creating account: same-account uploads overwrite the object and restart its retention, while a cross-account overwrite is refused with code `forbidden` and field `address`. A spent storage quota is refused with 403 `quota_exceeded` and field `quota.bytes`, never retried; a service older than that code sends 429 `rate_limited` with the same field and `retryable` false, which a client reads the same way. A `size` over the cap is refused with code `invalid_request` and field `size.max`. A store write that loses a race is 503 `unavailable`, retryable. Public reads use GET /m/{address} and GET /d/{address} against the environment's `mailbox_origin` (`lastdb_node/environments.json` and runtime DEV config).",
         "operationId": "mailboxUpload",
         "requestBody": {
           "content": {
@@ -4527,7 +4784,7 @@
                 }
               }
             },
-            "description": "paid_account_required, or forbidden: live d/<address> belongs to another account (field address)"
+            "description": "paid_account_required; forbidden: live d/<address> belongs to another account (field address); or quota_exceeded: the storage quota is spent (field quota.bytes)"
           },
           "409": {
             "content": {
@@ -4557,7 +4814,7 @@
                 }
               }
             },
-            "description": "rate_limited: the hourly upload count, or the storage quota (field quota.bytes)",
+            "description": "rate_limited: the hourly upload count; a service older than quota_exceeded also sends it, not retryable, for the storage quota (field quota.bytes)",
             "headers": {
               "Retry-After": {
                 "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
@@ -4651,7 +4908,7 @@
                 }
               }
             },
-            "description": "paid_account_required"
+            "description": "paid_account_required, or quota_exceeded: the storage quota is spent (field quota.bytes)"
           },
           "409": {
             "content": {
@@ -4671,7 +4928,7 @@
                 }
               }
             },
-            "description": "rate_limited: the hourly count, or the storage quota (field quota.bytes)",
+            "description": "rate_limited: the hourly count; a service older than quota_exceeded also sends it, not retryable, for the storage quota (field quota.bytes)",
             "headers": {
               "Retry-After": {
                 "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
@@ -4842,6 +5099,50 @@
           }
         },
         "summary": "Fetch atomic signed rank document and signature"
+      }
+    },
+    "/recommend/v1/{channel}/api/{api_version}/recommend.signed.json": {
+      "get": {
+        "operationId": "registrySignedRecommend",
+        "parameters": [
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedInterfaceListEnvelope"
+                }
+              }
+            },
+            "description": "Fetch atomic signed recommendation document and signature"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch atomic signed recommendation document and signature"
       }
     },
     "/v5/apps/{app_id}": {

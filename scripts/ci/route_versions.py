@@ -44,6 +44,8 @@ SIGNED_TREES = {
     "lists": ("LIST_GRAMMAR", "registry.rs",
               {"registrySignedReleaseList", "registryPrivateSignedReleaseList"}),
     "rank": ("RANK_GRAMMAR", "registry_rank.rs", {"registrySignedRank"}),
+    "recommend": ("RECOMMEND_GRAMMAR", "registry_recommend.rs", {"registrySignedRecommend"}),
+    "health": ("HEALTH_GRAMMAR", "registry_health.rs", {"registrySignedHealth"}),
     "node": ("NODE_LIST_GRAMMAR", "node_release.rs", {"nodeList", "nodeListSig"}),
 }
 
@@ -64,7 +66,7 @@ FAMILIES = {
     "relay": (r"/relay/v(\d+)/", "PROTOCOL"),
     "mailbox": (r"""(?:/|["'])mailbox/v(\d+)/""", "CLOUD_API_VERSION"),
     "cloud": (r"""(?<!/api)(?<!/app)(?<!/relay)(?<!/mailbox)(?:/|["'])v(\d+)/"""
-              r"(?:auth|developer|usage|apps|health|lists|rank|node)\b", "CLOUD_API_VERSION"),
+              r"(?:auth|developer|usage|apps|health|lists|rank|recommend|node)\b", "CLOUD_API_VERSION"),
 }
 
 DOCUMENTS = {
@@ -75,7 +77,7 @@ DOCUMENTS = {
 }
 
 # Rust route tables write no version by hand.
-HAND_WRITTEN = re.compile(r'"/?(?:(?:app|api|relay|mailbox|lists|rank|node)/v\d|v\d+/)')
+HAND_WRITTEN = re.compile(r'"/?(?:(?:app|api|relay|mailbox|lists|rank|recommend|health|node)/v\d|v\d+/)')
 UNVERSIONED_CLOUD = re.compile(r"""(?:/|["'])api/(?:auth|developer)/""")
 RUST_ROOTS = ("contracts/", "lastdb_node/src/", "reference_relay/src/", "lastdb_app_client/")
 

@@ -248,3 +248,38 @@ jobs:
         env:
           ENV_NAME: prod
         run: python3 scripts/release/node_list.py verify --env "$ENV_NAME" --allow-missing
+
+
+  delivery:
+    name: Verify complete stable delivery
+    needs: [publish-dev, plan, proof, publish-prod]
+    if: >-
+      !cancelled() && github.repository == 'EdgeVector/lastdb' &&
+      needs.proof.result == 'success' &&
+      ((needs.publish-dev.outputs.channel == 'stable' && needs.publish-prod.result == 'success') ||
+       (inputs.proof_only && startsWith(inputs.tag, 'v') && needs.publish-prod.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install --quiet cryptography==46.0.3
+      - name: Verify complete stable delivery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
+          TAG: ${{ needs.publish-dev.outputs.tag || inputs.tag }}
+          PROOF_ONLY: ${{ inputs.proof_only || false }}
+        run: |
+          set -euo pipefail
+          args=(--publication-tag "$TAG")
+          if [[ "$PROOF_ONLY" == true ]]; then args+=(--proof-only); fi
+          python3 scripts/release/stable_delivery.py "${args[@]}"

@@ -156,6 +156,8 @@ pub struct NativeBackupRegistrationFile {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct OriginAppFile {
     pub app_id: String,
+    // Seconds since the Unix epoch. A plain comment: a doc comment is a schema
+    // description, and it would change the disk format manifest and so the home format.
     pub recorded_at: u64,
 }
 

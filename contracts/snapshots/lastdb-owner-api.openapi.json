@@ -510,6 +510,104 @@
         ],
         "type": "object"
       },
+      "AppRecommendJson": {
+        "additionalProperties": true,
+        "description": "`lastdb app recommend --json`: listed public apps that go with the installed apps, highest\nscore first.",
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/AppRecommendRowJson"
+            },
+            "type": "array"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "installed": {
+            "description": "The ids of the apps installed on this machine, which the recommendations start from.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "channel",
+          "environment",
+          "installed",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "AppRecommendReasonJson": {
+        "additionalProperties": true,
+        "description": "One reason of [`AppRecommendRowJson`], from the signed recommendation document.",
+        "properties": {
+          "installed_app": {
+            "description": "The installed app the registry relates the recommended app to.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "One short sentence written by the registry.",
+            "type": "string"
+          },
+          "score": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "installed_app",
+          "score",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "AppRecommendRowJson": {
+        "additionalProperties": true,
+        "description": "One app of [`AppRecommendJson`]. It is listed on the channel and not installed.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reasons": {
+            "description": "Why the registry relates this app to installed apps, strongest first. Never empty.",
+            "items": {
+              "$ref": "#/components/schemas/AppRecommendReasonJson"
+            },
+            "type": "array"
+          },
+          "score": {
+            "description": "The sum of the scores of `reasons`.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "version",
+          "score",
+          "description",
+          "reasons"
+        ],
+        "type": "object"
+      },
       "AppRegisterAccess": {
         "additionalProperties": false,
         "description": "Access block inside [`AppRegisterRequest`].",
@@ -5224,11 +5322,15 @@
         "additionalProperties": true,
         "description": "`GET /api/v2/system/identity` reply body (raw JSON, no `ok` envelope).",
         "properties": {
+          "account_id": {
+            "description": "The LastDB Cloud account id of this node: the same value as `user_hash`, under its\npreferred name. An older node sends only `user_hash`.",
+            "type": "string"
+          },
           "public_key": {
             "type": "string"
           },
           "user_hash": {
-            "description": "The owner hash of this node: an upgrade checks that the new daemon serves the same owner.",
+            "description": "The owner hash of this node: an upgrade checks that the new daemon serves the same owner.\nIt is the LastDB Cloud account id; `account_id` is the preferred name of the same value.",
             "type": "string"
           },
           "user_id": {
@@ -5546,8 +5648,15 @@
             "$ref": "#/components/schemas/InstallListing",
             "description": "The publisher-signed listing this version installed."
           },
+          "owner": {
+            "description": "The publisher key of the listing (the same value as `publisher`, under its preferred\nname). Output of the owner API and the `lastdb app` commands fills it; a receipt file on\ndisk may lack it, so read `publisher` when it is absent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "publisher": {
-            "description": "The publisher key of the listing.",
+            "description": "The publisher key of the listing. `owner` is the preferred name of the same value.",
             "type": "string"
           },
           "sha": {

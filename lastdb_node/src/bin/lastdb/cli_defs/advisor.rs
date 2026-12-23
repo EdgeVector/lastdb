@@ -1,4 +1,4 @@
-//! Schema review, registry search and scaffold arguments for `lastdb app`.
+//! Schema review, registry search, recommendation and scaffold arguments for `lastdb app`.
 
 use clap::Args;
 use std::path::PathBuf;
@@ -28,6 +28,15 @@ pub(crate) struct AppReviewArgs {
 pub(crate) struct AppSearchArgs {
     /// Optional case-insensitive query matching app id, description, publisher, schemas, or extensions.
     pub query: Option<String>,
+    /// Print structured JSON instead of a human-readable table.
+    #[arg(long)]
+    pub json: bool,
+    #[command(flatten)]
+    pub registry: AdvisorRegistryArgs,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct AppRecommendArgs {
     /// Print structured JSON instead of a human-readable table.
     #[arg(long)]
     pub json: bool,

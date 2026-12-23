@@ -19,7 +19,7 @@ at the top of `CLAUDE.md` and the app API contract in `docs/app-api.md`. If a
 code comment disagrees with them, they win; fix the comment.
 
 `docs/app-api.md` is the app
-API contract. `docs/home-format.md` describes the format 40 home on disk as
+API contract. `docs/home-format.md` describes the current home on disk as
 built: the files, the rows, and what travels in a snapshot. Update it in the
 same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
 removed page with `git show 13a2cf188:<path>`.
@@ -72,7 +72,7 @@ Source file: 400 lines. Function: 100 lines. CI checks
 only the files and functions your PR touches. A new file or function over the
 limit fails. A file or function already over the limit may grow by at most 10
 lines per PR, so put new code in a new module or helper. Aim lower than the
-limit. Full rule and the local check commands: `CLAUDE.md`, section
+limit. Full rule: `CLAUDE.md`, section
 "Code size limits".
 
 ## No tests
@@ -308,7 +308,7 @@ Rules:
 ### Scoped extension: Schema Advisor in the lastdb CLI
 
 Schema Advisor is built into the lastdb CLI rather than shipped as
-a separate registry app. This authorizes `lastdb app review|search|new`,
+a separate registry app. This authorizes `lastdb app review|search|recommend|new`,
 publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 
 - `scripts/operations/app_advisor_proof.py`
@@ -317,7 +317,8 @@ publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 - `examples/schema-advisor/`
 
 The proof runs the CI-built CLI against the bundled examples and a temporary
-signed catalogue made from a local sample app. Check both stable and next
+signed catalogue made from a local sample app. For `recommend` the proof also signs a
+recommendation document and writes one install receipt. Check both stable and next
 with a fresh DEV key. No live registry, real user data or unit tests.
 
 ### Scoped extension: embedded node proof (2026-12-09)

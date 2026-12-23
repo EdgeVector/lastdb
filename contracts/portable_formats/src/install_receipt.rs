@@ -50,8 +50,13 @@ pub struct InstallReceipt {
     /// The id of the registry list key that `trust` names. Absent for a local checkout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trust_key: Option<String>,
-    /// The publisher key of the listing.
+    /// The publisher key of the listing. `owner` is the preferred name of the same value.
     pub publisher: String,
+    /// The publisher key of the listing (the same value as `publisher`, under its preferred
+    /// name). Output of the owner API and the `lastdb app` commands fills it; a receipt file on
+    /// disk may lack it, so read `publisher` when it is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     /// The hash of the install steps and access the person consented to.
     pub consent_hash: String,
     /// Installed but not started (a rejected or held version).

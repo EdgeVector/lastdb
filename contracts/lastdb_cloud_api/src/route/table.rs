@@ -28,7 +28,8 @@ use crate::registry::{
     WithdrawAppResponse, REGISTRY_APP_KEY_ROTATIONS_PATH_TEMPLATE, REGISTRY_APP_PATH_TEMPLATE,
     REGISTRY_APP_RELEASES_PATH_TEMPLATE, REGISTRY_APP_REVOKE_PATH_TEMPLATE,
     REGISTRY_APP_TARBALLS_PATH_TEMPLATE, REGISTRY_APP_WITHDRAW_PATH_TEMPLATE, REGISTRY_HEALTH_PATH,
-    REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE, REGISTRY_SIGNED_RANK_PATH_TEMPLATE,
+    REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE, REGISTRY_SIGNED_HEALTH_PATH_TEMPLATE,
+    REGISTRY_SIGNED_RANK_PATH_TEMPLATE, REGISTRY_SIGNED_RECOMMEND_PATH_TEMPLATE,
     REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE,
 };
 use crate::registry_revocation::RevokeAppResponse;
@@ -101,17 +102,17 @@ cloud_routes! {
         "Pay out cleared developer earnings as a Stripe Connect cash transfer to the linked US bank account";
     MailboxUploadRoute: Post MAILBOX_UPLOAD_PATH, "mailboxUpload",
         Json(MailboxUploadRequest) => MailboxUploadResponse, auth Bearer, path_params [],
-        responses ["200": "Presigned PUT for that one key" => ResponseBody::Json("MailboxUploadResponse"), "400": "invalid address, sha256, size, or kind" => ERR, "401": "unauthorized credentials" => ERR, "403": "paid_account_required, or forbidden: live d/<address> belongs to another account (field address)" => ERR, "409": "already_exists: m/<address> is write-once and already exists" => ERR, "413": "size exceeds the kind cap (mailbox 64 KiB, deliver 10 MiB)" => ERR, "429": "rate_limited: the hourly upload count, or the storage quota (field quota.bytes)" => ERR, "503": "unavailable: a store write lost a race or a dependency is not available; retry after Retry-After" => ERR],
+        responses ["200": "Presigned PUT for that one key" => ResponseBody::Json("MailboxUploadResponse"), "400": "invalid address, sha256, size, or kind" => ERR, "401": "unauthorized credentials" => ERR, "403": "paid_account_required; forbidden: live d/<address> belongs to another account (field address); or quota_exceeded: the storage quota is spent (field quota.bytes)" => ERR, "409": "already_exists: m/<address> is write-once and already exists" => ERR, "413": "size exceeds the kind cap (mailbox 64 KiB, deliver 10 MiB)" => ERR, "429": "rate_limited: the hourly upload count; a service older than quota_exceeded also sends it, not retryable, for the storage quota (field quota.bytes)" => ERR, "503": "unavailable: a store write lost a race or a dependency is not available; retry after Retry-After" => ERR],
         contract_only false, mailbox_origin false,
         "Presign one mailbox or deliver upload";
     MailboxVoucherRoute: Post MAILBOX_VOUCHER_PATH, "mailboxVoucher",
         Json(MailboxVoucherRequest) => MailboxVoucherResponse, auth Bearer, path_params [],
-        responses ["200": "Stored voucher hash, bound address, and end time" => ResponseBody::Json("MailboxVoucherResponse"), "400": "invalid voucher_hash, address, or ends_at_ms" => ERR, "401": "unauthorized credentials" => ERR, "403": "paid_account_required" => ERR, "409": "already_exists: the voucher hash is already registered" => ERR, "429": "rate_limited: the hourly count, or the storage quota (field quota.bytes)" => ERR, "503": "unavailable: a store write lost a race or a dependency is not available; retry after Retry-After" => ERR],
+        responses ["200": "Stored voucher hash, bound address, and end time" => ResponseBody::Json("MailboxVoucherResponse"), "400": "invalid voucher_hash, address, or ends_at_ms" => ERR, "401": "unauthorized credentials" => ERR, "403": "paid_account_required, or quota_exceeded: the storage quota is spent (field quota.bytes)" => ERR, "409": "already_exists: the voucher hash is already registered" => ERR, "429": "rate_limited: the hourly count; a service older than quota_exceeded also sends it, not retryable, for the storage quota (field quota.bytes)" => ERR, "503": "unavailable: a store write lost a race or a dependency is not available; retry after Retry-After" => ERR],
         contract_only false, mailbox_origin false,
         "Register one invite upload voucher";
     MailboxInviteUploadRoute: Post MAILBOX_INVITE_UPLOAD_PATH, "mailboxInviteUpload",
         Json(MailboxInviteUploadRequest) => MailboxUploadResponse, auth None, path_params [],
-        responses ["200": "Presigned PUT for that one mailbox key" => ResponseBody::Json("MailboxUploadResponse"), "400": "invalid voucher, address, sha256, or size" => ERR, "403": "unknown, expired, already used, or wrong-address voucher" => ERR, "409": "already_exists: m/<address> is write-once and already exists" => ERR, "413": "size exceeds 64 KiB" => ERR, "429": "rate_limited: per-IP rate limit or registering account quota.bytes" => ERR, "503": "unavailable: a store write lost a race or a dependency is not available; retry after Retry-After" => ERR],
+        responses ["200": "Presigned PUT for that one mailbox key" => ResponseBody::Json("MailboxUploadResponse"), "400": "invalid voucher, address, sha256, or size" => ERR, "403": "unknown, expired, already used, or wrong-address voucher; or quota_exceeded: the storage quota of the registering account is spent (field quota.bytes)" => ERR, "409": "already_exists: m/<address> is write-once and already exists" => ERR, "413": "size exceeds 64 KiB" => ERR, "429": "rate_limited: the hourly upload count of the registering account; a service older than quota_exceeded also sends it, not retryable, for its storage quota (field quota.bytes)" => ERR, "503": "unavailable: a store write lost a race or a dependency is not available; retry after Retry-After" => ERR],
         contract_only false, mailbox_origin false,
         "Presign one invite request upload";
     MailboxPublicReadRoute: Get "/m/{address}", "mailboxPublicRead",
@@ -174,6 +175,16 @@ cloud_routes! {
         responses ["200": "Fetch atomic signed rank document and signature" => ResponseBody::Json("SignedInterfaceListEnvelope"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
         contract_only false, mailbox_origin false,
         "Fetch atomic signed rank document and signature";
+    RegistrySignedRecommendRoute: Get REGISTRY_SIGNED_RECOMMEND_PATH_TEMPLATE, "registrySignedRecommend",
+        None(NoRequest) => SignedInterfaceListEnvelope, auth None, path_params [CHANNEL, API_VERSION],
+        responses ["200": "Fetch atomic signed recommendation document and signature" => ResponseBody::Json("SignedInterfaceListEnvelope"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
+        contract_only false, mailbox_origin false,
+        "Fetch atomic signed recommendation document and signature";
+    RegistrySignedHealthRoute: Get REGISTRY_SIGNED_HEALTH_PATH_TEMPLATE, "registrySignedHealth",
+        None(NoRequest) => SignedInterfaceListEnvelope, auth None, path_params [CHANNEL, API_VERSION],
+        responses ["200": "Fetch atomic signed health document and signature" => ResponseBody::Json("SignedInterfaceListEnvelope"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
+        contract_only false, mailbox_origin false,
+        "Fetch atomic signed health document and signature";
     NodeListRoute: Get NODE_LIST_PATH_TEMPLATE, "nodeList",
         None(NoRequest) => NodeList, auth None, path_params [NODE_CHANNEL, TARGET],
         responses ["200": "Fetch signed LastDB node release list" => ResponseBody::Json("NodeList"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],

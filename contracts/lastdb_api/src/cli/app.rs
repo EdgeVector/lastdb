@@ -1,5 +1,5 @@
 //! `lastdb app` CLI `--json` outputs of the registry commands: `publish`, `withdraw`,
-//! `revoke`, `rotate-key` and `search`.
+//! `revoke`, `rotate-key`, `search` and `recommend`.
 
 use std::collections::BTreeMap;
 
@@ -139,6 +139,46 @@ pub struct AppSearchRowJson {
     pub dependencies: BTreeMap<String, String>,
 }
 
+/// `lastdb app recommend --json`: listed public apps that go with the installed apps, highest
+/// score first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct AppRecommendJson {
+    pub channel: String,
+    pub environment: String,
+    /// The ids of the apps installed on this machine, which the recommendations start from.
+    pub installed: Vec<String>,
+    pub apps: Vec<AppRecommendRowJson>,
+}
+
+/// One app of [`AppRecommendJson`]. It is listed on the channel and not installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct AppRecommendRowJson {
+    pub app_id: String,
+    pub version: String,
+    /// The sum of the scores of `reasons`.
+    pub score: u64,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub description: Option<String>,
+    /// Why the registry relates this app to installed apps, strongest first. Never empty.
+    pub reasons: Vec<AppRecommendReasonJson>,
+}
+
+/// One reason of [`AppRecommendRowJson`], from the signed recommendation document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct AppRecommendReasonJson {
+    /// The installed app the registry relates the recommended app to.
+    pub installed_app: String,
+    pub score: u64,
+    /// One short sentence written by the registry.
+    pub reason: String,
+}
+
 /// Register this module's output types in the owner OpenAPI document.
 #[cfg(feature = "schema")]
 pub(crate) fn register_schemas(generator: &mut schemars::SchemaGenerator) {
@@ -147,4 +187,5 @@ pub(crate) fn register_schemas(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<AppRevokeJson>();
     let _ = generator.subschema_for::<AppRotateKeyJson>();
     let _ = generator.subschema_for::<AppSearchJson>();
+    let _ = generator.subschema_for::<AppRecommendJson>();
 }

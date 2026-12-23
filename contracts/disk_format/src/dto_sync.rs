@@ -266,6 +266,8 @@ pub struct SnapshotThroughFile {
     pub stream: String,
     pub seq: u64,
     pub entry_id: String,
+    // Milliseconds since the Unix epoch. A plain comment: a doc comment is a schema
+    // description, and it would change the disk format manifest and so the home format.
     pub time: u64,
 }
 

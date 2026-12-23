@@ -31,8 +31,15 @@ pub struct VersionReply {
 pub struct IdentityReply {
     pub user_id: String,
     /// The owner hash of this node: an upgrade checks that the new daemon serves the same owner.
+    /// It is the LastDB Cloud account id; `account_id` is the preferred name of the same value.
     pub user_hash: String,
     pub public_key: String,
+    /// The LastDB Cloud account id of this node: the same value as `user_hash`, under its
+    /// preferred name. An older node sends only `user_hash`.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub account_id: Option<String>,
 }
 
 /// `GET /api/v2/schemas` reply body.
