@@ -54,6 +54,7 @@ pub mod node_release;
 #[cfg(feature = "schema")]
 pub mod openapi;
 pub mod registry;
+mod registry_health;
 mod registry_rank;
 mod registry_recommend;
 mod registry_revocation;

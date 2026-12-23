@@ -109,6 +109,12 @@ at = "contracts/lastdb_cloud_api/src/registry_recommend.rs"
 const = "RECOMMEND_KIND"
 
 [[label]]
+value = 'registry.health'
+use = "sign"
+at = "contracts/lastdb_cloud_api/src/registry_health.rs"
+const = "HEALTH_KIND"
+
+[[label]]
 value = 'app.release'
 use = "sign"
 at = "contracts/lastdb_cloud_api/src/registry_statements.rs"
