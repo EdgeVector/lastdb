@@ -36,16 +36,16 @@ This stops sync and reminders for this home. It leaves billing and any cloud del
 While your home is in a free period, `lastdb status` shows when it ends:
 
 ```text
-Free months end: 2027-04-19. Add a card with 'lastdb cloud payment portal' to keep syncing.
+Free months end: 2027-04-19. To keep syncing after that, keep a card on file: 'lastdb cloud payment portal'.
 ```
 
 `lastdb cloud payment status` shows the same date. In the last 14 days, interactive commands also print a one-line reminder:
 
 ```text
-Reminder: free LastDB Cloud months end on 2027-04-19. Add a card with 'lastdb cloud payment portal' to keep syncing.
+Reminder: free LastDB Cloud months end on 2027-04-19. To keep syncing after that, keep a card on file: 'lastdb cloud payment portal'.
 ```
 
-With sync on, LastDB asks for the payment status shortly after it starts and then about once a day. The dates use UTC.
+With sync on, LastDB asks for the payment status shortly after it starts and then about once a day. The dates use UTC. LastDB Cloud does not tell the node whether a card is on file, so the line and the reminder appear either way. With a card on file, billing starts on that date and sync continues.
 
 ## After the free months end
 
