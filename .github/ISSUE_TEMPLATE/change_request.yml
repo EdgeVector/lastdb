@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Changes to LastDB come from the maintainers, so an issue is the way to ask for one ([CONTRIBUTING.md](https://github.com/EdgeVector/lastdb/blob/main/CONTRIBUTING.md)). Please leave out record data, keys, recovery phrases and tokens.
+        Changes to LastDB come from the maintainers, so an issue is the way to ask for one ([contributing guide](https://github.com/EdgeVector/.github/blob/main/CONTRIBUTING.md)). Please leave out record data, keys, recovery phrases and tokens.
   - type: textarea
     id: problem
     attributes:

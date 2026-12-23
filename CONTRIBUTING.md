@@ -1,64 +1,16 @@
 # Contributing to LastDB
 
-LastDB is open source under the [Apache License 2.0](LICENSE): read it, build
-it, fork it and ship it. Changes to this repository come from the maintainers.
-The way to contribute is to **open an issue**. Tell us what is wrong or what
-you need, and a maintainer opens the pull request.
+To report a problem or ask for a change, follow the
+[EdgeVector contributing guide](https://github.com/EdgeVector/.github/blob/main/CONTRIBUTING.md). It
+says where to go and how changes land, for this repository and every other
+EdgeVector repository.
+
+This page is for people who build LastDB from source: how to build and run it,
+where things are, and the checks CI runs.
 
 If you only want to build an app on LastDB, start with the
 [app developer guide](docs/develop-app.md) instead: you do not need this
 repository's source for that.
-
-Everyone who takes part follows the [code of conduct](CODE_OF_CONDUCT.md).
-
-## Report a problem or ask for a change
-
-| You have | Go to |
-|---|---|
-| A bug, or something that does not work as documented | [A bug report](https://github.com/EdgeVector/lastdb/issues/new/choose) |
-| A change you want in LastDB, the SDKs or the docs | [A change request](https://github.com/EdgeVector/lastdb/issues/new/choose) |
-| Friction while you build or publish an app | [An app developer issue](https://github.com/EdgeVector/lastdb/issues/new/choose) |
-| A question | [GitHub Discussions, Q&A](https://github.com/EdgeVector/lastdb/discussions/categories/q-a) |
-| A security problem | Report it privately, as [SECURITY.md](SECURITY.md) describes |
-
-A good issue says what you ran, what you expected and what you got, with the
-exact error and the output of `lastdb --version`. For a change request,
-describe the problem you have before the solution you want. A code snippet or
-a diff in the issue is welcome when it makes the point clearer. Leave out
-record data, keys, recovery phrases and tokens.
-
-We reply to every question and issue within 2 working days. Working days are
-Monday to Friday. A reply may be a request for more detail or a pointer to the
-docs; it is not a promise to fix the problem in that time.
-
-## How changes land
-
-1. A maintainer picks up the issue and opens a pull request against `main`
-   that links it. Maintainers write most changes with coding agents;
-   [CLAUDE.md](CLAUDE.md) and [AGENTS.md](AGENTS.md) are the instructions
-   those agents follow, and a maintainer answers for every merge.
-2. The pull request merges when the required checks pass: `ci-required`,
-   `generated-evidence` and `benchmark-complete`. The checks are the gate.
-   There is no required reviewer and no review bot.
-3. The issue closes with the merge. The change ships in the next nightly, and
-   the next stable release lists it in its notes.
-
-### Why there are no tests
-
-This repository has no unit or integration test suite, on purpose. A change is
-proved by CI product operations: jobs that build `lastdb` and `lastdbd` and run
-them on fresh generated homes. They cover reads and writes on a new home, the
-app contract, upgrade and rollback, and sync between nodes through the in-repo
-reference relay. [AGENTS.md](AGENTS.md#no-tests) lists each one and the files
-it covers. Do not add tests, build artifacts, logs or generated receipts to the
-repository.
-
-### Pull requests from outside
-
-We do not expect them, and you never need one to get a change in. If you open
-one, we read it as a proposal. We may ask you to move it to an issue, or write
-the change ourselves and name you in our pull request. A pull request from a
-fork runs CI only after a maintainer approves the run.
 
 ## Build and run from source
 
@@ -111,7 +63,9 @@ relay; see [docs/develop-app.md](docs/develop-app.md).
 
 ## The checks CI runs
 
-The required `ci-required` check runs on every pull request. Its faster parts
+A pull request merges when the required checks pass: `ci-required`,
+`generated-evidence` and `benchmark-complete`. A pull request from a fork runs
+CI only after a maintainer approves the run. The faster parts of `ci-required`
 run locally:
 
 ```sh
@@ -125,6 +79,16 @@ in that directory. CI also checks the API contracts, the dependency licenses and
 advisories (`cargo deny`), unused dependencies, secrets, and the size of the
 lines a change touches. The lint rules for logging, redaction and spawned tasks
 are in [README.md](README.md#observability-conventions).
+
+### Why there are no tests
+
+This repository has no unit or integration test suite, on purpose. A change is
+proved by CI product operations: jobs that build `lastdb` and `lastdbd` and run
+them on fresh generated homes. They cover reads and writes on a new home, the
+app contract, upgrade and rollback, and sync between nodes through the in-repo
+reference relay. [AGENTS.md](AGENTS.md#no-tests) lists each one and the files
+it covers. Do not add tests, build artifacts, logs or generated receipts to the
+repository.
 
 ## Release notes and breaking changes
 
@@ -140,9 +104,3 @@ behavior that needs action from them. The release notes copy your sentence under
 
 Titles that start with `fix` or the `bug` label go under Fixes. Titles that start with `chore`,
 `ci`, `deps`, `docs` or `refactor` go under Maintenance. Everything else goes under New.
-
-## License
-
-LastDB is licensed under the [Apache License 2.0](LICENSE). Code or text that
-you put in an issue, a discussion or a pull request is offered under the same
-license.

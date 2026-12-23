@@ -15,7 +15,7 @@ Apps declare schemas and read and write records by key through the app API.
 - **Build an app:** [the app developer guide](docs/develop-app.md) takes a new app from `lastdb dev init` to a published release.
 - **Codex and MCP** — [Connect to LastDB and use installed apps](docs/mcp.md) with `lastdb mcp`.
 - **App API:** [docs/app-api.md](docs/app-api.md), with the OpenAPI contract in `contracts/snapshots/lastdb-app-api.openapi.json`.
-- **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md) says how to report a problem or ask for a change, how changes land, and how to build from source.
+- **Contribute:** the [EdgeVector contributing guide](https://github.com/EdgeVector/.github/blob/main/CONTRIBUTING.md) says how to report a problem or ask for a change. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build from source and what CI checks.
 - **SDKs:** TypeScript [`@lastdb/app-sdk`](lastdb_app_sdk/README.md) and Rust [`lastdb_app_client`](lastdb_app_client/README.md). See [SDK changes and upgrade notes](docs/sdk-changes.md).
 
 ## What you can do with LastDB
