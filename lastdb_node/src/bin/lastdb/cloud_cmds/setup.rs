@@ -88,11 +88,7 @@ fn initialize(
     let target = FreshHome::preflight_empty(destination)?;
     let pair = Ed25519KeyPair::generate().map_err(|_| "cannot create fresh native identity")?;
     let seed = Zeroizing::new(pair.secret_key_bytes());
-    let phrase = Zeroizing::new(
-        bip39::Mnemonic::from_entropy(seed.as_ref())
-            .map_err(|_| "cannot encode fresh native recovery phrase")?
-            .to_string(),
-    );
+    let phrase = portable_formats::recovery::phrase(&seed);
     let account = user_hash_from_pubkey(&pair.public_key_base64())?;
     let mut target = target.create()?;
     target.write(IDENTITY_KEY_FILE, seed.as_ref())?;

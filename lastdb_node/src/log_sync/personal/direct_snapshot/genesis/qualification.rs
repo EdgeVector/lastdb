@@ -54,7 +54,7 @@ impl DevGenesisJournal {
     fn binding(&self, scope: &SnapshotScope<'_>) -> FixtureScope<'_> {
         let owner = scope.owner();
         FixtureScope {
-            account_id: hex_lower(&Sha256::digest(owner.as_bytes())[..16]),
+            account_id: portable_formats::recovery::account_id(owner.as_bytes()),
             signer: owner.to_hex(),
             owner_locator: self.owner.clone(),
             database: &self.database_id,

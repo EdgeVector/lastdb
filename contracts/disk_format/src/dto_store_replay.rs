@@ -214,6 +214,8 @@ read_stored_enum!(SchemaStateRow, "schema state", {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct SchemaRetentionAgeRow {
     pub key: KeyValueRow,
+    // Seconds since the Unix epoch. A plain comment: a doc comment is a schema
+    // description, and it would change the disk format manifest and so the home format.
     pub written_at: u64,
 }
 

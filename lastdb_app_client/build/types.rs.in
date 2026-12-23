@@ -299,7 +299,6 @@ struct Header {
 struct RouteFacts {
     id: &'static str,
     method: &'static str,
-    owner_only: bool,
     statuses: &'static [u16],
     errors: &'static [&'static str],
     headers: &'static [Header],
@@ -349,8 +348,10 @@ fn refusal(route: &RouteFacts, reply: &http::Response) -> Result<ApiError> {
         ))
     })?;
     let expected = envelope.error.code.http_status();
-    // A code this build does not know (a newer node sent it) has no status to check.
-    if envelope.error.code != ErrorCode::Unknown && (expected != reply.status || (!route.owner_only && !declared)) {
+    // A code this build does not know (a newer node sent it) has no status to check. A known
+    // code on a status the route does not declare reads under `default` when the status is the
+    // code's own.
+    if envelope.error.code != ErrorCode::Unknown && expected != reply.status {
         return Err(Error::Unexpected(format!(
             "{} answered HTTP {} with incompatible error code {} (HTTP {expected})",
             route.id,

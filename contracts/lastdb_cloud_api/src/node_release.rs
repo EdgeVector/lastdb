@@ -91,6 +91,13 @@ pub struct Release {
     pub signing: String,
     pub rollout: Rollout,
     pub status: String,
+    /// The app API version this release binds: the `APP_API_VERSION` of its build. A reader
+    /// outside LastDB uses it to choose the app list this release reads
+    /// (`/lists/v3/{channel}/api/{app_api_version}`). The release states it in its bundle
+    /// manifest; a release listed before the member existed has none. The legacy tree that
+    /// older builds read never carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_api_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub withdrawn_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

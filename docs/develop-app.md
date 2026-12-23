@@ -115,13 +115,13 @@ means the database needs a newer LastDB before the app can write again.
 **TypeScript** uses the published npm package.
 
 ```sh
-bun add --exact @lastdb/app-sdk@7.9.0
+bun add --exact @lastdb/app-sdk@7.20.0
 ```
 
 **Rust** uses this entry under `[dependencies]` in `Cargo.toml`.
 
 ```toml
-lastdb_app_client = "=7.9.0"
+lastdb_app_client = "=7.20.0"
 ```
 
 Commit `Cargo.lock` for a Rust app. Run `lastdb dev check` from the app

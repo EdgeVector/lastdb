@@ -16,7 +16,7 @@ pub struct SnapshotThrough {
     pub seq: u64,
     /// The entry id of that entry.
     pub entry_id: EntryId,
-    /// The order value (`time`) of that entry.
+    /// The order value (`time`) of that entry, in milliseconds since the Unix epoch.
     pub time: u64,
 }
 

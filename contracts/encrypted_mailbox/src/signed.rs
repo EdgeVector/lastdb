@@ -298,19 +298,6 @@ impl<T: ObjectBody> Signed<T> {
         let (_, max_plaintext) = header_for_body::<T>(header)?;
         self.canonical_bytes_inner(max_plaintext)
     }
-
-    pub(crate) fn verify_opened_for_header(
-        &self,
-        header_jcs: &[u8],
-        opened: &[u8],
-        max_plaintext: usize,
-    ) -> Result<(), ContractError> {
-        self.verify_inner(
-            Some(header_jcs),
-            Some((opened, "object.plaintext")),
-            max_plaintext,
-        )
-    }
 }
 
 fn header_for_body<T: ObjectBody>(

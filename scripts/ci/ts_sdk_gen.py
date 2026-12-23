@@ -864,7 +864,6 @@ interface PendingWriteFact {
 
 interface RouteFact {
   readonly id: string;
-  readonly ownerOnly: boolean;
   readonly method: 'GET' | 'POST';
   readonly path: string;
   readonly body: 'json' | 'optional_json' | 'query' | 'none';
@@ -1239,7 +1238,9 @@ export class AppClient {
       const problem = contractMismatch('ErrorEnvelope', body);
       if (problem !== null) throw new ContractMismatchError(`${route.id} answered ${reply.status}: ${problem}`, reply.status, body);
       const { error } = body as C.ErrorEnvelope;
-      if (knownCode(error.code) && (ERROR_HTTP_STATUS[error.code] !== reply.status || (!route.ownerOnly && !declared))) {
+      // A known code on a status the route does not declare reads under `default`, as long as
+      // the status is the code's own; a known code on another status is a mismatch.
+      if (knownCode(error.code) && ERROR_HTTP_STATUS[error.code] !== reply.status) {
         throw new ContractMismatchError(`${route.id} answered ${reply.status} for ${error.code}`, reply.status, body);
       }
       const failure = apiError(reply.status, error, retryAfterOf(reply));
@@ -1355,7 +1356,6 @@ def route_fact(op, schemas):
         f"/** `{op['method']} {op['path']}`. */",
         f"const ROUTE_{op['const_name']}: RouteFact = {{",
         f"  id: {ts_literal(op['id'])},",
-        f"  ownerOnly: {ts_literal(op['surface'] == 'owner')},",
         f"  method: {ts_literal(op['method'])},",
         f"  path: {ts_literal(op['path'])},",
         f"  body: {ts_literal(op['body'])},",

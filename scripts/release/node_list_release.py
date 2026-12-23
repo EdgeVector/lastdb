@@ -265,5 +265,8 @@ def build_entry(channel, repo, release, target, manifests):
         "rollout": {"percent": ROLLOUT_START[channel], "started_at": fmt(now_utc())},
         "status": "active",
     }
+    # A bundle built before the manifest stated its app API has none, and neither has its entry.
+    if "app_api_version" in manifest:
+        entry["app_api_version"] = manifest["app_api_version"]
     check_entry(entry, channel, target)
     return entry

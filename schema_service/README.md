@@ -25,7 +25,7 @@ orders suggestions by usage and adds rank evidence. Canonical field names stay
 authoritative: usage only orders candidates and can flag widely used
 non-canonical names as promotion candidates (never auto-promoted).
 
-The built-in `lastdb app review` and `lastdb app search` subcommands in
+The built-in `lastdb app review`, `lastdb app search` and `lastdb app recommend` subcommands in
 `lastdb_node` consume both crates directly for schema review and the rank order.
 
 ## Build

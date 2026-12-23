@@ -57,7 +57,11 @@ jobs:
         with:
           shared-key: log-sync-upgrade-macos
           save-if: false
-      - name: Build the build under test, the same source under another version, and one that refuses the reads
+      - name: Build and sign the base, good, bad and next-format pairs
+        # rust-cache disables incremental compilation. Reuse work across these
+        # four builds on this runner only, after restoring the dependency cache.
+        env:
+          CARGO_INCREMENTAL: "1"
         run: |
           set -euo pipefail
           build() {

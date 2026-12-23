@@ -73,9 +73,14 @@ cloud_error_codes! {
     // the clock window is `field` `timestamp`, and the reply carries the service clock in the
     // `Date` header.
     InvalidRequest => "invalid_request",
-    // Mailbox: the hourly upload count or the storage quota (`field` `quota.bytes`) is spent.
-    // Only a temporary limit becomes retryable after `retry_after_ms`.
+    // Mailbox: the hourly upload count is spent; retryable after `retry_after_ms`. A service
+    // older than `quota_exceeded` also sends this code, with `field` `quota.bytes` and
+    // `retryable` false, for a spent storage quota; a client reads that pair as
+    // `quota_exceeded` ([`CloudApiError::is_quota_exceeded`]).
     RateLimited => "rate_limited",
+    // Mailbox: the account's storage quota is spent (HTTP 403, `field` `quota.bytes`). Never
+    // retried: the same request succeeds only after stored objects expire or are deleted.
+    QuotaExceeded => "quota_exceeded",
     // The service failed. Not a client error, and not retried.
     Internal => "internal",
     // The service or a dependency is busy or not available, a store write lost a race, for
@@ -242,16 +247,29 @@ impl CloudApiError {
     /// recognized code.
     #[must_use]
     pub fn should_retry(&self, status: u16) -> bool {
-        if self.code == CloudErrorCode::RateLimited
-            && self.field.as_deref() == Some(crate::mailbox::QUOTA_BYTES_FIELD)
-        {
-            // The deployed mailbox also uses 429 for exhausted storage.
+        if self.is_quota_exceeded() {
+            // A spent storage quota is final, whatever `retryable` or the status says.
             return false;
         }
         if self.code == CloudErrorCode::Unknown {
             return retry_by_status(status);
         }
         self.retryable
+    }
+
+    /// Whether this refusal says the account's storage quota is spent: code `quota_exceeded`,
+    /// or the older form a deployed mailbox still sends, `rate_limited` with `field`
+    /// [`crate::mailbox::QUOTA_BYTES_FIELD`]. A client reads both the same way and never
+    /// retries either.
+    #[must_use]
+    pub fn is_quota_exceeded(&self) -> bool {
+        match self.code {
+            CloudErrorCode::QuotaExceeded => true,
+            CloudErrorCode::RateLimited => {
+                self.field.as_deref() == Some(crate::mailbox::QUOTA_BYTES_FIELD)
+            }
+            _ => false,
+        }
     }
 
     /// The text for a person. `None` when it is empty, longer than [`MAX_ERROR_TEXT_BYTES`] or
