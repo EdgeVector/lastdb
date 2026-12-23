@@ -12,7 +12,7 @@
 //!   and a reply carry) is open: a reader ignores a member it does not know, and a reply enum
 //!   reads a value it does not know as `Unknown` (`x-lastdb-open` in OpenAPI). An `Unknown` in a
 //!   request is refused like a bad value. So a newer node may add a member or a value to a
-//!   reply, and an older app still reads it (decision-2026-12-14-lastdb-freeze-once-additive-only-tolerant-readers).
+//!   reply, and an older app still reads it.
 //! - Every type is `#[non_exhaustive]` outside this workspace, so a new member or variant is a
 //!   minor release of this crate. A client builds a request with its `new` constructor and sets
 //!   the optional members on the value. The unpublished crates of the workspace that answer
