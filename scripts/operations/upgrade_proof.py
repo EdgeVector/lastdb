@@ -12,8 +12,8 @@ Its tarball is checked against `SHA256SUMS.txt` and its binaries against the man
 its source commit and its version are printed and go to the job summary. Real processes only:
 the two builds' `lastdbd` and `lastdb`, and the `reference_relay` built from the source under test.
 
-1. Previous build: `backup init`, `cloud connect --existing` (saves `cloud-credentials.json` with
-   its own code, offline), a daemon with the relay set. Records in three schemas (single writes,
+1. The previous build initializes a fresh home. Its daemon and CLI must report connected DEV
+   sync using saved synthetic credentials and the local relay. Records in three schemas (single writes,
    batches, replaces, deletes, an alternate key, a file). Every write is acknowledged and on the
    relay, a snapshot is taken with `cloud snapshot --wait`, a tail of writes follows, and the
    daemon stops cleanly.
@@ -35,7 +35,6 @@ A step that the previous build cannot run fails the proof. It never skips.
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -44,6 +43,7 @@ import tarfile
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from harness import append_step_summary  # noqa: E402
+from personal_proof_by_id import SYNTHETIC_DEV_ENV_JSON, save_synthetic_credentials  # noqa: E402
 from personal_proof_cleanup import cleanup_owned  # noqa: E402
 from existing_home_proof import snapshots_on, write_after, write_before  # noqa: E402
 from personal_proof_nodes import ALPHA, MARK, Device, Relay, converged, create, delete, expect, replace, wait  # noqa: E402
@@ -54,14 +54,9 @@ from record_runs import require  # noqa: E402
 import upgrade_cross_format  # noqa: E402
 from upgrade_stable import fetch_stable  # noqa: E402
 
-SYNTHETIC_DEV_ENDPOINTS = {"cloud_api": "https://dev-proof.invalid"}
-
 REPOSITORY = "EdgeVector/lastdb"
 TARGET = "aarch64-apple-darwin"
 ASSET = f"lastdb-{TARGET}.tar.gz"
-# A syntactically valid key for `cloud connect --existing`, which saves it and asks no one. The
-# relay in this proof is the reference relay that LASTDB_RELAY_URL names, so no request carries it.
-PLACEHOLDER_KEY = "em_" + "ab" * 24
 CANDIDATES = 60
 
 
@@ -150,7 +145,8 @@ def fetch_previous(work, excluded):
 
 
 def status_env(device):
-    return {"LASTDB_SOCKET_PATH": str(device.node.socket), "LASTDB_HOME": str(device.node.home)}
+    return {"LASTDB_SOCKET_PATH": str(device.node.socket), "LASTDB_HOME": str(device.node.home),
+            "LASTDB_DEV_ENVIRONMENTS_JSON": SYNTHETIC_DEV_ENV_JSON}
 
 
 def check_account(device, had_account):
@@ -228,15 +224,16 @@ def prove(relay, previous, devices, out, summary):
     source.mkdir(mode=0o700)
     state = {}
 
-    # 1. The previous build makes, connects and writes the home.
-    synthetic_dev_env = {"LASTDB_DEV_ENVIRONMENTS_JSON": json.dumps(SYNTHETIC_DEV_ENDPOINTS)}
+    # 1. Exercise an already connected home. Native connect requires a hosted account
+    # check, which the local reference relay does not provide.
     phrase = old.init()
-    old.run(["--data-dir", str(old.node.home), "cloud", "connect", "--existing", "--env", "dev",
-             "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY, env=synthetic_dev_env)
-    require((old.node.home / "cloud-credentials.json").is_file(), "the previous build saved no cloud-credentials.json")
+    save_synthetic_credentials(old)
+    credentials = old.node.home / "cloud-credentials.json"
+    saved = credentials.read_bytes()
     old.start()
     keys, gamma = write_before(old, folder, source, state)
     wait("the previous build to upload every write", old.synced_up)
+    settled_status(old)
     snapshot_head, _ = heads(old)
     old.snapshot_now()
     require(snapshots_on(relay, old.database) == 1, "the previous build's snapshot is not on the relay once")
@@ -262,6 +259,7 @@ def prove(relay, previous, devices, out, summary):
     upgraded.start()
     require(upgraded.database == old.database, "the build under test opened another database")
     sync = settled_status(upgraded)
+    require(credentials.read_bytes() == saved, "the saved DEV credentials changed across the upgrade")
     wait("the home to read what it held", lambda: converged((upgraded,), state))
     view = upgraded.out / "file-dir"
     view.mkdir(mode=0o700)
@@ -372,9 +370,8 @@ def main():
     first = Device("restored-from-previous-snapshot", args, args.output, relay)
     second = Device("restored-after-upgrade", args, args.output, relay)
     devices = (old, upgraded, first, second)
-    synthetic_dev_json = json.dumps(SYNTHETIC_DEV_ENDPOINTS)
     for device in devices:
-        device.node.environment["LASTDB_DEV_ENVIRONMENTS_JSON"] = synthetic_dev_json
+        device.node.environment["LASTDB_DEV_ENVIRONMENTS_JSON"] = SYNTHETIC_DEV_ENV_JSON
     summary, failure = [], None
     try:
         prove(relay, previous, devices, args.output, summary)
