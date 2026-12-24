@@ -32,7 +32,11 @@ use crate::registry::{
     REGISTRY_SIGNED_RANK_PATH_TEMPLATE, REGISTRY_SIGNED_RECOMMEND_PATH_TEMPLATE,
     REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE,
 };
+use crate::registry_profile::{
+    PublishProfileRequest, PublishProfileResponse, REGISTRY_APP_PROFILE_PATH_TEMPLATE,
+};
 use crate::registry_revocation::RevokeAppResponse;
+use crate::registry_store::REGISTRY_SIGNED_STORE_PATH_TEMPLATE;
 use usage_events::UsageEvent;
 
 const ERR: ResponseBody = ResponseBody::Error;
@@ -130,6 +134,11 @@ cloud_routes! {
         responses ["200": "App release listed" => ResponseBody::Json("PublishAppResponse"), "400": "Invalid app release request" => ERR, "401": "Rejected developer API key" => ERR, "403": "Paid subscription or publisher scope required" => ERR, "409": "Stale publisher key or conflicting listing" => ERR, "413": "Request exceeds the app manifest or publication size limit" => ERR, "500": "The registry rejected a catalog consistency check" => ERR, "503": "Registry service unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Publish the exact bytes of a signed app release statement";
+    RegistryPublishProfileRoute: Post REGISTRY_APP_PROFILE_PATH_TEMPLATE, "registryPublishProfile",
+        Json(PublishProfileRequest) => PublishProfileResponse, auth Bearer, path_params [APP_ID],
+        responses ["200": "App profile stored" => ResponseBody::Json("PublishProfileResponse"), "400": "Invalid app profile request, unknown category, or malformed tag" => ERR, "401": "Rejected developer API key" => ERR, "403": "Paid subscription or publisher scope required" => ERR, "404": "App not found or not owned by caller" => ERR, "409": "Stale publisher key" => ERR, "413": "Request exceeds the registry limit" => ERR, "503": "Registry service unavailable" => ERR],
+        contract_only false, mailbox_origin false,
+        "Publish the exact bytes of a signed app profile statement";
     RegistryInspectRoute: Get REGISTRY_APP_PATH_TEMPLATE, "registryInspect",
         None(NoRequest) => OwnerAppResponse, auth Bearer, path_params [APP_ID],
         responses ["200": "Owner app metadata and interfaces" => ResponseBody::Json("OwnerAppResponse"), "400": "Invalid app ID" => ERR, "401": "Rejected developer API key" => ERR, "403": "Publisher scope required" => ERR, "404": "App not found or not owned by caller" => ERR, "503": "Registry service unavailable" => ERR],
@@ -180,6 +189,11 @@ cloud_routes! {
         responses ["200": "Fetch atomic signed recommendation document and signature" => ResponseBody::Json("SignedInterfaceListEnvelope"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
         contract_only false, mailbox_origin false,
         "Fetch atomic signed recommendation document and signature";
+    RegistrySignedStoreRoute: Get REGISTRY_SIGNED_STORE_PATH_TEMPLATE, "registrySignedStore",
+        None(NoRequest) => SignedInterfaceListEnvelope, auth None, path_params [CHANNEL, API_VERSION],
+        responses ["200": "Fetch atomic signed store document and signature" => ResponseBody::Json("SignedInterfaceListEnvelope"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
+        contract_only false, mailbox_origin false,
+        "Fetch atomic signed store document and signature";
     RegistrySignedHealthRoute: Get REGISTRY_SIGNED_HEALTH_PATH_TEMPLATE, "registrySignedHealth",
         None(NoRequest) => SignedInterfaceListEnvelope, auth None, path_params [CHANNEL, API_VERSION],
         responses ["200": "Fetch atomic signed health document and signature" => ResponseBody::Json("SignedInterfaceListEnvelope"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],

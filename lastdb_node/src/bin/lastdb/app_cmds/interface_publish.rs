@@ -339,7 +339,7 @@ pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), 
             println!("{line}");
         }
     }
-    (response.status == "listed")
+    (response.status == "listed" || input.profile_only)
         .then_some(())
         .ok_or_else(|| "registry did not list the app".into())
 }

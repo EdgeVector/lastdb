@@ -32,6 +32,7 @@ SCHEMA = f"{APP}/Note"
 # An installed app that the catalogue does not list, and what the registry says goes with it.
 INSTALLED = "advisor-installed"
 RELATED = {"score": 100, "reason": f"Hand-picked to go with {INSTALLED}."}
+PROFILE = {"display_name": "Advisor Sample", "category": "productivity", "tags": ["notes", "sample"]}
 
 
 def run(bin_path: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -78,6 +79,23 @@ def write_recommend(index, key, listing):
                                               "reason": f"{INSTALLED} requires it."}]}],
     }
     path = contract.SIGNED_OBJECTS["registrySignedRecommend"][1].format(channel=channel, api_version=api)
+    write_signed_document(index / path, key, doc)
+
+
+def write_store(index, key, listing):
+    """Sign the store document: one category and the profile of the listed app."""
+    now = datetime.now(timezone.utc)
+    channel, api = listing["channel"], listing["api_version"]
+    doc = {
+        "kind": contract.SIGNED_KINDS["StoreDocumentDto"], "environment": "dev",
+        "channel": channel, "api_version": api, "seq": 1,
+        "generated_at": now.isoformat(timespec="seconds"),
+        "expires_at": (now + timedelta(days=1)).isoformat(timespec="seconds"),
+        "categories": [{"id": PROFILE["category"], "name": "Productivity"}],
+        "apps": [{"app_id": APP, **PROFILE,
+                  "skills": [{"name": "use-sample", "description": "Use the sample."}]}],
+    }
+    path = contract.SIGNED_OBJECTS["registrySignedStore"][1].format(channel=channel, api_version=api)
     write_signed_document(index / path, key, doc)
 
 
@@ -148,6 +166,7 @@ def prepare_catalog(bin_path: Path, work: Path) -> tuple[str, Path]:
                       tarballs=tarballs, channel=channel)
         write_rank(index, registry, listing, score)
         write_recommend(index, registry, listing)
+        write_store(index, registry, listing)
         check_recommend(bin_path, channel, installed=False)
     write_receipt(work, entry)
     for channel in CHANNELS:
@@ -162,12 +181,19 @@ def check_catalog(bin_path: Path, sha: str, draft: Path, channel: str, score: in
     if browse.get("channel") != channel or browse.get("environment") != "dev" or len(apps) != 1:
         raise SystemExit(f"unexpected app search output: {browse!r}")
     expected = {"app_id": APP, "version": VERSION, "score": score, "dependencies": {},
-                "schemas_read": [SCHEMA], "schemas_write": [SCHEMA]}
+                "schemas_read": [SCHEMA], "schemas_write": [SCHEMA], **PROFILE}
     if not apps[0].get("publisher_account") or any(apps[0].get(k) != v for k, v in expected.items()):
         raise SystemExit(f"search did not return the ranked sample: {apps!r}")
     filtered = json.loads(run(bin_path, ["app", "search", APP, *flags]).stdout)
     if filtered.get("query") != APP or filtered.get("apps") != apps:
         raise SystemExit(f"app search query missed the sample: {filtered!r}")
+    # The store tokens: every token must match, and free text also reads the display name.
+    for query, wanted in (("tag:notes category:productivity", apps), ("tag:notes tag:absent", []),
+                          ("category:finance", []), ("advisor sample", apps),
+                          (f"publisher:{ORIGIN.split('/')[3]} reads:{SCHEMA}", apps)):
+        found = json.loads(run(bin_path, ["app", "search", query, *flags]).stdout)
+        if found.get("apps") != wanted:
+            raise SystemExit(f"app search {query!r} returned {found!r}")
 
     reviewed = json.loads(run(bin_path, ["app", "review", str(draft), *flags]).stdout)
     for finding in reviewed["items"][0]["findings"]:

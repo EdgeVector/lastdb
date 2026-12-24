@@ -5,12 +5,14 @@ use super::owner_app::record_published_location;
 use super::publish_check::Steps;
 use super::publish_credentials::{self, RegistryAuth, RegistryTarget};
 use super::publish_key;
+use super::publish_profile;
 use super::publish_tarball;
 use super::publish_tarball::PublishPayload;
 use super::PublishArgs;
 use app_identity_crypto::SigningKey;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use lastdb_api::cli::app::AppPublishJson;
+use lastdb_cloud_api::registry_profile::AppProfileStatement;
 use std::path::Path;
 
 /// Which key signs the listing.
@@ -36,6 +38,8 @@ pub(super) struct PublishPlan<'a> {
     pub(super) payload: PublishPayload,
     /// The exact canonical bytes the publisher signed.
     pub(super) statement: Vec<u8>,
+    /// The unsigned app profile of the manifest.
+    pub(super) profile: AppProfileStatement,
     pub(super) target: RegistryTarget,
     pub(super) key: PlanKey,
 }
@@ -57,6 +61,23 @@ impl PublishPlan<'_> {
     }
 }
 
+/// The store profile of the manifest: display name, category, tags and skills.
+fn profile_step(input: &PublishArgs, steps: &mut Steps) -> Result<AppProfileStatement, String> {
+    steps.step(
+        "profile",
+        publish_profile::from_manifest_file(&input.manifest),
+        |profile| {
+            format!(
+                "{}: category {}, {} tag(s), {} skill(s)",
+                profile.display_name,
+                profile.category.as_deref().unwrap_or("none"),
+                profile.tags.len(),
+                profile.skills.len()
+            )
+        },
+    )
+}
+
 /// Every local step of a publish: checkout, manifest, node versions, publisher key,
 /// registry target, signature. Real publish and `--check` both run this.
 pub(super) fn plan_publish<'a>(
@@ -73,6 +94,7 @@ pub(super) fn plan_publish<'a>(
         )?;
         let mut statement =
             build_publish_payload_steps(None, input, Some(ci_key.env.as_str()), steps)?;
+        let profile = profile_step(input, steps)?;
         steps.step(
             "publisher_key",
             publish_key::check_ci_key_scope(&statement, &ci_key),
@@ -98,11 +120,13 @@ pub(super) fn plan_publish<'a>(
             input,
             payload,
             statement,
+            profile,
             target,
             key: PlanKey::Ci(ci_key, source),
         });
     }
     let unsigned = build_publish_payload_steps(Some(home), input, None, steps)?;
+    let profile = profile_step(input, steps)?;
     let auth = RegistryAuth {
         env: input.env.as_deref(),
         api_key: input.api_key.as_deref(),
@@ -136,18 +160,39 @@ pub(super) fn plan_publish<'a>(
         input,
         payload,
         statement,
+        profile,
         target,
         key: PlanKey::Root(key),
     })
 }
 
-/// The registry writes: upload the tarball, post the listing, record where it lives.
+/// The registry writes: upload the tarball, post the listing, record where it lives, then
+/// store the app profile. With `--profile-only`, only the profile is sent.
 pub(super) fn send_plan(
     plan: &PublishPlan<'_>,
     api_key: &str,
     key_source: &str,
     signer: &publish_tarball::TarballSigner<'_>,
 ) -> Result<(AppPublishJson, Option<String>), String> {
+    let send_profile = || {
+        publish_profile::send(
+            plan.profile.clone(),
+            &plan.target,
+            api_key,
+            key_source,
+            signer,
+        )
+    };
+    if plan.input.profile_only {
+        let out = AppPublishJson {
+            status: "profile".to_owned(),
+            audience: None,
+            index: None,
+            private_list_path: None,
+            profile: Some(send_profile()?),
+        };
+        return Ok((out, None));
+    }
     publish_tarball::upload_source_tarball(
         &plan.input.manifest,
         &plan.target,
@@ -171,8 +216,17 @@ pub(super) fn send_plan(
         audience: None,
         index: None,
         private_list_path: None,
+        profile: None,
     };
     let note = if out.status == "listed" {
+        // The release is listed. A profile the registry does not take is reported, not fatal.
+        match send_profile() {
+            Ok(status) => out.profile = Some(status),
+            Err(error) => eprintln!(
+                "note: the app profile was not stored ({error}); send it again with \
+                 `lastdb app publish --profile-only`"
+            ),
+        }
         record_published_location(&plan.target, api_key, key_source, &plan.payload, &mut out)?
     } else {
         None

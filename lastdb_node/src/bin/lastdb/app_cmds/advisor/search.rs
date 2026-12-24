@@ -5,8 +5,11 @@ use std::collections::BTreeMap;
 use app_identity_crypto::ListEntry;
 use lastdb_api::cli::app::{AppSearchJson, AppSearchRowJson};
 use lastdb_cloud_api::registry::{Dependencies, InterfaceSchemaSet};
+use lastdb_cloud_api::registry_store::{StoreAppDto, StoreDocumentDto};
 
 use super::registry::{resolve_environment, RegistryClient};
+use super::search_filter::{dependency_map, Query};
+use super::store_doc;
 use crate::cli_defs::AppSearchArgs;
 
 /// Search or browse listed public apps on the selected registry channel.
@@ -21,7 +24,14 @@ pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
         .as_deref()
         .map(str::trim)
         .filter(|q| !q.is_empty());
-    let needle = query.map(str::to_ascii_lowercase);
+    let parsed = Query::parse(query);
+    let store = load_store(&client, parsed.needs_store())?;
+    let store_rows: BTreeMap<&str, &StoreAppDto> = store
+        .iter()
+        .flat_map(|document| &document.apps)
+        .map(|row| (row.app_id.as_str(), row))
+        .collect();
+    let dependencies = dependency_map(&list.apps);
     let mut rows: Vec<AppSearchRowJson> = list
         .apps
         .iter()
@@ -30,9 +40,11 @@ pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
                 return None;
             }
             let desc = descriptions.get(&entry.app_id).map(String::as_str);
-            if !needle
-                .as_deref()
-                .is_none_or(|q| matches_query(entry, desc, q))
+            let profile = store_rows.get(entry.app_id.as_str()).copied();
+            if !parsed.matches_tokens(entry, profile, &dependencies)
+                || !parsed.text.as_deref().is_none_or(|q| {
+                    matches_query(entry, desc, q) || matches_profile(profile, store.as_ref(), q)
+                })
             {
                 return None;
             }
@@ -50,15 +62,24 @@ pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
                     .clone()
                     .map(|Dependencies::Ranges(ranges)| ranges)
                     .unwrap_or_default(),
+                display_name: profile.and_then(|row| row.display_name.clone()),
+                category: profile.and_then(|row| row.category.clone()),
+                tags: profile
+                    .filter(|row| !row.tags.is_empty())
+                    .map(|row| row.tags.clone()),
             })
         })
         .collect();
-    rows.sort_by(|left, right| {
-        right
-            .score
-            .cmp(&left.score)
-            .then_with(|| left.app_id.cmp(&right.app_id))
-    });
+    if args.sort == "name" {
+        rows.sort_by(|left, right| left.app_id.cmp(&right.app_id));
+    } else {
+        rows.sort_by(|left, right| {
+            right
+                .score
+                .cmp(&left.score)
+                .then_with(|| left.app_id.cmp(&right.app_id))
+        });
+    }
     if args.json {
         crate::print_pretty_json(&AppSearchJson {
             channel: args.registry.channel.clone(),
@@ -84,6 +105,46 @@ fn load_rank_scores(client: &RegistryClient) -> BTreeMap<String, u64> {
             BTreeMap::new()
         }
     }
+}
+
+/// The signed store document. It adds to the list, so search goes on without it unless the
+/// query has a `tag:` or `category:` token, which only it can answer.
+fn load_store(client: &RegistryClient, required: bool) -> Result<Option<StoreDocumentDto>, String> {
+    match store_doc::load(client) {
+        Ok(document) => Ok(Some(document)),
+        Err(error) if required => Err(error),
+        Err(error) => {
+            eprintln!("note: signed registry store unavailable ({error})");
+            Ok(None)
+        }
+    }
+}
+
+/// Whether the free text is in the app's display name, tags or category name.
+fn matches_profile(
+    profile: Option<&StoreAppDto>,
+    store: Option<&StoreDocumentDto>,
+    needle: &str,
+) -> bool {
+    let Some(row) = profile else {
+        return false;
+    };
+    let category_name = row.category.as_ref().and_then(|id| {
+        store?
+            .categories
+            .iter()
+            .find(|category| category.id == *id)
+            .map(|category| category.name.as_str())
+    });
+    row.display_name
+        .as_deref()
+        .is_some_and(|name| contains_ci(name, needle))
+        || row.tags.iter().any(|tag| tag.contains(needle))
+        || row
+            .category
+            .as_deref()
+            .is_some_and(|id| id.contains(needle))
+        || category_name.is_some_and(|name| contains_ci(name, needle))
 }
 
 fn contains_ci(haystack: &str, needle: &str) -> bool {

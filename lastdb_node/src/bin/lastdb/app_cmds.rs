@@ -40,6 +40,8 @@ mod publish_key;
 mod publish_links;
 #[path = "app_cmds/publish_plan.rs"]
 mod publish_plan;
+#[path = "app_cmds/publish_profile.rs"]
+mod publish_profile;
 #[path = "app_cmds/publish_preview.rs"]
 mod publish_preview;
 #[path = "app_cmds/publish_tarball.rs"]

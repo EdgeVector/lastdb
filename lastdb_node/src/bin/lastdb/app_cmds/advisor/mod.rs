@@ -8,6 +8,8 @@ pub(super) mod registry;
 mod registry_schemas;
 mod review;
 mod search;
+mod search_filter;
+mod store_doc;
 mod tarball_manifest;
 
 pub(crate) use links::print_publish_notes;

@@ -322,7 +322,8 @@ publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 
 The proof runs the CI-built CLI against the bundled examples and a temporary
 signed catalogue made from a local sample app. For `recommend` the proof also signs a
-recommendation document and writes one install receipt. Check both stable and next
+recommendation document and writes one install receipt. For the `tag:` and `category:`
+search tokens it signs a store document. Check both stable and next
 with a fresh DEV key. No live registry, real user data or unit tests.
 
 ### Scoped extension: embedded node proof (2026-12-09)

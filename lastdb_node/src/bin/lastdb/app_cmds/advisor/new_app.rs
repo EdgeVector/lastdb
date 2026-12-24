@@ -93,6 +93,8 @@ fn manifest(app_id: &str) -> AppManifest {
             display_name: app_id.to_owned(),
             description: format!("LastDB app {app_id}."),
             homepage_url: None,
+            category: None,
+            tags: Vec::new(),
         },
         run: None,
         install: AppInstall {

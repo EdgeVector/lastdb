@@ -143,6 +143,17 @@ pub struct AppMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub homepage_url: Option<String>,
+    /// The store category: one id from the category list of the app registry. `lastdb app
+    /// publish` sends it in the app profile, and the registry refuses an id it does not list.
+    /// A node does not read it.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub category: Option<String>,
+    /// Up to 5 store tags, each 1 to 24 lower-case letters, digits or `-`. `lastdb app
+    /// publish` sends them in the app profile. A node does not read them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 /// How the launcher starts the app's long-running process.

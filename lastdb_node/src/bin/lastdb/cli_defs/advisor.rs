@@ -26,8 +26,13 @@ pub(crate) struct AppReviewArgs {
 
 #[derive(Args, Debug)]
 pub(crate) struct AppSearchArgs {
-    /// Optional case-insensitive query matching app id, description, publisher, schemas, or extensions.
+    /// Optional case-insensitive query matching app id, name, description, publisher, category,
+    /// tags, schemas, or extensions. Tokens narrow it: `tag:notes`, `category:finance`,
+    /// `works-with:brain`, `reads:brain/Concept`, `publisher:name`.
     pub query: Option<String>,
+    /// Order of the rows: by signed rank score, or by app id.
+    #[arg(long, value_parser = ["popular", "name"], default_value = "popular")]
+    pub sort: String,
     /// Print structured JSON instead of a human-readable table.
     #[arg(long)]
     pub json: bool,
