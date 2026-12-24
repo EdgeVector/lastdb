@@ -31,6 +31,64 @@
         ],
         "type": "object"
       },
+      "AppProfileStatement": {
+        "description": "What a publisher signs to say how an app appears in the store. Every member is signed.\n`kind` is [`APP_PROFILE_KIND`]. The members come from the app manifest: `display_name`,\n`category` and `tags` from its `metadata`, `skills` from its `skills`.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "category": {
+            "description": "One category id from the list the registry publishes in the store document. The registry\nrefuses an id it does not list. An app without one shows as uncategorized.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_name": {
+            "description": "Plain text with no control characters.",
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "const": "app.profile",
+            "type": "string"
+          },
+          "publisher_delegation": {
+            "description": "Present when a delegate key signs, as in a release statement.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PublisherDelegation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "skills": {
+            "description": "Sorted by name, no duplicate names.",
+            "items": {
+              "$ref": "#/components/schemas/ProfileSkillDto"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "tags": {
+            "description": "Sorted, no duplicates. Each is 1 to [`MAX_PROFILE_TOKEN_BYTES`] lower-case letters,\ndigits or `-`.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5,
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "app_id",
+          "display_name"
+        ],
+        "type": "object"
+      },
       "AppReleaseStatement": {
         "description": "What a publisher signs for one app release. Every member is signed, `description`\nincluded. `kind` is [`APP_RELEASE_KIND`].",
         "properties": {
@@ -1327,6 +1385,26 @@
         "type": "string",
         "x-lastdb-open": true
       },
+      "ProfileSkillDto": {
+        "description": "One agent skill an app ships, as the store shows it.",
+        "properties": {
+          "description": {
+            "description": "Plain text with no control characters.",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description"
+        ],
+        "type": "object"
+      },
       "PublishAppRequest": {
         "additionalProperties": false,
         "description": "Request body for `POST /v5/apps/{app_id}/releases`.\n\n`statement` is standard base64 of the exact RFC 8785 bytes of an [`AppReleaseStatement`];\n`publisher_sig` is Ed25519 over `\"app.release\" ‖ 0x00 ‖ SHA-256(statement bytes)` by\n`publisher_key`, or by the delegate key the statement's `publisher_delegation` names.",
@@ -1352,6 +1430,40 @@
         "description": "2xx response body for `POST /v5/apps/{app_id}/releases`.",
         "properties": {
           "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "PublishProfileRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v5/apps/{app_id}/profile`.\n\n`statement` is standard base64 of the exact RFC 8785 bytes of an [`AppProfileStatement`];\n`publisher_sig` is Ed25519 over `\"app.profile\" ‖ 0x00 ‖ SHA-256(statement bytes)` by\n`publisher_key`, or by the delegate key the statement's `publisher_delegation` names.",
+        "properties": {
+          "publisher_key": {
+            "type": "string"
+          },
+          "publisher_sig": {
+            "type": "string"
+          },
+          "statement": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "statement",
+          "publisher_key",
+          "publisher_sig"
+        ],
+        "type": "object"
+      },
+      "PublishProfileResponse": {
+        "description": "2xx response body for `POST /v5/apps/{app_id}/profile`.",
+        "properties": {
+          "status": {
+            "description": "`stored` when the registry kept the profile.",
             "type": "string"
           }
         },
@@ -1879,10 +1991,10 @@
         "type": "object"
       },
       "SignedInterfaceListEnvelope": {
-        "description": "Atomic signed object; `payload` is base64 of the exact signed bytes: an app list\n(`releases.signed.json`), a rank document (`rank.signed.json`), a recommendation document\n(`recommend.signed.json`) or a health document (`health.signed.json`).",
+        "description": "Atomic signed object; `payload` is base64 of the exact signed bytes: an app list\n(`releases.signed.json`), a rank document (`rank.signed.json`), a recommendation document\n(`recommend.signed.json`), a store document (`store.signed.json`) or a health document\n(`health.signed.json`).",
         "properties": {
           "payload": {
-            "description": "Base64 of the exact bytes of a [`VersionedInterfaceListDoc`], a [`RankDocumentDto`], a\n[`RecommendDocumentDto`] or a [`HealthDocumentDto`].",
+            "description": "Base64 of the exact bytes of a [`VersionedInterfaceListDoc`], a [`RankDocumentDto`], a\n[`RecommendDocumentDto`], a [`HealthDocumentDto`] or a\n[`crate::registry_store::StoreDocumentDto`].",
             "type": "string"
           },
           "signature": {
@@ -1892,6 +2004,122 @@
         "required": [
           "payload",
           "signature"
+        ],
+        "type": "object"
+      },
+      "StoreAppDto": {
+        "description": "One app row inside [`StoreDocumentDto`]: the app's newest profile.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "category": {
+            "description": "An id of `categories`. Absent when the app is uncategorized.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_name": {
+            "description": "Absent when the app has no profile.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileSkillDto"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5,
+            "type": "array"
+          }
+        },
+        "required": [
+          "app_id"
+        ],
+        "type": "object"
+      },
+      "StoreCategoryDto": {
+        "description": "One category the registry accepts in an app profile.",
+        "properties": {
+          "id": {
+            "description": "1 to 24 lower-case letters, digits or `-`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name a person reads. Plain text with no control characters.",
+            "maxLength": 40,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "StoreDocumentDto": {
+        "description": "Signed store document: the payload of the bundle at\n`GET /store/v1/{channel}/api/{api_version}/store.signed.json`. `kind` is [`STORE_KIND`].\n`api_version` is the app API version it is filed under; a reader refuses a document that\nstates another kind, channel, app API version or environment than it asked for, or whose\n`expires_at` has passed.",
+        "properties": {
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "apps": {
+            "description": "One row for each app of the list that has something to show. No app has two rows.",
+            "items": {
+              "$ref": "#/components/schemas/StoreAppDto"
+            },
+            "type": "array"
+          },
+          "categories": {
+            "description": "Every category the registry accepts, in the order the store shows them. No id appears\ntwice.",
+            "items": {
+              "$ref": "#/components/schemas/StoreCategoryDto"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "generated_at": {
+            "type": "string"
+          },
+          "kind": {
+            "const": "registry.store",
+            "type": "string"
+          },
+          "seq": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "channel",
+          "api_version",
+          "generated_at",
+          "expires_at",
+          "environment",
+          "seq",
+          "categories",
+          "apps"
         ],
         "type": "object"
       },
@@ -5150,6 +5378,50 @@
         "summary": "Fetch atomic signed recommendation document and signature"
       }
     },
+    "/store/v1/{channel}/api/{api_version}/store.signed.json": {
+      "get": {
+        "operationId": "registrySignedStore",
+        "parameters": [
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedInterfaceListEnvelope"
+                }
+              }
+            },
+            "description": "Fetch atomic signed store document and signature"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch atomic signed store document and signature"
+      }
+    },
     "/v5/apps/{app_id}": {
       "get": {
         "operationId": "registryInspect",
@@ -5376,6 +5648,130 @@
           }
         ],
         "summary": "Rotate the root publisher key of an owned app with a statement signed by the old and the new key"
+      }
+    },
+    "/v5/apps/{app_id}/profile": {
+      "post": {
+        "operationId": "registryPublishProfile",
+        "parameters": [
+          {
+            "description": "Lowercase app identifier",
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishProfileResponse"
+                }
+              }
+            },
+            "description": "App profile stored"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid app profile request, unknown category, or malformed tag"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected developer API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Paid subscription or publisher scope required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "App not found or not owned by caller"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Stale publisher key"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Request exceeds the registry limit"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Publish the exact bytes of a signed app profile statement"
       }
     },
     "/v5/apps/{app_id}/releases": {

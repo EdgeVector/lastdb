@@ -273,6 +273,11 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             let table = table || (!json && std::io::IsTerminal::is_terminal(&std::io::stdout()));
             lifecycle::status_apps(&home, app_id.as_deref(), check, table.then_some(!offline))
         }
+        AppCommand::Publish(args)
+            if args.profile_only && (args.check || args.dry_run || args.prepare.is_some()) =>
+        {
+            Err("--profile-only cannot be used with --prepare, --dry-run or --check".into())
+        }
         AppCommand::Publish(args) if args.check => publish_check::run(&home, &args),
         AppCommand::Publish(args) if args.dry_run => publish_preview::run(&home, &args),
         AppCommand::Publish(args) => interface_publish::publish_interface(&home, &args),

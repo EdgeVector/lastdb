@@ -77,7 +77,8 @@ pub(crate) struct PublishArgs {
     #[arg(long, conflicts_with_all = ["prepare", "dry_run"])]
     pub check: bool,
     /// Send only the app profile of the manifest (display name, category, tags, skills).
-    #[arg(long, conflicts_with_all = ["prepare", "dry_run", "check"])]
+    /// Not with --prepare, --dry-run or --check.
+    #[arg(long)]
     pub profile_only: bool,
     /// Machine-readable output.
     #[arg(long)]

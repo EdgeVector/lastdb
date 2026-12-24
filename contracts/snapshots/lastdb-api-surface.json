@@ -456,6 +456,12 @@
             "multiple": false
           },
           {
+            "name": "--profile-only",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
             "name": "--publish-key",
             "kind": "option",
             "required": false,

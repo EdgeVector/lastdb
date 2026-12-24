@@ -8,7 +8,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::registry_profile::{ProfileSkillDto, MAX_PROFILE_SKILLS, MAX_PROFILE_TAGS};
+use crate::registry_profile::ProfileSkillDto;
 
 macro_rules! store_grammar {
     () => {
@@ -76,10 +76,10 @@ pub struct StoreAppDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "schema", schemars(extend("maxItems" = MAX_PROFILE_TAGS)))]
+    #[cfg_attr(feature = "schema", schemars(extend("maxItems" = crate::registry_profile::MAX_PROFILE_TAGS)))]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "schema", schemars(extend("maxItems" = MAX_PROFILE_SKILLS)))]
+    #[cfg_attr(feature = "schema", schemars(extend("maxItems" = crate::registry_profile::MAX_PROFILE_SKILLS)))]
     pub skills: Vec<ProfileSkillDto>,
 }
 

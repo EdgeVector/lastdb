@@ -501,6 +501,10 @@
             "description": "The private list path, when the registry environment is not a known one.",
             "type": "string"
           },
+          "profile": {
+            "description": "`stored` once the registry holds the app profile of this manifest (display name,\ncategory, tags and skills).",
+            "type": "string"
+          },
           "status": {
             "type": "string"
           }
@@ -1110,6 +1114,10 @@
           "app_id": {
             "type": "string"
           },
+          "category": {
+            "description": "The store category id. Absent when the app is uncategorized.",
+            "type": "string"
+          },
           "dependencies": {
             "additionalProperties": {
               "type": "string"
@@ -1122,6 +1130,10 @@
               "string",
               "null"
             ]
+          },
+          "display_name": {
+            "description": "From the signed store document. Absent when the app has no profile there.",
+            "type": "string"
           },
           "publisher_account": {
             "type": "string"
@@ -1144,6 +1156,13 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          },
+          "tags": {
+            "description": "The store tags. Absent when the app has none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "version": {
             "type": "string"
