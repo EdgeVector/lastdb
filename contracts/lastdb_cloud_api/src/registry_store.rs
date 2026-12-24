@@ -1,8 +1,8 @@
 //! Wire DTOs and path constants for signed store documents (`/store/v1/*`).
 //!
-//! The store document says how each listed app appears in the store: its profile, and the
-//! category list the registry keeps. It adds to the app list and never replaces it: an app
-//! with no row is still listed, as uncategorized and under its app id.
+//! The store document says how each listed app appears in the store: its profile, its install
+//! counts, and the category list the registry keeps. It adds to the app list and never
+//! replaces it: an app with no row is still listed, as uncategorized and under its app id.
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -64,7 +64,7 @@ pub struct StoreCategoryDto {
     pub name: String,
 }
 
-/// One app row inside [`StoreDocumentDto`]: the app's newest profile.
+/// One app row inside [`StoreDocumentDto`]: the app's newest profile and its install counts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct StoreAppDto {
@@ -81,6 +81,27 @@ pub struct StoreAppDto {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "schema", schemars(extend("maxItems" = crate::registry_profile::MAX_PROFILE_SKILLS)))]
     pub skills: Vec<ProfileSkillDto>,
+    /// Accounts that installed the app and sent a verified count: one for each account.
+    ///
+    /// The registry publishes a number only when it is large enough to mean something. Until
+    /// then the member is absent, and a reader shows nothing for it. That holds for each of
+    /// the five members from here on, each by its own floor. The floors belong to the
+    /// registry, not to this contract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installs_verified: Option<u64>,
+    /// The part of `installs_verified` counted in the last 7 days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installs_verified_7d: Option<u64>,
+    /// Counts sent with no credential. Anyone can send one, so it is not a number of people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installs_anonymous: Option<u64>,
+    /// The part of `installs_anonymous` counted in the last 7 days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installs_anonymous_7d: Option<u64>,
+    /// The registry's one order of the store: a higher number comes first. The registry
+    /// computes it from the counts it holds; a reader sorts by it and never recomputes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub popularity: Option<u64>,
 }
 
 /// Signed store document: the payload of the bundle at

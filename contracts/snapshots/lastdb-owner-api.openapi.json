@@ -1131,6 +1131,41 @@
             "description": "From the signed store document. Absent when the app has no profile there.",
             "type": "string"
           },
+          "installs_anonymous": {
+            "description": "Installs reported with no account. Anyone can send one, so it is not a number of people.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "installs_anonymous_7d": {
+            "description": "The part of `installs_anonymous` counted in the last 7 days.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "installs_verified": {
+            "description": "Accounts that installed the app, from the signed store document: one for each paying\naccount. Absent, as are the three counts below, until the registry publishes them.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "installs_verified_7d": {
+            "description": "The part of `installs_verified` counted in the last 7 days.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "popularity": {
+            "description": "The registry's store order: a higher number comes first. Absent until the registry\npublishes it for the app.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "publisher_account": {
             "type": "string"
           },

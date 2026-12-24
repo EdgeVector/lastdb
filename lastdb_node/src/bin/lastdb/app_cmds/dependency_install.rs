@@ -39,7 +39,8 @@ pub(super) fn install(
     source: &CatalogSource,
 ) -> Result<Vec<host::InstallReceipt>, String> {
     let empty = BTreeMap::new();
-    run_plan(
+    let before = super::install_count::installed_before();
+    let receipts = run_plan(
         home,
         &PlanRequest {
             consent,
@@ -51,7 +52,9 @@ pub(super) fn install(
             flexible_roots: false,
         },
         None,
-    )
+    )?;
+    super::install_count::report_first_installs(home, before.as_ref(), &receipts);
+    Ok(receipts)
 }
 
 pub(super) fn upgrade(

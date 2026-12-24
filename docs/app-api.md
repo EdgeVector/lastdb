@@ -1118,7 +1118,20 @@ manifest without publishing a release, so a category or tag can change between
 releases; it reads only the manifest, needs no running node, and replies with the
 registry's status of the profile (`stored`). The reply of a release publish is
 unchanged: the result of its profile is a note on standard error. `lastdb app
-publish --check` reports the profile as its own step.
+publish --check` reports the profile as its own step. A release published with
+`"audience": "private"` sends no profile: the store shows public apps only.
+
+The first time `lastdb app install` installs an app from the public registry on a
+machine, it sends one install count for the app (`POST /v5/apps/{app_id}/count`,
+body `{"kind": "install"}`), and one for each dependency installed with it. A node
+signed in to a paid LastDB Cloud account sends it under a temporary developer API
+key, and the registry counts the app once for that account. Any other node sends it
+with no credential, and the registry adds it to a separate anonymous total that
+weighs far less. An upgrade, an app that is already installed, a private app, a
+local index and a dev install send nothing, and nothing is sent when usage counts
+are off for the home. The count is sent after the install succeeded; a count that
+fails is dropped. The registry publishes the totals in the signed store document.
+See `docs/privacy.md`.
 
 Every published release requires a signed source tarball (`<= 5 MiB` gzipped,
 `<= 32 MiB` uncompressed). From a clean Git checkout, `lastdb app publish`
@@ -1140,7 +1153,13 @@ stages and activates an unlisted local checkout through the same managed pipelin
 `lastdb app search [query]`. Tokens in the query narrow it, and every token must
 match: `tag:notes`, `category:finance`, `works-with:brain`, `reads:brain/Concept`
 and `publisher:name`. `--sort name` orders the rows by app id instead of by rank
-score. `lastdb app recommend` lists the listed public apps
+score. `--sort popular`, `--sort installs` and `--sort hot` order them by a number of
+the signed store document, highest first: the registry's store order, the installs,
+and the installs of the last 7 days. The registry publishes such a number for an app
+only once it is large enough to mean something; until then the rows have none of
+`installs_verified`, `installs_anonymous`, their `_7d` counts or `popularity`, and
+an app without the number comes after the others, in rank order. Installs order by
+the verified count first: anyone can send an anonymous count, so it only breaks ties. `lastdb app recommend` lists the listed public apps
 that the registry's signed recommendation document relates to the apps installed
 on this machine; it sends nothing about the installed apps.
 

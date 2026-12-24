@@ -67,16 +67,31 @@ pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
                 tags: profile
                     .filter(|row| !row.tags.is_empty())
                     .map(|row| row.tags.clone()),
+                installs_verified: profile.and_then(|row| row.installs_verified),
+                installs_verified_7d: profile.and_then(|row| row.installs_verified_7d),
+                installs_anonymous: profile.and_then(|row| row.installs_anonymous),
+                installs_anonymous_7d: profile.and_then(|row| row.installs_anonymous_7d),
+                popularity: profile.and_then(|row| row.popularity),
             })
         })
         .collect();
+    // A store number the registry has not published sorts last; ties fall back to the rank.
+    // Verified installs come first: anyone can send an anonymous count, so it only breaks ties.
+    let store_number: fn(&AppSearchRowJson) -> Option<(u64, u64)> = match args.sort.as_str() {
+        "popular" => |row: &AppSearchRowJson| row.popularity.map(|n| (n, 0)),
+        "installs" => |row: &AppSearchRowJson| pair(row.installs_verified, row.installs_anonymous),
+        "hot" => {
+            |row: &AppSearchRowJson| pair(row.installs_verified_7d, row.installs_anonymous_7d)
+        }
+        _ => |_: &AppSearchRowJson| None,
+    };
     if args.sort == "name" {
         rows.sort_by(|left, right| left.app_id.cmp(&right.app_id));
     } else {
         rows.sort_by(|left, right| {
-            right
-                .score
-                .cmp(&left.score)
+            store_number(right)
+                .cmp(&store_number(left))
+                .then_with(|| right.score.cmp(&left.score))
                 .then_with(|| left.app_id.cmp(&right.app_id))
         });
     }
@@ -145,6 +160,21 @@ fn matches_profile(
             .as_deref()
             .is_some_and(|id| id.contains(needle))
         || category_name.is_some_and(|name| contains_ci(name, needle))
+}
+
+/// The verified and the anonymous count of a row; nothing when the registry published neither.
+fn pair(verified: Option<u64>, anonymous: Option<u64>) -> Option<(u64, u64)> {
+    (verified.is_some() || anonymous.is_some())
+        .then(|| (verified.unwrap_or(0), anonymous.unwrap_or(0)))
+}
+
+/// The INSTALLS cell: the verified installs, and the anonymous ones after a `+`.
+fn installs_cell(row: &AppSearchRowJson) -> String {
+    match pair(row.installs_verified, row.installs_anonymous) {
+        None => String::new(),
+        Some((verified, 0)) => verified.to_string(),
+        Some((verified, anonymous)) => format!("{verified} (+{anonymous} anonymous)"),
+    }
 }
 
 fn contains_ci(haystack: &str, needle: &str) -> bool {
@@ -220,16 +250,37 @@ fn print_human(rows: &[AppSearchRowJson], env: &str, channel: &str, query: Optio
         .max()
         .unwrap_or(5)
         .max("SCORE".len());
+    let installs_width = rows
+        .iter()
+        .map(|row| installs_cell(row).len())
+        .max()
+        .unwrap_or(0);
+    let installs_width = if installs_width == 0 {
+        0
+    } else {
+        installs_width.max("INSTALLS".len())
+    };
+    let cell = |text: &str| {
+        if installs_width == 0 {
+            String::new()
+        } else {
+            format!("{text:<installs_width$}  ")
+        }
+    };
     println!(
-        "{:<id_width$}  {:<ver_width$}  {:>score_width$}  DESCRIPTION",
-        "APP", "VERSION", "SCORE"
+        "{:<id_width$}  {:<ver_width$}  {:>score_width$}  {}DESCRIPTION",
+        "APP",
+        "VERSION",
+        "SCORE",
+        cell("INSTALLS")
     );
     for row in rows {
         println!(
-            "{:<id_width$}  {:<ver_width$}  {:>score_width$}  {}",
+            "{:<id_width$}  {:<ver_width$}  {:>score_width$}  {}{}",
             row.app_id,
             row.version,
             row.score,
+            cell(&installs_cell(row)),
             clean_summary(row.description.as_deref())
         );
     }

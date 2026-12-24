@@ -15,6 +15,7 @@ LastDB sends anonymous usage counts to LastDB Cloud unless you turn them off
 |---|---|---|---|---|
 | Crash and error reports (Sentry) | `lastdb`, `lastdbd` | **Off** | Find bugs | Leave it off, or `lastdb telemetry off`, `LASTDB_TELEMETRY=0`, `DO_NOT_TRACK=1` |
 | Anonymous usage counts | `lastdb`, `lastdbd` | **On** | Learn which steps of setup and development work | `lastdb telemetry usage off`, `LASTDB_TELEMETRY=off`, `DO_NOT_TRACK=1`. Off automatically when `CI` is set. |
+| App install counts | `lastdb app install` | **On**, with the usage counts | Show in the app store how many people installed an app | The same switches as the anonymous usage counts |
 | Release check and node upgrade | `lastdb upgrade` | On once the service is set up | Fetch the signed release list; install new node versions | Set `auto = "off"` (see below). A manual `lastdb upgrade` always fetches. |
 | App registry reads and app updates | `lastdb app ...` | On when you run it | Find, install and update apps | Do not run `lastdb app`. On macOS, unload the updater job (see below). |
 | Source and download hosts of an app | `lastdb app` commands | When you use them | Fetch app manifests and release archives from GitHub | Do not install apps from those sources |
@@ -151,6 +152,40 @@ developers get stuck. It never holds your data.
   install id. The first `lastdb setup` on a machine prints one line about this.
 
 The code is in `lastdb_node/src/usage.rs` and `contracts/usage_events`.
+
+## App install counts
+
+The first time `lastdb app install` installs an app from the public app registry
+on a machine, it tells the registry that the app was installed
+(`POST /v5/apps/{app_id}/count`). The registry adds one to the app's total. The
+app store shows totals only, and only once a total is large enough to mean
+something.
+
+- **What is sent:** the app id and the word `install`. No install id, no node
+  key, no version, and no list of your other apps. An app that was installed as a
+  dependency is counted the same way.
+- **If you are signed in to LastDB Cloud with a paid account:** the request also
+  carries a temporary developer API key, issued for this one use and revoked
+  straight after. The registry asks LastDB Cloud which account the key belongs
+  to and records that this account installed this app. It does that to count one
+  install for each account, however many machines the account has. **So the
+  registry holds, for a signed-in account, the list of public apps that account
+  installed.** It publishes totals only, never who installed what. Such a count
+  weighs much more in the store than an anonymous one, because it cannot be
+  inflated.
+- **If you are not signed in, or the account is not paid:** the request carries
+  no credential. The registry adds one to an anonymous total and keeps nothing
+  about the sender. As with any request, the registry's web server sees your IP
+  address.
+- **Never sent for:** an upgrade, an app that is already installed, a private
+  app, an app installed from a private list or a local folder, or a dev install.
+- **Turn it off:** the count follows the anonymous usage counts. Any of
+  `lastdb telemetry usage off`, `LASTDB_TELEMETRY=off` or `DO_NOT_TRACK=1` stops
+  it, and it is off when `CI` is set.
+- **It cannot break an install:** the count is sent after the install has
+  succeeded, and a count that fails is dropped.
+
+The code is in `lastdb_node/src/bin/lastdb/app_cmds/install_count.rs`.
 
 ## Crash and error reports (opt-in)
 
