@@ -53,7 +53,11 @@ struct PendingMarks {
     skipped: Vec<String>,
 }
 
-/// Digests from the prior published cut that the new cut no longer names.
+/// File digests from the prior published cut that the new cut no longer names.
+///
+/// The fenced snapshot's manifest blob is never marked: both the cloud relay
+/// and `reference_relay` refuse that digest on `mark_retire`. Ordinary sweep
+/// drops the replaced manifest after the new snapshot is live.
 pub(super) fn obsolete_from_prior(
     prior: &Manifest,
     next: &Manifest,
@@ -62,12 +66,7 @@ pub(super) fn obsolete_from_prior(
     let next_id = app_identity_crypto::hex_lower(&Sha256::digest(&next_manifest));
     let mut keep = BTreeSet::from([next_id]);
     keep.extend(next.files.iter().map(|file| file.blob_id.clone()));
-    let prior_raw = prior.upload_bytes()?;
-    let prior_id = app_identity_crypto::hex_lower(&Sha256::digest(&prior_raw));
     let mut obsolete = Vec::new();
-    if !keep.contains(&prior_id) {
-        obsolete.push(prior_id);
-    }
     for file in &prior.files {
         if !keep.contains(&file.blob_id) {
             obsolete.push(file.blob_id.clone());
