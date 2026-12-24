@@ -10,6 +10,7 @@
 //! - [`registry`]: App registry publish/inspect/withdraw/health and signed list (`/lists/v3`), rank (`/rank/v2`) and recommendation (`/recommend/v1`) documents.
 //! - [`registry_profile`] and [`registry_store`]: the publisher-signed app profile and the signed store document (`/store/v1`).
 //! - [`registry_count`]: the install count a node sends for a listed app.
+//! - [`registry_rating`]: the star rating an account gives a listed app.
 //! - [`node_release`]: Signed node release list (`/node/v2/{channel}/{target}.json`).
 //! - [`route`]: Every HTTP route as a marker type in [`route::ROUTES`]; OpenAPI paths come from that table.
 //!   Includes `POST /v5/usage` (body [`usage_events::UsageEvent`]).
@@ -60,6 +61,7 @@ pub mod registry_count;
 mod registry_health;
 pub mod registry_profile;
 mod registry_rank;
+pub mod registry_rating;
 mod registry_recommend;
 mod registry_revocation;
 mod registry_rotation;

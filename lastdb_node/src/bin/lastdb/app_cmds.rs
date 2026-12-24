@@ -58,6 +58,8 @@ mod revoke;
 mod rotate_key;
 #[path = "app_cmds/skills.rs"]
 pub(super) mod skills;
+#[path = "app_cmds/rate.rs"]
+mod rate;
 #[path = "app_cmds/withdraw.rs"]
 mod withdraw;
 
@@ -295,6 +297,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             advisor::recommend(&args)
         }
         AppCommand::Skills { .. } => unreachable!("skills dispatch before node app commands"),
+        AppCommand::Rate(args) => rate::run(&home, &args),
         AppCommand::Withdraw(args) => withdraw::run(&home, &args),
         AppCommand::Revoke(args) => revoke::run(&home, &args),
         AppCommand::RotateKey(args) => rotate_key::run(&home, &args),

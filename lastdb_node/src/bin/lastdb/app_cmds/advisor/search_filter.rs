@@ -1,6 +1,7 @@
 //! The query of `lastdb app search`: free text plus tokens that narrow it.
 //!
-//! `tag:notes` and `category:finance` read the signed store document. `works-with:brain`,
+//! `tag:notes`, `category:finance` and `rating:4.5` (a mean rating of at least 4.5) read the
+//! signed store document. `works-with:brain`,
 //! `reads:brain/Concept` and `publisher:name` read the signed app list. Every token must
 //! match; the words that are not tokens are the free text.
 
@@ -20,6 +21,8 @@ pub(super) struct Query {
     works_with: Vec<String>,
     reads: Vec<String>,
     publishers: Vec<String>,
+    /// The lowest mean rating, in hundredths of a star.
+    min_rating: Option<u64>,
 }
 
 impl Query {
@@ -35,6 +38,9 @@ impl Query {
                 Some(("works-with", value)) => query.works_with.push(value.to_owned()),
                 Some(("reads", value)) => query.reads.push(value.to_owned()),
                 Some(("publisher", value)) => query.publishers.push(value.to_owned()),
+                Some(("rating", value)) if parse_rating(value).is_some() => {
+                    query.min_rating = parse_rating(value);
+                }
                 _ => words.push(lower),
             }
         }
@@ -46,7 +52,7 @@ impl Query {
 
     /// Whether a token needs the signed store document.
     pub(super) fn needs_store(&self) -> bool {
-        !self.tags.is_empty() || !self.categories.is_empty()
+        !self.tags.is_empty() || !self.categories.is_empty() || self.min_rating.is_some()
     }
 
     /// Whether `entry` passes every token. `store` is the app's store row, when it has one.
@@ -58,7 +64,14 @@ impl Query {
     ) -> bool {
         let tags = store.map_or(&[][..], |row| row.tags.as_slice());
         let category = store.and_then(|row| row.category.as_deref());
+        let mean = store
+            .and_then(|row| row.stars.as_deref())
+            .and_then(star_mean)
+            .map(|(mean, _)| mean);
         self.tags.iter().all(|tag| tags.contains(tag))
+            && self
+                .min_rating
+                .is_none_or(|least| mean.is_some_and(|mean| mean >= least))
             && self
                 .categories
                 .iter()
@@ -73,6 +86,36 @@ impl Query {
                     || source_owner(&entry.source).is_some_and(|owner| owner == *publisher)
             })
     }
+}
+
+/// The mean of five star counts (1 star to 5 stars) in hundredths of a star, and the number
+/// of ratings. Nothing when there is no rating.
+pub(super) fn star_mean(stars: &[u64]) -> Option<(u64, u64)> {
+    let count = stars.iter().fold(0u64, |sum, n| sum.saturating_add(*n));
+    if stars.len() != 5 || count == 0 {
+        return None;
+    }
+    let total = stars
+        .iter()
+        .zip(1u64..)
+        .fold(0u64, |sum, (n, value)| sum.saturating_add(n.saturating_mul(value)));
+    Some((total.saturating_mul(100) / count, count))
+}
+
+/// `4`, `4.5` or `4.25`, with an optional `+`, as hundredths of a star from 1 to 5.
+fn parse_rating(value: &str) -> Option<u64> {
+    let value = value.strip_suffix('+').unwrap_or(value);
+    let (whole, part) = value.split_once('.').unwrap_or((value, ""));
+    if part.len() > 2 || !part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let part = if part.is_empty() {
+        0
+    } else {
+        format!("{part:0<2}").parse::<u64>().ok()?
+    };
+    let hundredths = whole.parse::<u64>().ok()?.checked_mul(100)?.checked_add(part)?;
+    (100..=500).contains(&hundredths).then_some(hundredths)
 }
 
 /// App id to the ids of the apps it depends on, for every listed app.

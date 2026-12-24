@@ -103,6 +103,17 @@ pub(crate) struct OwnerAppArgs {
 }
 
 #[derive(Args, Debug)]
+pub(crate) struct RateAppArgs {
+    /// An app installed on this node from the public registry.
+    pub app_id: String,
+    /// From 1 (worst) to 5 (best).
+    #[arg(value_parser = clap::value_parser!(u8).range(1..=5))]
+    pub stars: u8,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub(crate) struct WithdrawAppArgs {
     /// Owned app whose releases should stop being eligible for this interface.
     pub app_id: String,
@@ -261,6 +272,9 @@ pub(crate) enum AppCommand {
     Search(AppSearchArgs),
     /// Recommend public apps that go with the apps installed on this machine.
     Recommend(AppRecommendArgs),
+    /// Rate an installed app from 1 to 5 stars with this node's LastDB Cloud account. One rating
+    /// for each account; a later one replaces it. The store publishes totals only.
+    Rate(RateAppArgs),
     /// Discover and read an app's versioned agent instructions.
     Skills {
         #[command(subcommand)]

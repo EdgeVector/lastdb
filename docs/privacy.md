@@ -16,6 +16,7 @@ LastDB sends anonymous usage counts to LastDB Cloud unless you turn them off
 | Crash and error reports (Sentry) | `lastdb`, `lastdbd` | **Off** | Find bugs | Leave it off, or `lastdb telemetry off`, `LASTDB_TELEMETRY=0`, `DO_NOT_TRACK=1` |
 | Anonymous usage counts | `lastdb`, `lastdbd` | **On** | Learn which steps of setup and development work | `lastdb telemetry usage off`, `LASTDB_TELEMETRY=off`, `DO_NOT_TRACK=1`. Off automatically when `CI` is set. |
 | App install counts | `lastdb app install` | **On**, with the usage counts | Show in the app store how many people installed an app | The same switches as the anonymous usage counts |
+| App ratings | `lastdb app rate` | Only when you run it | Show in the app store how an app is rated | Do not run `lastdb app rate` |
 | Release check and node upgrade | `lastdb upgrade` | On once the service is set up | Fetch the signed release list; install new node versions | Set `auto = "off"` (see below). A manual `lastdb upgrade` always fetches. |
 | App registry reads and app updates | `lastdb app ...` | On when you run it | Find, install and update apps | Do not run `lastdb app`. On macOS, unload the updater job (see below). |
 | Source and download hosts of an app | `lastdb app` commands | When you use them | Fetch app manifests and release archives from GitHub | Do not install apps from those sources |
@@ -186,6 +187,28 @@ something.
   succeeded, and a count that fails is dropped.
 
 The code is in `lastdb_node/src/bin/lastdb/app_cmds/install_count.rs`.
+
+## App ratings
+
+`lastdb app rate <app> <1-5>` sends your rating of an installed app to the app
+registry (`POST /v5/apps/{app_id}/ratings`). Nothing is sent unless you run the
+command.
+
+- **Who can rate:** a node that is signed in to LastDB Cloud with a paid account
+  (or an App Registry alpha grant), for an app it installed from the public
+  registry. The command refuses an app that is not installed on the node.
+- **What is sent:** the app id, the number of stars, the installed version of
+  the app, the time, and a temporary developer API key, issued for this one use
+  and revoked straight after. No node key and no list of your other apps.
+- **What the registry keeps:** one rating for each account and app. A later
+  rating replaces the earlier one. **So the registry holds, for your account,
+  which public apps you rated and how.**
+- **What is published:** for each app, how many ratings it has at each star
+  value, and only once it has enough ratings to mean something. Never who gave
+  which rating.
+- **The account that owns an app cannot rate it.**
+
+The code is in `lastdb_node/src/bin/lastdb/app_cmds/rate.rs`.
 
 ## Crash and error reports (opt-in)
 
