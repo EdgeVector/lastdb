@@ -29,12 +29,6 @@ pub struct AppPublishJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub private_list_path: Option<String>,
-    /// `stored` once the registry holds the app profile of this manifest (display name,
-    /// category, tags and skills).
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub profile: Option<String>,
 }
 
 /// `lastdb app withdraw --json`.

@@ -1115,7 +1115,10 @@ and publishes it in the signed store document (`/store/v1`). The profile is not 
 of a release: a node never reads it to install an app, and an older node ignores the
 two manifest members. `lastdb app publish --profile-only` sends the profile of the
 manifest without publishing a release, so a category or tag can change between
-releases. `lastdb app publish --check` reports the profile as its own step.
+releases; it reads only the manifest, needs no running node, and replies with the
+registry's status of the profile (`stored`). The reply of a release publish is
+unchanged: the result of its profile is a note on standard error. `lastdb app
+publish --check` reports the profile as its own step.
 
 Every published release requires a signed source tarball (`<= 5 MiB` gzipped,
 `<= 32 MiB` uncompressed). From a clean Git checkout, `lastdb app publish`

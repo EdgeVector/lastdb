@@ -501,10 +501,6 @@
             "description": "The private list path, when the registry environment is not a known one.",
             "type": "string"
           },
-          "profile": {
-            "description": "`stored` once the registry holds the app profile of this manifest (display name,\ncategory, tags and skills).",
-            "type": "string"
-          },
           "status": {
             "type": "string"
           }

@@ -206,12 +206,12 @@ pub(super) fn send_plan(
         audience: None,
         index: None,
         private_list_path: None,
-        profile: None,
     };
     let note = if out.status == "listed" {
         // The release is listed. A profile the registry does not take is reported, not fatal.
+        // The reply is unchanged: deployed readers decode it with a closed schema.
         match send_profile() {
-            Ok(status) => out.profile = Some(status),
+            Ok(status) => eprintln!("note: app profile {status}"),
             Err(error) => eprintln!(
                 "note: the app profile was not stored ({error}); send it again with \
                  `lastdb app publish --profile-only`"

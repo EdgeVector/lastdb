@@ -165,6 +165,7 @@ pub(super) fn send(
 
 /// `lastdb app publish --profile-only`: read the manifest, sign its profile and send it.
 /// No release statement is built, so this needs no running node and no clean checkout.
+/// The reply carries the registry's status of the profile (`stored`).
 pub(super) fn publish_only(home: &Path, input: &PublishArgs) -> Result<AppPublishJson, String> {
     let profile = from_manifest_file(&input.manifest)?;
     let stored = if let Some((ci, source)) =
@@ -197,10 +198,9 @@ pub(super) fn publish_only(home: &Path, input: &PublishArgs) -> Result<AppPublis
         })?
     };
     Ok(AppPublishJson {
-        status: "profile".to_owned(),
+        status: stored,
         audience: None,
         index: None,
         private_list_path: None,
-        profile: Some(stored),
     })
 }
