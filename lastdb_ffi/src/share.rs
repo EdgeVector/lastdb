@@ -39,6 +39,17 @@ pub struct SignedGrant {
 
 #[uniffi::export]
 impl Node {
+    /// Explicit, identity-bound registration on the LastDB Cloud relay this node was opened
+    /// against. The account's plan decides what it may do, as for any other node.
+    ///
+    /// # Errors
+    ///
+    /// The relay is not a LastDB Cloud origin, a different connection, or a registration
+    /// failure.
+    pub fn connect_cloud(&self) -> Result<(), FfiError> {
+        self.inner.connect_cloud().map_err(FfiError::node)
+    }
+
     /// Explicit, identity-bound registration on the configured DEV relay.
     ///
     /// # Errors

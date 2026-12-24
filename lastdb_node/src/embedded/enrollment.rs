@@ -1,4 +1,4 @@
-//! Explicit DEV enrollment of an embedded node. Keep the credential inside the home.
+//! Explicit enrollment of an embedded node on LastDB Cloud. Keep the credential inside the home.
 use super::Node;
 use crate::cloud::{self, CLOUD_CREDENTIALS_FILE};
 use crate::offline_home::Directory;
@@ -7,18 +7,35 @@ use lastdb_cloud_api::scalar::AccountId;
 use std::sync::Arc;
 
 impl Node {
-    /// Register once, only on a node explicitly opened against the configured DEV origin.
-    /// An existing connection must already belong to this identity and environment.
+    /// Register once on the LastDB Cloud environment this node was explicitly opened against.
+    /// This is the registration the `lastdb` command makes: the account is this identity,
+    /// and what the account may do follows its plan. An existing connection must already
+    /// belong to this identity and environment.
+    ///
+    /// # Errors
+    ///
+    /// The relay is not a LastDB Cloud origin, mismatched credentials, registration or
+    /// publication failure.
+    pub fn connect_cloud(&self) -> Result<(), String> {
+        let env =
+            cloud_environment(self.relay_url()).ok_or("open the node with a LastDB Cloud relay")?;
+        self.connect(env)
+    }
+
+    /// [`Self::connect_cloud`], only on a node explicitly opened against the configured DEV
+    /// origin.
     ///
     /// # Errors
     ///
     /// Invalid configuration, mismatched credentials, registration or publication failure.
     pub fn connect_dev(&self) -> Result<(), String> {
-        let env = Environment::Dev;
-        let url = cloud_api_url_for(env);
-        if url.is_empty() || self.relay_url() != Some(url) || !url.starts_with("https://") {
+        if cloud_environment(self.relay_url()) != Some(Environment::Dev) {
             return Err("open the node with the configured DEV relay".into());
         }
+        self.connect(Environment::Dev)
+    }
+
+    fn connect(&self, env: Environment) -> Result<(), String> {
         let guard = self.write_host();
         let host = guard.as_ref().ok_or("the node is closed")?;
         let account =
@@ -26,7 +43,7 @@ impl Node {
         if let Some(saved) = cloud::load_verified_cloud_credentials(&host.home)? {
             return match saved.connection {
                 Some(connection) if saved.env == env && connection.account_id == account => Ok(()),
-                _ => Err("the existing connection does not match this DEV identity".into()),
+                _ => Err("the existing connection does not match this identity".into()),
             };
         }
         let directory = Directory::open(&host.home).map_err(|e| e.to_string())?;
@@ -43,6 +60,14 @@ impl Node {
             .publish(CLOUD_CREDENTIALS_FILE, None, &bytes)
             .map_err(|_| "registered but could not save the connection".to_owned())
     }
+}
+
+/// The LastDB Cloud environment whose API origin is exactly `relay`. HTTPS only.
+pub(super) fn cloud_environment(relay: Option<&str>) -> Option<Environment> {
+    let relay = relay.filter(|url| url.starts_with("https://"))?;
+    [Environment::Prod, Environment::Dev]
+        .into_iter()
+        .find(|env| cloud_api_url_for(*env) == relay)
 }
 
 fn registration_device(directory: &Directory) -> Result<String, String> {
