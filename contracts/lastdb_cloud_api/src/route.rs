@@ -40,6 +40,9 @@ pub enum Auth {
     None,
     /// `Authorization: Bearer` account or developer API key.
     Bearer,
+    /// The route answers with or without `Authorization: Bearer`. The route says what the
+    /// credential adds.
+    OptionalBearer,
 }
 
 /// How a route carries its request.

@@ -153,6 +153,9 @@ fn operation(route: &RouteInfo) -> Value {
         Auth::Bearer => {
             op.insert("security".to_owned(), json!([{ "bearerAuth": [] }]));
         }
+        Auth::OptionalBearer => {
+            op.insert("security".to_owned(), json!([{}, { "bearerAuth": [] }]));
+        }
         Auth::None => {}
     }
     let mut parameters: Vec<Value> = route.path_params.iter().map(path_param).collect();

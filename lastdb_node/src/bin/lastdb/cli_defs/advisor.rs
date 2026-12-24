@@ -30,8 +30,11 @@ pub(crate) struct AppSearchArgs {
     /// tags, schemas, or extensions. Tokens narrow it: `tag:notes`, `category:finance`,
     /// `works-with:brain`, `reads:brain/Concept`, `publisher:name`.
     pub query: Option<String>,
-    /// Order of the rows: `rank` (the signed registry rank score, highest first) or `name` (app id).
-    #[arg(long, value_parser = ["rank", "name"], default_value = "rank")]
+    /// Order of the rows: `rank` (the signed registry rank score, highest first), `name` (app
+    /// id), or a number of the signed store document, highest first: `popular` (the registry's
+    /// store order), `installs`, or `hot` (installs of the last 7 days). An app whose number
+    /// the registry has not published yet comes after the others, in rank order.
+    #[arg(long, value_parser = ["rank", "name", "popular", "installs", "hot"], default_value = "rank")]
     pub sort: String,
     /// Print structured JSON instead of a human-readable table.
     #[arg(long)]

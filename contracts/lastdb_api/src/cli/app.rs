@@ -152,6 +152,23 @@ pub struct AppSearchRowJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
     pub tags: Option<Vec<String>>,
+    /// Installs of the app from the signed store document: its verified and anonymous counts
+    /// together. Absent until the registry publishes counts for the app.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
+    pub installs: Option<u64>,
+    /// The part of `installs` counted in the last 7 days. Absent until the registry publishes it.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
+    pub installs_7d: Option<u64>,
+    /// The registry's store order: a higher number comes first. Absent until the registry
+    /// publishes it for the app.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
+    pub popularity: Option<u64>,
 }
 
 /// `lastdb app recommend --json`: listed public apps that go with the installed apps, highest

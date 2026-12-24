@@ -32,6 +32,7 @@ use crate::registry::{
     REGISTRY_SIGNED_RANK_PATH_TEMPLATE, REGISTRY_SIGNED_RECOMMEND_PATH_TEMPLATE,
     REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE,
 };
+use crate::registry_count::{AppCountRequest, AppCountResponse, REGISTRY_APP_COUNT_PATH_TEMPLATE};
 use crate::registry_profile::{
     PublishProfileRequest, PublishProfileResponse, REGISTRY_APP_PROFILE_PATH_TEMPLATE,
 };
@@ -139,6 +140,11 @@ cloud_routes! {
         responses ["200": "App profile stored" => ResponseBody::Json("PublishProfileResponse"), "400": "Invalid app profile request, unknown category, or malformed tag" => ERR, "401": "Rejected developer API key" => ERR, "403": "Paid subscription or publisher scope required" => ERR, "404": "App not found or not owned by caller" => ERR, "409": "Stale publisher key" => ERR, "413": "Request exceeds the registry limit" => ERR, "503": "Registry service unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Publish the exact bytes of a signed app profile statement";
+    RegistryCountRoute: Post REGISTRY_APP_COUNT_PATH_TEMPLATE, "registryCount",
+        Json(AppCountRequest) => AppCountResponse, auth OptionalBearer, path_params [APP_ID],
+        responses ["200": "Event counted" => ResponseBody::Json("AppCountResponse"), "400": "Invalid count request" => ERR, "401": "Rejected developer API key" => ERR, "404": "App not on a public list" => ERR, "413": "Request exceeds the registry limit" => ERR, "429": "Too many requests" => ERR, "503": "Registry service unavailable" => ERR],
+        contract_only false, mailbox_origin false,
+        "Count one first install of a listed public app; a developer API key makes it a verified count, once for the account";
     RegistryInspectRoute: Get REGISTRY_APP_PATH_TEMPLATE, "registryInspect",
         None(NoRequest) => OwnerAppResponse, auth Bearer, path_params [APP_ID],
         responses ["200": "Owner app metadata and interfaces" => ResponseBody::Json("OwnerAppResponse"), "400": "Invalid app ID" => ERR, "401": "Rejected developer API key" => ERR, "403": "Publisher scope required" => ERR, "404": "App not found or not owned by caller" => ERR, "503": "Registry service unavailable" => ERR],

@@ -207,12 +207,21 @@ pub(super) fn send_plan(
         index: None,
         private_list_path: None,
     };
+    // The store shows public apps only, so a private app sends no profile.
+    let private = matches!(
+        plan.payload
+            .audience
+            .as_deref()
+            .map(lastdb_cloud_api::registry_tarball::TarballAudience::try_from),
+        Some(Ok(lastdb_cloud_api::registry_tarball::TarballAudience::Private))
+    );
     let note = if out.status == "listed" {
         // The release is listed. A profile the registry does not take is reported, not fatal.
         // The reply is unchanged: deployed readers decode it with a closed schema.
-        match send_profile() {
-            Ok(status) => eprintln!("note: app profile {status}"),
-            Err(error) => eprintln!(
+        match (!private).then(send_profile) {
+            None => {}
+            Some(Ok(status)) => eprintln!("note: app profile {status}"),
+            Some(Err(error)) => eprintln!(
                 "note: the app profile was not stored ({error}); send it again with \
                  `lastdb app publish --profile-only`"
             ),

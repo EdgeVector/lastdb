@@ -18,6 +18,8 @@ mod dependency_resolve;
 mod dev_install;
 #[path = "app_cmds/install_command.rs"]
 mod install_command;
+#[path = "app_cmds/install_count.rs"]
+mod install_count;
 #[path = "app_cmds/install_consent.rs"]
 mod install_consent;
 #[path = "app_cmds/install_policy.rs"]
