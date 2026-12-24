@@ -131,10 +131,8 @@ pub(super) async fn upload_and_name(
     let head = super::snapshot_staging::append_after_marks(
         ctx,
         client,
-        opts.streams,
-        opts.existing_snap_seq,
+        &opts,
         list,
-        opts.first,
         (blob_id.as_str(), length),
         through,
     )

@@ -83,17 +83,22 @@ pub(super) fn obsolete_from_prior(
 pub(super) async fn append_after_marks(
     ctx: &Ctx<'_>,
     client: &RelayClient,
-    streams: &[RelayStream],
-    prior_seq: u64,
+    opts: &super::snapshot_upload::UploadOpts<'_>,
     next: &Manifest,
-    first: bool,
     manifest: (&str, u64),
     through: &[SnapshotThrough],
 ) -> Result<mutation_log::StreamHead, String> {
-    let pending = mark_before_append(ctx, client, streams, prior_seq, next).await?;
-    let head =
-        super::snapshot_entry::append_snapshot(ctx, client, first, manifest, prior_seq, through)
-            .await?;
+    let pending =
+        mark_before_append(ctx, client, opts.streams, opts.existing_snap_seq, next).await?;
+    let head = super::snapshot_entry::append_snapshot(
+        ctx,
+        client,
+        opts.first,
+        manifest,
+        opts.existing_snap_seq,
+        through,
+    )
+    .await?;
     commit_retired(ctx, client, pending).await?;
     Ok(head)
 }
