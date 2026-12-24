@@ -24,12 +24,14 @@ fn component_schemas() -> Map<String, Value> {
     let _ = generator.subschema_for::<crate::node_release::Release>();
     let _ = generator.subschema_for::<crate::node_release::Binary>();
     let _ = generator.subschema_for::<crate::node_release::Rollout>();
-    // The payloads of the signed list, rank, recommendation and health envelopes, and the signed
+    // The payloads of the signed list, rank, recommendation, store and health envelopes, and the signed
     // statements. No route serves them bare; a reader decodes them from the base64 member that carries them.
     let _ = generator.subschema_for::<crate::registry::VersionedInterfaceListDoc>();
     let _ = generator.subschema_for::<crate::registry::RankDocumentDto>();
     let _ = generator.subschema_for::<crate::registry::RecommendDocumentDto>();
     let _ = generator.subschema_for::<crate::registry::HealthDocumentDto>();
+    let _ = generator.subschema_for::<crate::registry_store::StoreDocumentDto>();
+    let _ = generator.subschema_for::<crate::registry_profile::AppProfileStatement>();
     let _ = generator.subschema_for::<crate::registry::AppReleaseStatement>();
     let _ = generator.subschema_for::<crate::registry::AppKeyRotationStatement>();
     // What `lastdb app list --json` prints: a list as a reader holds it after verification.

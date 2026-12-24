@@ -384,12 +384,14 @@ pub struct VersionedInterfaceListDoc {
 
 /// Atomic signed object; `payload` is base64 of the exact signed bytes: an app list
 /// (`releases.signed.json`), a rank document (`rank.signed.json`), a recommendation document
-/// (`recommend.signed.json`) or a health document (`health.signed.json`).
+/// (`recommend.signed.json`), a store document (`store.signed.json`) or a health document
+/// (`health.signed.json`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct SignedInterfaceListEnvelope {
     /// Base64 of the exact bytes of a [`VersionedInterfaceListDoc`], a [`RankDocumentDto`], a
-    /// [`RecommendDocumentDto`] or a [`HealthDocumentDto`].
+    /// [`RecommendDocumentDto`], a [`HealthDocumentDto`] or a
+    /// [`crate::registry_store::StoreDocumentDto`].
     pub payload: String,
     pub signature: IndexSignatureEnvelope,
 }

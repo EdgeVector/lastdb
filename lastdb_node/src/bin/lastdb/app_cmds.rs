@@ -40,6 +40,8 @@ mod publish_key;
 mod publish_links;
 #[path = "app_cmds/publish_plan.rs"]
 mod publish_plan;
+#[path = "app_cmds/publish_profile.rs"]
+mod publish_profile;
 #[path = "app_cmds/publish_preview.rs"]
 mod publish_preview;
 #[path = "app_cmds/publish_tarball.rs"]
@@ -270,6 +272,11 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             // A parser reads a pipe, so a pipe keeps the JSON it always got.
             let table = table || (!json && std::io::IsTerminal::is_terminal(&std::io::stdout()));
             lifecycle::status_apps(&home, app_id.as_deref(), check, table.then_some(!offline))
+        }
+        AppCommand::Publish(args)
+            if args.profile_only && (args.check || args.dry_run || args.prepare.is_some()) =>
+        {
+            Err("--profile-only cannot be used with --prepare, --dry-run or --check".into())
         }
         AppCommand::Publish(args) if args.check => publish_check::run(&home, &args),
         AppCommand::Publish(args) if args.dry_run => publish_preview::run(&home, &args),

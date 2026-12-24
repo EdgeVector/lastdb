@@ -480,6 +480,10 @@
         "additionalProperties": true,
         "description": "What a person sees about an app.",
         "properties": {
+          "category": {
+            "description": "The store category: one id from the category list of the app registry. `lastdb app\npublish` sends it in the app profile, and the registry refuses an id it does not list.\nA node does not read it.",
+            "type": "string"
+          },
           "description": {
             "type": "string"
           },
@@ -488,6 +492,13 @@
           },
           "homepage_url": {
             "type": "string"
+          },
+          "tags": {
+            "description": "Up to 5 store tags, each 1 to 24 lower-case letters, digits or `-`. `lastdb app\npublish` sends them in the app profile. A node does not read them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [

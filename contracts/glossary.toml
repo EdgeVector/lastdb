@@ -396,6 +396,11 @@ name = "publisher"
 reason = "The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it."
 
 [[exception]]
+path = "lastdb_node/src/bin/lastdb/app_cmds/advisor/search_filter.rs"
+name = "publisher"
+reason = "The `publisher:` token of `lastdb app search` names the App Registry publisher: the account or source owner that signs an app listing. It is not the owner of a database."
+
+[[exception]]
 path = "contracts/lastdb_api/src/schema_parts.rs"
 name = "order"
 reason = "The sort direction of an ordered field (`ascending` or `descending`): a data word, not a time."

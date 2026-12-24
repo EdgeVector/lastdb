@@ -5,7 +5,9 @@
   "audience": "public",
   "metadata": {
     "display_name": "Example Notes",
-    "description": "Minimal LastDB app manifest shape for publishers."
+    "description": "Minimal LastDB app manifest shape for publishers.",
+    "category": "productivity",
+    "tags": ["notes"]
   },
   "dependencies": {},
   "access": {

@@ -192,7 +192,7 @@ def load_cloud_contract():
     objects = {}
     paths = {}
     signed = {"nodeList", "nodeListSig", "registrySignedReleaseList", "registrySignedRank",
-              "registrySignedRecommend", "registrySignedHealth"}
+              "registrySignedRecommend", "registrySignedStore", "registrySignedHealth"}
     for path, methods in document["paths"].items():
         for method, operation in methods.items():
             name = operation.get("operationId")
@@ -214,7 +214,8 @@ def load_cloud_contract():
     # covers (`label ‖ 0x00 ‖ SHA-256(bytes)`). Scripts take it from here, never write it.
     kinds = {}
     for name in ("VersionedInterfaceListDoc", "RankDocumentDto", "RecommendDocumentDto",
-                 "HealthDocumentDto", "NodeList", "AppReleaseStatement", "AppKeyRotationStatement"):
+                 "StoreDocumentDto", "HealthDocumentDto", "NodeList", "AppReleaseStatement",
+                 "AppProfileStatement", "AppKeyRotationStatement"):
         kind = ((document["components"]["schemas"].get(name) or {}).get("properties") or {}).get("kind") or {}
         if not isinstance(kind.get("const"), str):
             fail(name, "a signed document must state its kind as a const")

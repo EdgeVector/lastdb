@@ -1105,6 +1105,21 @@ than the raw private URL. `lastdb app show <app>` reads `GET /v5/apps/<app>` for
 the owner, refreshes the saved locator, and displays the list URL (or omits the
 raw URL with `--save`).
 
+`lastdb app publish` also sends the app profile: how the app appears in the store.
+The profile comes from the manifest alone: `metadata.display_name`, the optional
+`metadata.category` (one category id of the registry, for example `productivity`),
+the optional `metadata.tags` (at most 5, each 1 to 24 lower-case letters, digits or
+`-`) and the name and description of each entry of `skills`. The publisher key signs
+it under the label `app.profile`, and the registry keeps the newest one for the app
+and publishes it in the signed store document (`/store/v1`). The profile is not part
+of a release: a node never reads it to install an app, and an older node ignores the
+two manifest members. `lastdb app publish --profile-only` sends the profile of the
+manifest without publishing a release, so a category or tag can change between
+releases; it reads only the manifest, needs no running node, and replies with the
+registry's status of the profile (`stored`). The reply of a release publish is
+unchanged: the result of its profile is a note on standard error. `lastdb app
+publish --check` reports the profile as its own step.
+
 Every published release requires a signed source tarball (`<= 5 MiB` gzipped,
 `<= 32 MiB` uncompressed). From a clean Git checkout, `lastdb app publish`
 automatically runs `git archive --format=tar.gz <HEAD>`, computes
@@ -1122,13 +1137,17 @@ teammate machines without GitHub credentials and external developers need zero
 AWS or S3 setup. Before publishing, `lastdb app install --from-checkout <dir>`
 stages and activates an unlisted local checkout through the same managed pipeline
 (`trust: "local-checkout"`). Public catalogue listings can be browsed with
-`lastdb app search [query]`. `lastdb app recommend` lists the listed public apps
+`lastdb app search [query]`. Tokens in the query narrow it, and every token must
+match: `tag:notes`, `category:finance`, `works-with:brain`, `reads:brain/Concept`
+and `publisher:name`. `--sort name` orders the rows by app id instead of by rank
+score. `lastdb app recommend` lists the listed public apps
 that the registry's signed recommendation document relates to the apps installed
 on this machine; it sends nothing about the installed apps.
 
 For local `app search`, `app recommend` and `app review` on DEV, set `LASTDB_REGISTRY_INDEX`
 to an absolute directory path. Place the signed objects (`releases.signed.json`,
-`rank.signed.json` and, for `app recommend`, `recommend.signed.json`) under
+`rank.signed.json`, for `app recommend`, `recommend.signed.json`, and for the store
+tokens of `app search`, `store.signed.json`) under
 `<channel>/api/<app-api-version>/` and the signed list's source archives
 under `tarballs/<app_id>/<sha>.tar.gz`. The CLI verifies the DEV profile's
 pinned list key and uses only local archives. PROD always uses its HTTPS

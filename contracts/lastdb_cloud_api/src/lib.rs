@@ -8,6 +8,7 @@
 //! - [`auth`]: signed device registration, payments status/checkout/portal, developer API keys, earnings, bill credits, and Stripe Connect cash payouts.
 //! - [`mailbox`]: Encrypted mailbox upload; paid accounts upload objects, and one invite voucher pays for a single 64 KiB request.
 //! - [`registry`]: App registry publish/inspect/withdraw/health and signed list (`/lists/v3`), rank (`/rank/v2`) and recommendation (`/recommend/v1`) documents.
+//! - [`registry_profile`] and [`registry_store`]: the publisher-signed app profile and the signed store document (`/store/v1`).
 //! - [`node_release`]: Signed node release list (`/node/v2/{channel}/{target}.json`).
 //! - [`route`]: Every HTTP route as a marker type in [`route::ROUTES`]; OpenAPI paths come from that table.
 //!   Includes `POST /v5/usage` (body [`usage_events::UsageEvent`]).
@@ -55,11 +56,13 @@ pub mod node_release;
 pub mod openapi;
 pub mod registry;
 mod registry_health;
+pub mod registry_profile;
 mod registry_rank;
 mod registry_recommend;
 mod registry_revocation;
 mod registry_rotation;
 mod registry_statements;
+pub mod registry_store;
 pub mod registry_tarball;
 mod registry_verified;
 pub mod route;
