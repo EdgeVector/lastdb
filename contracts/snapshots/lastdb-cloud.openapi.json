@@ -117,6 +117,60 @@
         ],
         "type": "object"
       },
+      "AppRatingResponse": {
+        "description": "2xx response body for `POST /v5/apps/{app_id}/ratings`.",
+        "properties": {
+          "status": {
+            "description": "[`RATING_STATUS_STORED`]. It does not say whether the rating replaced an earlier one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "AppRatingStatement": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v5/apps/{app_id}/ratings`: what one account says about one app.\nIt is not signed; the developer API key of the request names the account.",
+        "properties": {
+          "app_id": {
+            "description": "The rated app. It must equal the `app_id` of the path.",
+            "type": "string"
+          },
+          "app_version": {
+            "description": "The version of the app that the rating account has installed.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "const": "app.rating",
+            "description": "[`KIND_APP_RATING`].",
+            "type": "string"
+          },
+          "rated_at": {
+            "description": "When the account gave the rating, as an RFC 3339 time.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "stars": {
+            "description": "From [`MIN_STARS`] to [`MAX_STARS`].",
+            "maximum": 5,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "app_id",
+          "stars",
+          "app_version",
+          "rated_at"
+        ],
+        "type": "object"
+      },
       "AppReleaseStatement": {
         "description": "What a publisher signs for one app release. Every member is signed, `description`\nincluded. `kind` is [`APP_RELEASE_KIND`].",
         "properties": {
@@ -2036,7 +2090,7 @@
         "type": "object"
       },
       "StoreAppDto": {
-        "description": "One app row inside [`StoreDocumentDto`]: the app's newest profile and its install counts.",
+        "description": "One app row inside [`StoreDocumentDto`]: the app's newest profile, its install counts and\nits ratings.",
         "properties": {
           "app_id": {
             "type": "string"
@@ -2072,7 +2126,7 @@
             ]
           },
           "installs_verified": {
-            "description": "Accounts that installed the app and sent a verified count: one for each account.\n\nThe registry publishes a number only when it is large enough to mean something. Until\nthen the member is absent, and a reader shows nothing for it. That holds for each of\nthe five members from here on, each by its own floor. The floors belong to the\nregistry, not to this contract.",
+            "description": "Accounts that installed the app and sent a verified count: one for each account.\n\nThe registry publishes a number only when it is large enough to mean something. Until\nthen the member is absent, and a reader shows nothing for it. That holds for each of\nthe six members from here on, each by its own floor. The floors belong to the\nregistry, not to this contract.",
             "minimum": 0,
             "type": [
               "integer",
@@ -2101,6 +2155,19 @@
             },
             "maxItems": 32,
             "type": "array"
+          },
+          "stars": {
+            "description": "The number of ratings at each star value: five numbers, from 1 star to 5 stars. One\nrating for each account (`registry_rating`). The store never says which account\ngave which rating.",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 5,
+            "minItems": 5,
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "tags": {
             "items": {
@@ -5965,6 +6032,140 @@
           }
         ],
         "summary": "Publish the exact bytes of a signed app profile statement"
+      }
+    },
+    "/v5/apps/{app_id}/ratings": {
+      "post": {
+        "operationId": "registryRate",
+        "parameters": [
+          {
+            "description": "Lowercase app identifier",
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppRatingStatement"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppRatingResponse"
+                }
+              }
+            },
+            "description": "Rating stored"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid rating"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected developer API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "The account owns the app"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "App not on a public list"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Request exceeds the registry limit"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Rate a listed public app from 1 to 5 stars; one rating for each account, and a later one replaces it"
       }
     },
     "/v5/apps/{app_id}/releases": {

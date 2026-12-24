@@ -8,7 +8,7 @@ use lastdb_cloud_api::registry::{Dependencies, InterfaceSchemaSet};
 use lastdb_cloud_api::registry_store::{StoreAppDto, StoreDocumentDto};
 
 use super::registry::{resolve_environment, RegistryClient};
-use super::search_filter::{dependency_map, Query};
+use super::search_filter::{dependency_map, star_mean, Query};
 use super::store_doc;
 use crate::cli_defs::AppSearchArgs;
 
@@ -72,6 +72,7 @@ pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
                 installs_anonymous: profile.and_then(|row| row.installs_anonymous),
                 installs_anonymous_7d: profile.and_then(|row| row.installs_anonymous_7d),
                 popularity: profile.and_then(|row| row.popularity),
+                stars: profile.and_then(|row| row.stars.clone()),
             })
         })
         .collect();
@@ -79,6 +80,7 @@ pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
     // Verified installs come first: anyone can send an anonymous count, so it only breaks ties.
     let store_number: fn(&AppSearchRowJson) -> Option<(u64, u64)> = match args.sort.as_str() {
         "popular" => |row: &AppSearchRowJson| row.popularity.map(|n| (n, 0)),
+        "rating" => |row: &AppSearchRowJson| row.stars.as_deref().and_then(star_mean),
         "installs" => |row: &AppSearchRowJson| pair(row.installs_verified, row.installs_anonymous),
         "hot" => {
             |row: &AppSearchRowJson| pair(row.installs_verified_7d, row.installs_anonymous_7d)
@@ -177,6 +179,34 @@ fn installs_cell(row: &AppSearchRowJson) -> String {
     }
 }
 
+/// The RATING cell: the mean to one decimal place, and the number of ratings.
+fn rating_cell(row: &AppSearchRowJson) -> String {
+    match row.stars.as_deref().and_then(star_mean) {
+        None => String::new(),
+        Some((mean, count)) => {
+            let tenths = (mean + 5) / 10;
+            format!("{}.{} ({count})", tenths / 10, tenths % 10)
+        }
+    }
+}
+
+/// The width of an optional column: 0 when no row has a value for it.
+fn column_width(rows: &[AppSearchRowJson], cell: fn(&AppSearchRowJson) -> String, title: &str) -> usize {
+    match rows.iter().map(|row| cell(row).len()).max().unwrap_or(0) {
+        0 => 0,
+        width => width.max(title.len()),
+    }
+}
+
+/// A cell of an optional column, or nothing when the column is not shown.
+fn padded(text: &str, width: usize) -> String {
+    if width == 0 {
+        String::new()
+    } else {
+        format!("{text:<width$}  ")
+    }
+}
+
 fn contains_ci(haystack: &str, needle: &str) -> bool {
     haystack.to_ascii_lowercase().contains(needle)
 }
@@ -250,37 +280,24 @@ fn print_human(rows: &[AppSearchRowJson], env: &str, channel: &str, query: Optio
         .max()
         .unwrap_or(5)
         .max("SCORE".len());
-    let installs_width = rows
-        .iter()
-        .map(|row| installs_cell(row).len())
-        .max()
-        .unwrap_or(0);
-    let installs_width = if installs_width == 0 {
-        0
-    } else {
-        installs_width.max("INSTALLS".len())
-    };
-    let cell = |text: &str| {
-        if installs_width == 0 {
-            String::new()
-        } else {
-            format!("{text:<installs_width$}  ")
-        }
-    };
+    let rating_width = column_width(rows, rating_cell, "RATING");
+    let installs_width = column_width(rows, installs_cell, "INSTALLS");
     println!(
-        "{:<id_width$}  {:<ver_width$}  {:>score_width$}  {}DESCRIPTION",
+        "{:<id_width$}  {:<ver_width$}  {:>score_width$}  {}{}DESCRIPTION",
         "APP",
         "VERSION",
         "SCORE",
-        cell("INSTALLS")
+        padded("RATING", rating_width),
+        padded("INSTALLS", installs_width)
     );
     for row in rows {
         println!(
-            "{:<id_width$}  {:<ver_width$}  {:>score_width$}  {}{}",
+            "{:<id_width$}  {:<ver_width$}  {:>score_width$}  {}{}{}",
             row.app_id,
             row.version,
             row.score,
-            cell(&installs_cell(row)),
+            padded(&rating_cell(row), rating_width),
+            padded(&installs_cell(row), installs_width),
             clean_summary(row.description.as_deref())
         );
     }

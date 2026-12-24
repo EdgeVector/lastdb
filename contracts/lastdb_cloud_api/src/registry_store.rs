@@ -64,7 +64,8 @@ pub struct StoreCategoryDto {
     pub name: String,
 }
 
-/// One app row inside [`StoreDocumentDto`]: the app's newest profile and its install counts.
+/// One app row inside [`StoreDocumentDto`]: the app's newest profile, its install counts and
+/// its ratings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct StoreAppDto {
@@ -85,7 +86,7 @@ pub struct StoreAppDto {
     ///
     /// The registry publishes a number only when it is large enough to mean something. Until
     /// then the member is absent, and a reader shows nothing for it. That holds for each of
-    /// the five members from here on, each by its own floor. The floors belong to the
+    /// the six members from here on, each by its own floor. The floors belong to the
     /// registry, not to this contract.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installs_verified: Option<u64>,
@@ -102,6 +103,12 @@ pub struct StoreAppDto {
     /// computes it from the counts it holds; a reader sorts by it and never recomputes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub popularity: Option<u64>,
+    /// The number of ratings at each star value: five numbers, from 1 star to 5 stars. One
+    /// rating for each account (`registry_rating`). The store never says which account
+    /// gave which rating.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(extend("minItems" = 5, "maxItems" = 5)))]
+    pub stars: Option<Vec<u64>>,
 }
 
 /// Signed store document: the payload of the bundle at

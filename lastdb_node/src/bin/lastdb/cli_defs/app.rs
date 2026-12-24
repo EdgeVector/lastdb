@@ -1,7 +1,7 @@
 //! App subcommands for the `lastdb` CLI.
 
 use super::relations::LinkedArg as _;
-use super::{AppNewArgs, AppRecommendArgs, AppReviewArgs, AppSearchArgs};
+use super::{AppNewArgs, AppRecommendArgs, AppReviewArgs, AppSearchArgs, RateAppArgs};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
@@ -261,6 +261,9 @@ pub(crate) enum AppCommand {
     Search(AppSearchArgs),
     /// Recommend public apps that go with the apps installed on this machine.
     Recommend(AppRecommendArgs),
+    /// Rate an installed app from 1 to 5 stars with this node's LastDB Cloud account. One rating
+    /// for each account; a later one replaces it. The store publishes totals only.
+    Rate(RateAppArgs),
     /// Discover and read an app's versioned agent instructions.
     Skills {
         #[command(subcommand)]

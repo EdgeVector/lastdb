@@ -1151,15 +1151,21 @@ AWS or S3 setup. Before publishing, `lastdb app install --from-checkout <dir>`
 stages and activates an unlisted local checkout through the same managed pipeline
 (`trust: "local-checkout"`). Public catalogue listings can be browsed with
 `lastdb app search [query]`. Tokens in the query narrow it, and every token must
-match: `tag:notes`, `category:finance`, `works-with:brain`, `reads:brain/Concept`
-and `publisher:name`. `--sort name` orders the rows by app id instead of by rank
-score. `--sort popular`, `--sort installs` and `--sort hot` order them by a number of
-the signed store document, highest first: the registry's store order, the installs,
-and the installs of the last 7 days. The registry publishes such a number for an app
+match: `tag:notes`, `category:finance`, `works-with:brain`, `reads:brain/Concept`,
+`publisher:name` and `rating:4.5` (a mean rating of at least 4.5). `--sort name` orders the rows by app id instead of by rank
+score. `--sort popular`, `--sort rating`, `--sort installs` and `--sort hot` order them by a
+number of the signed store document, highest first: the registry's store order, the mean
+rating (then the number of ratings), the installs, and the installs of the last 7 days. The registry publishes such a number for an app
 only once it is large enough to mean something; until then the rows have none of
-`installs_verified`, `installs_anonymous`, their `_7d` counts or `popularity`, and
+`installs_verified`, `installs_anonymous`, their `_7d` counts, `popularity` or `stars`
+(the number of ratings at each star value, from 1 star to 5 stars), and
 an app without the number comes after the others, in rank order. Installs order by
-the verified count first: anyone can send an anonymous count, so it only breaks ties. `lastdb app recommend` lists the listed public apps
+the verified count first: anyone can send an anonymous count, so it only breaks ties.
+`lastdb app rate <app> <1-5>` rates an app that is installed on this node from the public
+registry (`POST /v5/apps/{app_id}/ratings`, body `AppRatingStatement`). It needs a node that
+is signed in to LastDB Cloud with a paid account, sends a temporary developer API key as a
+publish does, and stores one rating for each account and app; a later rating replaces the
+earlier one, and the account that owns the app cannot rate it. `lastdb app recommend` lists the listed public apps
 that the registry's signed recommendation document relates to the apps installed
 on this machine; it sends nothing about the installed apps.
 

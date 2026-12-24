@@ -56,6 +56,20 @@ pub struct AppWithdrawJson {
     pub status: String,
 }
 
+/// `lastdb app rate --json`: the rating the registry stored for this node's account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct AppRateJson {
+    pub app_id: String,
+    /// The installed version that was rated.
+    pub app_version: String,
+    pub environment: String,
+    /// From 1 to 5.
+    pub stars: u8,
+    pub status: String,
+}
+
 /// `lastdb app revoke --json`: the first signed statement and every channel it was sent to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -179,6 +193,12 @@ pub struct AppSearchRowJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub popularity: Option<u64>,
+    /// The number of ratings at each star value, from 1 star to 5 stars. Absent until the
+    /// registry publishes the ratings of the app.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<u64>"))]
+    pub stars: Option<Vec<u64>>,
 }
 
 /// `lastdb app recommend --json`: listed public apps that go with the installed apps, highest
@@ -226,6 +246,7 @@ pub struct AppRecommendReasonJson {
 pub(crate) fn register_schemas(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<AppPublishJson>();
     let _ = generator.subschema_for::<AppWithdrawJson>();
+    let _ = generator.subschema_for::<AppRateJson>();
     let _ = generator.subschema_for::<AppRevokeJson>();
     let _ = generator.subschema_for::<AppRotateKeyJson>();
     let _ = generator.subschema_for::<AppSearchJson>();
