@@ -128,20 +128,14 @@ pub(super) async fn upload_and_name(
         opts: &opts,
     };
     let (before_files, before_bytes) = verify_named(ctx, client, cut, &named).await?;
-    super::snapshot_staging::mark_before_append(
+    let head = super::snapshot_staging::append_after_marks(
         ctx,
         client,
         opts.streams,
         opts.existing_snap_seq,
         list,
-    )
-    .await?;
-    let head = super::snapshot_entry::append_snapshot(
-        ctx,
-        client,
         opts.first,
         (blob_id.as_str(), length),
-        opts.existing_snap_seq,
         through,
     )
     .await?;

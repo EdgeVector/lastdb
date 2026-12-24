@@ -15,8 +15,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use mutation_log::SnapshotThrough;
 use relay_protocol::snapshot_staging::{
-    MarkRetire, Request as StagingRequest, Staging, MARK_BATCH,
+    MarkRetire, MarkRetireAnswer, Request as StagingRequest, Staging, MARK_BATCH,
 };
 use relay_protocol::{ErrorCode, StreamPosition, MAX_DROP_HEADS};
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,8 @@ use crate::profile::private_fs as disk;
 
 /// Sidecar beside `snapshot-last.json` (not a store file).
 const RETIRED_FILE: &str = "snapshot-staging-retired.json";
+/// Compact JSON of 4,097 hex digests is about 275 KiB; keep a margin above that.
+const RETIRED_LIMIT: usize = 512 * 1024;
 const ACCOUNT_FULL: &str = "account storage is full: the new snapshot's live total still exceeds the quota; the previous snapshot is unchanged";
 const STAGING_BUSY: &str = "snapshot staging is busy on the relay (another stage is open or still draining); the previous snapshot is unchanged";
 
@@ -42,6 +45,12 @@ struct RetiredFile {
     /// Snapshot seq that was current when these digests were marked (the one replaced).
     prior_seq: u64,
     digests: Vec<String>,
+}
+
+struct PendingMarks {
+    prior_seq: u64,
+    confirmed: Vec<String>,
+    skipped: Vec<String>,
 }
 
 /// Digests from the prior published cut that the new cut no longer names.
@@ -69,25 +78,50 @@ pub(super) fn obsolete_from_prior(
     Ok(obsolete)
 }
 
-/// Mark obsolete recovery digests in batches of at most 25 before the signed Snapshot append.
-pub(super) async fn mark_before_append(
+/// Mark obsolete recovery objects, append the signed Snapshot, then persist only
+/// confirmed retirements. The sidecar is written after append succeeds.
+pub(super) async fn append_after_marks(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     streams: &[RelayStream],
     prior_seq: u64,
     next: &Manifest,
-) -> Result<(), String> {
+    first: bool,
+    manifest: (&str, u64),
+    through: &[SnapshotThrough],
+) -> Result<mutation_log::StreamHead, String> {
+    let pending = mark_before_append(ctx, client, streams, prior_seq, next).await?;
+    let head =
+        super::snapshot_entry::append_snapshot(ctx, client, first, manifest, prior_seq, through)
+            .await?;
+    commit_retired(ctx, client, pending).await?;
+    Ok(head)
+}
+
+/// Mark obsolete recovery digests in batches of at most 25 before the signed Snapshot append.
+async fn mark_before_append(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    streams: &[RelayStream],
+    prior_seq: u64,
+    next: &Manifest,
+) -> Result<PendingMarks, String> {
+    let empty = PendingMarks {
+        prior_seq,
+        confirmed: Vec::new(),
+        skipped: Vec::new(),
+    };
     if !staging_enabled() || prior_seq == 0 || !client.uses_hosted_log_put() {
-        return Ok(());
+        return Ok(empty);
     }
     let Some(last) = snapshot_state::load_last(&ctx.host.home, &ctx.database_id)?
         .filter(|last| last.report.seq == prior_seq)
     else {
-        return Ok(());
+        return Ok(empty);
     };
     let digests = obsolete_from_prior(&last.manifest, next)?;
     if digests.is_empty() {
-        return Ok(());
+        return Ok(empty);
     }
     let book = super::cited::grant_book(&ctx.store).await?;
     let fence_members =
@@ -103,18 +137,25 @@ pub(super) async fn mark_before_append(
         stream: ctx.snapshot_device_hex.clone(),
         seq: prior_seq,
     };
-    let mut marked = Vec::new();
+    let mut confirmed = Vec::new();
+    let mut skipped = Vec::new();
     for chunk in digests.chunks(MARK_BATCH.min(DROP_BATCH)) {
-        match mark_batch(client, &ctx.database_id, &snapshot, &heads, chunk).await {
-            Ok(batch) => marked.extend(batch),
-            Err(MarkError::RouteMissing) => return Ok(()),
+        match mark_chunk(client, &ctx.database_id, &snapshot, &heads, chunk).await {
+            Ok((marked, skipped_chunk)) => {
+                confirmed.extend(marked);
+                skipped.extend(skipped_chunk);
+            }
+            Err(MarkError::RouteMissing) => return Ok(empty),
             Err(MarkError::Busy) => return Err(STAGING_BUSY.into()),
             Err(MarkError::Quota) => return Err(ACCOUNT_FULL.into()),
             Err(MarkError::Other(message)) => return Err(message),
         }
     }
-    remember_retired(ctx, prior_seq, &marked)?;
-    Ok(())
+    Ok(PendingMarks {
+        prior_seq,
+        confirmed,
+        skipped,
+    })
 }
 
 enum MarkError {
@@ -124,15 +165,46 @@ enum MarkError {
     Other(String),
 }
 
+async fn mark_chunk(
+    client: &RelayClient,
+    database_id: &str,
+    snapshot: &StreamPosition,
+    heads: &[HeadAt],
+    blob_id: &[String],
+) -> Result<(Vec<String>, Vec<String>), MarkError> {
+    let answer = mark_batch(client, database_id, snapshot, heads, blob_id).await?;
+    if answer.skipped == 0 && answer.marked as usize == blob_id.len() {
+        return Ok((blob_id.to_vec(), Vec::new()));
+    }
+    let mut confirmed = Vec::new();
+    let mut skipped = Vec::new();
+    for digest in blob_id {
+        let one = mark_batch(
+            client,
+            database_id,
+            snapshot,
+            heads,
+            std::slice::from_ref(digest),
+        )
+        .await?;
+        if one.marked == 1 {
+            confirmed.push(digest.clone());
+        } else {
+            skipped.push(digest.clone());
+        }
+    }
+    Ok((confirmed, skipped))
+}
+
 async fn mark_batch(
     client: &RelayClient,
     database_id: &str,
     snapshot: &StreamPosition,
     heads: &[HeadAt],
     blob_id: &[String],
-) -> Result<Vec<String>, MarkError> {
+) -> Result<MarkRetireAnswer, MarkError> {
     if blob_id.is_empty() {
-        return Ok(Vec::new());
+        return Ok(MarkRetireAnswer::default());
     }
     let request = StagingRequest::mark_retire(
         database_id.to_owned(),
@@ -143,7 +215,7 @@ async fn mark_batch(
         },
     );
     match client.call_tracked::<Staging>(&request).await {
-        Ok((_answer, _)) => Ok(blob_id.to_vec()),
+        Ok((answer, _)) => Ok(answer),
         Err(error) if is_mark_route_missing(&error) => Err(MarkError::RouteMissing),
         Err(error) if is_staging_conflict(&error) => Err(MarkError::Busy),
         Err(error) if is_quota_bytes(&error) => Err(MarkError::Quota),
@@ -153,6 +225,25 @@ async fn mark_batch(
         )),
         Err(error) => Err(MarkError::Other(error.message)),
     }
+}
+
+async fn commit_retired(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    pending: PendingMarks,
+) -> Result<(), String> {
+    let mut confirmed = pending.confirmed;
+    if !pending.skipped.is_empty() {
+        // Already-marked retries are skipped by the relay and still listed until drain.
+        if let Ok(listed) = client.blob_list(&ctx.database_id).await {
+            for digest in pending.skipped {
+                if listed.contains_key(&digest) {
+                    confirmed.push(digest);
+                }
+            }
+        }
+    }
+    remember_retired(ctx, pending.prior_seq, &confirmed)
 }
 
 fn heads_moved(error: &CallError) -> bool {
@@ -194,6 +285,9 @@ fn remember_retired(ctx: &Ctx<'_>, prior_seq: u64, digests: &[String]) -> Result
     known.digests.sort();
     known.digests.dedup();
     let bytes = serde_json::to_vec(&known).map_err(|_| "cannot encode staging retire list")?;
+    if bytes.len() > RETIRED_LIMIT {
+        return Err("staging retire list exceeds the local bound".into());
+    }
     disk::write_private(
         &snapshot_state::file_of(&ctx.host.home, &ctx.database_id, RETIRED_FILE),
         &bytes,
@@ -204,7 +298,7 @@ fn remember_retired(ctx: &Ctx<'_>, prior_seq: u64, digests: &[String]) -> Result
 fn load_retired(home: &Path, database_id: &str) -> Result<Option<RetiredFile>, String> {
     let path = snapshot_state::file_of(home, database_id, RETIRED_FILE);
     let Some(bytes) =
-        disk::read_limited(&path, 256 * 1024).map_err(|_| "cannot read staging retire list")?
+        disk::read_limited(&path, RETIRED_LIMIT).map_err(|_| "cannot read staging retire list")?
     else {
         return Ok(None);
     };
@@ -212,12 +306,17 @@ fn load_retired(home: &Path, database_id: &str) -> Result<Option<RetiredFile>, S
 }
 
 /// Digests whose usage was settled at the staging swap; ordinary `blob/drop` must not release again.
-pub(super) fn exclude_from_sweep(home: &Path, database_id: &str, digests: &mut Vec<String>) {
-    let Ok(Some(retired)) = load_retired(home, database_id) else {
-        return;
+pub(super) fn exclude_from_sweep(
+    home: &Path,
+    database_id: &str,
+    digests: &mut Vec<String>,
+) -> Result<(), String> {
+    let Some(retired) = load_retired(home, database_id)? else {
+        return Ok(());
     };
     let skip: BTreeSet<_> = retired.digests.into_iter().collect();
     digests.retain(|digest| !skip.contains(digest));
+    Ok(())
 }
 
 /// Drop local retire tracking once the relay no longer lists those digests (post-grace drain).
@@ -225,18 +324,19 @@ pub(super) fn clear_if_drained(
     home: &Path,
     database_id: &str,
     listed: &std::collections::BTreeMap<String, u64>,
-) {
-    let Ok(Some(retired)) = load_retired(home, database_id) else {
-        return;
+) -> Result<(), String> {
+    let Some(retired) = load_retired(home, database_id)? else {
+        return Ok(());
     };
     if retired
         .digests
         .iter()
         .any(|digest| listed.contains_key(digest))
     {
-        return;
+        return Ok(());
     }
-    let _ = disk::remove_private(&snapshot_state::file_of(home, database_id, RETIRED_FILE));
+    disk::remove_private(&snapshot_state::file_of(home, database_id, RETIRED_FILE))
+        .map_err(|_| "cannot clear staging retire list".into())
 }
 
 /// Map a relay append refusal into a snapshot error that leaves the prior cut intact.

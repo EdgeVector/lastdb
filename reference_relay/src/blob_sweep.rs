@@ -45,6 +45,7 @@ pub(crate) async fn blob_list(
     req.check()?;
     let mut listed = {
         let _blob_guard = state.blob_lock.lock().await;
+        blob_staging::drain_replaced(&state, &req.database_id).await?;
         state.store.blobs_of(&req.database_id).await?
     };
     if let Some(after) = req.after.as_deref() {
@@ -129,6 +130,10 @@ pub(crate) async fn blob_drop(
     }
     let (mut dropped, mut released, mut absent) = (0u64, 0u64, 0u64);
     for digest in &req.blob_id {
+        if blob_staging::is_marked(&state, &req.database_id, digest).await? {
+            absent += 1;
+            continue;
+        }
         match state.store.drop_blob(&req.database_id, digest).await? {
             Some(bytes) => {
                 dropped += 1;
