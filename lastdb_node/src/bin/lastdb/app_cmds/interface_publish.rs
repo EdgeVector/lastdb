@@ -308,6 +308,10 @@ pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), 
         }
         return Ok(());
     }
+    if input.profile_only {
+        print_pretty_json(&super::publish_profile::publish_only(home, input)?);
+        return Ok(());
+    }
     let plan = plan_publish(home, input, &mut Steps::default())?;
     let (response, private_note) = match &plan.key {
         PlanKey::Ci(ci, source) => {
@@ -339,7 +343,7 @@ pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), 
             println!("{line}");
         }
     }
-    (response.status == "listed" || input.profile_only)
+    (response.status == "listed")
         .then_some(())
         .ok_or_else(|| "registry did not list the app".into())
 }

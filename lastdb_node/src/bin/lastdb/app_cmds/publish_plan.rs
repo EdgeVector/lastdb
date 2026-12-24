@@ -97,7 +97,7 @@ pub(super) fn plan_publish<'a>(
         let profile = profile_step(input, steps)?;
         steps.step(
             "publisher_key",
-            publish_key::check_ci_key_scope(&statement, &ci_key),
+            publish_key::check_ci_key_scope(statement.app_id.as_str(), &ci_key),
             |_| {
                 format!(
                     "delegated CI key for publisher {}, scope {}",
@@ -167,7 +167,7 @@ pub(super) fn plan_publish<'a>(
 }
 
 /// The registry writes: upload the tarball, post the listing, record where it lives, then
-/// store the app profile. With `--profile-only`, only the profile is sent.
+/// store the app profile.
 pub(super) fn send_plan(
     plan: &PublishPlan<'_>,
     api_key: &str,
@@ -183,16 +183,6 @@ pub(super) fn send_plan(
             signer,
         )
     };
-    if plan.input.profile_only {
-        let out = AppPublishJson {
-            status: "profile".to_owned(),
-            audience: None,
-            index: None,
-            private_list_path: None,
-            profile: Some(send_profile()?),
-        };
-        return Ok((out, None));
-    }
     publish_tarball::upload_source_tarball(
         &plan.input.manifest,
         &plan.target,

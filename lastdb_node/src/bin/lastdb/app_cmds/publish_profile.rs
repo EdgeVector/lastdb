@@ -4,10 +4,13 @@
 //! with the key that signs the release, and stored by the registry for the app. It is not part
 //! of a release, so a node never needs it to install the app.
 
-use super::publish_credentials::{self, RegistryTarget};
+use super::publish_credentials::{self, RegistryAuth, RegistryTarget};
+use super::publish_key;
 use super::publish_tarball::TarballSigner;
+use super::PublishArgs;
 use app_identity_crypto::{canonicalize, sign_labeled};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use lastdb_api::cli::app::AppPublishJson;
 use lastdb_api::local::AppManifest;
 use lastdb_cloud_api::registry_profile::{
     valid_profile_token, AppProfileStatement, ProfileSkillDto, PublishProfileRequest,
@@ -158,4 +161,50 @@ pub(super) fn send(
         "app profile",
         post(&target.url, api_key, key_source, &app_id, &request),
     )
+}
+
+/// `lastdb app publish --profile-only`: read the manifest, sign its profile and send it.
+/// No release statement is built, so this needs no running node and no clean checkout.
+pub(super) fn publish_only(home: &Path, input: &PublishArgs) -> Result<AppPublishJson, String> {
+    let profile = from_manifest_file(&input.manifest)?;
+    let stored = match publish_key::load_publish_key(input.publish_key.as_deref())? {
+        Some((ci, source)) => {
+            let target = publish_key::ci_registry_target(input, &ci)?;
+            publish_key::check_ci_key_scope(&profile.app_id, &ci)?;
+            let signer = TarballSigner {
+                publisher_key: &ci.publisher_key,
+                signing_key: &ci.delegate_signing_key,
+                delegation: Some(&ci.delegation),
+            };
+            send(profile, &target, ci.api_key.as_str(), source, &signer)?
+        }
+        None => {
+            let auth = RegistryAuth {
+                env: input.env.as_deref(),
+                api_key: input.api_key.as_deref(),
+                registry_url: input.registry_url.as_deref(),
+            };
+            let target = publish_credentials::resolve_target(home, &auth)?;
+            let key = publish_credentials::publisher_signing_key(home, input.key_file.as_deref())?;
+            let publisher_key = BASE64.encode(key.verifying_key().as_bytes());
+            let signer = TarballSigner {
+                publisher_key: &publisher_key,
+                signing_key: &key,
+                delegation: None,
+            };
+            publish_credentials::with_registry_credential(
+                home,
+                &auth,
+                &target,
+                |api_key, source| send(profile, &target, api_key, source, &signer),
+            )?
+        }
+    };
+    Ok(AppPublishJson {
+        status: "profile".to_owned(),
+        audience: None,
+        index: None,
+        private_list_path: None,
+        profile: Some(stored),
+    })
 }

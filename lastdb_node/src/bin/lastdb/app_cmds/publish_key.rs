@@ -212,12 +212,8 @@ pub(super) fn ci_registry_target(
 }
 
 /// A key scoped to one app cannot publish another.
-pub(super) fn check_ci_key_scope(
-    payload: &lastdb_cloud_api::registry::AppReleaseStatement,
-    ci_key: &ParsedPublishKey,
-) -> Result<(), String> {
+pub(super) fn check_ci_key_scope(app_id: &str, ci_key: &ParsedPublishKey) -> Result<(), String> {
     if let Some(scoped) = ci_key.delegation.app_id.as_deref() {
-        let app_id = payload.app_id.as_str();
         if app_id != scoped {
             return Err(format!(
                 "CI publish key is scoped to app '{scoped}' and cannot publish '{app_id}'"
