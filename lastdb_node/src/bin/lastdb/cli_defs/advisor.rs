@@ -1,4 +1,4 @@
-//! Schema review, registry search, recommendation and scaffold arguments for `lastdb app`.
+//! Schema review, registry search, recommendation, rating and scaffold arguments for `lastdb app`.
 
 use clap::Args;
 use std::path::PathBuf;
@@ -53,6 +53,17 @@ pub(crate) struct AppRecommendArgs {
     pub json: bool,
     #[command(flatten)]
     pub registry: AdvisorRegistryArgs,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct RateAppArgs {
+    /// An app installed on this node from the public registry.
+    pub app_id: String,
+    /// From 1 (worst) to 5 (best).
+    #[arg(value_parser = clap::value_parser!(u8).range(1..=5))]
+    pub stars: u8,
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]

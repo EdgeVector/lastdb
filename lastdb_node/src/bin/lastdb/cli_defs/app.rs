@@ -1,7 +1,7 @@
 //! App subcommands for the `lastdb` CLI.
 
 use super::relations::LinkedArg as _;
-use super::{AppNewArgs, AppRecommendArgs, AppReviewArgs, AppSearchArgs};
+use super::{AppNewArgs, AppRecommendArgs, AppReviewArgs, AppSearchArgs, RateAppArgs};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
@@ -98,17 +98,6 @@ pub(crate) struct OwnerAppArgs {
     /// Save the private list locator locally (0600) and omit the raw private list URL from stdout.
     #[arg(long)]
     pub save: bool,
-    #[arg(long)]
-    pub json: bool,
-}
-
-#[derive(Args, Debug)]
-pub(crate) struct RateAppArgs {
-    /// An app installed on this node from the public registry.
-    pub app_id: String,
-    /// From 1 (worst) to 5 (best).
-    #[arg(value_parser = clap::value_parser!(u8).range(1..=5))]
-    pub stars: u8,
     #[arg(long)]
     pub json: bool,
 }

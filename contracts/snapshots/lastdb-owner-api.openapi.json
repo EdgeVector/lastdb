@@ -510,6 +510,40 @@
         ],
         "type": "object"
       },
+      "AppRateJson": {
+        "additionalProperties": true,
+        "description": "`lastdb app rate --json`: the rating the registry stored for this node's account.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "description": "The installed version that was rated.",
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "stars": {
+            "description": "From 1 to 5.",
+            "format": "int64",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "app_version",
+          "environment",
+          "stars",
+          "status"
+        ],
+        "type": "object"
+      },
       "AppRecommendJson": {
         "additionalProperties": true,
         "description": "`lastdb app recommend --json`: listed public apps that go with the installed apps, highest\nscore first.",
@@ -1187,6 +1221,16 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          },
+          "stars": {
+            "description": "The number of ratings at each star value, from 1 star to 5 stars. Absent until the\nregistry publishes the ratings of the app.",
+            "items": {
+              "format": "int64",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
           },
           "tags": {
             "description": "The store tags. Absent when the app has none.",
