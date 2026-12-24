@@ -32,7 +32,7 @@ const MARKS_FILE: &str = "retire-marks.json";
 #[serde(deny_unknown_fields)]
 struct RetireMarks {
     snapshot_stream: String,
-    snapshot_seq: u64,
+    seq: u64,
     digests: Vec<String>,
     retire_bytes: u64,
 }
@@ -127,7 +127,7 @@ async fn persist_marks(
     state: &AppState,
     database_id: &str,
     snapshot_stream: &str,
-    snapshot_seq: u64,
+    seq: u64,
     blob_id: &[String],
 ) -> ApiResult<MarkRetireAnswer> {
     let held: BTreeMap<_, _> = state
@@ -140,11 +140,11 @@ async fn persist_marks(
         .await?
         .unwrap_or(RetireMarks {
             snapshot_stream: snapshot_stream.to_owned(),
-            snapshot_seq,
+            seq,
             digests: Vec::new(),
             retire_bytes: 0,
         });
-    if known.snapshot_seq != snapshot_seq || known.snapshot_stream != snapshot_stream {
+    if known.seq != seq || known.snapshot_stream != snapshot_stream {
         return Err(ApiError::conflict("snapshot.staging"));
     }
     let already: BTreeSet<_> = known.digests.iter().cloned().collect();
@@ -204,7 +204,7 @@ pub(crate) async fn drain_replaced(state: &AppState, database_id: &str) -> ApiRe
     let Some(current) = state.store.heads.head_seq(database_id, &owner, &stream) else {
         return Ok(());
     };
-    if current <= marks.snapshot_seq {
+    if current <= marks.seq {
         return Ok(());
     }
     for digest in &marks.digests {
