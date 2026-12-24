@@ -1,6 +1,34 @@
 {
   "components": {
     "schemas": {
+      "AppCountRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v5/apps/{app_id}/count`. It names the event and nothing else: no\nnode key, no install id and no version.",
+        "properties": {
+          "kind": {
+            "const": "install",
+            "description": "What happened: [`COUNT_KIND_INSTALL`].",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "AppCountResponse": {
+        "description": "2xx response body for `POST /v5/apps/{app_id}/count`.",
+        "properties": {
+          "status": {
+            "description": "[`COUNT_STATUS_COUNTED`]. It does not say whether the count was new for the account.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
       "AppKeyRotationStatement": {
         "description": "What the old and the new root publisher key both sign to move an app to the new key.\n\n`version` counts the rotations of one app: the first is 1, and each next one is one more\nthan the last. A reader keeps the rotation with the highest version it can verify.",
         "properties": {
@@ -2008,7 +2036,7 @@
         "type": "object"
       },
       "StoreAppDto": {
-        "description": "One app row inside [`StoreDocumentDto`]: the app's newest profile.",
+        "description": "One app row inside [`StoreDocumentDto`]: the app's newest profile and its install counts.",
         "properties": {
           "app_id": {
             "type": "string"
@@ -2024,6 +2052,46 @@
             "description": "Absent when the app has no profile.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "installs_anonymous": {
+            "description": "Counts sent with no credential. Anyone can send one, so it is not a number of people.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "installs_anonymous_7d": {
+            "description": "The part of `installs_anonymous` counted in the last 7 days.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "installs_verified": {
+            "description": "Accounts that installed the app and sent a verified count: one for each account.\n\nThe registry publishes a number only when it is large enough to mean something. Until\nthen the member is absent, and a reader shows nothing for it. That holds for each of\nthe five members from here on, each by its own floor. The floors belong to the\nregistry, not to this contract.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "installs_verified_7d": {
+            "description": "The part of `installs_verified` counted in the last 7 days.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "popularity": {
+            "description": "The registry's one order of the store: a higher number comes first. The registry\ncomputes it from the counts it holds; a reader sorts by it and never recomputes it.",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -5514,6 +5582,131 @@
           }
         ],
         "summary": "Inspect owned app metadata, private list prefix, and published interfaces"
+      }
+    },
+    "/v5/apps/{app_id}/count": {
+      "post": {
+        "operationId": "registryCount",
+        "parameters": [
+          {
+            "description": "Lowercase app identifier",
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppCountRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppCountResponse"
+                }
+              }
+            },
+            "description": "Event counted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid count request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected developer API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "App not on a public list"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Request exceeds the registry limit"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "The wait before a retry, in whole seconds: retry_after_ms rounded up.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Count one first install of a listed public app; a developer API key makes it a verified count, once for the account"
       }
     },
     "/v5/apps/{app_id}/key-rotations": {

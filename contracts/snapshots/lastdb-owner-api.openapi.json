@@ -1131,6 +1131,27 @@
             "description": "From the signed store document. Absent when the app has no profile there.",
             "type": "string"
           },
+          "installs": {
+            "description": "Installs of the app from the signed store document: its verified and anonymous counts\ntogether. Absent until the registry publishes counts for the app.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "installs_7d": {
+            "description": "The part of `installs` counted in the last 7 days. Absent until the registry publishes it.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "popularity": {
+            "description": "The registry's store order: a higher number comes first. Absent until the registry\npublishes it for the app.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "publisher_account": {
             "type": "string"
           },
