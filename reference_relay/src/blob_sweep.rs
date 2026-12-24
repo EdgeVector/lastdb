@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{Extension, State};
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use mutation_log::{DatabaseId, Operation, SignedEntry};
 use relay_protocol::{
@@ -22,6 +23,7 @@ use relay_protocol::{
 use tokio::fs;
 
 use crate::auth::Caller;
+use crate::blob_staging;
 use crate::error::{ApiError, ApiResult};
 use crate::gate;
 use crate::handlers::{parse_verified, AppState};
@@ -80,7 +82,10 @@ pub(crate) async fn blob_drop(
     State(state): State<Arc<AppState>>,
     Extension(verified): Extension<Caller>,
     body: Bytes,
-) -> ApiResult<Json<BlobDropAnswer>> {
+) -> Result<Response, ApiError> {
+    if let Some(staged) = blob_staging::try_mark_retire(&state, &verified, &body).await {
+        return staged;
+    }
     let req = parse_verified::<BlobDrop>(&verified, &body)?;
     let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
     let writer = verified.signer.to_hex();
@@ -136,10 +141,11 @@ pub(crate) async fn blob_drop(
         dropped,
         released_bytes: released,
         absent,
-    }))
+    })
+    .into_response())
 }
 
-fn collect_fence_tokens<'a>(
+pub(crate) fn collect_fence_tokens<'a>(
     store: &Store,
     req: &'a BlobDropRequest,
     writer: &str,

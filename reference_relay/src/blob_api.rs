@@ -65,6 +65,14 @@ pub(crate) async fn log_put(
     let (req, stage) = parse_blob_put(&body)?;
     verified.check_database(&req.database_id)?;
     require_hex64(&req.database_id, error_fields::DATABASE_ID)?;
+    let purpose = headers
+        .get(relay_protocol::snapshot_staging::PURPOSE_HEADER)
+        .and_then(|value| value.to_str().ok());
+    if purpose == Some(relay_protocol::snapshot_staging::PURPOSE_SNAPSHOT)
+        && !state.snapshot_staging
+    {
+        return Err(ApiError::invalid("upload.purpose"));
+    }
     let caller = verified.signer;
     let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
     let proposals_only = state.check_log_put(&db, &caller).await?;

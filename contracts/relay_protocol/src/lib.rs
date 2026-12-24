@@ -55,6 +55,7 @@ mod reset;
 mod segment;
 pub mod snapshot_cleanup;
 pub mod snapshot_files;
+pub mod snapshot_staging;
 mod stored;
 mod validate;
 

@@ -66,7 +66,10 @@ pub(super) async fn check_unchanged(
 
 /// True when `log/append` definitively refused the entry without storing it.
 pub(super) fn definitive_append_rejection(error: &str) -> bool {
-    error.contains("HTTP 400") || error.contains("HTTP 403") || error.contains("HTTP 409")
+    error.contains("HTTP 400")
+        || error.contains("HTTP 403")
+        || error.contains("HTTP 409")
+        || (error.contains("HTTP 429") && error.contains("quota.bytes"))
 }
 
 /// The relay takes a blob only for a database whose creation it holds.
@@ -98,6 +101,7 @@ pub(super) struct UploadOpts<'a> {
     pub(super) cached_held: Option<&'a BTreeMap<String, u64>>,
     pub(super) existing_snap_seq: u64,
     pub(super) prepared: &'a Prepared,
+    pub(super) streams: &'a [RelayStream],
 }
 
 /// Upload and verify the files before naming the snapshot, then recheck for older relays.
@@ -124,6 +128,14 @@ pub(super) async fn upload_and_name(
         opts: &opts,
     };
     let (before_files, before_bytes) = verify_named(ctx, client, cut, &named).await?;
+    super::snapshot_staging::mark_before_append(
+        ctx,
+        client,
+        opts.streams,
+        opts.existing_snap_seq,
+        list,
+    )
+    .await?;
     let head = super::snapshot_entry::append_snapshot(
         ctx,
         client,
@@ -181,7 +193,7 @@ async fn put_manifest(
         return Ok((blob_id, len));
     }
     client
-        .put_recovery_bytes(&ctx.database_id, &blob_id, &bytes)
+        .put_snapshot_bytes(&ctx.database_id, &blob_id, &bytes)
         .await?;
     Ok((blob_id, len))
 }
@@ -255,7 +267,7 @@ async fn put_file(
     };
     if let Some(bytes) = auxiliary {
         return client
-            .put_recovery_bytes(&ctx.database_id, &entry.blob_id, bytes)
+            .put_snapshot_bytes(&ctx.database_id, &entry.blob_id, bytes)
             .await;
     }
     if entry.path.starts_with(super::attachment_index::PREFIX) {
@@ -268,7 +280,7 @@ async fn put_file(
         if let Some(bytes) = crate::log_sync::proof_future::later_layout(ctx.host, &ctx.database_id)
         {
             return client
-                .put_recovery_bytes(&ctx.database_id, &entry.blob_id, &bytes)
+                .put_snapshot_bytes(&ctx.database_id, &entry.blob_id, &bytes)
                 .await;
         }
     }

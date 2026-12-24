@@ -345,7 +345,11 @@ async fn complete(
     entry: EntryId,
     heads: &[HeadAt],
 ) -> Result<Pass, String> {
-    let dead = candidates::dead(&turn.candidates, seen.listed, seen)?;
+    let mut dead = candidates::dead(&turn.candidates, seen.listed, seen)?;
+    // Staging swap already settled usage for these digests; ordinary drop must not release again.
+    // `blob/list` above still runs so the relay can drain retire-marked rows after grace.
+    super::snapshot_staging::exclude_from_sweep(&ctx.host.home, &ctx.database_id, &mut dead);
+    super::snapshot_staging::clear_if_drained(&ctx.host.home, &ctx.database_id, seen.listed);
     if counter.client.uses_hosted_snapshot_files() {
         let files = dispatch::missing(ctx, counter.client, seen).await?;
         if files > 0 {

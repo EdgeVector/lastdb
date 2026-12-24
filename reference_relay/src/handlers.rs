@@ -63,6 +63,8 @@ pub(crate) struct AppState {
     pub(crate) download_ignore_range: bool,
     /// Proof only: match hosted relay behavior for submit-only `blob.drop` member fencing.
     pub(crate) hosted_log_put: bool,
+    /// Proof only: accept snapshot staging purpose header and mark-retire envelope.
+    pub(crate) snapshot_staging: bool,
 }
 
 impl AppState {
