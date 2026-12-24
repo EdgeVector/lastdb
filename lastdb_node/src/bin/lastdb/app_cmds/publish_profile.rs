@@ -167,38 +167,34 @@ pub(super) fn send(
 /// No release statement is built, so this needs no running node and no clean checkout.
 pub(super) fn publish_only(home: &Path, input: &PublishArgs) -> Result<AppPublishJson, String> {
     let profile = from_manifest_file(&input.manifest)?;
-    let stored = match publish_key::load_publish_key(input.publish_key.as_deref())? {
-        Some((ci, source)) => {
-            let target = publish_key::ci_registry_target(input, &ci)?;
-            publish_key::check_ci_key_scope(&profile.app_id, &ci)?;
-            let signer = TarballSigner {
-                publisher_key: &ci.publisher_key,
-                signing_key: &ci.delegate_signing_key,
-                delegation: Some(&ci.delegation),
-            };
-            send(profile, &target, ci.api_key.as_str(), source, &signer)?
-        }
-        None => {
-            let auth = RegistryAuth {
-                env: input.env.as_deref(),
-                api_key: input.api_key.as_deref(),
-                registry_url: input.registry_url.as_deref(),
-            };
-            let target = publish_credentials::resolve_target(home, &auth)?;
-            let key = publish_credentials::publisher_signing_key(home, input.key_file.as_deref())?;
-            let publisher_key = BASE64.encode(key.verifying_key().as_bytes());
-            let signer = TarballSigner {
-                publisher_key: &publisher_key,
-                signing_key: &key,
-                delegation: None,
-            };
-            publish_credentials::with_registry_credential(
-                home,
-                &auth,
-                &target,
-                |api_key, source| send(profile, &target, api_key, source, &signer),
-            )?
-        }
+    let stored = if let Some((ci, source)) =
+        publish_key::load_publish_key(input.publish_key.as_deref())?
+    {
+        let target = publish_key::ci_registry_target(input, &ci)?;
+        publish_key::check_ci_key_scope(&profile.app_id, &ci)?;
+        let signer = TarballSigner {
+            publisher_key: &ci.publisher_key,
+            signing_key: &ci.delegate_signing_key,
+            delegation: Some(&ci.delegation),
+        };
+        send(profile, &target, ci.api_key.as_str(), source, &signer)?
+    } else {
+        let auth = RegistryAuth {
+            env: input.env.as_deref(),
+            api_key: input.api_key.as_deref(),
+            registry_url: input.registry_url.as_deref(),
+        };
+        let target = publish_credentials::resolve_target(home, &auth)?;
+        let key = publish_credentials::publisher_signing_key(home, input.key_file.as_deref())?;
+        let publisher_key = BASE64.encode(key.verifying_key().as_bytes());
+        let signer = TarballSigner {
+            publisher_key: &publisher_key,
+            signing_key: &key,
+            delegation: None,
+        };
+        publish_credentials::with_registry_credential(home, &auth, &target, |api_key, source| {
+            send(profile, &target, api_key, source, &signer)
+        })?
     };
     Ok(AppPublishJson {
         status: "profile".to_owned(),
