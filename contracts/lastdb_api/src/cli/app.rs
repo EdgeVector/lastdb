@@ -152,17 +152,27 @@ pub struct AppSearchRowJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
     pub tags: Option<Vec<String>>,
-    /// Installs of the app from the signed store document: its verified and anonymous counts
-    /// together. Absent until the registry publishes counts for the app.
+    /// Accounts that installed the app, from the signed store document: one for each paying
+    /// account. Absent, as are the three counts below, until the registry publishes them.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub installs: Option<u64>,
-    /// The part of `installs` counted in the last 7 days. Absent until the registry publishes it.
+    pub installs_verified: Option<u64>,
+    /// The part of `installs_verified` counted in the last 7 days.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub installs_7d: Option<u64>,
+    pub installs_verified_7d: Option<u64>,
+    /// Installs reported with no account. Anyone can send one, so it is not a number of people.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
+    pub installs_anonymous: Option<u64>,
+    /// The part of `installs_anonymous` counted in the last 7 days.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
+    pub installs_anonymous_7d: Option<u64>,
     /// The registry's store order: a higher number comes first. Absent until the registry
     /// publishes it for the app.
     #[serde(default, deserialize_with = "crate::some")]

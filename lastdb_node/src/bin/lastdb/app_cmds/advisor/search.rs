@@ -67,20 +67,22 @@ pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
                 tags: profile
                     .filter(|row| !row.tags.is_empty())
                     .map(|row| row.tags.clone()),
-                installs: profile
-                    .and_then(|row| together(row.installs_verified, row.installs_anonymous)),
-                installs_7d: profile.and_then(|row| {
-                    together(row.installs_verified_7d, row.installs_anonymous_7d)
-                }),
+                installs_verified: profile.and_then(|row| row.installs_verified),
+                installs_verified_7d: profile.and_then(|row| row.installs_verified_7d),
+                installs_anonymous: profile.and_then(|row| row.installs_anonymous),
+                installs_anonymous_7d: profile.and_then(|row| row.installs_anonymous_7d),
                 popularity: profile.and_then(|row| row.popularity),
             })
         })
         .collect();
     // A store number the registry has not published sorts last; ties fall back to the rank.
-    let store_number: fn(&AppSearchRowJson) -> Option<u64> = match args.sort.as_str() {
-        "popular" => |row: &AppSearchRowJson| row.popularity,
-        "installs" => |row: &AppSearchRowJson| row.installs,
-        "hot" => |row: &AppSearchRowJson| row.installs_7d,
+    // Verified installs come first: anyone can send an anonymous count, so it only breaks ties.
+    let store_number: fn(&AppSearchRowJson) -> Option<(u64, u64)> = match args.sort.as_str() {
+        "popular" => |row: &AppSearchRowJson| row.popularity.map(|n| (n, 0)),
+        "installs" => |row: &AppSearchRowJson| pair(row.installs_verified, row.installs_anonymous),
+        "hot" => {
+            |row: &AppSearchRowJson| pair(row.installs_verified_7d, row.installs_anonymous_7d)
+        }
         _ => |_: &AppSearchRowJson| None,
     };
     if args.sort == "name" {
@@ -160,10 +162,19 @@ fn matches_profile(
         || category_name.is_some_and(|name| contains_ci(name, needle))
 }
 
-/// Two published counts together; nothing when the registry published neither.
-fn together(first: Option<u64>, second: Option<u64>) -> Option<u64> {
-    (first.is_some() || second.is_some())
-        .then(|| first.unwrap_or(0).saturating_add(second.unwrap_or(0)))
+/// The verified and the anonymous count of a row; nothing when the registry published neither.
+fn pair(verified: Option<u64>, anonymous: Option<u64>) -> Option<(u64, u64)> {
+    (verified.is_some() || anonymous.is_some())
+        .then(|| (verified.unwrap_or(0), anonymous.unwrap_or(0)))
+}
+
+/// The INSTALLS cell: the verified installs, and the anonymous ones after a `+`.
+fn installs_cell(row: &AppSearchRowJson) -> String {
+    match pair(row.installs_verified, row.installs_anonymous) {
+        None => String::new(),
+        Some((verified, 0)) => verified.to_string(),
+        Some((verified, anonymous)) => format!("{verified} (+{anonymous} anonymous)"),
+    }
 }
 
 fn contains_ci(haystack: &str, needle: &str) -> bool {
@@ -239,9 +250,11 @@ fn print_human(rows: &[AppSearchRowJson], env: &str, channel: &str, query: Optio
         .max()
         .unwrap_or(5)
         .max("SCORE".len());
-    let installs =
-        |row: &AppSearchRowJson| row.installs.map(|n| n.to_string()).unwrap_or_default();
-    let installs_width = rows.iter().map(|row| installs(row).len()).max().unwrap_or(0);
+    let installs_width = rows
+        .iter()
+        .map(|row| installs_cell(row).len())
+        .max()
+        .unwrap_or(0);
     let installs_width = if installs_width == 0 {
         0
     } else {
@@ -251,7 +264,7 @@ fn print_human(rows: &[AppSearchRowJson], env: &str, channel: &str, query: Optio
         if installs_width == 0 {
             String::new()
         } else {
-            format!("{text:>installs_width$}  ")
+            format!("{text:<installs_width$}  ")
         }
     };
     println!(
@@ -267,7 +280,7 @@ fn print_human(rows: &[AppSearchRowJson], env: &str, channel: &str, query: Optio
             row.app_id,
             row.version,
             row.score,
-            cell(&installs(row)),
+            cell(&installs_cell(row)),
             clean_summary(row.description.as_deref())
         );
     }

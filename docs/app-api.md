@@ -1156,9 +1156,10 @@ and `publisher:name`. `--sort name` orders the rows by app id instead of by rank
 score. `--sort popular`, `--sort installs` and `--sort hot` order them by a number of
 the signed store document, highest first: the registry's store order, the installs,
 and the installs of the last 7 days. The registry publishes such a number for an app
-only once it is large enough to mean something; until then the rows have no
-`installs`, `installs_7d` or `popularity`, and an app without the number comes
-after the others, in rank order. `lastdb app recommend` lists the listed public apps
+only once it is large enough to mean something; until then the rows have none of
+`installs_verified`, `installs_anonymous`, their `_7d` counts or `popularity`, and
+an app without the number comes after the others, in rank order. Installs order by
+the verified count first: anyone can send an anonymous count, so it only breaks ties. `lastdb app recommend` lists the listed public apps
 that the registry's signed recommendation document relates to the apps installed
 on this machine; it sends nothing about the installed apps.
 
