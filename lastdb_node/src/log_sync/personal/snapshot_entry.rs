@@ -330,6 +330,9 @@ pub(super) async fn append_snapshot(
             if super::snapshot_upload::definitive_append_rejection(&error) {
                 super::snapshot_state::clear_unverified(ctx);
             }
+            if let Some(message) = super::snapshot_staging::append_refusal(&error) {
+                return Err(message.into());
+            }
             return Err(error);
         }
     };

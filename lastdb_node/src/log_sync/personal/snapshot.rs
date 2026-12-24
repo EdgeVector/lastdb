@@ -373,6 +373,7 @@ async fn publish_cut(
             cached_held: (prepared.attachments.seeded == 0).then_some(&held),
             existing_snap_seq,
             prepared: &prepared,
+            streams: &streams,
         },
     )
     .await?;

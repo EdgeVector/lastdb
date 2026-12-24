@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{Extension, State};
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use mutation_log::{DatabaseId, Operation, SignedEntry};
 use relay_protocol::{
@@ -22,6 +23,7 @@ use relay_protocol::{
 use tokio::fs;
 
 use crate::auth::Caller;
+use crate::blob_staging;
 use crate::error::{ApiError, ApiResult};
 use crate::gate;
 use crate::handlers::{parse_verified, AppState};
@@ -43,6 +45,7 @@ pub(crate) async fn blob_list(
     req.check()?;
     let mut listed = {
         let _blob_guard = state.blob_lock.lock().await;
+        blob_staging::drain_replaced(&state, &req.database_id).await?;
         state.store.blobs_of(&req.database_id).await?
     };
     if let Some(after) = req.after.as_deref() {
@@ -80,7 +83,10 @@ pub(crate) async fn blob_drop(
     State(state): State<Arc<AppState>>,
     Extension(verified): Extension<Caller>,
     body: Bytes,
-) -> ApiResult<Json<BlobDropAnswer>> {
+) -> Result<Response, ApiError> {
+    if let Some(staged) = blob_staging::try_mark_retire(&state, &verified, &body).await {
+        return staged;
+    }
     let req = parse_verified::<BlobDrop>(&verified, &body)?;
     let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
     let writer = verified.signer.to_hex();
@@ -124,6 +130,10 @@ pub(crate) async fn blob_drop(
     }
     let (mut dropped, mut released, mut absent) = (0u64, 0u64, 0u64);
     for digest in &req.blob_id {
+        if blob_staging::is_marked(&state, &req.database_id, digest).await? {
+            absent += 1;
+            continue;
+        }
         match state.store.drop_blob(&req.database_id, digest).await? {
             Some(bytes) => {
                 dropped += 1;
@@ -136,10 +146,11 @@ pub(crate) async fn blob_drop(
         dropped,
         released_bytes: released,
         absent,
-    }))
+    })
+    .into_response())
 }
 
-fn collect_fence_tokens<'a>(
+pub(crate) fn collect_fence_tokens<'a>(
     store: &Store,
     req: &'a BlobDropRequest,
     writer: &str,

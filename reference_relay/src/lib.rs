@@ -10,6 +10,7 @@ mod account;
 mod auth;
 mod blob_api;
 mod blob_http;
+mod blob_staging;
 mod blob_store;
 mod blob_sweep;
 mod error;
@@ -111,6 +112,10 @@ struct Cli {
     /// Match hosted relay behavior for submit-only `blob.drop` member fencing.
     #[arg(long)]
     hosted_log_put: bool,
+    /// Accept `x-lastdb-upload-purpose: snapshot` and `snapshot_staging.mark_retire`
+    /// (server `SNAPSHOT_STAGING` stand-in; default off matches cloud CDK).
+    #[arg(long)]
+    snapshot_staging: bool,
 }
 
 /// Run the independent reference-relay program with its full CLI.
@@ -190,6 +195,7 @@ async fn serve(
         downloads_seen: std::sync::atomic::AtomicU64::new(0),
         download_ignore_range: cli.download_ignore_range,
         hosted_log_put: cli.hosted_log_put,
+        snapshot_staging: cli.snapshot_staging,
     });
     let refusals = refusal::Refusals::parse(&cli.refuse_first)?;
     let app = protocol_routes(Router::new())
