@@ -7,8 +7,8 @@
 //! (`crate::mailbox::statement`).
 //!
 //! Transport: `m/<address>` objects are write-once. A loopback development relay stores
-//! them at `PUT|GET <relay>/m/<address>`. Enrolled DEV nodes use the configured
-//! cloud mailbox client. No credential is sent to a caller-supplied relay.
+//! them at `PUT|GET <relay>/m/<address>`. Nodes enrolled on LastDB Cloud use its
+//! mailbox client. No credential is sent to a caller-supplied relay.
 
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 use super::Node;
 use crate::host::Host;
 use crate::mailbox::{self, statement, MailboxClient, MailboxError};
-use crate::profile::endpoints::{cloud_api_url_for, mailbox_origin_for, Environment};
+use crate::profile::endpoints::{mailbox_origin_for, Environment};
 
 /// The domain of the pairwise contact address (version 1 of the mailbox invite address).
 const CONTACT_DOMAIN: &[u8] = b"lastdb-invite-contact-v1";
@@ -166,7 +166,7 @@ impl Node {
         }
         let url = match self.with_host(|host| transport(host))? {
             Transport::Loopback(base) => format!("{base}/m/{}", sealed.header.address.hex()),
-            Transport::Dev(client) => {
+            Transport::Cloud(_, client) => {
                 return self
                     .runtime()
                     .block_on(client.upload(object))
@@ -197,7 +197,7 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// Requires an enrolled paid DEV sender, a fresh voucher and a valid expiry.
+    /// Requires an enrolled paid sender on LastDB Cloud, a fresh voucher and a valid expiry.
     pub fn mailbox_register_voucher(
         &self,
         address: &str,
@@ -206,8 +206,8 @@ impl Node {
     ) -> Result<(), String> {
         use encrypted_mailbox::{voucher_hash, Voucher};
         use lastdb_cloud_api::mailbox::MailboxVoucherRequest;
-        let Transport::Dev(client) = self.with_host(|host| transport(host))? else {
-            return Err("vouchers require the DEV mailbox".into());
+        let Transport::Cloud(_, client) = self.with_host(|host| transport(host))? else {
+            return Err("vouchers require the LastDB Cloud mailbox".into());
         };
         let secret = Voucher::from_hex(voucher).map_err(|_| "invalid mailbox voucher")?;
         let request = MailboxVoucherRequest {
@@ -232,13 +232,13 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// Requires an enrolled DEV home and an unexpired voucher for this object.
+    /// Requires a home enrolled on LastDB Cloud and an unexpired voucher for this object.
     pub fn mailbox_put_with_voucher(&self, object: &[u8], voucher: &str) -> Result<(), String> {
-        let Transport::Dev(_) = self.with_host(|host| transport(host))? else {
-            return Err("vouchers require the DEV mailbox".into());
+        let Transport::Cloud(env, _) = self.with_host(|host| transport(host))? else {
+            return Err("vouchers require the LastDB Cloud mailbox".into());
         };
         self.runtime()
-            .block_on(mailbox::voucher_upload(Environment::Dev, voucher, object))
+            .block_on(mailbox::voucher_upload(env, voucher, object))
             .map(|_| ())
             .map_err(|error| match error {
                 MailboxError::WriteOnce => "already_exists".to_owned(),
@@ -255,7 +255,7 @@ impl Node {
         let address = ObjectAddress::parse(address).map_err(|_| "invalid mailbox address")?;
         let url = match self.with_host(|host| transport(host))? {
             Transport::Loopback(base) => format!("{base}/m/{}", address.hex()),
-            Transport::Dev(client) => {
+            Transport::Cloud(_, client) => {
                 return self
                     .runtime()
                     .block_on(client.fetch(ObjectKind::Mailbox, &address))
@@ -301,7 +301,7 @@ fn montgomery(node_key: &str) -> Result<[u8; 32], String> {
 
 enum Transport {
     Loopback(String),
-    Dev(MailboxClient),
+    Cloud(Environment, MailboxClient),
 }
 
 fn transport(host: &Host) -> Result<Transport, String> {
@@ -315,24 +315,20 @@ fn transport(host: &Host) -> Result<Transport, String> {
     if crate::cloud::is_loopback_http_url(relay) {
         return Ok(Transport::Loopback(relay.trim_end_matches('/').to_owned()));
     }
-    let dev = Environment::Dev;
-    if !relay.starts_with("https://")
-        || relay != cloud_api_url_for(dev)
-        || mailbox_origin_for(dev).is_empty()
-    {
-        return Err("configure the DEV relay and mailbox origin".into());
-    }
+    let env = super::enrollment::cloud_environment(Some(relay))
+        .filter(|env| !mailbox_origin_for(*env).is_empty())
+        .ok_or("open the node with a LastDB Cloud relay that has a mailbox origin")?;
     let saved = crate::cloud::load_verified_cloud_credentials(&host.home)?
-        .ok_or("connect this node to DEV first")?;
-    if saved.env != dev
+        .ok_or("connect this node to LastDB Cloud first")?;
+    if saved.env != env
         || !saved.connection.as_ref().is_some_and(|c| {
-            c.account_id.as_str() == host.user_hash && c.environment == dev.as_str()
+            c.account_id.as_str() == host.user_hash && c.environment == env.as_str()
         })
     {
-        return Err("DEV mailbox identity mismatch".into());
+        return Err("mailbox identity mismatch".into());
     }
-    MailboxClient::connect(dev, &saved.api_key)
-        .map(Transport::Dev)
+    MailboxClient::connect(env, &saved.api_key)
+        .map(|client| Transport::Cloud(env, client))
         .map_err(|e| e.to_string())
 }
 
