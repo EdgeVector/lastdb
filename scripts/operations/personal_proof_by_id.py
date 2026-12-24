@@ -39,14 +39,25 @@ SYNTHETIC_DEV_CLOUD_API = "https://dev-proof.invalid"
 SYNTHETIC_DEV_ENV_JSON = json.dumps({"cloud_api": SYNTHETIC_DEV_CLOUD_API})
 
 
+def save_synthetic_credentials(device):
+    """Give a disposable reference-relay home saved DEV state without enrolling an account."""
+    node = device.node
+    require(isinstance(device.relay, Relay) and node.environment.get("LASTDB_RELAY_URL") == device.relay.url
+            and node.environment.get("LASTDB_DEV_ENVIRONMENTS_JSON") == SYNTHETIC_DEV_ENV_JSON,
+            "synthetic credentials require the local reference relay and isolated DEV configuration")
+    require(node.home == node.root / "home" and not node.home.is_symlink(),
+            "synthetic credentials require the device's own temporary home")
+    body = {"api_url": SYNTHETIC_DEV_CLOUD_API,
+            "api_key": "ldc_" + secrets.token_hex(24)}
+    with os.fdopen(os.open(node.home / "cloud-credentials.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
+        json.dump(body, handle)
+
+
 def credentials(device, app_api_version=contract.APP_API_VERSION):
     """Saved credentials make the grant and link routes available. No cloud call is made.
 
     `app_api_version` None registers the app as a build before app API 2 does (no version)."""
-    body = {"api_url": SYNTHETIC_DEV_CLOUD_API,
-            "api_key": "ldc_" + secrets.token_hex(24)}
-    with os.fdopen(os.open(device.node.home / "cloud-credentials.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
-        json.dump(body, handle)
+    save_synthetic_credentials(device)
     version = {} if app_api_version is None else {"app_api_version": app_api_version}
     device.node.call("/api/apps/register", {**version, "app": APP, "access": {"read": [SHARED], "write": [SHARED], "extensions": ["databases"]}})
 
