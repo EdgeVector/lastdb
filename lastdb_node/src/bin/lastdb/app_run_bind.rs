@@ -134,6 +134,17 @@ pub(super) fn has_launcher_socket() -> bool {
     std::env::var_os(ENV_LAUNCHER_SOCKET_PATH).is_some_and(|val| !val.is_empty())
 }
 
+/// True when this launch can bind the declared dependencies of the app it starts.
+///
+/// Outside an app sandbox the owner socket binds them. Inside one, only the launcher
+/// socket of an app that declared `app_bind` can. An app that starts another app there
+/// (on an organization database, say) binds that app's dependencies for the same
+/// database. Without this the started app's dependency had no socket at all: its
+/// command got `lastdb-unavailable.sock`.
+pub(super) fn can_bind_dependencies() -> bool {
+    !app_sandbox::active_or_disabled() || has_launcher_socket()
+}
+
 pub(super) fn existing_bound_map() -> BTreeMap<String, BoundReply> {
     let Some(raw) = std::env::var_os(ENV_BOUND_APP_SOCKETS) else {
         return BTreeMap::new();
