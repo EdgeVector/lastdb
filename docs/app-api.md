@@ -1114,11 +1114,15 @@ raw URL with `--save`).
 The profile comes from the manifest alone: `metadata.display_name`, the optional
 `metadata.category` (one category id of the registry, for example `productivity`),
 the optional `metadata.tags` (at most 5, each 1 to 24 lower-case letters, digits or
-`-`) and the name and description of each entry of `skills`. The publisher key signs
+`-`), the optional `metadata.native_apps` (links to the app's native apps: a `platform`
+id of the registry such as `ios` or `macos` and an `https://` `url`, one for each
+platform) and the name and description of each entry of `skills`. A native-app link is
+a signed link, not a verified download: the signature says who set the address, and the
+registry does not check the bytes behind it. The publisher key signs
 it under the label `app.profile`, and the registry keeps the newest one for the app
 and publishes it in the signed store document (`/store/v1`). The profile is not part
 of a release: a node never reads it to install an app, and an older node ignores the
-two manifest members. `lastdb app publish --profile-only` sends the profile of the
+three manifest members. `lastdb app publish --profile-only` sends the profile of the
 manifest without publishing a release, so a category or tag can change between
 releases; it reads only the manifest, needs no running node, and replies with the
 registry's status of the profile (`stored`). The reply of a release publish is

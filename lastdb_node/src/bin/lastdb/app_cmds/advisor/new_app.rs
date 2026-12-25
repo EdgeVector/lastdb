@@ -95,6 +95,7 @@ fn manifest(app_id: &str) -> AppManifest {
             homepage_url: None,
             category: None,
             tags: Vec::new(),
+            native_apps: Vec::new(),
         },
         run: None,
         install: AppInstall {

@@ -8,7 +8,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::registry_profile::ProfileSkillDto;
+use crate::registry_profile::{NativeAppLinkDto, ProfileSkillDto};
 
 macro_rules! store_grammar {
     () => {
@@ -82,6 +82,10 @@ pub struct StoreAppDto {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "schema", schemars(extend("maxItems" = crate::registry_profile::MAX_PROFILE_SKILLS)))]
     pub skills: Vec<ProfileSkillDto>,
+    /// The links to the app's native apps, from its profile: sorted by platform, one for each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(extend("maxItems" = crate::registry_profile::MAX_PROFILE_NATIVE_APPS)))]
+    pub native_apps: Vec<NativeAppLinkDto>,
     /// Accounts that installed the app and sent a verified count: one for each account.
     ///
     /// The registry publishes a number only when it is large enough to mean something. Until

@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use app_identity_crypto::{valid_app_id, verify_index_envelope, MAX_LIST_BYTES};
 use app_identity_crypto::{VerifyingKey, MAX_SIGNED_INDEX_BYTES};
 use lastdb_cloud_api::registry_profile::{
-    valid_profile_token, MAX_PROFILE_SKILLS, MAX_PROFILE_TAGS,
+    valid_native_apps, valid_profile_token, MAX_PROFILE_SKILLS, MAX_PROFILE_TAGS,
 };
 use lastdb_cloud_api::registry_store::{
     store_base_path, store_bundle_path, StoreAppDto, StoreDocumentDto, MAX_STORE_CATEGORIES,
@@ -92,4 +92,5 @@ fn valid_row(row: &StoreAppDto, categories: &BTreeSet<&String>) -> bool {
         && row.tags.len() <= MAX_PROFILE_TAGS
         && row.tags.iter().all(|tag| valid_profile_token(tag))
         && row.skills.len() <= MAX_PROFILE_SKILLS
+        && valid_native_apps(&row.native_apps)
 }
