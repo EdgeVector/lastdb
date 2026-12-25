@@ -60,7 +60,7 @@
         "type": "object"
       },
       "AppProfileStatement": {
-        "description": "What a publisher signs to say how an app appears in the store. Every member is signed.\n`kind` is [`APP_PROFILE_KIND`]. The members come from the app manifest: `display_name`,\n`category` and `tags` from its `metadata`, `skills` from its `skills`.",
+        "description": "What a publisher signs to say how an app appears in the store. Every member is signed.\n`kind` is [`APP_PROFILE_KIND`]. The members come from the app manifest: `display_name`,\n`category`, `tags` and `native_apps` from its `metadata`, `skills` from its `skills`.",
         "properties": {
           "app_id": {
             "type": "string"
@@ -81,6 +81,14 @@
           "kind": {
             "const": "app.profile",
             "type": "string"
+          },
+          "native_apps": {
+            "description": "Sorted by platform, one for each platform ([`valid_native_apps`]).",
+            "items": {
+              "$ref": "#/components/schemas/NativeAppLinkDto"
+            },
+            "maxItems": 8,
+            "type": "array"
           },
           "publisher_delegation": {
             "description": "Present when a delegate key signs, as in a release statement.",
@@ -1185,6 +1193,27 @@
         "type": "object",
         "x-lastdb-open": true
       },
+      "NativeAppLinkDto": {
+        "description": "One link to a native app of the app, as the store shows it: its page in a platform's\nstore, or its download. The publisher signs where it points. The registry does not read\nor check the bytes behind it.",
+        "properties": {
+          "platform": {
+            "description": "One platform id from the list the registry accepts, for example `ios` or `macos`. The\nregistry refuses an id it does not list.",
+            "maxLength": 24,
+            "minLength": 1,
+            "type": "string"
+          },
+          "url": {
+            "description": "An `https://` address with no spaces or control characters.",
+            "maxLength": 512,
+            "type": "string"
+          }
+        },
+        "required": [
+          "platform",
+          "url"
+        ],
+        "type": "object"
+      },
       "NodeList": {
         "description": "Signed node release list served at `GET /node/v2/{channel}/{target}.json`.\n\nA reader refuses a list whose kind, channel, target or environment differs from what it\nasked for, or whose `expires_at` has passed. It ignores members it does not know.",
         "properties": {
@@ -2140,6 +2169,14 @@
               "integer",
               "null"
             ]
+          },
+          "native_apps": {
+            "description": "The links to the app's native apps, from its profile: sorted by platform, one for each.",
+            "items": {
+              "$ref": "#/components/schemas/NativeAppLinkDto"
+            },
+            "maxItems": 8,
+            "type": "array"
           },
           "popularity": {
             "description": "The registry's one order of the store: a higher number comes first. The registry\ncomputes it from the counts it holds; a reader sorts by it and never recomputes it.",

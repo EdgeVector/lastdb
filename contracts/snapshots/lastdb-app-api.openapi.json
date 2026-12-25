@@ -493,6 +493,13 @@
           "homepage_url": {
             "type": "string"
           },
+          "native_apps": {
+            "description": "Links to the app's native apps, at most one for each platform. `lastdb app publish`\nsends them in the app profile, so the publisher signs where each one points. A node\ndoes not read them.",
+            "items": {
+              "$ref": "#/components/schemas/NativeAppLink"
+            },
+            "type": "array"
+          },
           "tags": {
             "description": "Up to 5 store tags, each 1 to 24 lower-case letters, digits or `-`. `lastdb app\npublish` sends them in the app profile. A node does not read them.",
             "items": {
@@ -2978,6 +2985,25 @@
             "$ref": "#/components/schemas/ManifestNameList"
           }
         ]
+      },
+      "NativeAppLink": {
+        "additionalProperties": true,
+        "description": "A link to a native app of an app: its page in a platform's store, or its download.",
+        "properties": {
+          "platform": {
+            "description": "One platform id from the list of the app registry, for example `ios` or `macos`.",
+            "type": "string"
+          },
+          "url": {
+            "description": "An `https://` address.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "platform",
+          "url"
+        ],
+        "type": "object"
       },
       "OrderValue": {
         "description": "One typed value of an order_by part of a marked field: text, an integer, or a boolean. A `date` or a `date_time` is text in its usual form.",
