@@ -154,6 +154,22 @@ pub struct AppMetadata {
     /// publish` sends them in the app profile. A node does not read them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Links to the app's native apps, at most one for each platform. `lastdb app publish`
+    /// sends them in the app profile, so the publisher signs where each one points. A node
+    /// does not read them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub native_apps: Vec<NativeAppLink>,
+}
+
+/// A link to a native app of an app: its page in a platform's store, or its download.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct NativeAppLink {
+    /// One platform id from the list of the app registry, for example `ios` or `macos`.
+    pub platform: String,
+    /// An `https://` address.
+    pub url: String,
 }
 
 /// How the launcher starts the app's long-running process.

@@ -1,8 +1,8 @@
 //! The app profile of `lastdb app publish`: how the app appears in the store.
 //!
-//! The profile is read from the manifest (display name, category, tags and skills), signed
-//! with the key that signs the release, and stored by the registry for the app. It is not part
-//! of a release, so a node never needs it to install the app.
+//! The profile is read from the manifest (display name, category, tags, native-app links and
+//! skills), signed with the key that signs the release, and stored by the registry for the
+//! app. It is not part of a release, so a node never needs it to install the app.
 
 use super::publish_credentials::{self, RegistryAuth, RegistryTarget};
 use super::publish_key;
@@ -11,11 +11,12 @@ use super::PublishArgs;
 use app_identity_crypto::{canonicalize, sign_labeled};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use lastdb_api::cli::app::AppPublishJson;
-use lastdb_api::local::AppManifest;
+use lastdb_api::local::{AppManifest, NativeAppLink};
 use lastdb_cloud_api::registry_profile::{
-    valid_profile_token, AppProfileStatement, ProfileSkillDto, PublishProfileRequest,
-    APP_PROFILE_KIND, MAX_PROFILE_DISPLAY_NAME_BYTES, MAX_PROFILE_SKILLS,
-    MAX_PROFILE_SKILL_DESCRIPTION_BYTES, MAX_PROFILE_SKILL_NAME_BYTES, MAX_PROFILE_TAGS,
+    valid_native_apps, valid_profile_token, AppProfileStatement, NativeAppLinkDto,
+    ProfileSkillDto, PublishProfileRequest, APP_PROFILE_KIND, MAX_PROFILE_DISPLAY_NAME_BYTES,
+    MAX_PROFILE_NATIVE_APPS, MAX_PROFILE_SKILLS, MAX_PROFILE_SKILL_DESCRIPTION_BYTES,
+    MAX_PROFILE_SKILL_NAME_BYTES, MAX_PROFILE_TAGS, MAX_PROFILE_URL_BYTES,
     REGISTRY_APP_PROFILE_PATH_TEMPLATE,
 };
 use lastdb_cloud_api::route::RegistryPublishProfileRoute;
@@ -33,6 +34,26 @@ fn plain(text: &str, limit: usize) -> bool {
 pub(super) fn from_manifest_file(path: &Path) -> Result<AppProfileStatement, String> {
     let raw = std::fs::read(path).map_err(|e| e.to_string())?;
     from_manifest(&crate::app_registry_index::managed_manifest::parse_manifest(&raw)?)
+}
+
+/// The manifest's native-app links as the profile holds them: sorted by platform.
+fn native_apps(links: &[NativeAppLink]) -> Result<Vec<NativeAppLinkDto>, String> {
+    let mut links: Vec<NativeAppLinkDto> = links
+        .iter()
+        .map(|link| NativeAppLinkDto {
+            platform: link.platform.clone(),
+            url: link.url.clone(),
+        })
+        .collect();
+    links.sort_by(|a, b| a.platform.cmp(&b.platform));
+    if !valid_native_apps(&links) {
+        return Err(format!(
+            "metadata.native_apps holds at most {MAX_PROFILE_NATIVE_APPS} links, one for each \
+             platform: a platform id (for example ios or macos) and an https:// address of at \
+             most {MAX_PROFILE_URL_BYTES} bytes with no spaces"
+        ));
+    }
+    Ok(links)
 }
 
 fn from_manifest(manifest: &AppManifest) -> Result<AppProfileStatement, String> {
@@ -92,6 +113,7 @@ fn from_manifest(manifest: &AppManifest) -> Result<AppProfileStatement, String> 
         category: metadata.category.clone(),
         tags,
         skills,
+        native_apps: native_apps(&metadata.native_apps)?,
         publisher_delegation: None,
     })
 }

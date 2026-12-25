@@ -28,6 +28,32 @@ pub const MAX_PROFILE_SKILL_NAME_BYTES: usize = 64;
 /// Most bytes of a skill description.
 pub const MAX_PROFILE_SKILL_DESCRIPTION_BYTES: usize = 1024;
 
+/// Most entries of `native_apps`.
+pub const MAX_PROFILE_NATIVE_APPS: usize = 8;
+/// Most bytes of the address of a native-app link.
+pub const MAX_PROFILE_URL_BYTES: usize = 512;
+
+/// One link to a native app of the app, as the store shows it: its page in a platform's
+/// store, or its download. The publisher signs where it points. The registry does not read
+/// or check the bytes behind it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct NativeAppLinkDto {
+    /// One platform id from the list the registry accepts, for example `ios` or `macos`. The
+    /// registry refuses an id it does not list.
+    #[cfg_attr(
+        feature = "schema",
+        schemars(extend("minLength" = 1, "maxLength" = MAX_PROFILE_TOKEN_BYTES))
+    )]
+    pub platform: String,
+    /// An `https://` address with no spaces or control characters.
+    #[cfg_attr(
+        feature = "schema",
+        schemars(extend("maxLength" = MAX_PROFILE_URL_BYTES))
+    )]
+    pub url: String,
+}
+
 /// One agent skill an app ships, as the store shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -47,7 +73,7 @@ pub struct ProfileSkillDto {
 
 /// What a publisher signs to say how an app appears in the store. Every member is signed.
 /// `kind` is [`APP_PROFILE_KIND`]. The members come from the app manifest: `display_name`,
-/// `category` and `tags` from its `metadata`, `skills` from its `skills`.
+/// `category`, `tags` and `native_apps` from its `metadata`, `skills` from its `skills`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct AppProfileStatement {
@@ -73,6 +99,10 @@ pub struct AppProfileStatement {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "schema", schemars(extend("maxItems" = MAX_PROFILE_SKILLS)))]
     pub skills: Vec<ProfileSkillDto>,
+    /// Sorted by platform, one for each platform ([`valid_native_apps`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(extend("maxItems" = MAX_PROFILE_NATIVE_APPS)))]
+    pub native_apps: Vec<NativeAppLinkDto>,
     /// Present when a delegate key signs, as in a release statement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publisher_delegation: Option<PublisherDelegation>,
@@ -108,4 +138,28 @@ pub fn valid_profile_token(token: &str) -> bool {
         && token
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+/// Whether `links` is a valid `native_apps` list: at most [`MAX_PROFILE_NATIVE_APPS`] links,
+/// sorted by platform with one for each platform, each platform a valid id and each address
+/// `https://` text of at most [`MAX_PROFILE_URL_BYTES`] bytes with no space or control
+/// character.
+#[must_use]
+pub fn valid_native_apps(links: &[NativeAppLinkDto]) -> bool {
+    links.len() <= MAX_PROFILE_NATIVE_APPS
+        && links
+            .windows(2)
+            .all(|pair| pair[0].platform < pair[1].platform)
+        && links.iter().all(|link| {
+            valid_profile_token(&link.platform)
+                && link.url.len() <= MAX_PROFILE_URL_BYTES
+                && link
+                    .url
+                    .strip_prefix("https://")
+                    .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
+                && !link
+                    .url
+                    .chars()
+                    .any(|c| c.is_control() || c.is_whitespace())
+        })
 }
