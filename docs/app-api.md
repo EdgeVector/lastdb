@@ -490,13 +490,18 @@ and placed under `launcher_dir` (`lastdb-launched-<32hex>` inside `/tmp`).
 
 <!-- contract: AppBindExtensionReply -->
 ```json
-{ "socket": "/tmp/lastdb-app-5d1e/1", "data_dir": "/Users/me/.local/share/lastdb-apps/notes/databases/4f1c/data" }
+{ "socket": "/tmp/lastdb-app-5d1e/1", "data_dir": "/Users/me/.local/share/lastdb-apps/notes/data/databases/4f1c" }
 ```
 
 - Requires the `app_bind` extension on the calling app's grant (otherwise
   `403 permission_denied`).
 - `database` is optional; omit it for an unbound socket using the target app's
-  default data directory.
+  default data directory. With it, `data_dir` is that database's own folder,
+  `databases/<database id>` inside the target app's data directory.
+- `lastdb app run` inside an app that declares `app_bind` also binds the declared
+  dependencies of the app it starts, through the same socket and for the same
+  database, and names them in `LASTDB_BOUND_APP_SOCKETS`. A dependency's command
+  then reaches the database its caller was started on.
 - `launcher_dir` is optional; when set it must name an existing private directory
   owned by the calling user under `/tmp`.
 - The optional `X-LastDB-Consumer-Pid` header records the consumer process ID, so

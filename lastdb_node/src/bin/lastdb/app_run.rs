@@ -258,7 +258,7 @@ pub(crate) fn resolve_sandbox_context(
     allow_unregistered: bool,
 ) -> Result<AppSandboxContext, String> {
     let paths = resolve_app_paths(home, app, app_id, database, allow_unregistered)?;
-    if !paths.bound || app_sandbox::active_or_disabled() {
+    if !paths.bound || !app_run_bind::can_bind_dependencies() {
         return Ok(AppSandboxContext {
             paths,
             dependency_apps: Vec::new(),
