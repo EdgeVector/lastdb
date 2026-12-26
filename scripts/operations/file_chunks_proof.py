@@ -197,7 +197,7 @@ def check_disabled_again(a: Device, b: Device, legacy_off: Path, legacy_sha: str
 
 def check_replacement_and_deletion(relay, a, b, replacement, replacement_sha, initial, legacy_blobs):
     # A later write reaches B through the log, and B stores its own native chunks.
-    a.write(
+    a.change(
         [
             v1.replace_item(
                 SCHEMA,
