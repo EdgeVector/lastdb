@@ -2,54 +2,93 @@ import Foundation
 import LastDBUniFFI
 
 extension LastDB {
+    /// Resolve the home used for pairing before a node is open.
+    private static func pairingHome(
+        _ configuration: Configuration
+    ) throws -> (path: String, store: any SeedStore) {
+        let directory = try configuration.dataDirectory
+            ?? StoragePaths.defaultDataDirectory(
+                appSubdirectory: configuration.appSubdirectory
+            )
+        return (directory.path, configuration.seedStore)
+    }
+
     /// Start a phone-shown pairing session (`LASTDB_PAIRING=1` required).
-    public func pairingStart() throws -> String {
-        try LastDBUniFFI.pairingStart(dataDir: dataDirectory.path)
+    ///
+    /// Call this on an unopened home. Pairing commit needs the exclusive home
+    /// lock, which an open ``LastDB`` holds until the node is dropped.
+    public static func pairingStart(
+        configuration: Configuration = Configuration()
+    ) throws -> String {
+        let home = try pairingHome(configuration)
+        return try LastDBUniFFI.pairingStart(dataDir: home.path)
     }
 
     /// Keep the secret from a node QR (`LASTDB:PAIR1/…`).
-    public func pairingScan(qr: String) throws -> PairingScan {
-        try LastDBUniFFI.pairingScan(dataDir: dataDirectory.path, qr: qr)
+    public static func pairingScan(
+        qr: String,
+        configuration: Configuration = Configuration()
+    ) throws -> PairingScan {
+        let home = try pairingHome(configuration)
+        return try LastDBUniFFI.pairingScan(dataDir: home.path, qr: qr)
     }
 
     /// Poll for a sealed export without committing.
-    public func pairingPoll(payload: String) throws -> PairingPreview? {
-        try LastDBUniFFI.pairingPoll(dataDir: dataDirectory.path, payload: payload)
+    public static func pairingPoll(
+        payload: String,
+        configuration: Configuration = Configuration()
+    ) throws -> PairingPreview? {
+        let home = try pairingHome(configuration)
+        return try LastDBUniFFI.pairingPoll(dataDir: home.path, payload: payload)
     }
 
-    /// Commit the import, store the returned seed in ``seedStore``, and return the result.
-    public func pairingCommit(payload: String, fingerprint: String) throws -> PairingImported {
+    /// Commit the import, store the returned seed in `configuration.seedStore`,
+    /// and return the result. Open ``LastDB`` only after this succeeds.
+    public static func pairingCommit(
+        payload: String,
+        fingerprint: String,
+        configuration: Configuration = Configuration()
+    ) throws -> PairingImported {
+        let home = try pairingHome(configuration)
         let imported = try LastDBUniFFI.pairingCommit(
-            dataDir: dataDirectory.path,
+            dataDir: home.path,
             payload: payload,
             fingerprint: fingerprint
         )
-        try seedStore.save(imported.seed)
+        try home.store.save(imported.seed)
         return imported
     }
 
     /// Delete the one-time pairing key for this home.
-    public func pairingCancel() throws {
-        try LastDBUniFFI.pairingCancel(dataDir: dataDirectory.path)
+    public static func pairingCancel(
+        configuration: Configuration = Configuration()
+    ) throws {
+        let home = try pairingHome(configuration)
+        try LastDBUniFFI.pairingCancel(dataDir: home.path)
     }
 
-    public func pairingStart() async throws -> String {
-        let path = dataDirectory.path
+    public static func pairingStart(
+        configuration: Configuration = Configuration()
+    ) async throws -> String {
+        let home = try pairingHome(configuration)
         return try await Task.detached(priority: .userInitiated) {
-            try LastDBUniFFI.pairingStart(dataDir: path)
+            try LastDBUniFFI.pairingStart(dataDir: home.path)
         }.value
     }
 
-    public func pairingCommit(payload: String, fingerprint: String) async throws -> PairingImported {
-        let path = dataDirectory.path
-        let store = seedStore
+    public static func pairingCommit(
+        payload: String,
+        fingerprint: String,
+        configuration: Configuration = Configuration()
+    ) async throws -> PairingImported {
+        let home = try pairingHome(configuration)
         return try await Task.detached(priority: .userInitiated) {
             let imported = try LastDBUniFFI.pairingCommit(
-                dataDir: path,
+                dataDir: home.path,
                 payload: payload,
                 fingerprint: fingerprint
             )
-            try store.save(imported.seed)
+            try home.store.save(imported.seed)
             return imported
         }.value
     }

@@ -101,6 +101,21 @@ func demo() async throws {
 }
 ```
 
+Pair a fresh device before opening the node. Commit needs the home lock free
+and no `identity.key`; an open `LastDB` holds that lock until the node is dropped.
+
+```swift
+let configuration = Configuration(relayURL: "https://relay.example.invalid")
+let scanned = try LastDB.pairingScan(qr: qr, configuration: configuration)
+_ = try LastDB.pairingPoll(payload: scanned.payload, configuration: configuration)
+_ = try LastDB.pairingCommit(
+    payload: scanned.payload,
+    fingerprint: scanned.fingerprint,
+    configuration: configuration
+)
+let db = try LastDB.open(configuration)
+```
+
 Inject a seed (tests / custom key storage):
 
 ```swift
