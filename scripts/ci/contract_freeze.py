@@ -212,6 +212,13 @@ def disk(before, after):
     old, new = shape(before), shape(after)
     require(new["versions"]["HOME_FORMAT"] >= old["versions"]["HOME_FORMAT"],
             "home writer regressed")
+    old_rows, new_rows = old["snapshot"]["row_kinds"], new["snapshot"]["row_kinds"]
+    prior = keyed(old_rows, "collection", "at")
+    retained(prior, keyed(new_rows, "collection", "at"), "snapshot row kind")
+    identity = lambda row: (row["collection"], row["at"])
+    exact([identity(row) for row in old_rows],
+          [identity(row) for row in new_rows if identity(row) in prior], "snapshot row order")
+    new["snapshot"]["row_kinds"] = old_rows
     # Writer bytes change with the counter. The minimum and the grammar stay fixed.
     for versions in (old["versions"], new["versions"]):
         writer = versions.pop("HOME_FORMAT")
