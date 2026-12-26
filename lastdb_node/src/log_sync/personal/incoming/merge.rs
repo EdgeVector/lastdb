@@ -1,5 +1,6 @@
 //! Ordered incoming-stream replay, including the direct-write batch path.
 
+use futures::{FutureExt, StreamExt};
 use mutation_log::{SealOpener, SignedEntry, StreamKind};
 
 use super::super::body;
@@ -7,7 +8,7 @@ use super::check_ahead::check_ahead;
 use super::file::invalid_file_reason;
 use super::gap::{Gap, ReadFailure};
 use super::{apply as entry_apply, apply_entry, cited, verify, Applied, Ctx, Cursor};
-use crate::log_sync::relay::RelayClient;
+use crate::log_sync::relay::{LogReadError, RelayClient};
 
 /// Apply the entries of the cursors in merge order.
 pub(super) async fn apply(
@@ -134,19 +135,58 @@ async fn apply_batch(
     Ok(true)
 }
 
+/// Streams whose next page is read at once by [`fill_all`]. Each page fetches its segments.
+const PAGES: usize = 4;
+
+/// Read the next page of every stream that has none buffered. No page depends on another, and a
+/// database with many devices or members has many streams, so they do not wait for each other.
+/// The error of the first stream that failed is returned.
+async fn fill_all(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    cursors: &mut [Cursor],
+) -> Result<(), ReadFailure> {
+    if !cursors.iter().any(|cursor| cursor.reader.needs_page()) {
+        return Ok(());
+    }
+    // Made and boxed before the stream: see `RelayClient::read_page`.
+    let mut reads = Vec::new();
+    for (index, cursor) in cursors.iter_mut().enumerate() {
+        if cursor.reader.needs_page() {
+            reads.push(fill_one(ctx, client, index, cursor).boxed());
+        }
+    }
+    let results: Vec<(usize, Result<(), LogReadError>)> =
+        futures::stream::iter(reads).buffered(PAGES).collect().await;
+    for (index, result) in results {
+        if let Err(error) = result {
+            let reader = &cursors[index].reader;
+            return Err(ReadFailure::Missing(Gap::from_read(reader, error)?));
+        }
+    }
+    Ok(())
+}
+
+async fn fill_one(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    index: usize,
+    cursor: &mut Cursor,
+) -> (usize, Result<(), LogReadError>) {
+    let read = cursor.reader.fill(&ctx.database_id, client).await;
+    (index, read)
+}
+
 /// Read all available streams in signed time order. Return the exact gap to the caller.
 async fn next_ordered(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     cursors: &mut [Cursor],
 ) -> Result<Option<(usize, SignedEntry)>, ReadFailure> {
+    fill_all(ctx, client, cursors).await?;
     let mut earliest = None;
-    for (index, cursor) in cursors.iter_mut().enumerate() {
-        let reader = &mut cursor.reader;
-        if let Err(error) = reader.fill(&ctx.database_id, client).await {
-            return Err(ReadFailure::Missing(Gap::from_read(reader, error)?));
-        }
-        if let Some(order) = reader.front() {
+    for (index, cursor) in cursors.iter().enumerate() {
+        if let Some(order) = cursor.reader.front() {
             let candidate = (order, index);
             earliest = Some(earliest.map_or(candidate, |held| std::cmp::min(held, candidate)));
         }

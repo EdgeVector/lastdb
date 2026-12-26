@@ -66,6 +66,11 @@ impl StreamReader {
         self.through
     }
 
+    /// True when [`Self::fill`] would ask the relay: nothing is buffered and more is due.
+    pub(super) fn needs_page(&self) -> bool {
+        self.buffered.is_empty() && self.next.is_some()
+    }
+
     pub(super) async fn fill(
         &mut self,
         database: &str,
