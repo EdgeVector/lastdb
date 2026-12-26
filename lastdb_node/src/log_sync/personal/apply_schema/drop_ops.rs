@@ -17,6 +17,8 @@ use super::recover::{
 };
 use crate::log_sync::relay::RelayClient;
 
+const RETRY_DROP: &str = "schema changed during drop replay; retrying reconciliation";
+
 #[derive(PartialEq)]
 struct DropReconcilePlan {
     pruned_target: Option<Schema>,
@@ -128,9 +130,7 @@ async fn commit_drop_tx(
             if let Some(prep) = prepared {
                 let current = classify_surviving_drop_in_scope(ctx, name, stamp).await?;
                 if current != prep.plan {
-                    return Err(SchemaError::Blocked(
-                        "schema changed during drop replay; retrying reconciliation".into(),
-                    ));
+                    return Err(SchemaError::Blocked(RETRY_DROP.into()));
                 }
             }
             let prev_fence = manager.replay_schema_fence(name).await?;

@@ -12,7 +12,7 @@ use fold_db::record_replacement::RecordTarget;
 use fold_db::record_value::{FileMarker, InlineFile, InlineWrite};
 use fold_db::schema::types::{CasExpectation, Mutation, MutationType, Schema};
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value as JsonValue};
 
 type AcceptedBody = fold_db::storage::disk_backup::accepted::AcceptedBody<'static>;
 
@@ -114,24 +114,24 @@ const FILE_MEMBERS: &[&str] = &[
 ];
 const INLINE_MEMBERS: &[&str] = &["cleared", "marker", "data"];
 
-fn has_unknown(object: &Map<String, Value>, known: &[&str]) -> bool {
+fn has_unknown(object: &Map<String, JsonValue>, known: &[&str]) -> bool {
     object.keys().any(|name| !known.contains(&name.as_str()))
 }
 
 /// True when a body has an additive member this build reads past. The caller retains the
 /// exact signed frame so a later snapshot and trim cannot discard that member's only copy.
 pub(crate) fn has_additive_members(bytes: &[u8]) -> bool {
-    let Ok(Value::Object(body)) = serde_json::from_slice(bytes) else {
+    let Ok(JsonValue::Object(body)) = serde_json::from_slice(bytes) else {
         return false;
     };
     has_unknown(&body, BODY_MEMBERS)
         || body
             .get("file")
-            .and_then(Value::as_object)
+            .and_then(JsonValue::as_object)
             .is_some_and(|file| has_unknown(file, FILE_MEMBERS))
         || body
             .get("inline_file")
-            .and_then(Value::as_object)
+            .and_then(JsonValue::as_object)
             .is_some_and(|inline| has_unknown(inline, INLINE_MEMBERS))
 }
 
