@@ -252,10 +252,10 @@ jobs:
 
   personal_nodes:
     # One proof in four parts, so that each job ends in under ten minutes (`--part` of
-    # personal_database_proof.py): `devices` is steps 1 to 7, 11 to 16d, 21, 22 and the refused
-    # snapshot; `uplink` is steps 17 to 20, 23 and 24; `load` is steps 8 to 10; `keys` is steps K0 to K7
-    # (alternate keys changed on a schema that several devices hold, and restores from a snapshot
-    # taken during a fill and after it). `complete` needs all four.
+    # personal_database_proof.py). Keep dependent operations together on their original homes.
+    # devices: 1 to 7, 11 to 16d except the refused snapshot, 21 and 22.
+    # uplink: 17 to 20 and 24. The load job runs 8 to 10.
+    # keys: sweep (23), refused snapshot (15) and alternate keys K0 to K6. `complete` needs all four.
     name: personal database on real nodes (reference_relay, ${{ matrix.part }})
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
@@ -328,7 +328,7 @@ jobs:
           {
             echo "## Personal database on real nodes, part $MATRIX_PART"
             echo "Source: $GITHUB_SHA"
-            echo "Device A writes single and batched records in two schemas, device B and restored homes C and D start from the recovery phrase alone, the later edit wins whichever device syncs first, a deleted record stays deleted, alternate keys and files arrive with the relay stopped, the relay holds no key, value or schema name, an idle turn reads nothing, kill -9 under write load loses and repeats nothing, and ten thousand writes run in bounded memory. The proof runs in four parts, one job each: this is one of them. Part keys changes alternate keys on a schema that several devices hold and restores from a snapshot taken during a fill and after it. A snapshot is the checkpoint: a restore installs it and reads only the tail, equals a full replay, survives a kill during the install, and a second snapshot uploads only the changed files."
+            echo "Device A writes single and batched records in two schemas, device B and restored homes C and D start from the recovery phrase alone, the later edit wins whichever device syncs first, a deleted record stays deleted, alternate keys and files arrive with the relay stopped, the relay holds no key, value or schema name, an idle turn reads nothing, kill -9 under write load loses and repeats nothing, and ten thousand writes run in bounded memory. The proof runs in four parts, one job each: this is one of them. The keys job checks the sweep and oversized snapshot refusal on separate relays, then changes alternate keys on several devices and restores from snapshots taken during and after a fill. A snapshot is the checkpoint: a restore installs it and reads only the tail, equals a full replay, survives a kill during the install, and a second snapshot uploads only the changed files."
             if [[ -f "${RUNNER_TEMP}/personal-nodes/nodes/summary.json" ]]; then
               echo '```json'
               cat "${RUNNER_TEMP}/personal-nodes/nodes/summary.json"
