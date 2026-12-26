@@ -30,7 +30,7 @@ pub(super) struct Transfer {
 struct Manifest<'a> {
     v: u8,
     size_bytes: u64,
-    sha256: &'a str,
+    blob_id: &'a str,
     chunk_bytes: u64,
     chunks: Vec<ManifestChunk<'a>>,
 }
@@ -38,9 +38,9 @@ struct Manifest<'a> {
 #[derive(Serialize)]
 struct ManifestChunk<'a> {
     size_bytes: u64,
-    sha256: &'a str,
-    blob_sha256: &'a str,
-    /// Sealed envelope length of `blob_sha256` on the relay.
+    blob_id: &'a str,
+    sealed_blob_id: &'a str,
+    /// Sealed envelope length of `sealed_blob_id` on the relay.
     sealed_bytes: u64,
 }
 
@@ -105,7 +105,7 @@ pub(super) fn seal_linked(
     let manifest = Manifest {
         v: 1,
         size_bytes: marker.size_bytes,
-        sha256: &marker.sha256,
+        blob_id: &marker.sha256,
         chunk_bytes: map.chunk_bytes,
         chunks: built
             .iter()
@@ -113,8 +113,8 @@ pub(super) fn seal_linked(
             .zip(blob_bytes.iter())
             .map(|((chunk, blob), &sealed_bytes)| ManifestChunk {
                 size_bytes: chunk.size_bytes,
-                sha256: &chunk.sha256,
-                blob_sha256: blob,
+                blob_id: &chunk.sha256,
+                sealed_blob_id: blob,
                 sealed_bytes,
             })
             .collect(),

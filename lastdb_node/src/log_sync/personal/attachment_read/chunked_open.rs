@@ -17,7 +17,7 @@ const UNAVAILABLE: &str = "the record file could not be read";
 struct Manifest {
     v: u8,
     size_bytes: u64,
-    sha256: String,
+    blob_id: String,
     chunk_bytes: u64,
     chunks: Vec<ManifestChunk>,
 }
@@ -25,8 +25,8 @@ struct Manifest {
 #[derive(Deserialize)]
 struct ManifestChunk {
     size_bytes: u64,
-    sha256: String,
-    blob_sha256: String,
+    blob_id: String,
+    sealed_blob_id: String,
     sealed_bytes: u64,
 }
 
@@ -67,16 +67,16 @@ pub(super) async fn open_from_manifest(
             return Err(INVALID.into());
         }
         let sealed = client
-            .snapshot_object(database_id, &chunk.blob_sha256, chunk.sealed_bytes)
+            .snapshot_object(database_id, &chunk.sealed_blob_id, chunk.sealed_bytes)
             .await?
             .ok_or_else(|| UNAVAILABLE.to_owned())?;
         if sealed.len() as u64 != chunk.sealed_bytes
-            || attachment_index::digest(&sealed) != chunk.blob_sha256
+            || attachment_index::digest(&sealed) != chunk.sealed_blob_id
         {
             return Err(INVALID.into());
         }
         let window = Zeroizing::new(open(key, &bound, &sealed).map_err(|_| INVALID)?);
-        if window.len() as u64 != chunk.size_bytes || files::sha256_hex(&window) != chunk.sha256 {
+        if window.len() as u64 != chunk.size_bytes || files::sha256_hex(&window) != chunk.blob_id {
             return Err(INVALID.into());
         }
         whole.update(&window);
@@ -94,7 +94,7 @@ pub(super) async fn open_from_manifest(
 fn manifest_ok(manifest: &Manifest, marker: &FileMarker, row: &Row) -> bool {
     manifest.v == 1
         && manifest.size_bytes == marker.size_bytes
-        && manifest.sha256 == marker.sha256
+        && manifest.blob_id == marker.sha256
         && manifest.chunk_bytes == disk_format::versions::RECORD_FILE_CHUNK_BYTES
         && manifest.chunks.len() >= 2
         && row
@@ -107,6 +107,6 @@ fn chunk_ok(chunk: &ManifestChunk) -> bool {
     chunk.size_bytes > 0
         && chunk.sealed_bytes >= files::ENVELOPE_OVERHEAD
         && chunk.sealed_bytes <= attachment_index::MAX_BYTES
-        && relay_protocol::is_hex64(&chunk.sha256)
-        && relay_protocol::is_hex64(&chunk.blob_sha256)
+        && relay_protocol::is_hex64(&chunk.blob_id)
+        && relay_protocol::is_hex64(&chunk.sealed_blob_id)
 }
