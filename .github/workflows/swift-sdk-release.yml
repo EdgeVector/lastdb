@@ -1,14 +1,14 @@
 name: Swift SDK release
 
 # Builds a release LastDBFFI.xcframework, attaches it to a swift-v* GitHub
-# release, and rewrites Package.swift's releaseChecksum.
+# release, and tags a commit whose Package.swift contains the archive checksum.
 #
 # - pull_request (Swift package paths): layout check only (no Apple build).
-# - workflow_dispatch from main: build, zip, checksum, create/update release.
-# - push of tag swift-v*: same publish path.
+# - push to main that changes swift/VERSION: publish that version.
+# - workflow_dispatch from main with publish=true: publish the current version.
 #
-# App developers consume the zip through Package.swift's binaryTarget. No npm
-# or crates.io step. Idempotent: an existing release keeps its assets.
+# App developers consume the zip through Package.swift's binaryTarget.
+# Idempotent: an existing published release keeps its assets.
 
 on:
   pull_request:
@@ -19,7 +19,9 @@ on:
       - ".github/workflows/swift-sdk-release.yml"
       - "docs/runbooks/swift-sdk-release.md"
   push:
-    tags: ["swift-v*"]
+    branches: [main]
+    paths:
+      - "swift/VERSION"
   workflow_dispatch:
     inputs:
       publish:
@@ -32,7 +34,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: swift-sdk-release-${{ github.ref }}
+  group: swift-sdk-release-${{ github.event_name == 'pull_request' && github.ref || 'publication' }}
   cancel-in-progress: false
 
 env:
@@ -49,9 +51,11 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      published: ${{ steps.version.outputs.published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -60,26 +64,33 @@ jobs:
         run: python3 scripts/swift/package_check.py
       - name: Read version
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version="$(tr -d '[:space:]' < swift/VERSION)"
           tag="swift-v${version}"
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            if [ "$GITHUB_REF_NAME" != "$tag" ]; then
-              echo "::error::Tag $GITHUB_REF_NAME differs from swift/VERSION ($tag)"
-              exit 1
+          published=false
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            git fetch origin main
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+            if gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null | grep -qx false; then
+              published=true
             fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "published=$published" >> "$GITHUB_OUTPUT"
 
   build:
     name: Release XCFramework
     needs: check
     if: >-
       github.repository == 'EdgeVector/lastdb' &&
-      (github.ref_type == 'tag' ||
-       (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'))
+      github.ref == 'refs/heads/main' &&
+      needs.check.outputs.published != 'true' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: macos-latest
     timeout-minutes: 90
     permissions:
@@ -102,8 +113,8 @@ jobs:
       - name: Build LastDBFFI.xcframework (release)
         run: |
           set -euo pipefail
-          chmod +x scripts/swift/build_xcframework.sh
           scripts/swift/build_xcframework.sh --profile release
+          git diff --exit-code -- swift/Sources/LastDBUniFFI/lastdb_ffi.swift
       - name: Zip and checksum
         id: pack
         run: |
@@ -112,43 +123,52 @@ jobs:
           mkdir -p "$out"
           ditto -c -k --sequesterRsrc --keepParent \
             swift/LastDBFFI.xcframework "$out/LastDBFFI.xcframework.zip"
-          (
-            cd "$out"
-            shasum -a 256 LastDBFFI.xcframework.zip > SHA256SUMS
-          )
-          zip_sha256="$(awk '{print $1}' "$out/SHA256SUMS")"
-          echo "zip_sha256=$zip_sha256" >> "$GITHUB_OUTPUT"
-          cp swift/Sources/LastDBUniFFI/lastdb_ffi.swift "$out/"
+          checksum="$(swift package compute-checksum "$out/LastDBFFI.xcframework.zip")"
+          printf '%s  %s\n' "$checksum" LastDBFFI.xcframework.zip > "$out/SHA256SUMS"
+          (cd "$out" && shasum -a 256 --check SHA256SUMS)
+          echo "zip_sha256=$checksum" >> "$GITHUB_OUTPUT"
+          python3 scripts/swift/write_package_checksum.py "$out/LastDBFFI.xcframework.zip"
           git rev-parse HEAD > "$out/REVISION"
           cat "$out/SHA256SUMS"
+      - name: Build and link a consumer against the release archive
+        run: python3 scripts/swift/verify_package.py --zip "$RUNNER_TEMP/swift-release/LastDBFFI.xcframework.zip" --ios
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: swift-sdk-release-${{ github.run_id }}
           path: ${{ runner.temp }}/swift-release/
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
 
   publish:
     name: GitHub release asset
     needs: [check, build]
     if: >-
+      !cancelled() &&
       github.repository == 'EdgeVector/lastdb' &&
-      (github.ref_type == 'tag' ||
-       (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'))
+      github.ref == 'refs/heads/main' &&
+      needs.check.result == 'success' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish)) &&
+      (needs.build.result == 'success' || needs.check.outputs.published == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
+    outputs:
+      release_commit: ${{ steps.publish.outputs.release_commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.build.result == 'success'
         with:
           name: swift-sdk-release-${{ github.run_id }}
           path: ${{ runner.temp }}/swift-release
       - name: Verify zip digest
+        if: needs.build.result == 'success'
         env:
           EXPECT: ${{ needs.build.outputs.zip_sha256 }}
         run: |
@@ -156,45 +176,30 @@ jobs:
           (cd "$RUNNER_TEMP/swift-release" && shasum -a 256 --check SHA256SUMS)
           actual="$(shasum -a 256 "$RUNNER_TEMP/swift-release/LastDBFFI.xcframework.zip" | awk '{print $1}')"
           test "$actual" = "$EXPECT"
-      - name: Create tag and release when missing
+      - name: Create the release commit, tag, and GitHub release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/swift/publish_release.py "$RUNNER_TEMP/swift-release"
+
+  verify:
+    name: Build the published Swift package
+    needs: [check, publish]
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.publish.outputs.release_commit }}
+          persist-credentials: false
+      - name: Download the released binary through SwiftPM and link a consumer
+        env:
           TAG: ${{ needs.check.outputs.tag }}
-          VERSION: ${{ needs.check.outputs.version }}
-          ZIP_SHA256: ${{ needs.build.outputs.zip_sha256 }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            tag="$GITHUB_REF_NAME"
-          else
-            tag="$TAG"
-            if ! git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null 2>&1; then
-              if ! gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
-                -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null; then
-                echo "::error::could not create $tag at $GITHUB_SHA"
-                exit 1
-              fi
-              echo "Created tag $tag at $GITHUB_SHA"
-            else
-              echo "Tag $tag already exists"
-            fi
-          fi
-          git fetch origin "refs/tags/$tag:refs/tags/$tag" || true
-          if gh release view "$tag" > /dev/null 2>&1; then
-            echo "Release $tag already exists; leaving its assets unchanged"
-            exit 0
-          fi
-          gh release create "$tag" \
-            "$RUNNER_TEMP/swift-release/LastDBFFI.xcframework.zip" \
-            "$RUNNER_TEMP/swift-release/SHA256SUMS" \
-            --title "LastDB Swift SDK ${VERSION}" \
-            --notes "LastDBFFI.xcframework for iOS 17+ (device + simulator) and macOS 14+ (Apple Silicon). Add the package at revision \`$tag\` and import LastDB. See swift/README.md.
-
-Checksum (commit into Package.swift on main via scripts/swift/write_package_checksum.py):
-\`${ZIP_SHA256}\`" \
-            --latest=false --verify-tag
-          {
-            echo "Published $tag"
-            echo "LastDBFFI.xcframework.zip sha256: \`$ZIP_SHA256\`"
-            echo "Commit the checksum on main: \`python3 scripts/swift/write_package_checksum.py LastDBFFI.xcframework.zip\`"
-          } >> "$GITHUB_STEP_SUMMARY"
+          test ! -e swift/LastDBFFI.xcframework
+          git fetch origin "refs/tags/$TAG:refs/tags/$TAG"
+          test "$(git rev-parse "$TAG^{commit}")" = "$(git rev-parse HEAD)"
+          python3 scripts/swift/verify_package.py --ios

@@ -375,6 +375,8 @@ This authorizes only:
 - `scripts/swift/build_xcframework.sh`
 - `scripts/swift/package_check.py`
 - `scripts/swift/write_package_checksum.py`
+- `scripts/swift/verify_package.py` (compile and link a separate consumer; does not run it)
+- `scripts/swift/publish_release.py`
 - `.github/workflows/swift-sdk.yml`
 - `.github/workflows/swift-sdk-release.yml`
 - `docs/runbooks/swift-sdk-release.md`
