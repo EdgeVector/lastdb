@@ -1,65 +1,29 @@
 name: Embedded iOS simulator
 
-# Public macOS runners. No secrets. The job does not sleep.
-# Path filters keep it on changes that affect lastdb_ffi, lastdb_node, and their workspace dependencies.
+# Superseded for pull requests by swift-sdk.yml, which builds the multi-platform
+# LastDBFFI.xcframework (iOS device, iOS simulator, macOS) and runs `swift build`.
+# Kept as a manual workflow_dispatch entry point that runs the same script.
 
 on:
-  pull_request:
-    paths:
-      - "lastdb_ffi/**"
-      - "lastdb_node/**"
-      - "fold_db/crates/**"
-      - "vendor/laststore/**"
-      - "contracts/**"
-      - "relay_transfer/**"
-      - "cloud_log_storage/**"
-      - "shared_record/**"
-      - "app_identity_crypto/**"
-      - "schema_service/crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".cargo/**"
-      - ".github/workflows/embedded-ios.yml"
-      - ".github/actions/setup-rust/**"
-  push:
-    branches: [main]
-    paths:
-      - "lastdb_ffi/**"
-      - "lastdb_node/**"
-      - "fold_db/crates/**"
-      - "vendor/laststore/**"
-      - "contracts/**"
-      - "relay_transfer/**"
-      - "cloud_log_storage/**"
-      - "shared_record/**"
-      - "app_identity_crypto/**"
-      - "schema_service/crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".cargo/**"
-      - ".github/workflows/embedded-ios.yml"
-      - ".github/actions/setup-rust/**"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: embedded-ios-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: embedded-ios-${{ github.run_id }}
+  cancel-in-progress: false
 
 env:
-  # Rust and native dependencies must agree on the minimum OS for both slices.
   IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+  MACOSX_DEPLOYMENT_TARGET: "14.0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_BUILD_JOBS: "4"
   CARGO_TERM_COLOR: always
 
 jobs:
   ios_sim:
-    name: iOS simulator build and Swift bindings
+    name: LastDBFFI.xcframework (manual)
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -73,56 +37,26 @@ jobs:
       - name: Cache cargo and target (embedded ios)
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          shared-key: embedded-ios
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build lastdb_ffi for the iOS simulator and generate Swift bindings
+          shared-key: swift-sdk
+          save-if: false
+      - name: Build LastDBFFI.xcframework
         run: |
           set -euo pipefail
-          rustup target add aarch64-apple-ios-sim
-          SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)" cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-ios-sim
-          out="${RUNNER_TEMP}/lastdb-swift"
-          cargo run -p lastdb_ffi --bin uniffi-bindgen --features bindgen --locked -- \
-            generate --language swift --out-dir "$out" --no-format \
-            target/aarch64-apple-ios-sim/debug/liblastdb_ffi.a
-          test -s "$out/lastdb_ffi.swift"
-          for symbol in \
-            catchUpInProcess \
-            pairingStart \
-            pairingCommit \
-            mailboxCleanup \
-            openWithSeed \
-            recoveryPhrase \
-            confirmRecoveryPhrase \
-            createDatabase \
-            listDatabases \
-            putRecord \
-            getRecord \
-            listRecords \
-            readOriginal \
-            readInline \
-            restoreFromRecoveryPhrase \
-            deviceId
-          do
-            grep -q "$symbol" "$out/lastdb_ffi.swift" || {
-              echo "missing Swift symbol $symbol"
-              exit 1
-            }
-          done
-      - name: Package simulator and unsigned device libraries with matching bindings
+          chmod +x scripts/swift/build_xcframework.sh
+          scripts/swift/build_xcframework.sh --profile debug
+      - name: Package artifact
         run: |
           set -euo pipefail
-          rustup target add aarch64-apple-ios
-          SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)" cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-ios
           sdk="$RUNNER_TEMP/embedded-ios"
           mkdir -p "$sdk"
-          cp "$RUNNER_TEMP/lastdb-swift/"* "$sdk/"
-          cp target/aarch64-apple-ios-sim/debug/liblastdb_ffi.a "$sdk/liblastdb_sim.a"
-          cp target/aarch64-apple-ios/debug/liblastdb_ffi.a "$sdk/liblastdb_device.a"
-          cd "$sdk"
-          grep -q connectDev lastdb_ffi.swift
-          grep -q spoolPending lastdb_ffi.swift
-          git -C "$GITHUB_WORKSPACE" rev-parse HEAD > REVISION
-          shasum -a 256 REVISION ./*.swift ./*.h ./*.modulemap ./*.a > SHA256SUMS
+          ditto -c -k --sequesterRsrc --keepParent \
+            swift/LastDBFFI.xcframework "$sdk/LastDBFFI.xcframework.zip"
+          cp swift/Sources/LastDBUniFFI/lastdb_ffi.swift "$sdk/"
+          git rev-parse HEAD > "$sdk/REVISION"
+          (
+            cd "$sdk"
+            shasum -a 256 REVISION lastdb_ffi.swift LastDBFFI.xcframework.zip > SHA256SUMS
+          )
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: embedded-ios-${{ github.sha }}

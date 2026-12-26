@@ -99,6 +99,9 @@ manifest_consts! {
     /// among the entries this node read of that stream (`share/versions/<signer>:<stream>`):
     /// 2 bytes, big-endian.
     pub const SIGNED_LOG_SHARE_VERSIONS_PREFIX: &str = "share/versions/";
+    /// `signed-log:` sub-prefix retaining exact applied data frames whose sealed bodies contain
+    /// additive members this build reads past (`data/retained/<entry id>`).
+    pub const SIGNED_LOG_DATA_RETAINED_PREFIX: &str = "data/retained/";
     /// The two values of a `share/decided/<proposal hash>` row: the row is this text, not JSON.
     pub const SHARE_DECIDED_PUBLISHED: &str = "published";
     pub const SHARE_DECIDED_NOT_ACCEPTED: &str = "not_accepted";

@@ -31,6 +31,16 @@ pub(super) use prepare::{
 };
 use prepare::{invalid_record_error, observed_order};
 
+const RETAINED: &str = disk_format::kv::SIGNED_LOG_DATA_RETAINED_PREFIX;
+
+/// The exact signed frame of an applied body with additive members, keyed by entry identity.
+pub(super) fn retained_frame(header: &EntryHeader) -> LogRow {
+    LogRow {
+        key: format!("{RETAINED}{}", header.id().to_hex()),
+        value: Some(header.frame().to_vec()),
+    }
+}
+
 /// Advance a stream head and the replay clock for an entry that changes no record: one that is
 /// already superseded, or a shared database entry of another kind. `rows` commit with the head.
 pub(super) async fn at_head(
@@ -40,12 +50,24 @@ pub(super) async fn at_head(
     header: &EntryHeader,
     rows: &[LogRow],
 ) -> Result<(), String> {
+    at_head_retaining(ctx, stream, next, header, rows, None).await
+}
+
+/// Advance a stream head while retaining an additive signed frame in the same transaction.
+pub(super) async fn at_head_retaining(
+    ctx: &Ctx<'_>,
+    stream: &str,
+    next: &ReplayStreamHead,
+    header: &EntryHeader,
+    rows: &[LogRow],
+    retained: Option<&LogRow>,
+) -> Result<(), String> {
     let manager = ctx.store.mutation_manager();
     let observed = observed_order(ctx, header.signer, header.time_ms);
     manager
         .write_replay_at_head(stream, next, async {
             manager.observe_replay_time(observed).await?;
-            stage(ctx, rows).await
+            stage(ctx, rows, retained).await
         })
         .await
         .map(|_| ())
@@ -53,14 +75,28 @@ pub(super) async fn at_head(
 }
 
 /// Stage signed-log rows in the open replay transaction.
-async fn stage(ctx: &Ctx<'_>, rows: &[LogRow]) -> Result<(), SchemaError> {
-    if rows.is_empty() {
-        return Ok(());
+async fn stage(
+    ctx: &Ctx<'_>,
+    rows: &[LogRow],
+    retained: Option<&LogRow>,
+) -> Result<(), SchemaError> {
+    let manager = ctx.store.mutation_manager();
+    if !rows.is_empty() {
+        manager.stage_signed_log_rows(rows).await?;
     }
-    ctx.store
-        .mutation_manager()
-        .stage_signed_log_rows(rows)
-        .await
+    if let Some(row) = retained {
+        manager
+            .stage_signed_log_rows(std::slice::from_ref(row))
+            .await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn stage_retained(
+    ctx: &Ctx<'_>,
+    retained: Option<&LogRow>,
+) -> Result<(), SchemaError> {
+    stage(ctx, &[], retained).await
 }
 
 /// What [`remote`] found when applying a remote entry.
@@ -110,7 +146,15 @@ async fn records_at_head_inner(
         .write_replay_batch_at_head(stream, first_seq, next, async {
             for record in records {
                 let by_member = record.stamp.signer != ctx.owner_hex;
-                apply_record(ctx, &record.stamp, record.mutation, &[], (by_member, false)).await?;
+                apply_record(
+                    ctx,
+                    &record.stamp,
+                    record.mutation,
+                    &[],
+                    None,
+                    (by_member, false),
+                )
+                .await?;
             }
             Ok(())
         })
@@ -129,6 +173,7 @@ pub(super) struct RemoteEntry<'a> {
     pub(super) blob: Option<&'a Path>,
     pub(super) rows: &'a [LogRow],
     pub(super) earlier_paused: bool,
+    pub(super) retained: Option<&'a LogRow>,
 }
 
 /// Apply an entry of another device. The record write, its winner row, the
@@ -153,6 +198,7 @@ async fn remote_inner(ctx: &Ctx<'_>, entry: RemoteEntry<'_>) -> Result<ApplyOutc
         blob,
         rows,
         earlier_paused,
+        retained,
     } = entry;
     let manager = ctx.store.mutation_manager();
     let stamp = stamp_of(header);
@@ -179,6 +225,7 @@ async fn remote_inner(ctx: &Ctx<'_>, entry: RemoteEntry<'_>) -> Result<ApplyOutc
                             &stamp,
                             record.mutation.clone(),
                             rows,
+                            retained,
                             (by_member, earlier_paused),
                         ),
                     )
@@ -214,7 +261,7 @@ async fn remote_inner(ctx: &Ctx<'_>, entry: RemoteEntry<'_>) -> Result<ApplyOutc
             "an entry that decides a proposal is not a record write",
         )),
         Change::Schema(schema) => {
-            apply_schema::remote_schema(ctx, client, stream, next, header, *schema).await
+            apply_schema::remote_schema(ctx, client, stream, next, header, *schema, retained).await
         }
     }
 }
@@ -225,6 +272,7 @@ async fn apply_record(
     stamp: &ReplayStamp,
     mutation: Mutation,
     rows: &[LogRow],
+    retained: Option<&LogRow>,
     (by_member, earlier_paused): (bool, bool),
 ) -> Result<(), SchemaError> {
     let manager = ctx.store.mutation_manager();
@@ -232,7 +280,7 @@ async fn apply_record(
     // above it. Member entries are clamped to wall clock + 5 minutes.
     let observed = observed_stamp_order(ctx, stamp);
     manager.observe_replay_time(observed).await?;
-    stage(ctx, rows).await?;
+    stage(ctx, rows, retained).await?;
     if !schema_holds(ctx, &mutation, stamp, (by_member, earlier_paused)).await? {
         return Ok(());
     }

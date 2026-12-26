@@ -206,6 +206,7 @@
     "SCHEMA_STATES_NAMESPACE": "schema_states",
     "SHARE_DECIDED_NOT_ACCEPTED": "not_accepted",
     "SHARE_DECIDED_PUBLISHED": "published",
+    "SIGNED_LOG_DATA_RETAINED_PREFIX": "data/retained/",
     "SIGNED_LOG_GRANT_OPERATION_PREFIX": "operation/grant/",
     "SIGNED_LOG_MAX_KEY_BYTES": 512,
     "SIGNED_LOG_PREFIX": "signed-log:",
@@ -4128,6 +4129,12 @@
         "prefix": "signed-replay-receipt:"
       },
       {
+        "at": "signed-log:data/retained/<entry id>",
+        "collection": "metadata",
+        "group": "sync_state",
+        "prefix": "signed-log:data/retained/"
+      },
+      {
         "at": "state",
         "collection": "accepted_state",
         "group": "device_local_reset",
@@ -4898,6 +4905,12 @@
       "at": "signed-log:share/versions/<signer>:<stream>",
       "encoding": "2 bytes: the highest needs read, a protocol feature level, u16 big-endian",
       "foreign": "mutation_log::FeatureLevel",
+      "root": "kv:metadata"
+    },
+    {
+      "at": "signed-log:data/retained/<entry id>",
+      "encoding": "bytes: the frame of a signed entry with additive sealed-content members",
+      "foreign": "mutation_log::SignedEntry",
       "root": "kv:metadata"
     },
     {

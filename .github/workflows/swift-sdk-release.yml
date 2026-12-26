@@ -1,0 +1,220 @@
+name: Swift SDK release
+
+# Builds a release LastDBFFI.xcframework, attaches it to a swift-v* GitHub
+# release, and tags a commit whose Package.swift contains the archive checksum.
+#
+# - pull_request (Swift package paths): layout check only (no Apple build).
+# - push to main that changes swift/VERSION: publish that version.
+# - workflow_dispatch from main with publish=true: publish the current version.
+#
+# App developers consume the zip through Package.swift's binaryTarget.
+# Idempotent: an existing published release keeps its assets.
+
+on:
+  pull_request:
+    paths:
+      - "Package.swift"
+      - "swift/**"
+      - "scripts/swift/**"
+      - ".github/workflows/swift-sdk-release.yml"
+      - "docs/runbooks/swift-sdk-release.md"
+  push:
+    branches: [main]
+    paths:
+      - "swift/VERSION"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Build and publish LastDBFFI.xcframework.zip from main."
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swift-sdk-release-${{ github.event_name == 'pull_request' && github.ref || 'publication' }}
+  cancel-in-progress: false
+
+env:
+  IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+  MACOSX_DEPLOYMENT_TARGET: "14.0"
+  CARGO_BUILD_JOBS: "4"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Swift package layout
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      published: ${{ steps.version.outputs.published }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Validate layout
+        run: python3 scripts/swift/package_check.py
+      - name: Read version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < swift/VERSION)"
+          tag="swift-v${version}"
+          published=false
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            git fetch origin main
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+            if gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null | grep -qx false; then
+              published=true
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Release XCFramework
+    needs: check
+    if: >-
+      github.repository == 'EdgeVector/lastdb' &&
+      github.ref == 'refs/heads/main' &&
+      needs.check.outputs.published != 'true' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish))
+    runs-on: macos-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      zip_sha256: ${{ steps.pack.outputs.zip_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          profile: minimal
+      - name: Cache cargo and target (swift sdk release)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: swift-sdk-release
+          save-if: true
+      - name: Build LastDBFFI.xcframework (release)
+        run: |
+          set -euo pipefail
+          scripts/swift/build_xcframework.sh --profile release
+          git diff --exit-code -- swift/Sources/LastDBUniFFI/lastdb_ffi.swift
+      - name: Zip and checksum
+        id: pack
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/swift-release"
+          mkdir -p "$out"
+          ditto -c -k --sequesterRsrc --keepParent \
+            swift/LastDBFFI.xcframework "$out/LastDBFFI.xcframework.zip"
+          checksum="$(swift package compute-checksum "$out/LastDBFFI.xcframework.zip")"
+          printf '%s  %s\n' "$checksum" LastDBFFI.xcframework.zip > "$out/SHA256SUMS"
+          (cd "$out" && shasum -a 256 --check SHA256SUMS)
+          echo "zip_sha256=$checksum" >> "$GITHUB_OUTPUT"
+          python3 scripts/swift/write_package_checksum.py "$out/LastDBFFI.xcframework.zip"
+          git rev-parse HEAD > "$out/REVISION"
+          cat "$out/SHA256SUMS"
+      - name: Build and link a consumer against the release archive
+        run: python3 scripts/swift/verify_package.py --zip "$RUNNER_TEMP/swift-release/LastDBFFI.xcframework.zip" --ios
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: swift-sdk-release-${{ github.run_id }}
+          path: ${{ runner.temp }}/swift-release/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  publish:
+    name: GitHub release asset
+    needs: [check, build]
+    if: >-
+      !cancelled() &&
+      github.repository == 'EdgeVector/lastdb' &&
+      github.ref == 'refs/heads/main' &&
+      needs.check.result == 'success' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish)) &&
+      (needs.build.result == 'success' || needs.check.outputs.published == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      release_commit: ${{ steps.publish.outputs.release_commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.build.result == 'success'
+        with:
+          name: swift-sdk-release-${{ github.run_id }}
+          path: ${{ runner.temp }}/swift-release
+      - name: Verify zip digest
+        if: needs.build.result == 'success'
+        env:
+          EXPECT: ${{ needs.build.outputs.zip_sha256 }}
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/swift-release" && shasum -a 256 --check SHA256SUMS)
+          actual="$(shasum -a 256 "$RUNNER_TEMP/swift-release/LastDBFFI.xcframework.zip" | awk '{print $1}')"
+          test "$actual" = "$EXPECT"
+      - name: Create the release commit, tag, and GitHub release
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/swift/publish_release.py "$RUNNER_TEMP/swift-release"
+
+  verify:
+    name: Build the published Swift package
+    needs: [check, publish]
+    if: >-
+      github.repository == 'EdgeVector/lastdb' &&
+      github.ref == 'refs/heads/main' &&
+      needs.publish.result == 'success'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the published release tag
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < swift/VERSION)"
+          tag="swift-v${version}"
+          git fetch origin "refs/tags/${tag}:refs/tags/${tag}"
+          commit="$(git rev-parse "${tag}^{commit}")"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          if [ "$commit" != "$SOURCE_SHA" ]; then
+            parent="$(git rev-parse "${commit}^")"
+            # An existing release may have been published from an earlier main commit.
+            git merge-base --is-ancestor "$parent" "$SOURCE_SHA"
+            test "$(git diff --name-only "$parent" "$commit")" = "Package.swift"
+          fi
+          git checkout --detach "$commit"
+          test ! -e swift/LastDBFFI.xcframework
+      - name: Download the released binary through SwiftPM and link a consumer
+        run: python3 scripts/swift/verify_package.py --ios
