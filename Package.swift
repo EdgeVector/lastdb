@@ -9,7 +9,7 @@ let version = "0.1.2"
 /// GitHub release. The release workflow rewrites this constant. A local
 /// `swift/LastDBFFI.xcframework` always wins when present (CI and developers
 /// who ran `scripts/swift/build_xcframework.sh`).
-let releaseChecksum = "0000000000000000000000000000000000000000000000000000000000000000"
+let releaseChecksum = "5a2129729b4c6145d1191cd408542939e45b73e3f370ed06f4edc71442030941"
 
 let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let localFramework = packageRoot.appendingPathComponent("swift/LastDBFFI.xcframework")
