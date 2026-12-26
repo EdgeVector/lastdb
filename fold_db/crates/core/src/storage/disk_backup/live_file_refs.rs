@@ -93,9 +93,12 @@ impl DatabaseSnapshot {
     /// authenticated records in a still-private, unopened restore, including
     /// when every file was marked missing and no attachment index exists.
     pub fn protect_restored_files(data: &std::path::Path, key: &[u8; 32]) -> Result<(), String> {
-        run_node::admit_stopped_home(data, key).map_err(|e| e.to_string())?;
+        run_node::admit_restored(data, key).map_err(|e| e.to_string())?;
         let root = data.join(RUN_DIR);
         let key = run_node::home_key(key);
+        let home = RunHome::open(&root, &key).map_err(|e| e.to_string())?;
+        metadata::replace_restored_author(&home).map_err(|e| e.to_string())?;
+        drop(home);
         let open = |budget| RunRead::open_existing(&root, &key, budget).map_err(|e| e.to_string());
         // Inspect the persisted file winner before resolving it into the
         // upload it points to. The marker itself never travels in a snapshot.

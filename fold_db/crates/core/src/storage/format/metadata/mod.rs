@@ -22,10 +22,11 @@ pub use signed_log::{SIGNED_FRAME_PAGE, SIGNED_LOG_PAGE_MAX};
 
 use super::METADATA_NAMESPACE;
 use crate::schema::types::{MutationAuthorClockState, SchemaError};
-use crate::storage::disk_pack::{transaction, PackKvStore, PackRuntime};
+use crate::storage::disk_pack::{map, native_routing, transaction, PackKvStore, PackRuntime};
 use crate::storage::{error::StorageResult, KvMutation, StorageError};
 use lastdb_model::portable_mutation::{Position, Stamp, StreamId, StreamProgress};
 use lastdb_model::record_value::RecordValueError;
+use laststore::disk_run::home::{HomeMutation, RunHome};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -62,6 +63,15 @@ pub(in crate::storage) fn validate_local_author(bytes: Option<&[u8]>) -> Storage
     decode_author(bytes).map(|_| ())
 }
 
+/// Replace the uploader's device-local author before a restored snapshot is opened normally.
+pub(in crate::storage) fn replace_restored_author(home: &RunHome) -> StorageResult<()> {
+    let collection = native_routing::collection_for_namespace(METADATA_NAMESPACE).to_owned();
+    let key = native_routing::encode(LOCAL_AUTHOR_KEY.as_bytes());
+    let value = initial_local_author(uuid::Uuid::new_v4())?;
+    home.commit(vec![HomeMutation::new(collection, key, Some(value))])
+        .map_err(map)
+}
+
 fn decode_author(bytes: Option<&[u8]>) -> StorageResult<LocalAuthor> {
     let raw = bytes
         .filter(|b| b.len() <= MAX_LOCAL_AUTHOR_BYTES)
@@ -91,16 +101,13 @@ impl Metadata {
 
     /// Give a restored store its own local author stream. The installed files
     /// carry the stream of the device that took the snapshot, and two devices
-    /// must never sign one stream. The new stream starts with the old clock
-    /// floor, so the clock of this device never runs behind what it restored.
+    /// must never sign one stream. Snapshot positions seed this device's clock after adoption;
+    /// the uploader's device-local author representation is neither parsed nor carried forward.
     pub(in crate::storage) async fn fork_restored_author(
         runtime: &Arc<PackRuntime>,
     ) -> StorageResult<()> {
         let store = runtime.open_store(METADATA_NAMESPACE);
-        let prev = decode_author(store.get(LOCAL_AUTHOR_KEY.as_bytes()).await?.as_deref())?;
-        let mut next = decode_author(Some(&initial_local_author(uuid::Uuid::new_v4())?))?;
-        next.clock_floor_ms = prev.clock_floor_ms.max(prev.progress.applied_through_ms);
-        let value = serde_json::to_vec(&next).map_err(invalid_author)?;
+        let value = initial_local_author(uuid::Uuid::new_v4())?;
         Self::new(store, Arc::clone(runtime))
             .stage(vec![(LOCAL_AUTHOR_KEY.to_owned(), Some(value))])
             .await

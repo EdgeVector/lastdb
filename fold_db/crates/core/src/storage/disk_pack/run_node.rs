@@ -8,9 +8,7 @@ use super::{
 use crate::storage::current_keys::{JOURNAL_RETIRED, META_PFX};
 use crate::storage::disk_backup::accepted::Log;
 use crate::storage::disk_cleanup::CleanupJob;
-use crate::storage::format::metadata::{
-    initial_local_author, validate_local_author, LOCAL_AUTHOR_KEY,
-};
+use crate::storage::format::metadata::{initial_local_author, validate_local_author};
 use crate::storage::format::{
     CREATION_INTENT, CURRENT_KEY_FORMAT_KEY, CURRENT_KEY_FORMAT_VALUE, HOME_FORMAT_BYTES,
     HOME_FORMAT_FILE, LAYOUT_BYTES, LAYOUT_FILE, LOCAL_DIR, MAIN_NAMESPACE, METADATA_NAMESPACE,
@@ -114,7 +112,11 @@ fn refuse_journal(main: &mut RunRead) -> StorageResult<()> {
     Ok(())
 }
 
-pub(in crate::storage) fn admit_stopped_home(root: &Path, key: &[u8; 32]) -> StorageResult<u16> {
+fn admit_stopped_home_inner(
+    root: &Path,
+    key: &[u8; 32],
+    validate_author: bool,
+) -> StorageResult<u16> {
     let version = read_stopped_node_profile(root)?;
     let budget = ReadBudget::new(8 << 20, 64);
     let mut main =
@@ -122,8 +124,15 @@ pub(in crate::storage) fn admit_stopped_home(root: &Path, key: &[u8; 32]) -> Sto
     RunRead::open_existing(&root.join(CAS_DIR), &cas_key(key), budget).map_err(map)?;
     let coords = [
         (RECORDS_COLLECTION, CURRENT_KEY_FORMAT_KEY.as_bytes()),
-        (METADATA_NAMESPACE, LOCAL_AUTHOR_KEY.as_bytes()),
         (content_key_proof::NAMESPACE, content_key_proof::KEY),
+        if validate_author {
+            (
+                METADATA_NAMESPACE,
+                disk_format::kv::LOCAL_AUTHOR_KEY.as_bytes(),
+            )
+        } else {
+            (content_key_proof::NAMESPACE, content_key_proof::KEY)
+        },
     ]
     .map(|(collection, raw_key)| (collection.to_owned(), native_routing::encode(raw_key)));
     let rows = main
@@ -132,7 +141,7 @@ pub(in crate::storage) fn admit_stopped_home(root: &Path, key: &[u8; 32]) -> Sto
         .into_iter()
         .collect::<laststore::Result<Vec<_>>>()
         .map_err(map)?;
-    let [fmt, author, proof]: [Option<Vec<u8>>; 3] = rows
+    let [fmt, proof, author]: [Option<Vec<u8>>; 3] = rows
         .try_into()
         .map_err(|_| bad_admission("the account/format proof batch is incomplete"))?;
     let marker = fmt
@@ -143,12 +152,22 @@ pub(in crate::storage) fn admit_stopped_home(root: &Path, key: &[u8; 32]) -> Sto
             "the logical format differs from the node marker",
         ));
     }
-    validate_local_author(author.as_deref())?;
+    if validate_author {
+        validate_local_author(author.as_deref())?;
+    }
     let stored_proof = proof
         .as_deref()
         .ok_or_else(|| bad_admission("the account proof is absent"))?;
     content_key_proof::verify(key, stored_proof)?;
     refuse_journal(&mut main).map(|()| version)
+}
+
+pub(in crate::storage) fn admit_stopped_home(root: &Path, key: &[u8; 32]) -> StorageResult<u16> {
+    admit_stopped_home_inner(root, key, true)
+}
+
+pub(in crate::storage) fn admit_restored(root: &Path, key: &[u8; 32]) -> StorageResult<u16> {
+    admit_stopped_home_inner(root, key, false)
 }
 
 /// The key of the records store: `derive(read key, "store.records", empty)`.
