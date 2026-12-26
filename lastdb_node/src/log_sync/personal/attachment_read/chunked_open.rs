@@ -108,26 +108,25 @@ async fn fetch_chunk(
     resume: Option<&super::resume::Resume>,
 ) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), String> {
     let cached = resume.and_then(|r| r.get(&chunk.sealed_blob_id, chunk.sealed_bytes));
-    let sealed = match cached {
-        Some(sealed) => sealed,
-        None => {
-            let first = client
-                .snapshot_object(database_id, &chunk.sealed_blob_id, chunk.sealed_bytes)
-                .await;
-            match first {
-                Err(error) if resume.is_some() => {
-                    if crate::host::cloud_sync::is_payment_refusal(&error)
-                        || super::super::is_retired(&error)
-                    {
-                        return Err(error);
-                    }
-                    client
-                        .snapshot_object(database_id, &chunk.sealed_blob_id, chunk.sealed_bytes)
-                        .await?
-                        .ok_or_else(|| UNAVAILABLE.to_owned())?
+    let sealed = if let Some(sealed) = cached {
+        sealed
+    } else {
+        let first = client
+            .snapshot_object(database_id, &chunk.sealed_blob_id, chunk.sealed_bytes)
+            .await;
+        match first {
+            Err(error) if resume.is_some() => {
+                if crate::host::cloud_sync::is_payment_refusal(&error)
+                    || super::super::is_retired(&error)
+                {
+                    return Err(error);
                 }
-                other => other?.ok_or_else(|| UNAVAILABLE.to_owned())?,
+                client
+                    .snapshot_object(database_id, &chunk.sealed_blob_id, chunk.sealed_bytes)
+                    .await?
+                    .ok_or_else(|| UNAVAILABLE.to_owned())?
             }
+            other => other?.ok_or_else(|| UNAVAILABLE.to_owned())?,
         }
     };
     if sealed.len() as u64 != chunk.sealed_bytes

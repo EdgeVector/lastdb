@@ -171,7 +171,7 @@ pub(super) fn expire(incoming: &std::path::Path) {
         let expired = path
             .symlink_metadata()
             .ok()
-            .filter(|meta| meta.is_file())
+            .filter(std::fs::Metadata::is_file)
             .and_then(|meta| meta.modified().ok())
             .and_then(|time| time.elapsed().ok())
             .is_some_and(|age| age > std::time::Duration::from_secs(24 * 60 * 60));
