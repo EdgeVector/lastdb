@@ -37,7 +37,7 @@ pub use mailbox::{MailboxIdentity, OpenedMailbox};
 #[cfg(feature = "embedded")]
 pub use restore::restore_from_recovery_phrase;
 #[cfg(feature = "embedded")]
-pub use share::SignedGrant;
+pub use share::{GrantMember, ListedGrants, SignedGrant};
 #[cfg(feature = "embedded")]
 pub use social::{SocialAddress, SocialBytes, SocialRecord, SocialWrite};
 
