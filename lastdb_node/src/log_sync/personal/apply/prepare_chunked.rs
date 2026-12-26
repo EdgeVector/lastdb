@@ -5,6 +5,7 @@ use std::path::Path;
 use fold_db::record_value::{FileChunk, FileChunks, FileMarker};
 use fold_db::schema::types::FileWrite;
 use mutation_log::{EntryHeader, SealOpener};
+use sha2::{Digest, Sha256};
 
 use super::super::body::RecordChange;
 use super::super::Ctx;
@@ -35,7 +36,7 @@ pub(super) fn prepare_chunked(
     let records = ctx.store.db_ops().records();
     let mut rows = Vec::with_capacity(map.chunks.len());
     let mut built = Vec::with_capacity(map.chunks.len());
-    let mut whole = sha2::Sha256::new();
+    let mut whole = Sha256::new();
     let mut total = 0u64;
     for (expected, digest) in map.chunks.iter().zip(digests.iter()) {
         let sealed = std::fs::read(incoming.join(digest))
