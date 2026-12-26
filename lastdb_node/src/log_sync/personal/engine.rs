@@ -236,18 +236,13 @@ async fn send(ctx: &Ctx<'_>, client: &RelayClient, streams: &[RelayStream]) -> R
 /// Send what was written since the send step of this turn. A sweep that reads a long log calls
 /// it between pages, so that a new write or grant does not wait for the end of the sweep. The
 /// sweep stays safe: each drop names the stream heads it read, and the relay refuses it once one
-/// moved. An error here does not end the sweep: the next turn sends again and reports it.
+/// moved. An error here does not end the sweep: the next turn sends again.
 pub(super) async fn send_waiting(ctx: &Ctx<'_>, client: &RelayClient) {
     let status = ctx.runtime.accepted_status();
-    if status.head <= status.acked || status.snapshot_required {
-        return;
-    }
-    let sent = match member_streams::list(ctx, client).await {
-        Ok(listed) => Box::pin(send(ctx, client, &listed.streams)).await,
-        Err(error) => Err(error),
-    };
-    if let Err(error) = sent {
-        tracing::debug!(target: "lastdbd::log_sync", %error, "a send during a sweep failed; the next turn sends again");
+    if status.head > status.acked && !status.snapshot_required {
+        if let Err(error) = Box::pin(send_spool(ctx, client)).await {
+            tracing::debug!(target: "lastdbd::log_sync", %error, "a send during a sweep failed; the next turn sends again");
+        }
     }
 }
 
@@ -310,17 +305,22 @@ pub(super) async fn send_spool_of(
         outgoing::record_pre_send_error(&ctx, error);
         return Err(error.to_owned());
     }
-    let streams = match member_streams::list(&ctx, client).await {
+    send_spool(&ctx, client).await
+}
+
+/// List the streams and send what the spool holds.
+async fn send_spool(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(), String> {
+    let streams = match member_streams::list(ctx, client).await {
         Ok(listed) => listed.streams,
         Err(error) => {
-            if !unborn(&ctx, &error).await? {
-                outgoing::record_streams_error(&ctx, &error);
+            if !unborn(ctx, &error).await? {
+                outgoing::record_streams_error(ctx, &error);
                 return Err(error);
             }
             Vec::new()
         }
     };
-    send(&ctx, client, &streams).await
+    send(ctx, client, &streams).await
 }
 
 /// True while the spool of the database `database_id` in `home`, a snapshot request, or a
