@@ -184,11 +184,18 @@ fn signed_note(
         previous,
         order,
         (mutation_id, plain),
-        sealed,
-        Vec::new(),
+        SealedFiles {
+            file: sealed,
+            extras: Vec::new(),
+        },
         note,
         refused,
     )
+}
+
+struct SealedFiles {
+    file: Option<Vec<u8>>,
+    extras: Vec<Vec<u8>>,
 }
 
 fn finish_note(
@@ -196,15 +203,14 @@ fn finish_note(
     previous: Option<&LocalEntry>,
     order: u64,
     (mutation_id, plain): (&str, &[u8]),
-    sealed: Option<Vec<u8>>,
-    extras: Vec<Vec<u8>>,
+    files: SealedFiles,
     note: Option<&[u8]>,
     refused: impl Fn(String) -> StorageError,
 ) -> StorageResult<(Note, LocalEntry)> {
     let seq = previous
         .map_or(Some(1), |held| held.seq.checked_add(1))
         .ok_or_else(|| invalid("the device stream sequence is exhausted"))?;
-    let file_sha256 = sealed.as_deref().map(sha256_hex);
+    let file_sha256 = files.file.as_deref().map(sha256_hex);
     let signed = author
         .sign(previous, order, plain, file_sha256.as_deref(), note)
         .map_err(refused)?;
@@ -212,8 +218,8 @@ fn finish_note(
         seq,
         mutation_id: mutation_id.to_owned(),
         envelope: signed.entry,
-        file: sealed,
-        extra_files: extras,
+        file: files.file,
+        extra_files: files.extras,
     };
     Ok((
         note,
@@ -269,8 +275,10 @@ async fn sign_mutation(
                 previous,
                 order,
                 (mutation.uuid.as_str(), &plain),
-                Some(xfer.manifest),
-                xfer.chunks,
+                SealedFiles {
+                    file: Some(xfer.manifest),
+                    extras: xfer.chunks,
+                },
                 mutation.log_note.as_deref(),
                 refused,
             );

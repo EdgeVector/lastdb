@@ -215,9 +215,8 @@ pub(super) fn verify_initial(
         {
             return Ok(());
         }
-        let base = crate::storage::file_chunks::parse_chunk_path(path)
-            .map(|(base, _)| base)
-            .unwrap_or(path);
+        let base =
+            crate::storage::file_chunks::parse_chunk_path(path).map_or(path, |(base, _)| base);
         let i = rows
             .binary_search_by(|(key, _)| key.as_str().cmp(base))
             .map_err(|_| MISMATCH)?;

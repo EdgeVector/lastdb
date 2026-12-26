@@ -141,18 +141,17 @@ pub(super) fn build_replacement(
     Ok(Some((replacement, keep_file)))
 }
 
+type ResolvedAttachments = (
+    Option<FileMarker>,
+    Option<FileMarker>,
+    Option<lastdb_model::record_value::FileChunks>,
+    bool,
+);
+
 fn resolve_attachments(
     mutation: &Mutation,
     before: Option<&StoredRecord>,
-) -> Result<
-    (
-        Option<FileMarker>,
-        Option<FileMarker>,
-        Option<lastdb_model::record_value::FileChunks>,
-        bool,
-    ),
-    SchemaError,
-> {
+) -> Result<ResolvedAttachments, SchemaError> {
     // External file and inline file are independent slots. A write that names
     // only one leaves the other as it was. A photo may keep a full file and a
     // thumbnail together. `keep_file` preserves the on-disk file version when

@@ -4003,7 +4003,7 @@
         "prefix": "fi:"
       },
       {
-        "at": "fb:<space_id>:<sha256(record_key)>:<stream>:<seq:020>[:cNNNN]",
+        "at": "fb:<space_id>:<sha256(record_key)>:<stream>:<seq:020>",
         "collection": "cas_blobs",
         "group": "data",
         "prefix": "fb:"
@@ -4049,6 +4049,12 @@
         "collection": "schema_states",
         "group": "data",
         "prefix": ""
+      },
+      {
+        "at": "fb:<space_id>:<sha256(record_key)>:<stream>:<seq:020>:cNNNN",
+        "collection": "cas_blobs",
+        "group": "data",
+        "prefix": "fb:"
       },
       {
         "at": "signed-replay-{winner,file-winner,inline-winner,delete-winner,drop-winner}:...",
@@ -4746,8 +4752,13 @@
       "type": "RecordDeleteLedgerRow"
     },
     {
-      "at": "fb:<space_id>:<sha256(record_key)>:<stream>:<seq:020>[:cNNNN]",
-      "encoding": "bytes of a sealed file or one 16 MiB chunk",
+      "at": "fb:<space_id>:<sha256(record_key)>:<stream>:<seq:020>",
+      "encoding": "bytes of a sealed file",
+      "root": "kv:cas_blobs"
+    },
+    {
+      "at": "fb:<space_id>:<sha256(record_key)>:<stream>:<seq:020>:cNNNN",
+      "encoding": "bytes of one sealed 16 MiB record-file chunk",
       "root": "kv:cas_blobs"
     },
     {
@@ -4959,23 +4970,23 @@
   "versions": {
     "ACCEPTED_BODY_VERSION": 1,
     "ACCEPTED_HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d34350a",
-      "utf8": "format=45\n"
+      "hex": "666f726d61743d34360a",
+      "utf8": "format=46\n"
     },
     "APP_GRANTS_VERSION": 2,
     "AT_REST_ENC_BINARY_PREFIX": "ENB:",
     "CAS_DELETE_INTENT_VERSION": 1,
     "CHANGES_KEEP": 250000,
-    "CHUNKED_FILE_MIN_READER": 45,
+    "CHUNKED_FILE_MIN_READER": 46,
     "DEFERRED_FILE_MIN_READER": 41,
     "ENVELOPE_NONCE_SIZE": 12,
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 45,
+    "HOME_FORMAT": 46,
     "HOME_FORMAT_BYTES": {
-      "hex": "7772697465723d34350a6d696e5f7265616465723d34300a",
-      "utf8": "writer=45\nmin_reader=40\n"
+      "hex": "7772697465723d34360a6d696e5f7265616465723d34300a",
+      "utf8": "writer=46\nmin_reader=40\n"
     },
     "HOME_MARKER_MAX_BYTES": 4096,
     "HOME_MIN_READER": 40,

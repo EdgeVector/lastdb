@@ -260,7 +260,7 @@ impl MutationManager {
         ver: &lastdb_model::portable_mutation::Position,
         marker: &FileMarker,
         map: lastdb_model::record_value::FileChunks,
-        target_manager: &MutationManager,
+        target_manager: &Self,
     ) -> Result<FileWrite, SchemaError> {
         let path = record_file_path(address, ver)
             .map_err(|err| SchemaError::InvalidData(err.to_string()))?;
