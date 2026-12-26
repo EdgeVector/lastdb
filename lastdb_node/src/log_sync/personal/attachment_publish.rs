@@ -257,6 +257,10 @@ pub(super) async fn prepare(
     let mut reader = Reader::start(ctx, cut, named);
     let mut examined = 0;
     while let Some((path, sealed, position)) = reader.rx.recv().await {
+        // Linked publication retains the original transfer chunks.
+        if links.live.is_some() && fold_db::storage::file_chunks::is_chunk_path(&path) {
+            continue;
+        }
         examined += sealed.len() as u64;
         inventory.add(ctx, client, path, sealed, position).await?;
         progress(
