@@ -128,10 +128,7 @@ fn admit_stopped_home_inner(
         (RECORDS_COLLECTION, CURRENT_KEY_FORMAT_KEY.as_bytes()),
         (content_key_proof::NAMESPACE, content_key_proof::KEY),
         if validate_author {
-            (
-                METADATA_NAMESPACE,
-                disk_format::kv::LOCAL_AUTHOR_KEY.as_bytes(),
-            )
+            (METADATA_NAMESPACE, LOCAL_AUTHOR_KEY.as_bytes())
         } else {
             (content_key_proof::NAMESPACE, content_key_proof::KEY)
         },
