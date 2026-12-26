@@ -98,6 +98,13 @@ fn matches(row: &Row, position: Option<&Position>) -> bool {
         .is_none_or(|p| position.is_none_or(|v| p == v))
 }
 
+/// Drop resident `:cNNNN` inventory rows once their base live path is matched.
+/// Chunk CAS rows are not independent LiveFileRef entries.
+fn drain_chunk_rows(native: &mut BTreeMap<String, Row>, base: &str) {
+    let prefix = format!("{base}:c");
+    native.retain(|path, _| !path.starts_with(&prefix));
+}
+
 /// Single-blob uploads seal the whole plaintext; chunked transfers name only
 /// the sealed manifest (or one chunk envelope) as `source.bytes`.
 fn attachment_source_bytes_ok(marker: &fold_db::record_value::FileMarker, row: &Row) -> bool {
@@ -206,6 +213,7 @@ pub(super) async fn complete(
                 if !valid(&row) {
                     return Err(INVALID.to_owned());
                 }
+                drain_chunk_rows(&mut native, path);
                 current.push(row);
                 continue;
             }
@@ -240,11 +248,17 @@ pub(super) async fn complete(
                 }
             }
             if let Some(at) = references.iter().position(available) {
+                drain_chunk_rows(&mut native, path);
                 current.push(references.remove(at));
             } else {
+                // Chunk CAS rows are not independent live paths; drop them so
+                // they cannot block publication while repair resolves the base.
+                drain_chunk_rows(&mut native, path);
                 missing.push(super::attachment_repair::Unavailable { item, references });
             }
         }
+        // Orphan `:cNNNN` rows (deleted/superseded base) are not LiveFileRef keys.
+        native.retain(|path, _| fold_db::storage::file_chunks::parse_chunk_path(path).is_none());
         if !native.is_empty() {
             return Err("a snapshot file has no pinned record".to_owned());
         }

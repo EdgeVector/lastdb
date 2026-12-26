@@ -149,7 +149,11 @@ pub(in crate::log_sync::personal) fn prepare(
                 && matches!(change.mutation.file_write, Some(FileWrite::Deferred(_))) => {}
         RecordFile::Put(marker) if change.chunks.is_some() => {
             let marker = marker.clone();
-            return super::prepare_chunked::prepare_chunked(ctx, header, change, &marker, blob);
+            if let Some(reason) =
+                super::prepare_chunked::prepare_chunked(ctx, header, change, &marker, blob)?
+            {
+                return Ok(Some(reason));
+            }
         }
         RecordFile::Put(marker) => {
             let path = blob.ok_or_else(|| "a fetched record file is missing on disk".to_owned())?;

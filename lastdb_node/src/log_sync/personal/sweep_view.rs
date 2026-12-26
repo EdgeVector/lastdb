@@ -327,7 +327,7 @@ impl TailReader<'_, '_> {
 }
 
 /// Digests of sealed transfer chunk envelopes named inside a chunked data entry.
-fn transfer_chunk_digests(ctx: &Ctx<'_>, entry: &SignedEntry) -> Option<Vec<String>> {
+pub(super) fn transfer_chunk_digests(ctx: &Ctx<'_>, entry: &SignedEntry) -> Option<Vec<String>> {
     let SignedEntry::Data { header, body, .. } = entry else {
         return None;
     };
