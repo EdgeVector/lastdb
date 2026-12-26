@@ -8,44 +8,33 @@ use mutation_log::{SealOpener, SignedEntry, StreamKind};
 use super::super::body::{self, Change, RecordFile};
 use super::super::{files, Ctx};
 use super::file::invalid_file_reason;
-use super::Cursor;
 use crate::log_sync::relay::RelayClient;
 
 /// The files, by digest and sealed length, that the relay said it holds.
 pub(super) type Checked = HashSet<(String, u64)>;
 
-/// Files asked for at once by [`check_ahead`].
+/// Files asked for at once by [`check_files`].
 const CHECKS: usize = 16;
 
-/// Ask the relay about the files of `entry` and of the entries read after it together, so that
-/// [`super::file::fetch`] does not wait for one answer after another. Only a file the relay holds
-/// with the length of its entry is kept. Any other answer is dropped, and `fetch` asks again and
-/// decides at the entry itself. Nothing is applied here, and the entry is verified as always.
-pub(super) async fn check_ahead(
+/// The files that `entries` set, which [`super::file::fetch`] would ask the relay about.
+pub(super) fn named_files<'e>(
     ctx: &Ctx<'_>,
     client: &RelayClient,
-    cursor: &mut Cursor,
-    entry: &SignedEntry,
-) {
+    entries: impl Iterator<Item = &'e SignedEntry>,
+) -> Checked {
     if !client.uses_named_files() {
-        return;
+        return Checked::default();
     }
-    let Some(first) = named_file(ctx, entry) else {
-        return;
-    };
-    if cursor.checked.contains(&first) {
-        return;
-    }
-    let mut ahead = Checked::from([first]);
-    ahead.extend(
-        cursor
-            .reader
-            .peek_batch(relay_protocol::MAX_BATCH, |_| true)
-            .iter()
-            .filter_map(|entry| named_file(ctx, entry)),
-    );
+    entries.filter_map(|entry| named_file(ctx, entry)).collect()
+}
+
+/// Ask the relay about the `files` of a page together, so that [`super::file::fetch`] does not
+/// wait for one answer after another. Only a file the relay holds with the length of its entry
+/// is kept. Any other answer is dropped, and `fetch` asks again and decides at the entry itself.
+/// Nothing is applied here, and the entry is verified as always.
+pub(super) async fn check_files(ctx: &Ctx<'_>, client: &RelayClient, files: Checked) -> Checked {
     // Made and boxed before the stream: see `RelayClient::read_page`.
-    let asks: Vec<_> = ahead
+    let asks: Vec<_> = files
         .into_iter()
         .map(|file| check_one(client, &ctx.database_id, file).boxed())
         .collect();
@@ -53,7 +42,7 @@ pub(super) async fn check_ahead(
         .buffer_unordered(CHECKS)
         .collect()
         .await;
-    cursor.checked = answers.into_iter().flatten().collect();
+    answers.into_iter().flatten().collect()
 }
 
 async fn check_one(

@@ -4,9 +4,10 @@ use futures::{FutureExt, StreamExt};
 use mutation_log::{SealOpener, SignedEntry, StreamKind};
 
 use super::super::body;
-use super::check_ahead::check_ahead;
+use super::check_ahead::{check_files, named_files};
 use super::file::invalid_file_reason;
 use super::gap::{Gap, ReadFailure};
+use super::read_ahead::ReadAhead;
 use super::{apply as entry_apply, apply_entry, cited, verify, Applied, Ctx, Cursor};
 use crate::log_sync::relay::{LogReadError, RelayClient};
 
@@ -17,7 +18,13 @@ pub(super) async fn apply(
     cursors: &mut [Cursor],
     applied: &mut Applied,
 ) -> Result<(), ReadFailure> {
-    while let Some((index, entry)) = next_ordered(ctx, client, cursors).await? {
+    let mut ahead = ReadAhead::new(ctx, client, cursors.len());
+    loop {
+        ahead.hand_over(cursors).await;
+        let Some((index, entry)) = next_ordered(ctx, client, cursors).await? else {
+            break;
+        };
+        ahead.advance(index, &cursors[index], PAGES).await;
         if cursors.len() == 1 && !applied.paused_earlier && batchable(&entry) {
             let mut entries = vec![entry.clone()];
             entries.extend(cursors[index].reader.peek_batch(89, batchable));
@@ -32,7 +39,6 @@ pub(super) async fn apply(
                 continue;
             }
         }
-        check_ahead(ctx, client, &mut cursors[index], &entry).await;
         if !apply_entry(ctx, Some(client), &mut cursors[index], &entry, applied).await? {
             cursors[index].reader.stop();
             applied.waited = true;
@@ -173,7 +179,14 @@ async fn fill_one(
     index: usize,
     cursor: &mut Cursor,
 ) -> (usize, Result<(), LogReadError>) {
+    // The files of a page that was read ahead are checked already.
+    let checked = cursor.reader.has_given();
     let read = cursor.reader.fill(&ctx.database_id, client).await;
+    if read.is_ok() && !checked {
+        let page = cursor.reader.peek_batch(usize::MAX, |_| true);
+        let files = named_files(ctx, client, page.iter());
+        cursor.checked = check_files(ctx, client, files).await;
+    }
     (index, read)
 }
 
