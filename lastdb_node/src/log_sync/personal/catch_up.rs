@@ -67,7 +67,9 @@ mod keep;
 mod mark;
 mod replace;
 mod rollback;
-pub(in crate::log_sync) use join::{abandon as abandon_join, prepare as prepare_join, Asked};
+pub(in crate::log_sync) use join::{
+    abandon as abandon_join, keep_unfinished, prepare as prepare_join, Asked,
+};
 use keep::keep;
 pub(super) use mark::{has_mark, is_replacing, replacing_creation};
 use mark::{now_ms, read_mark, show, write_mark, Mark};

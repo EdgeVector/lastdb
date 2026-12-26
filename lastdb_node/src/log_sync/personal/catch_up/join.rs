@@ -27,7 +27,7 @@ use super::super::snapshot_manifest as manifest;
 use super::super::snapshot_restore::install_database_snapshot;
 use super::super::snapshot_state::file_of;
 use super::super::{engine, is_unborn_403, member_creation};
-use super::mark::{read_mark, write_mark, Mark, MARK};
+use super::mark::{read_mark, waits, write_mark, Mark, MARK};
 use crate::host::databases::Entry;
 use crate::host::Host;
 use crate::log_sync::relay::RelayClient;
@@ -139,6 +139,21 @@ pub(in crate::log_sync) async fn prepare(
         snapshot: true,
         creation: Some(Box::new(creation)),
     })
+}
+
+/// The first read of the joined database stopped at `cause` and its store stays: the mark says
+/// `applying`, as after a snapshot. The next try, or the start of the node, reads on from it
+/// before the database serves, and the status says that it is not complete.
+pub(in crate::log_sync) fn keep_unfinished(
+    host: &Host,
+    database_id: &str,
+    cause: &str,
+) -> Result<(), String> {
+    if read_mark(&host.home, database_id)?.is_none() {
+        write_mark(host, database_id, &Mark::Applying { through: 0 })?;
+        waits(host, database_id, 0, cause);
+    }
+    Ok(())
 }
 
 /// The join did not go on after [`prepare`] or adoption: remove the staged and moved-in
