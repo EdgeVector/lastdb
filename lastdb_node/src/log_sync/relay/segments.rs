@@ -156,14 +156,33 @@ impl RelayClient {
         limit: u32,
     ) -> Result<Page, LogReadError> {
         let request = read_request(database_id, signer, stream, from_seq, cursor, limit);
+        let answer = self.list_page(&request).await?;
+        self.open_page(answer, signer, stream, from_seq).await
+    }
+
+    /// The items of one page, with no segment fetched yet.
+    pub(in crate::log_sync) async fn list_page(
+        &self,
+        request: &LogReadRequest,
+    ) -> Result<LogReadAnswer, LogReadError> {
+        self.call_tracked::<LogRead>(request)
+            .await
+            .map(|(answer, _)| answer)
+            .map_err(LogReadError::from_read)
+    }
+
+    /// The page of the `answer` to a read from `from_seq`, with its segments fetched and opened.
+    pub(in crate::log_sync) async fn open_page(
+        &self,
+        answer: LogReadAnswer,
+        signer: &str,
+        stream: Option<&str>,
+        from_seq: u64,
+    ) -> Result<Page, LogReadError> {
         let LogReadAnswer {
             entries: items,
             cursor: next,
-        } = self
-            .call_tracked::<LogRead>(&request)
-            .await
-            .map(|(answer, _)| answer)
-            .map_err(LogReadError::from_read)?;
+        } = answer;
         let skip_below = stream.is_some().then_some(from_seq);
         // The segments of the page are fetched a few at a time, and opened in their place.
         // The futures are made and boxed before the stream, so that no closure is part of its
@@ -292,7 +311,7 @@ impl RelayClient {
 
 /// The `log.read` request of one page: the next page of `cursor`, or the first page of
 /// `signer` (and `stream`) from `from_seq`.
-fn read_request(
+pub(in crate::log_sync) fn read_request(
     database_id: &str,
     signer: &str,
     stream: Option<&str>,

@@ -2,8 +2,9 @@
 
 use std::collections::VecDeque;
 
-use super::relay::{LogReadError, Page, RelayClient};
+use super::relay::{read_request, LogReadError, Page, RelayClient};
 use mutation_log::{NodeKey, SignedEntry, StreamId};
+use relay_protocol::{LogReadAnswer, ReadItem};
 
 const PAGE: u32 = relay_protocol::MAX_BATCH_U32;
 const EMPTY_PAGE_LIMIT: usize = 256;
@@ -21,10 +22,12 @@ pub(super) struct StreamReader {
 }
 
 /// The request of one page of a stream.
+#[derive(Clone)]
 pub(super) struct PageRequest {
     writer: String,
     device: String,
     first: u64,
+    through: Option<u64>,
     cursor: Option<String>,
     limit: u32,
 }
@@ -35,16 +38,54 @@ impl PageRequest {
         database: &str,
         client: &RelayClient,
     ) -> Result<Page, LogReadError> {
+        let answer = self.list(database, client).await?;
+        self.open(answer, client).await
+    }
+
+    pub(super) async fn list(
+        &self,
+        database: &str,
+        client: &RelayClient,
+    ) -> Result<LogReadAnswer, LogReadError> {
         client
-            .read_page(
+            .list_page(&read_request(
                 database,
                 &self.writer,
                 Some(&self.device),
                 self.first,
                 self.cursor.as_deref(),
                 self.limit,
-            )
+            ))
             .await
+    }
+
+    pub(super) async fn open(
+        &self,
+        answer: LogReadAnswer,
+        client: &RelayClient,
+    ) -> Result<Page, LogReadError> {
+        client
+            .open_page(answer, &self.writer, Some(&self.device), self.first)
+            .await
+    }
+
+    /// The request after the one that got `answer`. The answer names the last position of each
+    /// item, so no segment has to be opened first.
+    pub(super) fn after(&self, answer: &LogReadAnswer) -> Option<Self> {
+        let last = match answer.entries.last()? {
+            ReadItem::Entry { entry } => entry.header().seq,
+            ReadItem::Segment { segment } => segment.last_seq,
+            ReadItem::Unknown => return None,
+        };
+        let first = last.checked_add(1)?;
+        if self.through.is_some_and(|through| first > through) {
+            return None;
+        }
+        Some(Self {
+            first,
+            cursor: Some(answer.cursor.clone()?),
+            ..self.clone()
+        })
     }
 }
 
@@ -109,9 +150,14 @@ impl StreamReader {
         self.next.map(|first| self.request(first, self.page_size))
     }
 
-    /// The page of [`Self::next_page`], for the next [`Self::fill`].
-    pub(super) fn give(&mut self, page: Page) {
-        self.given = Some(page);
+    /// The answer to `request`, for the next [`Self::fill`]. False, and the page is dropped, when
+    /// that is not the page due next.
+    pub(super) fn give(&mut self, request: &PageRequest, page: Page) -> bool {
+        let due = self.next == Some(request.first) && self.cursor == request.cursor;
+        if due {
+            self.given = Some(page);
+        }
+        due
     }
 
     /// True when a page read ahead waits for the next [`Self::fill`].
@@ -124,6 +170,7 @@ impl StreamReader {
             writer: self.writer.clone(),
             device: self.device.clone(),
             first,
+            through: self.through,
             cursor: self.cursor.clone(),
             limit,
         }
