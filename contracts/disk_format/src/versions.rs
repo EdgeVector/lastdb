@@ -139,7 +139,10 @@ manifest_consts! {
     /// Each sealed chunk fits one run value.
     pub const RECORD_FILE_CHUNK_BYTES: u64 = 16 * 1024 * 1024;
     /// Maximum plaintext size of a chunked record file (`1 GiB`).
-    pub const MAX_CHUNKED_RECORD_FILE_BYTES: u64 = 1024 * 1024 * 1024;
+    // Bound by pending native-write memory (`PENDING_MEMORY_BYTES` = 512 MiB):
+    // transfer seal stages every sealed chunk into the accepted note before
+    // commit, so the advertised ceiling must fit under that allowance.
+    pub const MAX_CHUNKED_RECORD_FILE_BYTES: u64 = 256 * 1024 * 1024;
     /// Maximum serialized JSON byte size of one record's field map (64 KiB).
     pub const MAX_RECORD_BYTES: usize = 64 * 1024;
     /// Maximum raw byte length of an inline file attached to a record (64 KiB).
