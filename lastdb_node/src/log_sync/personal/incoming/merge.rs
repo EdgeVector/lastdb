@@ -10,7 +10,7 @@ use super::gap::{Gap, ReadFailure};
 use super::read_ahead::ReadAhead;
 use super::{apply as entry_apply, apply_entry, cited, verify, versions, Applied, Ctx, Cursor};
 use crate::log_sync::relay::{LogReadError, RelayClient};
-use crate::log_sync::stream_reader::order;
+use crate::log_sync::stream_reader::merge_key;
 
 /// Apply the entries of the cursors in merge order.
 pub(super) async fn apply(
@@ -77,7 +77,7 @@ fn run_of_owner(
     let limit = others.filter_map(|(_, other)| other.reader.front()).min();
     let mut run = vec![entry.clone()];
     run.extend(reader.peek_batch(BATCH - 1, |next| {
-        batchable(next) && limit.is_none_or(|limit| order(next) < limit)
+        batchable(next) && limit.is_none_or(|limit| merge_key(next) < limit)
     }));
     run
 }
