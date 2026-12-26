@@ -1,6 +1,8 @@
 //! Resolve one explicitly requested record file. The marker identifies the
 //! plaintext. Only an authenticated attachment reference names an upload.
 
+mod chunked_open;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -52,7 +54,7 @@ pub(crate) async fn read_attachment(
         return Ok(None);
     };
     if expected.is_some_and(|marker| marker != &view.marker)
-        || view.marker.size_bytes > fold_db::storage::MAX_RECORD_FILE_BYTES
+        || view.marker.size_bytes > disk_format::versions::MAX_CHUNKED_RECORD_FILE_BYTES
         || !view.marker.has_valid_hash()
     {
         return Err(CHANGED.into());
@@ -125,6 +127,21 @@ fn signed_position(view: &RecordFileView) -> Option<Position> {
     })
 }
 
+/// Single-blob rows seal the whole plaintext; chunked named uploads keep only
+/// the sealed transfer-manifest length in `source.bytes`.
+fn remote_source_bytes_ok(marker_bytes: u64, marker_sha: &str, row: &Row) -> bool {
+    let envelope = files::ENVELOPE_OVERHEAD;
+    if marker_bytes
+        .checked_add(envelope)
+        .is_some_and(|n| n == row.source.bytes)
+    {
+        return true;
+    }
+    row.content_sha256.as_deref() == Some(marker_sha)
+        && marker_bytes > fold_db::storage::MAX_RECORD_FILE_BYTES
+        && (envelope..=attachment_index::MAX_BYTES).contains(&row.source.bytes)
+}
+
 async fn referenced_bytes(
     host: &Host,
     database: &Database,
@@ -142,7 +159,8 @@ async fn referenced_bytes(
     let path = view.path.clone();
     let position = signed_position(view);
     let repaired = view.repaired;
-    let expected = view.marker.size_bytes + files::ENVELOPE_OVERHEAD;
+    let marker_bytes = view.marker.size_bytes;
+    let marker_sha = view.marker.sha256.clone();
     let (key, local) = tokio::task::spawn_blocking(move || {
         let Some(row) =
             attachment_links::lookup(&home, &id, &key, &path, position.as_ref(), repaired)?
@@ -150,7 +168,7 @@ async fn referenced_bytes(
             return Ok((key, None));
         };
         if row.path != path
-            || row.source.bytes != expected
+            || !remote_source_bytes_ok(marker_bytes, &marker_sha, &row)
             || row.source.bytes > attachment_index::MAX_BYTES
             || !relay_protocol::is_hex64(&row.source.blob_id)
         {
@@ -197,6 +215,17 @@ async fn referenced_bytes(
     };
     let id = db.clone();
     let marker = view.marker.clone();
+    if chunked_open::is_chunked_transfer(&marker, &row) {
+        let Some(base) =
+            database_relay_url_by_id(host, db).filter(|url| RelayClient::named_files_at(url))
+        else {
+            return Err(UNAVAILABLE.into());
+        };
+        let client = RelayClient::for_host(host, &base).map_err(|_| UNAVAILABLE)?;
+        return chunked_open::open_from_manifest(&client, db, &key, &row, &bytes, &marker)
+            .await
+            .map(Some);
+    }
     tokio::task::spawn_blocking(move || {
         attachment_index::open_plain(&id, &key, &row, &bytes, &marker).map(Some)
     })

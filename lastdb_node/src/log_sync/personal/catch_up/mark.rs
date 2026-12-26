@@ -109,6 +109,7 @@ pub(super) fn own_stream(own: &Own, dir: &Path) -> Result<OwnStream, String> {
                 sha256: sha256.clone(),
                 bytes: *bytes,
             }),
+            extra_files: Vec::new(),
         });
     }
     Ok(OwnStream {

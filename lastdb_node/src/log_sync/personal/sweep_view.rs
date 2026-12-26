@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mutation_log::{
-    named_blobs, EntryId, Hex32, SignedEntry, SnapshotBody, StreamHead, StreamKind,
+    named_blobs, EntryId, Hex32, SealOpener, SignedEntry, SnapshotBody, StreamHead, StreamKind,
 };
 
 use super::attachment_index;
@@ -307,6 +307,9 @@ impl TailReader<'_, '_> {
                         self.tail
                             .named
                             .extend(named_blobs(&item.entry).iter().map(Hex32::to_hex));
+                        if let Some(extra) = transfer_chunk_digests(self.ctx, &item.entry) {
+                            self.tail.named.extend(extra);
+                        }
                     }
                     self.tail.entries = self.tail.entries.saturating_add(1);
                     self.tail.entry_bytes = self.tail.entry_bytes.saturating_add(item.inline_bytes);
@@ -321,4 +324,19 @@ impl TailReader<'_, '_> {
         }
         Ok(())
     }
+}
+
+/// Digests of sealed transfer chunk envelopes named inside a chunked data entry.
+fn transfer_chunk_digests(ctx: &Ctx<'_>, entry: &SignedEntry) -> Option<Vec<String>> {
+    let SignedEntry::Data { header, body, .. } = entry else {
+        return None;
+    };
+    if body.file.is_none() {
+        return None;
+    }
+    let plain = ctx.sealer.open(header, &body.payload)?;
+    let accepted = crate::accepted_body::parse(&plain).ok()?;
+    let section = accepted.file.as_ref()?;
+    let blobs = section.transfer_blobs.as_ref()?;
+    Some(blobs.iter().cloned().collect())
 }

@@ -186,7 +186,8 @@ pub mod types {
 
     pub mod mutation {
         pub use crate::schema::mutation::{
-            FileWrite, FileWriteIssuer, LocalFileReference, LogRow, Mutation, SealedRecordFile,
+            FileWrite, FileWriteIssuer, LocalFileReference, LogRow, Mutation, SealedChunkedFile,
+            SealedRecordFile,
         };
     }
     pub mod operations {

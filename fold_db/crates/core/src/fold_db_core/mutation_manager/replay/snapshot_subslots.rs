@@ -195,19 +195,27 @@ impl MutationManager {
                 // if the snapshot has no file slot. The caller must verify the
                 // exact versioned path against this snapshot's attachment index.
                 let source = stamp.file_source().map_err(SchemaError::InvalidData)?;
+                let single_blob_ok = live.file_chunks.is_none()
+                    && marker.size_bytes <= crate::storage::MAX_RECORD_FILE_BYTES;
                 let write = if source.seq == 0
                     && meta
                         .file
                         .as_ref()
                         .map_or_else(|| *stamp == fallback_stamp(live), |slot| slot == stamp)
                     && marker.has_valid_hash()
-                    && marker.size_bytes <= crate::storage::MAX_RECORD_FILE_BYTES
+                    && single_blob_ok
                 {
                     records.format.defer_replay_file(marker, stamp)
                 } else {
                     records.defer_replay_file(marker, &source)?
                 };
                 selected.push((path, marker.clone(), stamp.clone()));
+                return Ok(Some((Some(marker.clone()), write)));
+            }
+            if let Some(map) = live.file_chunks.clone() {
+                let write = self
+                    .reissue_snapshot_chunks(address, ver, marker, map, target_manager)
+                    .await?;
                 return Ok(Some((Some(marker.clone()), write)));
             }
             let bytes = self
@@ -218,7 +226,7 @@ impl MutationManager {
                     self.db_ops
                         .records()
                         .format
-                        .open_owned_record_file(address, ver, marker),
+                        .open_owned_record_file(address, ver, marker, None),
                 )
                 .await
                 .map_err(|err| SchemaError::InvalidData(err.to_string()))?;
@@ -243,6 +251,34 @@ impl MutationManager {
             return Ok(Some((None, FileWrite::Clear)));
         }
         Ok(None)
+    }
+
+    /// Re-issue sealed CAS chunk rows from the source home into a FileWrite::Chunks.
+    async fn reissue_snapshot_chunks(
+        &self,
+        address: &str,
+        ver: &lastdb_model::portable_mutation::Position,
+        marker: &FileMarker,
+        map: lastdb_model::record_value::FileChunks,
+        target_manager: &MutationManager,
+    ) -> Result<FileWrite, SchemaError> {
+        let path = record_file_path(address, ver)
+            .map_err(|err| SchemaError::InvalidData(err.to_string()))?;
+        let rows = self
+            .db_ops
+            .read_scope()
+            .await?
+            .run_result(self.db_ops.records().format.read_chunked_rows(&path, &map))
+            .await
+            .map_err(|err| SchemaError::InvalidData(err.to_string()))?
+            .ok_or_else(|| {
+                SchemaError::InvalidData("the recovery snapshot lacks a required chunk row".into())
+            })?;
+        target_manager
+            .db_ops
+            .records()
+            .install_chunked_rows(marker.clone(), map, rows)
+            .map_err(|err| SchemaError::InvalidData(err.to_string()))
     }
 
     async fn extract_snapshot_inline(

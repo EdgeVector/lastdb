@@ -98,6 +98,23 @@ fn matches(row: &Row, position: Option<&Position>) -> bool {
         .is_none_or(|p| position.is_none_or(|v| p == v))
 }
 
+/// Single-blob uploads seal the whole plaintext; chunked transfers name only
+/// the sealed manifest (or one chunk envelope) as `source.bytes`.
+fn attachment_source_bytes_ok(marker: &fold_db::record_value::FileMarker, row: &Row) -> bool {
+    let envelope = disk_format::versions::ENVELOPE_OVERHEAD;
+    if marker
+        .size_bytes
+        .checked_add(envelope)
+        .is_some_and(|n| n == row.source.bytes)
+    {
+        return true;
+    }
+    // Chunked: content digest must match, and source bytes are a sealed transfer.
+    row.content_sha256.as_ref() == Some(&marker.sha256)
+        && marker.size_bytes > fold_db::storage::MAX_RECORD_FILE_BYTES
+        && (envelope..=super::attachment_index::MAX_BYTES).contains(&row.source.bytes)
+}
+
 fn signed(
     home: &Path,
     db: &str,
@@ -183,11 +200,7 @@ pub(super) async fn complete(
                         .content_sha256
                         .as_ref()
                         .is_none_or(|s| *s == item.marker.sha256)
-                    && item
-                        .marker
-                        .size_bytes
-                        .checked_add(disk_format::versions::ENVELOPE_OVERHEAD)
-                        == Some(row.source.bytes)
+                    && attachment_source_bytes_ok(&item.marker, row)
             };
             if let Some(row) = native.remove(path) {
                 if !valid(&row) {

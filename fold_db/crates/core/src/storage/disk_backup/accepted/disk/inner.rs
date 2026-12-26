@@ -81,13 +81,21 @@ impl Inner {
                 // entry under the wrong position.
                 return Err(Error::Gap);
             }
+            let extra_bytes: u64 = note.extra_files.iter().map(|b| b.len() as u64).sum();
             let meta = Meta {
                 seq: sequence,
                 file_sha256: note.file.as_deref().map(lastdb_model::hex::sha256_hex),
                 file_bytes: note.file.as_ref().map_or(0, Vec::len) as u64,
+                extra_bytes,
             };
             if let Some(file) = note.file.as_deref() {
                 planned.files.push(files::write(dir, sequence, file)?);
+            }
+            for (index, extra) in note.extra_files.iter().enumerate() {
+                let index = u32::try_from(index).map_err(|_| Error::Unavailable)?;
+                planned
+                    .files
+                    .push(files::write_extra(dir, sequence, index, extra)?);
             }
             ops.push(store::entry_op(&meta, &note.envelope)?);
             planned.last = sequence;
@@ -160,11 +168,14 @@ pub(super) fn read_page(
             }
             None => None,
         };
-        held = held.saturating_add(weight);
+        let extra_files = files::list_extras(dir, meta.seq)?;
+        let extra_weight: u64 = extra_files.iter().map(|f| f.bytes).sum();
+        held = held.saturating_add(weight).saturating_add(extra_weight);
         items.push(Entry {
             sequence: meta.seq,
             signed,
             file,
+            extra_files,
         });
     }
     Ok(items)

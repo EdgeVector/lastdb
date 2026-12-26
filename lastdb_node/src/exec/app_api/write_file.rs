@@ -26,7 +26,7 @@ pub(super) async fn link_file(
     let length = std::fs::metadata(&real)
         .map_err(|_| bad(UNUSABLE_FILE))?
         .len();
-    let limit = fold_db::storage::MAX_RECORD_FILE_BYTES;
+    let limit = fold_db::storage::attach_limit();
     if length > limit {
         return Err(bad(format!(
             "the file is {length} bytes; a record file holds at most {limit} bytes"

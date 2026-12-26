@@ -3,15 +3,11 @@
 //!
 //! All types here are re-exported from [`crate::dto_store`].
 
-use std::borrow::Cow;
-use std::collections::BTreeMap;
-
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use crate::dto_store::{FileMarkerRow, KeyValueRow, StreamId};
+use crate::dto_store::StreamId;
 use crate::versions::MAX_ORDERING_MS;
 
 const NANOS_PER_MILLI: u64 = 1_000_000;
@@ -141,114 +137,29 @@ pub struct SpoolEntryMetaRow {
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub file_sha256: Option<String>,
     pub file_bytes: u64,
+    /// Sealed bytes of extra transfer blobs (`{seq}.cNNNN.bin`) for a chunked file.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub extra_bytes: u64,
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 
 impl SpoolEntryMetaRow {
-    /// Bytes this entry holds in the spool: the signed entry and its sealed file.
+    /// Bytes this entry holds in the spool: the signed entry, primary file, and extras.
     #[must_use]
     pub fn weight(&self, signed_bytes: usize) -> u64 {
-        (signed_bytes as u64).saturating_add(self.file_bytes)
+        (signed_bytes as u64)
+            .saturating_add(self.file_bytes)
+            .saturating_add(self.extra_bytes)
     }
 }
 
-/// File attachment section inside [`AcceptedBodyRow`]. A member this build does not know is
-/// read past, as in the body.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct AcceptedFileSectionRow<'a> {
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub missing: bool,
-    /// File version targeted by a missing notice. Absent for a pre-sync file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub missing_at: Option<crate::dto_store_replay::ReplayStampRow>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub content_sha256: Option<Cow<'a, str>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sealed_sha256: Option<Cow<'a, str>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<Cow<'a, str>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub media_type: Option<Cow<'a, str>>,
-    pub cleared: bool,
-}
-
-/// Inline attachment section inside [`AcceptedBodyRow`]. A member this build does not know is
-/// read past, as in the body.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct AcceptedInlineSectionRow<'a> {
-    pub cleared: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub marker: Option<Cow<'a, FileMarkerRow>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Cow<'a, str>>,
-}
-
-/// The values of [`AcceptedBodyRow::kind`]: the one definition of the content kinds. The
-/// writer of a body and its reader both name a kind from here.
-pub mod accepted_kind {
-    /// A schema change.
-    pub const SCHEMA: &str = "schema";
-    /// A record write with no file.
-    pub const RECORD: &str = "record";
-    /// A record write that names a file.
-    pub const FILE: &str = "file";
-    /// A record write that carries an inline file.
-    pub const INLINE: &str = "inline";
-    /// Every kind this build writes and applies.
-    pub const ALL: [&str; 4] = [SCHEMA, RECORD, FILE, INLINE];
-
-    /// True when `kind` is one this build applies. A body of another kind is not damage: a
-    /// newer LastDB wrote it, and the stream that holds it waits for a build that knows it.
-    #[must_use]
-    pub fn known(kind: &str) -> bool {
-        ALL.contains(&kind)
-    }
-}
-
-pub use crate::accepted_member;
-
-/// Canonical plaintext body sealed inside each signed log entry (`version = 1`).
-///
-/// A reader takes `version`, `kind` and `crit` first, before any other member:
-///
-/// - A `version` above [`crate::versions::ACCEPTED_BODY_VERSION`] needs a newer LastDB. It is
-///   not damage: the entry is not applied, and its stream waits for a build that reads it.
-/// - A `kind` this build does not know ([`accepted_kind`]) is read the same way.
-/// - `crit` lists the members a reader must understand to apply the body. A name in it that
-///   this build does not read ([`accepted_member`]) is read the same way. A writer lists a new
-///   member here when applying the body without it would be wrong.
-///
-/// Every other member is open: a member this build does not know is read past and the entry is
-/// applied. The member is not lost: it stays in the signed frame, whose exact bytes every
-/// holder keeps and passes on.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct AcceptedBodyRow<'a> {
-    pub version: u16,
-    pub mutation_id: Cow<'a, str>,
-    pub kind: Cow<'a, str>,
-    /// The members a reader must understand to apply the body. Empty in every body this build
-    /// writes.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub crit: Vec<Cow<'a, str>>,
-    pub schema: Cow<'a, str>,
-    pub action: Cow<'a, str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key: Option<Cow<'a, KeyValueRow>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fields: Option<Cow<'a, BTreeMap<String, Value>>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub file: Option<AcceptedFileSectionRow<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub inline_file: Option<AcceptedInlineSectionRow<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub definition_id: Option<Cow<'a, str>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub definition: Option<Value>,
-}
+pub use crate::dto_store_accepted::{
+    accepted_kind, accepted_member, AcceptedBodyRow, AcceptedFileSectionRow,
+    AcceptedInlineSectionRow,
+};
 
 /// Stream progress embedded in [`LocalAuthorRow`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

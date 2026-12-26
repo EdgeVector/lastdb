@@ -114,6 +114,7 @@ impl MutationManager {
         if let Some(write) = repair {
             let actual = match &write {
                 FileWrite::Put(file) => file.marker(),
+                FileWrite::Chunks(file) => file.marker(),
                 FileWrite::LocalPath(file) => file.marker(),
                 _ => {
                     return Err(SchemaError::InvalidData(
@@ -189,7 +190,7 @@ impl MutationManager {
         }
         let repaired = match &mutation.file_write {
             Some(FileWrite::Missing) if !row.file.as_ref().is_some_and(|m| m.missing) => false,
-            Some(FileWrite::Deferred(_) | FileWrite::Put(_)) => true,
+            Some(FileWrite::Deferred(_) | FileWrite::Put(_) | FileWrite::Chunks(_)) => true,
             _ => return Ok(()),
         };
         let previous = mutation.missing_at.as_ref();

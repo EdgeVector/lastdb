@@ -1,0 +1,74 @@
+name: Native file chunks proof
+
+# Synthetic attach/sync/restore proof for LASTDB_FILE_CHUNKS (default-off).
+# Authorized by the product request for native 16 MiB file chunking E2E proofs
+# with generated data only. No primary home, no real customer files.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: file-chunks-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: true
+
+env:
+  LASTDB_TELEMETRY: "off"
+
+jobs:
+  chunks:
+    name: Chunked record files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: schema-node-operations-debug
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the product and reference relay in CI
+        run: |
+          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+          cargo build --locked -p reference_relay --bin reference_relay
+      - name: Prove chunked and legacy record files on fresh homes
+        run: |
+          set -euo pipefail
+          python3 scripts/operations/file_chunks_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" \
+            --cli "$PWD/target/debug/lastdb" \
+            --relay-bin "$PWD/target/debug/reference_relay" \
+            --revision "$GITHUB_SHA" 2>&1 | tee "$RUNNER_TEMP/file-chunks-proof.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: evidence
+        if: always()
+        with:
+          name: file-chunks-${{ github.sha }}
+          path: ${{ runner.temp }}/file-chunks-proof.log
+          retention-days: 7
+          if-no-files-found: error
+      - name: Publish the result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          ARTIFACT_URL: ${{ steps.evidence.outputs.artifact-url }}
+          ARTIFACT_DIGEST: ${{ steps.evidence.outputs.artifact-digest }}
+        run: |
+          {
+            echo "## Native file chunks proof"
+            echo "Source: $GITHUB_SHA"
+            echo "Result: $RESULT"
+            echo "Flag: LASTDB_FILE_CHUNKS (default off). Synthetic ~40 MiB chunked file and 1 MiB legacy blob only."
+            echo "Covers flag-off refusal, flag-on attach/open, two-device restore via reference relay, delete convergence."
+            echo "Artifact: $ARTIFACT_URL"
+            echo "Artifact SHA256: $ARTIFACT_DIGEST"
+            echo "Expiration: 7 days after this run."
+          } >> "$GITHUB_STEP_SUMMARY"

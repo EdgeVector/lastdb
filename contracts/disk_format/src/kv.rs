@@ -47,7 +47,7 @@ manifest_consts! {
 
     // --- `cas_blobs` (`blobs`) prefixes ---
 
-    /// Record file blob key prefix (`fb:<space_id>:<sha256(record_key)>:<stream>:<seq:020>`).
+    /// Record file blob key prefix (`fb:<space_id>:<sha256(record_key)>:<stream>:<seq:020>[:cNNNN]`).
     pub const RECORD_FILE_PREFIX: &str = "fb:";
 
     // --- `metadata` key prefixes & fixed keys ---

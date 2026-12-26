@@ -285,23 +285,25 @@ async fn next_batch(
     };
     let mut bytes = 0u64;
     for item in page.items {
-        let weight = item.signed.len() as u64 + item.file.as_ref().map_or(0, |file| file.bytes);
+        let extras: u64 = item.extra_files.iter().map(|f| f.bytes).sum();
+        let weight =
+            item.signed.len() as u64 + item.file.as_ref().map_or(0, |file| file.bytes) + extras;
         if !batch.entries.is_empty() && bytes.saturating_add(weight) > BATCH_BYTES {
             break;
         }
         bytes = bytes.saturating_add(weight);
         let seq = item.sequence;
         batch.through = seq;
-        let (entry, file) = signed_entry(ctx, item).map_err(|err| (err, Some((seq, None))))?;
+        let (entry, files) = signed_entry(ctx, item).map_err(|err| (err, Some((seq, None))))?;
         batch.entries.push(entry);
-        batch.files.extend(file);
+        batch.files.extend(files);
     }
     Ok(Some(batch))
 }
 
-/// The signed entry of a spool entry, and its file. The entry must be the one
+/// The signed entry of a spool entry, and its files. The entry must be the one
 /// this device signed at that position, and name the file the spool holds.
-fn signed_entry(ctx: &Ctx<'_>, item: Entry) -> Result<(SignedEntry, Option<EntryFile>), String> {
+fn signed_entry(ctx: &Ctx<'_>, item: Entry) -> Result<(SignedEntry, Vec<EntryFile>), String> {
     const BAD: &str = "a spool entry is not a signed entry of this device";
     let entry = mutation_log::SignedEntry::from_frame(&item.signed).map_err(|_| BAD.to_owned())?;
     let header = entry.header();
@@ -319,7 +321,12 @@ fn signed_entry(ctx: &Ctx<'_>, item: Entry) -> Result<(SignedEntry, Option<Entry
     if named != item.file.as_ref().map(|file| file.sha256.clone()) {
         return Err("a spool entry names another file than the spool holds".into());
     }
-    Ok((entry, item.file))
+    let mut files = Vec::new();
+    if let Some(file) = item.file {
+        files.push(file);
+    }
+    files.extend(item.extra_files);
+    Ok((entry, files))
 }
 
 /// Send one batch, move the own head row to its last entry, and retire it from the spool.

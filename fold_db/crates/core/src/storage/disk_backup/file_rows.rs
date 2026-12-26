@@ -145,22 +145,35 @@ impl DatabaseSnapshot {
 }
 
 /// File rows are keyed by record space, record digest and file version.
+/// An optional `:cNNNN` suffix names one 16 MiB plaintext chunk of that file.
 /// No part of this key is ever interpreted as a filesystem path.
 fn supported_path(path: &str) -> bool {
     let Some(key) = path.strip_prefix(RECORD_FILE_PREFIX) else {
         return false;
     };
     let mut parts = key.split(':');
-    let (Some(space), Some(hash), Some(stream), Some(seq), None) = (
-        parts.next(),
-        parts.next(),
-        parts.next(),
-        parts.next(),
-        parts.next(),
-    ) else {
+    let (Some(space), Some(hash), Some(stream), Some(seq)) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
         return false;
     };
-    is_canonical_field_key_id(space)
+    let chunk = parts.next();
+    if parts.next().is_some() {
+        return false;
+    }
+    let chunk_ok = match chunk {
+        None => true,
+        Some(label) => {
+            let Some(digits) = label.strip_prefix('c') else {
+                return false;
+            };
+            digits.len() == 4
+                && digits.bytes().all(|b| b.is_ascii_digit())
+                && digits.parse::<u32>().is_ok()
+        }
+    };
+    chunk_ok
+        && is_canonical_field_key_id(space)
         && hash.len() == 64
         && hash
             .bytes()
@@ -193,7 +206,7 @@ pub(super) fn verify_initial(
     rows: &[(String, super::LiveFileRef)],
 ) -> Result<bool, String> {
     const MISMATCH: &str = "the first snapshot's files differ from its live records";
-    let mut count = 0;
+    let mut bases = std::collections::BTreeSet::new();
     visit_rows(home, root, None, |path, sealed, _| {
         if snapshot
             .omitted
@@ -202,18 +215,28 @@ pub(super) fn verify_initial(
         {
             return Ok(());
         }
+        let base = crate::storage::file_chunks::parse_chunk_path(path)
+            .map(|(base, _)| base)
+            .unwrap_or(path);
         let i = rows
-            .binary_search_by(|(key, _)| key.as_str().cmp(path))
+            .binary_search_by(|(key, _)| key.as_str().cmp(base))
             .map_err(|_| MISMATCH)?;
-        if sealed.len() as u64
-            != rows[i].1.marker.size_bytes + disk_format::versions::ENVELOPE_OVERHEAD
+        let marker = &rows[i].1.marker;
+        if crate::storage::file_chunks::is_chunk_path(path) {
+            // One sealed chunk row is at most one run value; the whole-file
+            // marker size is checked when the chunk map is well-formed.
+            if sealed.len() > MAX_RUN_VALUE_BYTES {
+                return Err(MISMATCH.into());
+            }
+        } else if sealed.len() as u64
+            != marker.size_bytes + disk_format::versions::ENVELOPE_OVERHEAD
         {
             return Err(MISMATCH.into());
         }
-        count += 1;
+        bases.insert(base.to_owned());
         Ok(())
     })?;
-    Ok(count == rows.len())
+    Ok(bases.len() == rows.len())
 }
 
 /// Hold one publication across read budgets. A yielding page may have

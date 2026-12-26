@@ -26,6 +26,7 @@ pub mod dto_ops;
 pub mod dto_schema;
 pub mod dto_share;
 pub mod dto_store;
+mod dto_store_accepted;
 pub mod dto_store_replay;
 mod dto_store_spool;
 pub mod dto_sync;

@@ -87,7 +87,7 @@ pub const ROW_KINDS: &[RowKind] = &[
     row!(RECORDS, "ak:<field_key_id>:<value>:<primary>", [kv::ALTERNATE_ENTRY_PREFIX], Data),
     row!(RECORDS, "ad:<record_key>", [kv::APPLIED_DELETE_FAMILY, ":"], Data),
     row!(RECORDS, "fi:<record_key>", [kv::INLINE_FILE_FAMILY, ":"], Data),
-    row!(kv::CAS_COLLECTION, "fb:<space_id>:<sha256(record_key)>:<stream>:<seq:020>", [kv::RECORD_FILE_PREFIX], Data),
+    row!(kv::CAS_COLLECTION, "fb:<space_id>:<sha256(record_key)>:<stream>:<seq:020>[:cNNNN]", [kv::RECORD_FILE_PREFIX], Data),
     row!(kv::SCHEMAS_NAMESPACE, "<schema name>", [], Data),
     row!(kv::SCHEMA_STATES_NAMESPACE, "<schema name>", [], Data),
     row!(META, "__content_key_proof_v1", [PROOF], Data),

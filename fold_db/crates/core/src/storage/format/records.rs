@@ -2,6 +2,8 @@
 
 mod encode;
 mod key_work;
+mod owned_chunks;
+mod release_batch;
 
 pub(crate) use key_work::{KeyWork, WorkPhase};
 
@@ -27,13 +29,12 @@ use crate::storage::error::StorageResult;
 use crate::storage::{local_file_ref, KvMutation, StorageError};
 use lastdb_model::kind_partition::anchored;
 use lastdb_model::portable_mutation::{Position, Stamp};
-use lastdb_model::record_space::RECORD_PREFIX;
 use lastdb_model::record_value::{FileMarker, InlineFile, InlineWrite, StoredRecord};
-use std::collections::BTreeSet;
+use release_batch::collect_released_rows;
 use std::path::Path;
 use std::sync::Arc;
 
-fn inv(msg: impl Into<String>) -> SchemaError {
+pub(super) fn inv(msg: impl Into<String>) -> SchemaError {
     SchemaError::InvalidData(msg.into())
 }
 
@@ -124,6 +125,30 @@ impl RecordFormat {
         Ok(self.issuer.issue(file_marker, row))
     }
 
+    /// Seal one plaintext window and return `(sha256, sealed_row)`.
+    pub(crate) fn seal_chunk_plain(&self, plain: &[u8]) -> Result<(String, Vec<u8>), FoldDbError> {
+        seal_row(&self.content_key, plain)
+    }
+
+    /// Load sealed CAS chunk rows for a chunked record file, in index order.
+    pub(crate) async fn read_chunked_rows(
+        &self,
+        base: &str,
+        map: &lastdb_model::record_value::FileChunks,
+    ) -> Result<Option<Vec<Vec<u8>>>, FoldDbError> {
+        owned_chunks::read_chunked_rows(&self.cas(), base, map).await
+    }
+
+    /// Install already-sealed native chunk rows for a well-formed chunk map.
+    pub(crate) fn install_chunked_rows(
+        &self,
+        file_marker: FileMarker,
+        map: lastdb_model::record_value::FileChunks,
+        rows: Vec<Vec<u8>>,
+    ) -> Result<FileWrite, FoldDbError> {
+        owned_chunks::install_chunked_rows(self, file_marker, map, rows)
+    }
+
     pub(crate) fn defer_replay_file(
         &self,
         marker: &FileMarker,
@@ -144,12 +169,18 @@ impl RecordFormat {
         media_type: Option<String>,
     ) -> Result<FileWrite, FoldDbError> {
         let (runtime, owned_path) = (Arc::clone(&self.runtime), path.to_path_buf());
-        let (canonical, file_name, size, sha) =
+        let (canonical, file_name, size, sha, chunks) =
             run_blocking(move || local_file_ref::describe(&runtime, &owned_path)).await?;
         let file_marker = marker(name.or(file_name), media_type, size, sha);
+        if chunks.is_some() {
+            let data = local_file_ref::node_dir(&self.runtime)
+                .map_err(|e| FoldDbError::Schema(inv(e.to_string())))?;
+            crate::storage::disk_pack::require_chunked_file_reader(&data)
+                .map_err(|e| FoldDbError::Schema(inv(e.to_string())))?;
+        }
         file_marker
             .has_valid_hash()
-            .then(|| self.issuer.issue_local(file_marker, canonical))
+            .then(|| self.issuer.issue_local(file_marker, canonical, chunks))
             .ok_or_else(|| FoldDbError::Schema(inv("local file hash is not 64 hex digits")))
     }
 
@@ -159,8 +190,19 @@ impl RecordFormat {
         key: &str,
         version: &Position,
         file_marker: &FileMarker,
+        chunks: Option<&lastdb_model::record_value::FileChunks>,
     ) -> Result<Option<Vec<u8>>, FoldDbError> {
         let path = record_file_path(key, version)?;
+        if let Some(map) = chunks {
+            return owned_chunks::open_chunked_owned(
+                &self.cas(),
+                &self.content_key,
+                &path,
+                file_marker,
+                map,
+            )
+            .await;
+        }
         let Some(row) = self.cas().get(path.as_bytes()).await? else {
             return Ok(None);
         };
@@ -342,51 +384,4 @@ impl RecordFormat {
             .map(|_| ())
             .ok_or_else(|| inv("record format writes require a complete native write scope"))
     }
-}
-
-#[derive(Default)]
-struct ReleasedBatch {
-    deletes: Vec<KvMutation>,
-    retired: BTreeSet<String>,
-    released: Vec<String>,
-}
-
-fn collect_released_rows(
-    keys: Vec<Vec<u8>>,
-    stored: Vec<Option<Vec<u8>>>,
-    kind: ReleaseKind,
-) -> Result<ReleasedBatch, SchemaError> {
-    let mut out = ReleasedBatch::default();
-    for (key_bytes, value) in keys.into_iter().zip(stored) {
-        let Some(value) = value else { continue };
-        let hides = value.len() as u64;
-        match kind {
-            ReleaseKind::Records => {
-                let key =
-                    std::str::from_utf8(&key_bytes).map_err(|e| inv(format!("bad key: {e}")))?;
-                if key.starts_with(RECORD_PREFIX) {
-                    let record =
-                        StoredRecord::decode(&value).map_err(|e| inv(format!("bad {key}: {e}")))?;
-                    if let Some(version) = record.file_version {
-                        out.retired.insert(record_file_path(key, &version)?);
-                    }
-                    out.released.push(key.to_owned());
-                }
-            }
-            ReleaseKind::AppliedDeletes => {
-                let key =
-                    std::str::from_utf8(&key_bytes).map_err(|e| inv(format!("bad key: {e}")))?;
-                if let Some(rec) = key
-                    .strip_prefix(disk_format::kv::APPLIED_DELETE_FAMILY)
-                    .and_then(|r| r.strip_prefix(':'))
-                    .filter(|r| r.starts_with(RECORD_PREFIX))
-                {
-                    out.released.push(rec.to_owned());
-                }
-            }
-            ReleaseKind::Alternates | ReleaseKind::InlineFiles => {}
-        }
-        out.deletes.push(KvMutation::trim(key_bytes, hides));
-    }
-    Ok(out)
 }

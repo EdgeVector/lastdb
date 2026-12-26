@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::versions::{MAX_INLINE_FILE_BYTES, MAX_INLINE_LABEL_BYTES};
+use crate::versions::{MAX_INLINE_FILE_BYTES, MAX_INLINE_LABEL_BYTES, RECORD_FILE_CHUNK_BYTES};
 
 pub use crate::dto_store_spool::{
     accepted_kind, accepted_member, AcceptedBodyRow, AcceptedFileSectionRow,
@@ -205,6 +205,65 @@ pub struct FileMarkerRow {
     pub sha256: String,
 }
 
+/// One plaintext window of a chunked record file ([`FileChunksRow`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct FileChunkRow {
+    pub size_bytes: u64,
+    pub sha256: String,
+}
+
+/// Ordered chunk map for a record file larger than one run value.
+///
+/// Present only when the file is stored as `fb:…:cNNNN` CAS rows. The record's
+/// [`FileMarkerRow`] still names the whole plaintext size and SHA-256.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct FileChunksRow {
+    pub v: u8,
+    pub chunk_bytes: u64,
+    pub chunks: Vec<FileChunkRow>,
+}
+
+impl FileChunksRow {
+    /// Current chunk-map version written by this build.
+    pub const VERSION: u8 = 1;
+
+    /// True when the map matches `total_size` and the fixed chunk window.
+    #[must_use]
+    pub fn is_well_formed(&self, total_size: u64) -> bool {
+        if self.v != Self::VERSION
+            || self.chunk_bytes != RECORD_FILE_CHUNK_BYTES
+            || self.chunks.len() < 2
+        {
+            return false;
+        }
+        let mut summed = 0u64;
+        let last = self.chunks.len() - 1;
+        for (i, chunk) in self.chunks.iter().enumerate() {
+            let ok_size = if i == last {
+                (1..=self.chunk_bytes).contains(&chunk.size_bytes)
+            } else {
+                chunk.size_bytes == self.chunk_bytes
+            };
+            if !ok_size
+                || chunk.sha256.len() != 64
+                || !chunk
+                    .sha256
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            {
+                return false;
+            }
+            summed = match summed.checked_add(chunk.size_bytes) {
+                Some(n) => n,
+                None => return false,
+            };
+        }
+        summed == total_size
+    }
+}
+
 impl FileMarkerRow {
     /// True iff `sha256` is a 64-character lowercase hex digest.
     #[must_use]
@@ -274,6 +333,10 @@ pub struct StoredRecordRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "FileMarkerRow"))]
     pub inline_file: Option<FileMarkerRow>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "FileChunksRow"))]
+    pub file_chunks: Option<FileChunksRow>,
     /// Members this build does not know, kept through every rewrite of the row.
     #[serde(flatten)]
     pub extra: UnknownMembers,

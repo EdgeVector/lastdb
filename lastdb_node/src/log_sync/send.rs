@@ -17,11 +17,15 @@ pub(super) enum Transport {
 
 /// The signed digest and the actual file to stream. A linked attachment
 /// takes its private remote name from the signed write, never its spool path.
+///
+/// Chunk envelopes set `parent_digest` to the transfer-manifest digest named
+/// by `body.file`, so partition/segment upload keeps them with that entry.
 #[derive(Clone, Copy)]
 pub(super) struct UploadFile<'a> {
     pub(super) blob_id: &'a str,
     pub(super) path: &'a Path,
     pub(super) name: Option<&'a str>,
+    pub(super) parent_digest: Option<&'a str>,
 }
 
 /// Return the file names actually confirmed in this turn. A retry after
@@ -153,7 +157,12 @@ fn select_files<'a>(files: &[UploadFile<'a>], digests: &HashSet<String>) -> File
     files
         .iter()
         .copied()
-        .filter(|file| digests.contains(file.blob_id))
+        .filter(|file| {
+            digests.contains(file.blob_id)
+                || file
+                    .parent_digest
+                    .is_some_and(|parent| digests.contains(parent))
+        })
         .collect()
 }
 
@@ -281,6 +290,7 @@ fn segment_files<'a>(entries: &[&SignedEntry], files: &[UploadFile<'a>]) -> File
             _ => None,
         })
         .collect();
+    // Includes chunk envelopes whose parent_digest is a segment entry's body.file.
     select_files(files, &digests)
 }
 

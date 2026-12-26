@@ -120,7 +120,7 @@ pub(super) fn build_replacement(
     }
     let live_before = before.filter(|r| r.is_live());
     let fields = validate_fields(schema, &mutation.record_fields)?;
-    let (file, inline_file, keep_file) = resolve_attachments(mutation, live_before)?;
+    let (file, inline_file, file_chunks, keep_file) = resolve_attachments(mutation, live_before)?;
     if schema.file_required && file.is_none() {
         return Err(SchemaError::InvalidData(
             "this record requires a file".into(),
@@ -133,6 +133,7 @@ pub(super) fn build_replacement(
         metadata: replacement_metadata(mutation),
         file,
         inline_file,
+        file_chunks,
     };
     replacement
         .validate(schema.require_record_keys()?)
@@ -143,26 +144,43 @@ pub(super) fn build_replacement(
 fn resolve_attachments(
     mutation: &Mutation,
     before: Option<&StoredRecord>,
-) -> Result<(Option<FileMarker>, Option<FileMarker>, bool), SchemaError> {
+) -> Result<
+    (
+        Option<FileMarker>,
+        Option<FileMarker>,
+        Option<lastdb_model::record_value::FileChunks>,
+        bool,
+    ),
+    SchemaError,
+> {
     // External file and inline file are independent slots. A write that names
     // only one leaves the other as it was. A photo may keep a full file and a
     // thumbnail together. `keep_file` preserves the on-disk file version when
     // this write does not touch the external file slot.
     let keep_file = mutation.file_write.is_none();
-    let file = match &mutation.file_write {
-        Some(FileWrite::Put(f)) => {
-            Some(mutation.file.clone().unwrap_or_else(|| f.marker().clone()))
-        }
-        Some(FileWrite::LocalPath(f)) => {
-            Some(mutation.file.clone().unwrap_or_else(|| f.marker().clone()))
-        }
+    let (file, file_chunks) = match &mutation.file_write {
+        Some(FileWrite::Put(f)) => (
+            Some(mutation.file.clone().unwrap_or_else(|| f.marker().clone())),
+            None,
+        ),
+        Some(FileWrite::Chunks(f)) => (
+            Some(mutation.file.clone().unwrap_or_else(|| f.marker().clone())),
+            Some(f.chunks().clone()),
+        ),
+        Some(FileWrite::LocalPath(f)) => (
+            Some(mutation.file.clone().unwrap_or_else(|| f.marker().clone())),
+            f.chunks().cloned(),
+        ),
         Some(FileWrite::Deferred(file)) => {
             if mutation.file.as_ref() != Some(file.marker()) {
                 return Err(SchemaError::InvalidData(
                     "a deferred file differs from its signed marker".into(),
                 ));
             }
-            mutation.file.clone()
+            (
+                mutation.file.clone(),
+                before.and_then(|r| r.file_chunks.clone()),
+            )
         }
         Some(FileWrite::Missing) => {
             let marker = mutation
@@ -170,7 +188,10 @@ fn resolve_attachments(
                 .as_ref()
                 .filter(|file| file.missing && file.has_valid_hash())
                 .ok_or_else(|| SchemaError::InvalidData("invalid missing file marker".into()))?;
-            Some(marker.clone())
+            (
+                Some(marker.clone()),
+                before.and_then(|r| r.file_chunks.clone()),
+            )
         }
         Some(FileWrite::Clear) => {
             if mutation.file.is_some() {
@@ -178,19 +199,22 @@ fn resolve_attachments(
                     "a file clear cannot carry a file marker".into(),
                 ));
             }
-            None
+            (None, None)
         }
-        None => mutation
-            .file
-            .clone()
-            .or_else(|| before.and_then(|r| r.file.clone())),
+        None => (
+            mutation
+                .file
+                .clone()
+                .or_else(|| before.and_then(|r| r.file.clone())),
+            before.and_then(|r| r.file_chunks.clone()),
+        ),
     };
     let inline_file = match &mutation.inline_write {
         Some(InlineWrite::Put(f)) => Some(f.marker.clone()),
         Some(InlineWrite::Clear) => None,
         None => before.and_then(|r| r.inline_file.clone()),
     };
-    Ok((file, inline_file, keep_file))
+    Ok((file, inline_file, file_chunks, keep_file))
 }
 
 pub(super) fn finish_record(

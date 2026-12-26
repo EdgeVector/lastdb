@@ -174,7 +174,7 @@ const KV_RECORDS: &[Stored] = &[
     own!("kv:records", "ad:<record_key>", "json", store::AppliedDeleteRow),
     own!("kv:records", "fi:<record_key>", "json", store::InlineFileRow),
     own!("kv:records", "dellog\\0<ts_nanos:020>:<uuid>", "json", store::RecordDeleteLedgerRow),
-    plain!("kv:cas_blobs", "fb:<space_id>:<sha256(record_key)>:<stream>:<seq:020>", "bytes of a sealed file"),
+    plain!("kv:cas_blobs", "fb:<space_id>:<sha256(record_key)>:<stream>:<seq:020>[:cNNNN]", "bytes of a sealed file or one 16 MiB chunk"),
     own!("kv:schemas", "<schema name>", "json", dto_schema::SchemaRow),
     own!("kv:schema_states", "<schema name>", "json", replay::SchemaStateRow),
     own!("kv:schema_states", "\\0retention_policy\\0<schema>", "json", store::SchemaRetentionPolicyRow),

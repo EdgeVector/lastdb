@@ -99,6 +99,12 @@ pub fn require_repaired_file_reader(data: &Path) -> StorageResult<()> {
     raise_marker(data, disk_format::versions::REPAIRED_FILE_MIN_READER)
 }
 
+/// A chunked record file stores ordered CAS rows the older single-blob
+/// reader would miss. Raise the floor before the first chunked write.
+pub fn require_chunked_file_reader(data: &Path) -> StorageResult<()> {
+    raise_marker(data, disk_format::versions::CHUNKED_FILE_MIN_READER)
+}
+
 fn raise_marker(root: &Path, floor: u32) -> StorageResult<()> {
     // Serialize with creation and every other marker raise. Reread under
     // the lock so a concurrent ordinary open cannot lower a lazy floor.
