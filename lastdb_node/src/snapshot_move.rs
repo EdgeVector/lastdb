@@ -35,6 +35,24 @@ const RELEASE_REST: Duration = Duration::from_millis(20);
 /// A move began in this process and waits for its store to open again.
 static WAITING: AtomicBool = AtomicBool::new(false);
 
+/// Why a move could not be durably marked, including whether its marker may still exist.
+pub(crate) struct BeginError {
+    source: std::io::Error,
+    may_have_begun: bool,
+}
+
+impl BeginError {
+    pub(crate) fn may_have_begun(&self) -> bool {
+        self.may_have_begun
+    }
+}
+
+impl std::fmt::Display for BeginError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.source.fmt(formatter)
+    }
+}
+
 /// After a start closed the stores in `folders`: wait until nothing holds one of them open.
 /// `false` when one is still held after [`RELEASE`], or cannot be looked at. This process then
 /// opens no store and moves none: it starts again in place, and a new process holds nothing.
@@ -72,10 +90,27 @@ pub(crate) fn staging_of(store: &Path) -> PathBuf {
 
 /// Mark the move of the snapshot installed beside `store` as begun. The next open of the store
 /// moves it in.
-pub(crate) fn begin(store: &Path) -> std::io::Result<()> {
-    begin_before_first_open(store)?;
-    WAITING.store(true, Ordering::Release);
-    Ok(())
+pub(crate) fn begin(store: &Path) -> Result<(), BeginError> {
+    match begin_before_first_open(store) {
+        Ok(()) => {
+            WAITING.store(true, Ordering::Release);
+            Ok(())
+        }
+        Err(source) => {
+            let marker = staging_of(store).join(MOVING);
+            let may_have_begun = !matches!(
+                marker.symlink_metadata(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            );
+            if may_have_begun {
+                WAITING.store(true, Ordering::Release);
+            }
+            Err(BeginError {
+                source,
+                may_have_begun,
+            })
+        }
+    }
 }
 
 /// Mark the move of the snapshot installed beside `store` as begun, for a database that has

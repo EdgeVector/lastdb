@@ -221,6 +221,9 @@ pub(super) fn hand_over(
         return Ok(());
     };
     let cause = format!("the move of the snapshot could not begin: {error}");
+    if error.may_have_begun() {
+        return Err(cause);
+    }
     let mark = super::pending(applying, cause.clone());
     write_mark(host, database_id, &mark)?;
     let _ = manifest::remove_tree(&place.staging());
