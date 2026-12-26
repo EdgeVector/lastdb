@@ -14,7 +14,10 @@ pub(super) fn installed_size(client: &RelayClient, list: &Manifest) -> (usize, u
     if list.version == attachment_index::VERSION && client.uses_named_files() {
         list.files
             .iter()
-            .filter(|file| !file.path.starts_with(attachment_index::PREFIX))
+            .filter(|file| {
+                !file.path.starts_with(attachment_index::PREFIX)
+                    && !file.path.starts_with(super::attachment_chunks::PREFIX)
+            })
             .fold((0, 0u64), |(count, bytes), file| {
                 (count + 1, bytes.saturating_add(file.bytes))
             })

@@ -61,6 +61,7 @@ pub(super) mod hold;
 use engine::list_streams;
 mod account;
 mod attachment_cache;
+mod attachment_chunks;
 mod attachment_index;
 mod attachment_links;
 mod attachment_missing;
