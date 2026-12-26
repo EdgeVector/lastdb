@@ -129,6 +129,7 @@ pub(super) async fn apply_data(
             return Ok(DataStep::Deferred);
         }
     };
+    let chunks = super::chunked_fetch::paths(ctx, &change);
     let outcome = apply::remote(
         ctx,
         apply::RemoteEntry {
@@ -146,6 +147,14 @@ pub(super) async fn apply_data(
     .await;
     if let Some(path) = &blob {
         let _ = disk::remove_private(path);
+    }
+    if matches!(
+        &outcome,
+        Ok(apply::ApplyOutcome::Applied | apply::ApplyOutcome::InvalidEntry(_))
+    ) {
+        for path in chunks {
+            let _ = disk::remove_private(&path);
+        }
     }
     match outcome? {
         apply::ApplyOutcome::Applied => Ok(DataStep::Applied),

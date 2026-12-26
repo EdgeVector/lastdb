@@ -85,7 +85,7 @@ pub(crate) async fn stage_records(
     let mut head = previous;
     for mutation in mutations {
         let (note, next) = sign_mutation(
-            author.as_ref(),
+            (author.as_ref(), runtime),
             content_key,
             mutation,
             &admit,
@@ -195,7 +195,7 @@ fn signed_note(
 
 struct SealedFiles {
     file: Option<Vec<u8>>,
-    extras: Vec<Vec<u8>>,
+    extras: Vec<super::disk::staged::StagedChunk>,
 }
 
 fn finish_note(
@@ -232,7 +232,7 @@ fn finish_note(
 }
 
 async fn sign_mutation(
-    author: &dyn CaptureAuthor,
+    (author, runtime): (&dyn CaptureAuthor, &PackRuntime),
     content_key: &[u8; 32],
     mutation: &Mutation,
     admit: &impl Fn(&LocalFileReference) -> Option<PathBuf>,
@@ -260,7 +260,8 @@ async fn sign_mutation(
                     "accepted local file was not issued for this database",
                 ));
             }
-            let xfer = transfer::seal_linked(author, seq, local, admit)?;
+            let staging = crate::storage::local_file_ref::node_dir(runtime)?;
+            let xfer = transfer::seal_linked(author, seq, local, admit, &staging)?;
             let manifest_bytes = xfer.manifest.len() as u64;
             let plain = body::record_plain_chunked(
                 mutation,

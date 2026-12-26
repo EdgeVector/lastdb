@@ -69,7 +69,7 @@ mod attachment_name;
 mod attachment_publish;
 mod attachment_read;
 mod attachment_repair;
-pub(crate) use attachment_read::read_attachment;
+pub(crate) use attachment_read::{read_attachment, ExportStream};
 mod attachment_restore;
 mod attachment_retirement;
 mod file_store;

@@ -11,6 +11,9 @@ use super::{Cursor, ReadFailure};
 use crate::log_sync::relay::RelayClient;
 use crate::profile::private_fs as disk;
 
+/// Downloaded chunks survive the start of the next receive turn after an interruption.
+pub(in crate::log_sync::personal) const CHUNK_DIR: &str = "chunk-resume";
+
 /// Fetch the sealed transfer manifest and every chunk envelope named by the body.
 pub(super) async fn fetch(
     ctx: &Ctx<'_>,
@@ -55,8 +58,11 @@ pub(super) async fn fetch(
     std::fs::create_dir_all(&incoming)
         .map_err(|e| format!("cannot prepare incoming chunk dir: {e}"))?;
     let manifest_dest = incoming.join(&manifest_sha);
+    let chunks = incoming.join(CHUNK_DIR);
+    std::fs::create_dir_all(&chunks)
+        .map_err(|e| format!("cannot prepare incoming chunk dir: {e}"))?;
     if let Some(held) = cursor.spooled.as_deref() {
-        copy_spooled(held, &manifest_dest, &incoming, digests, sizes)?;
+        copy_spooled(held, &manifest_dest, &chunks, digests, sizes)?;
     } else {
         client
             .blob_get(
@@ -68,7 +74,7 @@ pub(super) async fn fetch(
             .await
             .map_err(ReadFailure::Other)?;
         for (digest, &bytes) in digests.iter().zip(sizes.iter()) {
-            let dest = incoming.join(digest);
+            let dest = chunks.join(digest);
             if resume_ok(&dest, digest, bytes) {
                 continue;
             }
@@ -130,4 +136,48 @@ fn resume_ok(path: &std::path::Path, digest: &str, bytes: u64) -> bool {
 
 fn hex_sha(bytes: &[u8]) -> String {
     app_identity_crypto::hex_lower(&Sha256::digest(bytes))
+}
+
+/// Paths of the downloaded chunks belonging to this change.
+pub(super) fn paths(ctx: &Ctx<'_>, change: &Change) -> Vec<std::path::PathBuf> {
+    let Change::Record(record) = change else {
+        return Vec::new();
+    };
+    let Some(digests) = record.transfer_blobs.as_ref() else {
+        return Vec::new();
+    };
+    let dir = ctx
+        .host
+        .home
+        .join(disk_format::layout::LOG_SYNC_DIR)
+        .join(&ctx.database_id)
+        .join(disk_format::layout::LOG_SYNC_INCOMING_DIR)
+        .join(CHUNK_DIR);
+    digests
+        .iter()
+        .filter(|digest| is_hex64(digest))
+        .map(|digest| dir.join(digest))
+        .collect()
+}
+
+/// Expire abandoned partial downloads while retaining recent chunks for a retry.
+pub(super) fn expire(incoming: &std::path::Path) {
+    let dir = incoming.join(CHUNK_DIR);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let expired = path
+            .symlink_metadata()
+            .ok()
+            .filter(|meta| meta.is_file())
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| time.elapsed().ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(24 * 60 * 60));
+        if expired {
+            let _ = disk::remove_private(&path);
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
 }

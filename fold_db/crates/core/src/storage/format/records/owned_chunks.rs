@@ -100,3 +100,47 @@ pub(super) async fn open_chunked_owned(
     }
     Ok(Some(plain))
 }
+
+impl RecordFormat {
+    /// Decrypt and verify one stored chunk at a time, writing each to `writer`.
+    pub(crate) async fn stream_chunked_file(
+        &self,
+        base: &str,
+        marker: &FileMarker,
+        chunks: &FileChunks,
+        writer: &mut (dyn std::io::Write + Send),
+    ) -> Result<bool, FoldDbError> {
+        if !chunks.is_well_formed(marker.size_bytes) {
+            return Err(file_chunks::inconsistent());
+        }
+        let cas = self.cas();
+        let mut whole = Sha256::new();
+        let mut written = 0u64;
+        for (index, expected) in chunks.chunks.iter().enumerate() {
+            let path = file_chunks::chunk_path(base, index as u32);
+            let Some(row) = cas.get(path.as_bytes()).await? else {
+                return Ok(false);
+            };
+            let chunk_marker = FileMarker {
+                missing: false,
+                name: None,
+                media_type: None,
+                size_bytes: expected.size_bytes,
+                sha256: expected.sha256.clone(),
+            };
+            let window =
+                zeroize::Zeroizing::new(decrypt_file_row(&self.content_key, &chunk_marker, &row)?);
+            whole.update(&*window);
+            written = written
+                .checked_add(window.len() as u64)
+                .ok_or_else(file_chunks::inconsistent)?;
+            writer
+                .write_all(&window)
+                .map_err(|e| FoldDbError::Database(e.to_string()))?;
+        }
+        if written != marker.size_bytes || hex_lower(whole.finalize()) != marker.sha256 {
+            return Err(file_chunks::inconsistent());
+        }
+        Ok(true)
+    }
+}

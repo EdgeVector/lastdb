@@ -172,3 +172,5 @@ impl FoldDB {
             .await
     }
 }
+
+mod stream;

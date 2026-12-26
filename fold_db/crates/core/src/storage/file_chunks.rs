@@ -8,12 +8,12 @@
 
 use crate::error::FoldDbError;
 use crate::schema::types::SchemaError;
-use crate::storage::format::metadata::{decrypt_file_row, seal_row};
+use crate::storage::format::metadata::seal_row;
 use crate::storage::MAX_RECORD_FILE_BYTES;
 use lastdb_model::hex::{hex_lower, sha256_hex};
-use lastdb_model::record_value::{FileChunk, FileChunks, FileMarker};
+use lastdb_model::record_value::{FileChunk, FileChunks};
 use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
+use std::io::Read;
 
 /// Process environment that enables writing chunked record files.
 pub const FLAG: &str = "LASTDB_FILE_CHUNKS";
@@ -73,23 +73,20 @@ pub struct SealedChunk {
     pub sealed: Vec<u8>,
 }
 
-/// Stream `reader` into 16 MiB windows, seal each, and return the chunk map.
-///
-/// The returned sealed rows are owned by the caller. Input is read
-/// incrementally; at most one plaintext window is held while sealing.
-pub fn seal_stream(
+/// Stream `reader` into 16 MiB windows and hand each sealed chunk to `accept`.
+pub(crate) fn seal_each(
     content_key: &[u8; 32],
     reader: &mut impl Read,
     max_total: u64,
-) -> Result<(FileChunks, Vec<SealedChunk>, String, u64), FoldDbError> {
+    mut accept: impl FnMut(SealedChunk) -> Result<(), String>,
+) -> Result<(FileChunks, String, u64), FoldDbError> {
     let window = usize::try_from(chunk_bytes()).map_err(|_| schema_inv(INV))?;
     let mut whole = Sha256::new();
     let mut total = 0u64;
     let mut chunks = Vec::new();
-    let mut sealed_rows = Vec::new();
     let mut index = 0u32;
     loop {
-        let mut plain = vec![0u8; window];
+        let mut plain = zeroize::Zeroizing::new(vec![0u8; window]);
         let read = read_window(reader, &mut plain)?;
         if read == 0 {
             break;
@@ -99,7 +96,7 @@ pub fn seal_stream(
             .checked_add(read as u64)
             .filter(|n| *n <= max_total)
             .ok_or_else(|| schema_inv("the chunked file exceeds its size limit"))?;
-        whole.update(&plain);
+        whole.update(plain.as_slice());
         let (sha256, sealed) = seal_row(content_key, &plain)?;
         if sha256_hex(&plain) != sha256 {
             return Err(schema_inv(INV));
@@ -108,12 +105,13 @@ pub fn seal_stream(
             size_bytes: read as u64,
             sha256: sha256.clone(),
         });
-        sealed_rows.push(SealedChunk {
+        accept(SealedChunk {
             index,
             plain_sha256: sha256,
             size_bytes: read as u64,
             sealed,
-        });
+        })
+        .map_err(schema_inv)?;
         index = index
             .checked_add(1)
             .ok_or_else(|| schema_inv("too many file chunks"))?;
@@ -130,45 +128,7 @@ pub fn seal_stream(
     if !map.is_well_formed(total) {
         return Err(schema_inv(INV));
     }
-    Ok((map, sealed_rows, digest, total))
-}
-
-/// Decrypt sealed chunks in index order and write the whole plaintext to `writer`.
-///
-/// `sealed[i]` must be the sealed bytes of `chunks.chunks[i]`.
-pub fn open_stream(
-    content_key: &[u8; 32],
-    marker: &FileMarker,
-    chunks: &FileChunks,
-    sealed: &[&[u8]],
-    writer: &mut impl Write,
-) -> Result<(), FoldDbError> {
-    if !chunks.is_well_formed(marker.size_bytes) || sealed.len() != chunks.chunks.len() {
-        return Err(schema_inv(INV));
-    }
-    let mut whole = Sha256::new();
-    let mut written = 0u64;
-    for (expected, row) in chunks.chunks.iter().zip(sealed.iter()) {
-        let chunk_marker = FileMarker {
-            missing: false,
-            name: None,
-            media_type: None,
-            size_bytes: expected.size_bytes,
-            sha256: expected.sha256.clone(),
-        };
-        let plain = decrypt_file_row(content_key, &chunk_marker, row)?;
-        whole.update(&plain);
-        written = written
-            .checked_add(plain.len() as u64)
-            .ok_or_else(|| schema_inv(INV))?;
-        writer
-            .write_all(&plain)
-            .map_err(|e| FoldDbError::Schema(SchemaError::InvalidData(e.to_string())))?;
-    }
-    if written != marker.size_bytes || sha256_hex_from(whole) != marker.sha256 {
-        return Err(schema_inv(INV));
-    }
-    Ok(())
+    Ok((map, digest, total))
 }
 
 fn read_window(reader: &mut impl Read, buf: &mut [u8]) -> Result<usize, FoldDbError> {

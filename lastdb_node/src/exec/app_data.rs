@@ -91,12 +91,44 @@ pub(in crate::exec) fn existing_export(
     regular_file_matches(&dest, hash, size).then_some(dest)
 }
 
+/// Contents to publish as an exported record file.
+pub(in crate::exec) enum ExportContent<'a> {
+    Bytes(&'a [u8]),
+    Stream(fs::File, u64),
+}
+
+impl ExportContent<'_> {
+    fn len(&self) -> u64 {
+        match self {
+            Self::Bytes(bytes) => bytes.len() as u64,
+            Self::Stream(_, len) => *len,
+        }
+    }
+
+    fn write_to(&mut self, file: &mut fs::File) -> io::Result<()> {
+        match self {
+            Self::Bytes(bytes) => file.write_all(bytes),
+            Self::Stream(source, len) => {
+                use io::Read as _;
+                let copied = io::copy(&mut source.take(len.saturating_add(1)), file)?;
+                if copied != *len {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "the exported file length changed",
+                    ));
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
 /// Write `bytes` to `<data>/files/<hash>`. A regular file with matching digest is reused.
 pub(in crate::exec) fn write_export(
     data: &Path,
     home: &Path,
     hash: &str,
-    bytes: &[u8],
+    bytes: ExportContent<'_>,
 ) -> Result<PathBuf, HostError> {
     let data = checked_data(data, home)?;
     let dest = export_path(&data, hash)?;
@@ -104,7 +136,7 @@ pub(in crate::exec) fn write_export(
     if dest.parent() != Some(files.as_path()) {
         return Err(HostError::internal("file export left the app data folder"));
     }
-    if regular_file_matches(&dest, hash, bytes.len() as u64) {
+    if regular_file_matches(&dest, hash, bytes.len()) {
         return Ok(dest);
     }
     write_new(&files, &dest, hash, bytes)
@@ -124,7 +156,7 @@ pub(in crate::exec) fn existing_named(dir: &Path, hash: &str, size: u64) -> Opti
 pub(in crate::exec) fn write_named(
     dir: &Path,
     hash: &str,
-    bytes: &[u8],
+    bytes: ExportContent<'_>,
 ) -> Result<PathBuf, HostError> {
     if !real_dir(dir) {
         return Err(HostError::internal(
@@ -132,7 +164,7 @@ pub(in crate::exec) fn write_named(
         ));
     }
     let dest = named_path(dir, hash)?;
-    if regular_file_matches(&dest, hash, bytes.len() as u64) {
+    if regular_file_matches(&dest, hash, bytes.len()) {
         return Ok(dest);
     }
     write_new(dir, &dest, hash, bytes)
@@ -256,7 +288,12 @@ fn ensure_files(data: &Path) -> Result<PathBuf, HostError> {
     Ok(files)
 }
 
-fn write_new(files: &Path, dest: &Path, hash: &str, bytes: &[u8]) -> Result<PathBuf, HostError> {
+fn write_new(
+    files: &Path,
+    dest: &Path,
+    hash: &str,
+    mut bytes: ExportContent<'_>,
+) -> Result<PathBuf, HostError> {
     let temporary = files.join(format!(".{hash}.{}.tmp", uuid::Uuid::new_v4()));
     if temporary.parent() != Some(files) {
         return Err(HostError::internal("file export left the app data folder"));
@@ -269,7 +306,7 @@ fn write_new(files: &Path, dest: &Path, hash: &str, bytes: &[u8]) -> Result<Path
             .custom_flags(libc::O_NOFOLLOW)
             .open(&temporary)?;
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        file.write_all(bytes)?;
+        bytes.write_to(&mut file)?;
         file.sync_all()
     })();
     if let Err(error) = write {
@@ -279,7 +316,7 @@ fn write_new(files: &Path, dest: &Path, hash: &str, bytes: &[u8]) -> Result<Path
             error.kind()
         )));
     }
-    if regular_file_matches(dest, hash, bytes.len() as u64) {
+    if regular_file_matches(dest, hash, bytes.len()) {
         let _ = fs::remove_file(&temporary);
         return Ok(dest.to_path_buf());
     }
@@ -290,7 +327,7 @@ fn write_new(files: &Path, dest: &Path, hash: &str, bytes: &[u8]) -> Result<Path
             error.kind()
         )));
     }
-    if !regular_file_matches(dest, hash, bytes.len() as u64) {
+    if !regular_file_matches(dest, hash, bytes.len()) {
         let _ = fs::remove_file(dest);
         return Err(HostError::internal(
             "the record file failed verification after it was placed",

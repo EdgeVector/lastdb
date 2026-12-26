@@ -39,6 +39,7 @@ use super::{apply, cited, hold, incoming_kinds, member_streams, versions, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
 mod chunked_fetch;
+pub(super) use chunked_fetch::CHUNK_DIR;
 mod data;
 #[cfg(feature = "direct-r2-dev")]
 pub(in crate::log_sync::personal) mod direct;

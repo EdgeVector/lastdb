@@ -30,16 +30,22 @@ pub(super) fn prepare_chunked(
     }
     let incoming = blob
         .and_then(Path::parent)
-        .ok_or_else(|| "a fetched chunked transfer is missing on disk".to_owned())?;
+        .ok_or_else(|| "a fetched chunked transfer is missing on disk".to_owned())?
+        .join(super::super::incoming::CHUNK_DIR);
     let records = ctx.store.db_ops().records();
     let mut rows = Vec::with_capacity(map.chunks.len());
     let mut built = Vec::with_capacity(map.chunks.len());
+    let mut whole = sha2::Sha256::new();
+    let mut total = 0u64;
     for (expected, digest) in map.chunks.iter().zip(digests.iter()) {
         let sealed = std::fs::read(incoming.join(digest))
             .map_err(|error| format!("cannot read a fetched chunk envelope: {error}"))?;
         let Some(plain) = ctx.sealer.open(header, &sealed) else {
             return Ok(Some("a chunk envelope does not open"));
         };
+        let plain = zeroize::Zeroizing::new(plain);
+        sha2::Digest::update(&mut whole, plain.as_slice());
+        total = total.saturating_add(plain.len() as u64);
         let chunk_marker = FileMarker {
             missing: false,
             name: None,
@@ -61,6 +67,11 @@ pub(super) fn prepare_chunked(
             sha256: sha,
         });
         rows.push(row);
+    }
+    if total != marker.size_bytes
+        || app_identity_crypto::hex_lower(&sha2::Digest::finalize(whole)) != marker.sha256
+    {
+        return Ok(Some("a chunked file does not match its record marker"));
     }
     let installed = FileChunks {
         v: FileChunks::VERSION,

@@ -59,6 +59,10 @@ pub(super) async fn open_from_manifest(
     if !manifest_ok(&manifest, marker, row) {
         return Err(INVALID.into());
     }
+    let stream = super::export::active(marker);
+    let mut resume = stream
+        .as_ref()
+        .map(|s| super::resume::Resume::new(s.home(), database_id, &row.source.blob_id));
     let mut out = Vec::new();
     let mut whole = Sha256::new();
     let mut written = 0u64;
@@ -66,29 +70,76 @@ pub(super) async fn open_from_manifest(
         if !chunk_ok(chunk) {
             return Err(INVALID.into());
         }
-        let sealed = client
-            .snapshot_object(database_id, &chunk.sealed_blob_id, chunk.sealed_bytes)
-            .await?
-            .ok_or_else(|| UNAVAILABLE.to_owned())?;
-        if sealed.len() as u64 != chunk.sealed_bytes
-            || attachment_index::digest(&sealed) != chunk.sealed_blob_id
-        {
-            return Err(INVALID.into());
+        let (sealed, window) =
+            fetch_chunk(client, database_id, key, &bound, chunk, resume.as_ref()).await?;
+        if let Some(resume) = &resume {
+            resume.keep(&chunk.sealed_blob_id, &sealed);
         }
-        let window = Zeroizing::new(open(key, &bound, &sealed).map_err(|_| INVALID)?);
-        if window.len() as u64 != chunk.size_bytes || files::sha256_hex(&window) != chunk.blob_id {
-            return Err(INVALID.into());
-        }
+        drop(sealed);
         whole.update(&window);
         written = written.checked_add(window.len() as u64).ok_or(INVALID)?;
-        out.extend_from_slice(&window);
+        if let Some(stream) = &stream {
+            std::io::Write::write_all(&mut stream.as_ref(), &window)
+                .map_err(|_| UNAVAILABLE.to_owned())?;
+        } else {
+            out.extend_from_slice(&window);
+        }
     }
-    if written != marker.size_bytes
-        || app_identity_crypto::hex_lower(&whole.finalize()) != marker.sha256
+    let valid = written == marker.size_bytes
+        && app_identity_crypto::hex_lower(&whole.finalize()) == marker.sha256;
+    if let Some(resume) = &mut resume {
+        resume.finish();
+    }
+    if !valid {
+        return Err(INVALID.into());
+    }
+    if let Some(stream) = stream {
+        stream.finish(marker)?;
+    }
+    Ok(out)
+}
+
+async fn fetch_chunk(
+    client: &RelayClient,
+    database_id: &str,
+    key: &[u8; 32],
+    bound: &[u8],
+    chunk: &ManifestChunk,
+    resume: Option<&super::resume::Resume>,
+) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), String> {
+    let cached = resume.and_then(|r| r.get(&chunk.sealed_blob_id, chunk.sealed_bytes));
+    let sealed = match cached {
+        Some(sealed) => sealed,
+        None => {
+            let first = client
+                .snapshot_object(database_id, &chunk.sealed_blob_id, chunk.sealed_bytes)
+                .await;
+            match first {
+                Err(error) if resume.is_some() => {
+                    if crate::host::cloud_sync::is_payment_refusal(&error)
+                        || super::super::is_retired(&error)
+                    {
+                        return Err(error);
+                    }
+                    client
+                        .snapshot_object(database_id, &chunk.sealed_blob_id, chunk.sealed_bytes)
+                        .await?
+                        .ok_or_else(|| UNAVAILABLE.to_owned())?
+                }
+                other => other?.ok_or_else(|| UNAVAILABLE.to_owned())?,
+            }
+        }
+    };
+    if sealed.len() as u64 != chunk.sealed_bytes
+        || attachment_index::digest(&sealed) != chunk.sealed_blob_id
     {
         return Err(INVALID.into());
     }
-    Ok(out)
+    let window = Zeroizing::new(open(key, bound, &sealed).map_err(|_| INVALID)?);
+    if window.len() as u64 != chunk.size_bytes || files::sha256_hex(&window) != chunk.blob_id {
+        return Err(INVALID.into());
+    }
+    Ok((sealed, window))
 }
 
 fn manifest_ok(manifest: &Manifest, marker: &FileMarker, row: &Row) -> bool {

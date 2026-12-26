@@ -63,17 +63,29 @@ fn seal_chunked_snapshot(
         )));
     }
     let mut reader = file.take(entry.size_bytes.saturating_add(1));
-    let (map, sealed, digest, total) =
-        crate::storage::file_chunks::seal_stream(content_key, &mut reader, entry.size_bytes)
-            .map_err(|e| invalid(format!("snapshot chunk seal: {e}")))?;
+    let mut failure = None;
+    let result = crate::storage::file_chunks::seal_each(
+        content_key,
+        &mut reader,
+        entry.size_bytes,
+        |chunk| {
+            accept(
+                crate::storage::file_chunks::chunk_path(base, chunk.index),
+                chunk.sealed,
+            )
+            .map_err(|error| {
+                let detail = error.to_string();
+                failure = Some(error);
+                detail
+            })
+        },
+    );
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    let (map, digest, total) = result.map_err(|e| invalid(format!("snapshot chunk seal: {e}")))?;
     if digest != entry.blob_id || total != entry.size_bytes || !map.is_well_formed(total) {
         return Err(invalid("snapshot file differs from its reference marker"));
-    }
-    for chunk in sealed {
-        accept(
-            crate::storage::file_chunks::chunk_path(base, chunk.index),
-            chunk.sealed,
-        )?;
     }
     Ok(())
 }

@@ -2,6 +2,9 @@
 //! plaintext. Only an authenticated attachment reference names an upload.
 
 mod chunked_open;
+mod export;
+mod resume;
+pub(crate) use export::ExportStream;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -60,19 +63,38 @@ pub(crate) async fn read_attachment(
         return Err(CHANGED.into());
     }
 
-    let linked = match &view.linked {
-        Some(path) => linked_bytes(path.clone(), view.marker.clone()).await?,
-        None => None,
+    let stream = export::active(&view.marker);
+    let linked = match (&view.linked, &stream) {
+        (Some(path), Some(stream)) => {
+            if export::verify_linked(path.clone(), view.marker.clone()).await? {
+                stream.mark(&view.marker)?;
+                Some(Vec::new())
+            } else {
+                None
+            }
+        }
+        (Some(path), None) => linked_bytes(path.clone(), view.marker.clone()).await?,
+        (None, _) => None,
+    };
+    let owned = if linked.is_none() && allow_bytes {
+        if let Some(stream) = &stream {
+            export::owned(stream, store, schema, key, &view.marker)
+                .await?
+                .then(|| (view.marker.clone(), Vec::new()))
+        } else {
+            store
+                .record_file_owned_bytes(schema, key)
+                .await
+                .map_err(|_| UNAVAILABLE)?
+        }
+    } else {
+        None
     };
     let (plain, path) = if let Some(bytes) = linked {
         (bytes, view.linked.clone())
     } else if !allow_bytes {
         return Ok(None);
-    } else if let Some((marker, bytes)) = store
-        .record_file_owned_bytes(schema, key)
-        .await
-        .map_err(|_| UNAVAILABLE)?
-    {
+    } else if let Some((marker, bytes)) = owned {
         if marker != view.marker {
             return Err(CHANGED.into());
         }

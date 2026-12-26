@@ -292,6 +292,7 @@ pub(super) fn clear_orphaned_incoming(ctx: &Ctx<'_>) {
         .join(disk_format::layout::LOG_SYNC_DIR)
         .join(&ctx.database_id)
         .join(disk_format::layout::LOG_SYNC_INCOMING_DIR);
+    super::chunked_fetch::expire(&dir);
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };

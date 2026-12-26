@@ -93,9 +93,10 @@ impl Inner {
             }
             for (index, extra) in note.extra_files.iter().enumerate() {
                 let index = u32::try_from(index).map_err(|_| Error::Unavailable)?;
+                let sealed = extra.read().map_err(|_| Error::Unavailable)?;
                 planned
                     .files
-                    .push(files::write_extra(dir, sequence, index, extra)?);
+                    .push(files::write_extra(dir, sequence, index, &sealed)?);
             }
             ops.push(store::entry_op(&meta, &note.envelope)?);
             planned.last = sequence;

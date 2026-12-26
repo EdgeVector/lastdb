@@ -5,6 +5,7 @@
 //! an extra spool blob whose digest the manifest lists.
 
 use super::super::author::CaptureAuthor;
+use super::super::disk::staged::{StagedChunk, Stager};
 use super::invalid;
 use crate::schema::types::LocalFileReference;
 use crate::storage::disk_pack::admit;
@@ -20,7 +21,7 @@ use std::path::PathBuf;
 /// Sealed transfer bytes for one chunked file write: manifest + chunk envelopes.
 pub(super) struct Transfer {
     pub(super) manifest: Vec<u8>,
-    pub(super) chunks: Vec<Vec<u8>>,
+    pub(super) chunks: Vec<StagedChunk>,
     pub(super) map: FileChunks,
     pub(super) blob_digests: Vec<String>,
     pub(super) blob_bytes: Vec<u64>,
@@ -50,6 +51,7 @@ pub(super) fn seal_linked(
     seq: u64,
     local: &LocalFileReference,
     admit: &impl Fn(&LocalFileReference) -> Option<PathBuf>,
+    staging: &std::path::Path,
 ) -> StorageResult<Transfer> {
     let marker = local.marker();
     let map = local
@@ -69,6 +71,7 @@ pub(super) fn seal_linked(
         .map_err(|_| invalid("chunk window is not addressable"))?;
     let mut reader = file.take(marker.size_bytes.saturating_add(1));
     let mut whole = Sha256::new();
+    let stager = Stager::new(staging)?;
     let mut sealed_chunks = Vec::with_capacity(map.chunks.len());
     let mut digests = Vec::with_capacity(map.chunks.len());
     let mut built = Vec::with_capacity(map.chunks.len());
@@ -92,7 +95,7 @@ pub(super) fn seal_linked(
             size_bytes: expected.size_bytes,
             sha256: digest,
         });
-        sealed_chunks.push(sealed);
+        sealed_chunks.push(stager.push(&sealed)?);
     }
     let blob_bytes: Vec<u64> = sealed_chunks.iter().map(|b| b.len() as u64).collect();
     if reader.read(&mut [0u8; 1])? != 0 {
