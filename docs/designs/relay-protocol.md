@@ -797,12 +797,17 @@ Family and Friends) asks once which of them moved instead of running a turn for 
   the database: SHA-256 over sorted `<signer>:<stream>:<head_seq>:<head_entry_id>` lines. It
   changes when any stream gains an entry, and only then. Both relays call the same function.
 - The answer is `{databases: [{database_id, version?}]}` in request order.
-- Only the embedded node uses it (`log_sync::sync_changed`, FFI `Node::sync_changed`), and
-  only on a relay that announced revision 10 on an earlier turn. A database skips its turn
-  when its version equals the version before its last clean turn, it has no local work, and
-  that turn ran less than five minutes ago; the full turn after five minutes renews grants
-  and reads the inbox. A failed `log.changed` (an older relay, 404, a network error) skips
-  nothing. The daemon loop does not use it and is unchanged.
+- The embedded node (`log_sync::sync_changed`, FFI `Node::sync_changed`) skips
+  unchanged databases without local work for at most five minutes.
+- The daemon batches quiet shared databases due together on the same relay.
+  It remembers a version only after a successful full turn following the
+  observation. A matching version can defer a quiet check, never a write,
+  requested refresh, renewal, inbox deadline or the daily full turn.
+  A missing version or failed probe falls back to the normal turn.
+- Personal databases back off from ten minutes to a day. Shared databases
+  reconcile at least every ten minutes while online and healthy. After
+  activity the next check is in 30 seconds. Pending proposals are checked
+  within a minute. No local read renews a fast polling window.
 
 ## v3 map
 

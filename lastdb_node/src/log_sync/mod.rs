@@ -218,7 +218,7 @@ pub(crate) use waiting::{open_waiting, Waited};
 #[cfg(feature = "embedded")]
 pub(crate) use wake::await_until;
 pub use wake::request_wake;
-pub(crate) use wake::{wake_for_read, wake_loop, wake_retry_now};
+pub(crate) use wake::{wake_loop, wake_retry_now};
 
 /// Catalog identity digest for a declared schema.
 pub(crate) fn schema_id(schema: &Schema) -> Result<Digest, String> {

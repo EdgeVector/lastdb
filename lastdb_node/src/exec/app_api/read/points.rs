@@ -78,7 +78,7 @@ async fn read_group(
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
-    let answers = database::run_read(database, host, async {
+    let answers = database::run_in(database, host, async {
         require_exact_name(host, schema)?;
         let Some(canonical) = resolve_schema_name(host, schema)? else {
             return Ok(None);

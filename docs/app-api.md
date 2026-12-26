@@ -537,8 +537,11 @@ and asks for everything newer.
 - `limit` is at most 500. Zero reads `head` only.
 - `schemas` is optional. Without it the read returns every schema the caller may
   read. An empty schema name is `invalid_request`.
-- `refresh` is optional. `true` records foreground demand for a relay refresh in
-  the background. The reply still uses the local feed immediately.
+- `refresh` is optional. Use `true` for a deliberate sync action. It asks for
+  a background relay check of this database, coalesced across apps for 30 seconds.
+  The reply still uses the local feed immediately. Omit it for subscriptions,
+  timers and reconnects. Passive change feeds, record reads, schema lookups,
+  grant inspection and write-status checks do not schedule relay work.
 - An entry holds no record values. The app reads the changed records through
   `/app/v6/read`.
 - The app saves `through` as its new position. When `id` differs from the one it

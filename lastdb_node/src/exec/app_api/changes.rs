@@ -104,7 +104,7 @@ async fn changes(host: &Host, body: &[u8]) -> Result<ChangesReply, HostError> {
         })
     };
     if request.refresh.unwrap_or(false) {
-        database::run_read(db, host, read).await
+        database::run_refresh(db, host, read).await
     } else {
         database::run_in(db, host, read).await
     }
