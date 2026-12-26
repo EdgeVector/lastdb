@@ -196,6 +196,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Check out the published release tag
         env:
@@ -209,7 +210,9 @@ jobs:
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
           if [ "$commit" != "$SOURCE_SHA" ]; then
             parent="$(git rev-parse "${commit}^")"
-            test "$parent" = "$SOURCE_SHA"
+            # An existing release may have been published from an earlier main commit.
+            git merge-base --is-ancestor "$parent" "$SOURCE_SHA"
+            test "$(git diff --name-only "$parent" "$commit")" = "Package.swift"
           fi
           git checkout --detach "$commit"
           test ! -e swift/LastDBFFI.xcframework
