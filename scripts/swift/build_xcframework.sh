@@ -68,7 +68,7 @@ build_target() {
   sdkroot="$(xcrun --sdk "$sdk" --show-sdk-path)"
   echo "::group::Build lastdb_ffi ($triple, $profile)"
   SDKROOT="$sdkroot" cargo build -p lastdb_ffi --features embedded --locked \
-    --target "$triple" "${cargo_profile_args[@]}"
+    --target "$triple" ${cargo_profile_args[@]+"${cargo_profile_args[@]}"}
   echo "::endgroup::"
   cp "target/$triple/$lib_subdir/liblastdb_ffi.a" "$stage/libs/liblastdb_ffi-$triple.a"
 }
