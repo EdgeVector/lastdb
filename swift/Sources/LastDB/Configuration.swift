@@ -17,7 +17,7 @@ public struct Configuration: Sendable {
     /// Injected 32-byte seed. When set, it is used for `openWithSeed` and optionally persisted.
     public var seed: Data?
 
-    /// When true and `seed` is set, write that seed into `seedStore` before opening.
+    /// When true and `seed` is set, write that seed into `seedStore` after a successful open.
     public var persistInjectedSeed: Bool
 
     /// When true, open without a seed if the store is empty (a brand-new home).

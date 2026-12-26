@@ -32,14 +32,19 @@ public final class LastDB: @unchecked Sendable {
             guard injected.count == 32 else {
                 throw LastDBError.invalidSeedLength(injected.count)
             }
-            if configuration.persistInjectedSeed {
-                try store.save(injected)
-            }
             let node = try Node.openWithSeed(
                 dataDir: path,
                 relayUrl: configuration.relayURL,
                 seed: injected
             )
+            if configuration.persistInjectedSeed {
+                do {
+                    try store.save(injected)
+                } catch {
+                    try? node.close()
+                    throw error
+                }
+            }
             return LastDB(node: node, dataDirectory: directory, seedStore: store)
         }
 
