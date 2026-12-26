@@ -1,0 +1,138 @@
+name: Swift SDK
+
+# Public macOS runners. No secrets. The jobs do not sleep.
+# Validates Package.swift / thin SDK layout on Linux, and builds LastDBFFI.xcframework
+# plus `swift build` on macOS when native or Swift package inputs change.
+
+on:
+  pull_request:
+    paths:
+      - "lastdb_ffi/**"
+      - "lastdb_node/**"
+      - "fold_db/crates/**"
+      - "vendor/laststore/**"
+      - "contracts/**"
+      - "relay_transfer/**"
+      - "cloud_log_storage/**"
+      - "shared_record/**"
+      - "app_identity_crypto/**"
+      - "schema_service/crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - "Package.swift"
+      - "swift/**"
+      - "scripts/swift/**"
+      - ".github/workflows/swift-sdk.yml"
+      - ".github/workflows/embedded-ios.yml"
+      - ".github/actions/setup-rust/**"
+  push:
+    branches: [main]
+    paths:
+      - "lastdb_ffi/**"
+      - "lastdb_node/**"
+      - "fold_db/crates/**"
+      - "vendor/laststore/**"
+      - "contracts/**"
+      - "relay_transfer/**"
+      - "cloud_log_storage/**"
+      - "shared_record/**"
+      - "app_identity_crypto/**"
+      - "schema_service/crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - "Package.swift"
+      - "swift/**"
+      - "scripts/swift/**"
+      - ".github/workflows/swift-sdk.yml"
+      - ".github/workflows/embedded-ios.yml"
+      - ".github/actions/setup-rust/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swift-sdk-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+  MACOSX_DEPLOYMENT_TARGET: "14.0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_BUILD_JOBS: "4"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package_check:
+    name: Swift package layout
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Validate Package.swift and LastDB sources
+        run: python3 scripts/swift/package_check.py
+
+  xcframework:
+    name: XCFramework and swift build
+    needs: package_check
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          profile: minimal
+      - name: Cache cargo and target (swift sdk)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: swift-sdk
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build LastDBFFI.xcframework (debug) and refresh bindings
+        run: |
+          set -euo pipefail
+          chmod +x scripts/swift/build_xcframework.sh
+          scripts/swift/build_xcframework.sh --profile debug
+      - name: Fail if UniFFI bindings drifted
+        run: |
+          set -euo pipefail
+          if ! git diff --quiet -- swift/Sources/LastDBUniFFI/lastdb_ffi.swift; then
+            echo "::error::swift/Sources/LastDBUniFFI/lastdb_ffi.swift drifted; commit the build script output"
+            git --no-pager diff -- swift/Sources/LastDBUniFFI/lastdb_ffi.swift | head -200
+            exit 1
+          fi
+      - name: swift build (LastDB package against local XCFramework)
+        run: |
+          set -euo pipefail
+          test -d swift/LastDBFFI.xcframework
+          swift build --package-path . -c debug --product LastDB
+      - name: Package artifact
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/swift-sdk"
+          mkdir -p "$sdk"
+          ditto -c -k --sequesterRsrc --keepParent \
+            swift/LastDBFFI.xcframework "$sdk/LastDBFFI.xcframework.zip"
+          cp swift/Sources/LastDBUniFFI/lastdb_ffi.swift "$sdk/"
+          git rev-parse HEAD > "$sdk/REVISION"
+          (
+            cd "$sdk"
+            shasum -a 256 REVISION lastdb_ffi.swift LastDBFFI.xcframework.zip > SHA256SUMS
+          )
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: swift-sdk-${{ github.sha }}
+          path: ${{ runner.temp }}/swift-sdk/
+          if-no-files-found: error
+          retention-days: 14

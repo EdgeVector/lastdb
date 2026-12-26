@@ -57,3 +57,8 @@
 /lastdb_app_sdk/src/*.generated.ts
 /lastdb_app_client/contract/
 /scripts/lib/lastdb_contract_generated.py
+
+# Local Swift XCFramework builds (CI and scripts/swift/build_xcframework.sh).
+/swift/LastDBFFI.xcframework/
+/swift/*.xcframework.zip
+
