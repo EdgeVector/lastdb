@@ -1,12 +1,10 @@
 //! Check signed file references during replay. Only legacy relays need a file copy.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 
 use fold_db::fold_db_core::mutation_manager::{ReplayAttachmentSlots, ReplayStamp};
 use fold_db::schema::types::{Mutation, SchemaError};
-use futures::{FutureExt, StreamExt};
-use mutation_log::{DataBody, EntryHeader, SealOpener, SignedEntry, StreamKind};
+use mutation_log::{DataBody, EntryHeader};
 use relay_protocol::{ErrorAnswer, ErrorCode};
 
 use super::super::apply;
@@ -156,90 +154,6 @@ pub(super) fn invalid_file_reason(data: &DataBody, change: &Change) -> Option<&'
         return Some("a chunked transfer lists inconsistent blob digests");
     }
     None
-}
-
-/// The files, by digest and sealed length, that the relay said it holds.
-pub(super) type Checked = HashSet<(String, u64)>;
-
-/// Files asked for at once by [`check_ahead`].
-const CHECKS: usize = 16;
-
-/// Ask the relay about the files of `entry` and of the entries read after it together, so that
-/// [`fetch`] does not wait for one answer after another. Only a file the relay holds with the
-/// length of its entry is kept. Any other answer is dropped, and [`fetch`] asks again and decides
-/// at the entry itself. Nothing is applied here, and the entry is verified as always.
-pub(super) async fn check_ahead(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    cursor: &mut Cursor,
-    entry: &SignedEntry,
-) {
-    if !client.uses_named_files() {
-        return;
-    }
-    let Some(first) = named_file(ctx, entry) else {
-        return;
-    };
-    if cursor.checked.contains(&first) {
-        return;
-    }
-    let mut ahead = Checked::from([first]);
-    ahead.extend(
-        cursor
-            .reader
-            .peek_batch(relay_protocol::MAX_BATCH, |_| true)
-            .iter()
-            .filter_map(|entry| named_file(ctx, entry)),
-    );
-    // Made and boxed before the stream: see `RelayClient::read_page`.
-    let asks: Vec<_> = ahead
-        .into_iter()
-        .map(|file| check_one(client, &ctx.database_id, file).boxed())
-        .collect();
-    let answers: Vec<Option<(String, u64)>> = futures::stream::iter(asks)
-        .buffer_unordered(CHECKS)
-        .collect()
-        .await;
-    cursor.checked = answers.into_iter().flatten().collect();
-}
-
-async fn check_one(
-    client: &RelayClient,
-    database_id: &str,
-    file: (String, u64),
-) -> Option<(String, u64)> {
-    client
-        .check_attachment(database_id, &file.0, file.1)
-        .await
-        .is_ok()
-        .then_some(file)
-}
-
-/// The single file a direct record write sets, by digest and sealed length.
-fn named_file(ctx: &Ctx<'_>, entry: &SignedEntry) -> Option<(String, u64)> {
-    let SignedEntry::Data { header, body, .. } = entry else {
-        return None;
-    };
-    let file = body.file.as_ref()?;
-    if body.stream != StreamKind::Direct {
-        return None;
-    }
-    let plain = ctx.sealer.open(header, &body.payload)?;
-    let accepted = super::super::body::parse(&plain).ok()?;
-    let change = super::super::body::classify(&accepted).ok()?;
-    if invalid_file_reason(body, &change).is_some() {
-        return None;
-    }
-    let Change::Record(record) = change else {
-        return None;
-    };
-    let RecordFile::Put(marker) = &record.file else {
-        return None;
-    };
-    record
-        .chunks
-        .is_none()
-        .then(|| (file.to_hex(), marker.size_bytes + files::ENVELOPE_OVERHEAD))
 }
 
 /// Verify the reference before accepting the record. A signed entry alone is insufficient.

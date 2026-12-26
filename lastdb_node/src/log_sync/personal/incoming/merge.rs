@@ -3,7 +3,8 @@
 use mutation_log::{SealOpener, SignedEntry, StreamKind};
 
 use super::super::body;
-use super::file::{check_ahead, invalid_file_reason};
+use super::check_ahead::check_ahead;
+use super::file::invalid_file_reason;
 use super::gap::{Gap, ReadFailure};
 use super::{apply as entry_apply, apply_entry, cited, verify, Applied, Ctx, Cursor};
 use crate::log_sync::relay::RelayClient;
