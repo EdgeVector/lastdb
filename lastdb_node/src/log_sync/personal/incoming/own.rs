@@ -120,6 +120,7 @@ pub(in crate::log_sync::personal) async fn apply_spooled(
         name: ctx.own_stream.clone(),
         head: ctx.own_head().await?,
         spooled: None,
+        checked: super::file::Checked::default(),
     };
     let mut applied = Applied::default();
     loop {

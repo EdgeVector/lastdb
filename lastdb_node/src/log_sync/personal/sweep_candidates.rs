@@ -308,6 +308,7 @@ async fn scan(
         time: Some(before.map_or(0, |at| at.time)),
     };
     while pos.seq < through.seq {
+        super::super::engine::send_waiting(capture.ctx, capture.client).await;
         let page = match capture
             .client
             .read_page(

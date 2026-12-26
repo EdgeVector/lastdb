@@ -94,6 +94,8 @@ struct Cursor {
     /// The sealed file of the entry being applied, when this device's spool holds it
     /// ([`apply_spooled`]). An entry read from the relay has none: its file is fetched.
     spooled: Option<PathBuf>,
+    /// Files of the entries that come next, which the relay said it holds ([`file::check_ahead`]).
+    checked: file::Checked,
 }
 
 /// Apply what the listed `streams` hold that this node does not: one pass of [`receive`].
@@ -155,6 +157,7 @@ async fn run(
                 name,
                 head,
                 spooled: None,
+                checked: file::Checked::default(),
             });
         }
     }

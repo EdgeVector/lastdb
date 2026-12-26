@@ -9,7 +9,10 @@
 //! snapshot of the database is installed before the store opens for the first time
 //! (`personal::catch_up::join`), so the node never restarts in place for a join.
 
+use std::collections::BTreeSet;
 use std::io::Write as _;
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 use mutation_log::NodeKey;
 
@@ -31,6 +34,15 @@ pub(crate) enum Waited {
 
 /// One at a time: a request that joins a database and the sync loop both come here.
 static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The databases, by home and id, whose first join stopped at a failed read and kept what it had.
+/// The next try reads on from there. A join that has not ended holds nothing of this node's own,
+/// so its store may still be removed when it cannot go on.
+static UNFINISHED: Mutex<BTreeSet<(PathBuf, String)>> = Mutex::new(BTreeSet::new());
+
+fn unfinished() -> std::sync::MutexGuard<'static, BTreeSet<(PathBuf, String)>> {
+    UNFINISHED.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Ask the relay for the creation of the waiting database `database_id`, and open its store when
 /// the relay gives it. A request that joins a database calls it once, and the sync loop calls
@@ -81,7 +93,9 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
     host.databases.hold(database_id);
     let retry_entry = entry.clone();
     let folder = entry.folder.clone();
-    let fresh_join = creation.is_some();
+    let join = (host.home.clone(), database_id.to_owned());
+    let resumed = unfinished().remove(&join);
+    let fresh_join = creation.is_some() || resumed;
     let installed = if snapshot {
         Box::pin(host.install_restored(entry)).await
     } else {
@@ -107,7 +121,7 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
             database_id,
             folder: &folder,
             entry: retry_entry,
-            wipe_on_abort: snapshot || fresh_join,
+            own_join: snapshot || fresh_join,
         };
         return fail_or_retry_join(host, &client, cleanup, error).await;
     }
@@ -123,7 +137,8 @@ struct JoinCleanup<'a> {
     database_id: &'a str,
     folder: &'a std::path::Path,
     entry: crate::host::databases::Entry,
-    wipe_on_abort: bool,
+    /// The store came from this join and holds nothing else.
+    own_join: bool,
 }
 
 async fn fail_or_retry_join(
@@ -144,13 +159,21 @@ async fn fail_or_retry_join(
         let _ = database.store.shutdown().await;
         drop(database);
     }
-    if cleanup.wipe_on_abort {
-        personal::abandon_join(host, cleanup.database_id, cleanup.folder);
+    // A read that failed on the way (a lost connection) keeps what it applied. A store behind
+    // what the relay kept cannot read on: the next try starts from the newest snapshot.
+    let keep = retryable && !personal::behind(&message);
+    if cleanup.own_join {
+        if keep {
+            unfinished().insert((host.home.clone(), cleanup.database_id.to_owned()));
+        } else {
+            personal::abandon_join(host, cleanup.database_id, cleanup.folder);
+        }
     }
     if !retryable {
         return Waited::Failed(message);
     }
-    let clean = !cleanup.wipe_on_abort
+    let clean = !cleanup.own_join
+        || keep
         || matches!(
             cleanup
                 .folder
