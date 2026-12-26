@@ -31,7 +31,7 @@ pub(super) fn chunk_transfer(body: &AcceptedBody) -> Result<ChunkXfer, String> {
                 || blobs.len() != chunks.chunks.len()
                 || sizes.len() != chunks.chunks.len()
                 || blobs.iter().any(|b| !relay_protocol::is_hex64(b))
-                || sizes.iter().any(|&n| n == 0)
+                || sizes.contains(&0)
                 || manifest_bytes == 0
             {
                 return Err(BAD.into());

@@ -331,9 +331,7 @@ pub(super) fn transfer_chunk_digests(ctx: &Ctx<'_>, entry: &SignedEntry) -> Opti
     let SignedEntry::Data { header, body, .. } = entry else {
         return None;
     };
-    if body.file.is_none() {
-        return None;
-    }
+    body.file.as_ref()?;
     let plain = ctx.sealer.open(header, &body.payload)?;
     let accepted = crate::accepted_body::parse(&plain).ok()?;
     let section = accepted.file.as_ref()?;
