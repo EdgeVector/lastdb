@@ -8,9 +8,8 @@ use super::check_ahead::{check_files, named_files};
 use super::file::invalid_file_reason;
 use super::gap::{Gap, ReadFailure};
 use super::read_ahead::ReadAhead;
-use super::{apply as entry_apply, apply_entry, cited, verify, versions, Applied, Ctx, Cursor};
+use super::{apply as entry_apply, apply_entry, cited, verify, Applied, Ctx, Cursor};
 use crate::log_sync::relay::{LogReadError, RelayClient};
-use crate::log_sync::stream_reader::merge_key;
 
 /// Apply the entries of the cursors in merge order.
 pub(super) async fn apply(
@@ -26,14 +25,17 @@ pub(super) async fn apply(
             break;
         };
         ahead.advance(index, &cursors[index], PAGES).await;
-        let batch = run_of_owner(ctx, cursors, index, &entry, applied);
-        if batch.len() > 1 {
-            let done = apply_batch(ctx, &mut cursors[index], &batch, applied).await?;
-            // The first entry was taken from the reader already.
-            for _ in 1..done {
-                cursors[index].reader.pop();
-            }
-            if done > 0 {
+        if cursors.len() == 1 && !applied.paused_earlier && batchable(&entry) {
+            let mut entries = vec![entry.clone()];
+            entries.extend(cursors[index].reader.peek_batch(89, batchable));
+            if entries.len() > 1 && apply_batch(ctx, &mut cursors[index], &entries, applied).await?
+            {
+                for _ in 1..entries.len() {
+                    cursors[index]
+                        .reader
+                        .pop()
+                        .expect("entries were peeked before the batch applied");
+                }
                 continue;
             }
         }
@@ -56,33 +58,8 @@ pub(super) async fn apply(
     Ok(())
 }
 
-/// The most entries of one transaction.
-const BATCH: usize = 90;
-
-/// `entry` and the entries of its stream that come right after it in merge order, when the owner
-/// wrote them and all are ordinary direct writes: no entry of another stream comes between them,
-/// so one transaction for all leaves what one for each would.
-fn run_of_owner(
-    ctx: &Ctx<'_>,
-    cursors: &[Cursor],
-    index: usize,
-    entry: &SignedEntry,
-    applied: &Applied,
-) -> Vec<SignedEntry> {
-    let reader = &cursors[index].reader;
-    if applied.paused_earlier || reader.writer != ctx.owner_hex || !batchable(entry) {
-        return Vec::new();
-    }
-    let others = cursors.iter().enumerate().filter(|(at, _)| *at != index);
-    let limit = others.filter_map(|(_, other)| other.reader.front()).min();
-    let mut run = vec![entry.clone()];
-    run.extend(reader.peek_batch(BATCH - 1, |next| {
-        batchable(next) && limit.is_none_or(|limit| merge_key(next) < limit)
-    }));
-    run
-}
-
-/// A batch never crosses streams, citations, files, or incorporated proposals.
+/// The scale catch-up path is one owner stream of ordinary direct writes. A
+/// batch never crosses streams, citations, files, or incorporated proposals.
 fn batchable(entry: &SignedEntry) -> bool {
     matches!(entry, SignedEntry::Data { body, .. }
         if body.stream == StreamKind::Direct
@@ -91,15 +68,14 @@ fn batchable(entry: &SignedEntry) -> bool {
             && entry.header().seen.is_empty())
 }
 
-/// Verify `entries` and apply them in one transaction, up to the first that needs the normal path.
-/// Returns how many were applied. With 0 nothing changed, and the first entry goes to the normal
-/// path, which pauses or waits at exactly the entry that asks for it.
+/// Verify and stage one contiguous page together. Returning false leaves the
+/// first entry to the normal path, which retains precise pause/wait handling.
 async fn apply_batch(
     ctx: &Ctx<'_>,
     cursor: &mut Cursor,
     entries: &[SignedEntry],
     applied: &mut Applied,
-) -> Result<usize, String> {
+) -> Result<bool, String> {
     let mut head = cursor.head.clone();
     let first_seq = entries[0].header().seq;
     let mut records = Vec::with_capacity(entries.len());
@@ -115,35 +91,35 @@ async fn apply_batch(
             &cites,
         )?;
         let verify::Verdict::Next { hash } = checked else {
-            break;
+            return Ok(false);
         };
         let SignedEntry::Data { body: data, .. } = entry else {
-            break;
+            return Ok(false);
         };
         let Some(plain) = ctx.sealer.open(entry.header(), &data.payload) else {
-            break;
+            return Ok(false);
         };
         if body::has_additive_members(&plain) {
-            break;
+            return Ok(false);
         }
         let Ok(accepted) = body::parse(&plain) else {
-            break;
+            return Ok(false);
         };
         let Ok(change) = body::classify(&accepted) else {
-            break;
+            return Ok(false);
         };
         if invalid_file_reason(data, &change).is_some() {
-            break;
+            return Ok(false);
         }
         let body::Change::Record(mut record) = change else {
-            break;
+            return Ok(false);
         };
         match record.file {
             body::RecordFile::Keep => {}
             body::RecordFile::Clear => {
                 record.mutation.file_write = Some(fold_db::schema::types::FileWrite::Clear);
             }
-            body::RecordFile::Put(_) | body::RecordFile::Missing(_) => break,
+            body::RecordFile::Put(_) | body::RecordFile::Missing(_) => return Ok(false),
         }
         record.mutation.inline_write = record.inline.take();
         let next = entry_apply::head_of(entry.header(), &hash);
@@ -154,23 +130,15 @@ async fn apply_batch(
         });
         last = Some((next, entry.header().seq));
     }
-    let count = records.len();
-    let Some((next, through)) = last.filter(|_| count > 1) else {
-        return Ok(0);
+    let Some((next, through)) = last else {
+        return Ok(false);
     };
-    let run = entry_apply::records_at_head(ctx, &cursor.name, first_seq, &next, records);
-    if let Err(error) = run.await {
-        tracing::debug!(target: "lastdbd::log_sync", %error, "a batch is applied entry by entry");
-        return Ok(0);
-    }
-    for entry in &entries[..count] {
-        versions::see(&mut applied.seen, &cursor.name, entry);
-    }
-    applied.entries += count as u64;
+    entry_apply::records_at_head(ctx, &cursor.name, first_seq, &next, records).await?;
+    applied.entries += entries.len() as u64;
     applied.through = applied.through.max(through);
     applied.tip = applied.tip.max(through);
     cursor.head = Some(next);
-    Ok(count)
+    Ok(true)
 }
 
 /// Streams whose next page is read at once by [`fill_all`]. Each page fetches its segments.
