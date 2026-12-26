@@ -82,11 +82,12 @@ as its own stream and applies the other streams through the store's last-writer 
     device, which applies about 24 entries a second on the runner). The peak resident memory of the daemons does not grow with
     the number of entries, the spool returns to near empty, and an idle turn reads nothing.
 
-With `--relay-bin` the proof runs in four parts, one CI job each (`--part`): `devices` (steps 1 to 7, 11 to
-16d, 21, 22 and the refused snapshot of step 15), `uplink` (steps 17 to 20, 23 and 24, which have relays and homes
-of their own), `load` (steps 8 to 10, on a home that steps 1 and 2 make again) and `keys` (steps K0 to K6 of
-`personal_proof_keys.py`: alternate keys added, changed and removed on a schema that several devices hold, and
-restores from a snapshot taken during a fill and after it).
+With `--relay-bin` the proof runs in four parts, one CI job each (`--part`):
+- `devices`: steps 1 to 7, 11 to 16d (except the refused snapshot), 21 and 22.
+- `uplink`: steps 17 to 20 and 24, with relays and homes of their own.
+- `load`: steps 8 to 10, on a home that steps 1 and 2 make again.
+- `keys`: the sweep (23), the refused snapshot (15) and steps K0 to K6 of `personal_proof_keys.py`.
+  These add, change and remove alternate keys on several devices and restore from snapshots during and after a fill.
 
 With `--relay-url` the relay is a parameter: a deployed relay (the LastDB Cloud DEV relay) instead of a
 `reference_relay` process. The identity is fresh, so the proof writes to a personal database of its
@@ -137,8 +138,8 @@ from personal_proof_steps import (  # noqa: E402
 PARTS = ("devices", "uplink", "load", "keys")
 
 
-def prove_devices(relay, relay2, relay3, a, b, c, d, e, f, g, h, j, k, out):
-    """Part `devices`: steps 1 to 7, 11 to 16d, 21 and 22, and the refused snapshot of step 15."""
+def prove_devices(relay, relay2, a, b, c, d, e, f, g, h, j, out):
+    """Keep the writes, snapshots, catch-up and final reconciliation on the same devices."""
     report = {}
     phrase = a.init()
     a.start()
@@ -195,22 +196,16 @@ def prove_devices(relay, relay2, relay3, a, b, c, d, e, f, g, h, j, k, out):
     report["cut_off_while_applying"] = cut_off_while_applying(relay, a, b, state)
     on_relay = [a, b, c, d, f, g, h, j]
     report["reconcile_after_trim"] = reconcile_reference(relay, a, on_relay, "21. after the trim")
-    # The relay that refuses a large blob, with a home of its own.
-    k.init()
-    k.start()
-    report["refused_snapshot"] = refused_snapshot(relay3, k)
-    k.stop()
     return report
 
 
 def prove_uplink_part(relay4, m, n, p, args):
-    """Part `uplink`: steps 17 to 20, 23 and 24. Each has relays and homes of its own."""
+    """Part `uplink`: steps 17 to 20 and 24. Each has relays and homes of its own."""
     report = {"retries": prove_retries(relay4, m, n, p)}
     relay4.stop()
     report["uplink"] = prove_uplink(args)
     report["upload_retry"] = prove_upload_retry(args)
     report["lane"] = prove_lane(args)
-    report["cloud"] = prove_cloud(args)
     report["restore_by_id"] = prove_restore_by_id(args)
     return report
 
@@ -303,21 +298,30 @@ def main():
     try:
         if args.part == "devices":
             relay.start()
-            # relay2 has no snapshot stream: a copy of the first from before its first snapshot, given the later
-            # entries. relay3 refuses a blob over a limit, as LastDB Cloud does, for the oversized snapshot file.
-            relay2, relay3 = other_relay("relay2"), other_relay("relay3", max_blob_bytes=RELAY_LIMIT_BYTES)
-            relay3.start()
+            # relay2 starts with a copy from before the first snapshot, then receives the later entries.
+            relay2 = other_relay("relay2")
             first = more(("device-a", "device-b", "device-c", "device-d"))
-            report = prove_devices(relay, relay2, relay3, *first, *more(("device-e",), relay2),
-                                   *more(("device-f", "device-g", "device-h", "device-j")),
-                                   *more(("device-k",), relay3), args.output)
+            report = prove_devices(relay, relay2, *first, *more(("device-e",), relay2),
+                                   *more(("device-f", "device-g", "device-h", "device-j")), args.output)
         elif args.part == "uplink":
             # relay4 answers a first request with a 429 that says try again, for step 17.
             relay4 = other_relay("relay4")
             report = prove_uplink_part(relay4, *more(("device-m", "device-n", "device-p"), relay4), args)
         elif args.part == "keys":
+            # Both snapshot operations have independent homes and relays. Finish them before the timed key fills.
+            cloud = prove_cloud(args)
+            relay3 = other_relay("relay3", max_blob_bytes=RELAY_LIMIT_BYTES)
+            relay3.start()
+            (k,) = more(("device-k",), relay3)
+            k.init()
+            k.start()
+            refused = refused_snapshot(relay3, k)
+            k.stop()
+            relay3.stop()
             relay.start()
             report = prove_keys(relay, *more(("device-a", "device-b", "device-c", "device-d")))
+            report["cloud"] = cloud
+            report["refused_snapshot"] = refused
         else:
             relay.start()
             report = prove_load(relay, *more(("device-a", "device-b", "device-j")), args)
