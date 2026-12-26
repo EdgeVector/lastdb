@@ -15,9 +15,15 @@ manifest version. Check registry support before planning a release.
 
 Install a [LastDB release](../README.md#install-on-an-apple-silicon-mac)
 (or [build it on Linux](install-linux.md)) with
-`lastdb dev init` (or `lastdb app new`, which creates the same starter),
+`lastdb dev init` or `lastdb app new`,
 Python 3, and [Bun](https://bun.sh/) 1.2 or newer. Use Bun to resolve the SDK
 and commit the resulting `bun.lock` with the app.
+
+Both starters run the same local commands and require a frozen lock in CI.
+`lastdb app new` creates a source check. `lastdb dev init` also includes
+the shared LastDB development and release gates and a publish workflow.
+Review the publish workflow before configuring `LASTDB_PUBLISH_KEY` since
+a successful push to main can publish a release.
 
 ```sh
 lastdb dev init notes-demo
@@ -99,9 +105,14 @@ Run `lastdb dev check --json` to run the manifest's real `prepare`,
 grant and the launcher paths and reports the failing stage as JSON. The
 disposable node is removed afterward.
 
+For optional schema advice, run `lastdb app review lastdb-app.json`.
+
 ### Add the SDK to an existing app
 
-The published pins below speak App API 6 and Owner API 2.
+The [starter baseline](../contracts/sdk-baseline.json) names the recommended
+pin for new apps. It can lag the newest package. The pins below speak App
+API 6 and Owner API 2. Keep an older compatible pin until you need a fix or
+feature and can check that release against the builds your app supports.
 
 Keep the dependency pin and lockfile in the app checkout. SDKs have independent
 semantic versions. Build Rust's non-exhaustive types with `new`. Read the
@@ -120,7 +131,30 @@ bun add --exact @lastdb/app-sdk@7.20.0
 lastdb_app_client = "=7.20.0"
 ```
 
-Commit `Cargo.lock` for a Rust app. Run `lastdb dev check` from the app
+Commit `Cargo.lock` for a Rust app. The client re-exports the wire types.
+If you also depend on `lastdb_api` directly, pin the exact version required by
+your client and update both in one pull request.
+
+**Python** ships the generated module with the app. Commit
+`lastdb-python-sdk.json` with the canonical `source`
+(`https://github.com/EdgeVector/lastdb.git`), full 40-character commit
+`revision`, `generator` (`scripts/ci/python_sdk_gen.py`), app-relative
+`output`, `app_api_version` and `minimum_python` (`3.9`). Verify the source
+and commit before running the generator. With a clean checkout at that
+revision in `$LASTDB_SOURCE`, generate the module once from the app root.
+Run the second command alone in CI so a local edit or stale module fails.
+
+```sh
+python3 "$LASTDB_SOURCE/scripts/ci/python_sdk_gen.py" --write --output src/lastdb_app_python.py
+python3 "$LASTDB_SOURCE/scripts/ci/python_sdk_gen.py" --check --output src/lastdb_app_python.py
+```
+
+Keep the pin and module in one commit. See [Python apps](app-api.md#python-apps)
+for the client calls. For an app-provided helper, declare its owning app in
+`lastdb-app.json` and load it from that installed release. Keep SDK and
+transport source out of the app except for the reproducible Python output.
+
+Run `lastdb dev check` from the app
 checkout to validate `lastdb-app.json`, prepare dependencies, and run the
 manifest probe against an isolated node before publishing. See the
 [TypeScript SDK](../lastdb_app_sdk/README.md) and
@@ -168,9 +202,9 @@ format](https://agentskills.io/specification) for the referenced file, with
 ```json
 {
   "skills": {
-    "notes-demo-usage": {
-      "path": "skills/notes-demo-usage/SKILL.md",
-      "description": "Read and write notes with the Notes Demo CLI."
+    "notes-usage": {
+      "path": "skills/notes-usage/SKILL.md",
+      "description": "Create a note and verify its readback in the LastDB starter app."
     }
   }
 }
@@ -185,7 +219,7 @@ is optional for existing apps.
 lastdb app skills catalog notes-demo --channel next --json
 lastdb app skills list --json
 lastdb app skills list notes-demo --json
-lastdb app skills show notes-demo notes-demo-usage
+lastdb app skills show notes-demo notes-usage
 ```
 
 `catalog` inspects the listed release before installation. `list` without an
@@ -348,7 +382,7 @@ The updater leaves symlinks and app-provided workflows alone.
   v2 catalogue so existing installations verify an unrevoked chain and upgrade
   unattended without `--accept-publisher`.
 - **Withdraw a release (`lastdb app withdraw`):** run
-  `lastdb app withdraw <app> --env prod --channel <channel> --api-version 1 [--version <ver>]`
+   `lastdb app withdraw <app> --env prod --channel <channel> --api-version <app-api-version> [--version <ver>]`
   to yank one version (or every eligible version when `--version` is omitted)
   from new selections while leaving already-installed copies and data intact.
 - **Revoke a compromised release or key (`lastdb app revoke`):** run

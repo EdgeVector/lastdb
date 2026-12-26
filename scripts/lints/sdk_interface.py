@@ -11,7 +11,8 @@ Both derive their methods from the two OpenAPI snapshots through the same model
   * the model gives two methods one name, or a TypeScript method and a Rust method differ in
     name by more than case (`databasesCreateAction` / `databases_create_action`);
   * the SDKs differ in version (`package.json` and `lastdb_app_client/Cargo.toml`), or the app
-    scaffold pins differ from each other or run ahead of the workspace SDK version.
+    scaffold pins differ from the published starter baseline or run ahead of the workspace SDK;
+  * the starter or its baseline declares a different app API from the OpenAPI snapshot.
 """
 
 import argparse
@@ -101,7 +102,7 @@ def _parse_semver(version):
     return tuple(int(part) for part in match.groups())
 
 
-def version_errors():
+def version_errors(app_api_version):
     """Workspace SDKs share one SemVer; app scaffolds share one pin <= the SDK version."""
     sdk_versions = {}
     for sdk in SDKS:
@@ -111,7 +112,11 @@ def version_errors():
             raise SystemExit(f"sdk-interface: {path} has no version")
         sdk_versions[sdk["name"]] = version
 
-    scaffold_versions = {}
+    baseline = json.loads((ROOT / "contracts/sdk-baseline.json").read_text())
+    pin = baseline.get("starter_sdk_version")
+    if not isinstance(pin, str) or type(baseline.get("app_api_version")) is not int:
+        raise SystemExit("sdk-interface: expected starter_sdk_version and app_api_version in sdk-baseline.json")
+    scaffold_versions = {"contracts/sdk-baseline.json": pin}
     for label, path, pattern in SCAFFOLD_VERSIONS:
         match = re.search(pattern, (ROOT / path).read_text(), re.M)
         if match is None:
@@ -119,6 +124,10 @@ def version_errors():
         scaffold_versions[label] = match[1]
 
     errors = []
+    starter = (ROOT / "scripts/dev/scaffold.py").read_text()
+    declared = re.findall(r"^STARTER_APP_API_VERSION\s*=\s*(\d+)\s*$", starter, re.M)
+    if baseline["app_api_version"] != app_api_version or declared != [str(app_api_version)]:
+        errors.append(f"contracts/sdk-baseline.json and scripts/dev/scaffold.py must target App API {app_api_version}")
     parsed_sdks = {}
     for name, version in sdk_versions.items():
         parsed = _parse_semver(version)
@@ -177,7 +186,10 @@ def consumer_pin_errors(version):
         if pin is None:
             continue
         lock = path.with_name("bun.lock")
-        if pin != version or not lock.is_file() or f'"@lastdb/app-sdk@{version}"' not in lock.read_text():
+        text = lock.read_text() if lock.is_file() else ""
+        root_pin = re.findall(r'"@lastdb/app-sdk"\s*:\s*"([^"]+)"', text)
+        resolved = re.findall(r'"@lastdb/app-sdk"\s*:\s*\[\s*"@lastdb/app-sdk@([^"]+)"', text)
+        if pin != version or root_pin != [version] or resolved != [version]:
             errors.append(f"{path}: pin the starter SDK {version} and refresh bun.lock")
     return errors
 
@@ -237,7 +249,7 @@ def main():
     args = parser.parse_args()
     model = sdk_model.build(*sdk_model.load())
     wanted = sdk_model.method_names(model)
-    errors = version_errors() + method_errors(wanted)
+    errors = version_errors(model["app_api_version"]) + method_errors(wanted)
     if args.emitted:
         ts, messages = args.emitted
         errors.extend(emitted_errors(model, ts.read_text(), False))
