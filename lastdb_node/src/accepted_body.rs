@@ -12,6 +12,7 @@ use fold_db::record_replacement::RecordTarget;
 use fold_db::record_value::{FileMarker, InlineFile, InlineWrite};
 use fold_db::schema::types::{CasExpectation, Mutation, MutationType, Schema};
 use serde::Deserialize;
+use serde_json::{Map, Value as JsonValue};
 
 type AcceptedBody = fold_db::storage::disk_backup::accepted::AcceptedBody<'static>;
 
@@ -85,6 +86,53 @@ pub(crate) fn not_understood(bytes: &[u8]) -> Option<String> {
         .into_iter()
         .find(|member| !accepted_member::known(member))
         .map(|member| format!("critical member {member}"))
+}
+
+const BODY_MEMBERS: &[&str] = &[
+    "version",
+    "mutation_id",
+    "kind",
+    "crit",
+    "schema",
+    "action",
+    "key",
+    "fields",
+    "file",
+    "inline_file",
+    "definition_id",
+    "definition",
+];
+const FILE_MEMBERS: &[&str] = &[
+    "missing",
+    "missing_at",
+    "content_sha256",
+    "sealed_sha256",
+    "size",
+    "name",
+    "media_type",
+    "cleared",
+];
+const INLINE_MEMBERS: &[&str] = &["cleared", "marker", "data"];
+
+fn has_unknown(object: &Map<String, JsonValue>, known: &[&str]) -> bool {
+    object.keys().any(|name| !known.contains(&name.as_str()))
+}
+
+/// True when a body has an additive member this build reads past. The caller retains the
+/// exact signed frame so a later snapshot and trim cannot discard that member's only copy.
+pub(crate) fn has_additive_members(bytes: &[u8]) -> bool {
+    let Ok(JsonValue::Object(body)) = serde_json::from_slice(bytes) else {
+        return false;
+    };
+    has_unknown(&body, BODY_MEMBERS)
+        || body
+            .get("file")
+            .and_then(JsonValue::as_object)
+            .is_some_and(|file| has_unknown(file, FILE_MEMBERS))
+        || body
+            .get("inline_file")
+            .and_then(JsonValue::as_object)
+            .is_some_and(|inline| has_unknown(inline, INLINE_MEMBERS))
 }
 
 /// Batch replay and schema recovery also call this parser directly. A batch

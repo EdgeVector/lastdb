@@ -102,7 +102,7 @@ pub const ROW_KINDS: &[RowKind] = &[
     row!(META, "signed-replay-fields:schema:<space>:<digest>", [kv::REPLAY_FIELDS_SCHEMA_PREFIX], RecordState),
     row!(META, "signed-replay-created:...", [kv::REPLAY_CREATED_PREFIX], RecordState),
     row!(META, "signed-replay-drop:schema:<sha256>", [kv::REPLAY_DROP_PREFIX], RecordState),
-    // Sync state (7)
+    // Sync state (8)
     row!(META, "signed-replay-head:<stream>", [kv::REPLAY_HEAD_PREFIX], SyncState),
     row!(META, "signed-log:share/cited/creation", [LOG, kv::SIGNED_LOG_SHARE_CREATION], SyncState),
     row!(META, "signed-log:share/cited/<hash>, signed-log:share/grant/<grantee>/<hash>", [], SyncState),
@@ -110,6 +110,7 @@ pub const ROW_KINDS: &[RowKind] = &[
     row!(META, "signed-log:share/inbox/<lamport:020>/<hash>", [LOG, kv::SIGNED_LOG_SHARE_INBOX_PREFIX], SyncState),
     row!(META, "signed-log:share/heads", [LOG, kv::SIGNED_LOG_SHARE_HEADS], SyncState),
     row!(META, "signed-replay-receipt:<mutation id hex>", [kv::REPLAY_RECEIPT_PREFIX], SyncState),
+    row!(META, "signed-log:data/retained/<entry id>", [LOG, kv::SIGNED_LOG_DATA_RETAINED_PREFIX], SyncState),
     // Device-local, reset by every restorer (12)
     row!(kv::ACCEPTED_STATE_COLLECTION, "state", [kv::ACCEPTED_STATE_KEY], DeviceLocal),
     row!(kv::ACCEPTED_ENTRIES_COLLECTION, "<sequence:020>", [], DeviceLocal),

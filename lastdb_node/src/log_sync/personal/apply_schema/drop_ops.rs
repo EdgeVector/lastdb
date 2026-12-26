@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use fold_db::fold_db_core::mutation_manager::{
-    ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners,
+    LogRow, ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners,
 };
 use fold_db::schema::types::{Schema, SchemaError};
 use fold_db::schema::SchemaCore;
@@ -16,6 +16,8 @@ use super::recover::{
     collect_window_recovery, reconcile_with_recovery, LoweredWindowData, ReconcileOutcome,
 };
 use crate::log_sync::relay::RelayClient;
+
+const RETRY_DROP: &str = "schema changed during drop replay; retrying reconciliation";
 
 #[derive(PartialEq)]
 struct DropReconcilePlan {
@@ -39,6 +41,7 @@ pub(super) async fn drop_schema(
     next: &ReplayStreamHead,
     header: &EntryHeader,
     name: &str,
+    retained: Option<&LogRow>,
 ) -> Result<(), String> {
     let stamp = stamp_of(header);
     let (id, digest) = schema_receipt(disk_format::crypto::REPLAY_SCHEMA_DROP_DOMAIN, header, next);
@@ -55,7 +58,7 @@ pub(super) async fn drop_schema(
         .await
         .map_err(fail)?;
     if dropped {
-        return commit_drop_tx(ctx, stream, next, name, &stamp, None)
+        return commit_drop_tx(ctx, stream, next, name, &stamp, None, retained)
             .await
             .map_err(fail);
     }
@@ -99,7 +102,7 @@ pub(super) async fn drop_schema(
             reconcile,
             window,
         };
-        match commit_drop_tx(ctx, stream, next, name, &stamp, Some(&prepared)).await {
+        match commit_drop_tx(ctx, stream, next, name, &stamp, Some(&prepared), retained).await {
             Ok(()) => return Ok(()),
             Err(SchemaError::Blocked(_)) if attempt == 0 => {}
             Err(error) => return Err(fail(error)),
@@ -115,19 +118,19 @@ async fn commit_drop_tx(
     name: &str,
     stamp: &ReplayStamp,
     prepared: Option<&PreparedDropReconcile>,
+    retained: Option<&LogRow>,
 ) -> Result<(), SchemaError> {
     let manager = ctx.store.mutation_manager();
     manager
         .write_replay_at_head(stream, next, async {
+            super::super::apply::stage_retained(ctx, retained).await?;
             manager
                 .observe_replay_time(super::super::apply::observed_stamp_order(ctx, stamp))
                 .await?;
             if let Some(prep) = prepared {
                 let current = classify_surviving_drop_in_scope(ctx, name, stamp).await?;
                 if current != prep.plan {
-                    return Err(SchemaError::Blocked(
-                        "schema changed during drop replay; retrying reconciliation".into(),
-                    ));
+                    return Err(SchemaError::Blocked(RETRY_DROP.into()));
                 }
             }
             let prev_fence = manager.replay_schema_fence(name).await?;
