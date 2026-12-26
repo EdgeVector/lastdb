@@ -4,15 +4,22 @@
 #
 # Usage:
 #   scripts/swift/build_xcframework.sh [--profile debug|release] [--out DIR]
+#   scripts/swift/build_xcframework.sh [--profile debug|release] --slice TARGET --out DIR
+#   scripts/swift/build_xcframework.sh --assemble DIR [--out DIR]
+#
+# CI builds the three slices on separate runners and then assembles them.
 #
 # Environment:
 #   IPHONEOS_DEPLOYMENT_TARGET  (default 17.0)
 #   MACOSX_DEPLOYMENT_TARGET    (default 14.0)
 #   CARGO_BUILD_JOBS            (optional)
+#   CARGO_TARGET_DIR            (optional)
 set -euo pipefail
 
 profile=release
 out=""
+slice=""
+assemble=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --profile)
@@ -23,8 +30,16 @@ while [[ $# -gt 0 ]]; do
       out="${2:?}"
       shift 2
       ;;
+    --slice)
+      slice="${2:?}"
+      shift 2
+      ;;
+    --assemble)
+      assemble="${2:?}"
+      shift 2
+      ;;
     -h|--help)
-      sed -n '2,12p' "$0"
+      sed -n '2,17p' "$0"
       exit 0
       ;;
     *)
@@ -38,15 +53,23 @@ if [[ "$profile" != "debug" && "$profile" != "release" ]]; then
   echo "profile must be debug or release" >&2
   exit 2
 fi
+if [[ -n "$slice" && ( -z "$out" || -n "$assemble" ) ]]; then
+  echo "--slice requires --out and cannot be combined with --assemble" >&2
+  exit 2
+fi
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 
-out="${out:-$root/swift/LastDBFFI.xcframework}"
 bindings_out="$root/swift/Sources/LastDBUniFFI"
-stage="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lastdb-xcframework-$$"
-rm -rf "$stage"
+stage="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lastdb-xcframework.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/headers" "$stage/libs" "$stage/bindings"
+target_dir="${CARGO_TARGET_DIR:-$root/target}"
+case "$target_dir" in
+  /*) ;;
+  *) target_dir="$root/$target_dir" ;;
+esac
 
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
@@ -55,51 +78,89 @@ cargo_profile_args=()
 if [[ "$profile" == "release" ]]; then
   cargo_profile_args+=(--release)
 fi
-lib_subdir="$profile"
-
-echo "::group::Rust targets"
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
-echo "::endgroup::"
 
 build_target() {
   local triple="$1"
-  local sdk="$2"
-  local sdkroot
+  local sdk sdkroot
+  case "$triple" in
+    aarch64-apple-ios) sdk=iphoneos ;;
+    aarch64-apple-ios-sim) sdk=iphonesimulator ;;
+    aarch64-apple-darwin) sdk=macosx ;;
+    *)
+      echo "unsupported target: $triple" >&2
+      exit 2
+      ;;
+  esac
   sdkroot="$(xcrun --sdk "$sdk" --show-sdk-path)"
+  rustup target add "$triple"
   echo "::group::Build lastdb_ffi ($triple, $profile)"
-  SDKROOT="$sdkroot" cargo build -p lastdb_ffi --features embedded --locked \
-    --target "$triple" ${cargo_profile_args[@]+"${cargo_profile_args[@]}"}
+  if [[ "$triple" == "aarch64-apple-darwin" && "$(uname -m)" == "arm64" ]]; then
+    # Build natively so the binding generator can reuse the macOS artifacts.
+    # Cargo still applies the target-specific rustflags from .cargo/config.toml.
+    SDKROOT="$sdkroot" cargo build -p lastdb_ffi --lib --features embedded --locked \
+      ${cargo_profile_args[@]+"${cargo_profile_args[@]}"}
+    cp "$target_dir/$profile/liblastdb_ffi.a" "$stage/libs/liblastdb_ffi-$triple.a"
+  else
+    SDKROOT="$sdkroot" cargo build -p lastdb_ffi --lib --features embedded --locked \
+      --target "$triple" ${cargo_profile_args[@]+"${cargo_profile_args[@]}"}
+    cp "$target_dir/$triple/$profile/liblastdb_ffi.a" "$stage/libs/liblastdb_ffi-$triple.a"
+  fi
   echo "::endgroup::"
-  cp "target/$triple/$lib_subdir/liblastdb_ffi.a" "$stage/libs/liblastdb_ffi-$triple.a"
 }
 
-build_target aarch64-apple-ios-sim iphonesimulator
-build_target aarch64-apple-ios iphoneos
-build_target aarch64-apple-darwin macosx
+generate_bindings() {
+  echo "::group::Generate UniFFI Swift bindings"
+  # Bindings are identical across Apple targets.
+  cargo run -p lastdb_ffi --bin uniffi-bindgen --features embedded,bindgen --locked -- \
+    generate --language swift --out-dir "$stage/bindings" --no-format "$1"
+  test -s "$stage/bindings/lastdb_ffi.swift"
+  test -s "$stage/bindings/lastdb_ffiFFI.h"
+  test -s "$stage/bindings/lastdb_ffiFFI.modulemap"
+  echo "::endgroup::"
+}
 
-echo "::group::Generate UniFFI Swift bindings"
-# Bindings are identical across Apple targets; use the simulator library.
-cargo run -p lastdb_ffi --bin uniffi-bindgen --features bindgen --locked -- \
-  generate --language swift --out-dir "$stage/bindings" --no-format \
-  "target/aarch64-apple-ios-sim/$lib_subdir/liblastdb_ffi.a"
-test -s "$stage/bindings/lastdb_ffi.swift"
-test -s "$stage/bindings/lastdb_ffiFFI.h"
-test -s "$stage/bindings/lastdb_ffiFFI.modulemap"
-echo "::endgroup::"
+if [[ -n "$slice" ]]; then
+  build_target "$slice"
+  mkdir -p "$out"
+  cp "$stage/libs/liblastdb_ffi-$slice.a" "$out/"
+  if [[ "$slice" == "aarch64-apple-darwin" ]]; then
+    generate_bindings "$stage/libs/liblastdb_ffi-$slice.a"
+    cp "$stage/bindings/lastdb_ffi.swift" \
+       "$stage/bindings/lastdb_ffiFFI.h" \
+       "$stage/bindings/lastdb_ffiFFI.modulemap" "$out/"
+  fi
+  echo "Wrote $slice to $out"
+  exit 0
+fi
+
+if [[ -n "$assemble" ]]; then
+  for triple in aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin; do
+    cp "$assemble/liblastdb_ffi-$triple.a" "$stage/libs/"
+  done
+  cp "$assemble/lastdb_ffi.swift" "$assemble/lastdb_ffiFFI.h" \
+     "$assemble/lastdb_ffiFFI.modulemap" "$stage/bindings/"
+else
+  build_target aarch64-apple-ios-sim
+  build_target aarch64-apple-ios
+  build_target aarch64-apple-darwin
+  generate_bindings "$stage/libs/liblastdb_ffi-aarch64-apple-ios-sim.a"
+fi
 
 # Rename the clang module so the SPM binaryTarget can be LastDBFFI.
 sed 's/lastdb_ffiFFI/LastDBFFI/g' "$stage/bindings/lastdb_ffi.swift" \
   > "$stage/bindings/lastdb_ffi.patched.swift"
-cat > "$stage/headers/module.modulemap" <<'EOF'
-module LastDBFFI {
-    header "lastdb_ffiFFI.h"
-    export *
-    use "Darwin"
-    use "_Builtin_stdbool"
-    use "_Builtin_stdint"
-}
-EOF
+sed 's/module lastdb_ffiFFI/module LastDBFFI/' "$stage/bindings/lastdb_ffiFFI.modulemap" \
+  > "$stage/headers/module.modulemap"
 cp "$stage/bindings/lastdb_ffiFFI.h" "$stage/headers/lastdb_ffiFFI.h"
+
+out="${out:-$root/swift/LastDBFFI.xcframework}"
+case "$(basename "$out")" in
+  *.xcframework) ;;
+  *)
+    echo "output must end in .xcframework: $out" >&2
+    exit 2
+    ;;
+esac
 
 echo "::group::Assemble LastDBFFI.xcframework"
 rm -rf "$out"
@@ -112,6 +173,37 @@ xcodebuild -create-xcframework \
   -headers "$stage/headers" \
   -output "$out"
 echo "::endgroup::"
+
+python3 - "$out" <<'PY'
+import pathlib
+import plistlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+with (root / "Info.plist").open("rb") as handle:
+    libraries = plistlib.load(handle)["AvailableLibraries"]
+actual = sorted(
+    (
+        item["SupportedPlatform"],
+        item.get("SupportedPlatformVariant", ""),
+        tuple(item["SupportedArchitectures"]),
+    )
+    for item in libraries
+)
+expected = sorted([
+    ("ios", "", ("arm64",)),
+    ("ios", "simulator", ("arm64",)),
+    ("macos", "", ("arm64",)),
+])
+if actual != expected:
+    raise SystemExit(f"unexpected XCFramework slices: {actual}")
+for item in libraries:
+    headers = root / item["LibraryIdentifier"] / item["HeadersPath"]
+    for name in ("lastdb_ffiFFI.h", "module.modulemap"):
+        if not (headers / name).is_file():
+            raise SystemExit(f"missing {headers / name}")
+print("XCFramework contains iOS device, iOS simulator, and macOS arm64 slices")
+PY
 
 mkdir -p "$bindings_out"
 cp "$stage/bindings/lastdb_ffi.patched.swift" "$bindings_out/lastdb_ffi.swift"

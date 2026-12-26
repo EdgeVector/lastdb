@@ -64,7 +64,6 @@ env:
   MACOSX_DEPLOYMENT_TARGET: "14.0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_BUILD_JOBS: "4"
-  CARGO_TERM_COLOR: always
 
 jobs:
   package_check:
@@ -79,13 +78,23 @@ jobs:
         with:
           python-version: "3.12"
       - name: Validate Package.swift and LastDB sources
-        run: python3 scripts/swift/package_check.py
+        run: |
+          python3 scripts/swift/package_check.py
+          bash -n scripts/swift/build_xcframework.sh
 
-  xcframework:
-    name: XCFramework and swift build
-    needs: package_check
+  slice:
+    name: Build ${{ matrix.target }}
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 10
+    strategy:
+      fail-fast: true
+      matrix:
+        target:
+          - aarch64-apple-ios
+          - aarch64-apple-ios-sim
+          - aarch64-apple-darwin
+    env:
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -97,26 +106,46 @@ jobs:
       - name: Cache cargo and target (swift sdk)
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          shared-key: swift-sdk
+          shared-key: swift-sdk-${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build LastDBFFI.xcframework (debug) and refresh bindings
+      - name: Build slice
         run: |
           set -euo pipefail
-          chmod +x scripts/swift/build_xcframework.sh
-          scripts/swift/build_xcframework.sh --profile debug
+          scripts/swift/build_xcframework.sh --profile debug --slice "$TARGET" \
+            --out "$RUNNER_TEMP/swift-slice"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: swift-slice-${{ github.run_id }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/swift-slice/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+          compression-level: 1
+
+  xcframework:
+    name: XCFramework and swift build
+    needs: slice
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: swift-slice-${{ github.run_id }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/swift-slices
+      - name: Assemble LastDBFFI.xcframework
+        run: scripts/swift/build_xcframework.sh --assemble "$RUNNER_TEMP/swift-slices"
       - name: Fail if UniFFI bindings drifted
         run: |
           set -euo pipefail
           if ! git diff --quiet -- swift/Sources/LastDBUniFFI/lastdb_ffi.swift; then
             echo "::error::swift/Sources/LastDBUniFFI/lastdb_ffi.swift drifted; commit the build script output"
-            git --no-pager diff -- swift/Sources/LastDBUniFFI/lastdb_ffi.swift | head -200
+            git --no-pager diff --stat -- swift/Sources/LastDBUniFFI/lastdb_ffi.swift
             exit 1
           fi
-      - name: swift build (LastDB package against local XCFramework)
-        run: |
-          set -euo pipefail
-          test -d swift/LastDBFFI.xcframework
-          swift build --package-path . -c debug --product LastDB
       - name: Package artifact
         run: |
           set -euo pipefail
@@ -130,9 +159,12 @@ jobs:
             cd "$sdk"
             shasum -a 256 REVISION lastdb_ffi.swift LastDBFFI.xcframework.zip > SHA256SUMS
           )
+      - name: Build and link a consumer against the packaged XCFramework
+        run: python3 scripts/swift/verify_package.py --zip "$RUNNER_TEMP/swift-sdk/LastDBFFI.xcframework.zip" --ios
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: swift-sdk-${{ github.sha }}
           path: ${{ runner.temp }}/swift-sdk/
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
