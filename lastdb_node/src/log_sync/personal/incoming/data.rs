@@ -27,7 +27,7 @@ pub(super) enum DataStep {
 
 /// What opening the sealed content of a direct data entry gave.
 pub(super) enum Opened {
-    Change(Change),
+    Change(Change, bool),
     /// The content is damage, and the stream was paused.
     Paused,
     /// The content is of a kind this build does not know.
@@ -54,6 +54,7 @@ async fn open_direct_change(
         pause(ctx, cursor, "a payload is not an accepted write").await?;
         return Ok(Opened::Paused);
     };
+    let retain_frame = body::has_additive_members(&plain);
     let Ok(mut change) = body::classify(&accepted) else {
         pause(ctx, cursor, "a payload is not a valid change").await?;
         return Ok(Opened::Paused);
@@ -75,7 +76,7 @@ async fn open_direct_change(
             record.mutation.writer = Some(proposer.to_hex());
         }
     }
-    Ok(Opened::Change(change))
+    Ok(Opened::Change(change, retain_frame))
 }
 
 /// Open and apply a direct data entry.
@@ -87,15 +88,18 @@ pub(super) async fn apply_data(
     next: &ReplayStreamHead,
     (rows, earlier_paused): (&[LogRow], bool),
 ) -> Result<DataStep, ReadFailure> {
-    let mut change = match open_direct_change(ctx, cursor, header, data, proposer).await? {
-        Opened::Change(change) => change,
-        Opened::Paused => return Ok(DataStep::Stopped),
-        Opened::NotUnderstood(kind) => return Ok(DataStep::NotUnderstood(kind)),
-    };
+    let (mut change, retain_frame) =
+        match open_direct_change(ctx, cursor, header, data, proposer).await? {
+            Opened::Change(change, retain_frame) => (change, retain_frame),
+            Opened::Paused => return Ok(DataStep::Stopped),
+            Opened::NotUnderstood(kind) => return Ok(DataStep::NotUnderstood(kind)),
+        };
+    let retained = retain_frame.then(|| apply::retained_frame(header));
     match file::pre_fetch(ctx, header, &change, earlier_paused).await? {
         file::PreFetch::Proceed => {}
         file::PreFetch::Skip => {
-            apply::at_head(ctx, &cursor.name, next, header, rows).await?;
+            apply::at_head_retaining(ctx, &cursor.name, next, header, rows, retained.as_ref())
+                .await?;
             return Ok(DataStep::Applied);
         }
         file::PreFetch::MissingSchema => {
@@ -136,6 +140,7 @@ pub(super) async fn apply_data(
             blob: blob.as_deref(),
             rows,
             earlier_paused,
+            retained: retained.as_ref(),
         },
     )
     .await;

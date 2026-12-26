@@ -16,7 +16,7 @@ mod recover_select;
 mod recover_snapshot;
 mod recover_stream;
 
-use fold_db::fold_db_core::mutation_manager::{ReplayStamp, ReplayStreamHead};
+use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStamp, ReplayStreamHead};
 use fold_db::schema::types::{Schema, SchemaError};
 use fold_db::schema::SchemaCore;
 use mutation_log::EntryHeader;
@@ -40,10 +40,11 @@ pub(super) fn remote_schema<'a>(
     next: &'a ReplayStreamHead,
     header: &'a EntryHeader,
     schema: SchemaChange,
+    retained: Option<&'a LogRow>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ApplyOutcome, String>> + Send + 'a>>
 {
     Box::pin(remote_schema_inner(
-        ctx, client, stream, next, header, schema,
+        ctx, client, stream, next, header, schema, retained,
     ))
 }
 
@@ -54,6 +55,7 @@ async fn remote_schema_inner(
     next: &ReplayStreamHead,
     header: &EntryHeader,
     schema: SchemaChange,
+    retained: Option<&LogRow>,
 ) -> Result<ApplyOutcome, String> {
     let mgr = ctx.store.schema_manager();
     let _write_guard = mgr.lock_schema_writes().await;
@@ -61,10 +63,10 @@ async fn remote_schema_inner(
         .await
         .map_err(|error| failed("a schema of another device could not be applied", &error))?;
     if let Some(definition) = schema.definition {
-        put_schema(ctx, client, stream, next, header, definition).await
+        put_schema(ctx, client, stream, next, header, definition, retained).await
     } else {
         let client = client.ok_or("direct R2 apply does not admit schema drops")?;
-        drop_schema(ctx, client, stream, next, header, &schema.name)
+        drop_schema(ctx, client, stream, next, header, &schema.name, retained)
             .await
             .map(|()| ApplyOutcome::Applied)
     }
@@ -82,6 +84,7 @@ async fn put_schema(
     next: &ReplayStreamHead,
     header: &EntryHeader,
     mut definition: Schema,
+    retained: Option<&LogRow>,
 ) -> Result<ApplyOutcome, String> {
     if SchemaCore::prepare_replay_schema(&mut definition).is_err() {
         return Ok(ApplyOutcome::InvalidEntry(
@@ -131,9 +134,8 @@ async fn put_schema(
         let outcome = ctx
             .store
             .mutation_manager()
-            .write_replay_at_head(
-                stream,
-                next,
+            .write_replay_at_head(stream, next, async {
+                super::apply::stage_retained(ctx, retained).await?;
                 commit_put(
                     ctx,
                     &name,
@@ -141,8 +143,9 @@ async fn put_schema(
                     &stamp,
                     (&receipt.0, &receipt.1),
                     reconciled.as_ref(),
-                ),
-            )
+                )
+                .await
+            })
             .await;
         match outcome {
             Ok(_) => return Ok(ApplyOutcome::Applied),

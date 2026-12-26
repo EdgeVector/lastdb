@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use fold_db::fold_db_core::mutation_manager::{
-    ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners,
+    LogRow, ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners,
 };
 use fold_db::schema::types::{Schema, SchemaError};
 use fold_db::schema::SchemaCore;
@@ -39,6 +39,7 @@ pub(super) async fn drop_schema(
     next: &ReplayStreamHead,
     header: &EntryHeader,
     name: &str,
+    retained: Option<&LogRow>,
 ) -> Result<(), String> {
     let stamp = stamp_of(header);
     let (id, digest) = schema_receipt(disk_format::crypto::REPLAY_SCHEMA_DROP_DOMAIN, header, next);
@@ -55,7 +56,7 @@ pub(super) async fn drop_schema(
         .await
         .map_err(fail)?;
     if dropped {
-        return commit_drop_tx(ctx, stream, next, name, &stamp, None)
+        return commit_drop_tx(ctx, stream, next, name, &stamp, None, retained)
             .await
             .map_err(fail);
     }
@@ -99,7 +100,7 @@ pub(super) async fn drop_schema(
             reconcile,
             window,
         };
-        match commit_drop_tx(ctx, stream, next, name, &stamp, Some(&prepared)).await {
+        match commit_drop_tx(ctx, stream, next, name, &stamp, Some(&prepared), retained).await {
             Ok(()) => return Ok(()),
             Err(SchemaError::Blocked(_)) if attempt == 0 => {}
             Err(error) => return Err(fail(error)),
@@ -115,10 +116,12 @@ async fn commit_drop_tx(
     name: &str,
     stamp: &ReplayStamp,
     prepared: Option<&PreparedDropReconcile>,
+    retained: Option<&LogRow>,
 ) -> Result<(), SchemaError> {
     let manager = ctx.store.mutation_manager();
     manager
         .write_replay_at_head(stream, next, async {
+            super::super::apply::stage_retained(ctx, retained).await?;
             manager
                 .observe_replay_time(super::super::apply::observed_stamp_order(ctx, stamp))
                 .await?;

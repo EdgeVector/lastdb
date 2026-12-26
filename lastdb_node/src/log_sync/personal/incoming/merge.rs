@@ -90,6 +90,9 @@ async fn apply_batch(
         let Some(plain) = ctx.sealer.open(entry.header(), &data.payload) else {
             return Ok(false);
         };
+        if body::has_additive_members(&plain) {
+            return Ok(false);
+        }
         let Ok(accepted) = body::parse(&plain) else {
             return Ok(false);
         };
