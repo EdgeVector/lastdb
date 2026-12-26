@@ -37,6 +37,28 @@ pub struct SignedGrant {
     pub until_ms: u64,
 }
 
+/// One member whose grants are still in force.
+#[derive(uniffi::Record)]
+pub struct GrantMember {
+    /// The member's node key, 64 lowercase hex characters.
+    pub signer: String,
+    pub role: String,
+    /// The latest end among this member's grants of this role or stronger.
+    pub until_ms: u64,
+    pub period_ms: Option<u64>,
+    pub renew_until_ms: Option<u64>,
+}
+
+/// Folded grants of one database. `any` is `read` while public read is in force.
+#[derive(uniffi::Record)]
+pub struct ListedGrants {
+    pub members: Vec<GrantMember>,
+    pub any: Option<String>,
+    pub any_until_ms: Option<u64>,
+    pub any_period_ms: Option<u64>,
+    pub any_renew_until_ms: Option<u64>,
+}
+
 #[uniffi::export]
 impl Node {
     /// Explicit, identity-bound registration on the LastDB Cloud relay this node was opened
@@ -179,12 +201,15 @@ impl Node {
         self.inner.mailbox_get(address).map_err(FfiError::node)
     }
 
-    /// Grant a contact `role` in `database` for one period of `period_ms`. Access ends
-    /// at the grant end. There is no revoke.
+    /// Grant `grantee_node_key` `role` in `database` for one period of `period_ms`.
+    /// `grantee_node_key` is a 64-character lowercase hex node key, or `any` (public
+    /// read, which only `read` can give). Access ends at the grant end. There is no
+    /// revoke. For a grant that stays on until it is turned off, call
+    /// [`Self::grant_renewing`]. To stop renewal, call [`Self::remove_member`].
     ///
     /// # Errors
     ///
-    /// The key, role or period is invalid, or this node may not grant there.
+    /// The grantee, role or period is invalid, or this node may not grant there.
     pub fn grant(
         &self,
         database: &str,
@@ -194,10 +219,68 @@ impl Node {
     ) -> Result<SignedGrant, FfiError> {
         self.inner
             .grant(database, grantee_node_key, role, period_ms)
-            .map(|grant| SignedGrant {
-                entry_hash: grant.entry_hash,
-                role: grant.role,
-                until_ms: grant.until_ms,
+            .map(signed)
+            .map_err(FfiError::node)
+    }
+
+    /// Grant as [`Self::grant`], and ask owner devices to renew it while
+    /// `renew_until_ms` is ahead. Public read that stays on until it is turned off
+    /// uses grantee `any`, role `read`, a period, and a future renew-until.
+    ///
+    /// # Errors
+    ///
+    /// The grantee, role, period or renew-until is invalid, or this node may not grant there.
+    pub fn grant_renewing(
+        &self,
+        database: &str,
+        grantee_node_key: &str,
+        role: &str,
+        period_ms: u64,
+        renew_until_ms: u64,
+    ) -> Result<SignedGrant, FfiError> {
+        self.inner
+            .grant_renewing(database, grantee_node_key, role, period_ms, renew_until_ms)
+            .map(signed)
+            .map_err(FfiError::node)
+    }
+
+    /// Stop renewal of `grantee`'s newest grant. Access ends at the current grant
+    /// end. `grantee` is a node key or `any`.
+    ///
+    /// # Errors
+    ///
+    /// The grantee is invalid, this grantee holds no grant, or this node may not grant there.
+    pub fn remove_member(&self, database: &str, grantee: &str) -> Result<SignedGrant, FfiError> {
+        self.inner
+            .remove_member(database, grantee)
+            .map(signed)
+            .map_err(FfiError::node)
+    }
+
+    /// Members whose grants are in force, and public read while it is in force.
+    ///
+    /// # Errors
+    ///
+    /// The database is unknown, not enrolled, or not open.
+    pub fn grants(&self, database: &str) -> Result<ListedGrants, FfiError> {
+        self.inner
+            .grants(database)
+            .map(|listed| ListedGrants {
+                members: listed
+                    .members
+                    .into_iter()
+                    .map(|member| GrantMember {
+                        signer: member.signer,
+                        role: member.role,
+                        until_ms: member.until_ms,
+                        period_ms: member.period_ms,
+                        renew_until_ms: member.renew_until_ms,
+                    })
+                    .collect(),
+                any: listed.any,
+                any_until_ms: listed.any_until_ms,
+                any_period_ms: listed.any_period_ms,
+                any_renew_until_ms: listed.any_renew_until_ms,
             })
             .map_err(FfiError::node)
     }
@@ -230,5 +313,13 @@ impl Node {
     /// The database is not open.
     pub fn database_role(&self, database: &str) -> Result<Option<String>, FfiError> {
         self.inner.role(database).map_err(FfiError::node)
+    }
+}
+
+fn signed(grant: lastdb_node::embedded::SignedGrant) -> SignedGrant {
+    SignedGrant {
+        entry_hash: grant.entry_hash,
+        role: grant.role,
+        until_ms: grant.until_ms,
     }
 }
