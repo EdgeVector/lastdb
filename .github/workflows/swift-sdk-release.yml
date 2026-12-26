@@ -185,6 +185,10 @@ jobs:
   verify:
     name: Build the published Swift package
     needs: [check, publish]
+    if: >-
+      github.repository == 'EdgeVector/lastdb' &&
+      github.ref == 'refs/heads/main' &&
+      needs.publish.result == 'success'
     runs-on: macos-latest
     timeout-minutes: 15
     permissions:
@@ -192,14 +196,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.publish.outputs.release_commit }}
           persist-credentials: false
-      - name: Download the released binary through SwiftPM and link a consumer
+      - name: Check out the published release tag
         env:
-          TAG: ${{ needs.check.outputs.tag }}
+          SOURCE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          version="$(tr -d '[:space:]' < swift/VERSION)"
+          tag="swift-v${version}"
+          git fetch origin "refs/tags/${tag}:refs/tags/${tag}"
+          commit="$(git rev-parse "${tag}^{commit}")"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          if [ "$commit" != "$SOURCE_SHA" ]; then
+            parent="$(git rev-parse "${commit}^")"
+            test "$parent" = "$SOURCE_SHA"
+          fi
+          git checkout --detach "$commit"
           test ! -e swift/LastDBFFI.xcframework
-          git fetch origin "refs/tags/$TAG:refs/tags/$TAG"
-          test "$(git rev-parse "$TAG^{commit}")" = "$(git rev-parse HEAD)"
-          python3 scripts/swift/verify_package.py --ios
+      - name: Download the released binary through SwiftPM and link a consumer
+        run: python3 scripts/swift/verify_package.py --ios
