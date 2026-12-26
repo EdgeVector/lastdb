@@ -341,6 +341,7 @@ This authorizes only:
 - the `embedded_node` job in `.github/workflows/ci-required.yml`
 - the embedded pairing leg of the `pairing_proof` job in `.github/workflows/log-sync-proofs.yml`
 - `.github/workflows/embedded-ios.yml`
+- `.github/workflows/swift-sdk.yml` (XCFramework + SwiftPM build; see the Swift SDK extension below)
 
 `embedded_node` builds `lastdb_ffi` with `--features embedded` on the existing
 Linux runner and runs both proofs. `embedded_proof`: one device writes a
@@ -357,11 +358,36 @@ A daemon exports. The FFI process imports, reads the personal database, and
 cancels a second session. The seed stays in the FFI process. The proof does
 not sleep.
 
-`embedded-ios.yml` runs on pull requests that touch `lastdb_ffi` or
-`lastdb_node` (and the workspace files those builds use), on main for those
-paths, and on `workflow_dispatch`. It builds `lastdb_ffi` with
-`--features embedded` for `aarch64-apple-ios-sim` and writes Swift bindings
-from that static library. It has no secrets and does not sleep.
+`embedded-ios.yml` remains as a manual `workflow_dispatch` entry point that
+runs the shared XCFramework script. Pull request and main validation for the
+Apple embedded build moved to `.github/workflows/swift-sdk.yml`.
+
+### Scoped extension: Swift SDK XCFramework and SPM (2026-12-26)
+
+Ship an idiomatic Swift package (`LastDB`) on top of `lastdb_ffi` (`--features
+embedded`) so iOS 17+ and macOS 14+ apps can depend on LastDB through Swift
+Package Manager without a Rust toolchain.
+
+This authorizes only:
+
+- `Package.swift`
+- `swift/` (thin SDK sources, committed UniFFI Swift bindings, `VERSION`, README)
+- `scripts/swift/build_xcframework.sh`
+- `scripts/swift/package_check.py`
+- `scripts/swift/write_package_checksum.py`
+- `scripts/swift/verify_package.py` (compile and link a separate consumer; does not run it)
+- `scripts/swift/publish_release.py`
+- `.github/workflows/swift-sdk.yml`
+- `.github/workflows/swift-sdk-release.yml`
+- `docs/runbooks/swift-sdk-release.md`
+- the shared script use from `.github/workflows/embedded-ios.yml`
+
+`swift-sdk.yml` builds `LastDBFFI.xcframework` (iOS device, iOS simulator,
+macOS Apple Silicon) with UniFFI bindings, checks binding drift, and runs
+`swift build` for the `LastDB` product. Debug profile on PRs. No secrets and
+no sleeps. `package_check.py` validates layout on Linux without an Apple
+toolchain. `swift-sdk-release.yml` publishes `LastDBFFI.xcframework.zip` to a
+`swift-v*` GitHub Release for the SPM `binaryTarget`.
 
 Keep every other test target retired.
 

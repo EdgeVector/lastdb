@@ -136,6 +136,8 @@ When crash reports are on, an event holds only the release SHA, `environment=use
 ├── lastdb_app_client/          # blocking Rust app client (Unix-socket app API)
 ├── lastdb_app_sdk/             # TypeScript app SDK (Unix-socket app API)
 ├── lastdb_ffi/                 # UniFFI embedded-node bindings for mobile hosts
+├── Package.swift               # SwiftPM entry (LastDB iOS/macOS SDK)
+├── swift/                      # LastDB Swift SDK sources + UniFFI bindings
 ├── lastdb_node/                # Mini product: lastdb + lastdbd (host, UDS, sync)
 ├── reference_relay/            # in-repo relay for the CI proofs
 ├── relay_probe/                # relay checks a real node cannot make (raw signed entries, no model)
