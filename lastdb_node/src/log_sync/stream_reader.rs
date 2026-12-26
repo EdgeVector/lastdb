@@ -9,6 +9,14 @@ use relay_protocol::{LogReadAnswer, ReadItem};
 const PAGE: u32 = relay_protocol::MAX_BATCH_U32;
 const EMPTY_PAGE_LIMIT: usize = 256;
 
+/// The place of an entry among the entries of every stream.
+pub(super) type Order = (u64, NodeKey, StreamId, u64);
+
+pub(super) fn order(entry: &SignedEntry) -> Order {
+    let h = entry.header();
+    (h.time_ms, h.signer, h.stream, h.seq)
+}
+
 pub(super) struct StreamReader {
     pub(super) writer: String,
     pub(super) device: String,
@@ -109,9 +117,8 @@ impl StreamReader {
         self.given = None;
     }
 
-    pub(super) fn front(&self) -> Option<(u64, NodeKey, StreamId, u64)> {
-        let h = self.buffered.front()?.header();
-        Some((h.time_ms, h.signer, h.stream, h.seq))
+    pub(super) fn front(&self) -> Option<Order> {
+        self.buffered.front().map(order)
     }
 
     pub(super) fn pop(&mut self) -> Option<SignedEntry> {
