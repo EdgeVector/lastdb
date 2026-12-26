@@ -8,7 +8,9 @@ use super::{
 use crate::storage::current_keys::{JOURNAL_RETIRED, META_PFX};
 use crate::storage::disk_backup::accepted::Log;
 use crate::storage::disk_cleanup::CleanupJob;
-use crate::storage::format::metadata::{initial_local_author, validate_local_author};
+use crate::storage::format::metadata::{
+    initial_local_author, validate_local_author, LOCAL_AUTHOR_KEY,
+};
 use crate::storage::format::{
     CREATION_INTENT, CURRENT_KEY_FORMAT_KEY, CURRENT_KEY_FORMAT_VALUE, HOME_FORMAT_BYTES,
     HOME_FORMAT_FILE, LAYOUT_BYTES, LAYOUT_FILE, LOCAL_DIR, MAIN_NAMESPACE, METADATA_NAMESPACE,
