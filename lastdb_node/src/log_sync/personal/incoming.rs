@@ -48,6 +48,7 @@ mod file;
 mod gap;
 mod merge;
 mod own;
+mod read_ahead;
 use data::{apply_data, DataStep};
 use gap::ReadFailure;
 pub(super) use gap::{Gap, Probe};
@@ -95,7 +96,7 @@ struct Cursor {
     /// The sealed file of the entry being applied, when this device's spool holds it
     /// ([`apply_spooled`]). An entry read from the relay has none: its file is fetched.
     spooled: Option<PathBuf>,
-    /// Files of the entries that come next, which the relay said it holds ([`check_ahead::check_ahead`]).
+    /// Files of the page being applied, which the relay said it holds ([`check_ahead::check_files`]).
     checked: check_ahead::Checked,
 }
 

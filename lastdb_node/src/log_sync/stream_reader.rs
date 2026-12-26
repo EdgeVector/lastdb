@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use super::relay::{LogReadError, RelayClient};
+use super::relay::{LogReadError, Page, RelayClient};
 use mutation_log::{NodeKey, SignedEntry, StreamId};
 
 const PAGE: u32 = relay_protocol::MAX_BATCH_U32;
@@ -16,6 +16,36 @@ pub(super) struct StreamReader {
     cursor: Option<String>,
     page_size: u32,
     buffered: VecDeque<SignedEntry>,
+    /// The next page, when a caller read it ahead ([`Self::next_page`]).
+    given: Option<Page>,
+}
+
+/// The request of one page of a stream.
+pub(super) struct PageRequest {
+    writer: String,
+    device: String,
+    first: u64,
+    cursor: Option<String>,
+    limit: u32,
+}
+
+impl PageRequest {
+    pub(super) async fn read(
+        &self,
+        database: &str,
+        client: &RelayClient,
+    ) -> Result<Page, LogReadError> {
+        client
+            .read_page(
+                database,
+                &self.writer,
+                Some(&self.device),
+                self.first,
+                self.cursor.as_deref(),
+                self.limit,
+            )
+            .await
+    }
 }
 
 impl StreamReader {
@@ -28,12 +58,14 @@ impl StreamReader {
             cursor: None,
             page_size: PAGE,
             buffered: VecDeque::new(),
+            given: None,
         }
     }
 
     pub(super) fn stop(&mut self) {
         self.next = None;
         self.buffered.clear();
+        self.given = None;
     }
 
     pub(super) fn front(&self) -> Option<(u64, NodeKey, StreamId, u64)> {
@@ -71,6 +103,32 @@ impl StreamReader {
         self.buffered.is_empty() && self.next.is_some()
     }
 
+    /// The request that [`Self::fill`] would send once nothing is buffered. A caller can read
+    /// it early and [`give`](Self::give) the page, which is checked like any other.
+    pub(super) fn next_page(&self) -> Option<PageRequest> {
+        self.next.map(|first| self.request(first, self.page_size))
+    }
+
+    /// The page of [`Self::next_page`], for the next [`Self::fill`].
+    pub(super) fn give(&mut self, page: Page) {
+        self.given = Some(page);
+    }
+
+    /// True when a page read ahead waits for the next [`Self::fill`].
+    pub(super) fn has_given(&self) -> bool {
+        self.given.is_some()
+    }
+
+    fn request(&self, first: u64, limit: u32) -> PageRequest {
+        PageRequest {
+            writer: self.writer.clone(),
+            device: self.device.clone(),
+            first,
+            cursor: self.cursor.clone(),
+            limit,
+        }
+    }
+
     pub(super) async fn fill(
         &mut self,
         database: &str,
@@ -102,16 +160,10 @@ impl StreamReader {
             return Ok(());
         };
         for _ in 0..=EMPTY_PAGE_LIMIT {
-            let page = client
-                .read_page(
-                    database,
-                    &self.writer,
-                    Some(&self.device),
-                    first,
-                    self.cursor.as_deref(),
-                    limit,
-                )
-                .await?;
+            let page = match self.given.take() {
+                Some(page) => page,
+                None => self.request(first, limit).read(database, client).await?,
+            };
             let continuation = page.cursor;
             for item in page.entries {
                 let entry = item.entry;
