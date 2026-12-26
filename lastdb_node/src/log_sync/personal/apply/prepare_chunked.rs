@@ -85,6 +85,13 @@ pub(super) fn prepare_chunked(
     if !matches!(&write, FileWrite::Chunks(file) if file.marker() == marker) {
         return Ok(Some("the file marker of a record is not canonical"));
     }
+    let manifest =
+        blob.ok_or_else(|| "a fetched chunked transfer is missing on disk".to_owned())?;
+    if let Some(reason) =
+        super::super::attachment_chunks::received::remember(ctx, header, change, marker, manifest)?
+    {
+        return Ok(Some(reason));
+    }
     change.mutation.file = Some(marker.clone());
     change.mutation.file_write = Some(write);
     Ok(None)

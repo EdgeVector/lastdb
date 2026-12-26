@@ -2,6 +2,8 @@
 //! Restore leaves these blobs on the relay; the sweep retains them while listed
 //! and retires them when a later snapshot no longer names the file.
 
+pub(super) mod received;
+
 use std::collections::BTreeMap;
 
 use fold_db::crypto::unified::open;
