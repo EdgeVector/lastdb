@@ -25,7 +25,9 @@ pub(super) fn verified_marker(
         RecordFile::Keep | RecordFile::Clear if !has_blob => return Ok(None),
         _ => return Err("invalid recovery file reference"),
     };
-    if !marker.has_valid_hash() || marker.size_bytes > fold_db::storage::MAX_RECORD_FILE_BYTES {
+    if !marker.has_valid_hash()
+        || marker.size_bytes > disk_format::versions::MAX_CHUNKED_RECORD_FILE_BYTES
+    {
         return Err("invalid recovery file marker");
     }
     Ok(Some(marker))
@@ -236,7 +238,12 @@ pub(super) fn snap_carries_swept_file(
             && ((s == req_stamp
                 && matches!(
                     m.file_write,
-                    Some(FileWrite::Put(_) | FileWrite::Deferred(_) | FileWrite::Missing)
+                    Some(
+                        FileWrite::Put(_)
+                            | FileWrite::Chunks(_)
+                            | FileWrite::Deferred(_)
+                            | FileWrite::Missing,
+                    )
                 ))
                 || (s > req_stamp && m.file_write.is_some()))
     })

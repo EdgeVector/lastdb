@@ -369,6 +369,12 @@ async fn scan(
                                 .iter()
                                 .map(mutation_log::Hex32::to_hex),
                         );
+                        if let Some(extra) = super::super::sweep_view::transfer_chunk_digests(
+                            capture.ctx,
+                            &item.entry,
+                        ) {
+                            candidates.digests.extend(extra);
+                        }
                     }
                 }
                 EntryCheck::InvalidMember(reason) => {

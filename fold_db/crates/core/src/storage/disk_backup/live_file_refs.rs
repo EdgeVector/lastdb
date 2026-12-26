@@ -265,9 +265,16 @@ fn live_rows(home: &RunHome, root: &RunRoot) -> Result<Vec<(String, LiveFileRef)
             };
             current_keys::validate(MAIN_NAMESPACE, key.as_bytes()).map_err(|e| e.to_string())?;
             let path = record_file_path(&key, &version).map_err(|e| e.to_string())?;
-            if !FileStoreBuilder::supports_path(&path)
-                || marker.size_bytes > crate::storage::MAX_RECORD_FILE_BYTES
-            {
+            let chunked = record
+                .file_chunks
+                .as_ref()
+                .is_some_and(|chunks| chunks.is_well_formed(marker.size_bytes));
+            let limit = if chunked {
+                disk_format::versions::MAX_CHUNKED_RECORD_FILE_BYTES
+            } else {
+                crate::storage::MAX_RECORD_FILE_BYTES
+            };
+            if !FileStoreBuilder::supports_path(&path) || marker.size_bytes > limit {
                 return Err("invalid live attachment in snapshot".into());
             }
             if rows.len() >= MAX_REFERENCES {

@@ -130,11 +130,12 @@ impl FoldDB {
                 if referenced.is_some() {
                     return Ok(None);
                 }
+                let chunks = record.as_ref().and_then(|r| r.file_chunks.clone());
                 let bytes = self
                     .db_ops
                     .records()
                     .format
-                    .open_owned_record_file(&rk, ver, marker)
+                    .open_owned_record_file(&rk, ver, marker, chunks.as_ref())
                     .await?;
                 Ok(bytes.map(|bytes| (marker.clone(), bytes)))
             })
@@ -171,3 +172,5 @@ impl FoldDB {
             .await
     }
 }
+
+mod stream;

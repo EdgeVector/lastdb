@@ -158,9 +158,14 @@ pub(super) async fn prepare(
     let mut pending = pending.filter(|plan| plan.valid_recovery(ctx));
     let recovery =
         recovery_inventory::include(ctx, client, head, &mut files, pending.as_ref()).await?;
+    let chunked = super::attachment_chunks::live(&links);
     let (cut, attachments) =
         attachment_publish::prepare(ctx, client, cut, head, &mut files, links, pending.as_mut())
             .await?;
+    if linked {
+        super::attachment_chunks::include(ctx, client, chunked, &attachments.bytes, &mut files)
+            .await?;
+    }
     let mut list = manifest::for_publication(files, linked)?;
     let mut receipt = Vec::new();
     let previous = pending.map(|plan| {

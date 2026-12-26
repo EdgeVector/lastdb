@@ -3,7 +3,7 @@
 use super::schema_inv;
 use crate::crypto::envelope::{decrypt_envelope, ENVELOPE_VERSION, NONCE_SIZE, TAG_SIZE};
 use crate::error::FoldDbError;
-use crate::schema::types::{FileWrite, FileWriteIssuer, SchemaError};
+use crate::schema::types::{FileWrite, FileWriteIssuer, SchemaError, SealedChunkedFile};
 use crate::storage::current_keys::families::record_file_path;
 use crate::storage::format::RecordAddress;
 use crate::storage::local_file_ref::{SidecarAddition, SidecarOp, SidecarPlan};
@@ -189,7 +189,7 @@ fn encode_file_change(
     }
     if let Some(version) = prev {
         let path = record_file_path(record_key, version)?;
-        staged.retired.insert(path.clone());
+        retire_file_paths(staged, &path, before.and_then(|r| r.file_chunks.as_ref()));
         // A peer may have repaired the same file. Use its fresh version
         // and signed position for cloud lookup. Only an identical marker
         // can carry the local path over to that new version.
@@ -229,6 +229,18 @@ fn encode_file_change(
             Ok(())
         }
         Some(FileWrite::Put(_)) => Err(schema_inv("file payload differs from its record marker")),
+        Some(FileWrite::Chunks(file)) if file.marker() == marker => stage_chunked_puts(
+            issuer,
+            content_key,
+            change.after.file_chunks.as_ref(),
+            marker,
+            &path,
+            file,
+            staged,
+        ),
+        Some(FileWrite::Chunks(_)) => Err(schema_inv(
+            "chunked file payload differs from its record marker",
+        )),
         Some(FileWrite::LocalPath(local)) if local.marker() == marker => {
             let local_path = issuer
                 .admit_local(&local)
@@ -255,5 +267,56 @@ fn encode_file_change(
         Some(FileWrite::Missing | FileWrite::Clear) | None => {
             Err(schema_inv("selected file needs payload or local ref"))
         }
+    }
+}
+
+fn stage_chunked_puts(
+    issuer: &FileWriteIssuer,
+    content_key: &[u8; 32],
+    after_chunks: Option<&lastdb_model::record_value::FileChunks>,
+    marker: &FileMarker,
+    path: &str,
+    file: SealedChunkedFile,
+    staged: &mut StagedFiles,
+) -> Result<(), SchemaError> {
+    let (map, rows) = issuer
+        .admit_chunks(file)
+        .ok_or_else(|| schema_inv("foreign chunked file payload"))?;
+    if after_chunks != Some(&map)
+        || !map.is_well_formed(marker.size_bytes)
+        || rows.len() != map.chunks.len()
+    {
+        return Err(schema_inv("chunked file payload differs from its record"));
+    }
+    for (index, (expected, row)) in map.chunks.iter().zip(rows).enumerate() {
+        let chunk_marker = FileMarker {
+            missing: false,
+            name: None,
+            media_type: None,
+            size_bytes: expected.size_bytes,
+            sha256: expected.sha256.clone(),
+        };
+        require_row(content_key, &chunk_marker, &row)?;
+        let chunk_path = crate::storage::file_chunks::chunk_path(path, index as u32);
+        staged
+            .cas_puts
+            .push(KvMutation::put(chunk_path.into_bytes(), row));
+    }
+    Ok(())
+}
+
+fn retire_file_paths(
+    staged: &mut StagedFiles,
+    base: &str,
+    chunks: Option<&lastdb_model::record_value::FileChunks>,
+) {
+    if let Some(map) = chunks {
+        for index in 0..map.chunks.len() {
+            staged
+                .retired
+                .insert(crate::storage::file_chunks::chunk_path(base, index as u32));
+        }
+    } else {
+        staged.retired.insert(base.to_owned());
     }
 }

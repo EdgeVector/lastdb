@@ -178,7 +178,15 @@ fn file_digest(
     let payload = Zeroizing::new(sealer.open(header, &body.payload)?);
     let file = crate::accepted_body::parse(&payload).ok()?.file?;
     drop(payload);
-    if file.cleared || file.size?.checked_add(files::ENVELOPE_OVERHEAD)? != sealed.len() as u64 {
+    if file.cleared {
+        return None;
+    }
+    // Chunked transfers name a small sealed JSON manifest as `body.file`.
+    // `file.size` is the whole plaintext; `manifest_bytes` is the sealed length.
+    if file.chunks.is_some() {
+        return chunked_file_digest(sealer, header, body, &file, sealed, named);
+    }
+    if file.size?.checked_add(files::ENVELOPE_OVERHEAD)? != sealed.len() as u64 {
         return None;
     }
     if !named {
@@ -196,6 +204,35 @@ fn file_digest(
     }
     let row = seal_file_row(sealer.content_key(), &plain).ok()?;
     Some(Hex32::from_bytes(Sha256::digest(row).into()))
+}
+
+fn chunked_file_digest(
+    sealer: &Sealer,
+    header: &mutation_log::EntryHeader,
+    body: &mutation_log::DataBody,
+    file: &disk_format::dto_store::AcceptedFileSectionRow<'_>,
+    sealed: Vec<u8>,
+    named: bool,
+) -> Option<Hex32> {
+    if file.manifest_bytes? != sealed.len() as u64 {
+        return None;
+    }
+    if body.file.as_ref()?.to_hex() != files::sha256_hex(&sealed) {
+        return None;
+    }
+    // Open the manifest so a corrupt envelope cannot confirm the upload.
+    let plain = Zeroizing::new(sealer.open(header, &sealed)?);
+    drop(sealed);
+    if plain.is_empty() {
+        return None;
+    }
+    // Named mode indexes the whole-file content digest; digest-only mode
+    // keeps the transfer-manifest blob id already checked above.
+    if named {
+        Hex32::from_hex(file.content_sha256.as_deref()?).ok()
+    } else {
+        body.file
+    }
 }
 
 fn sent_digest(sealer: &Sealer, entry: &SignedEntry, transfer: &Transfer) -> Option<Hex32> {
@@ -223,12 +260,19 @@ pub(super) async fn sent(
     let db = ctx.database_id.clone();
     let dir = file_of(&home, &db, DIRECTORY);
     let sealer = ctx.sealer.clone();
-    let pending: Vec<_> = batch
+    // Match each file-bearing entry to its primary transfer (body.file digest).
+    // Chunk envelopes share the same entry and must not pair by list index.
+    let pending: Vec<(SignedEntry, Transfer)> = batch
         .entries
         .iter()
-        .filter(|entry| matches!(entry, SignedEntry::Data { body, .. } if body.file.is_some()))
-        .cloned()
-        .zip(sources.iter().cloned())
+        .filter_map(|entry| {
+            let SignedEntry::Data { body, .. } = entry else {
+                return None;
+            };
+            let digest = body.file.as_ref()?.to_hex();
+            let transfer = sources.iter().find(|t| t.file.sha256 == digest)?.clone();
+            Some((entry.clone(), transfer))
+        })
         .collect();
     let required = !confirmed.is_empty();
     let creation = ctx.creation_entry_id.to_hex();

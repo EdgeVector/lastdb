@@ -43,6 +43,7 @@ where
         mutation_id: body::entry_id(kind, order),
         envelope: signed.entry,
         file: None,
+        extra_files: Vec::new(),
     };
     transaction::stage_accepted(runtime, vec![note])?;
     Ok(LocalEntry {

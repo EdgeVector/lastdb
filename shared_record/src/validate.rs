@@ -32,6 +32,7 @@ pub fn check_shared_record_size(
         metadata: None,
         file: None,
         inline_file: None,
+        file_chunks: None,
     };
     let mut stored = StoredRecord::replacement(replacement, stamp, None, true);
     stored.created_by = Some(AUTHOR_HEX_64.to_owned());

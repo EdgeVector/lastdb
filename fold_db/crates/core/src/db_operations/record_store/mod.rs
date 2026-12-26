@@ -288,6 +288,19 @@ impl RecordStore {
         self.format.seal_record_file(plaintext, name, media_type)
     }
 
+    pub fn seal_chunk_plain(&self, plain: &[u8]) -> Result<(String, Vec<u8>), FoldDbError> {
+        self.format.seal_chunk_plain(plain)
+    }
+
+    pub fn install_chunked_rows(
+        &self,
+        marker: FileMarker,
+        map: lastdb_model::record_value::FileChunks,
+        rows: Vec<Vec<u8>>,
+    ) -> Result<FileWrite, FoldDbError> {
+        self.format.install_chunked_rows(marker, map, rows)
+    }
+
     /// Prepare a file slot for a verified incoming entry. The caller must
     /// persist the authenticated download reference before applying the entry.
     /// Only the matching replay can install the marker without local bytes.
@@ -298,8 +311,9 @@ impl RecordStore {
     ) -> Result<FileWrite, SchemaError> {
         let valid_id =
             |id: &str| id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        let max = disk_format::versions::MAX_CHUNKED_RECORD_FILE_BYTES;
         if !marker.has_valid_hash()
-            || marker.size_bytes > crate::storage::MAX_RECORD_FILE_BYTES
+            || marker.size_bytes > max
             || stamp.seq == 0
             || !valid_id(&stamp.signer)
             || !valid_id(&stamp.stream)

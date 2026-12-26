@@ -14,6 +14,7 @@
 //! transaction as the record.
 
 mod prepare;
+mod prepare_chunked;
 
 use std::path::Path;
 

@@ -10,6 +10,7 @@
 mod change;
 mod files;
 mod inner;
+pub(super) mod staged;
 mod store;
 mod types;
 pub(super) mod upload;

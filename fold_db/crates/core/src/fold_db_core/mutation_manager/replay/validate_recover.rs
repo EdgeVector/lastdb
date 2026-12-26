@@ -92,6 +92,7 @@ impl MutationManager {
             metadata: replacement_metadata(mutation),
             file: effective_file.cloned(),
             inline_file: inline_marker,
+            file_chunks: None,
         };
         if replacement.validate(record_keys).is_err() {
             return false;

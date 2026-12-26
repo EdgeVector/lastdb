@@ -11,6 +11,10 @@ pub(super) fn path(dir: &Path, sequence: u64) -> PathBuf {
     dir.join(format!("{sequence:020}.bin"))
 }
 
+pub(super) fn extra_path(dir: &Path, sequence: u64, index: u32) -> PathBuf {
+    super::super::extra_file_path(dir, sequence, index)
+}
+
 /// Create the folder if it is missing. A folder that is not private is refused.
 pub(super) fn ensure_dir(dir: &Path) -> Result<(), Error> {
     if dir.symlink_metadata().is_err() {
@@ -34,6 +38,19 @@ pub(super) fn write(dir: &Path, sequence: u64, bytes: &[u8]) -> Result<PathBuf, 
     Ok(target)
 }
 
+/// Write sealed extra transfer blob `index` for entry `sequence`.
+pub(super) fn write_extra(
+    dir: &Path,
+    sequence: u64,
+    index: u32,
+    bytes: &[u8],
+) -> Result<PathBuf, Error> {
+    let target = extra_path(dir, sequence, index);
+    remove(&target)?;
+    laststore::write_new_file_ordered(&target, bytes).map_err(|_| Error::Unavailable)?;
+    Ok(target)
+}
+
 /// Put the sealed file of entry `sequence`, held at `from` with `bytes` bytes, in the folder.
 pub(super) fn copy(dir: &Path, sequence: u64, from: &Path, bytes: u64) -> Result<PathBuf, Error> {
     let held = std::fs::read(from).map_err(|_| Error::Unavailable)?;
@@ -41,6 +58,35 @@ pub(super) fn copy(dir: &Path, sequence: u64, from: &Path, bytes: u64) -> Result
         return Err(Error::Gap);
     }
     write(dir, sequence, &held)
+}
+
+/// Copy sealed extra transfer blob `index` for entry `sequence`.
+pub(super) fn copy_extra(
+    dir: &Path,
+    sequence: u64,
+    index: u32,
+    from: &Path,
+    bytes: u64,
+) -> Result<PathBuf, Error> {
+    let held = std::fs::read(from).map_err(|_| Error::Unavailable)?;
+    if held.len() as u64 != bytes {
+        return Err(Error::Gap);
+    }
+    write_extra(dir, sequence, index, &held)
+}
+
+/// Paths of sealed extra transfer blobs for `sequence`, in index order.
+pub(super) fn extra_paths(dir: &Path, sequence: u64) -> Result<Vec<PathBuf>, Error> {
+    let mut out = Vec::new();
+    for index in 0u32.. {
+        let path = extra_path(dir, sequence, index);
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(_) => return Err(Error::Unavailable),
+            Ok(_) => out.push(path),
+        }
+    }
+    Ok(out)
 }
 
 pub(super) fn remove(target: &Path) -> Result<(), Error> {
@@ -72,11 +118,10 @@ pub(super) fn sweep(dir: &Path, acked: u64, head: u64) -> Result<(), Error> {
     for item in listing {
         let item = item.map_err(|_| Error::Unavailable)?;
         let name = item.file_name();
-        let sequence = name
-            .to_str()
-            .and_then(|name| name.strip_suffix(".bin"))
-            .filter(|digits| digits.len() == 20 && digits.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|digits| digits.parse::<u64>().ok());
+        let Some(name) = name.to_str() else {
+            return Err(Error::Gap);
+        };
+        let sequence = parse_spool_name(name);
         match sequence {
             Some(sequence) if sequence > acked && sequence <= head => {}
             Some(_) => remove(&item.path())?,
@@ -85,4 +130,52 @@ pub(super) fn sweep(dir: &Path, acked: u64, head: u64) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// List sealed extra transfer blobs for `sequence`, in index order.
+pub(super) fn list_extras(
+    dir: &Path,
+    sequence: u64,
+) -> Result<Vec<super::super::EntryFile>, Error> {
+    use lastdb_model::hex::sha256_hex;
+    let mut out = Vec::new();
+    for index in 0u32.. {
+        let path = extra_path(dir, sequence, index);
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(_) => return Err(Error::Unavailable),
+            Ok(held) => {
+                if !held.is_file() || !admit::is_private_meta(&held) || held.nlink() != 1 {
+                    return Err(Error::Gap);
+                }
+                let bytes = std::fs::read(&path).map_err(|_| Error::Unavailable)?;
+                if bytes.len() as u64 != held.len() {
+                    return Err(Error::Gap);
+                }
+                out.push(super::super::EntryFile {
+                    path,
+                    sha256: sha256_hex(&bytes),
+                    bytes: held.len(),
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn parse_spool_name(name: &str) -> Option<u64> {
+    let stem = name.strip_suffix(".bin")?;
+    if let Some((digits, rest)) = stem.split_once(".c") {
+        if rest.len() == 4 && rest.bytes().all(|b| b.is_ascii_digit()) {
+            return parse_seq(digits);
+        }
+        return None;
+    }
+    parse_seq(stem)
+}
+
+fn parse_seq(digits: &str) -> Option<u64> {
+    (digits.len() == 20 && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| digits.parse().ok())
+        .flatten()
 }

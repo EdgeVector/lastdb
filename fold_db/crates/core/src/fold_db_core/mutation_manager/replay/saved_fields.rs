@@ -17,6 +17,7 @@ pub(super) fn has_file(mutation: &Mutation, live: Option<&StoredRecord>) -> bool
     match &mutation.file_write {
         Some(
             FileWrite::Put(_)
+            | FileWrite::Chunks(_)
             | FileWrite::LocalPath(_)
             | FileWrite::Deferred(_)
             | FileWrite::Missing,
@@ -229,6 +230,7 @@ pub(super) fn apply_attachment_patch(
         match &mutation.file_write {
             Some(
                 fw @ (FileWrite::Put(_)
+                | FileWrite::Chunks(_)
                 | FileWrite::LocalPath(_)
                 | FileWrite::Deferred(_)
                 | FileWrite::Missing),

@@ -4,11 +4,15 @@ pub mod disk_backup;
 pub(crate) mod disk_cleanup;
 pub mod disk_pack;
 pub mod error;
+pub mod file_chunks;
 pub(crate) mod format;
 pub(crate) mod local_file_ref;
 
 pub(crate) use disk_pack::transaction::traits::KvMutation;
 pub use error::{config, StorageError};
+pub use file_chunks::{
+    attach_limit, write_enabled as file_chunks_enabled, FLAG as FILE_CHUNKS_FLAG,
+};
 pub(crate) use format::{content_key_proof, current_keys};
 pub use local_file_ref::MAX_RECORD_FILE_BYTES;
 

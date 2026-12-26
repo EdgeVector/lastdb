@@ -108,17 +108,19 @@ async fn place_one(
     if !folders.with_paths {
         return Ok(());
     }
-    let read = crate::log_sync::read_attachment(
-        host,
-        &host.active_database_id(),
-        &store,
-        schema,
-        key,
-        Some(expected),
-        folders.with_paths && (folders.app.is_some() || folders.owner.is_some()),
-    )
-    .await
-    .map_err(HostError::internal)?;
+    let stream = crate::log_sync::ExportStream::new(&host.home);
+    let read = stream
+        .scope(crate::log_sync::read_attachment(
+            host,
+            &host.active_database_id(),
+            &store,
+            schema,
+            key,
+            Some(expected),
+            folders.with_paths && (folders.app.is_some() || folders.owner.is_some()),
+        ))
+        .await
+        .map_err(HostError::internal)?;
     let Some((marker, bytes, linked)) = read else {
         if local.is_some() && !expected.missing {
             return Err(HostError::new(
@@ -129,13 +131,35 @@ async fn place_one(
         file.path = folders.with_paths.then_some(None);
         return Ok(());
     };
-    if &marker != expected || !bytes_match(&marker, &bytes, size) {
+    let streamed = stream.matches(&marker, size);
+    if &marker != expected || !(streamed || bytes_match(&marker, &bytes, size)) {
         return Err(HostError::internal("record file differs from its marker"));
     }
     if let Some(path) = linked {
         set_here(file, &path, folders.with_paths);
         return Ok(());
     }
+    check_destination(folders, &marker, local)?;
+    let content = if streamed {
+        app_data::ExportContent::Stream(
+            stream.reader().map_err(HostError::internal)?,
+            marker.size_bytes,
+        )
+    } else {
+        app_data::ExportContent::Bytes(&bytes)
+    };
+    match write_held(folders, &host.home, &marker.sha256, content)? {
+        Some(path) => set_here(file, &path, true),
+        None => file.path = Some(None),
+    }
+    Ok(())
+}
+
+fn check_destination(
+    folders: &Folders<'_>,
+    marker: &FileMarker,
+    local: Option<fold_db::fold_db_core::file_paths::LocalRecordFile>,
+) -> Result<(), HostError> {
     if let Some(dir) = folders.owner {
         super::owner_file::confirm(dir)?;
         if std::fs::canonicalize(dir).ok().as_deref() != Some(dir) {
@@ -166,10 +190,6 @@ async fn place_one(
             ));
         }
     }
-    match write_held(folders, &host.home, &marker.sha256, &bytes)? {
-        Some(path) => set_here(file, &path, true),
-        None => file.path = Some(None),
-    }
     Ok(())
 }
 
@@ -191,7 +211,7 @@ fn write_held(
     folders: &Folders<'_>,
     home: &Path,
     hash: &str,
-    bytes: &[u8],
+    bytes: app_data::ExportContent<'_>,
 ) -> Result<Option<std::path::PathBuf>, HostError> {
     match folders.owner {
         Some(dir) => app_data::write_named(dir, hash, bytes).map(Some),

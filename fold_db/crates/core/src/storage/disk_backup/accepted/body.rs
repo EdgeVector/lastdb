@@ -109,6 +109,10 @@ pub(super) fn file_section<'a>(
         media_type: marker
             .and_then(|marker| marker.media_type.as_deref())
             .map(Cow::Borrowed),
+        chunks: None,
+        transfer_blobs: None,
+        transfer_bytes: None,
+        manifest_bytes: None,
         cleared,
     }
 }
@@ -158,6 +162,64 @@ pub fn record_plain(
         definition_id: mutation.definition_id.as_deref(),
     };
     let mut body = record_body(mutation, &parts);
+    push_file_crit(&mut body, mutation);
+    plain(&body)
+}
+
+/// Canonical plaintext for a chunked linked file: whole-file marker plus transfer digests.
+pub fn record_plain_chunked(
+    mutation: &Mutation,
+    marker: Option<&FileMarker>,
+    chunks: &lastdb_model::record_value::FileChunks,
+    transfer_blobs: &[String],
+    transfer_bytes: &[u64],
+    manifest_bytes: u64,
+) -> StorageResult<Vec<u8>> {
+    let marker = marker.ok_or_else(|| {
+        StorageError::InvalidOperation("a chunked file write needs its marker".into())
+    })?;
+    if !chunks.is_well_formed(marker.size_bytes)
+        || transfer_blobs.len() != chunks.chunks.len()
+        || transfer_bytes.len() != chunks.chunks.len()
+        || manifest_bytes == 0
+    {
+        return Err(StorageError::InvalidOperation(
+            "chunked file transfer digests are inconsistent".into(),
+        ));
+    }
+    let inline_file = super::capture::inline_section(mutation)?;
+    let parts = RecordParts {
+        kind: kind_name(true, inline_file.is_some()),
+        action: action_name(mutation.mutation_type),
+        fields: mutation
+            .record_fields
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect(),
+        file: Some(FileSection {
+            missing: false,
+            missing_at: None,
+            content_sha256: Some(Cow::Borrowed(marker.sha256.as_str())),
+            sealed_sha256: None,
+            size: Some(marker.size_bytes),
+            name: marker.name.as_deref().map(Cow::Borrowed),
+            media_type: marker.media_type.as_deref().map(Cow::Borrowed),
+            chunks: Some(Cow::Borrowed(chunks)),
+            transfer_blobs: Some(Cow::Owned(transfer_blobs.to_vec())),
+            transfer_bytes: Some(Cow::Owned(transfer_bytes.to_vec())),
+            manifest_bytes: Some(manifest_bytes),
+            cleared: false,
+        }),
+        inline_file,
+        definition_id: mutation.definition_id.as_deref(),
+    };
+    let mut body = record_body(mutation, &parts);
+    body.crit.push(Cow::Borrowed("file.chunks"));
+    push_file_crit(&mut body, mutation);
+    plain(&body)
+}
+
+fn push_file_crit(body: &mut Body<'_>, mutation: &Mutation) {
     if let Some(file) = body
         .file
         .as_mut()
@@ -167,14 +229,11 @@ pub fn record_plain(
         let critical = if file.missing {
             "file.missing"
         } else {
-            // The local replacement keeps the receiver's own fields. Never
-            // transmit a stale copy of those fields as part of a repair.
             body.fields = Some(Cow::Owned(BTreeMap::new()));
             "file.repaired"
         };
         body.crit.push(Cow::Borrowed(critical));
     }
-    plain(&body)
 }
 
 /// Canonical plaintext for a signed schema declaration.

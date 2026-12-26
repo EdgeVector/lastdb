@@ -40,6 +40,7 @@ impl MutationManager {
                 mutation.file_write,
                 Some(
                     FileWrite::Put(_)
+                        | FileWrite::Chunks(_)
                         | FileWrite::LocalPath(_)
                         | FileWrite::Deferred(_)
                         | FileWrite::Missing

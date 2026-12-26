@@ -103,6 +103,8 @@ pub struct Entry {
     pub signed: Vec<u8>,
     /// The sealed file that the entry names, when it names one.
     pub file: Option<EntryFile>,
+    /// Extra sealed transfer blobs (chunk envelopes) for a chunked file entry.
+    pub extra_files: Vec<EntryFile>,
 }
 
 /// The sealed file of a spool entry. The bytes stay on disk until they are sent.
@@ -114,6 +116,12 @@ pub struct EntryFile {
     pub sha256: String,
     /// Their length.
     pub bytes: u64,
+}
+
+/// Spool path for extra transfer blob `index` of entry `sequence` (chunk envelopes).
+#[must_use]
+pub fn extra_file_path(dir: &std::path::Path, sequence: u64, index: u32) -> PathBuf {
+    dir.join(format!("{sequence:020}.c{index:04}.bin"))
 }
 
 /// The stream this device signed in a store that a snapshot of another device replaces: where

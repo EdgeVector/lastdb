@@ -1,6 +1,7 @@
 //! Per-home local file reference sidecar catalog and verified external file reads.
 
 mod catalog;
+mod hash_seal;
 
 use super::disk_pack::{admit, read::ReadContext, run_node, PackRuntime};
 use super::error::{StorageError, StorageResult};
@@ -9,23 +10,24 @@ use catalog::{
     apply_plan_ops, empty_catalog, entry_needed, load_catalog, reconcile_entries, sweep_temp_files,
     Entry,
 };
-use lastdb_model::hex::{hex_lower, sha256_hex};
-use lastdb_model::record_value::FileMarker;
+pub(in crate::storage) use hash_seal::{sha256_regular_file, snapshot_rows};
+use lastdb_model::hex::sha256_hex;
+use lastdb_model::record_value::{FileChunks, FileMarker};
 use lastdb_model::storage_policy::native_write::LOCAL_FILE_INPUT_MEMORY_BYTES;
-use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroize;
 
-/// Largest plaintext file a record may name. `describe` refuses a larger one at the write.
+/// Largest plaintext file a single-blob record may name. Chunked attaches use
+/// [`crate::storage::file_chunks::attach_limit`] instead.
 ///
 /// A sealed file row adds `1 + NONCE_SIZE + TAG_SIZE` (29 bytes) and must fit
 /// inside a single `laststore::disk_run::MAX_RUN_VALUE_BYTES` (32 MiB) run value.
 pub const MAX_RECORD_FILE_BYTES: u64 = disk_format::versions::MAX_RECORD_FILE_BYTES;
 
-pub(crate) type DescribedFile = (PathBuf, Option<String>, u64, String);
+pub(crate) type DescribedFile = (PathBuf, Option<String>, u64, String, Option<FileChunks>);
 
 pub(crate) struct SidecarAddition {
     pub(crate) cas_key: String,
@@ -64,7 +66,7 @@ impl SidecarPlan {
     }
 }
 
-fn invalid(message: impl std::fmt::Display) -> StorageError {
+pub(super) fn invalid(message: impl std::fmt::Display) -> StorageError {
     StorageError::InvalidOperation(message.to_string())
 }
 
@@ -78,7 +80,7 @@ pub(in crate::storage) fn clear_cache(runtime: &PackRuntime) {
     }
 }
 
-fn node_dir(runtime: &PackRuntime) -> StorageResult<PathBuf> {
+pub(in crate::storage) fn node_dir(runtime: &PackRuntime) -> StorageResult<PathBuf> {
     runtime
         .physical
         .path()
@@ -138,74 +140,6 @@ pub(super) fn snapshot_budget(
     Ok(found.then_some(bytes))
 }
 
-/// Visit one verified, sealed reference at a time for a private snapshot CAS.
-pub(super) fn snapshot_rows(
-    node: &Path,
-    content_key: &[u8; 32],
-    main_frontier: u64,
-    mut accept: impl FnMut(String, Vec<u8>) -> StorageResult<()>,
-) -> StorageResult<()> {
-    let key = run_node::local_refs_key(content_key);
-    for (path, entry) in load_catalog(node, &key)?.files {
-        if !entry.is_live_at(main_frontier) {
-            continue;
-        }
-        if !path.starts_with(crate::storage::format::RECORD_FILE_PREFIX) {
-            return Err(invalid("snapshot reference has an invalid file key"));
-        }
-        let bytes = Zeroizing::new(read_verified_local_file(&entry)?);
-        let (sha256, row) = crate::storage::format::metadata::seal_row(content_key, &bytes)
-            .map_err(|error| invalid(format!("snapshot file encryption: {error}")))?;
-        if sha256 != entry.blob_id {
-            return Err(invalid("snapshot file differs from its reference marker"));
-        }
-        accept(path, row)?;
-    }
-    Ok(())
-}
-
-pub(in crate::storage) fn sha256_regular_file(
-    path: &Path,
-    expected_size: Option<u64>,
-) -> StorageResult<(u64, String)> {
-    let display = path.display();
-    let file = admit::open_nofollow_read(path)
-        .map_err(|e| invalid(format!("local file {display}: {e}")))?;
-    let held = file
-        .metadata()
-        .map_err(|e| invalid(format!("local file {display}: {e}")))?;
-    if !held.is_file() {
-        return Err(invalid(format!(
-            "local file {display} is not a regular file"
-        )));
-    }
-    if held.len() > MAX_RECORD_FILE_BYTES {
-        return Err(invalid(format!(
-            "local file {display} is {} bytes; a record file holds at most {MAX_RECORD_FILE_BYTES} bytes",
-            held.len()
-        )));
-    }
-    if expected_size.is_some_and(|size| held.len() != size) {
-        return Err(invalid(format!("local file {display} size mismatch")));
-    }
-    let limit = expected_size.unwrap_or(held.len());
-    let (mut reader, mut hasher, mut buffer, mut seen) = (
-        file.take(limit.saturating_add(1)),
-        Sha256::new(),
-        [0u8; 65536],
-        0u64,
-    );
-    while let count @ 1.. = reader.read(&mut buffer)? {
-        seen = seen
-            .checked_add(count as u64)
-            .ok_or_else(|| invalid("length overflow"))?;
-        hasher.update(&buffer[..count]);
-    }
-    (seen == held.len())
-        .then(|| (seen, hex_lower(hasher.finalize())))
-        .ok_or_else(|| invalid(format!("local file {display} changed during hash")))
-}
-
 fn forbidden_root(node: &Path) -> &Path {
     if let Some(dbs_dir) = node.parent().and_then(Path::parent) {
         if dbs_dir.file_name().and_then(|n| n.to_str()) == Some("databases") {
@@ -231,15 +165,15 @@ pub(crate) fn describe(runtime: &PackRuntime, path: &Path) -> StorageResult<Desc
             "a local file reference must stay outside the node home",
         ));
     }
-    // A snapshot and a receiving device hold the file as one value of the file
-    // store. A file the store cannot hold is refused inside sha256_regular_file,
-    // at the write, because nothing after the write can back it up.
-    let (length, sha256) = sha256_regular_file(&canonical, None)?;
+    // A snapshot and a receiving device hold the file as native CAS rows. A
+    // file above the attach limit is refused here so nothing after the write
+    // has to back an impossible size.
+    let (length, sha256, chunks) = sha256_regular_file(&canonical, None)?;
     let file_name = canonical
         .file_name()
         .and_then(|name| name.to_str())
         .map(Into::into);
-    Ok((canonical, file_name, length, sha256))
+    Ok((canonical, file_name, length, sha256, chunks))
 }
 
 /// Reconcile `local-file-refs.enc` against `main_frontier` on open, scrubbing any
@@ -362,7 +296,7 @@ pub(crate) fn referenced_path(
     Ok(Some((path, intact)))
 }
 
-fn read_verified_local_file(entry: &Entry) -> StorageResult<Vec<u8>> {
+pub(super) fn read_verified_local_file(entry: &Entry) -> StorageResult<Vec<u8>> {
     if entry.size_bytes > LOCAL_FILE_INPUT_MEMORY_BYTES.min(MAX_RECORD_FILE_BYTES) {
         return Err(StorageError::write_limit(
             "local file exceeds in-memory cap",

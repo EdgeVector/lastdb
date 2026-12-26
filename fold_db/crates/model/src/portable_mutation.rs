@@ -53,6 +53,9 @@ pub mod record_replacement {
         pub file: Option<FileMarker>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub inline_file: Option<FileMarker>,
+        /// Present when this write installs a chunked record file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub file_chunks: Option<disk_format::dto_store::FileChunksRow>,
     }
 
     impl RecordReplacement {
@@ -67,6 +70,15 @@ pub mod record_replacement {
             }
             if self.inline_file.as_ref().is_some_and(|f| !f.fits_inline()) {
                 return Err("an inline file marker has an invalid digest, label or size".into());
+            }
+            match (&self.file, &self.file_chunks) {
+                (None, Some(_)) => {
+                    return Err("file chunks require a file marker".into());
+                }
+                (Some(marker), Some(chunks)) if !chunks.is_well_formed(marker.size_bytes) => {
+                    return Err("the file chunk map does not match its marker".into());
+                }
+                _ => {}
             }
             Ok(())
         }

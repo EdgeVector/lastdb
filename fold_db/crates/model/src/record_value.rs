@@ -13,7 +13,10 @@ use std::collections::BTreeMap;
 
 pub use crate::portable_mutation::record_replacement::RecordMetadata as RecordMeta;
 pub use crate::portable_mutation::Stamp as RecordStamp;
-pub use disk_format::dto_store::{FileMarkerRow as FileMarker, InlineFileRow as InlineFile};
+pub use disk_format::dto_store::{
+    FileChunkRow as FileChunk, FileChunksRow as FileChunks, FileMarkerRow as FileMarker,
+    InlineFileRow as InlineFile,
+};
 
 pub const RECORD_VALUE_VERSION: u8 = disk_format::versions::RECORD_VALUE_VERSION;
 pub const MAX_RECORD_BYTES: usize = disk_format::versions::MAX_RECORD_BYTES;
@@ -109,6 +112,8 @@ pub struct StoredRecord {
     pub file: Option<FileMarker>,
     pub file_version: Option<Position>,
     pub inline_file: Option<FileMarker>,
+    /// Ordered chunk map when the file is stored as native 16 MiB CAS rows.
+    pub file_chunks: Option<FileChunks>,
     pub deleted: bool,
     /// Members of the stored row this build does not know. A rewrite keeps them.
     pub extra: UnknownMembers,
@@ -128,6 +133,15 @@ impl StoredRecord {
                 .and_then(|r| r.file_version.clone())
                 .unwrap_or_else(|| stamp.position.clone())
         });
+        let file_chunks = if keep_file {
+            value.file.as_ref().and_then(|marker| {
+                before
+                    .filter(|r| r.file.as_ref() == Some(marker))
+                    .and_then(|r| r.file_chunks.clone())
+            })
+        } else {
+            value.file_chunks
+        };
         Self {
             v: RECORD_VALUE_VERSION,
             key: value.target.key,
@@ -139,6 +153,7 @@ impl StoredRecord {
             file: value.file,
             file_version,
             inline_file: value.inline_file,
+            file_chunks,
             deleted: false,
             extra: before.map(|r| r.extra.clone()).unwrap_or_default(),
         }
@@ -183,6 +198,7 @@ impl StoredRecord {
             file: None,
             file_version: None,
             inline_file: None,
+            file_chunks: None,
             deleted: true,
             extra: UnknownMembers::new(),
         }
@@ -201,6 +217,7 @@ impl StoredRecord {
             file,
             file_version,
             inline_file,
+            file_chunks,
             deleted: _,
             extra,
         } = self.authors_in_meta();
@@ -213,6 +230,7 @@ impl StoredRecord {
             file,
             file_version,
             inline_file,
+            file_chunks,
             extra,
         };
         serde_json::to_vec(&row).map_err(|e| RecordValueError::Format(e.to_string()))
@@ -228,6 +246,7 @@ impl StoredRecord {
             file,
             file_version,
             inline_file,
+            file_chunks,
             extra,
         } = serde_json::from_slice(bytes).map_err(|e| RecordValueError::Format(e.to_string()))?;
         let mut record = Self {
@@ -241,6 +260,7 @@ impl StoredRecord {
             file,
             file_version,
             inline_file,
+            file_chunks,
             deleted: false,
             extra,
         };
@@ -318,6 +338,19 @@ impl StoredRecord {
             return Err(RecordValueError::Format(
                 "the inline file marker has an invalid digest, label or size".into(),
             ));
+        }
+        match (&self.file, &self.file_chunks) {
+            (None, Some(_)) => {
+                return Err(RecordValueError::Format(
+                    "file chunks require a file marker".into(),
+                ));
+            }
+            (Some(marker), Some(chunks)) if !chunks.is_well_formed(marker.size_bytes) => {
+                return Err(RecordValueError::Format(
+                    "the file chunk map does not match its marker".into(),
+                ));
+            }
+            _ => {}
         }
         Ok(())
     }

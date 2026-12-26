@@ -81,7 +81,7 @@ const PROOF: &str = match core::str::from_utf8(crate::crypto::CONTENT_KEY_PROOF_
 /// Every kind of row in the store files of a snapshot.
 #[rustfmt::skip]
 pub const ROW_KINDS: &[RowKind] = &[
-    // Data (13)
+    // Data (14)
     row!(RECORDS, "layout:keys", [kv::CURRENT_KEY_FORMAT_KEY], Data),
     row!(RECORDS, "rk:<space_id>:<key>", [kv::RECORD_PREFIX], Data),
     row!(RECORDS, "ak:<field_key_id>:<value>:<primary>", [kv::ALTERNATE_ENTRY_PREFIX], Data),
@@ -95,6 +95,7 @@ pub const ROW_KINDS: &[RowKind] = &[
     row!(kv::SCHEMA_STATES_NAMESPACE, "\\0retention_policy\\0<schema>", [kv::RETENTION_POLICY_KEY_PREFIX], Data),
     row!(kv::SCHEMA_STATES_NAMESPACE, "\\0retention_hash_partition\\0...", [kv::RETENTION_HASH_PARTITION_KEY_PREFIX], Data),
     row!(kv::SCHEMA_STATES_NAMESPACE, "\\0retention_age\\0..., \\0retention_age_latest\\0...", [], Data),
+    row!(kv::CAS_COLLECTION, "fb:<space_id>:<sha256(record_key)>:<stream>:<seq:020>:cNNNN", [kv::RECORD_FILE_PREFIX], Data),
     // Record state (6)
     row!(META, "signed-replay-{winner,file-winner,inline-winner,delete-winner,drop-winner}:...", [], RecordState),
     row!(META, "signed-replay-winner:schema-fields:<sha256(schema)>", [kv::REPLAY_WINNER_SCHEMA_FIELDS_PREFIX], RecordState),

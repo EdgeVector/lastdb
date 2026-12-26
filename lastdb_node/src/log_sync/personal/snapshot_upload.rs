@@ -262,7 +262,9 @@ async fn put_file(
             .put_snapshot_bytes(&ctx.database_id, &entry.blob_id, bytes)
             .await;
     }
-    if entry.path.starts_with(super::attachment_index::PREFIX) {
+    if entry.path.starts_with(super::attachment_index::PREFIX)
+        || entry.path.starts_with(super::attachment_chunks::PREFIX)
+    {
         return Err(
             "a referenced attachment disappeared, retry the snapshot before cleanup".into(),
         );

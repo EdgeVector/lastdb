@@ -74,7 +74,19 @@ pub(super) async fn external_file<'a>(
         }
         FileWrite::Clear => Ok(External::clear()),
         FileWrite::Deferred(_) => Err(invalid("a local write cannot defer an attachment")),
+        FileWrite::Chunks(_) => Err(invalid("a local write cannot capture pre-sealed chunks")),
         FileWrite::Put(_) => owned_row(content_key, mutation, write),
+        FileWrite::LocalPath(local) if local.chunks().is_some() => {
+            // Chunked linked files sync via a transfer manifest of sealed windows;
+            // the capture path builds that in `sign_mutation`, not here.
+            let marker = file_marker(mutation, write)?;
+            Ok(External {
+                cleared: false,
+                marker: Some(marker),
+                sealed: None,
+                plain: None,
+            })
+        }
         FileWrite::LocalPath(_) => {
             let marker = file_marker(mutation, write)?;
             let plain = read_local(marker, write, admit).await?;
@@ -144,6 +156,7 @@ fn read_file(path: &Path, size: u64, hash: &str) -> StorageResult<Vec<u8>> {
 fn file_marker<'a>(mutation: &'a Mutation, write: &'a FileWrite) -> StorageResult<&'a FileMarker> {
     let from_write = match write {
         FileWrite::Put(file) => file.marker(),
+        FileWrite::Chunks(file) => file.marker(),
         FileWrite::LocalPath(file) => file.marker(),
         FileWrite::Deferred(_) => return Err(invalid("a local write cannot defer an attachment")),
         FileWrite::Clear | FileWrite::Missing => return Err(invalid("no file payload expected")),

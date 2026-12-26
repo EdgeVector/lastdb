@@ -190,13 +190,20 @@ impl Log {
                 if entry.sequence != through {
                     return Err(Error::Gap);
                 }
+                let extras = &entry.extra_files;
+                let extra_bytes: u64 = extras.iter().map(|f| f.bytes).sum();
                 let meta = Meta {
                     seq: through,
                     file_sha256: entry.file.as_ref().map(|file| file.sha256.clone()),
                     file_bytes: entry.file.as_ref().map_or(0, |file| file.bytes),
+                    extra_bytes,
                 };
                 if let Some(file) = &entry.file {
                     files::copy(&self.files, through, &file.path, file.bytes)?;
+                }
+                for (index, extra) in extras.iter().enumerate() {
+                    let index = u32::try_from(index).map_err(|_| Error::Unavailable)?;
+                    files::copy_extra(&self.files, through, index, &extra.path, extra.bytes)?;
                 }
                 added = added.saturating_add(meta.weight(entry.signed.len()));
                 puts.push(store::entry_op(&meta, &entry.signed)?);
@@ -274,8 +281,9 @@ impl Log {
         let mut remove = Vec::new();
         for (meta, signed, encoded_bytes) in store::read_entries(physical, after + 1, through)? {
             released = released.saturating_add(meta.weight(signed.len()));
-            if meta.file_sha256.is_some() {
+            if meta.file_sha256.is_some() || meta.extra_bytes > 0 {
                 remove.push(files::path(&self.files, meta.seq));
+                remove.extend(files::extra_paths(&self.files, meta.seq)?);
             }
             ops.push(store::delete_entry_op(meta.seq, encoded_bytes));
         }

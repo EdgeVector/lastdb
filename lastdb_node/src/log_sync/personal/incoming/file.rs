@@ -120,11 +120,12 @@ pub(super) fn invalid_file_reason(data: &DataBody, change: &Change) -> Option<&'
     let Change::Record(record) = change else {
         return None;
     };
+    let max = disk_format::versions::MAX_CHUNKED_RECORD_FILE_BYTES;
     if let RecordFile::Missing(marker) = &record.file {
         return (data.file.is_some()
             || !marker.missing
             || !marker.has_valid_hash()
-            || marker.size_bytes > fold_db::storage::MAX_RECORD_FILE_BYTES)
+            || marker.size_bytes > max)
             .then_some("an unavailable file must have a valid marker and no upload");
     }
     let RecordFile::Put(marker) = &record.file else {
@@ -136,8 +137,21 @@ pub(super) fn invalid_file_reason(data: &DataBody, change: &Change) -> Option<&'
     if data.file.is_none() {
         return Some("a record sets a file that its entry does not name");
     }
-    if marker.size_bytes > fold_db::storage::MAX_RECORD_FILE_BYTES {
+    // A single-blob upload still cannot exceed one run value. Chunked transfers
+    // carry a small sealed manifest as `data.file` and are admitted by size here;
+    // apply installs the CAS chunk rows from the transfer. This build always
+    // reads a well-formed chunk map; only writing new chunked files is flagged.
+    if marker.size_bytes > max {
+        return Some("a record file exceeds the chunked store limit");
+    }
+    let chunked = record.chunks.as_ref().is_some_and(|map| {
+        map.is_well_formed(marker.size_bytes) && record.transfer_blobs.is_some()
+    });
+    if !chunked && marker.size_bytes > fold_db::storage::MAX_RECORD_FILE_BYTES {
         return Some("a record file exceeds the 32 MiB store value limit");
+    }
+    if chunked && record.transfer_blobs.as_ref().is_none_or(|b| b.len() < 2) {
+        return Some("a chunked transfer lists inconsistent blob digests");
     }
     None
 }
@@ -162,6 +176,14 @@ pub(super) async fn fetch(
     let RecordFile::Put(marker) = &record.file else {
         return Ok(FetchedFile::Ready(None));
     };
+    if record.chunks.is_some() {
+        let client = client
+            .ok_or_else(|| "direct R2 apply has no relay for external record files".to_owned())?;
+        // Chunked transfers always download by digest (manifest + envelopes),
+        // including on named-file relays: the private name covers only the
+        // sealed manifest; chunk envelopes have no private name.
+        return super::chunked_fetch::fetch(ctx, client, cursor, header, data, change).await;
+    }
     let file = data
         .file
         .as_ref()
@@ -270,6 +292,7 @@ pub(super) fn clear_orphaned_incoming(ctx: &Ctx<'_>) {
         .join(disk_format::layout::LOG_SYNC_DIR)
         .join(&ctx.database_id)
         .join(disk_format::layout::LOG_SYNC_INCOMING_DIR);
+    super::chunked_fetch::expire(&dir);
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };

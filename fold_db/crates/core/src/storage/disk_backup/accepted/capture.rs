@@ -16,6 +16,7 @@
 //! uncommitted writes (`precheck_accepted_queue`) stay. They read memory only.
 
 mod files;
+mod transfer;
 pub(super) use files::inline_section;
 
 use super::author::{CaptureAuthor, LocalEntry};
@@ -84,7 +85,7 @@ pub(crate) async fn stage_records(
     let mut head = previous;
     for mutation in mutations {
         let (note, next) = sign_mutation(
-            author.as_ref(),
+            (author.as_ref(), runtime),
             content_key,
             mutation,
             &admit,
@@ -159,7 +160,7 @@ fn stage_schema_note(
 }
 
 /// Seal the file and the body of one write, and sign the entry after `previous`.
-/// `note` goes to the author as it is.
+/// `note` goes to the author as it is. `file` is plaintext; it is sealed here.
 fn signed_note(
     author: &dyn CaptureAuthor,
     previous: Option<&LocalEntry>,
@@ -178,7 +179,38 @@ fn signed_note(
         .map(|bytes| author.seal_file(seq, bytes))
         .transpose()
         .map_err(refused)?;
-    let file_sha256 = sealed.as_deref().map(sha256_hex);
+    finish_note(
+        author,
+        previous,
+        order,
+        (mutation_id, plain),
+        SealedFiles {
+            file: sealed,
+            extras: Vec::new(),
+        },
+        note,
+        refused,
+    )
+}
+
+struct SealedFiles {
+    file: Option<Vec<u8>>,
+    extras: Vec<super::disk::staged::StagedChunk>,
+}
+
+fn finish_note(
+    author: &dyn CaptureAuthor,
+    previous: Option<&LocalEntry>,
+    order: u64,
+    (mutation_id, plain): (&str, &[u8]),
+    files: SealedFiles,
+    note: Option<&[u8]>,
+    refused: impl Fn(String) -> StorageError,
+) -> StorageResult<(Note, LocalEntry)> {
+    let seq = previous
+        .map_or(Some(1), |held| held.seq.checked_add(1))
+        .ok_or_else(|| invalid("the device stream sequence is exhausted"))?;
+    let file_sha256 = files.file.as_deref().map(sha256_hex);
     let signed = author
         .sign(previous, order, plain, file_sha256.as_deref(), note)
         .map_err(refused)?;
@@ -186,34 +218,79 @@ fn signed_note(
         seq,
         mutation_id: mutation_id.to_owned(),
         envelope: signed.entry,
-        file: sealed,
+        file: files.file,
+        extra_files: files.extras,
     };
-    let next = LocalEntry {
-        seq,
-        hash: signed.hash,
-        time: order,
-    };
-    Ok((note, next))
+    Ok((
+        note,
+        LocalEntry {
+            seq,
+            hash: signed.hash,
+            time: order,
+        },
+    ))
 }
 
 async fn sign_mutation(
-    author: &dyn CaptureAuthor,
+    (author, runtime): (&dyn CaptureAuthor, &PackRuntime),
     content_key: &[u8; 32],
     mutation: &Mutation,
     admit: &impl Fn(&LocalFileReference) -> Option<PathBuf>,
     previous: Option<&LocalEntry>,
 ) -> StorageResult<(Note, LocalEntry)> {
     let external = files::external_file(content_key, mutation, admit).await?;
+    let order = mutation
+        .imported_written_at
+        .map(|time| time / 1_000_000)
+        .ok_or_else(|| invalid("a captured write has no author time"))?;
+    let refused = |detail: String| {
+        StorageError::InvalidOperation(format!("the write cannot be signed: {detail}"))
+    };
+    if let Some(local) = mutation
+        .file_write
+        .as_ref()
+        .and_then(|w| w.local_reference())
+    {
+        if local.chunks().is_some() {
+            let seq = previous
+                .map_or(Some(1), |held| held.seq.checked_add(1))
+                .ok_or_else(|| invalid("the device stream sequence is exhausted"))?;
+            if admit(local).is_none() {
+                return Err(invalid(
+                    "accepted local file was not issued for this database",
+                ));
+            }
+            let staging = crate::storage::local_file_ref::node_dir(runtime)?;
+            let xfer = transfer::seal_linked(author, seq, local, admit, &staging)?;
+            let manifest_bytes = xfer.manifest.len() as u64;
+            let plain = body::record_plain_chunked(
+                mutation,
+                external.marker,
+                &xfer.map,
+                &xfer.blob_digests,
+                &xfer.blob_bytes,
+                manifest_bytes,
+            )?;
+            return finish_note(
+                author,
+                previous,
+                order,
+                (mutation.uuid.as_str(), &plain),
+                SealedFiles {
+                    file: Some(xfer.manifest),
+                    extras: xfer.chunks,
+                },
+                mutation.log_note.as_deref(),
+                refused,
+            );
+        }
+    }
     let plain = body::record_plain(
         mutation,
         external.marker,
         external.sealed.as_deref(),
         external.cleared,
     )?;
-    let order = mutation
-        .imported_written_at
-        .map(|time| time / 1_000_000)
-        .ok_or_else(|| invalid("a captured write has no author time"))?;
     signed_note(
         author,
         previous,

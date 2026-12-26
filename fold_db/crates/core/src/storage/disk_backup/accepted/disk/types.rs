@@ -14,11 +14,18 @@ pub(in crate::storage) struct Note {
     pub mutation_id: String,
     pub envelope: Vec<u8>,
     pub file: Option<Vec<u8>>,
+    /// Extra sealed transfer blobs for a chunked file (after the manifest in `file`).
+    pub extra_files: Vec<super::staged::StagedChunk>,
 }
 
 impl Note {
     pub(in crate::storage) fn byte_weight(&self) -> u64 {
-        (self.envelope.len() as u64).saturating_add(self.file.as_ref().map_or(0, Vec::len) as u64)
+        // Sealed chunks wait on disk; charge only their in-memory descriptors.
+        let extras = (self.extra_files.len() as u64)
+            .saturating_mul(std::mem::size_of::<super::staged::StagedChunk>() as u64);
+        (self.envelope.len() as u64)
+            .saturating_add(self.file.as_ref().map_or(0, Vec::len) as u64)
+            .saturating_add(extras)
     }
 }
 

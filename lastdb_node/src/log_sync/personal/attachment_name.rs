@@ -64,6 +64,8 @@ struct Address {
     name: String,
     linked: bool,
     bytes: u64,
+    /// True when the sealed body names a chunked transfer (manifest + extras).
+    chunked: bool,
 }
 
 fn address(sealer: &Sealer, entry: &SignedEntry) -> Result<Address, String> {
@@ -79,11 +81,17 @@ fn address(sealer: &Sealer, entry: &SignedEntry) -> Result<Address, String> {
         return Err(INVALID.into());
     };
     let file = accepted.file.as_ref().ok_or(INVALID)?;
-    let bytes = file
-        .size
-        .and_then(|size| size.checked_add(super::files::ENVELOPE_OVERHEAD))
-        .filter(|len| *len <= super::attachment_index::MAX_BYTES)
-        .ok_or(INVALID)?;
+    let chunked = file.chunks.is_some();
+    let bytes = if chunked {
+        // The named binding covers only the small sealed transfer manifest.
+        // Chunk envelopes upload by digest; their sizes are checked at put time.
+        super::files::ENVELOPE_OVERHEAD
+    } else {
+        file.size
+            .and_then(|size| size.checked_add(super::files::ENVELOPE_OVERHEAD))
+            .filter(|len| *len <= super::attachment_index::MAX_BYTES)
+            .ok_or(INVALID)?
+    };
     if file
         .sealed_sha256
         .as_deref()
@@ -97,6 +105,7 @@ fn address(sealer: &Sealer, entry: &SignedEntry) -> Result<Address, String> {
         name: for_change(sealer, header, &change)?,
         linked: file.sealed_sha256.is_none(),
         bytes,
+        chunked,
     })
 }
 
@@ -142,6 +151,8 @@ pub(super) struct Transfer {
     pub(super) file: EntryFile,
     pub(super) name: Option<String>,
     pub(super) linked: bool,
+    /// Manifest digest (`body.file`) when this transfer is a chunk envelope.
+    pub(super) parent_digest: Option<String>,
 }
 
 impl Transfer {
@@ -150,12 +161,16 @@ impl Transfer {
             blob_id: &self.file.sha256,
             path: &self.file.path,
             name: self.name.as_deref(),
+            parent_digest: self.parent_digest.as_deref(),
         }
     }
 }
 
 /// Stage owned files in spool order. Stream a linked file straight from the
 /// sealed spool, keeping the external link as its only permanent local copy.
+///
+/// Chunked transfers upload the sealed manifest under the private name and
+/// each chunk envelope as a digest-only blob (no private name).
 pub(super) async fn stage(
     ctx: &Ctx<'_>,
     batch: &Batch,
@@ -169,9 +184,10 @@ pub(super) async fn stage(
             file,
             name: None,
             linked: false,
+            parent_digest: None,
         })
         .collect();
-    if !named || files.is_empty() {
+    if files.is_empty() {
         return Ok(files);
     }
     let home = ctx.host.home.clone();
@@ -184,31 +200,66 @@ pub(super) async fn stage(
         .cloned()
         .collect();
     tokio::task::spawn_blocking(move || {
-        if entries.len() != files.len() {
-            return Err(MISMATCH.to_owned());
-        }
-        let root = ensure_root(&home, &database_id)?;
-        for (entry, transfer) in entries.iter().zip(&mut files) {
-            let file = &mut transfer.file;
-            let SignedEntry::Data { body, .. } = entry else {
-                return Err(MISMATCH.into());
-            };
-            if body.file.as_ref().ok_or(MISMATCH)?.to_hex() != file.sha256 {
-                return Err(MISMATCH.into());
-            }
-            let address = address(&sealer, entry)?;
-            if address.bytes != file.bytes {
-                return Err(MISMATCH.into());
-            }
-            if !address.linked {
-                file.path =
-                    file_store::stage(&root, &address.name, &file.path, &file.sha256, file.bytes)?;
-            }
-            transfer.name = Some(address.name);
-            transfer.linked = address.linked;
-        }
+        stage_blocking(&home, &database_id, &sealer, &entries, &mut files, named)?;
         Ok(files)
     })
     .await
     .map_err(|_| "the attachment staging worker stopped".to_owned())?
+}
+
+fn stage_blocking(
+    home: &Path,
+    database_id: &str,
+    sealer: &Sealer,
+    entries: &[SignedEntry],
+    files: &mut [Transfer],
+    named: bool,
+) -> Result<(), String> {
+    let mut by_digest: std::collections::HashMap<String, &SignedEntry> =
+        std::collections::HashMap::new();
+    for entry in entries {
+        let SignedEntry::Data { body, .. } = entry else {
+            continue;
+        };
+        let digest = body.file.as_ref().ok_or(MISMATCH)?.to_hex();
+        by_digest.insert(digest, entry);
+    }
+    // Bind each digest-only extra to the nearest preceding primary digest.
+    let mut current_parent: Option<String> = None;
+    for transfer in files.iter_mut() {
+        if by_digest.contains_key(&transfer.file.sha256) {
+            current_parent = Some(transfer.file.sha256.clone());
+            transfer.parent_digest = None;
+        } else {
+            transfer.parent_digest = current_parent.clone();
+        }
+    }
+    if !named {
+        return Ok(());
+    }
+    let root = ensure_root(home, database_id)?;
+    for transfer in files.iter_mut() {
+        let Some(entry) = by_digest.get(&transfer.file.sha256) else {
+            continue;
+        };
+        let address = address(sealer, entry)?;
+        if !address.chunked && address.bytes != transfer.file.bytes {
+            return Err(MISMATCH.into());
+        }
+        if address.chunked && transfer.file.bytes > super::attachment_index::MAX_BYTES {
+            return Err(MISMATCH.into());
+        }
+        if !address.linked {
+            transfer.file.path = file_store::stage(
+                &root,
+                &address.name,
+                &transfer.file.path,
+                &transfer.file.sha256,
+                transfer.file.bytes,
+            )?;
+        }
+        transfer.name = Some(address.name);
+        transfer.linked = address.linked;
+    }
+    Ok(())
 }

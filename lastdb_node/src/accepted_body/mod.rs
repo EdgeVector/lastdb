@@ -5,11 +5,13 @@
 //! schema put or drop. A receiving device opens the envelope and reads that
 //! body here.
 
+mod chunk_xfer;
+
 use disk_format::dto_store::accepted_kind;
 use disk_format::dto_store::accepted_member;
 use disk_format::versions::ACCEPTED_BODY_VERSION;
 use fold_db::record_replacement::RecordTarget;
-use fold_db::record_value::{FileMarker, InlineFile, InlineWrite};
+use fold_db::record_value::{FileChunks, FileMarker, InlineFile, InlineWrite};
 use fold_db::schema::types::{CasExpectation, Mutation, MutationType, Schema};
 use serde::Deserialize;
 use serde_json::{Map, Value as JsonValue};
@@ -33,6 +35,14 @@ pub(crate) struct RecordChange {
     pub(crate) mutation: Mutation,
     pub(crate) file: RecordFile,
     pub(crate) inline: Option<InlineWrite>,
+    /// Present when the sealed body transfers a chunked file.
+    pub(crate) chunks: Option<FileChunks>,
+    /// Digests of sealed transfer chunk blobs, matching `chunks` order.
+    pub(crate) transfer_blobs: Option<Vec<String>>,
+    /// Sealed lengths of `transfer_blobs`.
+    pub(crate) transfer_bytes: Option<Vec<u64>>,
+    /// Sealed length of the transfer manifest (`DataBody.file`).
+    pub(crate) manifest_bytes: Option<u64>,
 }
 
 /// What a record write does to the external file.
@@ -242,10 +252,15 @@ fn record_change(body: &AcceptedBody) -> Result<RecordChange, String> {
         mutation.missing_at = body.file.as_ref().and_then(|f| f.missing_at.clone());
         mutation.missing_notice = true;
     }
+    let xfer = chunk_xfer::chunk_transfer(body)?;
     Ok(RecordChange {
         mutation,
         file,
         inline,
+        chunks: xfer.0,
+        transfer_blobs: xfer.1,
+        transfer_bytes: xfer.2,
+        manifest_bytes: xfer.3,
     })
 }
 
@@ -263,7 +278,11 @@ fn record_file(body: &AcceptedBody) -> Result<RecordFile, String> {
             && section.sealed_sha256.is_none()
             && section.size.is_none()
             && section.name.is_none()
-            && section.media_type.is_none();
+            && section.media_type.is_none()
+            && section.chunks.is_none()
+            && section.transfer_blobs.is_none()
+            && section.transfer_bytes.is_none()
+            && section.manifest_bytes.is_none();
         return if bare && body.kind != accepted_kind::FILE {
             Ok(RecordFile::Clear)
         } else {
@@ -296,9 +315,16 @@ fn record_file(body: &AcceptedBody) -> Result<RecordFile, String> {
         size_bytes: section.size.ok_or(BAD)?,
         sha256: section.content_sha256.as_deref().ok_or(BAD)?.to_owned(),
     };
-    if marker.has_valid_hash()
-        && marker.size_bytes <= fold_db::storage_policy::native_write::LOCAL_FILE_INPUT_MEMORY_BYTES
-    {
+    // Chunked transfers stream windows; the whole-file ceiling is the chunked
+    // store limit. A single blob still fits in one pending-memory budget.
+    let size_ok = if section.chunks.is_some() {
+        marker.size_bytes <= disk_format::versions::MAX_CHUNKED_RECORD_FILE_BYTES
+    } else {
+        marker.size_bytes
+            <= fold_db::storage_policy::native_write::LOCAL_FILE_INPUT_MEMORY_BYTES
+                .min(fold_db::storage::MAX_RECORD_FILE_BYTES)
+    };
+    if marker.has_valid_hash() && size_ok {
         Ok(if marker.missing {
             RecordFile::Missing(marker)
         } else {
