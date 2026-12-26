@@ -12,15 +12,16 @@ public struct Configuration: Sendable {
     public var relayURL: String?
 
     /// Seed store used when `seed` is nil. Defaults to a device-only Keychain item.
+    /// Use a separate store for each custom home that has its own identity.
     public var seedStore: any SeedStore
 
     /// Injected 32-byte seed. When set, it is used for `openWithSeed` and optionally persisted.
     public var seed: Data?
 
-    /// When true and `seed` is set, write that seed into `seedStore` before opening.
+    /// When true and `seed` is set, write that seed into `seedStore` after opening succeeds.
     public var persistInjectedSeed: Bool
 
-    /// When true, open without a seed if the store is empty (a brand-new home).
+    /// When true, generate and store a seed if a new home has none.
     /// When false, a missing seed raises ``LastDBError/missingSeed``.
     public var allowNewHomeWithoutSeed: Bool
 
@@ -28,7 +29,7 @@ public struct Configuration: Sendable {
         dataDirectory: URL? = nil,
         appSubdirectory: String = "LastDB",
         relayURL: String? = nil,
-        seedStore: any SeedStore = KeychainSeedStore(),
+        seedStore: (any SeedStore)? = nil,
         seed: Data? = nil,
         persistInjectedSeed: Bool = true,
         allowNewHomeWithoutSeed: Bool = true
@@ -36,7 +37,9 @@ public struct Configuration: Sendable {
         self.dataDirectory = dataDirectory
         self.appSubdirectory = appSubdirectory
         self.relayURL = relayURL
-        self.seedStore = seedStore
+        self.seedStore = seedStore ?? KeychainSeedStore(
+            account: appSubdirectory == "LastDB" ? "node-seed" : "node-seed:\(appSubdirectory)"
+        )
         self.seed = seed
         self.persistInjectedSeed = persistInjectedSeed
         self.allowNewHomeWithoutSeed = allowNewHomeWithoutSeed

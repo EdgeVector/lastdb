@@ -77,18 +77,26 @@ public struct KeychainSeedStore: SeedStore {
     }
 
     public func save(_ seed: Data) throws {
-        guard seed.count == 32 else {
-            throw LastDBError.invalidSeedLength(seed.count)
-        }
-        try delete()
+        try Identity.validate(seed)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: false,
+        ]
+        let attributes: [String: Any] = [
             kSecValueData as String: seed,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
         ]
-        let status = SecItemAdd(query as CFDictionary, nil)
+        let updated = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if updated == errSecSuccess {
+            return
+        }
+        guard updated == errSecItemNotFound else {
+            throw LastDBError.keychain("SecItemUpdate failed (\(updated))")
+        }
+        let item = query.merging(attributes) { _, new in new }
+        let status = SecItemAdd(item as CFDictionary, nil)
         guard status == errSecSuccess else {
             throw LastDBError.keychain("SecItemAdd failed (\(status))")
         }

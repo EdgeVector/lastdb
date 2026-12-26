@@ -42,6 +42,7 @@ REQUIRED_LASTDB_FILES = (
     "Configuration.swift",
     "Errors.swift",
     "Exports.swift",
+    "Identity.swift",
     "SeedStore.swift",
     "StoragePaths.swift",
     "LastDB.swift",

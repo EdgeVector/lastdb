@@ -25,6 +25,8 @@ pub(super) fn load(
 
 /// Use the host's seed. A home that already has a different `identity.key`
 /// is refused. A home with no file keeps it that way: the host stores the seed.
+/// A home with no registry is new, so its recovery phrase is available once.
+/// Pairing and restore install a registry before the host opens the home.
 fn accept_provided(
     home: &Path,
     seed: Zeroizing<[u8; 32]>,
@@ -35,8 +37,17 @@ fn accept_provided(
         if existing.as_ref() != seed.as_ref() {
             return Err("the supplied seed does not match identity.key".into());
         }
+        return Ok((seed, false));
     }
-    Ok((seed, false))
+    let registry = home
+        .join(disk_format::layout::DATABASES_DIR)
+        .join(disk_format::layout::REGISTRY_FILE);
+    let fresh = match registry.symlink_metadata() {
+        Ok(_) => false,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => return Err(format!("cannot inspect the home registry: {error}")),
+    };
+    Ok((seed, fresh))
 }
 
 /// Load the node seed, or create `identity.key` on an empty home.

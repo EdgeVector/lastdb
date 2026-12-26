@@ -6,6 +6,7 @@ import LastDBUniFFI
 public enum LastDBError: Error, LocalizedError, Equatable, Sendable {
     case invalidSeedLength(Int)
     case missingSeed
+    case seedConflict
     case keychain(String)
     case storage(String)
 
@@ -15,6 +16,8 @@ public enum LastDBError: Error, LocalizedError, Equatable, Sendable {
             return "Node seed must be 32 bytes, got \(count)"
         case .missingSeed:
             return "No node seed is available in the configured seed store"
+        case .seedConflict:
+            return "The seed store already contains a different node seed"
         case let .keychain(message):
             return "Keychain: \(message)"
         case let .storage(message):

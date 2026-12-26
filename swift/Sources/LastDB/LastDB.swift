@@ -15,51 +15,23 @@ public final class LastDB: @unchecked Sendable {
     /// Seed store used for this session (Keychain by default).
     public let seedStore: any SeedStore
 
-    private init(node: Node, dataDirectory: URL, seedStore: any SeedStore) {
+    init(node: Node, dataDirectory: URL, seedStore: any SeedStore) {
         self.node = node
         self.dataDirectory = dataDirectory
         self.seedStore = seedStore
     }
 
     /// Open an embedded node with Keychain seed management and a sandbox path.
+    /// A new home gets a securely generated seed, stored in the configured seed store.
     public static func open(_ configuration: Configuration = Configuration()) throws -> LastDB {
-        let directory = try configuration.dataDirectory
-            ?? StoragePaths.defaultDataDirectory(appSubdirectory: configuration.appSubdirectory)
-        let path = directory.path
-        let store = configuration.seedStore
+        try Identity.open(configuration)
+    }
 
-        if let injected = configuration.seed {
-            guard injected.count == 32 else {
-                throw LastDBError.invalidSeedLength(injected.count)
-            }
-            if configuration.persistInjectedSeed {
-                try store.save(injected)
-            }
-            let node = try Node.openWithSeed(
-                dataDir: path,
-                relayUrl: configuration.relayURL,
-                seed: injected
-            )
-            return LastDB(node: node, dataDirectory: directory, seedStore: store)
-        }
-
-        if let stored = try store.load() {
-            guard stored.count == 32 else {
-                throw LastDBError.invalidSeedLength(stored.count)
-            }
-            let node = try Node.openWithSeed(
-                dataDir: path,
-                relayUrl: configuration.relayURL,
-                seed: stored
-            )
-            return LastDB(node: node, dataDirectory: directory, seedStore: store)
-        }
-
-        guard configuration.allowNewHomeWithoutSeed else {
-            throw LastDBError.missingSeed
-        }
-        let node = try Node.open(dataDir: path, relayUrl: configuration.relayURL)
-        return LastDB(node: node, dataDirectory: directory, seedStore: store)
+    /// Open an embedded node off the caller's actor.
+    public static func open(_ configuration: Configuration = Configuration()) async throws -> LastDB {
+        try await Task.detached(priority: .userInitiated) {
+            try Identity.open(configuration)
+        }.value
     }
 
     /// Persist a 32-byte seed (for example after pairing) and keep it for the next open.
