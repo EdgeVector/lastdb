@@ -97,7 +97,7 @@ impl Place {
 }
 
 /// True when `error`, of a turn of a database, is a read behind what the relay kept.
-pub(super) fn behind(error: &str) -> bool {
+pub(in crate::log_sync) fn behind(error: &str) -> bool {
     error.contains(BEHIND_THE_TRIM)
 }
 

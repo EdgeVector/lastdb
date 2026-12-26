@@ -210,11 +210,13 @@ pub(super) async fn fetch(
         let bytes = marker.size_bytes + files::ENVELOPE_OVERHEAD;
         // For every admitted writer check the relay binding and length here.
         // The explicit read checks the encrypted bytes, then the signed plaintext digest.
-        if let Err(error) = client
-            .check_attachment(&ctx.database_id, &sha256, bytes)
-            .await
-        {
-            return classify_fetch_error(ctx, client, cursor, header, error).await;
+        if !cursor.checked.contains(&(sha256.clone(), bytes)) {
+            if let Err(error) = client
+                .check_attachment(&ctx.database_id, &sha256, bytes)
+                .await
+            {
+                return classify_fetch_error(ctx, client, cursor, header, error).await;
+            }
         }
         super::super::attachment_links::defer(ctx, header, record, sha256, bytes).await?;
         return Ok(FetchedFile::Ready(None));

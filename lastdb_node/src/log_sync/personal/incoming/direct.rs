@@ -62,6 +62,7 @@ pub(in crate::log_sync::personal) async fn apply_direct_bundle(
         name,
         head,
         spooled: None,
+        checked: super::check_ahead::Checked::default(),
     };
     // Independent R2 files have no global ordering. A declaration may be in
     // a different stream's next file. Defer missing schemas without consuming

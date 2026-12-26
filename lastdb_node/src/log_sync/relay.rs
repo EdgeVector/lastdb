@@ -74,6 +74,8 @@ pub(super) struct RelayClient {
     pub(super) transfer: reqwest::Client,
     /// Presigned download client: [`relay_transfer::STALL_TIMEOUT`] per read, no idle pool.
     pub(super) download: reqwest::Client,
+    /// Presigned download client for log segments: many small blobs over kept connections.
+    pub(super) segments: reqwest::Client,
     /// The account of what this device put, for a client that syncs a home. A client that only
     /// reads has none.
     pub(super) usage: Option<super::usage::Ledger>,
@@ -105,7 +107,9 @@ impl RelayClient {
         let resolver = super::blob_transfer::dns_resolver(base);
         let transfer =
             relay_transfer::upload_client_with_resolver(Some(std::sync::Arc::clone(&resolver)))?;
-        let download = relay_transfer::download_client_with_resolver(Some(resolver))?;
+        let download =
+            relay_transfer::download_client_with_resolver(Some(std::sync::Arc::clone(&resolver)))?;
+        let segments = relay_transfer::small_download_client_with_resolver(Some(resolver))?;
         let host = relay_protocol::request_host(base)
             .ok_or_else(|| format!("relay url {base} names no http or https host"))?;
         Ok(Self {
@@ -117,6 +121,7 @@ impl RelayClient {
             http,
             transfer,
             download,
+            segments,
             usage: None,
             upgrades: Mutex::default(),
             permanent: Mutex::default(),

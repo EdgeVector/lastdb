@@ -79,9 +79,15 @@ impl RelayClient {
         let (url, headers) = self
             .presigned_get(database_id, blob_id, expect_size)
             .await?;
-        self.fetch_validated(&url, &headers, blob_id, expect_size, "blob download")
-            .await
-            .map_err(|failed| failed.message)
+        self.fetch_validated(
+            &self.download,
+            (&url, &headers),
+            blob_id,
+            expect_size,
+            "blob download",
+        )
+        .await
+        .map_err(|failed| failed.message)
     }
 
     /// Only a confirmed missing object permits the snapshot writer to rebuild
@@ -112,7 +118,13 @@ impl RelayClient {
         url_guard::validate_presigned_url(&self.base, &meta.url)?;
         let headers = url_guard::presigned_headers(&meta.headers, false)?;
         match self
-            .fetch_validated(&meta.url, &headers, blob_id, expected, "snapshot object")
+            .fetch_validated(
+                &self.download,
+                (&meta.url, &headers),
+                blob_id,
+                expected,
+                "snapshot object",
+            )
             .await
         {
             Ok(bytes) => Ok(Some(bytes)),
@@ -193,23 +205,29 @@ impl RelayClient {
     ) -> Result<Vec<u8>, LogReadError> {
         url_guard::validate_presigned_url(&self.base, url)?;
         let headers = url_guard::presigned_headers(headers, false)?;
-        self.fetch_validated(url, &headers, blob_id, size, "log segment download")
-            .await
-            .map_err(|failed| match failed.status {
-                Some(reqwest::StatusCode::NOT_FOUND) => LogReadError::Missing {
-                    through: None,
-                    message: failed.message,
-                },
-                _ => failed.message.into(),
-            })
+        self.fetch_validated(
+            &self.segments,
+            (url, &headers),
+            blob_id,
+            size,
+            "log segment download",
+        )
+        .await
+        .map_err(|failed| match failed.status {
+            Some(reqwest::StatusCode::NOT_FOUND) => LogReadError::Missing {
+                through: None,
+                message: failed.message,
+            },
+            _ => failed.message.into(),
+        })
     }
 
     /// The whole blob in memory, at most `relay_transfer::MAX_MEMORY_BLOB_BYTES`. The downloader
     /// refuses a redirect and an answer from another URL than the one `url_guard` accepted.
     async fn fetch_validated(
         &self,
-        url: &str,
-        headers: &[(HeaderName, HeaderValue)],
+        client: &reqwest::Client,
+        (url, headers): (&str, &[(HeaderName, HeaderValue)]),
         blob_id: &str,
         size: u64,
         label: &str,
@@ -221,7 +239,7 @@ impl RelayClient {
             size,
             label,
         };
-        relay_transfer::get_presigned_bytes(&self.download, &blob, &warn_again)
+        relay_transfer::get_presigned_bytes(client, &blob, &warn_again)
             .await
             .map(|(bytes, _)| bytes)
     }

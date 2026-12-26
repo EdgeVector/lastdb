@@ -13,10 +13,10 @@ use futures::{FutureExt, StreamExt};
 
 use super::{append_counts, CallError, RelayClient, BEHIND_THE_TRIM};
 
-/// Segments of one page fetched at once. Each fetch opens a fresh connection to the store, so a
-/// page of one-entry segments fetched one after another costs a round trip and a handshake per
-/// entry; a sweep that reads the entries after an old snapshot reads thousands of them.
-const SEGMENT_FETCHES: usize = 8;
+/// Segments of one page fetched at once. A page can hold one segment for each entry, and a reader
+/// after an old snapshot reads thousands of them, so the time of a read is the round trips it
+/// waits for one after another. The connections are kept from one segment to the next.
+const SEGMENT_FETCHES: usize = relay_transfer::SMALL_DOWNLOADS;
 
 /// A gap on a log read must be distinguished from failures of unrelated blobs or routes.
 #[derive(Debug)]

@@ -121,6 +121,34 @@ pub fn download_client_with_resolver(
         .map_err(|e| format!("blob download client: {e}"))
 }
 
+/// Connections to one store that [`small_download_client_with_resolver`] keeps open. A caller
+/// that fetches many small blobs has at most this many under way.
+pub const SMALL_DOWNLOADS: usize = 32;
+
+/// The client for many small presigned downloads. It keeps its connections open between blobs:
+/// with a new one for each, a blob of a few hundred bytes costs the TCP and TLS handshakes and
+/// almost nothing else. A download has no body, so a kept connection that the store closed is no
+/// danger to it: the request goes again. HTTP/1.1 only, so that a slow connection that is dropped
+/// is really closed and the blobs beside it do not share it.
+pub fn small_download_client_with_resolver(
+    resolver: Option<Arc<dyn reqwest::dns::Resolve>>,
+) -> Result<reqwest::Client, String> {
+    // trace-egress: public — presigned blob URLs; the signed headers go only to the relay.
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(STALL_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .http1_only()
+        .pool_idle_timeout(Duration::from_secs(30))
+        .pool_max_idle_per_host(SMALL_DOWNLOADS);
+    if let Some(resolver) = resolver {
+        builder = builder.dns_resolver(Arc::new(DynResolver(resolver)));
+    }
+    builder
+        .build()
+        .map_err(|e| format!("small blob download client: {e}"))
+}
+
 /// The error with its causes (`source` chain), since reqwest alone says "error sending request",
 /// and the place: scheme, host and path of the URL. A presigned URL carries its signature and
 /// credential in the query, so the query is never printed.
