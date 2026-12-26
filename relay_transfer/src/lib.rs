@@ -107,22 +107,27 @@ pub fn download_client() -> Result<reqwest::Client, String> {
 pub fn download_client_with_resolver(
     resolver: Option<Arc<dyn reqwest::dns::Resolve>>,
 ) -> Result<reqwest::Client, String> {
-    // trace-egress: public — presigned blob URLs; the signed headers go only to the relay.
-    let mut builder = reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .read_timeout(STALL_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .pool_max_idle_per_host(0);
-    if let Some(resolver) = resolver {
-        builder = builder.dns_resolver(Arc::new(DynResolver(resolver)));
-    }
-    builder
+    download_builder(resolver)
+        .pool_max_idle_per_host(0)
         .build()
         .map_err(|e| format!("blob download client: {e}"))
 }
 
-/// Connections to one store that [`small_download_client_with_resolver`] keeps open. A caller
-/// that fetches many small blobs has at most this many under way.
+/// What every presigned download client has: the timeouts, no redirects, and the resolver.
+fn download_builder(resolver: Option<Arc<dyn reqwest::dns::Resolve>>) -> reqwest::ClientBuilder {
+    // trace-egress: public — presigned blob URLs; the signed headers go only to the relay.
+    let builder = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(STALL_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none());
+    match resolver {
+        Some(resolver) => builder.dns_resolver(Arc::new(DynResolver(resolver))),
+        None => builder,
+    }
+}
+
+/// Connections to one store that [`small_download_client_with_resolver`] keeps open between
+/// blobs, and the blobs that one reader of a log fetches at once.
 pub const SMALL_DOWNLOADS: usize = 32;
 
 /// The client for many small presigned downloads. It keeps its connections open between blobs:
@@ -133,18 +138,10 @@ pub const SMALL_DOWNLOADS: usize = 32;
 pub fn small_download_client_with_resolver(
     resolver: Option<Arc<dyn reqwest::dns::Resolve>>,
 ) -> Result<reqwest::Client, String> {
-    // trace-egress: public — presigned blob URLs; the signed headers go only to the relay.
-    let mut builder = reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .read_timeout(STALL_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
+    download_builder(resolver)
         .http1_only()
         .pool_idle_timeout(Duration::from_secs(30))
-        .pool_max_idle_per_host(SMALL_DOWNLOADS);
-    if let Some(resolver) = resolver {
-        builder = builder.dns_resolver(Arc::new(DynResolver(resolver)));
-    }
-    builder
+        .pool_max_idle_per_host(SMALL_DOWNLOADS)
         .build()
         .map_err(|e| format!("small blob download client: {e}"))
 }
