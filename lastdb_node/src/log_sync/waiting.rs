@@ -122,6 +122,7 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
             folder: &folder,
             entry: retry_entry,
             own_join: snapshot || fresh_join,
+            resumed,
         };
         return fail_or_retry_join(host, &client, cleanup, error).await;
     }
@@ -139,6 +140,8 @@ struct JoinCleanup<'a> {
     entry: crate::host::databases::Entry,
     /// The store came from this join and holds nothing else.
     own_join: bool,
+    /// This try went on from what an earlier one kept.
+    resumed: bool,
 }
 
 async fn fail_or_retry_join(
@@ -161,7 +164,10 @@ async fn fail_or_retry_join(
     }
     // A read that failed on the way (a lost connection) keeps what it applied. A store behind
     // what the relay kept cannot read on: the next try starts from the newest snapshot.
-    let keep = retryable && !personal::behind(&message);
+    let keep = retryable
+        && !personal::behind(&message)
+        && (!cleanup.own_join
+            || personal::keep_unfinished(host, cleanup.database_id, &message).is_ok());
     if cleanup.own_join {
         if keep {
             unfinished().insert((host.home.clone(), cleanup.database_id.to_owned()));
@@ -169,7 +175,9 @@ async fn fail_or_retry_join(
             personal::abandon_join(host, cleanup.database_id, cleanup.folder);
         }
     }
-    if !retryable {
+    // What an earlier try kept could not go on, for example because the relay trimmed its log
+    // since. The kept store is gone, and one new join from the newest snapshot decides.
+    if !retryable && !cleanup.resumed {
         return Waited::Failed(message);
     }
     let clean = !cleanup.own_join

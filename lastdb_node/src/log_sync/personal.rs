@@ -106,7 +106,7 @@ mod verify;
 mod versions;
 
 pub use account::account_databases;
-pub(super) use catch_up::{abandon_join, behind, prepare_join, Asked};
+pub(super) use catch_up::{abandon_join, behind, keep_unfinished, prepare_join, Asked};
 pub(crate) use erase_database::erase_copy as erase_database_copy;
 pub(crate) use permission::{held, write_path, WritePath};
 pub use restore::{restore_databases, RestoreReport};
