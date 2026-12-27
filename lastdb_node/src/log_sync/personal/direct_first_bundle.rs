@@ -3,11 +3,12 @@
 use cloud_log_storage::{StreamRegistry, FIRST_BUNDLE_INDEX};
 use mutation_log::EntryId;
 
-use super::direct_turn::{cursor_of, OwnerProgress};
+use super::direct_turn::OwnerProgress;
 use super::outgoing;
 use super::{engine, Ctx, SyncDatabase};
 use crate::host::databases::KeySource;
 use crate::host::Host;
+use crate::log_sync::direct_r2::reader::cursor_of;
 
 /// Stage the first physical file from the native accepted spool of a disposable fixture.
 /// This uses the same bundler as the writer, but neither requests a lease nor retires the spool.

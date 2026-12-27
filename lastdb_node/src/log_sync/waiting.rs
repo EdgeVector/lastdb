@@ -52,23 +52,8 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
         };
     };
     #[cfg(feature = "direct-r2-dev")]
-    {
-        // Direct-R2 homes open Given+locator shares through member enroll
-        // (member write/submit or admit_reader). Classic homes open the same
-        // shape through the public any->read reader.
-        if host.direct_r2
-            && super::direct_r2::auto::unenrolled(&host.home)
-            && super::direct_r2::public::is_given_direct_r2(host, database_id)
-        {
-            return super::direct_r2::public::open_waiting(host, database_id).await;
-        } else if host.direct_r2 {
-            if let Some(waited) = super::direct_r2::member_enroll::try_open(host, database_id).await
-            {
-                return waited;
-            }
-        } else if super::direct_r2::public::drives(host, database_id) {
-            return super::direct_r2::public::open_waiting(host, database_id).await;
-        }
+    if let Some(waited) = super::direct_r2::share::open_waiting(host, &entry).await {
+        return waited;
     }
     let owner = entry.owner_hex(NodeKey::from_bytes(host.keypair.public_key_bytes()));
     let asked = match client_of(host, database_id) {

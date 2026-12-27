@@ -14,6 +14,7 @@ use mutation_log::{EntryId, NodeKey, SignerStream, SnapshotThrough, StreamId, CR
 use relay_protocol::{decode_hex32, MANIFEST_LIMIT};
 
 use super::snapshot_manifest::{self as native, Manifest};
+use crate::log_sync::direct_r2::reader::{snapshot, Source};
 use crate::log_sync::direct_r2::{lookup, DirectRead};
 
 pub(in crate::log_sync) mod bootstrap;
@@ -43,8 +44,7 @@ impl<'a> SnapshotScope<'a> {
         NodeKey::from_bytes(self.signer.verifying_key().to_bytes())
     }
 
-    fn require_format(&self, bytes: &[u8]) -> Result<(), String> {
-        let directory = lookup::is_directory(bytes);
+    fn require_format(&self, directory: bool) -> Result<(), String> {
         if *self.directory.get_or_init(|| directory) != directory {
             return Err("direct R2 inventory and database navigation formats disagree".into());
         }
@@ -66,7 +66,7 @@ impl<'a> SnapshotScope<'a> {
         else {
             return Ok(None);
         };
-        self.require_format(&raw.bytes)?;
+        self.require_format(lookup::is_directory(&raw.bytes))?;
         let inventory =
             lookup::inventory(&raw.bytes, &path, self.seed, &self.signer.verifying_key())?;
         Ok(Some(inventory))
@@ -105,7 +105,9 @@ pub(in crate::log_sync) struct SelectedSnapshot {
     pub(in crate::log_sync) latest_etag: Option<String>,
 }
 
-fn validate_native(manifest: &DirectSnapshotManifest) -> Result<(), String> {
+pub(in crate::log_sync) fn validate_native(
+    manifest: &DirectSnapshotManifest,
+) -> Result<(), String> {
     if manifest.files.len() > relay_protocol::MAX_MANIFEST_FILES {
         return Err("a direct R2 snapshot lists too many files".into());
     }
@@ -117,25 +119,34 @@ fn db_key(seed: &[u8; 32], id: &str) -> Result<impl std::ops::Deref<Target = [u8
     Ok(fold_db::crypto::unified::read_key(seed, &database))
 }
 
+/// Verify the signed creation a staged store holds, without any relay lookup.
+/// Use only after opening the staged native store, before it serves a request.
+pub(in crate::log_sync) async fn staged_creation(
+    store: &FoldDB,
+    database_id: &str,
+    owner: NodeKey,
+    creation_id: &str,
+) -> Result<mutation_log::SignedEntry, String> {
+    let id = mutation_log::DatabaseId::from_hex(database_id)
+        .map_err(|_| "invalid direct R2 database id")?;
+    let entry = super::cited::creation(store)
+        .await?
+        .ok_or("direct R2 staged store has no signed creation")?;
+    let verified = mutation_log::verify_creation(&id, &entry)
+        .map_err(|_| "direct R2 staged store has an invalid signed creation")?;
+    if verified.owner != owner || entry.id().to_hex() != creation_id {
+        return Err("direct R2 staged store belongs to another owner or creation".into());
+    }
+    Ok(entry)
+}
+
 impl SnapshotScope<'_> {
-    /// Verify the staged store's persisted signed creation, without any relay lookup.
-    /// Use only after opening the staged native store, before adoption or publication.
     pub(in crate::log_sync) async fn verify_staged_creation(
         &self,
         owned: &OwnedDatabase,
         store: &FoldDB,
     ) -> Result<mutation_log::SignedEntry, String> {
-        let id = mutation_log::DatabaseId::from_hex(&owned.database_id)
-            .map_err(|_| "invalid direct R2 database id")?;
-        let entry = super::cited::creation(store)
-            .await?
-            .ok_or("direct R2 staged store has no signed creation")?;
-        let verified = mutation_log::verify_creation(&id, &entry)
-            .map_err(|_| "direct R2 staged store has an invalid signed creation")?;
-        if verified.owner != self.owner() || entry.id().to_hex() != owned.creation_id {
-            return Err("direct R2 staged store does not belong to the recovered creation".into());
-        }
-        Ok(entry)
+        staged_creation(store, &owned.database_id, self.owner(), &owned.creation_id).await
     }
 
     /// Resolve signed metadata before touching the local store. Existing installations
@@ -146,19 +157,24 @@ impl SnapshotScope<'_> {
         owned: &OwnedDatabase,
         previous: Option<&LatestSnapshot>,
     ) -> Result<Option<SelectedSnapshot>, String> {
-        let id = &owned.database_id;
-        let key = db_key(self.seed, id)?;
-        let path = ObjectKey::latest(&self.locator, id)?;
-        let crate::log_sync::direct_r2::Fetch::Found(raw) =
-            reader.get(&path, MANIFEST_LIMIT as usize).await?
+        let key = db_key(self.seed, &owned.database_id)?;
+        let source = Source {
+            read: reader,
+            locator: &self.locator,
+            key: &key,
+            attachment_relay: "",
+        };
+        let signer = self.signer.verifying_key();
+        let Some((selected, directory)) =
+            snapshot::select(&source, &owned.database_id, &signer).await?
         else {
             if previous.is_some() {
                 return Err("direct R2 latest disappeared after a verified selection".into());
             }
             return Ok(None);
         };
-        self.require_format(&raw.bytes)?;
-        let latest = lookup::latest(&raw.bytes, &path, &key, &self.signer.verifying_key())?;
+        self.require_format(directory)?;
+        let latest = &selected.latest;
         if latest.creation_id != owned.creation_id {
             return Err("direct R2 latest is not from the recovered database creation".into());
         }
@@ -166,46 +182,15 @@ impl SnapshotScope<'_> {
             latest.creation_id != prior.creation_id
                 || latest.generation != prior.generation
                 || latest.revision < prior.revision
-                || (latest.revision == prior.revision && latest != *prior)
+                || (latest.revision == prior.revision && latest != prior)
         }) {
             return Err("direct R2 latest regressed, forked or changed generation".into());
         }
-        let max = usize::try_from(latest.manifest_bytes)
-            .ok()
-            .filter(|bytes| (*bytes as u64) <= MANIFEST_LIMIT)
-            .ok_or("direct R2 latest names an oversized manifest")?;
-        let path = ObjectKey::snapshot_manifest(
-            &self.locator,
-            id,
-            &latest.generation,
-            &latest.manifest_id,
-        )?;
-        let crate::log_sync::direct_r2::Fetch::Found(data) = reader.get(&path, max).await? else {
-            return Err("direct R2 latest names a missing manifest".into());
-        };
-        latest.verify_manifest_bytes(&data.bytes)?;
-        let manifest: DirectSnapshotManifest = self.read_metadata(&path, &key, &data.bytes)?;
-        latest.verify_manifest_identity(&manifest)?;
-        validate_native(&manifest)?;
-        let streams = ObjectKey::streams(&self.locator, id)?;
-        let crate::log_sync::direct_r2::Fetch::Found(data) =
-            reader.get(&streams, MANIFEST_LIMIT as usize).await?
-        else {
-            return Err("direct R2 snapshot has no signed stream registry".into());
-        };
-        self.require_format(&data.bytes)?;
-        let roster = lookup::roster(&data.bytes, &streams, &key, &self.signer.verifying_key())?;
-        check_roster(&manifest, &roster, self.owner())?;
-        Ok(Some(SelectedSnapshot {
-            latest,
-            manifest,
-            roster,
-            latest_etag: raw.etag,
-        }))
+        Ok(Some(selected))
     }
 }
 
-fn check_roster(
+pub(in crate::log_sync) fn check_roster(
     manifest: &DirectSnapshotManifest,
     roster: &StreamRegistry,
     owner: NodeKey,
@@ -222,7 +207,7 @@ fn check_roster(
     if roster.revision == manifest.roster_revision {
         return manifest.validate_capture(roster);
     }
-    // Later registration is allowed, but the owner-only milestone never forgets a registered stream.
+    // A writer can register after the snapshot. None ever leaves the list.
     let mut at_cut = roster.clone();
     at_cut.revision = manifest.roster_revision;
     at_cut.streams.retain(|stream| {
@@ -257,7 +242,13 @@ pub(in crate::log_sync) fn native_positions(
     let mut positions = Vec::new();
     for cursor in &manifest.cursors {
         let stream = StreamId::from_hex(&cursor.stream).map_err(|_| "invalid direct R2 stream")?;
-        let name = format!("{owner_hex}:{}", cursor.stream);
+        let signer = roster
+            .streams
+            .iter()
+            .find(|row| row.stream == cursor.stream)
+            .map(|row| row.signer.as_str())
+            .ok_or("direct R2 snapshot names an unregistered stream")?;
+        let name = format!("{signer}:{}", cursor.stream);
         let held = rows.get(name.as_str());
         let Some(hash) = &cursor.last_entry_id else {
             if held.is_some() {
@@ -276,7 +267,7 @@ pub(in crate::log_sync) fn native_positions(
         positions.push(SnapshotThrough::new(
             owner,
             SignerStream {
-                signer: owner,
+                signer: NodeKey::from_hex(signer).map_err(|_| "invalid direct R2 signer")?,
                 stream,
             },
             seq,

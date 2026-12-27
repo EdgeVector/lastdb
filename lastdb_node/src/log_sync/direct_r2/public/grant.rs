@@ -13,7 +13,9 @@ use crate::log_sync::personal::cited;
 ///
 /// # Errors
 /// Refuses a missing grant book or a database that is not publicly readable now.
-pub(super) async fn require_public_read(store: &FoldDB) -> Result<(), String> {
+pub(in crate::log_sync::direct_r2) async fn require_public_read(
+    store: &FoldDB,
+) -> Result<(), String> {
     let book = cited::grant_book(store).await?;
     let now = now_ms();
     let public = book.state().rows().any(|(grantee, role, until)| {

@@ -1,21 +1,47 @@
 //! Admit and register an accepted share's writer stream for direct-R2 sync.
 
+use app_identity_crypto::SigningKey;
 use cloud_log_storage::{BundleKind, RegisteredStream};
 use fold_db::fold_db_core::FoldDB;
 use mutation_log::DatabaseId;
 
-use super::DevDriver;
-use crate::host::owned::ReadKey;
+use super::share::{is_given_direct_r2, DirectLink};
+use super::{paths, DevDriver, DevDriverConfig, DevSchedule, DirectRead, DirectWriter};
 use crate::host::Host;
 use crate::log_sync::personal;
-use crate::share_link::OpenedLink;
+
+/// Build a member driver for an already-open received database.
+pub(super) async fn open(
+    host: &Host,
+    relay: &str,
+    id: &str,
+    personal: &str,
+    signing_key: &SigningKey,
+) -> Result<DevDriver, String> {
+    let link = DirectLink::from_registry(host, id)?;
+    paths::ensure_dir(&host.home, id, personal)?;
+    let paths = paths::journals(&host.home, id, personal);
+    if !paths.cursor_file.is_file() {
+        return Err("direct R2 shared database has no progress journal".into());
+    }
+    let mut driver = DevDriver::open(DevDriverConfig {
+        database_id: id.to_owned(),
+        read: DirectRead::new(&super::dev_read_origin()?)?,
+        write: DirectWriter::for_owner_locator(relay, signing_key.clone(), link.locator.clone())?,
+        attachment_relay: relay.to_owned(),
+        paths,
+        schedule: DevSchedule::default(),
+        signing_key: signing_key.clone(),
+        content_key: *link.content_key,
+        owner_verify: Some(link.owner),
+        shared: true,
+    })?;
+    admit(host, &mut driver, &link).await?;
+    Ok(driver)
+}
 
 /// Resume or announce this device's stream for a shared direct-R2 database.
-pub(super) async fn admit(
-    host: &Host,
-    driver: &mut DevDriver,
-    opened: &OpenedLink,
-) -> Result<(), String> {
+async fn admit(host: &Host, driver: &mut DevDriver, link: &DirectLink) -> Result<(), String> {
     let id = driver.database_id().to_owned();
     let database = host
         .databases
@@ -31,7 +57,7 @@ pub(super) async fn admit(
     let db = DatabaseId::from_hex(&id).map_err(|_| "invalid database id")?;
     let verified = mutation_log::verify_creation(&db, &creation)
         .map_err(|_| "direct R2 shared creation is invalid")?;
-    if verified.owner.to_hex() != opened.owner_hex() {
+    if verified.owner != link.owner_node() {
         return Err("direct R2 shared creation names another owner".into());
     }
     register_if_granted(host, driver, &id, &database.store).await
@@ -55,19 +81,11 @@ pub(super) async fn promote(host: &Host, driver: &mut DevDriver) -> Result<bool,
     if !held.write && !held.propose {
         return Ok(false);
     }
-    let ReadKey::Given { link, .. } = host
-        .owned
-        .row_of(&id)
-        .ok_or("direct R2 shared database is not registered")?
-        .read_key
-    else {
-        return Ok(false);
-    };
-    let opened = crate::share_link::open(&link).map_err(|_| "invalid direct R2 share link")?;
-    if !opened.is_direct_r2() {
+    if !is_given_direct_r2(host, &id) {
         return Ok(false);
     }
-    admit(host, driver, &opened).await?;
+    let link = DirectLink::from_registry(host, &id)?;
+    admit(host, driver, &link).await?;
     Ok(driver.has_writer())
 }
 

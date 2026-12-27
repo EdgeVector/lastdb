@@ -4,16 +4,15 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use cloud_log_storage::{owner_locator, LatestSnapshot, OwnedDatabase, SnapshotCursor};
+use cloud_log_storage::{owner_locator, LatestSnapshot, OwnedDatabase};
 use lastdb_api::cli::cloud::{CloudRestoredDatabase, CloudRestoredSnapshot};
 use lastdb_cloud_api::scalar::AccountId;
 use mutation_log::DatabaseId;
 
-use super::tail::{self, DevRestoredTail};
-use super::{
-    adopt, progress_of, verify_identity_file, DevRestoredBase, SelectedSnapshot, SnapshotScope,
-};
+use super::tail::{self, Counts, DevRestoredTail};
+use super::{adopt, verify_identity_file, DevRestoredBase, SelectedSnapshot, SnapshotScope};
 use crate::host::{owned, Host};
+use crate::log_sync::direct_r2::reader::snapshot;
 use crate::log_sync::direct_r2::{dev_read_origin, DirectRead, NavigationCache};
 use crate::log_sync::personal::restore;
 
@@ -137,10 +136,10 @@ async fn replay_owned(
             database: DatabaseId::from_hex(&owned_db.database_id)
                 .map_err(|_| "invalid direct R2 database id")?,
             snapshot_revision: selected.latest.revision,
-            progress: progress_of(selected)?,
+            progress: snapshot::progress(&selected.roster, &selected.manifest.cursors),
             roster: selected.roster.clone(),
         };
-        let counts = discover(host, &mut base, reader, scope.seed).await?;
+        let counts = tail::replay(host, &mut base, reader, scope.seed).await?;
         replayed.push((base, counts));
     }
     Ok(replayed)
@@ -194,88 +193,6 @@ fn persist_progress(home: &Path, seed: &[u8; 32], base: &DevRestoredBase) -> Res
         dir.join("progress.json")
     };
     base.progress.persist(&path)
-}
-
-#[derive(Default)]
-struct Counts {
-    files: u64,
-    entries: u64,
-    through: u64,
-    requests: u64,
-}
-
-async fn discover(
-    host: &Host,
-    base: &mut DevRestoredBase,
-    reader: &DirectRead,
-    seed: &[u8; 32],
-) -> Result<Counts, String> {
-    let ctx = tail::context(host, base).await?;
-    if base.roster.streams.is_empty()
-        || base.progress.streams.len() != base.roster.streams.len()
-        || base.progress.streams.contains_key(&ctx.device_hex)
-    {
-        return Err("invalid owner roster or reused recovery device stream".into());
-    }
-    let key = owned::content_encryption_key(seed, &base.database.to_hex())?;
-    let owner = owner_locator(seed);
-    let mut counts = Counts::default();
-    let mut stalled = false;
-    let mut blocked = BTreeMap::new();
-    let deadline = Instant::now() + Duration::from_secs(600);
-    loop {
-        let before = counts.files;
-        for stream in &base.roster.streams {
-            if Instant::now() >= deadline {
-                return Err("direct R2 restore did not reach a stable tail in time".into());
-            }
-            let held = base
-                .progress
-                .streams
-                .get_mut(&stream.stream)
-                .ok_or("direct R2 restore cursor missing")?;
-            let cursor = tail::cursor_for(&ctx, stream, held)?;
-            counts.requests += 1;
-            let Some(file) = reader
-                .poll_bundle(&owner, &base.roster.generation, &key, cursor)
-                .await?
-            else {
-                if blocked.contains_key(&stream.stream) {
-                    return Err("a blocked direct R2 file disappeared during recovery".into());
-                }
-                continue;
-            };
-            let end = SnapshotCursor::after_applied_bundle(&file);
-            if blocked
-                .remove(&stream.stream)
-                .is_some_and(|prior| prior != end)
-            {
-                return Err("a blocked direct R2 file changed during recovery".into());
-            }
-            let Some(next) = tail::apply_file(&ctx, &file).await? else {
-                blocked.insert(stream.stream.clone(), end);
-                continue;
-            };
-            counts.entries = counts
-                .entries
-                .checked_add(file.entries.len() as u64)
-                .ok_or("direct R2 replay count overflow")?;
-            counts.through = counts.through.max(next.next_mutation_seq - 1);
-            counts.files += 1;
-            *held = next;
-        }
-        if counts.files == before {
-            if blocked.is_empty() {
-                break;
-            }
-            if stalled {
-                return Err("direct R2 restore cannot resolve a blocked mutation".into());
-            }
-        }
-        stalled = counts.files == before;
-    }
-    tail::verify_native_end(&ctx, &base.roster, &base.progress).await?;
-    Ok(counts)
 }
 
 async fn confirm_one(

@@ -1,18 +1,16 @@
 //! One read-only sync turn for a public direct-R2 share.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cloud_log_storage::{SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX};
+use cloud_log_storage::StreamRegistry;
 
-use super::apply;
-use super::grant;
-use super::link::PublicLink;
-use super::select;
+use super::grant::require_public_read;
 use crate::host::databases::KeySource;
 use crate::host::Host;
+use crate::log_sync::direct_r2::reader::{self, snapshot, StreamOutcome, Until};
+use crate::log_sync::direct_r2::share::DirectLink;
 use crate::log_sync::direct_r2::{
     dev_read_origin, paths, DirectRead, NavigationCache, OwnerProgress,
 };
@@ -38,7 +36,7 @@ pub(in crate::log_sync) async fn step(
     host: &Host,
     database_id: &str,
 ) -> Result<TurnResult, String> {
-    let link = PublicLink::from_registry(host, database_id)?;
+    let link = DirectLink::from_registry(host, database_id)?;
     let lock = turn_lock(&host.home, database_id);
     let _guard = lock.lock().await;
     let database = host
@@ -62,92 +60,60 @@ pub(in crate::log_sync) async fn step(
     let personal = host.owned.default_id();
     paths::ensure_dir(&host.home, database_id, personal)?;
     let cursor_file = paths::journals(&host.home, database_id, personal).cursor_file;
-    let mut progress = load_or_seed(&cursor_file, &ctx)?;
-    let origin = dev_read_origin()?;
-    let read = DirectRead::new(&origin)?;
-    let roster = refresh_roster(&read, &link, &mut progress, &cursor_file).await?;
+    let read = DirectRead::new(&dev_read_origin()?)?;
+    let mut progress = load_or_start(&cursor_file, &ctx, &link, &read).await?;
+    let roster = refresh_roster(&read, &link, &progress, &cursor_file).await?;
     // Catch up first so an expired local grant can pick up a renewal, then
     // require the resulting book before treating the turn as authorized.
-    let mut catch =
-        apply::catch_up_streams(&ctx, &link, &read, &roster, &mut progress, &cursor_file).await?;
-    if grant::require_public_read(&ctx.store).await.is_err() {
-        catch_up_until_public(&link, &ctx, &mut progress, &cursor_file).await?;
-        catch.received = true;
+    let source = link.source(&read);
+    let results =
+        reader::read_pass(&ctx, &source, &roster, &mut progress, Some(&cursor_file)).await?;
+    let mut received = results
+        .iter()
+        .any(|(_, state)| *state == StreamOutcome::Advanced);
+    if require_public_read(&ctx.store).await.is_err() {
+        catch_up_until_public(&ctx, &link, &read, &mut progress, &cursor_file).await?;
+        received = true;
     }
     Ok(TurnResult {
         outcome: TurnOutcome {
-            received: catch.received,
+            received,
             shared: true,
             ..TurnOutcome::default()
         },
     })
 }
 
-/// Catch up available bundles for a held join until the public grant is
-/// in force or the reader is idle.
+/// Read on until the public grant is in force or no writer has a further file.
 ///
 /// # Errors
 /// Transport failures, or the grant still missing after the available tail.
-pub(super) async fn catch_up_until_public(
-    link: &PublicLink,
+pub(in crate::log_sync::direct_r2) async fn catch_up_until_public(
     ctx: &Ctx<'_>,
+    link: &DirectLink,
+    read: &DirectRead,
     progress: &mut OwnerProgress,
     cursor_file: &Path,
 ) -> Result<(), String> {
-    if grant::require_public_read(&ctx.store).await.is_ok() {
-        return Ok(());
+    let source = link.source(read);
+    // A blocked file can depend on a writer that registered after the first look.
+    for _ in 0..2 {
+        let roster = refresh_roster(read, link, progress, cursor_file).await?;
+        let journal = Some(cursor_file);
+        let end = reader::catch_up(ctx, &source, &roster, progress, journal, Until::PublicRead);
+        if !end.await?.blocked {
+            break;
+        }
     }
-    let origin = dev_read_origin()?;
-    let read = DirectRead::new(&origin)?;
-    let mut stalled = 0u8;
-    for _ in 0..64 {
-        let roster = refresh_roster(&read, link, progress, cursor_file).await?;
-        let catch =
-            apply::catch_up_streams(ctx, link, &read, &roster, progress, cursor_file).await?;
-        if grant::require_public_read(&ctx.store).await.is_ok() {
-            return Ok(());
-        }
-        if catch.received {
-            stalled = 0;
-            continue;
-        }
-        if catch.blocked {
-            stalled = stalled.saturating_add(1);
-            if stalled < 2 {
-                continue;
-            }
-        }
-        break;
-    }
-    grant::require_public_read(&ctx.store).await
+    require_public_read(&ctx.store).await
 }
 
 async fn refresh_roster(
     read: &DirectRead,
-    link: &PublicLink,
-    progress: &mut OwnerProgress,
+    link: &DirectLink,
+    progress: &OwnerProgress,
     cursor_file: &Path,
 ) -> Result<StreamRegistry, String> {
-    if progress.generation.is_empty() {
-        let roster = select::roster(read, link).await?;
-        if roster.creation_id != progress.creation_id {
-            return Err("direct R2 public roster creation disagrees with local progress".into());
-        }
-        progress.generation = roster.generation.clone();
-        for stream in &roster.streams {
-            progress
-                .streams
-                .entry(stream.stream.clone())
-                .or_insert_with(|| SnapshotCursor {
-                    stream: stream.stream.clone(),
-                    next_bundle_index: FIRST_BUNDLE_INDEX,
-                    next_mutation_seq: stream.first_mutation_seq,
-                    last_entry_id: None,
-                });
-        }
-        progress.persist(cursor_file)?;
-        return Ok(roster);
-    }
     let mut navigation = NavigationCache::new(
         link.locator.clone(),
         link.database_id.clone(),
@@ -159,30 +125,30 @@ async fn refresh_roster(
     navigation
         .refresh(read, &link.content_key, &link.owner, true)
         .await?;
-    let held = navigation
+    navigation
         .current()
-        .ok_or("direct R2 public navigation has no verified roster")?;
-    for stream in &held.roster.streams {
-        progress
-            .streams
-            .entry(stream.stream.clone())
-            .or_insert_with(|| SnapshotCursor {
-                stream: stream.stream.clone(),
-                next_bundle_index: FIRST_BUNDLE_INDEX,
-                next_mutation_seq: stream.first_mutation_seq,
-                last_entry_id: None,
-            });
-    }
-    Ok(held.roster.clone())
+        .map(|held| held.roster.clone())
+        .ok_or_else(|| "direct R2 public navigation has no verified roster".into())
 }
 
-fn load_or_seed(path: &Path, ctx: &Ctx<'_>) -> Result<OwnerProgress, String> {
+/// The saved position, or the first file of every writer for a store that came from a relay.
+async fn load_or_start(
+    path: &Path,
+    ctx: &Ctx<'_>,
+    link: &DirectLink,
+    read: &DirectRead,
+) -> Result<OwnerProgress, String> {
     if path.exists() {
-        return OwnerProgress::load(path);
+        let held = OwnerProgress::load(path)?;
+        if !held.generation.is_empty() {
+            return Ok(held);
+        }
     }
-    Ok(OwnerProgress {
-        creation_id: ctx.creation_entry_id.to_hex(),
-        generation: String::new(),
-        streams: BTreeMap::new(),
-    })
+    let (roster, _) = snapshot::roster(&link.source(read), &link.database_id, &link.owner).await?;
+    if roster.creation_id != ctx.creation_entry_id.to_hex() {
+        return Err("direct R2 public roster belongs to another creation".into());
+    }
+    let progress = snapshot::progress(&roster, &[]);
+    progress.persist(path)?;
+    Ok(progress)
 }
