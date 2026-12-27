@@ -5,21 +5,18 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cloud_log_storage::{BundleCursor, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX};
-use mutation_log::{EntryId, NodeKey, StreamId};
+use cloud_log_storage::{SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX};
 
+use super::apply;
 use super::grant;
 use super::link::PublicLink;
 use super::select;
 use crate::host::databases::KeySource;
 use crate::host::Host;
-use crate::log_sync::direct_r2::metrics::{record, Event};
 use crate::log_sync::direct_r2::{
     dev_read_origin, paths, DirectRead, NavigationCache, OwnerProgress,
 };
-use crate::log_sync::personal::incoming;
 use crate::log_sync::personal::{held_creation, turn_lock, Ctx, SyncDatabase, TurnOutcome};
-use crate::log_sync::relay::RelayClient;
 
 const METADATA: Duration = Duration::from_secs(10 * 60);
 
@@ -30,8 +27,13 @@ pub(in crate::log_sync) struct TurnResult {
 
 /// Run one bounded read-only turn. Never enrolls or writes to R2.
 ///
+/// Owner streams are caught up before the public-grant check so an offline
+/// replica can pick up a renewed `any -> read` grant. App reads still go
+/// through admission on the folded grant book.
+///
 /// # Errors
-/// Refuses inconsistent local state, missing public grant, or unverified data.
+/// Refuses inconsistent local state, missing public grant after catch-up, or
+/// unverified data.
 pub(in crate::log_sync) async fn step(
     host: &Host,
     database_id: &str,
@@ -57,7 +59,6 @@ pub(in crate::log_sync) async fn step(
     if ctx.owner_hex != link.owner_hex {
         return Err("direct R2 public turn owner disagrees with the share link".into());
     }
-    grant::require_public_read(&ctx.store).await?;
     let personal = host.owned.default_id();
     paths::ensure_dir(&host.home, database_id, personal)?;
     let cursor_file = paths::journals(&host.home, database_id, personal).cursor_file;
@@ -65,40 +66,59 @@ pub(in crate::log_sync) async fn step(
     let origin = dev_read_origin()?;
     let read = DirectRead::new(&origin)?;
     let roster = refresh_roster(&read, &link, &mut progress, &cursor_file).await?;
-    let client = RelayClient::for_host(host, &link.attachment_relay)?;
-    let mut received = false;
-    for stream in &roster.streams {
-        if stream.signer != link.owner_hex {
-            continue;
-        }
-        let cursor = cursor_of(&ctx, &progress, stream)?;
-        let Some(file) = read
-            .poll_bundle(&link.locator, &roster.generation, &link.content_key, cursor)
-            .await?
-        else {
-            continue;
-        };
-        match incoming::direct::apply_direct_bundle(&ctx, &client, &file).await? {
-            Some(next) => {
-                save_progress(&mut progress, &cursor_file, next)?;
-                record(Event::Applied);
-                received = true;
-            }
-            None => {
-                return Err(
-                    "direct R2 public replay blocked with the file cursor preserved".into(),
-                );
-            }
-        }
+    // Catch up first so an expired local grant can pick up a renewal, then
+    // require the resulting book before treating the turn as authorized.
+    let mut catch =
+        apply::catch_up_owner(&ctx, &link, &read, &roster, &mut progress, &cursor_file).await?;
+    if grant::require_public_read(&ctx.store).await.is_err() {
+        catch_up_until_public(&link, &ctx, &mut progress, &cursor_file).await?;
+        catch.received = true;
     }
-    grant::require_public_read(&ctx.store).await?;
     Ok(TurnResult {
         outcome: TurnOutcome {
-            received,
+            received: catch.received,
             shared: true,
             ..TurnOutcome::default()
         },
     })
+}
+
+/// Catch up available owner bundles for a held join until the public grant is
+/// in force or the reader is idle.
+///
+/// # Errors
+/// Transport failures, or the grant still missing after the available tail.
+pub(super) async fn catch_up_until_public(
+    link: &PublicLink,
+    ctx: &Ctx<'_>,
+    progress: &mut OwnerProgress,
+    cursor_file: &Path,
+) -> Result<(), String> {
+    if grant::require_public_read(&ctx.store).await.is_ok() {
+        return Ok(());
+    }
+    let origin = dev_read_origin()?;
+    let read = DirectRead::new(&origin)?;
+    let mut stalled = 0u8;
+    for _ in 0..64 {
+        let roster = refresh_roster(&read, link, progress, cursor_file).await?;
+        let catch = apply::catch_up_owner(ctx, link, &read, &roster, progress, cursor_file).await?;
+        if grant::require_public_read(&ctx.store).await.is_ok() {
+            return Ok(());
+        }
+        if catch.received {
+            stalled = 0;
+            continue;
+        }
+        if catch.blocked {
+            stalled = stalled.saturating_add(1);
+            if stalled < 2 {
+                continue;
+            }
+        }
+        break;
+    }
+    grant::require_public_read(&ctx.store).await
 }
 
 async fn refresh_roster(
@@ -164,61 +184,4 @@ fn load_or_seed(path: &Path, ctx: &Ctx<'_>) -> Result<OwnerProgress, String> {
         generation: String::new(),
         streams: BTreeMap::new(),
     })
-}
-
-fn cursor_of(
-    ctx: &Ctx<'_>,
-    progress: &OwnerProgress,
-    stream: &cloud_log_storage::RegisteredStream,
-) -> Result<BundleCursor, String> {
-    if stream.signer != ctx.owner_hex {
-        return Err("direct R2 public roster has another signer".into());
-    }
-    let signer = NodeKey::from_hex(&stream.signer).map_err(|_| "bad direct R2 signer")?;
-    let stream_id = StreamId::from_hex(&stream.stream).map_err(|_| "bad direct R2 stream")?;
-    let (file, mutation, previous) = match progress.streams.get(&stream.stream) {
-        Some(held) if held.stream == stream.stream => (
-            held.next_bundle_index,
-            held.next_mutation_seq,
-            match &held.last_entry_id {
-                Some(id) => EntryId::from_hex(id).map_err(|_| "bad direct R2 saved predecessor")?,
-                None => EntryId::from_bytes([0; 32]),
-            },
-        ),
-        Some(_) => return Err("direct R2 saved cursor names the wrong stream".into()),
-        None => (
-            FIRST_BUNDLE_INDEX,
-            stream.first_mutation_seq,
-            EntryId::from_bytes([0; 32]),
-        ),
-    };
-    Ok(BundleCursor {
-        database: ctx.database,
-        signer,
-        stream: stream_id,
-        next_bundle_index: file,
-        next_mutation_seq: mutation,
-        previous,
-    })
-}
-
-fn save_progress(
-    progress: &mut OwnerProgress,
-    path: &Path,
-    next: BundleCursor,
-) -> Result<(), String> {
-    let mut updated = progress.clone();
-    let stream = next.stream.to_hex();
-    updated.streams.insert(
-        stream.clone(),
-        SnapshotCursor {
-            stream,
-            next_bundle_index: next.next_bundle_index,
-            next_mutation_seq: next.next_mutation_seq,
-            last_entry_id: Some(next.previous.to_hex()),
-        },
-    );
-    updated.persist(path)?;
-    *progress = updated;
-    Ok(())
 }

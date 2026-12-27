@@ -5,6 +5,7 @@
 //! still use the ShareLink relay. Never constructs [`super::DirectWriter`] or
 //! calls `/relay/v5/log/put`.
 
+mod apply;
 mod grant;
 mod join;
 mod link;

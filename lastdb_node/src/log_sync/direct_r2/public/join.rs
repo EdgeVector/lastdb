@@ -9,9 +9,8 @@ use cloud_log_storage::{SnapshotCursor, FIRST_BUNDLE_INDEX};
 use fold_db::storage::disk_pack::LAYOUT_FILE;
 use mutation_log::verify_creation;
 
-use super::grant;
 use super::link::PublicLink;
-use super::{select, stage};
+use super::{select, stage, turn};
 use crate::host::databases::Entry;
 use crate::host::Host;
 use crate::log_sync::direct_r2::{dev_read_origin, paths, DirectRead, OwnerProgress};
@@ -83,16 +82,23 @@ async fn prepare(host: &Host, entry: &Entry, link: &PublicLink) -> Result<(), Jo
         host.databases.release(database_id);
         return Err(JoinFail::Failed(error));
     }
-    let finished = adopt(host, link, &selected).await;
-    if let Err(error) = finished {
-        if let Some(database) = host.databases.evict_held(database_id, error.clone()) {
-            let _ = database.store.shutdown().await;
+    match adopt(host, link, &selected).await {
+        Ok(()) => {
+            host.databases.release(database_id);
+            Ok(())
         }
-        let _ = std::fs::remove_dir_all(&entry.folder);
-        return Err(JoinFail::Failed(error));
+        Err(JoinFail::Waits(cause)) => {
+            requeue_waiting(host, entry, database_id, &cause).await;
+            Err(JoinFail::Waits(cause))
+        }
+        Err(JoinFail::Failed(error)) => {
+            if let Some(database) = host.databases.evict_held(database_id, error.clone()) {
+                let _ = database.store.shutdown().await;
+            }
+            let _ = std::fs::remove_dir_all(&entry.folder);
+            Err(JoinFail::Failed(error))
+        }
     }
-    host.databases.release(database_id);
-    Ok(())
 }
 
 async fn resume(host: &Host, entry: &Entry, link: &PublicLink) -> Result<(), JoinFail> {
@@ -105,6 +111,105 @@ async fn resume(host: &Host, entry: &Entry, link: &PublicLink) -> Result<(), Joi
         host.databases.release(database_id);
         return Err(JoinFail::Failed(error));
     }
+    match finish_held(host, link, database_id).await {
+        Ok(()) => {
+            host.databases.release(database_id);
+            Ok(())
+        }
+        Err(JoinFail::Waits(cause)) => {
+            requeue_waiting(host, entry, database_id, &cause).await;
+            Err(JoinFail::Waits(cause))
+        }
+        Err(JoinFail::Failed(error)) => {
+            if let Some(database) = host.databases.evict_held(database_id, error.clone()) {
+                let _ = database.store.shutdown().await;
+            }
+            Err(JoinFail::Failed(error))
+        }
+    }
+}
+
+async fn adopt(
+    host: &Host,
+    link: &PublicLink,
+    selected: &select::SelectedSnapshot,
+) -> Result<(), JoinFail> {
+    let database = host
+        .databases
+        .get(&link.database_id)
+        .ok_or_else(|| JoinFail::Failed("direct R2 public staged store is not open".into()))?;
+    let creation = cited::creation(&database.store)
+        .await
+        .map_err(JoinFail::Failed)?
+        .ok_or_else(|| {
+            JoinFail::Failed("direct R2 public staged store has no signed creation".into())
+        })?;
+    let verified = verify_creation(
+        &mutation_log::DatabaseId::from_hex(&link.database_id)
+            .map_err(|_| JoinFail::Failed("database id is not hex".into()))?,
+        &creation,
+    )
+    .map_err(|_| {
+        JoinFail::Failed("direct R2 public staged store has an invalid creation".into())
+    })?;
+    if verified.owner.to_hex() != link.owner_hex
+        || creation.id().to_hex() != selected.latest.creation_id
+    {
+        return Err(JoinFail::Failed(
+            "direct R2 public staged store does not belong to the link creation".into(),
+        ));
+    }
+    let runtime = database.store.db_ops().native_runtime();
+    let heads = runtime
+        .stream_head_rows()
+        .await
+        .map_err(|error| JoinFail::Failed(error.to_string()))?;
+    let positions = crate::log_sync::personal::direct_snapshot::native_positions(
+        &selected.manifest,
+        &selected.roster,
+        link.owner_node().map_err(JoinFail::Failed)?,
+        &heads,
+    )
+    .map_err(JoinFail::Failed)?;
+    let floor = positions
+        .iter()
+        .map(|position| position.time)
+        .max()
+        .unwrap_or(0)
+        .max(creation.header().time_ms);
+    runtime
+        .adopt_restored_snapshot(None)
+        .await
+        .map_err(|error| JoinFail::Failed(error.to_string()))?;
+    database
+        .store
+        .mutation_manager()
+        .seed_restored_author_clock(floor, None)
+        .await
+        .map_err(|error| JoinFail::Failed(error.to_string()))?;
+    database
+        .store
+        .schema_manager()
+        .recover_blocked_schemas()
+        .await
+        .map_err(|error| JoinFail::Failed(error.to_string()))?;
+    cited::keep_creation(&database.store, &creation)
+        .await
+        .map_err(JoinFail::Failed)?;
+    if let Some(author) = crate::database_author::of(&host.home, &link.database_id) {
+        author
+            .bind_creation_entry(&creation)
+            .map_err(JoinFail::Failed)?;
+    }
+    let progress = progress_of(selected).map_err(JoinFail::Failed)?;
+    persist_progress(host, &link.database_id, &progress).map_err(JoinFail::Failed)?;
+    let _ = held_creation(host, &database)
+        .await
+        .map_err(JoinFail::Failed)?;
+    finish_held(host, link, &link.database_id).await
+}
+
+async fn finish_held(host: &Host, link: &PublicLink, database_id: &str) -> Result<(), JoinFail> {
     let database = host
         .databases
         .get(database_id)
@@ -124,84 +229,25 @@ async fn resume(host: &Host, entry: &Entry, link: &PublicLink) -> Result<(), Joi
             "direct R2 public store creation does not name the link owner".into(),
         ));
     }
-    grant::require_public_read(&database.store)
+    ensure_progress(host, link, &creation.id().to_hex()).map_err(JoinFail::Failed)?;
+    let ctx = Ctx {
+        host,
+        target: Arc::new(SyncDatabase::of(host, &database, creation).map_err(JoinFail::Failed)?),
+    };
+    let personal = host.owned.default_id();
+    let cursor_file = paths::journals(&host.home, database_id, personal).cursor_file;
+    let mut progress = OwnerProgress::load(&cursor_file).map_err(JoinFail::Failed)?;
+    turn::catch_up_until_public(link, &ctx, &mut progress, &cursor_file)
         .await
         .map_err(JoinFail::Waits)?;
-    ensure_progress(host, link, &creation.id().to_hex()).map_err(JoinFail::Failed)?;
-    host.databases.release(database_id);
     Ok(())
 }
 
-async fn adopt(
-    host: &Host,
-    link: &PublicLink,
-    selected: &select::SelectedSnapshot,
-) -> Result<(), String> {
-    let database = host
-        .databases
-        .get(&link.database_id)
-        .ok_or("direct R2 public staged store is not open")?;
-    let creation = cited::creation(&database.store)
-        .await?
-        .ok_or("direct R2 public staged store has no signed creation")?;
-    let verified = verify_creation(
-        &mutation_log::DatabaseId::from_hex(&link.database_id)
-            .map_err(|_| "database id is not hex")?,
-        &creation,
-    )
-    .map_err(|_| "direct R2 public staged store has an invalid creation")?;
-    if verified.owner.to_hex() != link.owner_hex
-        || creation.id().to_hex() != selected.latest.creation_id
-    {
-        return Err("direct R2 public staged store does not belong to the link creation".into());
+async fn requeue_waiting(host: &Host, entry: &Entry, database_id: &str, cause: &str) {
+    if let Some(database) = host.databases.evict_held(database_id, cause.to_owned()) {
+        let _ = database.store.shutdown().await;
     }
-    let runtime = database.store.db_ops().native_runtime();
-    let heads = runtime
-        .stream_head_rows()
-        .await
-        .map_err(|error| error.to_string())?;
-    let positions = crate::log_sync::personal::direct_snapshot::native_positions(
-        &selected.manifest,
-        &selected.roster,
-        link.owner_node()?,
-        &heads,
-    )?;
-    let floor = positions
-        .iter()
-        .map(|position| position.time)
-        .max()
-        .unwrap_or(0)
-        .max(creation.header().time_ms);
-    runtime
-        .adopt_restored_snapshot(None)
-        .await
-        .map_err(|error| error.to_string())?;
-    database
-        .store
-        .mutation_manager()
-        .seed_restored_author_clock(floor, None)
-        .await
-        .map_err(|error| error.to_string())?;
-    database
-        .store
-        .schema_manager()
-        .recover_blocked_schemas()
-        .await
-        .map_err(|error| error.to_string())?;
-    cited::keep_creation(&database.store, &creation).await?;
-    if let Some(author) = crate::database_author::of(&host.home, &link.database_id) {
-        author.bind_creation_entry(&creation)?;
-    }
-    grant::require_public_read(&database.store).await?;
-    // Build a Ctx so later turns share the same identities; drop it after binding.
-    let _ctx = Ctx {
-        host,
-        target: Arc::new(SyncDatabase::of(host, &database, creation)?),
-    };
-    let progress = progress_of(selected)?;
-    persist_progress(host, &link.database_id, &progress)?;
-    let _ = held_creation(host, &database).await?;
-    Ok(())
+    host.databases.wait(entry.clone(), cause);
 }
 
 fn progress_of(selected: &select::SelectedSnapshot) -> Result<OwnerProgress, String> {
@@ -254,8 +300,6 @@ fn ensure_progress(host: &Host, link: &PublicLink, creation_id: &str) -> Result<
         }
         return Ok(());
     }
-    // Resume without a journal: start at the beginning of every known owner stream
-    // after a one-shot roster fetch on the next turn.
     let progress = OwnerProgress {
         creation_id: creation_id.to_owned(),
         generation: String::new(),
