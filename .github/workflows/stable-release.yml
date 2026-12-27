@@ -34,6 +34,11 @@ on:
       # against the PR build.
       - 'contracts/snapshots/lastdb-api-surface.json'
       - 'contracts/lastdb_api/src/version.rs'
+      # Mirror wiring only: do not add Package.swift/swift/** here — that would
+      # pull every Swift SDK PR into the heavy stable preview. Layout of those
+      # paths stays on swift-sdk.yml / swift-sdk-release.yml.
+      - 'scripts/swift/publish_swift_repo.py'
+      - 'docs/runbooks/swift-sdk-release.md'
 
 permissions:
   contents: read
@@ -374,9 +379,127 @@ jobs:
           python3 scripts/release/stable_publish.py --plan "$RUNNER_TEMP/stable-plan.json"
           --bundles "$RUNNER_TEMP/stable-bundles" --proof "$RUNNER_TEMP/stable-smoke"
 
+  swift-layout:
+    name: Swift package layout
+    needs: plan
+    # PR preview only: keep the macOS XCFramework off the PR path.
+    if: >-
+      github.event_name == 'pull_request' &&
+      needs.plan.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Validate Swift package and publish script
+        run: |
+          set -euo pipefail
+          python3 scripts/swift/package_check.py
+          python3 -m py_compile scripts/swift/publish_swift_repo.py
+          python3 -m py_compile scripts/swift/publish_release.py
+          bash -n scripts/swift/build_xcframework.sh
+
+  swift-sdk:
+    name: Swift SDK on stable release
+    needs: [plan, publish]
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' &&
+      needs.plan.outputs.skip != 'true' &&
+      needs.publish.result == 'success'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    environment: node-release
+    permissions:
+      contents: write
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      CARGO_BUILD_JOBS: "4"
+      VERSION: ${{ needs.plan.outputs.version }}
+      SOURCE: ${{ needs.plan.outputs.source }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          persist-credentials: false
+      - name: Install Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          profile: minimal
+      - name: Cache cargo and target (stable swift sdk)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: swift-sdk-stable
+          save-if: true
+      - name: Build LastDBFFI.xcframework (release)
+        run: |
+          set -euo pipefail
+          scripts/swift/build_xcframework.sh --profile release
+          git diff --exit-code -- swift/Sources/LastDBUniFFI/lastdb_ffi.swift
+      - name: Zip, checksum, and attach to the stable release
+        id: pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/swift-stable"
+          mkdir -p "$out"
+          ditto -c -k --sequesterRsrc --keepParent \
+            swift/LastDBFFI.xcframework "$out/LastDBFFI.xcframework.zip"
+          checksum="$(swift package compute-checksum "$out/LastDBFFI.xcframework.zip")"
+          printf '%s  %s\n' "$checksum" LastDBFFI.xcframework.zip > "$out/SHA256SUMS"
+          (cd "$out" && shasum -a 256 --check SHA256SUMS)
+          echo "zip_sha256=$checksum" >> "$GITHUB_OUTPUT"
+          # Idempotent: keep a matching asset; refuse a conflicting digest.
+          if gh release view "$TAG" --repo EdgeVector/lastdb --json assets \
+            --jq '.assets[].name' | grep -qx LastDBFFI.xcframework.zip; then
+            mkdir -p "$RUNNER_TEMP/existing-swift"
+            gh release download "$TAG" --repo EdgeVector/lastdb \
+              --pattern LastDBFFI.xcframework.zip --dir "$RUNNER_TEMP/existing-swift"
+            existing="$(shasum -a 256 "$RUNNER_TEMP/existing-swift/LastDBFFI.xcframework.zip" | awk '{print $1}')"
+            if [ "$existing" != "$checksum" ]; then
+              echo "::error::stable release $TAG already has LastDBFFI.xcframework.zip with a different checksum"
+              exit 1
+            fi
+            echo "Release asset already present with matching checksum"
+          else
+            gh release upload "$TAG" \
+              "$out/LastDBFFI.xcframework.zip" \
+              "$out/SHA256SUMS" \
+              --repo EdgeVector/lastdb \
+              --clobber
+          fi
+      - name: Build and link a consumer against the archive
+        run: python3 scripts/swift/verify_package.py --zip "$RUNNER_TEMP/swift-stable/LastDBFFI.xcframework.zip" --ios
+      - name: Mirror clean semver tag to EdgeVector/lastdb-swift
+        env:
+          SWIFT_SDK_REPO_TOKEN: ${{ secrets.SWIFT_SDK_REPO_TOKEN || secrets.GH_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SWIFT_SDK_REPO_TOKEN:-}" ]; then
+            echo "::warning::SWIFT_SDK_REPO_TOKEN / GH_PAT not set; skipping EdgeVector/lastdb-swift mirror"
+            exit 0
+          fi
+          # LastDB stable tags are vX.Y.Z; lastdb-swift tags are clean X.Y.Z.
+          asset_url="https://github.com/EdgeVector/lastdb/releases/download/${TAG}/LastDBFFI.xcframework.zip"
+          python3 scripts/swift/publish_swift_repo.py \
+            --version "$VERSION" \
+            --asset-url "$asset_url" \
+            --checksum "${{ steps.pack.outputs.zip_sha256 }}" \
+            --asset-tag "$TAG"
+
   notify:
     name: Notify on failure
-    needs: [plan, source-gates, build, packaged-sdks, smoke, attest, publish]
+    needs: [plan, source-gates, build, packaged-sdks, smoke, attest, publish, swift-sdk]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
@@ -384,4 +507,4 @@ jobs:
     uses: ./.github/workflows/notify-scheduled-failure.yml
     with:
       workflow_file: stable-release.yml
-      job_results: ${{ needs.plan.result }} ${{ needs.source-gates.result }} ${{ needs.build.result }} ${{ needs.packaged-sdks.result }} ${{ needs.smoke.result }} ${{ needs.attest.result }} ${{ needs.publish.result }}
+      job_results: ${{ needs.plan.result }} ${{ needs.source-gates.result }} ${{ needs.build.result }} ${{ needs.packaged-sdks.result }} ${{ needs.smoke.result }} ${{ needs.attest.result }} ${{ needs.publish.result }} ${{ needs.swift-sdk.result }}

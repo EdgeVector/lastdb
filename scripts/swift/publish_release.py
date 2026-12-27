@@ -187,8 +187,9 @@ def main() -> int:
 
     notes = (
         "LastDBFFI.xcframework for iOS 17+ (device + simulator) and macOS 14+ "
-        f"(Apple Silicon). Add the package at revision `{tag}` and import LastDB. "
-        f"See swift/README.md.\n\nSHA-256: `{actual}`"
+        f"(Apple Silicon). Prefer `EdgeVector/lastdb-swift` at `{version}` "
+        f"(`from: \"{version}\"`), or pin this repo at revision `{tag}`. "
+        f"Open with `LastDBNode.open`. See swift/README.md.\n\nSHA-256: `{actual}`"
     )
     run(
         "gh", "release", "create", tag,
