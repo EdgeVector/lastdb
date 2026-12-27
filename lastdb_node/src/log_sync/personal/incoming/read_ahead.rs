@@ -1,7 +1,9 @@
 //! Read the next pages of a stream while the entries of the page before them are applied.
 
-use std::pin::Pin;
-use std::task::Poll;
+use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::{pin, Pin};
+use std::task::{Context, Poll};
 
 use futures::future::poll_fn;
 use futures::{FutureExt, Stream, StreamExt};
@@ -15,6 +17,10 @@ use crate::log_sync::stream_reader::{PageRequest, StreamReader};
 /// Pages of one stream whose segments are fetched at once. The relay's answer names the page
 /// after it, so that page is asked for before the segments of this one are here.
 const PAGES_AHEAD: usize = 2;
+
+/// Pages of one stream that are here and wait for their turn to be applied. The read of a stream
+/// goes on until it has this many, so memory does not depend on the length of a stream.
+const PAGES_READY: usize = 4;
 
 /// Pages of one stream listed at once when no list needs the answer to another
 /// ([`StreamReader::ranges`]). A list is one round trip and holds no entries of a segment, so
@@ -30,10 +36,12 @@ struct Read {
 
 type Pages<'a> = Pin<Box<dyn Stream<Item = Result<Read, LogReadError>> + Send + 'a>>;
 
-/// The pages of one stream that were asked for ahead, and the first of them once it is here.
+/// The pages of one stream that were asked for ahead, and those of them that are here.
 struct Ahead<'a> {
     pages: Pages<'a>,
-    first: Option<Result<Read, LogReadError>>,
+    ready: VecDeque<Result<Read, LogReadError>>,
+    /// No page follows those in `ready`.
+    ended: bool,
     /// The pages are ranges of positions ([`StreamReader::ranges`]).
     ranges: bool,
 }
@@ -55,9 +63,9 @@ impl<'a> ReadAhead<'a> {
         }
     }
 
-    /// Start to read the pages after the one `cursor` holds, and move every started read on.
-    /// Returns at once. At most `limit` streams read ahead together.
-    pub(super) async fn advance(&mut self, index: usize, cursor: &Cursor, limit: usize) {
+    /// Start to read the pages after the one `cursor` holds. At most `limit` streams read ahead
+    /// together. The read goes on in [`Self::beside`].
+    pub(super) fn start(&mut self, index: usize, cursor: &Cursor, limit: usize) {
         // Items that hold many entries follow small ones: the cursor reads them in fewer pages.
         if self.streams[index]
             .as_ref()
@@ -68,17 +76,44 @@ impl<'a> ReadAhead<'a> {
         if self.streams[index].is_none() && self.streams.iter().flatten().count() < limit {
             self.streams[index] = read_ahead(self.ctx, self.client, &cursor.reader);
         }
+    }
+
+    /// Do `work`, and move every started read on meanwhile: a page arrives while the page before
+    /// it is applied.
+    pub(super) async fn beside<W: Future>(&mut self, work: W) -> W::Output {
+        let mut work = pin!(work);
         poll_fn(|context| {
-            for ahead in self.streams.iter_mut().flatten() {
-                if ahead.first.is_none() {
-                    if let Poll::Ready(read) = ahead.pages.as_mut().poll_next(context) {
-                        ahead.first = read;
-                    }
+            self.poll(context);
+            work.as_mut().poll(context)
+        })
+        .await
+    }
+
+    fn poll(&mut self, context: &mut Context<'_>) {
+        for ahead in self.streams.iter_mut().flatten() {
+            while !ahead.ended && ahead.ready.len() < PAGES_READY {
+                match ahead.pages.as_mut().poll_next(context) {
+                    Poll::Ready(Some(read)) => ahead.ready.push_back(read),
+                    Poll::Ready(None) => ahead.ended = true,
+                    Poll::Pending => break,
                 }
             }
-            Poll::Ready(())
+        }
+    }
+
+    /// The next page read ahead for the cursor `index`. `None` when none was asked for.
+    async fn next(&mut self, index: usize) -> Option<Result<Read, LogReadError>> {
+        poll_fn(|context| {
+            self.poll(context);
+            match &mut self.streams[index] {
+                Some(ahead) => match ahead.ready.pop_front() {
+                    None if !ahead.ended => Poll::Pending,
+                    read => Poll::Ready(read),
+                },
+                None => Poll::Ready(None),
+            }
         })
-        .await;
+        .await
     }
 
     /// Give each cursor that needs a page the one read ahead for it. After a read that failed, or
@@ -92,15 +127,11 @@ impl<'a> ReadAhead<'a> {
             if !cursor.reader.needs_page() {
                 continue;
             }
-            let Some(ahead) = &mut self.streams[index] else {
+            if self.streams[index].is_none() {
                 continue;
-            };
-            let read = match ahead.first.take() {
-                Some(read) => Some(read),
-                None => ahead.pages.next().await,
-            };
+            }
             let mut given = false;
-            if let Some(Ok(read)) = read {
+            if let Some(Ok(read)) = self.next(index).await {
                 given = cursor.reader.give(&read.request, read.page);
                 if given {
                     cursor.checked = read.checked;
@@ -133,13 +164,13 @@ fn read_ahead<'a>(
     };
     Some(Ahead {
         pages,
-        first: None,
+        ready: VecDeque::new(),
+        ended: false,
         ranges,
     })
 }
 
-type Opening<'a> =
-    Pin<Box<dyn std::future::Future<Output = Result<Read, LogReadError>> + Send + 'a>>;
+type Opening<'a> = Pin<Box<dyn Future<Output = Result<Read, LogReadError>> + Send + 'a>>;
 
 /// List one page. Returns the read that opens it, and the request of the page after it.
 async fn list<'a>(
