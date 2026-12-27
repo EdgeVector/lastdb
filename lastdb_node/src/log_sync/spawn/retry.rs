@@ -1,5 +1,5 @@
 //! Sync deadlines belong to a database and to its current relay.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use super::{IDLE_POLL, RETRY_BASE};
@@ -209,10 +209,16 @@ impl Retries {
     }
 
     pub(super) fn pause(&self) -> Duration {
+        self.pause_without(&BTreeSet::new())
+    }
+
+    /// The time until the first deadline of a database that is not in `busy`.
+    pub(super) fn pause_without(&self, busy: &BTreeSet<String>) -> Duration {
         let now = Instant::now();
         self.blocked
-            .values()
-            .filter_map(|until| match until {
+            .iter()
+            .filter(|(id, _)| !busy.contains(*id))
+            .filter_map(|(_, until)| match until {
                 Until::Retry(at) => Some(at.saturating_duration_since(now)),
                 Until::Poll(poll) => Some(poll.at.saturating_duration_since(now)),
                 Until::Upgrade => None,

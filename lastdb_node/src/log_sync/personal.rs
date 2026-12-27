@@ -130,7 +130,7 @@ pub(super) use startup::{
     catch_up_at_start, pull_joined, settle_replacing_at_start, start_joined, JoinError,
 };
 pub(crate) use turn::pending;
-pub(super) use turn::{send_spool, turn, waits_for_first_snapshot};
+pub(super) use turn::{send_spool, turn, waits_for_first_snapshot, TurnOutcome};
 
 use std::sync::Arc;
 
