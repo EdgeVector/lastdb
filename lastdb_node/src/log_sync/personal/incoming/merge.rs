@@ -24,10 +24,10 @@ pub(super) async fn apply(
     let mut ahead = ReadAhead::new(ctx, client, cursors.len());
     loop {
         ahead.hand_over(cursors).await;
-        let Some((index, entry)) = next_ordered(ctx, client, cursors).await? else {
+        let Some((index, entry)) = ahead.beside(next_ordered(ctx, client, cursors)).await? else {
             break;
         };
-        ahead.advance(index, &cursors[index], PAGES).await;
+        ahead.start(index, &cursors[index], PAGES);
         if !applied.paused_earlier && batchable(ctx, &entry) {
             // Every other stream has its next entry buffered, or has ended. What is before the
             // first of them in merge order would be applied next, one by one.
@@ -40,7 +40,9 @@ pub(super) async fn apply(
                 next_other.is_none_or(|other| order < other) && batchable(ctx, entry)
             }));
             let batched = if entries.len() > 1 {
-                apply_batch(ctx, &mut cursors[index], &entries, applied).await?
+                ahead
+                    .beside(apply_batch(ctx, &mut cursors[index], &entries, applied))
+                    .await?
             } else {
                 0
             };
@@ -54,7 +56,8 @@ pub(super) async fn apply(
                 continue;
             }
         }
-        if !apply_entry(ctx, Some(client), &mut cursors[index], &entry, applied).await? {
+        let next = apply_entry(ctx, Some(client), &mut cursors[index], &entry, applied);
+        if !ahead.beside(next).await? {
             cursors[index].reader.stop();
             applied.waited = true;
             if cursors[index].reader.writer == ctx.owner_hex {
