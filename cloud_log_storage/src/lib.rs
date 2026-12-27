@@ -17,6 +17,7 @@ pub use bundle::{decode_bundle, BundleCursor, BundleIndex, DecodedBundle, FIRST_
 #[cfg(feature = "node")]
 pub use crypto::{
     open_object, owner_locator, seal_object, sign_metadata, snapshot_file_id, verify_metadata,
+    verify_metadata_declared,
 };
 pub use grant::{GrantRegistration, GrantRole};
 pub use objects::{

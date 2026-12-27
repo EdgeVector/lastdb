@@ -15,11 +15,13 @@ pub(super) struct WriterProof {
 }
 
 impl WriterProof {
-    pub(super) fn validate(&self, owner: &VerifyingKey) -> Result<(), String> {
+    /// Require the proof to name the verifying key that authenticated its signature.
+    pub(super) fn validate(&self, signer: &VerifyingKey) -> Result<(), String> {
         if !is_hex64(&self.creation_id)
             || !is_hex64(&self.generation)
             || !is_hex64(&self.writer.stream)
-            || self.writer.signer != hex_lower(&owner.to_bytes())
+            || !is_hex64(&self.writer.signer)
+            || self.writer.signer != hex_lower(&signer.to_bytes())
             || self.writer.first_mutation_seq == 0
         {
             return Err("invalid direct R2 writer proof".into());

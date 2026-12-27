@@ -29,13 +29,14 @@ pub use startup::{
 };
 
 pub use super::personal::direct_capture::{capture_owner_snapshot, CapturedOwnerSnapshot};
+pub use super::personal::direct_first_bundle::stage_dev_first_bundle;
 pub use super::personal::direct_snapshot::bootstrap::tail::{restore_dev_through, DevRestoredTail};
 pub use super::personal::direct_snapshot::bootstrap::{
     restore_dev_base, DevRestorePermit, DevRestoredBase,
 };
 pub(crate) use super::personal::direct_snapshot::genesis::stage_dev_genesis_fixture;
 pub use super::personal::direct_snapshot::genesis::{stage_dev_native_genesis, DevGenesisJournal};
-pub use super::personal::direct_turn::{stage_dev_first_bundle, OwnerProgress, OwnerTurn};
+pub use super::personal::direct_turn::{OwnerProgress, OwnerTurn};
 pub use driver::{require_dev_root, DevDriver};
 pub use driver_types::{DevDriverConfig, DevPaths, DevSchedule, DevStep};
 pub use metadata::MetadataIntent;
