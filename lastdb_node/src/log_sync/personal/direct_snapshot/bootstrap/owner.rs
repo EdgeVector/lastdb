@@ -29,9 +29,32 @@ pub async fn restore_dev_owner(
     seed: &[u8; 32],
     account: AccountId,
 ) -> Result<(Vec<DevRestoredTail>, Vec<CloudRestoredDatabase>), String> {
+    restore_owner(home, seed, account, None).await
+}
+
+/// Restore into a fresh home from the read origin supplied by one embedded node.
+#[cfg(feature = "embedded")]
+pub(crate) async fn restore_dev_owner_from(
+    home: &Path,
+    seed: &[u8; 32],
+    account: AccountId,
+    origin: &str,
+) -> Result<(Vec<DevRestoredTail>, Vec<CloudRestoredDatabase>), String> {
+    restore_owner(home, seed, account, Some(origin)).await
+}
+
+async fn restore_owner(
+    home: &Path,
+    seed: &[u8; 32],
+    account: AccountId,
+    origin: Option<&str>,
+) -> Result<(Vec<DevRestoredTail>, Vec<CloudRestoredDatabase>), String> {
     let scope = SnapshotScope::from_seed(seed);
     let personal = crate::personal_identity::database_id(seed);
-    let read_origin = dev_read_origin()?;
+    let read_origin = match origin {
+        Some(origin) => origin.to_owned(),
+        None => dev_read_origin()?,
+    };
     DirectRead::new(&read_origin)?;
     if portable_formats::recovery::account_id(scope.owner().as_bytes()) != account.as_str() {
         return Err("invalid disposable DEV direct R2 restore scope".into());

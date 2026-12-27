@@ -178,8 +178,7 @@ impl Node {
         }
         #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
         {
-            *self.direct.lock().unwrap_or_else(PoisonError::into_inner) = None;
-            crate::log_sync::direct_r2::clear_embedded_read_origin();
+            direct_r2::close(&self.direct);
         }
         let Some(host) = host else {
             return Ok(());

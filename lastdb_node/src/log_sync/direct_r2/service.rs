@@ -19,9 +19,20 @@ pub(crate) async fn prepare(host: &Host, relay: &str) -> Result<DevSupervisor, S
 
 /// Prepare the embedded supervisor once credentials exist on a marked home.
 #[cfg(feature = "embedded")]
-pub(crate) async fn prepare_embedded(host: &Host) -> Result<DevSupervisor, String> {
+pub(crate) async fn prepare_embedded(
+    host: &Host,
+    origin: Option<&str>,
+) -> Result<Option<DevSupervisor>, String> {
+    if !crate::cloud::sync_enabled(&host.home) {
+        return Ok(None);
+    }
     let relay = super::startup::connection_url(host)?;
-    prepare(host, relay).await
+    if !turns::connected(host, relay) {
+        return Err("direct R2 requires an active DEV connection for this home".into());
+    }
+    DevSupervisor::prepare_from(host, relay, origin)
+        .await
+        .map(Some)
 }
 
 /// One embedded sync turn for every enrolled owned database.
@@ -30,7 +41,13 @@ pub(crate) async fn tick_embedded(
     host: &Host,
     supervisor: &mut DevSupervisor,
 ) -> Result<Vec<String>, String> {
+    if !crate::cloud::sync_enabled(&host.home) {
+        return Ok(Vec::new());
+    }
     supervisor.sync_owned(host).await?;
+    if !crate::cloud::sync_enabled(&host.home) {
+        return Ok(Vec::new());
+    }
     if !turns::connected(host, supervisor.relay()) {
         return Err("direct R2 requires an active DEV connection for this home".into());
     }

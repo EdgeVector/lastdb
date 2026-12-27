@@ -8,21 +8,40 @@ use zeroize::Zeroizing;
 use super::{normalize_relay_url, run_on_worker, runtime, Node};
 use crate::host::{lock_home, Host};
 use crate::log_sync::direct_r2::{
-    clear_embedded_read_origin, install_embedded_read_origin, mark_restored_home, prepare_embedded,
-    require_dev_build, restore_dev_owner, tick_embedded, DevSupervisor,
+    mark_restored_home, prepare_embedded, require_dev_build, restore_dev_owner_from, tick_embedded,
+    validate_read_origin, DevSupervisor,
 };
 use crate::profile::endpoints::Environment;
 use lastdb_cloud_api::scalar::AccountId;
 
-/// Optional supervisor held between embedded sync turns.
-pub(super) type DirectHandle = Arc<Mutex<Option<DevSupervisor>>>;
-
-pub(super) fn empty_handle() -> DirectHandle {
-    Arc::new(Mutex::new(None))
+/// Read origin and supervisor owned by one embedded node.
+#[derive(Default)]
+pub(super) struct DirectState {
+    read_origin: Option<String>,
+    supervisor: Option<DevSupervisor>,
 }
 
-fn lock_handle(handle: &DirectHandle) -> MutexGuard<'_, Option<DevSupervisor>> {
+pub(super) type DirectHandle = Arc<Mutex<DirectState>>;
+
+pub(super) fn empty_handle() -> DirectHandle {
+    Arc::default()
+}
+
+fn lock_handle(handle: &DirectHandle) -> MutexGuard<'_, DirectState> {
     handle.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(super) fn close(handle: &DirectHandle) {
+    *lock_handle(handle) = DirectState::default();
+}
+
+fn select_dev(read_origin: &str) -> Result<String, String> {
+    let origin = validate_read_origin(read_origin)?;
+    if !crate::profile::endpoints::set_home_environment(Environment::Dev) {
+        return Err("direct R2 conflicts with the selected environment".into());
+    }
+    require_dev_build()?;
+    Ok(origin)
 }
 
 /// Open a marked direct-R2 home with an explicit DEV read origin.
@@ -73,62 +92,24 @@ fn open_at(
     if home.as_os_str().is_empty() {
         return Err("data_dir is empty".into());
     }
-    install_embedded_read_origin(read_origin)?;
-    if !crate::profile::endpoints::set_home_environment(Environment::Dev) {
-        clear_embedded_read_origin();
-        return Err("direct R2 conflicts with the selected environment".into());
-    }
-    if let Err(error) = require_dev_build() {
-        clear_embedded_read_origin();
-        return Err(error);
-    }
-    let relay_url = match normalize_relay_url(relay_url) {
-        Ok(url) => url,
-        Err(error) => {
-            clear_embedded_read_origin();
-            return Err(error);
-        }
-    };
+    let read_origin = select_dev(read_origin)?;
+    let relay_url = normalize_relay_url(relay_url)?;
     if matches!(
         home.join(crate::host::R2_MODE).symlink_metadata(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound
     ) {
-        clear_embedded_read_origin();
         return Err("open a restored or marked direct R2 home".into());
     }
-    let lock = match lock_home(home) {
-        Ok(lock) => lock,
-        Err(error) => {
-            clear_embedded_read_origin();
-            return Err(error);
-        }
-    };
-    let rt = match runtime() {
-        Ok(rt) => rt,
-        Err(error) => {
-            clear_embedded_read_origin();
-            return Err(error);
-        }
-    };
-    let host = match boot_direct(&rt, home, seed) {
-        Ok(host) => host,
-        Err(error) => {
-            clear_embedded_read_origin();
-            return Err(error);
-        }
-    };
+    let lock = lock_home(home)?;
+    let rt = runtime()?;
+    let host = boot_direct(&rt, home, seed)?;
     if !host.direct_r2 {
-        clear_embedded_read_origin();
         return Err("this home is not enrolled for direct R2 sync".into());
     }
-    Ok(Node::from_direct_parts(
-        rt,
-        home.to_path_buf(),
-        seed.cloned(),
-        relay_url,
-        host,
-        lock,
-    ))
+    let node =
+        Node::from_direct_parts(rt, home.to_path_buf(), seed.cloned(), relay_url, host, lock);
+    lock_handle(&node.direct_handle()).read_origin = Some(read_origin);
+    Ok(node)
 }
 
 fn boot_direct(
@@ -158,15 +139,27 @@ pub(super) fn sync_tick(node: &Node) -> Result<Vec<String>, String> {
         }
         Ok(Arc::clone(host))
     })?;
+    if !crate::cloud::sync_enabled(&host.home) {
+        return Ok(Vec::new());
+    }
     let direct = node.direct_handle();
     run_on_worker(node.runtime(), async move {
-        let existing = lock_handle(&direct).take();
+        if !crate::cloud::sync_enabled(&host.home) {
+            return Ok(Vec::new());
+        }
+        let (existing, read_origin) = {
+            let mut state = lock_handle(&direct);
+            (state.supervisor.take(), state.read_origin.clone())
+        };
         let mut supervisor = match existing {
             Some(supervisor) => supervisor,
-            None => prepare_embedded(&host).await?,
+            None => match prepare_embedded(&host, read_origin.as_deref()).await? {
+                Some(supervisor) => supervisor,
+                None => return Ok(Vec::new()),
+            },
         };
         let ran = tick_embedded(&host, &mut supervisor).await;
-        *lock_handle(&direct) = Some(supervisor);
+        lock_handle(&direct).supervisor = Some(supervisor);
         ran
     })
 }
@@ -184,53 +177,19 @@ pub fn restore_from_recovery_phrase(
     if destination.as_os_str().is_empty() {
         return Err("destination is empty".into());
     }
-    install_embedded_read_origin(read_origin)?;
-    if !crate::profile::endpoints::set_home_environment(Environment::Dev) {
-        clear_embedded_read_origin();
-        return Err("direct R2 conflicts with the selected environment".into());
-    }
-    if let Err(error) = require_dev_build() {
-        clear_embedded_read_origin();
-        return Err(error);
-    }
-    let seed = match crate::cloud::seed_from_phrase(&phrase) {
-        Ok(seed) => Zeroizing::new(seed),
-        Err(error) => {
-            clear_embedded_read_origin();
-            return Err(error);
-        }
-    };
+    let read_origin = select_dev(read_origin)?;
+    let seed = Zeroizing::new(crate::cloud::seed_from_phrase(&phrase)?);
     drop(phrase);
-    let account = match account_from_seed(&seed) {
-        Ok(account) => account,
-        Err(error) => {
-            clear_embedded_read_origin();
-            return Err(error);
-        }
-    };
-    let staged = match super::restore::stage_with_identity(destination, &seed) {
-        Ok(staged) => staged,
-        Err(error) => {
-            clear_embedded_read_origin();
-            return Err(error);
-        }
-    };
+    let account = account_from_seed(&seed)?;
+    let staged = super::restore::stage_with_identity(destination, &seed)?;
     let staged_path = staged.path().to_path_buf();
-    let rt = match runtime() {
-        Ok(rt) => rt,
-        Err(error) => {
-            clear_embedded_read_origin();
-            return Err(error);
-        }
-    };
-    let result = run_on_worker(&rt, async move {
+    let rt = runtime()?;
+    run_on_worker(&rt, async move {
         let _lock = crate::host::lock_home(&staged_path)?;
-        restore_dev_owner(&staged_path, &seed, account).await?;
+        restore_dev_owner_from(&staged_path, &seed, account, &read_origin).await?;
         mark_restored_home(&staged_path)?;
         Ok(())
-    });
-    clear_embedded_read_origin();
-    result?;
+    })?;
     staged.publish(destination)
 }
 

@@ -26,6 +26,8 @@ pub use startup::{
 };
 
 pub use super::personal::direct_capture::{capture_owner_snapshot, CapturedOwnerSnapshot};
+#[cfg(feature = "embedded")]
+pub(crate) use super::personal::direct_snapshot::bootstrap::restore_dev_owner_from;
 pub use super::personal::direct_snapshot::bootstrap::tail::{restore_dev_through, DevRestoredTail};
 pub use super::personal::direct_snapshot::bootstrap::{
     restore_dev_base, DevRestorePermit, DevRestoredBase,
@@ -37,10 +39,9 @@ pub use driver::{require_dev_root, DevDriver, DevDriverConfig, DevPaths, DevSche
 pub use metadata::MetadataIntent;
 pub use metrics::measure_exchange;
 pub use navigation::{verify_floor, Navigation, NavigationCache, RosterUpdate};
-pub use origin::{
-    clear_embedded_read_origin, dev_read_origin, embedded_read_origin_installed,
-    install_embedded_read_origin,
-};
+pub use origin::dev_read_origin;
+#[cfg(feature = "embedded")]
+pub(crate) use origin::validate_read_origin;
 pub(in crate::log_sync) use outbox::persist_new;
 pub use outbox::{PendingBundle, PreparedBundle};
 pub use read::{DirectRead, Downloaded, Fetch};

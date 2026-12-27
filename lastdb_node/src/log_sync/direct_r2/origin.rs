@@ -1,55 +1,15 @@
-//! Resolve and optionally install the DEV direct-R2 read origin.
-//!
-//! Embedded/FFI installs a process-scoped origin so an iOS/macOS app does not
-//! need `LASTDB_DIRECT_R2_READ_ORIGIN` or a home-directory DEV profile file.
-
-use std::sync::Mutex;
-
-static EMBEDDED_ORIGIN: Mutex<Option<String>> = Mutex::new(None);
-
-/// Install the read origin for this process (embedded/FFI). Replaces any prior value.
-///
-/// # Errors
-/// The origin is not a dedicated HTTPS origin.
-pub fn install_embedded_read_origin(origin: &str) -> Result<String, String> {
-    let normalized = validate_read_origin(origin)?;
-    let mut guard = EMBEDDED_ORIGIN
-        .lock()
-        .map_err(|_| "direct R2 read origin lock is poisoned")?;
-    *guard = Some(normalized.clone());
-    Ok(normalized)
-}
-
-/// Clear the embedded/FFI read origin installed by [`install_embedded_read_origin`].
-pub fn clear_embedded_read_origin() {
-    if let Ok(mut guard) = EMBEDDED_ORIGIN.lock() {
-        *guard = None;
-    }
-}
-
-/// True when an embedded/FFI read origin is currently installed.
-#[must_use]
-pub fn embedded_read_origin_installed() -> bool {
-    EMBEDDED_ORIGIN
-        .lock()
-        .ok()
-        .is_some_and(|guard| guard.as_ref().is_some_and(|value| !value.is_empty()))
-}
+//! Resolve the DEV direct-R2 read origin.
 
 /// Resolve the configured DEV direct R2 read origin from runtime config.
 ///
-/// Order: embedded/FFI install, `LASTDB_DIRECT_R2_READ_ORIGIN`, then
-/// `direct_r2_read_origin` in the runtime DEV environments profile.
+/// Checks `LASTDB_DIRECT_R2_READ_ORIGIN` first, then `direct_r2_read_origin`
+/// in `LASTDB_DEV_ENVIRONMENTS_JSON` / `LASTDB_DEV_ENVIRONMENTS_FILE` /
+/// `~/.config/lastdb/dev-environments.json`.
 ///
 /// # Errors
 /// Fails when no DEV direct R2 read origin is configured or the value is not a
 /// valid HTTPS origin.
 pub fn dev_read_origin() -> Result<String, String> {
-    if let Ok(guard) = EMBEDDED_ORIGIN.lock() {
-        if let Some(origin) = guard.as_ref().filter(|value| !value.is_empty()) {
-            return Ok(origin.clone());
-        }
-    }
     let raw = std::env::var("LASTDB_DIRECT_R2_READ_ORIGIN")
         .ok()
         .map(|value| value.trim().trim_end_matches('/').to_owned())
@@ -71,7 +31,7 @@ pub fn dev_read_origin() -> Result<String, String> {
     validate_read_origin(&raw)
 }
 
-fn validate_read_origin(raw: &str) -> Result<String, String> {
+pub(crate) fn validate_read_origin(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/');
     let url = reqwest::Url::parse(trimmed).map_err(|_| "invalid direct R2 read origin")?;
     if url.scheme() != "https"
