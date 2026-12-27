@@ -146,31 +146,6 @@ impl DirectRead {
         .await
     }
 
-    /// Ask for exactly the proposal file named by the file cursor.
-    ///
-    /// # Errors
-    /// Refuses any transport or verification failure without advancing the supplied cursor.
-    pub async fn poll_proposal(
-        &self,
-        owner: &str,
-        generation: &str,
-        read_key: &[u8; 32],
-        expected: BundleCursor,
-    ) -> Result<Option<DecodedBundle>, String> {
-        self.poll_file(
-            &ObjectKey::proposal(
-                owner,
-                &expected.database.to_hex(),
-                generation,
-                &expected.stream.to_hex(),
-                expected.next_bundle_index,
-            )?,
-            read_key,
-            expected,
-        )
-        .await
-    }
-
     async fn poll_file(
         &self,
         object: &ObjectKey,

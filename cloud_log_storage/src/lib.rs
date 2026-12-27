@@ -21,8 +21,8 @@ pub use crypto::{
 };
 pub use grant::{GrantRegistration, GrantRole};
 pub use objects::{
-    BundleKind, DirectSnapshotManifest, LatestSnapshot, OwnedDatabase, OwnerInventory,
-    RegisteredStream, SnapshotCursor, StreamRegistry,
+    DirectSnapshotManifest, LatestSnapshot, OwnedDatabase, OwnerInventory, RegisteredStream,
+    SnapshotCursor, StreamRegistry,
 };
 
 pub use write::{
@@ -145,7 +145,8 @@ impl ObjectKey {
         )))
     }
 
-    /// Immutable published direct bundle at its consecutive file index.
+    /// Immutable file of one writer at its consecutive file index. Each signed entry in it
+    /// says whether it is a direct write or a proposal, and readers check it against the grants.
     ///
     /// # Errors
     /// Refuses malformed identifiers. The file index is already validated.
@@ -158,26 +159,6 @@ impl ObjectKey {
     ) -> Result<Self, String> {
         Ok(Self(format!(
             "{}/g/{}/published/{}/{}",
-            Self::database(owner, database)?,
-            hex(generation)?,
-            hex(stream)?,
-            bundle_index.get()
-        )))
-    }
-
-    /// Immutable proposal bundle at its consecutive file index.
-    ///
-    /// # Errors
-    /// Refuses malformed identifiers. The file index is already validated.
-    pub fn proposal(
-        owner: &str,
-        database: &str,
-        generation: &str,
-        stream: &str,
-        bundle_index: BundleIndex,
-    ) -> Result<Self, String> {
-        Ok(Self(format!(
-            "{}/g/{}/proposals/{}/{}",
             Self::database(owner, database)?,
             hex(generation)?,
             hex(stream)?,

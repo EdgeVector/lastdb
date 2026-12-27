@@ -1,6 +1,6 @@
 //! Signed intent in, server-owned discovery index out. The owner signs and seals
 //! one fact at a time. Only the service serializes the resulting collection.
-use super::{hex, BundleKind, GrantRegistration, InventoryPointer, ObjectKey, WriteTarget};
+use super::{hex, GrantRegistration, InventoryPointer, ObjectKey, WriteTarget};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -18,17 +18,11 @@ pub fn stream_tag(stream: &str) -> Result<String, String> {
     Ok(format!("{:x}", Sha256::digest(hex(stream)?.as_bytes())))
 }
 
-fn is_direct_kind(kind: &BundleKind) -> bool {
-    kind.is_direct()
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AnnouncementKind {
     Register {
         stream_tag: String,
-        #[serde(default, skip_serializing_if = "is_direct_kind")]
-        stream_kind: BundleKind,
     },
     Snapshot {
         generation: String,

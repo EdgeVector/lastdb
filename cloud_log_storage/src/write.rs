@@ -47,15 +47,8 @@ pub enum WriteTarget {
         generation: String,
         file_id: String,
     },
-    /// Applied direct mutations on a write-granted stream.
+    /// One file of a writer: direct writes, proposals, or both.
     Bundle {
-        database_id: String,
-        generation: String,
-        stream: String,
-        bundle_index: BundleIndex,
-    },
-    /// Submit-role proposal mutations; never shares a key with [`Self::Bundle`].
-    Proposal {
         database_id: String,
         generation: String,
         stream: String,
@@ -75,8 +68,7 @@ impl WriteTarget {
             | Self::Grants { database_id }
             | Self::Manifest { database_id, .. }
             | Self::SnapshotFile { database_id, .. }
-            | Self::Bundle { database_id, .. }
-            | Self::Proposal { database_id, .. } => Some(database_id),
+            | Self::Bundle { database_id, .. } => Some(database_id),
         }
     }
 
@@ -92,7 +84,7 @@ impl WriteTarget {
     /// Whether this target is an immutable numbered mutation file.
     #[must_use]
     pub const fn is_bundle_file(&self) -> bool {
-        matches!(self, Self::Bundle { .. } | Self::Proposal { .. })
+        matches!(self, Self::Bundle { .. })
     }
 
     /// The canonical object key from these checked components.
@@ -129,12 +121,6 @@ impl WriteTarget {
                 stream,
                 bundle_index,
             } => ObjectKey::bundle(owner, database_id, generation, stream, *bundle_index),
-            Self::Proposal {
-                database_id,
-                generation,
-                stream,
-                bundle_index,
-            } => ObjectKey::proposal(owner, database_id, generation, stream, *bundle_index),
         }
     }
 }
