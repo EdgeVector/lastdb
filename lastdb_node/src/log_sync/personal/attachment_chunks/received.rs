@@ -36,7 +36,7 @@ pub(in crate::log_sync::personal) fn remember(
     path: &Path,
 ) -> Result<Option<&'static str>, String> {
     const MISMATCH: &str = "a chunked transfer manifest does not match its entry";
-    let named = crate::log_sync::database_relay_url_by_id(ctx.host, &ctx.database_id)
+    let named = crate::log_sync::database_attachment_relay_url(ctx.host, &ctx.database_id)
         .is_some_and(|url| crate::log_sync::relay::RelayClient::named_files_at(&url));
     if !named {
         return Ok(None);

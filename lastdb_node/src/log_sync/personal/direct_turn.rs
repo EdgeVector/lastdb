@@ -14,6 +14,7 @@ use crate::host::databases::KeySource;
 use crate::host::Host;
 use crate::log_sync::direct_r2::metrics::{record, Event};
 use crate::log_sync::direct_r2::{DirectRead, DirectWriter};
+use crate::log_sync::relay::RelayClient;
 
 /// Durable file cursors after a baseline. Signed mutation progress remains in the native store.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -75,6 +76,8 @@ pub struct OwnerTurn<'a> {
     pub database_id: &'a str,
     pub read: &'a DirectRead,
     pub write: &'a DirectWriter,
+    /// Enrolled DEV relay for B2 attachment put/get (not [`crate::host::Host::relay_base_url`]).
+    pub attachment_relay: &'a str,
     pub journal: &'a Path,
     pub cursor_file: &'a Path,
 }
@@ -179,6 +182,7 @@ impl OwnerTurn<'_> {
                     owner: &owner,
                     generation: &roster.generation,
                     read_key: &key,
+                    attachment_relay: self.attachment_relay,
                 };
                 if let Some(prepared) = uploader.publish_next(&ctx, cursor).await? {
                     record(Event::Published);
@@ -192,12 +196,10 @@ impl OwnerTurn<'_> {
                 .poll_bundle(&owner, &roster.generation, &key, cursor)
                 .await?
             {
-                if file.entries.iter().any(|entry| {
-                    matches!(entry, mutation_log::SignedEntry::Data { body, .. } if body.file.is_some())
-                }) {
-                    return Err("direct R2 DEV turn does not yet admit attached files".into());
-                }
-                if let Some(next) = incoming::direct::apply_direct_bundle(&ctx, &file).await? {
+                let client = RelayClient::for_host(host, self.attachment_relay)?;
+                if let Some(next) =
+                    incoming::direct::apply_direct_bundle(&ctx, &client, &file).await?
+                {
                     save_progress(progress, self.cursor_file, next)?;
                     record(Event::Applied);
                     state = StreamOutcome::Advanced;
@@ -298,9 +300,10 @@ pub(in crate::log_sync) fn write_progress(path: &Path, bytes: &[u8]) -> Result<(
 
 /// Stage the first physical file from the native accepted spool of a disposable fixture.
 /// This uses the same bundler as the writer, but neither requests a lease nor retires the spool.
+/// Attachment bytes are uploaded later when the staged file is published.
 ///
 /// # Errors
-/// Refuses mismatched scope, a non-genesis device cursor, attached files, or an empty spool.
+/// Refuses mismatched scope, a non-genesis device cursor, or an empty spool.
 pub async fn stage_dev_first_bundle(
     host: &Host,
     database_id: &str,

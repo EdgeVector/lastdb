@@ -138,9 +138,6 @@ fn refusal(error: &str, prior: Option<Duration>) -> (String, Duration) {
             HOLD,
         );
     }
-    if error.contains("does not yet admit attached files") {
-        return ("Direct R2 cannot sync attached files yet".into(), HOLD);
-    }
     let wait = prior
         .unwrap_or(Duration::from_secs(1))
         .saturating_mul(2)

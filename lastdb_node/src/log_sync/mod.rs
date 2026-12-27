@@ -126,6 +126,33 @@ pub(crate) fn database_relay_url_by_id(
     database_relay_url(host, &entry)
 }
 
+/// Relay URL for B2 attachment traffic (`blob/put`, attachment reads/restores).
+///
+/// Direct-R2 homes keep ordinary log sync off [`crate::host::Host::relay_base_url`]
+/// (always `None`) while still using the enrolled DEV API for file attachments.
+/// Prefer an explicit URL from the direct driver when one is in hand; this helper
+/// covers later reads that only have the [`crate::host::Host`].
+#[must_use]
+pub(crate) fn database_attachment_relay_url(
+    host: &crate::host::Host,
+    database_id: &str,
+) -> Option<String> {
+    if host.direct_r2 {
+        return host
+            .relay_url_override
+            .clone()
+            .or_else(|| crate::cloud::relay_base_url(&host.home))
+            .or_else(|| {
+                let url = crate::profile::endpoints::cloud_api_url_for(
+                    crate::profile::endpoints::Environment::Dev,
+                );
+                let trimmed = url.trim().trim_end_matches('/');
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            });
+    }
+    database_relay_url_by_id(host, database_id)
+}
+
 /// True when the home or at least one registered database has a resolved relay URL.
 pub(crate) fn has_any_relay(host: &crate::host::Host) -> bool {
     host.relay_base_url().is_some()

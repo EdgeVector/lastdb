@@ -22,6 +22,8 @@
 mod boundary;
 #[cfg(feature = "direct-r2-dev")]
 pub(in crate::log_sync::personal) mod direct;
+#[cfg(feature = "direct-r2-dev")]
+mod direct_attach;
 use std::sync::Arc;
 
 use fold_db::storage::disk_backup::accepted::{
