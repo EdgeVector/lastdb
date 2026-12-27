@@ -189,7 +189,8 @@ impl Tables {
         if host.databases.get(id).is_some() {
             return Err(OwnedError::AlreadyRegistered);
         }
-        let sent = host.relay_base_url().is_some();
+        // A direct-R2 home names no relay, and it sends the spool of every owned database.
+        let sent = host.relay_base_url().is_some() || host.direct_r2;
         let opening = databases::Entry::of_registry(home, &entry, false, sent, true)
             .map_err(|_| OwnedError::Unavailable)?;
         // This device joins a database another device made: it does not hold the birth. The
