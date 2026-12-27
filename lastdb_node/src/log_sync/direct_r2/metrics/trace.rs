@@ -11,12 +11,29 @@ use sha2::{Digest, Sha256};
 
 const MAX_RECORDS: usize = 20_000;
 
+#[derive(serde::Serialize)]
+struct Transfer {
+    version: u8,
+    method: &'static str,
+    object: Option<String>,
+    origin: String,
+    success: bool,
+    bytes: u64,
+    blob_id: String,
+}
+
+#[derive(serde::Serialize)]
+struct Truncated {
+    version: u8,
+    truncated: bool,
+}
+
 struct State {
     path: Option<PathBuf>,
     records: usize,
 }
 
-fn append(path: &std::path::Path, value: &serde_json::Value) {
+fn append(path: &std::path::Path, value: &impl serde::Serialize) {
     let Ok(mut line) = serde_json::to_vec(value) else {
         return;
     };
@@ -33,7 +50,7 @@ fn append(path: &std::path::Path, value: &serde_json::Value) {
     }
 }
 
-fn record(make: impl FnOnce() -> serde_json::Value) {
+fn record(make: impl FnOnce() -> Transfer) {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
     let mut state = STATE
         .get_or_init(|| {
@@ -54,7 +71,13 @@ fn record(make: impl FnOnce() -> serde_json::Value) {
     }
     state.records += 1;
     if state.records > MAX_RECORDS {
-        append(&path, &serde_json::json!({"version": 1, "truncated": true}));
+        append(
+            &path,
+            &Truncated {
+                version: 1,
+                truncated: true,
+            },
+        );
         return;
     }
     append(&path, &make());
@@ -75,16 +98,14 @@ fn redacted_object(object: &ObjectKey) -> Option<String> {
 }
 
 pub(in crate::log_sync::direct_r2) fn read(source: &Url, object: &ObjectKey, bytes: &[u8]) {
-    record(|| {
-        serde_json::json!({
-            "version": 1,
-            "method": "GET",
-            "object": redacted_object(object),
-            "origin": origin(source),
-            "success": true,
-            "bytes": bytes.len(),
-            "blob_id": app_identity_crypto::hex_lower(&Sha256::digest(bytes)),
-        })
+    record(|| Transfer {
+        version: 1,
+        method: "GET",
+        object: redacted_object(object),
+        origin: origin(source),
+        success: true,
+        bytes: bytes.len() as u64,
+        blob_id: app_identity_crypto::hex_lower(&Sha256::digest(bytes)),
     });
 }
 
@@ -95,14 +116,14 @@ pub(in crate::log_sync::direct_r2) fn put(begin: &WriteBegin, url: &Url, success
             .key(&begin.owner_locator)
             .ok()
             .and_then(|key| redacted_object(&key));
-        serde_json::json!({
-            "version": 1,
-            "method": "PUT",
-            "object": object,
-            "origin": origin(url),
-            "success": success,
-            "bytes": begin.bytes,
-            "blob_id": begin.blob_id,
-        })
+        Transfer {
+            version: 1,
+            method: "PUT",
+            object,
+            origin: origin(url),
+            success,
+            bytes: begin.bytes,
+            blob_id: begin.blob_id.clone(),
+        }
     });
 }
