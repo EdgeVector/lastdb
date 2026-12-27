@@ -124,6 +124,8 @@ pub fn require_absolute(path: &Path) -> Result<(), String> {
     .ok_or_else(|| "credential-home paths must be absolute without parent components".into())
 }
 
+/// Open the directory at `path`, and refuse a path that goes through a symlink.
+#[cfg(not(target_os = "ios"))]
 pub fn open_directory(path: &Path) -> Result<File, String> {
     require_absolute(path)?;
     let mut dir = File::from(
@@ -139,6 +141,19 @@ pub fn open_directory(path: &Path) -> Result<File, String> {
         }
     }
     Ok(dir)
+}
+
+/// Open the directory at `path`, and refuse a path that ends in a symlink.
+///
+/// An iOS app may open directories in its own container only, not `/` or the ones above the
+/// container, and the container's path starts with `/var`, which is a symlink. The system
+/// chose that part of the path, and no other app can change it.
+#[cfg(target_os = "ios")]
+pub fn open_directory(path: &Path) -> Result<File, String> {
+    require_absolute(path)?;
+    fs::open(path, DIR_FLAGS, Mode::empty())
+        .map(File::from)
+        .map_err(|_| "the directory must exist and must not be a symlink".into())
 }
 
 pub fn require_owned_directory(dir: &File) -> Result<(), String> {
