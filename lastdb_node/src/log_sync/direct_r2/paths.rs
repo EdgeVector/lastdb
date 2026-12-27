@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::DevPaths;
 
 /// Durable journals for one owned database under `home`.
-pub(super) fn journals(home: &Path, database_id: &str, personal: &str) -> DevPaths {
+pub(in crate::log_sync) fn journals(home: &Path, database_id: &str, personal: &str) -> DevPaths {
     if database_id == personal {
         return DevPaths {
             bundle_journal: home.join("direct-r2-bundle.json"),

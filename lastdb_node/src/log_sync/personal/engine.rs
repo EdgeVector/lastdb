@@ -36,7 +36,10 @@ type TurnLocks = Mutex<HashMap<(PathBuf, String), Arc<tokio::sync::Mutex<()>>>>;
 
 /// One turn, or one send of the spool, of a database runs at a time, by home and database id.
 /// A turn of one database does not wait for a turn of another.
-pub(super) fn turn_lock(home: &Path, database_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+pub(in crate::log_sync) fn turn_lock(
+    home: &Path,
+    database_id: &str,
+) -> Arc<tokio::sync::Mutex<()>> {
     static LOCKS: LazyLock<TurnLocks> = LazyLock::new(|| Mutex::new(HashMap::new()));
     let mut locks = LOCKS
         .lock()

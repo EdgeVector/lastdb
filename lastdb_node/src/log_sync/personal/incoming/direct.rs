@@ -13,7 +13,7 @@ use crate::log_sync::stream_reader::StreamReader;
 /// `client` is the enrolled DEV relay used for B2 attachment traffic. Direct
 /// homes keep [`crate::host::Host::relay_base_url`] at `None`, so callers pass
 /// the explicit attachment relay URL rather than discovering it from the host.
-pub(in crate::log_sync::personal) async fn apply_direct_bundle(
+pub(in crate::log_sync) async fn apply_direct_bundle(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     bundle: &DecodedBundle,
