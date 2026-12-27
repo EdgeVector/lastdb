@@ -1,5 +1,7 @@
 //! Retire the existing accepted spool only after the exact direct-R2 receipt.
 
+mod attach;
+
 use std::path::Path;
 
 use cloud_log_storage::{BundleCursor, WriteTarget};
@@ -62,7 +64,7 @@ impl DirectUpload<'_> {
             return Err("native head disagrees with the confirmed direct R2 file".into());
         }
         // Attachments stay on B2. Put them through the enrolled relay before the R2 bundle.
-        super::direct_attach::publish_bundle_files(ctx, self.attachment_relay, &prepared).await?;
+        attach::publish_bundle_files(ctx, self.attachment_relay, &prepared).await?;
         let target = WriteTarget::Bundle {
             database_id: ctx.database_id.clone(),
             generation: self.generation.to_owned(),

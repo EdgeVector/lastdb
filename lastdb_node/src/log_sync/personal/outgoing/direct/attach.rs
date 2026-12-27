@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use mutation_log::SignedEntry;
 
-use super::{next_batch, Batch, Ctx};
+use super::super::{next_batch, Batch, Ctx};
 use crate::log_sync::direct_r2::PreparedBundle;
 use crate::log_sync::relay::RelayClient;
 use crate::log_sync::send::{self, UploadFile};
@@ -33,7 +33,7 @@ pub(super) async fn publish_bundle_files(
         .ok_or_else(|| "direct R2 attachment spool is empty".to_owned())?;
     covers_prepared(&batch, prepared)?;
     let sources =
-        super::super::attachment_name::stage(ctx, &batch, client.uses_named_files()).await?;
+        super::super::super::attachment_name::stage(ctx, &batch, client.uses_named_files()).await?;
     let files: Vec<UploadFile<'_>> = sources.iter().map(|source| source.upload()).collect();
     // Put twice, as the relay sender does, so a concurrent sweep cannot drop a
     // fresh object before the bundle that names it is durable on R2.
@@ -48,7 +48,7 @@ pub(super) async fn publish_bundle_files(
         }
     }
     if !sources.is_empty() {
-        super::super::attachment_cache::sent(ctx, &batch, &sources, confirmed).await?;
+        super::super::super::attachment_cache::sent(ctx, &batch, &sources, confirmed).await?;
     }
     Ok(())
 }
