@@ -13,7 +13,8 @@ public struct Configuration: Sendable {
 
     /// Dedicated HTTPS DEV direct-R2 read origin (`direct_r2_read_origin`).
     /// When set, open uses the direct-R2 constructors (requires an XCFramework built with
-    /// `direct-r2-dev`). `nil` keeps classic relay open.
+    /// `direct-r2-dev`). When `nil`, an approved DEV build still enables Direct Sync
+    /// automatically for a fresh DEV home, using the DEV profile's read origin.
     public var directR2ReadOrigin: String?
 
     /// Seed store used when `seed` is nil. Defaults to a device-only Keychain item.

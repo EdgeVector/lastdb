@@ -15,8 +15,61 @@ use super::{
 };
 
 pub(super) fn run(source: Option<&Path>, args: &BackupRestoreArgs) -> Result<(), String> {
-    if args.sync_mode.as_deref() != Some("r2")
-        || args.env.as_deref() != Some("dev")
+    if args.sync_mode.as_deref() != Some("r2") || args.env.as_deref() != Some("dev") {
+        return Err(
+            "direct R2 restore requires --env dev with no database or relay override".into(),
+        );
+    }
+    run_with_phrase(source, args, None)
+}
+
+/// Restore automatically when this DEV account has a direct-R2 inventory.
+/// Returns the phrase when the account belongs to the classic relay.
+pub(super) fn automatic(
+    source: Option<&Path>,
+    args: &BackupRestoreArgs,
+    phrase: &str,
+) -> Result<bool, String> {
+    use lastdb_node::log_sync::direct_r2::{auto, require_dev_build};
+    if args.relay_url.is_some()
+        || !args.databases.is_empty()
+        || args
+            .env
+            .as_deref()
+            .is_some_and(|env| Environment::try_from_str(env).ok() != Some(Environment::Dev))
+    {
+        return Ok(false);
+    }
+    let destination = lastdb_node::profile::paths::expand_tilde_path(&args.into)?;
+    if let Some(home) = source {
+        if args.env.is_none()
+            && lastdb_node::cloud::saved_cloud_environment(home).ok().flatten()
+                == Some(Environment::Prod)
+        {
+            return Ok(false);
+        }
+    }
+    auto::prepare_restore_environment(&destination, args.env.as_deref() == Some("dev"));
+    if require_dev_build().is_err() {
+        return Ok(false);
+    }
+    FreshHome::preflight_empty(&destination)?;
+    let seed = Zeroizing::new(seed_from_phrase(phrase)?);
+    let found = signed_restore_worker(|| async { auto::has_restore_inventory(&seed).await })?;
+    if !found {
+        return Ok(false);
+    }
+    run_with_phrase(source, args, Some(Zeroizing::new(phrase.to_owned())))?;
+    Ok(true)
+}
+
+fn run_with_phrase(
+    source: Option<&Path>,
+    args: &BackupRestoreArgs,
+    phrase: Option<Zeroizing<String>>,
+) -> Result<(), String> {
+    if (phrase.is_none()
+        && (args.sync_mode.as_deref() != Some("r2") || args.env.as_deref() != Some("dev")))
         || args.relay_url.is_some()
         || !args.databases.is_empty()
         || std::env::var_os("LASTDB_RELAY_URL").is_some()
@@ -37,7 +90,10 @@ pub(super) fn run(source: Option<&Path>, args: &BackupRestoreArgs) -> Result<(),
     let destination = lastdb_node::profile::paths::expand_tilde_path(&args.into)?;
     let parent = destination.parent().ok_or("missing recovery parent")?;
     FreshHome::preflight_empty(&destination)?;
-    let phrase = read_stdin_secret(4096, "recovery phrase")?;
+    let phrase = match phrase {
+        Some(phrase) => phrase,
+        None => read_stdin_secret(4096, "recovery phrase")?,
+    };
     let seed = Zeroizing::new(seed_from_phrase(&phrase)?);
     let (_, account) = account_from_seed_bytes(seed.as_ref())?;
     if let Some(home) = source {

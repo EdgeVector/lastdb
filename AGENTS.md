@@ -134,12 +134,32 @@ and compare the record and file position. This leaves the multi-device
 milestone separate and changes no installed service.
 
 A running DEV feature exists in addition to the one-shot command.
-The protected main Mac workflow may build the CLI and daemon for explicit
-`--sync-mode r2` with a fresh personal DEV home. Use normal DEV enrollment,
-signed v5 creation and per-object admission. Only the service publishes the
-discovery files. Clients publish signed, encrypted facts and verify them on
-read. Keep real homes, migration, shared data, production and release
-builds outside this work. PR builds stay offline.
+An approved `direct-r2-dev` build auto-enables Direct Sync on a fresh DEV
+home (no `--sync-mode r2` opt-in). Existing classic-relay homes, PROD, and
+default builds stay unchanged. `--sync-mode r2` resumes a marked home. Use normal DEV enrollment, signed v5 creation and
+per-object admission. Only the service publishes the discovery files.
+Clients publish signed, encrypted facts and verify them on read. Keep real
+homes, migration of classic homes, production and release builds outside
+this work. PR builds stay offline.
+
+### Scoped extension: live DEV Direct Sync proof (Wave 4)
+
+The Direct Sync clean cutover applies to fresh DEV homes. The live
+multi-journey proof authorizes only:
+
+- `scripts/operations/direct_sync_dev_proof.py`
+- `scripts/operations/direct_sync_dev_nodes.py`
+- `scripts/operations/direct_sync_dev_journeys.py`
+
+The protected main DEV frame relay proof workflow may invoke the
+orchestrator against live DEV with `--daemon`, `--cli`, `--relay-url`,
+`--read-origin`, `--revision`, and `--output`. Binaries must be built with
+`--features direct-r2-dev` on protected main and satisfy the approved DEV
+build gate (the protected Direct Sync Mac workflow, or the protected main
+DEV frame relay proof / deploy workflows in the private infrastructure
+repository). Synthetic identities and generated data only. Never log
+recovery phrases, share-link tokens, presigned URLs, or secrets. Do not
+wire this proof into PR CI.
 
 Keep all credentials in the approved secret system. No real or existing
 home, customer data, production access, live load, pruning, release changes

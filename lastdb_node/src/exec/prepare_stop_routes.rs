@@ -23,7 +23,12 @@ fn prepare_stop_state(host: &Host, detail: &str) -> PrepareStopReply {
         let status = database.store.db_ops().native_runtime().accepted_status();
         status.acked >= status.head
     });
-    let cloud = if !crate::cloud::sync_enabled(&host.home)
+    #[cfg(feature = "direct-r2-dev")]
+    let unenrolled = host.direct_r2 && crate::log_sync::direct_r2::auto::unenrolled(&host.home);
+    #[cfg(not(feature = "direct-r2-dev"))]
+    let unenrolled = false;
+    let cloud = if unenrolled
+        || !crate::cloud::sync_enabled(&host.home)
         || (!host.direct_r2 && !crate::log_sync::has_any_relay(host))
     {
         "off"

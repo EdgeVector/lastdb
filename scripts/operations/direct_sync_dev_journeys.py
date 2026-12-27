@@ -1,0 +1,343 @@
+"""End-to-end journeys for the live DEV Direct Sync proof."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+
+from direct_sync_dev_nodes import (
+    DirectHome, converge, is_hex, matches, object_kind, wait,
+)
+from record_runs import require
+
+SNAPSHOT = ("snapshot_manifest", "snapshot_file")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def counts(rows):
+    result = {}
+    for row in rows:
+        kind = object_kind(row.get("object")) or "unknown"
+        result[kind] = result.get(kind, 0) + 1
+    return dict(sorted(result.items()))
+
+
+def matched(reads, uploads):
+    uploaded = {(row["object"], row["blob_id"]) for row in uploads}
+    return [row for row in reads if (row["object"], row["blob_id"]) in uploaded]
+
+
+def verified(checks, **details):
+    failed = [name for name, value in checks.items() if value is not True]
+    require(not failed, "verification failed: " + ", ".join(failed))
+    return {"passed": True, "checks": checks, **details}
+
+
+class Proof:
+    """Owns every node and the records each journey expects."""
+
+    def __init__(self, args):
+        self.args = args
+        self.nodes = []
+        self.owner = self.restored = self.member = self.reader = None
+        self.databases = []
+        self.expected = {}
+        self.verified_joins = set()
+
+    def new(self, name):
+        node = DirectHome(name, self.args, self.args.output)
+        self.nodes.append(node)
+        return node
+
+    @property
+    def locator(self):
+        return self.owner.locator()
+
+    def write(self, node, database, key, note):
+        node.write_note(database, key, note)
+        self.expected[database][key] = (note, node.key)
+
+    def grant(self, database, grantee, role):
+        until = int(time.time() * 1000) + 3_600_000
+        reply = self.owner.act(action="grant", database=database, grantee=grantee,
+                               role=role, until_ms=until)
+        require(reply.get("database") == database and reply.get("role") == role
+                and reply.get("until_ms") == until and bool(reply.get("entry_id")),
+                "owner grant was not acknowledged")
+
+    def join(self, node, database):
+        owner = self.owner
+        link = owner.act(action="share_link", database=database).get("link")
+        require(isinstance(link, str) and 0 < len(link) <= 2048, "owner share link missing")
+        owner.secrets.add(link)
+        prefix = "lastdb-read-v2."
+        require(link.startswith(prefix), "owner share link has an unsupported format")
+        body = link[len(prefix):]
+        require(re.fullmatch(r"[A-Za-z0-9_-]+", body) is not None,
+                "owner share link has invalid encoding")
+        try:
+            raw = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
+            decoded = json.loads(raw)
+        except (ValueError, UnicodeError):
+            raise RuntimeError("owner share link cannot be decoded") from None
+        require(isinstance(decoded, dict), "owner share link is not an object")
+        content = decoded.get("content_key")
+        if isinstance(content, str) and content:
+            owner.secrets.add(content)
+        canonical = json.dumps(decoded, sort_keys=True, separators=(",", ":"),
+                               ensure_ascii=False).encode()
+        require(raw == canonical, "owner share link is not canonical")
+        require(is_hex(decoded.get("owner_locator"))
+                and decoded["owner_locator"] == self.locator,
+                "share link does not contain the owner's Direct Sync locator")
+        require(decoded.get("database") == database and decoded.get("owner") == owner.key,
+                "share link names another database or owner")
+        relay = decoded.get("relay")
+        require(isinstance(relay, str) and relay.rstrip("/") == self.args.relay_url,
+                "share link names another relay")
+        # Reading the encrypted records after joining verifies the database read key.
+        require(is_hex(decoded.get("stream")) and is_hex(content),
+                "share link has an invalid stream or database read key")
+        reply = node.act(action="accept", link=link)
+        joined = reply.get("database") or {}
+        require(joined.get("id") == database and joined.get("owner") == owner.key,
+                f"{node.name}: joined database does not match the share link")
+        self.verified_joins.add((node.name, database))
+
+    def fetch_uploaded(self, upload):
+        """Independently read one immutable uploaded object from the R2 read origin."""
+        opener = urllib.request.build_opener(NoRedirect())
+        request = urllib.request.Request(
+            self.args.read_origin + "/" + upload["object"],
+            headers={"Cache-Control": "no-cache, no-store",
+                     "User-Agent": "lastdb-direct-sync-proof"})
+
+        def probe():
+            try:
+                with opener.open(request, timeout=30) as response:
+                    require(response.status == 200, "R2 read origin returned an unexpected status")
+                    data = response.read(upload["bytes"] + 1)
+            except urllib.error.HTTPError as error:
+                if error.code == 404:
+                    return None
+                raise RuntimeError(f"R2 read origin returned HTTP {error.code}") from None
+            require(len(data) == upload["bytes"]
+                    and hashlib.sha256(data).hexdigest() == upload["blob_id"],
+                    "R2 read origin object differs from the uploaded object")
+            for records in self.expected.values():
+                for note, _ in records.values():
+                    require(note.encode() not in data, "R2 object contains plaintext record data")
+            return True
+
+        wait("uploaded object on the R2 read origin", probe)
+
+
+def start_fresh(proof, name, *, initialize=False):
+    node = proof.new(name)
+    setattr(proof, name, node)
+    if initialize:
+        node.init_home()
+    node.start()
+    marker = node.require_direct_marker()
+    node.require_unenrolled()
+    require(not node.transfers("PUT"), f"{name}: unenrolled home uploaded Direct Sync objects")
+    return node, marker
+
+
+def prove_multi_db_owned(proof):
+    owner, marker = start_fresh(proof, "owner", initialize=True)
+    owner.enroll()
+    require(owner.require_direct_marker() == marker, "owner Direct Sync marker changed after enrollment")
+    locator = proof.locator
+    for name in ("direct-sync-a", "direct-sync-b"):
+        database = owner.act(action="create", name=name)["database"]["id"]
+        require(is_hex(database) and database not in proof.databases and database != marker,
+                "owner did not create a distinct database")
+        proof.databases.append(database)
+        proof.expected[database] = {}
+        owner.declare(database)
+        proof.write(owner, database, "seed", f"seed-{name}")
+    for database in proof.databases:
+        wait("initial Direct Sync snapshot", lambda db=database: owner.drained(db), (owner,))
+
+    evidence = []
+    for index, database in enumerate(proof.databases):
+        since = len(owner.transfers())
+        proof.write(owner, database, "tail", f"tail-direct-sync-{index}")
+
+        def published(db=database, start=since):
+            return (owner.drained(db)
+                    and owner.uploads(locator, db, ("bundle",), start)
+                    and owner.reads(locator, db))
+
+        wait("owner bundle upload and Direct Sync read", published, (owner,))
+        uploads = owner.uploads(locator, database)
+        manifests = [r for r in uploads if object_kind(r["object"]) == "snapshot_manifest"]
+        bundles = owner.uploads(locator, database, ("bundle",), since)
+        require(bool(manifests) and bool(bundles), "owner did not upload a snapshot and a bundle")
+        proof.fetch_uploaded(manifests[-1])
+        proof.fetch_uploaded(bundles[-1])
+        converge((owner,), database, proof.expected[database])
+        evidence.append({"database": database, "uploads": counts(uploads),
+                         "reads": counts(owner.reads(locator, database)),
+                         "records_verified": sorted(proof.expected[database])})
+    inventory = wait("owner Direct Sync inventory read",
+                     lambda: owner.reads(locator, None, ("inventory",)), (owner,))
+    return verified(
+        {"auto_enabled_before_enrollment": owner.require_direct_marker() == marker,
+         "presigned_uploads": all(e["uploads"].get("bundle", 0) > 0 for e in evidence),
+         "direct_r2_reads": bool(inventory) and all(e["reads"] for e in evidence)},
+        direct_r2_read_verified=bool(inventory) and all(bool(e["reads"]) for e in evidence),
+        databases=evidence)
+
+
+def prove_fresh_restore(proof):
+    owner = proof.owner
+    restored = proof.new("restored")
+    proof.restored = restored
+    require(bool(owner.phrase), "owner recovery phrase missing")
+    report = restored.restore_direct(owner.phrase)
+    rows = report.get("databases")
+    require(isinstance(rows, list) and all(isinstance(r, dict) and is_hex(r.get("database"))
+                                           for r in rows),
+            "restore did not report database identifiers")
+    by_id = {row["database"]: row for row in rows}
+    require(len(by_id) == len(rows) and set(proof.databases).issubset(by_id),
+            "restore missed an owned database")
+    locator = proof.locator
+    require(restored.require_direct_marker() == owner.require_direct_marker(),
+            "restored home has another Direct Sync identity")
+    require(restored.seed() == owner.seed(), "restored home has another identity")
+    inventory = restored.reads(locator, None, ("inventory",))
+    require(bool(inventory), "restore did not read the Direct Sync inventory")
+
+    evidence = []
+    for database in proof.databases:
+        row = by_id[database]
+        snapshot = row.get("snapshot")
+        require(isinstance(snapshot, dict), "restore did not install a snapshot")
+        owner_uploads = owner.uploads(locator, database)
+        snapshots = matched(restored.reads(locator, database, SNAPSHOT), owner_uploads)
+        bundles = matched(restored.reads(locator, database, ("bundle",)), owner_uploads)
+        require(any(object_kind(r["object"]) == "snapshot_manifest" for r in snapshots),
+                "restore did not read the owner's snapshot manifest from R2")
+        require(bool(bundles) and isinstance(row.get("replayed"), int) and row["replayed"] > 0,
+                "restore did not replay the owner's Direct Sync bundles")
+        evidence.append({"database": database, "replayed": row["replayed"],
+                         "snapshot_reads": counts(snapshots), "bundle_reads": len(bundles)})
+
+    restored.enroll()
+    restored.start()
+    restored.require_direct_marker()
+    require(restored.key == owner.key, "restored device has another node key")
+    devices = [(node.node.home / "log-sync" / "device-id").read_text().strip()
+               for node in (owner, restored)]
+    require(all(is_hex(d) for d in devices) and devices[0] != devices[1],
+            "restored device does not have a distinct device identifier")
+    listed = restored.databases()
+    for database in proof.databases:
+        require(database in listed, "restored daemon does not list an owned database")
+        for key, value in proof.expected[database].items():
+            require(matches(restored, database, key, value),
+                    f"restored device is missing record {key}")
+    return verified(
+        {"inventory_read": bool(inventory),
+         "all_databases_restored": set(proof.databases).issubset(listed),
+         "distinct_device": devices[0] != devices[1]},
+        direct_r2_read_verified=bool(inventory) and len(evidence) == len(proof.databases),
+        restored_database_count=len(rows), databases=evidence)
+
+
+def permission(node, database, name, nodes):
+    def ready():
+        row = node.databases().get(database) or {}
+        return (row.get("may") or {}).get(name) is True
+    wait(f"{node.name} to receive {name} permission", ready, nodes)
+
+
+def prove_shared_member(proof):
+    owner, restored = proof.owner, proof.restored
+    locator = proof.locator
+    first, second = proof.databases
+    member, _ = start_fresh(proof, "member")
+    member.enroll()
+    member.require_direct_marker()
+    require(member.key != owner.key, "member and owner share an identity")
+
+    proof.grant(first, member.key, "submit")
+    proof.join(member, first)
+    converge((member,), first, proof.expected[first], (owner,))
+    initial = matched(member.reads(locator, first, SNAPSHOT), owner.uploads(locator, first))
+    require(bool(initial), "member did not read the owner's snapshot from R2")
+    permission(member, first, "propose", (owner, member))
+
+    # Keep the original owner as the only running owner device while it decides.
+    restored.node.stop()
+    try:
+        proposal_start = len(member.transfers())
+        owner_start = len(owner.transfers())
+        mid = member.propose(first, "member-proposal", "proposed-by-member")
+
+        def settled():
+            status = member.proposal_status(first, mid)
+            require(status != "not_accepted", "owner did not accept the member proposal")
+            return status == "published"
+
+        wait("owner to incorporate the member proposal", settled, (owner, member))
+        proof.expected[first]["member-proposal"] = ("proposed-by-member", member.key)
+        converge((owner, member), first, proof.expected[first])
+        proposals = member.uploads(locator, first, ("proposal",), proposal_start)
+        require(bool(proposals), "member did not upload its proposal to R2")
+        owner_read = wait("owner to read the member proposal from R2",
+                          lambda: matched(owner.reads(locator, first, ("proposal",), owner_start),
+                                          proposals), (owner,))
+        incorporated = wait(
+            "owner to publish the incorporated proposal",
+            lambda: owner.drained(first) and owner.uploads(locator, first, ("bundle",), owner_start),
+            (owner,))
+        member_start = len(member.transfers())
+        proof.write(owner, first, "owner-after-proposal", "written-by-owner")
+        converge((owner, member), first, proof.expected[first])
+        member_read = wait(
+            "member to read the owner's new bundle",
+            lambda: matched(member.reads(locator, first, ("bundle",), member_start),
+                            owner.uploads(locator, first, ("bundle",), owner_start)),
+            (owner, member))
+    finally:
+        if restored.node.process is None:
+            restored.start()
+
+    proof.grant(second, member.key, "write")
+    proof.join(member, second)
+    converge((member,), second, proof.expected[second], (owner,))
+    permission(member, second, "write", (owner, member))
+    direct_start = len(member.transfers())
+    owner_direct_start = len(owner.transfers())
+    proof.write(member, second, "member-direct", "written-directly-by-member")
+    converge((owner, member, restored), second, proof.expected[second])
+    direct = wait("member direct write upload",
+                  lambda: member.uploads(locator, second, ("bundle",), direct_start),
+                  (owner, member))
+    direct_read = wait(
+        "owner to read the member direct write",
+        lambda: matched(owner.reads(locator, second, ("bundle",), owner_direct_start), direct),
+        (owner, member))
+    converge((owner, member, restored), first, proof.expected[first])
+    return verified(
+        {"owner_locator_share": all((member.name, db) in proof.verified_joins
+                                    for db in (first, second)),
+         "proposal_published": member.proposal_status(first, mid) == "published",
+         "owner_read_proposal": bool(owner_read), "owner_published_decision": bool(incorporated),
+         "member_direct_write": bool(direct_read)},
+        direct_r2_read_verified=bool(initial and owner_read and member_read and direct_read),
+        moderation="automatic owner-device decision",
+        proposal_uploads=len(proposals), member_snapshot_reads=counts(initial),
+        databases=[first, second])

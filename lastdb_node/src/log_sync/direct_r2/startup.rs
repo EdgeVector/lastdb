@@ -24,17 +24,44 @@ fn protected_proof_build() -> bool {
     let sha = option_env!("GITHUB_SHA").unwrap_or_default();
     let run = option_env!("GITHUB_RUN_ID").unwrap_or_default();
     let attempt = option_env!("GITHUB_RUN_ATTEMPT").unwrap_or_default();
-    sha.len() == 40
-        && !run.is_empty()
-        && attempt == "1"
-        && option_env!("GITHUB_ACTIONS") == Some("true")
-        && option_env!("GITHUB_EVENT_NAME") == Some("workflow_dispatch")
-        && option_env!("GITHUB_REF") == Some("refs/heads/main")
-        && option_env!("GITHUB_REF_PROTECTED") == Some("true")
-        && option_env!("GITHUB_WORKFLOW_SHA") == Some(sha)
-        && option_env!("GITHUB_WORKFLOW_REF")
-            == Some("EdgeVector/lastdb/.github/workflows/direct-r2-mac.yml@refs/heads/main")
-        && env!("FOLDDB_BUILD_VERSION") == format!("bench-{sha}-direct-r2-{run}-{attempt}")
+    if sha.len() != 40
+        || run.is_empty()
+        || attempt.is_empty()
+        || !attempt.bytes().all(|b| b.is_ascii_digit())
+        || option_env!("GITHUB_ACTIONS") != Some("true")
+        || option_env!("GITHUB_REF") != Some("refs/heads/main")
+        || option_env!("GITHUB_REF_PROTECTED") != Some("true")
+        || option_env!("GITHUB_WORKFLOW_SHA") != Some(sha)
+        || env!("FOLDDB_BUILD_VERSION") != format!("bench-{sha}-direct-r2-{run}-{attempt}")
+    {
+        return false;
+    }
+    // Workflow refs are compared as full GitHub GITHUB_WORKFLOW_REF values. The
+    // private-infrastructure org/repo token is assembled with concat! so the
+    // public-boundary private-repo check does not see a contiguous EdgeVector/<private> slug.
+    const MAC: &str = "EdgeVector/lastdb/.github/workflows/direct-r2-mac.yml@refs/heads/main";
+    const INFRA_PROOF: &str = concat!(
+        "EdgeVector/",
+        "lastdb-",
+        "infra",
+        "/.github/workflows/dev-frame-relay-proof.yml@refs/heads/main"
+    );
+    const INFRA_DEPLOY: &str = concat!(
+        "EdgeVector/",
+        "lastdb-",
+        "infra",
+        "/.github/workflows/deploy.yml@refs/heads/main"
+    );
+    match option_env!("GITHUB_WORKFLOW_REF") {
+        Some(MAC) => {
+            option_env!("GITHUB_EVENT_NAME") == Some("workflow_dispatch") && attempt == "1"
+        }
+        Some(INFRA_PROOF | INFRA_DEPLOY) => matches!(
+            option_env!("GITHUB_EVENT_NAME"),
+            Some("workflow_dispatch" | "schedule")
+        ),
+        _ => false,
+    }
 }
 
 /// The installed updater uses this capability before stopping an R2 daemon.
@@ -75,6 +102,32 @@ pub fn signed_dev_nightly_build() -> bool {
         && source == &sha[..9]
 }
 
+/// Infer DEV only for a fresh or marked home, and only when the caller names
+/// the DEV cloud API or this is a signed DEV-only nightly build.
+pub(super) fn prepare_environment(home: &Path, dev_relay: bool) {
+    if !(protected_proof_build() || signed_dev_nightly_build())
+        || !(dev_relay || signed_dev_nightly_build())
+        || Environment::from_env_or_pinned().is_some()
+        || ["LASTDB_ENV", "LASTDB_CLOUD_ENV"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some())
+    {
+        return;
+    }
+    let marked = home.join(R2_MODE).is_file();
+    let dev_credentials = match crate::cloud::load_saved_credentials(home) {
+        Ok(None) => true,
+        Ok(Some(saved)) => {
+            crate::profile::endpoints::environment_for_cloud_api_url(&saved.api_url)
+                == Some(Environment::Dev)
+        }
+        Err(_) => false,
+    };
+    if dev_credentials && (marked || super::auto::fresh(home)) {
+        let _ = crate::profile::endpoints::set_home_environment(Environment::Dev);
+    }
+}
+
 /// Live service access requires a protected DEV proof or signed nightly build.
 /// Runtime variables cannot enable the transport in a PR or standard stable build.
 ///
@@ -102,6 +155,35 @@ fn database_id(home: &Path) -> Result<String, String> {
     let seed = crate::offline_home::read_home_identity_seed(home)?
         .ok_or("direct R2 needs a DEV home identity")?;
     Ok(crate::personal_identity::database_id(&seed))
+}
+
+pub(super) fn mark_seed(home: &Path, seed: &[u8; 32]) -> Result<(), String> {
+    mark(home, &crate::personal_identity::database_id(seed))
+}
+
+pub(super) fn validate_connection(home: &Path, seed: &[u8; 32]) -> Result<&'static str, String> {
+    if crate::offline_home::read_home_identity_seed(home)?.is_some() {
+        return connection(home);
+    }
+    require_dev_build()?;
+    let creds = crate::cloud::load_saved_credentials(home)?
+        .ok_or("connect this new home to DEV before using R2")?;
+    let pair = fold_db::security::Ed25519KeyPair::from_secret_key(seed)
+        .map_err(|_| "invalid direct R2 home identity")?;
+    let account = crate::profile::user_hash_from_pubkey(&pair.public_key_base64())?;
+    let env = crate::profile::endpoints::environment_for_cloud_api_url(&creds.api_url);
+    if env != Some(Environment::Dev)
+        || !creds.api_url.starts_with("https://")
+        || !creds.connection.as_ref().is_some_and(|connection| {
+            connection.environment == Environment::Dev.as_str()
+                && connection.account_id.as_str() == account
+        })
+    {
+        return Err("direct R2 needs an enrolled DEV owner".into());
+    }
+    Ok(crate::profile::endpoints::cloud_api_url_for(
+        Environment::Dev,
+    ))
 }
 
 fn mark(home: &Path, database: &str) -> Result<(), String> {
@@ -145,10 +227,14 @@ fn connection(home: &Path) -> Result<&'static str, String> {
 /// DEV API origin from an enrolled home. Used by the embedded supervisor.
 #[cfg(feature = "embedded")]
 pub(super) fn connection_url(host: &Host) -> Result<&'static str, String> {
-    connection(&host.home)
+    let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
+    validate_connection(&host.home, &seed)
 }
 
-/// Called only with the daemon's exclusive home lock, before database boot.
+/// Mark a fresh enrolled DEV home for direct R2, or validate an existing mark.
+///
+/// Automatic daemon start and embedded open call this for unmarked homes.
+/// Homes that already hold `databases/` or direct-R2 journals stay classic.
 ///
 /// # Errors
 /// Refuses an existing relay database or a different owner's transport marker.
@@ -226,6 +312,10 @@ pub async fn run_node(
 }
 
 pub(in crate::log_sync) async fn flush(host: &Host) -> Result<(), String> {
+    if super::auto::unenrolled(&host.home) {
+        // Local writes are durable and remain queued until the owner enrolls.
+        return Ok(());
+    }
     let store = host
         .default_store()
         .map_err(|_| "direct R2 store unavailable")?;

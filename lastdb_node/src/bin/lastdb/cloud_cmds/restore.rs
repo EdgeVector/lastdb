@@ -40,6 +40,10 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
         return direct::run(home, &args);
     }
     let phrase = read_stdin_secret(4096, "recovery phrase")?;
+    #[cfg(feature = "direct-r2-dev")]
+    if direct::automatic(home, &args, &phrase)? {
+        return Ok(());
+    }
     let relay_override = args.relay_url;
     let env_override = args
         .env

@@ -266,7 +266,14 @@ pub fn mailbox_origin_for(env: Environment) -> &'static str {
 #[must_use]
 pub fn direct_r2_read_origin_for(env: Environment) -> &'static str {
     match env {
-        Environment::Dev => super::dev_endpoints::get().map_or("", |d| d.direct_r2_read_origin),
+        Environment::Dev => {
+            let configured = super::dev_endpoints::get().map_or("", |d| d.direct_r2_read_origin);
+            #[cfg(feature = "direct-r2-dev")]
+            if configured.is_empty() && super::dev_endpoints::rejection().is_none() {
+                return gen::DEV_DIRECT_R2_READ_ORIGIN;
+            }
+            configured
+        }
         Environment::Prod => "",
     }
 }

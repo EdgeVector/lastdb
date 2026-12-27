@@ -61,7 +61,11 @@ pub(super) fn run(node: &super::Node) -> Result<(), String> {
     };
     let home = node.home().to_path_buf();
     let seed = node.external_seed();
-    let relay = node.relay_url().map(str::to_owned);
+    let relay = if host.direct_r2 {
+        None
+    } else {
+        node.relay_url().map(str::to_owned)
+    };
     let reopened = reopen(node.runtime(), &home, host, seed.as_ref(), relay.as_deref())?;
     let replayed = replay(
         node.runtime(),

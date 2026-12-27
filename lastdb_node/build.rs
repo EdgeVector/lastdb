@@ -9,6 +9,34 @@ fn main() {
     for k in ["GITHUB_REF_NAME", "FOLDDB_BUILD_VERSION_OVERRIDE"] {
         println!("cargo:rerun-if-env-changed={k}");
     }
+    // Direct Sync gates read these through option_env!. Forward them so a
+    // fold_next submodule build still sees the parent workflow context.
+    for k in [
+        "GITHUB_SHA",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT",
+        "GITHUB_ACTIONS",
+        "GITHUB_EVENT_NAME",
+        "GITHUB_REF",
+        "GITHUB_REF_PROTECTED",
+        "GITHUB_WORKFLOW_SHA",
+        "GITHUB_WORKFLOW_REF",
+        "GITHUB_REPOSITORY",
+        "GITHUB_JOB",
+        "RUNNER_ENVIRONMENT",
+        "SOURCE_SHA",
+        "LASTDB_SIGNED_DEV_TRANSPORT",
+        "NIGHTLY_DEV_ONLY",
+        "LASTDB_APPLE_TEAM_ID",
+        "LASTDB_DIRECT_R2_CLIENT",
+        "LASTDB_DIRECT_R2_AUTHORIZED",
+        "LASTDB_DIRECT_R2_COMMITMENT",
+    ] {
+        println!("cargo:rerun-if-env-changed={k}");
+        if let Ok(value) = std::env::var(k) {
+            println!("cargo:rustc-env={k}={value}");
+        }
+    }
     for f in ["build.rs", ENVIRONMENTS_JSON] {
         println!("cargo:rerun-if-changed={f}");
     }
@@ -90,6 +118,12 @@ fn generate_environments_module() {
             key.to_uppercase()
         ));
     }
+    let direct_read = extract_string(&raw, "dev", "direct_r2_read_origin").unwrap_or_else(|| {
+        panic!("environments.json: missing environments.dev.direct_r2_read_origin")
+    });
+    out.push_str(&format!(
+        "#[cfg(feature = \"direct-r2-dev\")]\npub const DEV_DIRECT_R2_READ_ORIGIN: &str = {direct_read:?};\n"
+    ));
     let release_keys = extract_string_list(&raw, env, "node_release_keys").unwrap_or_else(|| {
         panic!("environments.json: environments.{env}.node_release_keys must be a list of strings")
     });

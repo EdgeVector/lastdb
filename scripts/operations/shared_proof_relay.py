@@ -125,15 +125,21 @@ def require_dev_account_scope(url):
             "account qualification requires the deployed DEV origin on trusted main")
 
 
-def enroll_publisher(publisher, environment="dev"):
+def enroll_publisher(publisher, environment="dev", *, direct=False):
     """The local relay needs no cloud credentials. A deployed relay enrolls with its LastDB Cloud
     environment: DEV, or PROD for the move-day rehearsal (`home_move_proof.py --cloud prod`).
-    Returns the `cloud connect --json` answer, or None on a local relay."""
+    Returns the `cloud connect --json` answer, or None on a local relay.
+    Direct Sync uses the configured DEV endpoint without a relay override."""
     from urllib.parse import urlsplit
     from shared_proof_restore import cli
-    relay = publisher.node.environment["LASTDB_RELAY_URL"]
-    if urlsplit(relay).hostname in ("127.0.0.1", "::1"):
-        return None
+    if direct:
+        require(environment == "dev", "direct enrollment requires DEV")
+        require("LASTDB_RELAY_URL" not in publisher.node.environment,
+                "direct enrollment cannot use a relay override")
+    else:
+        relay = publisher.node.environment["LASTDB_RELAY_URL"]
+        if urlsplit(relay).hostname in ("127.0.0.1", "::1"):
+            return None
     # Sync still uses the workflow-selected relay origin.
     where = ["--dev"] if environment == "dev" else ["--env", environment]
     result = cli(publisher, "cloud", "connect", *where, "--json")

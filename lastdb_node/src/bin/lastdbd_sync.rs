@@ -9,7 +9,7 @@ struct Cli {
     #[cfg(feature = "direct-r2-dev")]
     #[arg(long, conflicts_with_all = ["data_dir", "socket_path", "accepted_home_format"])]
     direct_r2_dev: Option<PathBuf>,
-    /// Resume a previously marked direct R2 DEV home. New homes use normal sync.
+    /// Direct R2 for this home. Fresh enrolled DEV homes may mark here; marked homes resume.
     #[cfg(feature = "direct-r2-dev")]
     #[arg(long, requires = "data_dir", value_parser=["r2"], conflicts_with_all=["direct_r2_dev","accepted_home_format"])]
     sync_mode: Option<String>,
@@ -72,9 +72,14 @@ fn absent(home: &Path, name: &str) -> Result<bool, String> {
 fn automatic_mode(home: &Path) -> Result<SyncMode, String> {
     // A previously marked home retains its original transport and spool.
     if !absent(home, host::R2_MODE)? {
+        log_sync::direct_r2::auto::prepare_marked_environment(home);
         return Ok(SyncMode::Direct);
     }
-    // Fresh and existing relay homes use the same relay for every database.
+    // Fresh DEV homes mark for direct R2 before boot. Existing classic-relay
+    // homes and ineligible builds stay on the relay.
+    if !relay_override() && log_sync::direct_r2::auto::enable(home, None)? {
+        return Ok(SyncMode::Direct);
+    }
     Ok(SyncMode::Relay)
 }
 
@@ -82,6 +87,8 @@ enum SyncTask {
     Relay,
     #[cfg(feature = "direct-r2-dev")]
     Direct(Box<log_sync::direct_r2::DevSupervisor>),
+    #[cfg(feature = "direct-r2-dev")]
+    PendingDirect,
 }
 
 impl SyncMode {
@@ -102,16 +109,19 @@ impl SyncMode {
             }
             #[cfg(feature = "direct-r2-dev")]
             Self::Direct => {
-                if absent(home, host::R2_MODE)? {
-                    return Err(
-                        "new homes use the normal relay; start without --sync-mode r2".into(),
-                    );
-                }
                 if relay_override() {
                     return Err("direct R2 homes cannot use a relay override".into());
                 }
-                log_sync::direct_r2::select_home(home)?;
+                log_sync::direct_r2::auto::enable(home, None)?;
+                log_sync::direct_r2::auto::validate(home, None)?;
+                log_sync::direct_r2::dev_read_origin()?;
                 let host = boot(rt, home)?;
+                if matches!(
+                    home.join(cloud::CLOUD_CREDENTIALS_FILE).symlink_metadata(),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                ) {
+                    return Ok(Some((host, SyncTask::PendingDirect)));
+                }
                 let prepared = prepare_direct(rt, Arc::clone(&host));
                 match prepared {
                     Ok(driver) => Ok(Some((host, SyncTask::Direct(Box::new(driver))))),
@@ -151,6 +161,19 @@ impl SyncTask {
             Self::Relay => {
                 if log_sync::spawn(host, stop).await.is_err() {
                     tracing::warn!(target: "lastdbd::log_sync", "log sync task stopped");
+                }
+            }
+            #[cfg(feature = "direct-r2-dev")]
+            Self::PendingDirect => {
+                if Box::pin(log_sync::direct_r2::auto::run_pending(
+                    host,
+                    Arc::clone(&stop),
+                ))
+                .await
+                .is_err()
+                {
+                    tracing::warn!(target: "lastdbd::log_sync", "direct R2 sync stopped with pending work retained");
+                    stop.store(true, Ordering::Release);
                 }
             }
             #[cfg(feature = "direct-r2-dev")]
