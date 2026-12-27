@@ -27,6 +27,8 @@ mod startup;
 mod supervisor;
 mod write;
 
+#[cfg(feature = "sync-compare")]
+pub use super::personal::direct_snapshot::bootstrap::compare;
 pub use super::personal::direct_snapshot::bootstrap::restore_dev_owner;
 pub(crate) use enroll::stage_before_writes;
 pub(super) use startup::flush;

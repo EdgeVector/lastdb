@@ -21,6 +21,8 @@ use crate::profile::endpoints::Environment;
 mod owner;
 pub(in crate::log_sync) mod tail;
 
+#[cfg(feature = "sync-compare")]
+pub use owner::compare;
 pub use owner::restore_dev_owner;
 #[cfg(feature = "embedded")]
 pub(crate) use owner::restore_dev_owner_from;

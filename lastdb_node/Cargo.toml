@@ -35,6 +35,13 @@ name = "direct_r2_restore_proof"
 path = "src/bin/direct_r2_restore_proof.rs"
 required-features = ["direct-r2-dev"]
 
+[[bin]]
+bench = false
+test = false
+name = "sync_compare"
+path = "src/bin/sync_compare.rs"
+required-features = ["sync-compare"]
+
 [features]
 # Sentry fault reporting is compiled in by default, but runtime reporting is
 # strictly opt-in (off by default). Enable via LASTDB_TELEMETRY=1 or
@@ -46,6 +53,8 @@ sentry-telemetry = ["observability/sentry"]
 embedded = ["fold_db/embedded"]
 # DEV owner-device transport, gated to protected proof builds and signed DEV nightlies.
 direct-r2-dev = ["dep:cloud_log_storage"]
+# Benchmark programs only: compare the relay path with Direct Sync against loopback servers.
+sync-compare = ["direct-r2-dev"]
 # Proof builds only: the node knows and can sign one extra log label, `log.proof-future`, for
 # the proof that a build without it pauses and a build with it resumes (`log-sync-proofs.yml`,
 # job `pause_resume`). No release build turns this on.

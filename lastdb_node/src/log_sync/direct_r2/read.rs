@@ -36,7 +36,11 @@ impl DirectRead {
     /// Refuses an unsafe origin or a client setup failure.
     pub fn new(configured: &str) -> Result<Self, String> {
         let origin = Url::parse(configured).map_err(|_| "invalid direct R2 read origin")?;
-        if origin.scheme() != "https"
+        // The benchmark program reads a loopback file server. No other build accepts one.
+        let loopback = cfg!(feature = "sync-compare")
+            && origin.scheme() == "http"
+            && origin.host_str() == Some("127.0.0.1");
+        if (origin.scheme() != "https" && !loopback)
             || origin.host().is_none()
             || !origin.username().is_empty()
             || origin.password().is_some()

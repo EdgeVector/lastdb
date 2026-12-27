@@ -1,0 +1,95 @@
+name: Sync comparison
+
+# Measurement only: the relay path against Direct Sync, on loopback servers with synthetic data.
+on:
+  push:
+    branches: [claude/sync-performance-comparison]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-compare-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: sync-compare
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the programs
+        run: |
+          set -euo pipefail
+          cargo build --locked --profile dev-release -p lastdb_node --features sync-compare \
+            --bin sync_compare --bin lastdbd --bin lastdb
+          cargo build --locked --profile dev-release -p reference_relay --bin reference_relay
+          mkdir programs
+          cp target/dev-release/{sync_compare,lastdbd,lastdb,reference_relay} programs/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sync-compare-programs
+          path: programs
+          retention-days: 1
+  measure:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "5000 one-edit files", slug: small, base: 5000, tail: 5000, page: 1, delay: 20, rounds: 3 }
+          - { name: "5000 one-edit files", slug: small, base: 5000, tail: 5000, page: 1, delay: 80, rounds: 2 }
+          - { name: "20000 edits in full files", slug: packed, base: 5000, tail: 20000, page: 90, delay: 20, rounds: 3 }
+          - { name: "20000 edits in full files", slug: packed, base: 5000, tail: 20000, page: 90, delay: 80, rounds: 3 }
+          - { name: "Large snapshot", slug: large, base: 100000, tail: 0, page: 90, delay: 20, rounds: 5 }
+          - { name: "Large snapshot", slug: large, base: 100000, tail: 0, page: 90, delay: 80, rounds: 5 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: sync-compare-programs
+          path: programs
+      - name: Prepare the file server and the added delay
+        run: |
+          set -euo pipefail
+          command -v nginx || { sudo apt-get update -q; sudo apt-get install -yq nginx-light; }
+          sudo modprobe sch_netem || {
+            sudo apt-get update -q
+            sudo apt-get install -yq "linux-modules-extra-$(uname -r)"
+            sudo modprobe sch_netem
+          }
+          chmod +x programs/*
+      - name: Measure
+        env:
+          NAME: ${{ matrix.name }}
+          BASE: ${{ matrix.base }}
+          TAIL: ${{ matrix.tail }}
+          PAGE: ${{ matrix.page }}
+          DELAY: ${{ matrix.delay }}
+          ROUNDS: ${{ matrix.rounds }}
+        run: |
+          python3 scripts/operations/sync_compare.py --daemon "$PWD/programs/lastdbd" \
+            --cli "$PWD/programs/lastdb" --bench "$PWD/programs/sync_compare" \
+            --relay-bin "$PWD/programs/reference_relay" --revision "$GITHUB_SHA" --name "$NAME" \
+            --base "$BASE" --tail "$TAIL" --page "$PAGE" --delay-ms "$DELAY" --rounds "$ROUNDS" \
+            --output "$RUNNER_TEMP/compare"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: sync-compare-${{ matrix.slug }}-${{ matrix.delay }}
+          path: ${{ runner.temp }}/compare/results.json
+          retention-days: 14

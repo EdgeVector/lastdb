@@ -37,6 +37,18 @@ use crate::log_sync::send::{self, Transport};
 
 /// The spool is read this many entries at a time.
 const PAGE: u32 = relay_protocol::MAX_BATCH_U32;
+
+/// The entries of one upload. A benchmark sets fewer, to make the small files of a slow writer.
+fn page() -> u32 {
+    #[cfg(feature = "sync-compare")]
+    if let Some(entries) = std::env::var("LASTDB_COMPARE_PAGE")
+        .ok()
+        .and_then(|value| value.parse().ok())
+    {
+        return entries;
+    }
+    PAGE
+}
 /// A batch stops at [`relay_protocol::BATCH_BYTES`] of entries and files. The entries of a batch
 /// go up as one segment, held in memory while it is written, and one spool confirmation covers the
 /// batch.
@@ -260,9 +272,11 @@ async fn next_batch(
         ));
     }
     let after = position.spool_through;
-    let page = blocking(ctx, move |runtime, _| runtime.accepted_prefix(after, PAGE))
-        .await
-        .map_err(|err| (err, None))?;
+    let page = blocking(ctx, move |runtime, _| {
+        runtime.accepted_prefix(after, page())
+    })
+    .await
+    .map_err(|err| (err, None))?;
     if page.items.is_empty() {
         return Ok(None);
     }

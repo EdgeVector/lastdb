@@ -16,6 +16,9 @@ use crate::log_sync::direct_r2::reader::snapshot;
 use crate::log_sync::direct_r2::{dev_read_origin, DirectRead, NavigationCache};
 use crate::log_sync::personal::restore;
 
+#[cfg(feature = "sync-compare")]
+pub mod compare;
+
 /// Read every private DEV database listed in the owner inventory. The caller
 /// must own the lock on a fresh, unpublished home containing the matching identity.
 /// Persist each returned progress before publishing that home.
