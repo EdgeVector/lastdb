@@ -21,10 +21,21 @@ pub struct DevSupervisor {
 impl DevSupervisor {
     /// Enroll every currently open owned database, personal first.
     pub(super) async fn prepare(host: &Host, relay: &str) -> Result<Self, String> {
+        Self::prepare_from(host, relay, None).await
+    }
+
+    pub(super) async fn prepare_from(
+        host: &Host,
+        relay: &str,
+        origin: Option<&str>,
+    ) -> Result<Self, String> {
         let personal = host.owned.default_id().to_owned();
         let seed = Zeroizing::new(host.keypair.secret_key_bytes());
         let signing_key = SigningKey::from_bytes(&seed);
-        let read_origin = super::dev_read_origin()?;
+        let read_origin = match origin {
+            Some(origin) => origin.to_owned(),
+            None => super::dev_read_origin()?,
+        };
         let read = DirectRead::new(&read_origin)?;
         let write = DirectWriter::new(relay, signing_key.clone())?;
         let mut supervisor = Self {

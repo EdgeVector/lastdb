@@ -100,7 +100,7 @@ async fn work(host: &Host, mut supervisor: DevSupervisor) -> Result<(), String> 
     }
 }
 
-async fn run_round(
+pub(super) async fn run_round(
     host: &Host,
     supervisor: &mut DevSupervisor,
     local: &HashSet<String>,

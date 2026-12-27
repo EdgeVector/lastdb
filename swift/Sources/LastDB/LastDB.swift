@@ -211,4 +211,33 @@ public enum LastDBRestore {
             )
         }.value
     }
+
+    /// Restore every owned DEV database through direct R2 into a fresh home.
+    /// Requires an XCFramework built with `direct-r2-dev`.
+    public static func fromRecoveryPhraseDirectR2(
+        phrase: String,
+        destination: URL,
+        readOrigin: String
+    ) throws {
+        try restoreFromRecoveryPhraseDirectR2(
+            phrase: phrase,
+            destination: destination.path,
+            config: DirectR2DevConfig(readOrigin: readOrigin)
+        )
+    }
+
+    public static func fromRecoveryPhraseDirectR2(
+        phrase: String,
+        destination: URL,
+        readOrigin: String
+    ) async throws {
+        let path = destination.path
+        try await Task.detached(priority: .userInitiated) {
+            try restoreFromRecoveryPhraseDirectR2(
+                phrase: phrase,
+                destination: path,
+                config: DirectR2DevConfig(readOrigin: readOrigin)
+            )
+        }.value
+    }
 }

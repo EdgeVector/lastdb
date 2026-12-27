@@ -142,6 +142,12 @@ fn connection(home: &Path) -> Result<&'static str, String> {
     Ok(creds.api_url)
 }
 
+/// DEV API origin from an enrolled home. Used by the embedded supervisor.
+#[cfg(feature = "embedded")]
+pub(super) fn connection_url(host: &Host) -> Result<&'static str, String> {
+    connection(&host.home)
+}
+
 /// Called only with the daemon's exclusive home lock, before database boot.
 ///
 /// # Errors

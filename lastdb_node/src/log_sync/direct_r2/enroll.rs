@@ -164,7 +164,7 @@ pub(super) async fn one(
     if !exists(&marker)? {
         confirm_creation(host, relay, id, &creation).await?;
     }
-    let read_origin = super::dev_read_origin()?;
+    let read_origin = read.configured_origin().to_owned();
     let encoded = serde_json::to_vec(&(
         id,
         &writer_row,

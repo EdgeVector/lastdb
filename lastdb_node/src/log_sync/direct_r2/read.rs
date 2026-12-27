@@ -25,6 +25,7 @@ pub enum Fetch {
 /// The read origin has no LastDB credentials and no bucket-write permissions.
 pub struct DirectRead {
     origin: Url,
+    configured_origin: String,
     http: reqwest::Client,
 }
 
@@ -33,8 +34,8 @@ impl DirectRead {
     ///
     /// # Errors
     /// Refuses an unsafe origin or a client setup failure.
-    pub fn new(origin: &str) -> Result<Self, String> {
-        let origin = Url::parse(origin).map_err(|_| "invalid direct R2 read origin")?;
+    pub fn new(configured: &str) -> Result<Self, String> {
+        let origin = Url::parse(configured).map_err(|_| "invalid direct R2 read origin")?;
         if origin.scheme() != "https"
             || origin.host().is_none()
             || !origin.username().is_empty()
@@ -52,7 +53,16 @@ impl DirectRead {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| "cannot build direct R2 read client")?;
-        Ok(Self { origin, http })
+        Ok(Self {
+            origin,
+            configured_origin: configured.to_owned(),
+            http,
+        })
+    }
+
+    /// The exact configured spelling, which binds enrollment records.
+    pub(super) fn configured_origin(&self) -> &str {
+        &self.configured_origin
     }
 
     /// Fetch a single object. Only an uncached 404 is [`Fetch::Missing`].
