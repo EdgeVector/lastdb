@@ -17,7 +17,7 @@
 //!    the current records and the retained streams. A file does not have
 //!    to be downloaded to be part of the pinned record inventory.
 //!
-//! Owners publish on request or after [`AUTO_SNAPSHOT_ENTRIES`] entries.
+//! Owners publish on request or when a routine snapshot is due (`snapshot_due`).
 
 mod initial;
 use std::sync::Arc;
@@ -26,6 +26,7 @@ use std::time::Instant;
 use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
 use mutation_log::SnapshotThrough;
 
+use super::snapshot_due::auto_due;
 use super::snapshot_entry::{require_covers_latest, require_empty_for_first, through_of};
 use super::snapshot_erase as erase_copy;
 use super::snapshot_known as known;
@@ -44,11 +45,7 @@ use super::sweep;
 use super::{list_streams, Ctx};
 use crate::host::cloud_sync::SnapshotState;
 use crate::host::Host;
-use crate::log_sync::relay::RelayClient;
-
-/// A routine snapshot is taken once this many entries have been applied across
-/// all streams of this database since its last snapshot. This is the one place the number is set.
-pub(super) const AUTO_SNAPSHOT_ENTRIES: u64 = 25_000;
+use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
 /// The files and positions of one paused cut, and what the upload needs to finish and to
 /// leave the status as it found it.
@@ -69,6 +66,7 @@ pub(super) async fn run(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     host: &Arc<Host>,
+    streams: &[RelayStream],
 ) -> Result<(), String> {
     let home = &ctx.host.home;
     let lane_key = lane::key_for(home, &ctx.database_id);
@@ -81,7 +79,7 @@ pub(super) async fn run(
     // A snapshot this device named and could not verify is taken again, as a due one is.
     if request.is_none()
         && (known::waiting(home, &ctx.database_id).is_some()
-            || !(unverified(home, &ctx.database_id) || auto_due(ctx, client).await?))
+            || !(unverified(home, &ctx.database_id) || auto_due(ctx, client, streams).await?))
     {
         return Ok(());
     }
@@ -178,15 +176,6 @@ fn failed(ctx: &Ctx<'_>, request: Option<&str>, error: String) -> Result<(), Str
         return Ok(());
     }
     Err(error)
-}
-
-async fn auto_due(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool, String> {
-    let last = load_last(&ctx.host.home, &ctx.database_id)?
-        .filter(|last| known::same_relay(ctx, &client.base, last.relay.as_deref()));
-    let (through, seq) = last
-        .as_ref()
-        .map_or((&[][..], 0), |last| (last.through.as_slice(), last.seq));
-    Ok(super::snapshot_entry::entries_since(ctx, through, seq).await? >= AUTO_SNAPSHOT_ENTRIES)
 }
 
 /// Publish the first snapshot of a home that held data before it began to capture writes.
