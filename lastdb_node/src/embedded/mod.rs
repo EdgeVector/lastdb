@@ -8,6 +8,8 @@
 mod catch_up;
 #[cfg(feature = "embedded")]
 mod databases;
+#[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+mod direct_r2;
 #[cfg(feature = "embedded")]
 mod enrollment;
 #[cfg(feature = "embedded")]
@@ -29,9 +31,16 @@ mod share;
 mod social;
 #[cfg(feature = "embedded")]
 mod social_file;
+mod sync_turn;
+mod worker;
 
 #[cfg(feature = "embedded")]
 pub use databases::ListedDatabase;
+#[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+pub use direct_r2::{
+    open_with_relay as open_direct_r2, open_with_seed as open_direct_r2_with_seed,
+    restore_from_recovery_phrase as restore_from_recovery_phrase_direct_r2,
+};
 #[cfg(feature = "embedded")]
 pub use mailbox::{MailboxIdentity, OpenedMailbox};
 #[cfg(feature = "embedded")]
@@ -47,14 +56,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
 use std::time::Duration;
 
-use tracing::Instrument as _;
 use zeroize::Zeroizing;
 
 use crate::host::{lock_home, HomeLock, Host};
+use worker::{normalize_relay_url, run_on_worker, runtime};
 
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
-const WORKER_STACK_BYTES: usize = 64 * 1024 * 1024;
-const WORKER_THREADS: usize = 2;
+pub(super) const WORKER_STACK_BYTES: usize = 64 * 1024 * 1024;
+pub(super) const WORKER_THREADS: usize = 2;
 
 /// One open home. The lock is held until this value is dropped.
 pub struct Node {
@@ -71,6 +80,8 @@ pub struct Node {
     host: RwLock<Option<Arc<Host>>>,
     /// What [`Self::sync_changed`] keeps between turns.
     versions: std::sync::Mutex<crate::log_sync::Versions>,
+    #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+    direct: direct_r2::DirectHandle,
     _lock: HomeLock,
 }
 
@@ -147,6 +158,8 @@ impl Node {
             relay_url,
             host: RwLock::new(Some(host)),
             versions: std::sync::Mutex::default(),
+            #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+            direct: direct_r2::empty_handle(),
             _lock: lock,
         })
     }
@@ -163,6 +176,10 @@ impl Node {
             crate::host::recovery::clear_unconfirmed(&self.home);
             crate::in_process::clear(&self.home);
         }
+        #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+        {
+            direct_r2::close(&self.direct);
+        }
         let Some(host) = host else {
             return Ok(());
         };
@@ -175,59 +192,6 @@ impl Node {
             .await
             .map_err(|_| "closing the node timed out".to_owned())?
         })
-    }
-
-    /// One sync turn, and no pause. When this build catches up in process and
-    /// a database fell behind, that catch-up runs before this returns.
-    ///
-    /// # Errors
-    ///
-    /// The node is closed, or the in-process catch-up could not reopen the store.
-    pub fn sync_tick(&self) -> Result<(), String> {
-        self.with_host(|host| {
-            let host = Arc::clone(host);
-            run_on_worker(&self.rt, async move {
-                crate::log_sync::sync_once(&host).await;
-                Ok(())
-            })
-        })?;
-        #[cfg(feature = "embedded")]
-        if crate::in_process::requested(&self.home) {
-            return self.catch_up_in_process();
-        }
-        Ok(())
-    }
-
-    /// One sync turn that skips the databases the relay reports unchanged (`log.changed`), and
-    /// returns the ids of the databases whose turn ran: the ones that may have changed. On a
-    /// relay that does not serve `log.changed` every database runs and is returned. An embedded
-    /// build that fell behind catches up in this process before returning.
-    ///
-    /// # Errors
-    ///
-    /// The node is closed, or catch-up could not reopen the store.
-    pub fn sync_changed(&self) -> Result<Vec<String>, String> {
-        let mut versions =
-            std::mem::take(&mut *self.versions.lock().unwrap_or_else(PoisonError::into_inner));
-        let ran = self.with_host(|host| {
-            let host = Arc::clone(host);
-            run_on_worker(&self.rt, async move {
-                let ran = crate::log_sync::sync_changed(&host, &mut versions).await;
-                Ok((ran, versions))
-            })
-        });
-        let ran = match ran {
-            Ok((ran, kept)) => {
-                *self.versions.lock().unwrap_or_else(PoisonError::into_inner) = kept;
-                ran
-            }
-            Err(err) => return Err(err),
-        };
-        #[cfg(feature = "embedded")]
-        if crate::in_process::requested(&self.home) {
-            self.catch_up_in_process()?;
-        }
-        Ok(ran)
     }
 
     /// Write `body` at `key` in the app namespace. The record lives in the
@@ -333,6 +297,33 @@ impl Node {
     pub(super) fn runtime(&self) -> &tokio::runtime::Runtime {
         &self.rt
     }
+
+    #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+    fn direct_handle(&self) -> direct_r2::DirectHandle {
+        Arc::clone(&self.direct)
+    }
+
+    /// Build a node already booted for direct R2 (no host relay override).
+    #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+    pub(super) fn from_direct_parts(
+        rt: tokio::runtime::Runtime,
+        home: PathBuf,
+        external_seed: Option<Zeroizing<[u8; 32]>>,
+        relay_url: Option<String>,
+        host: Arc<Host>,
+        lock: HomeLock,
+    ) -> Self {
+        Self {
+            rt,
+            home,
+            external_seed,
+            relay_url,
+            host: RwLock::new(Some(host)),
+            versions: std::sync::Mutex::default(),
+            direct: direct_r2::empty_handle(),
+            _lock: lock,
+        }
+    }
 }
 
 impl Drop for Node {
@@ -340,14 +331,6 @@ impl Drop for Node {
         if let Err(error) = self.close() {
             tracing::warn!(target: "lastdb_node::embedded", %error, "embedded node close on drop failed");
         }
-    }
-}
-
-fn normalize_relay_url(relay_url: Option<String>) -> Result<Option<String>, String> {
-    match relay_url {
-        None => Ok(None),
-        Some(raw) if raw.is_empty() => Ok(None),
-        Some(raw) => crate::cloud::validate_relay_url(&raw).map(Some),
     }
 }
 
@@ -364,23 +347,4 @@ fn boot_open(
     #[cfg(not(feature = "embedded"))]
     let _ = seed;
     catch_up::boot_host(rt, home, relay_url)
-}
-
-pub(super) fn run_on_worker<F, T>(rt: &tokio::runtime::Runtime, future: F) -> Result<T, String>
-where
-    F: std::future::Future<Output = Result<T, String>> + Send + 'static,
-    T: Send + 'static,
-{
-    rt.block_on(rt.spawn(future.in_current_span()))
-        .map_err(|error| format!("embedded worker task failed: {error}"))?
-}
-
-pub(super) fn runtime() -> Result<tokio::runtime::Runtime, String> {
-    let stack = fold_db::env_flag::var_or("RUST_MIN_STACK", 0usize).max(WORKER_STACK_BYTES);
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(WORKER_THREADS)
-        .enable_all()
-        .thread_stack_size(stack)
-        .build()
-        .map_err(|error| format!("tokio runtime construction failed: {error}"))
 }

@@ -11,6 +11,11 @@ public struct Configuration: Sendable {
     /// Relay URL for this node (`https://` or loopback `http://`). `nil` leaves relay unset.
     public var relayURL: String?
 
+    /// Dedicated HTTPS DEV direct-R2 read origin (`direct_r2_read_origin`).
+    /// When set, open uses the direct-R2 constructors (requires an XCFramework built with
+    /// `direct-r2-dev`). `nil` keeps classic relay open.
+    public var directR2ReadOrigin: String?
+
     /// Seed store used when `seed` is nil. Defaults to a device-only Keychain item.
     /// Use a separate store for each custom home that has its own identity.
     public var seedStore: any SeedStore
@@ -29,6 +34,7 @@ public struct Configuration: Sendable {
         dataDirectory: URL? = nil,
         appSubdirectory: String = "LastDB",
         relayURL: String? = nil,
+        directR2ReadOrigin: String? = nil,
         seedStore: (any SeedStore)? = nil,
         seed: Data? = nil,
         persistInjectedSeed: Bool = true,
@@ -37,6 +43,7 @@ public struct Configuration: Sendable {
         self.dataDirectory = dataDirectory
         self.appSubdirectory = appSubdirectory
         self.relayURL = relayURL
+        self.directR2ReadOrigin = directR2ReadOrigin
         self.seedStore = seedStore ?? KeychainSeedStore(
             account: appSubdirectory == "LastDB" ? "node-seed" : "node-seed:\(appSubdirectory)"
         )

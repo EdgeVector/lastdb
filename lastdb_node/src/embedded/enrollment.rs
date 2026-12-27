@@ -23,16 +23,23 @@ impl Node {
     }
 
     /// [`Self::connect_cloud`], only on a node explicitly opened against the configured DEV
-    /// origin.
+    /// origin. A direct-R2 home may omit the relay URL when the read origin already pinned DEV.
     ///
     /// # Errors
     ///
     /// Invalid configuration, mismatched credentials, registration or publication failure.
     pub fn connect_dev(&self) -> Result<(), String> {
-        if cloud_environment(self.relay_url()) != Some(Environment::Dev) {
-            return Err("open the node with the configured DEV relay".into());
+        if cloud_environment(self.relay_url()) == Some(Environment::Dev) {
+            return self.connect(Environment::Dev);
         }
-        self.connect(Environment::Dev)
+        #[cfg(feature = "direct-r2-dev")]
+        if self.with_host(|host| Ok(host.direct_r2))?
+            && crate::profile::endpoints::Environment::from_env_or_pinned()
+                == Some(Environment::Dev)
+        {
+            return self.connect(Environment::Dev);
+        }
+        Err("open the node with the configured DEV relay".into())
     }
 
     fn connect(&self, env: Environment) -> Result<(), String> {

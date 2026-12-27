@@ -3,6 +3,8 @@
 
 use super::supervisor::DevSupervisor;
 use crate::host::Host;
+#[cfg(feature = "embedded")]
+use std::collections::HashSet;
 use std::sync::{atomic::AtomicBool, Arc};
 
 mod turns;
@@ -13,6 +15,47 @@ pub(crate) async fn prepare(host: &Host, relay: &str) -> Result<DevSupervisor, S
         return Err("direct R2 requires an active DEV connection for this home".into());
     }
     DevSupervisor::prepare(host, relay).await
+}
+
+/// Prepare the embedded supervisor once credentials exist on a marked home.
+#[cfg(feature = "embedded")]
+pub(crate) async fn prepare_embedded(
+    host: &Host,
+    origin: Option<&str>,
+) -> Result<Option<DevSupervisor>, String> {
+    if !crate::cloud::sync_enabled(&host.home) {
+        return Ok(None);
+    }
+    let relay = super::startup::connection_url(host)?;
+    if !turns::connected(host, relay) {
+        return Err("direct R2 requires an active DEV connection for this home".into());
+    }
+    DevSupervisor::prepare_from(host, relay, origin)
+        .await
+        .map(Some)
+}
+
+/// One embedded sync turn for every enrolled owned database.
+#[cfg(feature = "embedded")]
+pub(crate) async fn tick_embedded(
+    host: &Host,
+    supervisor: &mut DevSupervisor,
+) -> Result<Vec<String>, String> {
+    if !crate::cloud::sync_enabled(&host.home) {
+        return Ok(Vec::new());
+    }
+    supervisor.sync_owned(host).await?;
+    if !crate::cloud::sync_enabled(&host.home) {
+        return Ok(Vec::new());
+    }
+    if !turns::connected(host, supervisor.relay()) {
+        return Err("direct R2 requires an active DEV connection for this home".into());
+    }
+    let ids = supervisor.ids();
+    let empty = HashSet::new();
+    let mut retry = None;
+    turns::run_round(host, supervisor, &empty, &empty, true, &mut retry).await?;
+    Ok(ids)
 }
 
 pub(crate) async fn serve(

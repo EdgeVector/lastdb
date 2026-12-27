@@ -1049,6 +1049,43 @@ public static func openWithSeed(dataDir: String, relayUrl: String?, seed: Data)t
 })
 }
     
+    /**
+     * Open a marked direct-R2 DEV home with an explicit read origin.
+     *
+     * # Errors
+     *
+     * This build lacks `direct-r2-dev`, the origin is invalid, or the home could not be opened.
+     */
+public static func openDirectR2(dataDir: String, relayUrl: String?, config: DirectR2DevConfig)throws  -> Node  {
+    return try  FfiConverterTypeNode_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lastdb_ffi_fn_constructor_node_open_direct_r2(
+        FfiConverterString.lower(dataDir),
+        FfiConverterOptionString.lower(relayUrl),
+        FfiConverterTypeDirectR2DevConfig_lower(config),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * [`Self::open_direct_r2`] with a host-held seed.
+     *
+     * # Errors
+     *
+     * The seed is not 32 bytes, this build lacks `direct-r2-dev`, or open failed.
+     */
+public static func openWithSeedDirectR2(dataDir: String, relayUrl: String?, seed: Data, config: DirectR2DevConfig)throws  -> Node  {
+    return try  FfiConverterTypeNode_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lastdb_ffi_fn_constructor_node_open_with_seed_direct_r2(
+        FfiConverterString.lower(dataDir),
+        FfiConverterOptionString.lower(relayUrl),
+        FfiConverterData.lower(seed),
+        FfiConverterTypeDirectR2DevConfig_lower(config),uniffiCallStatus
+    )
+})
+}
+    
 
     
     /**
@@ -1880,6 +1917,65 @@ public func FfiConverterTypeDatabaseInfo_lift(_ buf: RustBuffer) throws -> Datab
 #endif
 @Sendable public func FfiConverterTypeDatabaseInfo_lower(_ value: DatabaseInfo) -> RustBuffer {
     return FfiConverterTypeDatabaseInfo.lower(value)
+}
+
+
+/**
+ * DEV direct-R2 configuration supplied by the host app.
+ */
+public struct DirectR2DevConfig: Equatable, Hashable {
+    /**
+     * Dedicated HTTPS read origin (`direct_r2_read_origin`), with no path, query, or credentials.
+     */
+    public var readOrigin: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Dedicated HTTPS read origin (`direct_r2_read_origin`), with no path, query, or credentials.
+         */readOrigin: String) {
+        self.readOrigin = readOrigin
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DirectR2DevConfig: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDirectR2DevConfig: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DirectR2DevConfig {
+        return
+            try DirectR2DevConfig(
+                readOrigin: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DirectR2DevConfig, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.readOrigin, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDirectR2DevConfig_lift(_ buf: RustBuffer) throws -> DirectR2DevConfig {
+    return try FfiConverterTypeDirectR2DevConfig.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDirectR2DevConfig_lower(_ value: DirectR2DevConfig) -> RustBuffer {
+    return FfiConverterTypeDirectR2DevConfig.lower(value)
 }
 
 
@@ -2961,6 +3057,22 @@ fileprivate struct FfiConverterSequenceTypeRecordAddress: FfiConverterRustBuffer
     }
 }
 /**
+ * Restore every owned DEV database into a fresh home through direct R2.
+ *
+ * # Errors
+ *
+ * This build lacks `direct-r2-dev`, the phrase/origin is invalid, or restore failed.
+ */
+public func restoreFromRecoveryPhraseDirectR2(phrase: String, destination: String, config: DirectR2DevConfig)throws   {try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lastdb_ffi_fn_func_restore_from_recovery_phrase_direct_r2(
+        FfiConverterString.lower(phrase),
+        FfiConverterString.lower(destination),
+        FfiConverterTypeDirectR2DevConfig_lower(config),uniffiCallStatus
+    )
+}
+}
+/**
  * Delete the one-time key. A later poll of this session cannot open the object.
  *
  * # Errors
@@ -3091,6 +3203,9 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_lastdb_ffi_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_lastdb_ffi_checksum_func_restore_from_recovery_phrase_direct_r2() != 4519) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lastdb_ffi_checksum_func_pairing_cancel() != 55167) {
         return InitializationResult.apiChecksumMismatch
@@ -3225,6 +3340,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lastdb_ffi_checksum_constructor_node_open_with_seed() != 49405) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lastdb_ffi_checksum_constructor_node_open_direct_r2() != 570) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lastdb_ffi_checksum_constructor_node_open_with_seed_direct_r2() != 9361) {
         return InitializationResult.apiChecksumMismatch
     }
 

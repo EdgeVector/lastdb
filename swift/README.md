@@ -54,6 +54,10 @@ the release tag's `Package.swift`.
 ```bash
 # From the lastdb repo root, on a Mac with Xcode:
 scripts/swift/build_xcframework.sh --profile debug
+
+# Opt-in DEV direct-R2 XCFramework (until Phase 5; default builds omit it):
+scripts/swift/build_xcframework.sh --profile debug --features direct-r2-dev
+# or: LASTDB_FFI_FEATURES=direct-r2-dev scripts/swift/build_xcframework.sh --profile debug
 ```
 
 This writes `swift/LastDBFFI.xcframework` and refreshes the generated bindings.
@@ -61,6 +65,12 @@ This writes `swift/LastDBFFI.xcframework` and refreshes the generated bindings.
 **File → Add Package Dependencies… → Add Local…** and select the repository,
 or use `.package(path: "../lastdb")` in another package. Remove the local
 XCFramework to use the released binary again.
+
+For DEV direct-R2, open a restored/marked home with
+`Configuration(relayURL: "https://sync-dev.lastdb.com", directR2ReadOrigin: "<https read origin>")`,
+call `connectDev()`, then `syncTick()` / `syncChanged()`. Fresh-device restore uses
+`LastDBRestore.fromRecoveryPhraseDirectR2(...)`.
+Live direct-R2 access requires a protected DEV proof build or a signed DEV nightly build.
 
 ## Minimal read, write, and sync
 

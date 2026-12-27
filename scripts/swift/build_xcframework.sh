@@ -6,20 +6,25 @@
 #   scripts/swift/build_xcframework.sh [--profile debug|release] [--out DIR]
 #   scripts/swift/build_xcframework.sh [--profile debug|release] --slice TARGET --out DIR
 #   scripts/swift/build_xcframework.sh --assemble DIR [--out DIR]
+#   scripts/swift/build_xcframework.sh --features direct-r2-dev [...]
 #
 # CI builds the three slices on separate runners and then assembles them.
+# Default builds stay on `--features embedded` only. Pass `--features direct-r2-dev`
+# (or set LASTDB_FFI_FEATURES=direct-r2-dev) to opt into DEV direct-R2 until Phase 5.
 #
 # Environment:
 #   IPHONEOS_DEPLOYMENT_TARGET  (default 17.0)
 #   MACOSX_DEPLOYMENT_TARGET    (default 14.0)
 #   CARGO_BUILD_JOBS            (optional)
 #   CARGO_TARGET_DIR            (optional)
+#   LASTDB_FFI_FEATURES         (optional; comma-separated extras, e.g. direct-r2-dev)
 set -euo pipefail
 
 profile=release
 out=""
 slice=""
 assemble=""
+extra_features="${LASTDB_FFI_FEATURES:-}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --profile)
@@ -38,8 +43,12 @@ while [[ $# -gt 0 ]]; do
       assemble="${2:?}"
       shift 2
       ;;
+    --features)
+      extra_features="${2:?}"
+      shift 2
+      ;;
     -h|--help)
-      sed -n '2,17p' "$0"
+      sed -n '2,20p' "$0"
       exit 0
       ;;
     *)
@@ -79,6 +88,17 @@ if [[ "$profile" == "release" ]]; then
   cargo_profile_args+=(--release)
 fi
 
+# Always compile the in-process embedded node. Extra features are opt-in.
+ffi_features="embedded"
+if [[ -n "$extra_features" ]]; then
+  ffi_features="embedded,${extra_features}"
+fi
+bindgen_features="${ffi_features},bindgen"
+direct_r2_enabled=0
+case ",${extra_features}," in
+  *,direct-r2-dev,*) direct_r2_enabled=1 ;;
+esac
+
 build_target() {
   local triple="$1"
   local sdk sdkroot
@@ -93,15 +113,15 @@ build_target() {
   esac
   sdkroot="$(xcrun --sdk "$sdk" --show-sdk-path)"
   rustup target add "$triple"
-  echo "::group::Build lastdb_ffi ($triple, $profile)"
+  echo "::group::Build lastdb_ffi ($triple, $profile, features=$ffi_features)"
   if [[ "$triple" == "aarch64-apple-darwin" && "$(uname -m)" == "arm64" ]]; then
     # Build natively so the binding generator can reuse the macOS artifacts.
     # Cargo still applies the target-specific rustflags from .cargo/config.toml.
-    SDKROOT="$sdkroot" cargo build -p lastdb_ffi --lib --features embedded --locked \
+    SDKROOT="$sdkroot" cargo build -p lastdb_ffi --lib --features "$ffi_features" --locked \
       ${cargo_profile_args[@]+"${cargo_profile_args[@]}"}
     cp "$target_dir/$profile/liblastdb_ffi.a" "$stage/libs/liblastdb_ffi-$triple.a"
   else
-    SDKROOT="$sdkroot" cargo build -p lastdb_ffi --lib --features embedded --locked \
+    SDKROOT="$sdkroot" cargo build -p lastdb_ffi --lib --features "$ffi_features" --locked \
       --target "$triple" ${cargo_profile_args[@]+"${cargo_profile_args[@]}"}
     cp "$target_dir/$triple/$profile/liblastdb_ffi.a" "$stage/libs/liblastdb_ffi-$triple.a"
   fi
@@ -111,7 +131,7 @@ build_target() {
 generate_bindings() {
   echo "::group::Generate UniFFI Swift bindings"
   # Bindings are identical across Apple targets.
-  cargo run -p lastdb_ffi --bin uniffi-bindgen --features embedded,bindgen --locked -- \
+  cargo run -p lastdb_ffi --bin uniffi-bindgen --features "$bindgen_features" --locked -- \
     generate --language swift --out-dir "$stage/bindings" --no-format "$1"
   test -s "$stage/bindings/lastdb_ffi.swift"
   test -s "$stage/bindings/lastdb_ffiFFI.h"
@@ -228,13 +248,21 @@ for symbol in \
   connectDev \
   spoolPending \
   shareLink \
-  grantRenewing
+  grantRenewing \
+  openDirectR2 \
+  openWithSeedDirectR2 \
+  restoreFromRecoveryPhraseDirectR2 \
+  DirectR2DevConfig
 do
   grep -q "$symbol" "$bindings_out/lastdb_ffi.swift" || {
     echo "missing Swift symbol $symbol" >&2
     exit 1
   }
 done
+
+if [[ "$direct_r2_enabled" -eq 1 ]]; then
+  echo "direct-r2-dev feature enabled for this XCFramework build"
+fi
 
 echo "Wrote $out"
 echo "Wrote $bindings_out/lastdb_ffi.swift"

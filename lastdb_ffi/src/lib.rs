@@ -10,12 +10,14 @@
 
 use std::sync::Arc;
 
+mod direct_r2;
 #[cfg(feature = "embedded")]
 mod pairing;
 #[cfg(feature = "embedded")]
 mod share;
 #[cfg(feature = "embedded")]
 mod social;
+pub use direct_r2::{restore_from_recovery_phrase_direct_r2, DirectR2DevConfig};
 #[cfg(feature = "embedded")]
 pub use pairing::{
     pairing_cancel, pairing_commit, pairing_poll, pairing_scan, pairing_start, PairingImported,
@@ -33,6 +35,13 @@ uniffi::setup_scaffolding!();
 #[derive(uniffi::Object)]
 pub struct Node {
     inner: lastdb_node::embedded::Node,
+}
+
+#[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+impl Node {
+    pub(crate) fn from_inner(inner: lastdb_node::embedded::Node) -> Arc<Self> {
+        Arc::new(Self { inner })
+    }
 }
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
