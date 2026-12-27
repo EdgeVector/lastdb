@@ -26,6 +26,7 @@ from direct_sync_dev_journeys import (  # noqa: E402
     start_fresh, verified,
 )
 from direct_sync_dev_nodes import SCHEMA, converge, error_code, wait  # noqa: E402
+from direct_sync_dev_report import cleanup, failure_report, redact  # noqa: E402
 import v1_records as v1  # noqa: E402
 from record_runs import require  # noqa: E402
 
@@ -219,77 +220,6 @@ def configure(args):
         setattr(args, name, str(path))
 
 
-def redact(text, proof):
-    text = str(text)
-    secrets = set()
-    if proof is not None:
-        for node in proof.nodes:
-            try:
-                node.remember_secrets()
-            except OSError:
-                pass
-            secrets.update(node.secrets)
-    for secret in sorted(secrets, key=len, reverse=True):
-        if secret:
-            text = text.replace(secret, "[redacted]")
-    text = re.sub(r"lastdb-read-v\d+\.[A-Za-z0-9_-]+", "[redacted share link]", text)
-    text = re.sub(r"https?://[^\s\"'<>]+", "[redacted URL]", text)
-    return text
-
-
-def failure_site(error):
-    """Innermost `filename:lineno in func` with a basename-only path for CI logs."""
-    tb = getattr(error, "__traceback__", None)
-    if tb is None:
-        return None
-    while tb.tb_next is not None:
-        tb = tb.tb_next
-    filename = Path(tb.tb_frame.f_code.co_filename).name
-    func = tb.tb_frame.f_code.co_name or ""
-    line = tb.tb_lineno
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", filename or ""):
-        filename = "unknown"
-    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", func):
-        pass
-    elif re.fullmatch(r"<([A-Za-z0-9_]+)>", func):
-        func = func[1:-1]
-    else:
-        func = "unknown"
-    if not isinstance(line, int) or line < 1 or line > 1_000_000:
-        return None
-    return f"{filename}:{line} in {func}"
-
-
-def cleanup(proof, failed):
-    errors, removed, daemons = [], {}, {}
-    for node in reversed(proof.nodes):
-        try:
-            node.remember_secrets()
-        except Exception as error:  # noqa: BLE001 continue removing every owned home
-            errors.append(f"{node.name}: secret collection failed ({type(error).__name__})")
-        try:
-            if failed:
-                daemons[node.name] = [redact(line, proof)[:300] for line in node.failures()]
-        except Exception as error:  # noqa: BLE001 the node must still close
-            daemons[node.name] = [f"unreadable ({type(error).__name__})"]
-        try:
-            node.close()
-        except Exception as error:  # noqa: BLE001 continue removing every owned home
-            errors.append(f"{node.name}: {redact(error, proof)}")
-        removed[node.name] = not node.node.root.exists() and not node.out.exists()
-    return {
-        "local_cleanup_passed": not errors and all(removed.values()),
-        "removed_nodes": removed,
-        "errors": errors,
-        **({"daemon_failures": daemons} if failed else {}),
-        "remote_data": {
-            "deleted": False,
-            "reason": "Direct Sync homes do not support cloud deletion through the LastDB CLI; "
-                      "encrypted synthetic objects remain under DEV service retention.",
-        },
-    }
-
-
 def run(proof, journeys):
     for name, journey in JOURNEYS:
         started = time.monotonic()
@@ -308,12 +238,14 @@ def run(proof, journeys):
                 result.update(owner_locator_share=checks["owner_locator_share"])
             journeys[name] = {**result, "status": "passed"}
         except BaseException as error:
-            site = failure_site(error)
+            site, stack = failure_report(error)
             row = {"passed": False, "status": "failed",
                    "direct_r2_read_verified": False,
                    "error": redact(error, proof)[:2000] or type(error).__name__}
             if site is not None:
                 row["failure_location"] = site
+            if stack:
+                row["failure_stack"] = stack
             journeys[name] = row
             raise
         finally:
@@ -340,7 +272,7 @@ def main():
     args.output.mkdir(mode=0o700, parents=True, exist_ok=True)
     journeys = {name: {"passed": False, "status": "not_run", "direct_r2_read_verified": False}
                 for name, _ in JOURNEYS}
-    proof, failure, cleaned, location = None, None, None, None
+    proof, failure, cleaned, location, stack = None, None, None, None, None
     previous = signal.signal(signal.SIGTERM, interrupted)
     try:
         configure(args)
@@ -348,7 +280,7 @@ def main():
         run(proof, journeys)
     except (Exception, KeyboardInterrupt) as error:  # noqa: BLE001 record failure and clean up
         failure = redact(error, proof)[:2000] or type(error).__name__
-        location = failure_site(error)
+        location, stack = failure_report(error)
     finally:
         if proof is not None:
             cleaned = cleanup(proof, failure is not None)
@@ -369,6 +301,8 @@ def main():
         result["failure"] = failure
     if location is not None:
         result["failure_location"] = location
+    if stack:
+        result["failure_stack"] = stack
     encoded = json.dumps(result, indent=2) + "\n"
     leaked = proof is not None and any(
         secret and secret in encoded for node in proof.nodes for secret in node.secrets)
@@ -386,6 +320,8 @@ def main():
               file=sys.stderr)
         if location is not None:
             print(f"failure location: {location}", file=sys.stderr)
+        if stack:
+            print("failure stack: " + " <- ".join(reversed(stack)), file=sys.stderr)
         print(encoded, file=sys.stderr, end="")
         raise SystemExit(1)
     print("Direct Sync DEV proof passed", flush=True)
