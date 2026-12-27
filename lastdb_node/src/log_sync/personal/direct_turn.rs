@@ -180,7 +180,16 @@ impl OwnerTurn<'_> {
                 .await?;
             results.push((stream.stream.clone(), state));
         }
-        let moderate_wait = if self.shared {
+        // Another owner device may have decided a proposal in entries this one still has to
+        // read. Deciding it here again would write over its later edits.
+        let behind = roster.streams.iter().any(|stream| {
+            stream.signer == ctx.owner_hex
+                && stream.stream != ctx.device_hex
+                && results
+                    .iter()
+                    .any(|(id, state)| *id == stream.stream && *state != StreamOutcome::Idle)
+        });
+        let moderate_wait = if self.shared || behind {
             None
         } else {
             let outcome = crate::log_sync::incorporate::moderate(&ctx, &[]).await?;

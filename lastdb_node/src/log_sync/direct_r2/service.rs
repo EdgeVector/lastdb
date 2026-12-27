@@ -44,7 +44,9 @@ pub(crate) async fn tick_embedded(
     if !crate::cloud::sync_enabled(&host.home) {
         return Ok(Vec::new());
     }
-    supervisor.sync_owned(host).await?;
+    // Every tick is an explicit retry. A database that cannot enroll does not stop the others.
+    supervisor.release_all();
+    let failed = supervisor.sync_owned(host).await;
     if !crate::cloud::sync_enabled(&host.home) {
         return Ok(Vec::new());
     }
@@ -53,9 +55,11 @@ pub(crate) async fn tick_embedded(
     }
     let ids = supervisor.ids();
     let empty = HashSet::new();
-    let mut retry = None;
-    turns::run_round(host, supervisor, &empty, &empty, true, &mut retry).await?;
-    Ok(ids)
+    turns::run_round(host, supervisor, &empty, &empty, true).await?;
+    match failed.into_iter().next() {
+        Some((_, error)) => Err(error),
+        None => Ok(ids),
+    }
 }
 
 pub(crate) async fn serve_pending(host: Arc<Host>, stop: Arc<AtomicBool>) -> Result<(), String> {

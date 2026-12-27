@@ -192,6 +192,11 @@ fn journal_path(home: &Path, database_id: &str, personal: &str, grant_id: &str) 
 }
 
 fn remove(path: &Path) -> Result<(), String> {
-    std::fs::remove_file(path).map_err(|_| "cannot retire settled direct R2 grant journal")?;
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        // The grant request and the sync loop can settle the same journal.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err("cannot retire settled direct R2 grant journal".into()),
+    }
     sync_parent(path).map_err(|_| "cannot sync direct R2 grant journal directory".into())
 }

@@ -152,8 +152,12 @@ pub(crate) async fn public_turn(host: &Host) {
         }
         if host.databases.waiting_entry(&row.id).is_some() {
             let _ = Box::pin(super::public::open_waiting(host, &row.id)).await;
+            if let Some(waiting) = host.databases.waiting().iter().find(|w| w.id == row.id) {
+                super::metrics::trace::failure("public", &waiting.error);
+            }
         } else if host.databases.get(&row.id).is_some() {
             if let Err(error) = Box::pin(super::public::step(host, &row.id)).await {
+                super::metrics::trace::failure("public", &error);
                 tracing::debug!(target: "lastdbd::log_sync", %error, "public direct R2 read is waiting");
             }
         }

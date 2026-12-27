@@ -90,7 +90,7 @@ def read_attachment(node, database):
     folder.mkdir(mode=0o700, exist_ok=True)
     item = v1.point(SCHEMA, {"hash": "attachment"}, database=database, file=True)
     item["file_dir"] = str(folder)
-    rows = v1.read_items(node.node, [item], strict=False)[0]["records"]
+    rows = v1.read_items(node.node, [item], strict=False)[0].get("records")
     path = (rows[0].get("file") or {}).get("path") if rows else None
     if not path:
         return None

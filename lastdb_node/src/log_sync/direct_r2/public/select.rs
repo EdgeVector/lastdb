@@ -71,9 +71,13 @@ pub(super) async fn roster(read: &DirectRead, link: &PublicLink) -> Result<Strea
     };
     let roster = lookup::roster(&raw.bytes, &path, &link.content_key, &link.owner)?;
     roster.validate()?;
-    let owner = link.owner_hex.clone();
-    if roster.streams.iter().any(|stream| stream.signer != owner) {
-        return Err("direct R2 public roster includes a non-owner stream".into());
+    // Members register their own streams beside the owner's.
+    if !roster
+        .streams
+        .iter()
+        .any(|stream| stream.signer == link.owner_hex)
+    {
+        return Err("direct R2 public roster has no owner stream".into());
     }
     Ok(roster)
 }
@@ -130,7 +134,7 @@ fn check_roster(
     if roster.creation_id != manifest.creation_id
         || roster.generation != manifest.generation
         || roster.revision < manifest.roster_revision
-        || roster.streams.iter().any(|stream| stream.signer != owner)
+        || !roster.streams.iter().any(|stream| stream.signer == owner)
     {
         return Err("direct R2 snapshot and signed owner stream registry disagree".into());
     }
