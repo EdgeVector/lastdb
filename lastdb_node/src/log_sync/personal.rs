@@ -93,6 +93,7 @@ mod snapshot_manifest;
 mod snapshot_pending;
 mod snapshot_receipt;
 mod snapshot_restore;
+mod snapshot_slot;
 mod snapshot_staging;
 mod snapshot_state;
 mod snapshot_upload;
@@ -130,7 +131,7 @@ pub(super) use startup::{
     catch_up_at_start, pull_joined, settle_replacing_at_start, start_joined, JoinError,
 };
 pub(crate) use turn::pending;
-pub(super) use turn::{send_spool, turn, waits_for_first_snapshot};
+pub(super) use turn::{send_spool, turn, waits_for_first_snapshot, TurnOutcome};
 
 use std::sync::Arc;
 

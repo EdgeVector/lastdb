@@ -5,9 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::{client_for_base, one_turn, Retries};
+use super::{client_for_base, one_turn, Clients, Repeat, Retries};
 use crate::host::Host;
-use crate::log_sync::relay::RelayClient;
 
 /// The longest an embedded node skips the turn of a database whose relay version did not move.
 /// A full turn after this renews grants and reads the inbox even when nothing changed.
@@ -51,8 +50,15 @@ pub async fn sync_once(host: &Arc<Host>) {
         return;
     }
     let mut retries = Retries::default();
-    let mut cached = BTreeMap::new();
-    one_turn(host, &mut cached, &mut retries, &BTreeSet::new()).await;
+    let mut cached = Clients::new();
+    one_turn(
+        host,
+        &mut cached,
+        &mut retries,
+        &BTreeSet::new(),
+        Repeat::No,
+    )
+    .await;
 }
 
 /// One sync turn like [`sync_once`], for an embedded node that keeps `versions` between turns.
@@ -67,7 +73,7 @@ pub async fn sync_changed(host: &Arc<Host>, versions: &mut Versions) -> Vec<Stri
         return Vec::new();
     }
     let mut retries = Retries::default();
-    let mut cached = BTreeMap::new();
+    let mut cached = Clients::new();
     let observed = observe_versions(host, &mut cached).await;
     let now = Instant::now();
     let written = take_written(&host.home);
@@ -87,7 +93,7 @@ pub async fn sync_changed(host: &Arc<Host>, versions: &mut Versions) -> Vec<Stri
         })
         .map(|database| database.id.clone())
         .collect();
-    let ran = one_turn(host, &mut cached, &mut retries, &skip).await;
+    let ran = one_turn(host, &mut cached, &mut retries, &skip, Repeat::No).await;
     for id in &ran {
         match observed.get(id) {
             Some(version) => {
@@ -106,7 +112,7 @@ pub async fn sync_changed(host: &Arc<Host>, versions: &mut Versions) -> Vec<Stri
 /// version is `None`.
 async fn observe_versions(
     host: &Arc<Host>,
-    cached: &mut BTreeMap<String, RelayClient>,
+    cached: &mut Clients,
 ) -> BTreeMap<String, Option<String>> {
     let mut by_base: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for database in host.databases.all() {
