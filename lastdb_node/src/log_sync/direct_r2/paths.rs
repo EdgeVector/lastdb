@@ -24,7 +24,11 @@ pub(super) fn journals(home: &Path, database_id: &str, personal: &str) -> DevPat
 }
 
 /// Create the per-database journal directory when the database is not personal.
-pub(super) fn ensure_dir(home: &Path, database_id: &str, personal: &str) -> Result<(), String> {
+pub(in crate::log_sync) fn ensure_dir(
+    home: &Path,
+    database_id: &str,
+    personal: &str,
+) -> Result<(), String> {
     if database_id == personal {
         return Ok(());
     }

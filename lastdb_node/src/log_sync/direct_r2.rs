@@ -9,7 +9,7 @@ mod metadata;
 pub(in crate::log_sync) mod metrics;
 mod navigation;
 mod outbox;
-mod paths;
+pub(in crate::log_sync) mod paths;
 mod read;
 mod registration;
 pub(crate) mod service;

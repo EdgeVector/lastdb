@@ -259,6 +259,8 @@ async fn confirm_one(
     let cursor = if id == personal {
         home.join("direct-r2-progress.json")
     } else {
+        // The navigation floor writes its lock and state before progress is persisted.
+        crate::log_sync::direct_r2::paths::ensure_dir(home, &id, &personal)?;
         home.join("direct-r2").join(&id).join("progress.json")
     };
     let mut cache = NavigationCache::new(
