@@ -9,7 +9,7 @@ struct Cli {
     #[cfg(feature = "direct-r2-dev")]
     #[arg(long, conflicts_with_all = ["data_dir", "socket_path", "accepted_home_format"])]
     direct_r2_dev: Option<PathBuf>,
-    /// Resume a previously marked direct R2 DEV home. New homes use normal sync.
+    /// Direct R2 for this home. Fresh enrolled DEV homes may mark here; marked homes resume.
     #[cfg(feature = "direct-r2-dev")]
     #[arg(long, requires = "data_dir", value_parser=["r2"], conflicts_with_all=["direct_r2_dev","accepted_home_format"])]
     sync_mode: Option<String>,
@@ -74,7 +74,11 @@ fn automatic_mode(home: &Path) -> Result<SyncMode, String> {
     if !absent(home, host::R2_MODE)? {
         return Ok(SyncMode::Direct);
     }
-    // Fresh and existing relay homes use the same relay for every database.
+    // Fresh enrolled DEV homes mark for direct R2. Existing classic-relay homes
+    // (databases/ or journals present) and ineligible builds stay on the relay.
+    if !relay_override() && log_sync::direct_r2::select_home(home).is_ok() {
+        return Ok(SyncMode::Direct);
+    }
     Ok(SyncMode::Relay)
 }
 
@@ -102,14 +106,10 @@ impl SyncMode {
             }
             #[cfg(feature = "direct-r2-dev")]
             Self::Direct => {
-                if absent(home, host::R2_MODE)? {
-                    return Err(
-                        "new homes use the normal relay; start without --sync-mode r2".into(),
-                    );
-                }
                 if relay_override() {
                     return Err("direct R2 homes cannot use a relay override".into());
                 }
+                // Marks a convertible fresh enrolled home, or validates an existing mark.
                 log_sync::direct_r2::select_home(home)?;
                 let host = boot(rt, home)?;
                 let prepared = prepare_direct(rt, Arc::clone(&host));

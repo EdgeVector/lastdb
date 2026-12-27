@@ -44,13 +44,15 @@ fn select_dev(read_origin: &str) -> Result<String, String> {
     Ok(origin)
 }
 
-/// Open a marked direct-R2 home with an explicit DEV read origin.
+/// Open a direct-R2 DEV home with an explicit read origin.
 ///
-/// `relay_url` is kept on the node for [`super::Node`] `connect_dev` and is not
-/// applied as a host relay override (direct-R2 homes refuse that override).
+/// A fresh enrolled home is marked automatically. Restored and previously
+/// marked homes reopen as before. `relay_url` is kept on the node for
+/// [`super::Node`] `connect_dev` and is not applied as a host relay override
+/// (direct-R2 homes refuse that override).
 ///
 /// # Errors
-/// The read origin is invalid, the home is not a direct-R2 home, or boot fails.
+/// The read origin is invalid, the home cannot enroll for direct R2, or boot fails.
 pub fn open_with_relay(
     data_dir: impl AsRef<Path>,
     relay_url: Option<String>,
@@ -98,7 +100,9 @@ fn open_at(
         home.join(crate::host::R2_MODE).symlink_metadata(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound
     ) {
-        return Err("open a restored or marked direct R2 home".into());
+        // Fresh enrolled DEV homes mark here. Classic-relay homes refuse.
+        crate::log_sync::direct_r2::select_home(home)
+            .map_err(|_| "open a restored, marked, or fresh enrolled direct R2 home".to_owned())?;
     }
     let lock = lock_home(home)?;
     let rt = runtime()?;

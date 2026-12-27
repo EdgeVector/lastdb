@@ -58,6 +58,7 @@ scripts/swift/build_xcframework.sh --profile debug
 # Opt-in DEV direct-R2 XCFramework (until Phase 5; default builds omit it):
 scripts/swift/build_xcframework.sh --profile debug --features direct-r2-dev
 # or: LASTDB_FFI_FEATURES=direct-r2-dev scripts/swift/build_xcframework.sh --profile debug
+# Fresh enrolled DEV homes auto-enable Direct Sync; restored homes stay marked.
 ```
 
 This writes `swift/LastDBFFI.xcframework` and refreshes the generated bindings.

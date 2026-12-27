@@ -148,7 +148,10 @@ pub(super) fn connection_url(host: &Host) -> Result<&'static str, String> {
     connection(&host.home)
 }
 
-/// Called only with the daemon's exclusive home lock, before database boot.
+/// Mark a fresh enrolled DEV home for direct R2, or validate an existing mark.
+///
+/// Automatic daemon start and embedded open call this for unmarked homes.
+/// Homes that already hold `databases/` or direct-R2 journals stay classic.
 ///
 /// # Errors
 /// Refuses an existing relay database or a different owner's transport marker.
