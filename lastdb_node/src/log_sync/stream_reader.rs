@@ -23,7 +23,10 @@ pub(super) struct StreamReader {
     buffered: VecDeque<SignedEntry>,
     /// The next page, when a caller read it ahead ([`Self::next_page`]).
     given: Option<Page>,
-    /// The items that a range of positions is likely to take, from what the items of the last page
+    /// The entries and the items of the pages read so far. One page of larger items says little
+    /// about the rest of a stream, and a change to pages drops the ranges that were read ahead.
+    held: (usize, usize),
+    /// The items that a range of positions is likely to take, from what the items read so far
     /// held. `None` when they held more than [`SMALL_ITEM_ENTRIES`] each ([`Self::ranges`]).
     range_items: Option<u32>,
 }
@@ -137,7 +140,7 @@ impl PageRequest {
     }
 }
 
-/// The items to ask for in a range of [`PAGE`] positions, when the last page held `entries` in
+/// The items to ask for in a range of [`PAGE`] positions, when the pages so far held `entries` in
 /// `items`: their share of the positions and a quarter more. An item is a presigned request of
 /// about a kilobyte, so asking for many that start after the range costs more than what is in it.
 fn range_items(entries: usize, items: usize) -> Option<u32> {
@@ -159,6 +162,7 @@ impl StreamReader {
             page_size: PAGE,
             buffered: VecDeque::new(),
             given: None,
+            held: (0, 0),
             range_items: None,
         }
     }
@@ -306,7 +310,9 @@ impl StreamReader {
             let continuation = page.cursor;
             let inline = page.entries.iter().filter(|item| item.inline_bytes > 0);
             let items = inline.count() + page.segments.len();
-            self.range_items = range_items(page.entries.len(), items);
+            self.held.0 += page.entries.len();
+            self.held.1 += items;
+            self.range_items = range_items(self.held.0, self.held.1);
             for item in page.entries {
                 let entry = item.entry;
                 let Some(expected) = self.next else { break };
