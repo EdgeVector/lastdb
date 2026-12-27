@@ -34,6 +34,8 @@ type Pages<'a> = Pin<Box<dyn Stream<Item = Result<Read, LogReadError>> + Send + 
 struct Ahead<'a> {
     pages: Pages<'a>,
     first: Option<Result<Read, LogReadError>>,
+    /// The pages are ranges of positions ([`StreamReader::ranges`]).
+    ranges: bool,
 }
 
 /// The pages read ahead for each cursor, by its index. Their number is bounded, so memory does
@@ -56,9 +58,15 @@ impl<'a> ReadAhead<'a> {
     /// Start to read the pages after the one `cursor` holds, and move every started read on.
     /// Returns at once. At most `limit` streams read ahead together.
     pub(super) async fn advance(&mut self, index: usize, cursor: &Cursor, limit: usize) {
+        // Items that hold many entries follow small ones: the cursor reads them in fewer pages.
+        if self.streams[index]
+            .as_ref()
+            .is_some_and(|ahead| ahead.ranges && cursor.reader.ranges().is_none())
+        {
+            self.streams[index] = None;
+        }
         if self.streams[index].is_none() && self.streams.iter().flatten().count() < limit {
-            self.streams[index] = pages(self.ctx, self.client, &cursor.reader)
-                .map(|pages| Ahead { pages, first: None });
+            self.streams[index] = read_ahead(self.ctx, self.client, &cursor.reader);
         }
         poll_fn(|context| {
             for ahead in self.streams.iter_mut().flatten() {
@@ -105,23 +113,29 @@ impl<'a> ReadAhead<'a> {
     }
 }
 
-/// The page that `reader` needs next and the pages after it, in order.
-fn pages<'a>(
+/// Start to read the page that `reader` needs next and the pages after it, in order.
+fn read_ahead<'a>(
     ctx: &'a Ctx<'a>,
     client: &'a RelayClient,
     reader: &StreamReader,
-) -> Option<Pages<'a>> {
-    if let Some(ranges) = reader.ranges() {
+) -> Option<Ahead<'a>> {
+    let (pages, ranges): (Pages<'a>, bool) = if let Some(ranges) = reader.ranges() {
         let lists = ranges.map(move |request| list(ctx, client, Some(request)).boxed());
         let opened = futures::stream::iter(lists)
             .buffered(LISTS_AHEAD)
             .filter_map(|listed| std::future::ready(listed.map(|(open, _)| open)));
-        return Some(opened.buffered(PAGES_AHEAD).boxed());
-    }
-    let opened = futures::stream::unfold(Some(reader.next_page()?), move |request| {
-        list(ctx, client, request).boxed()
-    });
-    Some(opened.buffered(PAGES_AHEAD).boxed())
+        (opened.buffered(PAGES_AHEAD).boxed(), true)
+    } else {
+        let opened = futures::stream::unfold(Some(reader.next_page()?), move |request| {
+            list(ctx, client, request).boxed()
+        });
+        (opened.buffered(PAGES_AHEAD).boxed(), false)
+    };
+    Some(Ahead {
+        pages,
+        first: None,
+        ranges,
+    })
 }
 
 type Opening<'a> =
