@@ -54,6 +54,8 @@ use database::SyncDatabase;
 #[cfg(feature = "direct-r2-dev")]
 pub(super) mod direct_capture;
 #[cfg(feature = "direct-r2-dev")]
+pub(super) mod direct_first_bundle;
+#[cfg(feature = "direct-r2-dev")]
 pub(super) mod direct_turn;
 mod engine;
 mod erase_database;

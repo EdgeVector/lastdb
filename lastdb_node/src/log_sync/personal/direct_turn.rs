@@ -110,7 +110,7 @@ impl OwnerTurn<'_> {
         roster: &StreamRegistry,
         progress: &mut OwnerProgress,
     ) -> Result<usize, String> {
-        let results = self.run_due(host, roster, progress, |_| true).await?;
+        let (results, _) = self.run_due(host, roster, progress, |_| true).await?;
         let mut advanced = 0;
         for (_, state) in results {
             match state {
@@ -126,13 +126,15 @@ impl OwnerTurn<'_> {
 
     /// Check one file per due peer. Local publication is always eligible when
     /// the coordinator runs, even if every remote reader is backing off.
+    ///
+    /// The optional duration is the soonest owner moderation retry (inbox/renewal).
     pub(in crate::log_sync) async fn run_due(
         &self,
         host: &Host,
         roster: &StreamRegistry,
         progress: &mut OwnerProgress,
         due: impl Fn(&str) -> bool,
-    ) -> Result<Vec<(String, StreamOutcome)>, String> {
+    ) -> Result<(Vec<(String, StreamOutcome)>, Option<std::time::Duration>), String> {
         let lock = engine::turn_lock(&host.home, self.database_id);
         let _guard = lock.lock().await;
         let database = host
@@ -169,7 +171,6 @@ impl OwnerTurn<'_> {
             return Err("direct R2 registry lost a writer with a durable cursor".into());
         }
         let mut results = Vec::new();
-        let mut applied = false;
         for stream in &roster.streams {
             if stream.stream != ctx.device_hex && !due(&stream.stream) {
                 continue;
@@ -177,13 +178,15 @@ impl OwnerTurn<'_> {
             let state = self
                 .one_stream(host, &ctx, roster, progress, stream)
                 .await?;
-            applied |= state == StreamOutcome::Advanced && stream.stream != ctx.device_hex;
             results.push((stream.stream.clone(), state));
         }
-        if !self.shared && applied {
-            let _ = crate::log_sync::incorporate::moderate(&ctx, &[]).await?;
-        }
-        Ok(results)
+        let moderate_wait = if self.shared {
+            None
+        } else {
+            let outcome = crate::log_sync::incorporate::moderate(&ctx, &[]).await?;
+            moderate_wait(&outcome)
+        };
+        Ok((results, moderate_wait))
     }
 
     async fn one_stream(
@@ -239,7 +242,19 @@ impl OwnerTurn<'_> {
     }
 }
 
-fn cursor_of(
+fn moderate_wait(
+    outcome: &crate::log_sync::incorporate::ModerateOutcome,
+) -> Option<std::time::Duration> {
+    let now = crate::log_sync::chain_grant::now_ms();
+    [outcome.inbox_due_at_ms, outcome.renewal_at_ms]
+        .into_iter()
+        .flatten()
+        .filter(|&due| due > now)
+        .map(|due| std::time::Duration::from_millis(due - now))
+        .min()
+}
+
+pub(super) fn cursor_of(
     ctx: &Ctx<'_>,
     progress: &OwnerProgress,
     stream: &cloud_log_storage::RegisteredStream,
@@ -319,76 +334,4 @@ pub(in crate::log_sync) fn write_progress(path: &Path, bytes: &[u8]) -> Result<(
         return Err("cannot durably save direct R2 file cursor; keep the journal".into());
     }
     Ok(())
-}
-
-/// Stage the first physical file from the native accepted spool of a disposable fixture.
-/// This uses the same bundler as the writer, but neither requests a lease nor retires the spool.
-/// Attachment bytes are uploaded later when the staged file is published.
-///
-/// # Errors
-/// Refuses mismatched scope, a non-genesis device cursor, or an empty spool.
-pub async fn stage_dev_first_bundle(
-    host: &Host,
-    database_id: &str,
-    roster: &StreamRegistry,
-    paths: &super::super::direct_r2::DevPaths,
-) -> Result<super::super::direct_r2::PreparedBundle, String> {
-    let lock = engine::turn_lock(&host.home, database_id);
-    let _guard = lock.lock().await;
-    let progress = OwnerProgress::load(&paths.cursor_file)?;
-    let database = host
-        .databases
-        .find(database_id)
-        .ok_or("direct R2 fixture database is not open")?
-        .map_err(|_| "direct R2 fixture database is not available")?;
-    if !host.databases.is_serving(&database)
-        || database.is_shared()
-        || !matches!(&database.keys, KeySource::SeedAndId)
-    {
-        return Err("direct R2 first bundle requires an isolated owner database".into());
-    }
-    let creation = crate::database_creation::persisted(&database.store)
-        .await?
-        .ok_or("direct R2 fixture needs a saved native creation")?;
-    let ctx = Ctx {
-        host,
-        target: std::sync::Arc::new(SyncDatabase::of(host, &database, creation)?),
-    };
-    roster.validate()?;
-    if roster.creation_id != ctx.creation_entry_id.to_hex()
-        || roster.creation_id != progress.creation_id
-        || roster.generation != progress.generation
-    {
-        return Err("direct R2 fixture differs from its verified baseline".into());
-    }
-    let stream = roster
-        .streams
-        .iter()
-        .find(|stream| stream.stream == ctx.device_hex)
-        .ok_or("direct R2 fixture did not register the native writer stream")?;
-    let cursor = cursor_of(&ctx, &progress, stream)?;
-    if cursor.next_bundle_index != FIRST_BUNDLE_INDEX
-        || cursor.next_mutation_seq != stream.first_mutation_seq
-        || cursor.previous != EntryId::from_bytes([0; 32])
-        || ctx.own_head().await?.is_some()
-    {
-        return Err("direct R2 fixture is beyond the first publish boundary".into());
-    }
-    let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
-    let owner = cloud_log_storage::owner_locator(&seed);
-    let key = crate::host::owned::content_encryption_key(&seed, database_id)?;
-    outgoing::direct::stage_next(
-        &ctx,
-        cursor,
-        0,
-        &outgoing::direct::StageTarget {
-            journal: &paths.bundle_journal,
-            owner: &owner,
-            generation: &roster.generation,
-            read_key: &key,
-            proposals: false,
-        },
-    )
-    .await?
-    .ok_or_else(|| "direct R2 fixture has no real accepted edits to stage".into())
 }

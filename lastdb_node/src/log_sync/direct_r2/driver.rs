@@ -93,6 +93,14 @@ impl DevDriver {
         &self.database_id
     }
 
+    pub(super) fn is_shared(&self) -> bool {
+        self.shared
+    }
+
+    pub(super) fn has_writer(&self) -> bool {
+        self.node_writer.is_some()
+    }
+
     /// Enter the short foreground polling mode until the next quiet stretch.
     pub fn wake_foreground(&mut self) {
         self.foreground = true;
@@ -238,6 +246,9 @@ impl DevDriver {
         }
         // An authenticated empty baseline is ordinary idle state, not a known gap.
         self.refresh_metadata(refresh).await?;
+        if self.shared && self.node_writer.is_none() {
+            let _ = super::member_driver::promote(host, self).await?;
+        }
         let roster = self
             .navigation
             .current()
@@ -266,23 +277,28 @@ impl DevDriver {
                 .is_none_or(|(last, wait)| now.duration_since(*last) >= *wait)
         };
         match turn.run_due(host, &roster, &mut self.progress, due).await {
-            Ok(results) => {
+            Ok((results, moderate_wait)) => {
                 let blocked = results
                     .iter()
                     .filter(|(_, state)| *state == StreamOutcome::Blocked)
+                    .count();
+                let bundles = results
+                    .iter()
+                    .filter(|(_, state)| *state == StreamOutcome::Advanced)
                     .count();
                 // Other peers have had their turn. Check for newly registered
                 // dependencies or a newer checkpoint without skipping this file.
                 if blocked > 0 && !refresh {
                     self.refresh_metadata(true).await?;
                 }
+                let mut wait = self.next_wait(results);
+                if let Some(due) = moderate_wait {
+                    wait = wait.min(due);
+                }
                 Ok(DevStep {
-                    bundles: results
-                        .iter()
-                        .filter(|(_, state)| *state == StreamOutcome::Advanced)
-                        .count(),
+                    bundles,
                     blocked,
-                    wait: self.next_wait(results),
+                    wait,
                     clone_conflict: false,
                 })
             }

@@ -4,8 +4,8 @@
 use app_identity_crypto::VerifyingKey;
 use cloud_log_storage::directory::{stream_tag, AnnouncementKind, Directory};
 use cloud_log_storage::{
-    open_object, owner_locator, verify_metadata, InventoryPointer, LatestSnapshot, ObjectKey,
-    OwnerInventory, StreamRegistry,
+    open_object, owner_locator, verify_metadata, verify_metadata_declared, InventoryPointer,
+    LatestSnapshot, ObjectKey, OwnerInventory, StreamRegistry,
 };
 use serde::de::DeserializeOwned;
 
@@ -127,11 +127,23 @@ pub(super) fn registration(
     bytes: &[u8],
     path: &ObjectKey,
     key: &[u8; 32],
-    owner: &VerifyingKey,
+    _owner: &VerifyingKey,
 ) -> Result<WriterProof, String> {
-    let proof: WriterProof = signed(bytes, path, key, owner)?;
-    proof.validate(owner)?;
+    // Each Register fact is signed by the registered writer (owner or granted member).
+    let opened =
+        open_object(path, key, bytes).map_err(|_| "cannot open direct R2 owner evidence")?;
+    let proof = verify_metadata_declared(path, &opened, |proof: &WriterProof| {
+        writer_verifying_key(&proof.writer.signer)
+    })?;
+    let signer = writer_verifying_key(&proof.writer.signer)?;
+    proof.validate(&signer)?;
     Ok(proof)
+}
+
+fn writer_verifying_key(signer_hex: &str) -> Result<VerifyingKey, String> {
+    let bytes = fold_db::hex::hex_decode_array::<32>(signer_hex)
+        .ok_or("direct R2 writer signer is not hex")?;
+    VerifyingKey::from_bytes(&bytes).map_err(|_| "direct R2 writer signer key is invalid".into())
 }
 
 pub(in crate::log_sync) fn roster(

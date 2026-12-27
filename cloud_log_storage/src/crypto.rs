@@ -98,3 +98,34 @@ pub fn verify_metadata<T: DeserializeOwned>(
     )?;
     serde_json::from_slice(&payload).map_err(|error| error.to_string())
 }
+
+/// Verify opened metadata after learning the verifying key from the decoded payload.
+///
+/// Used for writer registrations that are signed by the registered device, not only the owner.
+///
+/// # Errors
+/// Refuses malformed metadata, an undeclared signer, or an invalid signature.
+pub fn verify_metadata_declared<T, F>(
+    object: &ObjectKey,
+    opened: &[u8],
+    key_of: F,
+) -> Result<T, String>
+where
+    T: DeserializeOwned,
+    F: FnOnce(&T) -> Result<VerifyingKey, String>,
+{
+    let envelope: SignedMetadata =
+        serde_json::from_slice(opened).map_err(|error| error.to_string())?;
+    let payload = URL_SAFE_NO_PAD
+        .decode(envelope.payload)
+        .map_err(|error| error.to_string())?;
+    let value: T = serde_json::from_slice(&payload).map_err(|error| error.to_string())?;
+    let key = key_of(&value)?;
+    verify_labeled(
+        &key,
+        &envelope.signature,
+        METADATA_LABEL,
+        &object.signature_input(&payload),
+    )?;
+    Ok(value)
+}
