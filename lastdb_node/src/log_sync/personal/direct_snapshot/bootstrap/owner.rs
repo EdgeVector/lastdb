@@ -83,33 +83,26 @@ async fn restore_owner(
         .collect();
     owned::register_for_restore(home, seed, &ids, &BTreeMap::new())?;
     let staged = stage_owned_snapshots(home, &reader, &scope, &inventory.databases).await?;
+    // One host adopts and replays every database. A host keeps the lock of each store
+    // until it is dropped, so a second one cannot open this home beside it.
     let host = Host::boot_for_restore(home).await?;
-    let mut adopted = Vec::new();
-    for (owned_db, selected, snapshot) in &staged {
-        adopt(&host, &scope, owned_db, selected).await?;
-        adopted.push((
-            DevRestoredBase {
-                database: DatabaseId::from_hex(&owned_db.database_id)
-                    .map_err(|_| "invalid direct R2 database id")?,
-                snapshot_revision: selected.latest.revision,
-                progress: progress_of(selected)?,
-                roster: selected.roster.clone(),
-            },
-            selected.latest.clone(),
-            snapshot.clone(),
-        ));
-    }
+    let result = replay_owned(&host, &scope, &reader, &staged).await;
     let closed = host.shutdown_databases().await;
+    drop(host);
+    let replayed = result?;
     closed?;
     let mut tails = Vec::new();
     let mut reports = Vec::new();
-    for (mut base, latest, snapshot) in adopted {
-        let host = Host::boot_for_restore(home).await?;
-        let result = discover(&host, &mut base, &reader, seed).await;
-        let closed = host.shutdown_databases().await;
-        let counts = result?;
-        closed?;
-        confirm_one(home, &base, &latest, &reader, &scope, &inventory.databases).await?;
+    for ((base, counts), (_, selected, snapshot)) in replayed.into_iter().zip(staged) {
+        confirm_one(
+            home,
+            &base,
+            &selected.latest,
+            &reader,
+            &scope,
+            &inventory.databases,
+        )
+        .await?;
         reports.push(CloudRestoredDatabase {
             database: base.database.to_hex(),
             devices: base.roster.streams.len() as u64,
@@ -128,6 +121,29 @@ async fn restore_owner(
         persist_progress(home, seed, &tail.base)?;
     }
     Ok((tails, reports))
+}
+
+/// Adopt every staged snapshot, then replay the bundles written after it.
+async fn replay_owned(
+    host: &Host,
+    scope: &SnapshotScope<'_>,
+    reader: &DirectRead,
+    staged: &[(OwnedDatabase, SelectedSnapshot, CloudRestoredSnapshot)],
+) -> Result<Vec<(DevRestoredBase, Counts)>, String> {
+    let mut replayed = Vec::new();
+    for (owned_db, selected, _) in staged {
+        adopt(host, scope, owned_db, selected).await?;
+        let mut base = DevRestoredBase {
+            database: DatabaseId::from_hex(&owned_db.database_id)
+                .map_err(|_| "invalid direct R2 database id")?,
+            snapshot_revision: selected.latest.revision,
+            progress: progress_of(selected)?,
+            roster: selected.roster.clone(),
+        };
+        let counts = discover(host, &mut base, reader, scope.seed).await?;
+        replayed.push((base, counts));
+    }
+    Ok(replayed)
 }
 
 async fn stage_owned_snapshots(

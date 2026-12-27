@@ -9,7 +9,7 @@ use super::super::metrics::trace;
 use super::super::supervisor::DevSupervisor;
 use crate::host::cloud_sync::is_payment_refusal;
 use crate::host::Host;
-use crate::log_sync::{personal, wake};
+use crate::log_sync::{personal, wake, Waited};
 use crate::profile::endpoints::Environment;
 
 const HOLD: Duration = Duration::from_secs(600);
@@ -142,19 +142,15 @@ async fn work(host: &Host, mut supervisor: DevSupervisor) -> Result<(), String> 
             continue;
         }
         let wait = if connected(host, supervisor.relay()) {
-            // A database that cannot enroll yet waits like a failed turn. It must not end the
-            // task: the daemon stops when the task does.
-            match supervisor.sync_owned(host).await {
-                Ok(()) => run_round(host, &mut supervisor, &local, &reset, all, &mut retry).await?,
-                Err(error) => {
-                    trace::failure("enroll", &error);
-                    tracing::warn!(target: "lastdbd::log_sync", %error, "a direct R2 database did not enroll; the node tries again");
-                    let (reason, wait) = refusal(&error, retry);
-                    host.cloud_sync.record_error(reason);
-                    retry = Some(wait);
-                    wait
-                }
+            retry = None;
+            if all {
+                supervisor.release_all();
             }
+            for id in &reset {
+                supervisor.release(id);
+            }
+            open_databases(host, &mut supervisor).await;
+            run_round(host, &mut supervisor, &local, &reset, all).await?
         } else {
             let id = supervisor.ids().into_iter().next().unwrap_or_default();
             let (head, acked) = if id.is_empty() {
@@ -166,26 +162,62 @@ async fn work(host: &Host, mut supervisor: DevSupervisor) -> Result<(), String> 
             retry = Some(HOLD);
             HOLD
         };
-        let wait = host
-            .cloud_sync
-            .recheck_billing(supervisor.relay())
-            .await
-            .map_or(wait, |until| until.min(wait));
+        let recheck = host.cloud_sync.recheck_billing(supervisor.relay()).await;
+        if let Some(until) = recheck {
+            supervisor.recheck_within(until);
+        }
+        let wait = recheck.map_or(wait, |until| until.min(wait));
         deadline = Instant::now() + wait;
         wake::pause_unless_wake(&host.home, wait).await;
     }
 }
 
+/// Open each received database that still waits, and a driver for each database without one.
+/// One that cannot open yet waits like a failed turn. It must not end the task: the daemon
+/// stops when the task does.
+async fn open_databases(host: &Host, supervisor: &mut DevSupervisor) {
+    for waiting in host.databases.waiting() {
+        let id = &waiting.id;
+        if supervisor.is_held(id) || !super::super::public::is_given_direct_r2(host, id) {
+            continue;
+        }
+        match crate::log_sync::open_waiting(host, id).await {
+            Waited::Open => supervisor.release(id),
+            Waited::Waits | Waited::NeedsUpgrade => {
+                let still = host.databases.waiting();
+                let cause = still
+                    .iter()
+                    .find(|row| row.id == *id)
+                    .map_or("", |row| row.error.as_str());
+                trace::failure("share", cause);
+                let (_, wait) = refusal(cause, supervisor.prior(id));
+                supervisor.hold(id, wait);
+            }
+            Waited::Failed(error) => trace::failure("share", &error),
+        }
+    }
+    for (id, error) in supervisor.sync_owned(host).await {
+        trace::failure("enroll", &error);
+        tracing::warn!(target: "lastdbd::log_sync", %error, "a direct R2 database did not enroll; the node tries again");
+        let (reason, wait) = refusal(&error, supervisor.prior(&id));
+        host.cloud_sync.record_error(reason);
+        supervisor.hold(&id, wait);
+    }
+}
+
+/// Run one turn of every database that is due. A refused database waits alone.
 pub(super) async fn run_round(
     host: &Host,
     supervisor: &mut DevSupervisor,
     local: &HashSet<String>,
     reset: &HashSet<String>,
     all: bool,
-    retry: &mut Option<Duration>,
 ) -> Result<Duration, String> {
     let mut soonest = Duration::from_secs(10 * 60);
     for id in supervisor.ids() {
+        if supervisor.is_held(&id) {
+            continue;
+        }
         let wake_db = all || local.contains(&id) || reset.contains(&id);
         let result = supervisor.step_one(host, &id, wake_db).await;
         let (head, acked) = position(host, &id)?;
@@ -195,8 +227,7 @@ pub(super) async fn run_round(
                 return Err(CONFLICT.into());
             }
             Ok(step) => {
-                *retry = None;
-                host.cloud_sync.clear_turn_error();
+                supervisor.release(&id);
                 host.cloud_sync
                     .record_upload(&id, head, acked, None, None, true);
                 let (tip, blocked) = supervisor
@@ -212,14 +243,17 @@ pub(super) async fn run_round(
             }
             Err(error) => {
                 trace::failure("turn", &error);
-                let (reason, wait) = refusal(&error, *retry);
+                let (reason, wait) = refusal(&error, supervisor.prior(&id));
                 report_error(host, &id, head, acked, &reason);
-                *retry = Some(wait);
-                return Ok(wait);
+                supervisor.hold(&id, wait);
             }
         }
     }
-    Ok(soonest)
+    let Some(next) = supervisor.next_retry() else {
+        host.cloud_sync.clear_turn_error();
+        return Ok(soonest);
+    };
+    Ok(soonest.min(next))
 }
 
 fn position(host: &Host, id: &str) -> Result<(u64, u64), String> {

@@ -1,8 +1,10 @@
-//! Apply available owner bundles for a public direct-R2 reader.
+//! Apply available bundles for a public direct-R2 reader.
 
 use std::path::Path;
 
-use cloud_log_storage::{BundleCursor, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX};
+use cloud_log_storage::{
+    BundleCursor, BundleKind, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX,
+};
 use mutation_log::{EntryId, NodeKey, StreamId};
 
 use super::link::PublicLink;
@@ -12,19 +14,20 @@ use crate::log_sync::personal::incoming;
 use crate::log_sync::personal::Ctx;
 use crate::log_sync::relay::RelayClient;
 
-/// One pass over the verified owner roster.
+/// One pass over the verified roster.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct CatchUp {
     pub received: bool,
     pub blocked: bool,
 }
 
-/// Poll and apply at most one bundle per owner stream. A blocked dependency keeps
-/// its file cursor and the remaining streams still run.
+/// Poll and apply at most one file per registered stream. The owner's entries cite the
+/// member writes they accept, so a reader needs the member streams too. A blocked
+/// dependency keeps its file cursor and the remaining streams still run.
 ///
 /// # Errors
 /// Refuses transport or verification failures.
-pub(super) async fn catch_up_owner(
+pub(super) async fn catch_up_streams(
     ctx: &Ctx<'_>,
     link: &PublicLink,
     read: &DirectRead,
@@ -35,14 +38,16 @@ pub(super) async fn catch_up_owner(
     let client = RelayClient::for_host(ctx.host, &link.attachment_relay)?;
     let mut outcome = CatchUp::default();
     for stream in &roster.streams {
-        if stream.signer != link.owner_hex {
-            continue;
-        }
         let cursor = cursor_of(ctx, progress, stream)?;
-        let Some(file) = read
-            .poll_bundle(&link.locator, &roster.generation, &link.content_key, cursor)
-            .await?
-        else {
+        let (owner, key) = (&link.locator, &link.content_key);
+        let file = if stream.stream_kind == BundleKind::Proposal {
+            read.poll_proposal(owner, &roster.generation, key, cursor)
+                .await?
+        } else {
+            read.poll_bundle(owner, &roster.generation, key, cursor)
+                .await?
+        };
+        let Some(file) = file else {
             continue;
         };
         match incoming::direct::apply_direct_bundle(ctx, &client, &file).await? {
@@ -65,9 +70,6 @@ fn cursor_of(
     progress: &OwnerProgress,
     stream: &cloud_log_storage::RegisteredStream,
 ) -> Result<BundleCursor, String> {
-    if stream.signer != ctx.owner_hex {
-        return Err("direct R2 public roster has another signer".into());
-    }
     let signer = NodeKey::from_hex(&stream.signer).map_err(|_| "bad direct R2 signer")?;
     let stream_id = StreamId::from_hex(&stream.stream).map_err(|_| "bad direct R2 stream")?;
     let (file, mutation, previous) = match progress.streams.get(&stream.stream) {

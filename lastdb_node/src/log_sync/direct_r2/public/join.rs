@@ -73,9 +73,10 @@ async fn prepare(host: &Host, entry: &Entry, link: &PublicLink) -> Result<(), Jo
         .await
         .map_err(JoinFail::Waits)?
         .ok_or_else(|| JoinFail::Waits(NO_PUBLIC.to_owned()))?;
+    // A failed download leaves no partial tree, so a later turn can stage it again.
     stage::into_dir(&read, link, &selected, &entry.folder)
         .await
-        .map_err(JoinFail::Failed)?;
+        .map_err(JoinFail::Waits)?;
     host.databases.hold(database_id);
     if let Err(error) = host.install_restored(entry.clone()).await {
         let _ = std::fs::remove_dir_all(&entry.folder);

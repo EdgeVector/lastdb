@@ -27,7 +27,7 @@ pub(in crate::log_sync) struct TurnResult {
 
 /// Run one bounded read-only turn. Never enrolls or writes to R2.
 ///
-/// Owner streams are caught up before the public-grant check so an offline
+/// Streams are caught up before the public-grant check so an offline
 /// replica can pick up a renewed `any -> read` grant. App reads still go
 /// through admission on the folded grant book.
 ///
@@ -69,7 +69,7 @@ pub(in crate::log_sync) async fn step(
     // Catch up first so an expired local grant can pick up a renewal, then
     // require the resulting book before treating the turn as authorized.
     let mut catch =
-        apply::catch_up_owner(&ctx, &link, &read, &roster, &mut progress, &cursor_file).await?;
+        apply::catch_up_streams(&ctx, &link, &read, &roster, &mut progress, &cursor_file).await?;
     if grant::require_public_read(&ctx.store).await.is_err() {
         catch_up_until_public(&link, &ctx, &mut progress, &cursor_file).await?;
         catch.received = true;
@@ -83,7 +83,7 @@ pub(in crate::log_sync) async fn step(
     })
 }
 
-/// Catch up available owner bundles for a held join until the public grant is
+/// Catch up available bundles for a held join until the public grant is
 /// in force or the reader is idle.
 ///
 /// # Errors
@@ -102,7 +102,8 @@ pub(super) async fn catch_up_until_public(
     let mut stalled = 0u8;
     for _ in 0..64 {
         let roster = refresh_roster(&read, link, progress, cursor_file).await?;
-        let catch = apply::catch_up_owner(ctx, link, &read, &roster, progress, cursor_file).await?;
+        let catch =
+            apply::catch_up_streams(ctx, link, &read, &roster, progress, cursor_file).await?;
         if grant::require_public_read(&ctx.store).await.is_ok() {
             return Ok(());
         }

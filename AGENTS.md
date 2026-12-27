@@ -161,6 +161,14 @@ repository). Synthetic identities and generated data only. Never log
 recovery phrases, share-link tokens, presigned URLs, or secrets. Do not
 wire this proof into PR CI.
 
+A maintainer may also run the same orchestrator on their own machine with the
+binaries of a protected Direct Sync Mac workflow run on `main` (owner decision,
+2026-12-27). Verify the binaries against that run's manifest first. The run
+uses only the orchestrator's temporary homes under `/tmp` and synthetic
+identities, with no cloud, GitHub or production credentials in its
+environment, and writes its output outside Git. It helps to find failures
+sooner. The protected workflow's result stays the acceptance evidence.
+
 Keep all credentials in the approved secret system. No real or existing
 home, customer data, production access, live load, pruning, release changes
 or additional test targets are authorized by this scope.
