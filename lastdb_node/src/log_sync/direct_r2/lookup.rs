@@ -68,6 +68,9 @@ pub(in crate::log_sync) fn inventory(
     .verify_bytes(&sealed)?;
     let value: OwnerInventory = signed(&sealed, path, seed, owner)?;
     value.validate()?;
+    if value.revision != *revision || value.revision != directory.revision {
+        return Err("direct R2 directory differs from its signed inventory".into());
+    }
     Ok(value)
 }
 
