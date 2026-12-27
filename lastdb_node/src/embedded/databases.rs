@@ -71,6 +71,8 @@ async fn create(host: &Host, name: &str, pieces: Vec<Piece>) -> Result<ListedDat
         )
         .await
         .map_err(|error| error.code().1)?;
+    #[cfg(feature = "direct-r2-dev")]
+    crate::log_sync::prepare_created(host, &entry.id).await;
     drop(creating);
     let store = setup::open_store(host, &entry.id)?;
     setup::declare(&store, pieces).await?;

@@ -215,10 +215,6 @@ impl Tables {
             return Err(error.kind);
         }
         host.databases.insert(database);
-        #[cfg(feature = "direct-r2-dev")]
-        if host.direct_r2 {
-            Box::pin(crate::log_sync::direct_r2::stage_before_writes(host, id)).await;
-        }
         Ok(entry)
     }
 }
