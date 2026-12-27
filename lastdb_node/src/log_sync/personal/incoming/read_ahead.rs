@@ -10,11 +10,16 @@ use super::super::Ctx;
 use super::check_ahead::{check_files, named_files, Checked};
 use super::Cursor;
 use crate::log_sync::relay::{LogReadError, Page, RelayClient};
-use crate::log_sync::stream_reader::PageRequest;
+use crate::log_sync::stream_reader::{PageRequest, StreamReader};
 
 /// Pages of one stream whose segments are fetched at once. The relay's answer names the page
 /// after it, so that page is asked for before the segments of this one are here.
 const PAGES_AHEAD: usize = 2;
+
+/// Pages of one stream listed at once when no list needs the answer to another
+/// ([`StreamReader::ranges`]). A list is one round trip and holds no entries of a segment, so
+/// more of them can wait than pages with their segments.
+const LISTS_AHEAD: usize = 8;
 
 struct Read {
     request: PageRequest,
@@ -52,10 +57,8 @@ impl<'a> ReadAhead<'a> {
     /// Returns at once. At most `limit` streams read ahead together.
     pub(super) async fn advance(&mut self, index: usize, cursor: &Cursor, limit: usize) {
         if self.streams[index].is_none() && self.streams.iter().flatten().count() < limit {
-            self.streams[index] = cursor.reader.next_page().map(|request| Ahead {
-                pages: pages(self.ctx, self.client, request),
-                first: None,
-            });
+            self.streams[index] = pages(self.ctx, self.client, &cursor.reader)
+                .map(|pages| Ahead { pages, first: None });
         }
         poll_fn(|context| {
             for ahead in self.streams.iter_mut().flatten() {
@@ -102,12 +105,23 @@ impl<'a> ReadAhead<'a> {
     }
 }
 
-/// The page of `first` and the pages after it, in order.
-fn pages<'a>(ctx: &'a Ctx<'a>, client: &'a RelayClient, first: PageRequest) -> Pages<'a> {
-    let opened = futures::stream::unfold(Some(first), move |request| {
+/// The page that `reader` needs next and the pages after it, in order.
+fn pages<'a>(
+    ctx: &'a Ctx<'a>,
+    client: &'a RelayClient,
+    reader: &StreamReader,
+) -> Option<Pages<'a>> {
+    if let Some(ranges) = reader.ranges() {
+        let lists = ranges.map(move |request| list(ctx, client, Some(request)).boxed());
+        let opened = futures::stream::iter(lists)
+            .buffered(LISTS_AHEAD)
+            .filter_map(|listed| std::future::ready(listed.map(|(open, _)| open)));
+        return Some(opened.buffered(PAGES_AHEAD).boxed());
+    }
+    let opened = futures::stream::unfold(Some(reader.next_page()?), move |request| {
         list(ctx, client, request).boxed()
     });
-    opened.buffered(PAGES_AHEAD).boxed()
+    Some(opened.buffered(PAGES_AHEAD).boxed())
 }
 
 type Opening<'a> =
