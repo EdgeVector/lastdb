@@ -127,8 +127,10 @@ fn download_builder(resolver: Option<Arc<dyn reqwest::dns::Resolve>>) -> reqwest
 }
 
 /// Connections to one store that [`small_download_client_with_resolver`] keeps open between
-/// blobs, and the blobs that one reader of a log fetches at once.
-pub const SMALL_DOWNLOADS: usize = 32;
+/// blobs, and the log segments that the process fetches at once. Each takes a round trip and
+/// almost no bandwidth, so the number sets the speed of a long read. It stays well below the 256
+/// files that a phone app may have open.
+pub const SMALL_DOWNLOADS: usize = 64;
 
 /// The client for many small presigned downloads. It keeps its connections open between blobs:
 /// with a new one for each, a blob of a few hundred bytes costs the TCP and TLS handshakes and

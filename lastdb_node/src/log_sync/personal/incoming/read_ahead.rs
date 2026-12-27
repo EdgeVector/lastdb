@@ -18,6 +18,10 @@ use crate::log_sync::stream_reader::{PageRequest, StreamReader};
 /// after it, so that page is asked for before the segments of this one are here.
 const PAGES_AHEAD: usize = 2;
 
+/// The same for ranges, whose segments are small: enough pages that the download slots of the
+/// process stay in use while the last segments of the first page arrive.
+const RANGES_AHEAD: usize = 4;
+
 /// Pages of one stream that are here and wait for their turn to be applied. The read of a stream
 /// goes on until it has this many, so memory does not depend on the length of a stream.
 const PAGES_READY: usize = 4;
@@ -155,7 +159,7 @@ fn read_ahead<'a>(
         let opened = futures::stream::iter(lists)
             .buffered(LISTS_AHEAD)
             .filter_map(|listed| std::future::ready(listed.map(|(open, _)| open)));
-        (opened.buffered(PAGES_AHEAD).boxed(), true)
+        (opened.buffered(RANGES_AHEAD).boxed(), true)
     } else {
         let opened = futures::stream::unfold(Some(reader.next_page()?), move |request| {
             list(ctx, client, request).boxed()
