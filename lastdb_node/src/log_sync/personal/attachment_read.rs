@@ -21,7 +21,7 @@ use super::{
 };
 use crate::host::databases::{Database, KeySource};
 use crate::host::{owned, Host};
-use crate::log_sync::{database_relay_url_by_id, relay::RelayClient};
+use crate::log_sync::{database_attachment_relay_url, relay::RelayClient};
 use crate::profile::private_fs as disk;
 
 const CHANGED: &str = "the record file changed during the read";
@@ -171,7 +171,7 @@ async fn referenced_bytes(
 ) -> Result<Option<Vec<u8>>, String> {
     let db = &database.id;
     let Some(base) =
-        database_relay_url_by_id(host, db).filter(|url| RelayClient::named_files_at(url))
+        database_attachment_relay_url(host, db).filter(|url| RelayClient::named_files_at(url))
     else {
         return Ok(None);
     };
@@ -239,7 +239,7 @@ async fn referenced_bytes(
     let marker = view.marker.clone();
     if chunked_open::is_chunked_transfer(&marker, &row) {
         let Some(base) =
-            database_relay_url_by_id(host, db).filter(|url| RelayClient::named_files_at(url))
+            database_attachment_relay_url(host, db).filter(|url| RelayClient::named_files_at(url))
         else {
             return Err(UNAVAILABLE.into());
         };

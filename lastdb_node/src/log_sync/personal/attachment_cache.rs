@@ -142,7 +142,7 @@ pub(super) fn received(
 ) -> Result<(), String> {
     let dir = file_of(&ctx.host.home, &ctx.database_id, DIRECTORY);
     let digest = files::sha256_hex(sealed);
-    let file_name = if crate::log_sync::database_relay_url_by_id(ctx.host, &ctx.database_id)
+    let file_name = if crate::log_sync::database_attachment_relay_url(ctx.host, &ctx.database_id)
         .is_some_and(|url| crate::log_sync::relay::RelayClient::named_files_at(&url))
     {
         let name = super::attachment_name::for_change(&ctx.sealer, header, change)?;

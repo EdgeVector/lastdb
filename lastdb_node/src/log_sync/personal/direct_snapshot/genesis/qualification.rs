@@ -233,6 +233,7 @@ impl DevGenesisJournal {
             database_id: id,
             read: &reader,
             write: &writer,
+            attachment_relay: relay,
             journal: &journal,
             cursor_file: &cursor_file,
         };

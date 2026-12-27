@@ -4,12 +4,18 @@ use cloud_log_storage::{BundleCursor, DecodedBundle};
 
 use super::{apply_entry, Applied, Cursor};
 use crate::log_sync::personal::Ctx;
+use crate::log_sync::relay::RelayClient;
 use crate::log_sync::stream_reader::StreamReader;
 
 /// Apply only the suffix not already committed in the native store.
 /// A blocked entry leaves the physical file cursor where it was.
+///
+/// `client` is the enrolled DEV relay used for B2 attachment traffic. Direct
+/// homes keep [`crate::host::Host::relay_base_url`] at `None`, so callers pass
+/// the explicit attachment relay URL rather than discovering it from the host.
 pub(in crate::log_sync::personal) async fn apply_direct_bundle(
     ctx: &Ctx<'_>,
+    client: &RelayClient,
     bundle: &DecodedBundle,
 ) -> Result<Option<BundleCursor>, String> {
     let first = bundle.entries.first().ok_or("direct R2 bundle is empty")?;
@@ -72,7 +78,7 @@ pub(in crate::log_sync::personal) async fn apply_direct_bundle(
         ..Applied::default()
     };
     for entry in &bundle.entries[skip..] {
-        if !apply_entry(ctx, None, &mut cursor, entry, &mut applied).await?
+        if !apply_entry(ctx, Some(client), &mut cursor, entry, &mut applied).await?
             || cursor.head.as_ref().is_some_and(|head| head.paused)
             || !applied.held.is_empty()
         {

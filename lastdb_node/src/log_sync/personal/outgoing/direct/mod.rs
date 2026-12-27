@@ -1,5 +1,7 @@
 //! Retire the existing accepted spool only after the exact direct-R2 receipt.
 
+mod attach;
+
 use std::path::Path;
 
 use cloud_log_storage::{BundleCursor, WriteTarget};
@@ -15,6 +17,8 @@ pub(in crate::log_sync::personal) struct DirectUpload<'a> {
     pub(in crate::log_sync::personal) owner: &'a str,
     pub(in crate::log_sync::personal) generation: &'a str,
     pub(in crate::log_sync::personal) read_key: &'a [u8; 32],
+    /// Enrolled DEV relay that serves the ordinary B2 `blob/put` attachment route.
+    pub(in crate::log_sync::personal) attachment_relay: &'a str,
 }
 
 impl DirectUpload<'_> {
@@ -59,6 +63,11 @@ impl DirectUpload<'_> {
         {
             return Err("native head disagrees with the confirmed direct R2 file".into());
         }
+        // Attachments stay on B2. Put them through the enrolled relay before the R2 bundle.
+        // When local.seq == through, confirm_admitted already retired the spool; the
+        // prior attempt put those files before confirming, so do not rebuild from spool.
+        attach::publish_bundle_files(ctx, self.attachment_relay, &prepared, local.seq == through)
+            .await?;
         let target = WriteTarget::Bundle {
             database_id: ctx.database_id.clone(),
             generation: self.generation.to_owned(),
@@ -107,10 +116,6 @@ pub(in crate::log_sync::personal) async fn stage_next(
             let Some(batch) = next_batch(ctx, &[]).await.map_err(|(error, _)| error)? else {
                 return Ok(None);
             };
-            // The DEV transport does not implicitly move legacy attachment objects.
-            if !batch.files.is_empty() {
-                return Err("direct R2 owner proof does not yet admit attached files".into());
-            }
             let entries: Vec<_> = batch.entries.iter().collect();
             PendingBundle::stage(journal, owner, generation, read_key, cursor, &entries)?
         };

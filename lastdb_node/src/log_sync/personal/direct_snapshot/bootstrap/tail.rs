@@ -11,6 +11,7 @@ use super::{restore_dev_base, DevRestorePermit, DevRestoredBase};
 use crate::host::Host;
 use crate::log_sync::direct_r2::{DirectRead, OwnerProgress};
 use crate::log_sync::personal::{incoming, restore, Ctx, SyncDatabase};
+use crate::log_sync::relay::RelayClient;
 
 const MAX_FILES: u64 = 64;
 const MAX_REQUESTS: u64 = 128;
@@ -254,14 +255,29 @@ pub(super) async fn apply_file(
     ctx: &Ctx<'_>,
     file: &DecodedBundle,
 ) -> Result<Option<SnapshotCursor>, String> {
+    // Owner direct mutations may name B2 attachments. Proposals and other
+    // stream kinds stay out of the disposable DEV restore proof.
     if file.entries.iter().any(|entry| {
         !matches!(entry, SignedEntry::Data { body, .. }
-                if body.stream == StreamKind::Direct
-                    && body.file.is_none() && body.incorporated_from.is_none())
+                if body.stream == StreamKind::Direct && body.incorporated_from.is_none())
     }) {
-        return Err("direct R2 DEV restore permits only owner mutations without borrowed files or proposals".into());
+        return Err(
+            "direct R2 DEV restore permits only owner mutations without borrowed proposals".into(),
+        );
     }
-    let applied = incoming::direct::apply_direct_bundle(ctx, file).await?;
+    // Staging homes are not marked direct-R2 until publication, so Host::relay_base_url
+    // and the ordinary database relay lookup stay empty. Use the enrolled DEV API.
+    let relay = crate::log_sync::database_attachment_relay_url(ctx.host, &ctx.database_id)
+        .or_else(|| {
+            let url = crate::profile::endpoints::cloud_api_url_for(
+                crate::profile::endpoints::Environment::Dev,
+            );
+            let trimmed = url.trim().trim_end_matches('/');
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        })
+        .ok_or("direct R2 restore needs the enrolled DEV attachment relay")?;
+    let client = RelayClient::for_host(ctx.host, &relay)?;
+    let applied = incoming::direct::apply_direct_bundle(ctx, &client, file).await?;
     if let Some(next) = applied {
         if next != file.next() {
             return Err("native replay confirmed a different direct R2 cursor".into());
