@@ -93,6 +93,7 @@ mod snapshot_manifest;
 mod snapshot_pending;
 mod snapshot_receipt;
 mod snapshot_restore;
+mod snapshot_slot;
 mod snapshot_staging;
 mod snapshot_state;
 mod snapshot_upload;

@@ -6,8 +6,8 @@
 //! 2. Hash the record files and prepare the attachment references. Steps 2–5
 //!    run in the snapshot lane while sync continues. The first snapshot instead
 //!    runs inside its turn because it must precede the spool.
-//! 3. Save the encrypted retry plan. Ask the relay which files it holds, then
-//!    upload missing objects and the manifest. The plan never proves presence.
+//! 3. Save the encrypted retry plan. Ask the relay which files it holds, then upload missing
+//!    objects and the manifest. The plan never proves presence.
 //! 4. Sign and append the snapshot, or recognize the exact verified head when
 //!    the previous response was lost.
 //! 5. Verify each length and digest before recording the snapshot. Repair
@@ -24,7 +24,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
-use fold_db::storage::disk_pack::NativeCloudWorkGuard;
 use mutation_log::SnapshotThrough;
 
 use super::snapshot_entry::{require_covers_latest, require_empty_for_first, through_of};
@@ -33,6 +32,7 @@ use super::snapshot_known as known;
 use super::snapshot_lane as lane;
 use super::snapshot_manifest as manifest;
 use super::snapshot_pending;
+use super::snapshot_slot as slot;
 use super::snapshot_state::{
     clear_unverified, load_last, record_published, unverified, PublishedCut, Report, SNAPSHOT,
 };
@@ -57,7 +57,7 @@ struct Paused {
     through: Vec<SnapshotThrough>,
     started: Instant,
     prior: (SnapshotState, Option<String>),
-    _work: NativeCloudWorkGuard,
+    _work: slot::Slot,
 }
 
 /// Take a snapshot if one was requested or the policy says one is due. The pause happens
@@ -87,7 +87,7 @@ pub(super) async fn run(
     }
     let paused = match pause(ctx, false, client.uses_named_files()).await {
         Ok(Some(paused)) => paused,
-        // A write is not yet on the relay or not yet settled. Try again next turn.
+        // A write is not settled, or another database takes its snapshot. Try again next turn.
         Ok(None) => return Ok(()),
         Err(error) => return failed(ctx, request.as_deref(), error),
     };
@@ -127,8 +127,7 @@ async fn upload(ctx: &Ctx<'_>, base: String, paused: Paused, request: Option<Str
     };
     let result = publish_cut(ctx, &client, paused, false).await;
     if result.as_ref().err().map(String::as_str) == Some(super::attachment_repair::RECUT) {
-        // Leave the waiting request in place. The next owner turn sends the
-        // signed file updates before acquiring a new consistent cut.
+        // The request stays. The next owner turn sends the signed file updates, then cuts again.
         known::mark(ctx, prior.0, prior.1);
         if request.is_none() {
             if let Err(error) = super::snapshot_state::mark_unverified(ctx) {
@@ -269,10 +268,12 @@ async fn run_first_inner(
     Ok(report)
 }
 
-/// Pause the files at one write boundary. `None` when a write is not yet on the relay or not
-/// yet settled, or when the preserved files of a first snapshot are gone.
+/// Pause the files at one write boundary. `None` when a write is not yet on the relay or settled,
+/// another snapshot is running, or the preserved files of a first snapshot are gone.
 async fn pause(ctx: &Ctx<'_>, first: bool, named: bool) -> Result<Option<Paused>, String> {
-    let work = NativeCloudWorkGuard::acquire().map_err(|error| error.to_string())?;
+    let Some(work) = slot::take(&ctx.database_id, first).await else {
+        return Ok(None);
+    };
     let started = Instant::now();
     let prior = known::resting_state(&ctx.host.home, &ctx.database_id);
     let db = ctx.store.db_ops();
