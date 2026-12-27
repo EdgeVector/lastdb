@@ -1,4 +1,6 @@
 //! Value-free timings and client operation counts for a single DEV exchange.
+pub(super) mod trace;
+
 use std::cell::RefCell;
 use std::future::Future;
 use std::time::Instant;

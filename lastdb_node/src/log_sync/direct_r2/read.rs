@@ -117,6 +117,7 @@ impl DirectRead {
             }
             bytes.extend_from_slice(&chunk);
         }
+        super::metrics::trace::read(&self.origin, object, &bytes);
         Ok(Fetch::Found(Downloaded { bytes, etag }))
     }
 

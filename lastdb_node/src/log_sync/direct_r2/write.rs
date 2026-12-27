@@ -196,6 +196,7 @@ impl DirectWriter {
                 // A successful or ambiguous PUT must be confirmed by the server.
                 // Signing the identical request again supplies a fresh nonce.
                 let uploaded = self.send_put(&upload.url, &headers, bytes).await;
+                super::metrics::trace::put(&begin, &url, uploaded.is_ok());
                 match self
                     .admission
                     .call(CLOUD_LOG_PUT_PATH, scope, &put, true)
