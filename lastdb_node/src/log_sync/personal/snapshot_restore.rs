@@ -15,22 +15,16 @@ use std::time::Instant;
 
 use app_identity_crypto::SigningKey;
 use fold_db::storage::disk_backup::accepted::OwnStream;
-use futures::stream::FuturesUnordered;
-use futures::{FutureExt, StreamExt};
 use mutation_log::{DatabaseId, NodeKey, SnapshotThrough};
 
 use super::snapshot_entry::{read_verified_head, SnapshotStream, VerifiedSnapshot};
 use super::snapshot_known::{self as known, Taken};
 use super::snapshot_manifest::{self as manifest, Manifest, MANIFEST_LIMIT};
 use super::Ctx;
-use super::{attachment_index, attachment_restore, member_creation};
+use super::{attachment_index, attachment_restore, member_creation, snapshot_fetch};
 use crate::host::cloud_sync::SnapshotState;
 use crate::log_sync::device;
 use crate::log_sync::relay::RelayClient;
-
-/// Files of a snapshot fetched at once. A small database is many small files, and one after
-/// another each costs the round trips of its two requests.
-const FILES_AT_ONCE: usize = 16;
 
 /// A snapshot whose files are installed in a home that has no store open yet.
 #[derive(Clone)]
@@ -260,45 +254,6 @@ async fn check_layout(
     }
 }
 
-/// Fetch the native files of the snapshot into `data`, [`FILES_AT_ONCE`] at a time. After a
-/// failure no other file starts, and the ones on the way end before this returns: the caller
-/// removes `data`, and nothing may write there any more.
-async fn fetch_native(
-    client: &RelayClient,
-    database_id: &str,
-    data: &Path,
-    list: &Manifest,
-) -> Result<(), String> {
-    // Listed before the loop, so that no closure is held across an await: see
-    // `RelayClient::open_page`.
-    let native: Vec<_> = list
-        .files
-        .iter()
-        .filter(|file| manifest::is_native(&file.path))
-        .collect();
-    let mut waiting = native.into_iter();
-    let mut running = FuturesUnordered::new();
-    let mut fetched = Ok(());
-    loop {
-        while fetched.is_ok() && running.len() < FILES_AT_ONCE {
-            let Some(file) = waiting.next() else { break };
-            running.push(
-                async move {
-                    let dest = data.join(&file.path);
-                    client
-                        .blob_get(database_id, &file.blob_id, file.bytes, &dest)
-                        .await
-                }
-                .boxed(),
-            );
-        }
-        match running.next().await {
-            Some(result) => fetched = fetched.and(result),
-            None => return fetched,
-        }
-    }
-}
-
 /// Install native files and, for version 2, rebuild the file store before syncing it.
 async fn install_files(
     client: &RelayClient,
@@ -316,7 +271,7 @@ async fn install_files(
     }
     .map_err(|error| error.to_string())?;
     // validate_native already refused a native file store in a version 2 manifest.
-    fetch_native(client, db, data, list).await?;
+    snapshot_fetch::fetch(client, db, data, list).await?;
     if rebuild {
         attachment_restore::restore(client, stream, data, list).await?;
     }

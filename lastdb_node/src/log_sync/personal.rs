@@ -86,6 +86,7 @@ mod snapshot;
 mod snapshot_disk_codec;
 mod snapshot_entry;
 mod snapshot_erase;
+mod snapshot_fetch;
 mod snapshot_known;
 mod snapshot_lane;
 mod snapshot_manifest;
