@@ -75,38 +75,22 @@ pub fn signed_dev_nightly_build() -> bool {
         && source == &sha[..9]
 }
 
-fn relay_override_env() -> bool {
-    [
-        "LASTDB_RELAY_URL",
-        "LASTDB_PROD_RELAY_URL",
-        "LASTDB_DEV_LOCAL_RELAY",
-    ]
-    .iter()
-    .any(|name| std::env::var_os(name).is_some())
-}
-
 /// Live service access requires a protected DEV proof or signed nightly build.
 /// Runtime variables cannot enable the transport in a PR or standard stable build.
-/// An embedded build with `direct-r2-dev` may proceed when the app installed a
-/// DEV read origin and pinned DEV (Phase 3 FFI / Swift until Phase 5).
 ///
 /// # Errors
 /// Rejects an unverified build or any environment other than DEV.
 pub fn require_dev_build() -> Result<(), String> {
-    if relay_override_env() {
-        return Err(
-            "direct R2 needs the approved main build and an explicit DEV environment".into(),
-        );
-    }
-    #[cfg(all(feature = "direct-r2-dev", feature = "embedded"))]
-    if super::origin::embedded_read_origin_installed()
-        && crate::profile::endpoints::set_home_environment(Environment::Dev)
-        && (explicit_dev_environment()
-            || Environment::from_env_or_pinned() == Some(Environment::Dev))
+    if !(protected_proof_build() || signed_dev_nightly_build())
+        || !explicit_dev_environment()
+        || [
+            "LASTDB_RELAY_URL",
+            "LASTDB_PROD_RELAY_URL",
+            "LASTDB_DEV_LOCAL_RELAY",
+        ]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
     {
-        return Ok(());
-    }
-    if !(protected_proof_build() || signed_dev_nightly_build()) || !explicit_dev_environment() {
         return Err(
             "direct R2 needs the approved main build and an explicit DEV environment".into(),
         );

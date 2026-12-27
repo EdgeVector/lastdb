@@ -70,6 +70,7 @@ For DEV direct-R2, open a restored/marked home with
 `Configuration(relayURL: "https://sync-dev.lastdb.com", directR2ReadOrigin: "<https read origin>")`,
 call `connectDev()`, then `syncTick()` / `syncChanged()`. Fresh-device restore uses
 `LastDBRestore.fromRecoveryPhraseDirectR2(...)`.
+Live direct-R2 access requires a protected DEV proof build or a signed DEV nightly build.
 
 ## Minimal read, write, and sync
 
