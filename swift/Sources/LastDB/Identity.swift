@@ -92,9 +92,9 @@ enum Identity {
             )
         }
 
-        func finish(_ node: Node, persist: Data?) throws -> LastDBNode {
+        func finish(_ node: Node, persist: Data?, alreadyStored: Bool = false) throws -> LastDBNode {
             do {
-                if let persist = persist {
+                if let persist = persist, !alreadyStored {
                     try store.save(persist)
                 }
                 if persist != nil || configuration.seed == nil {
@@ -111,15 +111,20 @@ enum Identity {
 
         if let injected = configuration.seed {
             try validate(injected)
+            var alreadyStored = false
             if configuration.persistInjectedSeed {
-                if let stored = try store.load(), stored != injected {
-                    throw LastDBError.seedConflict
+                if let stored = try store.load() {
+                    guard stored == injected else {
+                        throw LastDBError.seedConflict
+                    }
+                    alreadyStored = true
                 }
             }
             let node = try openSeed(injected)
             return try finish(
                 node,
-                persist: configuration.persistInjectedSeed ? injected : nil
+                persist: configuration.persistInjectedSeed ? injected : nil,
+                alreadyStored: alreadyStored
             )
         }
 
