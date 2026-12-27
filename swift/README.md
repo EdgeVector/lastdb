@@ -20,7 +20,7 @@ Dependabot-friendly):
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/EdgeVector/lastdb-swift.git", from: "0.2.0"),
+    .package(url: "https://github.com/EdgeVector/lastdb-swift", from: "0.2.0"),
 ],
 ```
 
@@ -29,7 +29,7 @@ Or pin a release from this monorepo at a `swift-v*` tag / commit revision.
 ### Xcode
 
 1. Choose **File → Add Package Dependencies…**.
-2. Enter `https://github.com/EdgeVector/lastdb-swift.git` (or this repo).
+2. Enter `https://github.com/EdgeVector/lastdb-swift` (or this repo).
 3. For `lastdb-swift`, use **Up to Next Major Version** from `0.2.0`. For this
    monorepo, set the dependency rule to **Commit** / revision `swift-v0.2.0`.
 4. Add the `LastDB` library product to your iOS or macOS app target.

@@ -45,7 +45,7 @@ The workflow:
    the consumer again.
 7. Mirrors a clean package + annotated tag `<version>` to
    `EdgeVector/lastdb-swift` via `scripts/swift/publish_swift_repo.py`
-   (`environment: node-release`, token
+   (GitHub Git Data API, no git clone; `environment: node-release`, token
    `secrets.SWIFT_SDK_REPO_TOKEN || secrets.GH_PAT`).
 
 Pull requests run only the layout check in this workflow.
@@ -101,7 +101,7 @@ matches.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/EdgeVector/lastdb-swift.git", from: "0.2.0"),
+    .package(url: "https://github.com/EdgeVector/lastdb-swift", from: "0.2.0"),
 ],
 ```
 

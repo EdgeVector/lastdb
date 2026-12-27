@@ -3,7 +3,7 @@
 layer = "core"
 depends_on = []
 # publishes_to: repositories this one's release writes its own build to.
-publishes_to = ["homebrew-lastdb"]
+publishes_to = ["homebrew-lastdb", "lastdb-swift"]
 # Core release metadata, publication and receiver-side qualification.
 publication_paths = [
   ".github/workflows/node-list-publish.yml",
@@ -11,6 +11,11 @@ publication_paths = [
   "scripts/release/stable_qualification.py",
   "scripts/release/stable_receive.py",
   "scripts/release/stable_tap.py",
+  ".github/workflows/stable-release.yml",
+  ".github/workflows/swift-sdk-release.yml",
+  "scripts/swift/publish_swift_repo.py",
+  "scripts/swift/publish_release.py",
+  "scripts/swift/package_check.py",
 ]
 # Fetch earlier signed core binaries for on-disk upgrade compatibility.
 release_paths = [

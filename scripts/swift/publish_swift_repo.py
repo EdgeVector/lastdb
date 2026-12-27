@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Publish a clean SwiftPM package commit + semver tag to EdgeVector/lastdb-swift.
+"""Publish a clean SwiftPM package + semver tag to EdgeVector/lastdb-swift
 
-Copies Sources, LICENSE, and a consumer README into a lightweight package repo
-whose Package.swift binaryTarget points at a public LastDBFFI.xcframework.zip
-URL on EdgeVector/lastdb (the archive is not uploaded twice).
+Writes Sources, LICENSE, and a consumer README into the distribution repository
+via the GitHub Git Data API (no git clone). Package.swift's binaryTarget points
+at a public LastDBFFI.xcframework.zip URL on EdgeVector/lastdb so the archive
+is not uploaded twice.
 
 Idempotent: an existing annotated tag and published release with the same
 Package.swift are verified and left alone.
@@ -16,15 +17,12 @@ import json
 import os
 import pathlib
 import re
-import shutil
 import subprocess
-import sys
-import tempfile
 import textwrap
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+# Publication destination (declared in .ci-layer.toml publishes_to).
 SWIFT_REPO = "EdgeVector/lastdb-swift"
-ASSET = "LastDBFFI.xcframework.zip"
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 CHECKSUM_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -35,19 +33,10 @@ PACKAGE_TEMPLATE = textwrap.dedent(
 
     let package = Package(
         name: "LastDB",
-        platforms: [
-            .iOS(.v17),
-            .macOS(.v14),
-        ],
-        products: [
-            .library(name: "LastDB", targets: ["LastDB"]),
-        ],
+        platforms: [.iOS(.v17), .macOS(.v14)],
+        products: [.library(name: "LastDB", targets: ["LastDB"])],
         targets: [
-            .binaryTarget(
-                name: "LastDBFFI",
-                url: "{url}",
-                checksum: "{checksum}"
-            ),
+            .binaryTarget(name: "LastDBFFI", url: "{url}", checksum: "{checksum}"),
             .target(
                 name: "LastDBUniFFI",
                 dependencies: ["LastDBFFI"],
@@ -66,9 +55,7 @@ PACKAGE_TEMPLATE = textwrap.dedent(
                 name: "LastDB",
                 dependencies: ["LastDBUniFFI"],
                 path: "Sources/LastDB",
-                linkerSettings: [
-                    .linkedFramework("Security"),
-                ]
+                linkerSettings: [.linkedFramework("Security")]
             ),
         ]
     )
@@ -83,62 +70,54 @@ README_TEMPLATE = textwrap.dedent(
 
     ```swift
     dependencies: [
-        .package(url: "https://github.com/EdgeVector/lastdb-swift.git", from: "{version}"),
+        .package(url: "https://github.com/EdgeVector/lastdb-swift", from: "{version}"),
     ],
     ```
 
     ```swift
     import LastDB
-
     let db = try await LastDBNode.open(Configuration())
     defer {{ try? db.close() }}
     ```
 
-    The native library is the `LastDBFFI.xcframework.zip` release asset on
+    The native library is `LastDBFFI.xcframework.zip` on
     [`EdgeVector/lastdb`](https://github.com/EdgeVector/lastdb/releases)
     (`{asset_tag}`). This repository holds only the Swift package sources and
     the checksummed binaryTarget URL.
 
-    Source and docs: https://github.com/EdgeVector/lastdb/tree/main/swift
+    Source: https://github.com/EdgeVector/lastdb/tree/main/swift
     """
 )
+
+GITIGNORE = ".DS_Store\n/.build\n/Packages\n/*.xcodeproj\nxcuserdata/\n"
 
 
 def run(
     *args: str,
-    cwd: pathlib.Path | None = None,
     env: dict[str, str] | None = None,
     check: bool = True,
     input_text: str | None = None,
 ) -> str:
     result = subprocess.run(
-        args,
-        cwd=cwd,
-        env=env,
-        input=input_text,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        args, env=env, input=input_text, text=True,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     if check and result.returncode != 0:
-        raise SystemExit(
-            f"command failed: {' '.join(args)}\n{result.stderr.strip()}"
-        )
+        raise SystemExit(f"command failed: {' '.join(args)}\n{result.stderr.strip()}")
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def api(
     path: str,
     method: str = "GET",
-    payload: dict | None = None,
+    payload: dict | list | None = None,
     env: dict[str, str] | None = None,
 ) -> dict | list | None:
     args = ["gh", "api", "--method", method, path]
     if payload is None:
-        out = run(*args, env=env)
+        out = run(*args, env=env, check=False)
         return json.loads(out) if out else None
-    args += ["--input", "-"]
-    out = run(*args, env=env, input_text=json.dumps(payload))
+    out = run(*args, "--input", "-", env=env, input_text=json.dumps(payload))
     return json.loads(out) if out else None
 
 
@@ -151,14 +130,8 @@ def output(name: str, value: str) -> None:
 
 
 def ensure_repo(token_env: dict[str, str]) -> None:
-    code = subprocess.run(
-        ["gh", "api", f"repos/{SWIFT_REPO}", "--jq", ".full_name"],
-        env=token_env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    ).returncode
-    if code == 0:
+    existing = api(f"repos/{SWIFT_REPO}", env=token_env)
+    if isinstance(existing, dict) and existing.get("full_name"):
         return
     print(f"Creating {SWIFT_REPO}", flush=True)
     api(
@@ -177,138 +150,166 @@ def ensure_repo(token_env: dict[str, str]) -> None:
     )
 
 
-def write_tree(dest: pathlib.Path, url: str, checksum: str, version: str, asset_tag: str) -> None:
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True)
-    shutil.copytree(ROOT / "swift" / "Sources" / "LastDB", dest / "Sources" / "LastDB")
-    shutil.copytree(
-        ROOT / "swift" / "Sources" / "LastDBUniFFI",
-        dest / "Sources" / "LastDBUniFFI",
-    )
-    shutil.copy2(ROOT / "LICENSE", dest / "LICENSE")
-    (dest / "Package.swift").write_text(
-        PACKAGE_TEMPLATE.format(url=url, checksum=checksum),
-        encoding="utf-8",
-    )
-    (dest / "README.md").write_text(
-        README_TEMPLATE.format(version=version, asset_tag=asset_tag),
-        encoding="utf-8",
-    )
-    (dest / ".gitignore").write_text(
-        ".DS_Store\n/.build\n/Packages\n/*.xcodeproj\nxcuserdata/\n",
-        encoding="utf-8",
-    )
+def package_files(url: str, checksum: str, version: str, asset_tag: str) -> dict[str, str]:
+    files = {
+        "Package.swift": PACKAGE_TEMPLATE.format(url=url, checksum=checksum),
+        "README.md": README_TEMPLATE.format(version=version, asset_tag=asset_tag),
+        "LICENSE": (ROOT / "LICENSE").read_text(encoding="utf-8"),
+        ".gitignore": GITIGNORE,
+    }
+    for directory in ("LastDB", "LastDBUniFFI"):
+        root = ROOT / "swift" / "Sources" / directory
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                rel = f"Sources/{directory}/{path.relative_to(root).as_posix()}"
+                files[rel] = path.read_text(encoding="utf-8")
+    return files
 
 
-def git_env(token: str, work: pathlib.Path) -> dict[str, str]:
-    env = os.environ.copy()
-    env["GH_TOKEN"] = token
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    # Push over HTTPS with the token without embedding it in the remote URL log.
-    env["GIT_ASKPASS"] = str(work / "askpass.sh")
-    (work / "askpass.sh").write_text(
-        "#!/bin/sh\ncase \"$1\" in\n*Username*) echo \"x-access-token\" ;;\n*) echo \"$GH_TOKEN\" ;;\nesac\n",
-        encoding="utf-8",
-    )
-    (work / "askpass.sh").chmod(0o700)
-    return env
-
-
-def publish_git(
-    work: pathlib.Path,
-    package: pathlib.Path,
-    version: str,
-    token: str,
-) -> str:
-    env = git_env(token, work)
-    clone = work / "lastdb-swift"
-    run(
-        "git",
-        "clone",
-        "--depth",
-        "1",
-        f"https://github.com/{SWIFT_REPO}.git",
-        str(clone),
+def put_blob(content: str, env: dict[str, str]) -> str:
+    blob = api(
+        f"repos/{SWIFT_REPO}/git/blobs",
+        method="POST",
+        payload={"content": content, "encoding": "utf-8"},
         env=env,
     )
-    run("git", "config", "user.name", "LastDB release", cwd=clone, env=env)
-    run("git", "config", "user.email", "release@lastdb.com", cwd=clone, env=env)
-    for name in ("Package.swift", "README.md", "LICENSE", ".gitignore", "Sources"):
-        path = clone / name
-        if path.is_dir():
-            shutil.rmtree(path)
-        elif path.exists():
-            path.unlink()
-    for name in ("Package.swift", "README.md", "LICENSE", ".gitignore"):
-        shutil.copy2(package / name, clone / name)
-    shutil.copytree(package / "Sources", clone / "Sources")
-    run("git", "add", "-A", cwd=clone, env=env)
-    status = run("git", "status", "--porcelain", cwd=clone, env=env, check=False)
-    if status:
-        run("git", "commit", "-m", f"LastDB Swift SDK {version}", cwd=clone, env=env)
-    else:
-        print("Package tree unchanged; keeping HEAD", flush=True)
-    run("git", "push", "origin", "HEAD:main", cwd=clone, env=env)
-    commit = run("git", "rev-parse", "HEAD", cwd=clone, env=env)
-    tag = version
-    existing = run(
-        "git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}",
-        cwd=clone, env=env, check=False,
-    )
-    if existing:
-        tagged = run(
-            "git", "rev-parse", f"refs/tags/{tag}^{{commit}}",
-            cwd=clone, env=env, check=False,
+    if not isinstance(blob, dict) or not blob.get("sha"):
+        raise SystemExit("failed to create git blob")
+    return str(blob["sha"])
+
+
+def main_sha(env: dict[str, str]) -> str | None:
+    ref = api(f"repos/{SWIFT_REPO}/git/ref/heads/main", env=env)
+    if isinstance(ref, dict):
+        obj = ref.get("object") or {}
+        if isinstance(obj, dict) and obj.get("sha"):
+            return str(obj["sha"])
+    return None
+
+
+def publish_commit(files: dict[str, str], version: str, env: dict[str, str]) -> str:
+    parent = main_sha(env)
+    tree_entries: list[dict] = [
+        {"path": path, "mode": "100644", "type": "blob", "sha": put_blob(content, env)}
+        for path, content in sorted(files.items())
+    ]
+    tree_payload: dict = {"tree": tree_entries}
+    if parent:
+        parent_commit = api(f"repos/{SWIFT_REPO}/git/commits/{parent}", env=env)
+        if not isinstance(parent_commit, dict) or not parent_commit.get("tree"):
+            raise SystemExit("failed to read main commit")
+        tree_payload["base_tree"] = parent_commit["tree"]["sha"]
+        base = api(
+            f"repos/{SWIFT_REPO}/git/trees/{parent_commit['tree']['sha']}?recursive=1",
+            env=env,
         )
-        if not tagged:
-            run("git", "fetch", "origin", f"refs/tags/{tag}:refs/tags/{tag}", cwd=clone, env=env)
-            tagged = run("git", "rev-parse", f"refs/tags/{tag}^{{commit}}", cwd=clone, env=env)
-        if tagged != commit:
+        if isinstance(base, dict):
+            keep = set(files)
+            for entry in base.get("tree") or []:
+                if not isinstance(entry, dict) or entry.get("type") != "blob":
+                    continue
+                path = entry.get("path")
+                if isinstance(path, str) and path not in keep:
+                    tree_entries.append(
+                        {"path": path, "mode": "100644", "type": "blob", "sha": None}
+                    )
+    tree = api(
+        f"repos/{SWIFT_REPO}/git/trees", method="POST", payload=tree_payload, env=env,
+    )
+    if not isinstance(tree, dict) or not tree.get("sha"):
+        raise SystemExit("failed to create git tree")
+    if parent:
+        current = api(f"repos/{SWIFT_REPO}/git/commits/{parent}", env=env)
+        if isinstance(current, dict) and current.get("tree", {}).get("sha") == tree["sha"]:
+            print("Package tree unchanged; keeping HEAD", flush=True)
+            return parent
+    commit_payload: dict = {"message": f"LastDB Swift SDK {version}", "tree": tree["sha"]}
+    if parent:
+        commit_payload["parents"] = [parent]
+    commit = api(
+        f"repos/{SWIFT_REPO}/git/commits", method="POST", payload=commit_payload, env=env,
+    )
+    if not isinstance(commit, dict) or not commit.get("sha"):
+        raise SystemExit("failed to create commit")
+    sha = str(commit["sha"])
+    if parent:
+        api(
+            f"repos/{SWIFT_REPO}/git/refs/heads/main",
+            method="PATCH",
+            payload={"sha": sha, "force": False},
+            env=env,
+        )
+    else:
+        api(
+            f"repos/{SWIFT_REPO}/git/refs",
+            method="POST",
+            payload={"ref": "refs/heads/main", "sha": sha},
+            env=env,
+        )
+    return sha
+
+
+def ensure_tag(version: str, commit: str, env: dict[str, str]) -> None:
+    tag = version
+    existing = api(f"repos/{SWIFT_REPO}/git/ref/tags/{tag}", env=env)
+    if isinstance(existing, dict):
+        obj = existing.get("object") or {}
+        tagged = str(obj.get("sha") or "")
+        if obj.get("type") == "tag":
+            annotation = api(f"repos/{SWIFT_REPO}/git/tags/{tagged}", env=env)
+            if isinstance(annotation, dict):
+                tagged = str((annotation.get("object") or {}).get("sha") or "")
+        if tagged and tagged != commit:
             raise SystemExit(
-                f"tag {tag} already points at {tagged}, not {commit}; "
-                "publish a new version"
+                f"tag {tag} already points at {tagged}, not {commit}; publish a new version"
             )
         print(f"Tag {tag} already exists at {commit}", flush=True)
-    else:
-        run("git", "tag", "-a", tag, "-m", f"LastDB Swift SDK {version}", cwd=clone, env=env)
-        run("git", "push", "origin", f"refs/tags/{tag}", cwd=clone, env=env)
-    return commit
+        return
+    annotation = api(
+        f"repos/{SWIFT_REPO}/git/tags",
+        method="POST",
+        payload={
+            "tag": tag,
+            "message": f"LastDB Swift SDK {version}",
+            "object": commit,
+            "type": "commit",
+        },
+        env=env,
+    )
+    if not isinstance(annotation, dict) or not annotation.get("sha"):
+        raise SystemExit("failed to create annotated tag object")
+    api(
+        f"repos/{SWIFT_REPO}/git/refs",
+        method="POST",
+        payload={"ref": f"refs/tags/{tag}", "sha": annotation["sha"]},
+        env=env,
+    )
 
 
-def ensure_release(version: str, commit: str, url: str, checksum: str, env: dict[str, str]) -> None:
+def ensure_release(
+    version: str, commit: str, url: str, checksum: str, env: dict[str, str]
+) -> None:
     tag = version
     notes = (
-        f"LastDB Swift SDK {version}.\n\n"
-        f"Binary: `{url}`\n"
-        f"SHA-256: `{checksum}`\n"
-        f"Package commit: `{commit}`\n"
+        f"LastDB Swift SDK {version}.\n\nBinary: `{url}`\n"
+        f"SHA-256: `{checksum}`\nPackage commit: `{commit}`\n"
     )
-    code = subprocess.run(
+    exists = subprocess.run(
         ["gh", "release", "view", tag, "--repo", SWIFT_REPO],
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    ).returncode
-    if code == 0:
+        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode == 0
+    if exists:
         run(
-            "gh", "release", "edit", tag,
-            "--repo", SWIFT_REPO,
-            "--title", f"LastDB Swift SDK {version}",
-            "--notes", notes,
-            "--latest=true",
+            "gh", "release", "edit", tag, "--repo", SWIFT_REPO,
+            "--title", f"LastDB Swift SDK {version}", "--notes", notes, "--latest=true",
             env=env,
         )
         print(f"Updated release {tag}", flush=True)
         return
     run(
-        "gh", "release", "create", tag,
-        "--repo", SWIFT_REPO,
-        "--title", f"LastDB Swift SDK {version}",
-        "--notes", notes,
-        "--target", commit,
-        "--latest=true",
-        "--verify-tag",
+        "gh", "release", "create", tag, "--repo", SWIFT_REPO,
+        "--title", f"LastDB Swift SDK {version}", "--notes", notes,
+        "--target", commit, "--latest=true", "--verify-tag",
         env=env,
     )
     print(f"Created release {tag}", flush=True)
@@ -317,57 +318,44 @@ def ensure_release(version: str, commit: str, url: str, checksum: str, env: dict
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True, help="Clean semver X.Y.Z")
-    parser.add_argument(
-        "--asset-url",
-        required=True,
-        help="Public URL of LastDBFFI.xcframework.zip on EdgeVector/lastdb",
-    )
+    parser.add_argument("--asset-url", required=True, help="Public zip URL on EdgeVector/lastdb")
     parser.add_argument("--checksum", required=True, help="SHA-256 of the zip")
-    parser.add_argument(
-        "--asset-tag",
-        default="",
-        help="Tag on EdgeVector/lastdb that owns the zip (for README)",
-    )
+    parser.add_argument("--asset-tag", default="", help="Owning EdgeVector/lastdb tag")
     parser.add_argument(
         "--token-env",
         default="SWIFT_SDK_REPO_TOKEN",
-        help="Env var holding a token that can push to EdgeVector/lastdb-swift",
+        help="Env var for a token that can push to EdgeVector/lastdb-swift",
     )
     args = parser.parse_args()
-
     if not SEMVER.fullmatch(args.version):
         raise SystemExit(f"version must be X.Y.Z, got {args.version!r}")
     if not CHECKSUM_RE.fullmatch(args.checksum):
         raise SystemExit("checksum must be a 64-char lowercase hex SHA-256")
     if "LastDBFFI.xcframework.zip" not in args.asset_url:
         raise SystemExit("asset-url must point at LastDBFFI.xcframework.zip")
-
     token = os.environ.get(args.token_env) or os.environ.get("GH_PAT") or ""
     if not token:
         raise SystemExit(
             f"missing token: set {args.token_env} or GH_PAT with contents:write "
-            f"on {SWIFT_REPO} (and admin:org repo create if the repo is missing)"
+            f"on {SWIFT_REPO}"
         )
     token_env = os.environ.copy()
     token_env["GH_TOKEN"] = token
     asset_tag = args.asset_tag or args.version
-
     ensure_repo(token_env)
-    with tempfile.TemporaryDirectory(prefix="lastdb-swift-publish-") as temporary:
-        work = pathlib.Path(temporary)
-        package = work / "package"
-        write_tree(package, args.asset_url, args.checksum, args.version, asset_tag)
-        commit = publish_git(work, package, args.version, token)
-        ensure_release(args.version, commit, args.asset_url, args.checksum, token_env)
-        output("swift_repo_commit", commit)
-        output("swift_repo_tag", args.version)
-        summary = os.environ.get("GITHUB_STEP_SUMMARY")
-        if summary:
-            with open(summary, "a", encoding="utf-8") as handle:
-                handle.write(
-                    f"Published `{SWIFT_REPO}` tag `{args.version}` at `{commit}`.\n"
-                    f"Binary URL: `{args.asset_url}`\n"
-                )
+    files = package_files(args.asset_url, args.checksum, args.version, asset_tag)
+    commit = publish_commit(files, args.version, token_env)
+    ensure_tag(args.version, commit, token_env)
+    ensure_release(args.version, commit, args.asset_url, args.checksum, token_env)
+    output("swift_repo_commit", commit)
+    output("swift_repo_tag", args.version)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as handle:
+            handle.write(
+                f"Published `{SWIFT_REPO}` tag `{args.version}` at `{commit}`.\n"
+                f"Binary URL: `{args.asset_url}`\n"
+            )
     return 0
 
 
