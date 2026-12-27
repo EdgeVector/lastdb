@@ -64,13 +64,11 @@ def object_kind(path):
         return tail[0]
     if len(tail) == 2 and tail[0] == "facts":
         return "facts"
-    if len(tail) == 4 and tail[0] == "g":
-        if tail[2] == "published":
-            return "bundle"
-        if tail[2] == "proposals":
-            return "proposal"
-    if len(tail) == 5 and tail[0] == "g" and tail[2] == "snapshot":
-        return {"manifests": "snapshot_manifest", "files": "snapshot_file"}.get(tail[3])
+    if len(tail) == 5 and tail[0] == "g":
+        # Bundles and proposals end in <stream>/<file index>.
+        if tail[2] == "snapshot":
+            return {"manifests": "snapshot_manifest", "files": "snapshot_file"}.get(tail[3])
+        return {"published": "bundle", "proposals": "proposal"}.get(tail[2])
     return None
 
 

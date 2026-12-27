@@ -251,6 +251,10 @@ def daemon_snapshot(node, proof):
         row["failures"] = [redact(line, proof)[:300] for line in node.failures()]
     except Exception as error:  # noqa: BLE001 still report what we can
         row["failures"] = [f"unreadable ({type(error).__name__})"]
+    try:
+        row["transfers"] = {method: counts(node.transfers(method)) for method in ("PUT", "GET")}
+    except Exception as error:  # noqa: BLE001 still report what we can
+        row["transfers"] = f"unreadable ({type(error).__name__})"
     return row
 
 
