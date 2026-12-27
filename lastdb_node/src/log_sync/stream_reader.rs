@@ -19,6 +19,9 @@ pub(super) struct StreamReader {
     buffered: VecDeque<SignedEntry>,
     /// The next page, when a caller read it ahead ([`Self::next_page`]).
     given: Option<Page>,
+    /// The last page held about one entry in each item, so a page of positions is about a page
+    /// of items ([`Self::ranges`]).
+    small_items: bool,
 }
 
 /// The request of one page of a stream.
@@ -30,6 +33,8 @@ pub(super) struct PageRequest {
     through: Option<u64>,
     cursor: Option<String>,
     limit: u32,
+    /// The request is for the positions `first` through `through` only ([`StreamReader::ranges`]).
+    range: bool,
 }
 
 impl PageRequest {
@@ -47,7 +52,7 @@ impl PageRequest {
         database: &str,
         client: &RelayClient,
     ) -> Result<LogReadAnswer, LogReadError> {
-        client
+        let mut answer = client
             .list_page(&read_request(
                 database,
                 &self.writer,
@@ -56,7 +61,21 @@ impl PageRequest {
                 self.cursor.as_deref(),
                 self.limit,
             ))
-            .await
+            .await?;
+        if self.range {
+            // What starts after the range is in the answer to another request.
+            answer.entries.retain(|item| match item {
+                ReadItem::Entry { entry } => self.holds(entry.header().seq),
+                ReadItem::Segment { segment } => self.holds(segment.first_seq),
+                ReadItem::Unknown => true,
+            });
+            answer.cursor = None;
+        }
+        Ok(answer)
+    }
+
+    fn holds(&self, seq: u64) -> bool {
+        self.through.is_none_or(|through| seq <= through)
     }
 
     pub(super) async fn open(
@@ -64,9 +83,14 @@ impl PageRequest {
         answer: LogReadAnswer,
         client: &RelayClient,
     ) -> Result<Page, LogReadError> {
-        client
+        let mut page = client
             .open_page(answer, &self.writer, Some(&self.device), self.first)
-            .await
+            .await?;
+        if self.range {
+            page.entries
+                .retain(|item| self.holds(item.entry.header().seq));
+        }
+        Ok(page)
     }
 
     /// The request after the one that got `answer`. The answer names the last position of each
@@ -100,6 +124,7 @@ impl StreamReader {
             page_size: PAGE,
             buffered: VecDeque::new(),
             given: None,
+            small_items: false,
         }
     }
 
@@ -150,10 +175,44 @@ impl StreamReader {
         self.next.map(|first| self.request(first, self.page_size))
     }
 
+    /// The requests for the rest of the stream, one for each [`PAGE`] positions, when they can be
+    /// sent together: no request needs the cursor in the answer to another. An item holds at least
+    /// one entry, so an answer reaches the end of its range unless the relay cut it short, and
+    /// then the page after it is not [due](Self::give) and is read again. `None` when the end of
+    /// the stream is not known, or when the items hold many entries each: a page of them covers
+    /// far more positions than a range does.
+    pub(super) fn ranges(&self) -> Option<impl Iterator<Item = PageRequest> + Send + 'static> {
+        let (first, through) = (self.next?, self.through?);
+        if !self.small_items || self.page_size != PAGE {
+            return None;
+        }
+        let whole = PageRequest {
+            cursor: None,
+            range: true,
+            ..self.request(first, PAGE)
+        };
+        let starts = std::iter::successors(Some(first), move |start| {
+            start
+                .checked_add(u64::from(PAGE))
+                .filter(|next| *next <= through)
+        });
+        Some(starts.map(move |start| PageRequest {
+            first: start,
+            through: Some(start.saturating_add(u64::from(PAGE) - 1).min(through)),
+            ..whole.clone()
+        }))
+    }
+
     /// The answer to `request`, for the next [`Self::fill`]. False, and the page is dropped, when
     /// that is not the page due next.
     pub(super) fn give(&mut self, request: &PageRequest, page: Page) -> bool {
-        let due = self.next == Some(request.first) && self.cursor == request.cursor;
+        // An empty range says nothing about why: the reader asks for that position itself.
+        let continues = if request.range {
+            !page.entries.is_empty()
+        } else {
+            self.cursor == request.cursor
+        };
+        let due = self.next == Some(request.first) && continues;
         if due {
             self.given = Some(page);
         }
@@ -173,6 +232,7 @@ impl StreamReader {
             through: self.through,
             cursor: self.cursor.clone(),
             limit,
+            range: false,
         }
     }
 
@@ -212,6 +272,9 @@ impl StreamReader {
                 None => self.request(first, limit).read(database, client).await?,
             };
             let continuation = page.cursor;
+            let inline = page.entries.iter().filter(|item| item.inline_bytes > 0);
+            let items = inline.count() + page.segments.len();
+            self.small_items = page.entries.len() <= 2 * items;
             for item in page.entries {
                 let entry = item.entry;
                 let Some(expected) = self.next else { break };

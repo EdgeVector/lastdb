@@ -10,11 +10,16 @@ use super::super::Ctx;
 use super::check_ahead::{check_files, named_files, Checked};
 use super::Cursor;
 use crate::log_sync::relay::{LogReadError, Page, RelayClient};
-use crate::log_sync::stream_reader::PageRequest;
+use crate::log_sync::stream_reader::{PageRequest, StreamReader};
 
 /// Pages of one stream whose segments are fetched at once. The relay's answer names the page
 /// after it, so that page is asked for before the segments of this one are here.
 const PAGES_AHEAD: usize = 2;
+
+/// Pages of one stream listed at once when no list needs the answer to another
+/// ([`StreamReader::ranges`]). A list is one round trip and holds no entries of a segment, so
+/// more of them can wait than pages with their segments.
+const LISTS_AHEAD: usize = 8;
 
 struct Read {
     request: PageRequest,
@@ -29,6 +34,8 @@ type Pages<'a> = Pin<Box<dyn Stream<Item = Result<Read, LogReadError>> + Send + 
 struct Ahead<'a> {
     pages: Pages<'a>,
     first: Option<Result<Read, LogReadError>>,
+    /// The pages are ranges of positions ([`StreamReader::ranges`]).
+    ranges: bool,
 }
 
 /// The pages read ahead for each cursor, by its index. Their number is bounded, so memory does
@@ -51,11 +58,15 @@ impl<'a> ReadAhead<'a> {
     /// Start to read the pages after the one `cursor` holds, and move every started read on.
     /// Returns at once. At most `limit` streams read ahead together.
     pub(super) async fn advance(&mut self, index: usize, cursor: &Cursor, limit: usize) {
+        // Items that hold many entries follow small ones: the cursor reads them in fewer pages.
+        if self.streams[index]
+            .as_ref()
+            .is_some_and(|ahead| ahead.ranges && cursor.reader.ranges().is_none())
+        {
+            self.streams[index] = None;
+        }
         if self.streams[index].is_none() && self.streams.iter().flatten().count() < limit {
-            self.streams[index] = cursor.reader.next_page().map(|request| Ahead {
-                pages: pages(self.ctx, self.client, request),
-                first: None,
-            });
+            self.streams[index] = read_ahead(self.ctx, self.client, &cursor.reader);
         }
         poll_fn(|context| {
             for ahead in self.streams.iter_mut().flatten() {
@@ -102,12 +113,29 @@ impl<'a> ReadAhead<'a> {
     }
 }
 
-/// The page of `first` and the pages after it, in order.
-fn pages<'a>(ctx: &'a Ctx<'a>, client: &'a RelayClient, first: PageRequest) -> Pages<'a> {
-    let opened = futures::stream::unfold(Some(first), move |request| {
-        list(ctx, client, request).boxed()
-    });
-    opened.buffered(PAGES_AHEAD).boxed()
+/// Start to read the page that `reader` needs next and the pages after it, in order.
+fn read_ahead<'a>(
+    ctx: &'a Ctx<'a>,
+    client: &'a RelayClient,
+    reader: &StreamReader,
+) -> Option<Ahead<'a>> {
+    let (pages, ranges): (Pages<'a>, bool) = if let Some(ranges) = reader.ranges() {
+        let lists = ranges.map(move |request| list(ctx, client, Some(request)).boxed());
+        let opened = futures::stream::iter(lists)
+            .buffered(LISTS_AHEAD)
+            .filter_map(|listed| std::future::ready(listed.map(|(open, _)| open)));
+        (opened.buffered(PAGES_AHEAD).boxed(), true)
+    } else {
+        let opened = futures::stream::unfold(Some(reader.next_page()?), move |request| {
+            list(ctx, client, request).boxed()
+        });
+        (opened.buffered(PAGES_AHEAD).boxed(), false)
+    };
+    Some(Ahead {
+        pages,
+        first: None,
+        ranges,
+    })
 }
 
 type Opening<'a> =
