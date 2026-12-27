@@ -22,6 +22,14 @@ struct Transfer {
     blob_id: String,
 }
 
+/// Why a turn, an enrollment or the sync task failed. The daemon log keeps no message text.
+#[derive(serde::Serialize)]
+struct Failure<'a> {
+    version: u8,
+    stage: &'static str,
+    failure: &'a str,
+}
+
 #[derive(serde::Serialize)]
 struct Truncated {
     version: u8,
@@ -50,7 +58,7 @@ fn append(path: &std::path::Path, value: &impl serde::Serialize) {
     }
 }
 
-fn record(make: impl FnOnce() -> Transfer) {
+fn record<T: serde::Serialize>(make: impl FnOnce() -> T) {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
     let mut state = STATE
         .get_or_init(|| {
@@ -95,6 +103,14 @@ fn redacted_object(object: &ObjectKey) -> Option<String> {
     }
     parts[3] = app_identity_crypto::hex_lower(&Sha256::digest(parts[3].as_bytes()));
     Some(parts.join("/"))
+}
+
+pub(in crate::log_sync::direct_r2) fn failure(stage: &'static str, failure: &str) {
+    record(|| Failure {
+        version: 1,
+        stage,
+        failure,
+    });
 }
 
 pub(in crate::log_sync::direct_r2) fn read(source: &Url, object: &ObjectKey, bytes: &[u8]) {

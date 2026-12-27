@@ -258,6 +258,14 @@ class DirectHome:
             found.append(row)
         return found
 
+    def failures(self):
+        """The last distinct reasons the daemon recorded, and its own stop and start lines."""
+        rows = [f"{r.get('stage')}: {r['failure']}" for r in json_lines(self.trace) if r.get("failure")]
+        log = self.out / "node.log"
+        lines = log.read_text(errors="replace").splitlines() if log.is_file() else []
+        said = [line for line in lines if line.startswith("lastdbd: ") or "severity=ERROR" in line]
+        return list(dict.fromkeys(rows))[-8:] + said[-8:]
+
     def reads(self, owner, database=None, kinds=None, since=0):
         rows = self.transfers("GET", owner, database, kinds, since)
         for row in rows:

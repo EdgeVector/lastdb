@@ -260,13 +260,18 @@ def failure_site(error):
     return f"{filename}:{line} in {func}"
 
 
-def cleanup(proof):
-    errors, removed = [], {}
+def cleanup(proof, failed):
+    errors, removed, daemons = [], {}, {}
     for node in reversed(proof.nodes):
         try:
             node.remember_secrets()
         except Exception as error:  # noqa: BLE001 continue removing every owned home
             errors.append(f"{node.name}: secret collection failed ({type(error).__name__})")
+        try:
+            if failed:
+                daemons[node.name] = [redact(line, proof)[:300] for line in node.failures()]
+        except Exception as error:  # noqa: BLE001 the node must still close
+            daemons[node.name] = [f"unreadable ({type(error).__name__})"]
         try:
             node.close()
         except Exception as error:  # noqa: BLE001 continue removing every owned home
@@ -276,6 +281,7 @@ def cleanup(proof):
         "local_cleanup_passed": not errors and all(removed.values()),
         "removed_nodes": removed,
         "errors": errors,
+        **({"daemon_failures": daemons} if failed else {}),
         "remote_data": {
             "deleted": False,
             "reason": "Direct Sync homes do not support cloud deletion through the LastDB CLI; "
@@ -345,7 +351,7 @@ def main():
         location = failure_site(error)
     finally:
         if proof is not None:
-            cleaned = cleanup(proof)
+            cleaned = cleanup(proof, failure is not None)
         signal.signal(signal.SIGTERM, previous)
 
     passed = (failure is None and cleaned is not None and cleaned["local_cleanup_passed"]

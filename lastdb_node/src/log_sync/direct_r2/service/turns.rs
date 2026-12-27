@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use super::super::metrics::trace;
 use super::super::supervisor::DevSupervisor;
 use crate::host::cloud_sync::is_payment_refusal;
 use crate::host::Host;
@@ -40,7 +41,12 @@ pub(in crate::log_sync::direct_r2) async fn run(
     tokio::select! {
         biased;
         () = stopped(stop) => Ok(()),
-        result = work(host, supervisor) => result,
+        result = work(host, supervisor) => {
+            if let Err(error) = &result {
+                trace::failure("stopped", error);
+            }
+            result
+        }
     }
 }
 
@@ -63,6 +69,7 @@ pub(in crate::log_sync::direct_r2) async fn pending(
                 match tokio::time::timeout(Duration::from_secs(600), startup).await {
                     Ok(Ok(supervisor)) => return supervisor,
                     Ok(Err(error)) => {
+                        trace::failure("enroll", &error);
                         tracing::debug!(target: "lastdbd::log_sync", %error, "direct R2 enrollment is waiting");
                         host.cloud_sync.record_error(
                             "Direct R2 enrollment is waiting. Local writes stay queued.",
@@ -134,9 +141,20 @@ async fn work(host: &Host, mut supervisor: DevSupervisor) -> Result<(), String> 
             wake::pause_unless_wake(&host.home, wait).await;
             continue;
         }
-        supervisor.sync_owned(host).await?;
         let wait = if connected(host, supervisor.relay()) {
-            run_round(host, &mut supervisor, &local, &reset, all, &mut retry).await?
+            // A database that cannot enroll yet waits like a failed turn. It must not end the
+            // task: the daemon stops when the task does.
+            match supervisor.sync_owned(host).await {
+                Ok(()) => run_round(host, &mut supervisor, &local, &reset, all, &mut retry).await?,
+                Err(error) => {
+                    trace::failure("enroll", &error);
+                    tracing::warn!(target: "lastdbd::log_sync", %error, "a direct R2 database did not enroll; the node tries again");
+                    let (reason, wait) = refusal(&error, retry);
+                    host.cloud_sync.record_error(reason);
+                    retry = Some(wait);
+                    wait
+                }
+            }
         } else {
             let id = supervisor.ids().into_iter().next().unwrap_or_default();
             let (head, acked) = if id.is_empty() {
@@ -193,6 +211,7 @@ pub(super) async fn run_round(
                 soonest = soonest.min(step.wait);
             }
             Err(error) => {
+                trace::failure("turn", &error);
                 let (reason, wait) = refusal(&error, *retry);
                 report_error(host, &id, head, acked, &reason);
                 *retry = Some(wait);
