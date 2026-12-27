@@ -4,7 +4,7 @@
 use app_identity_crypto::VerifyingKey;
 use cloud_log_storage::directory::{stream_tag, AnnouncementKind, Directory};
 use cloud_log_storage::{
-    open_object, owner_locator, verify_metadata, LatestSnapshot, ObjectKey, OwnedDatabase,
+    open_object, owner_locator, verify_metadata, InventoryPointer, LatestSnapshot, ObjectKey,
     OwnerInventory, StreamRegistry,
 };
 use serde::de::DeserializeOwned;
@@ -44,29 +44,29 @@ pub(in crate::log_sync) fn inventory(
     let [fact] = directory.entries.as_slice() else {
         return Err("direct R2 inventory requires one publication".into());
     };
-    if directory.revision != 1 || !matches!(fact.kind, AnnouncementKind::Inventory) {
+    let AnnouncementKind::Inventory {
+        revision,
+        inventory_sha256,
+        inventory_bytes,
+    } = &fact.kind
+    else {
+        return Err("invalid direct R2 inventory publication".into());
+    };
+    if *revision != directory.revision {
         return Err("invalid direct R2 inventory publication".into());
     }
-    // The service copies the original snapshot evidence into inventory.
-    // Its signature and ciphertext remain bound to the database's latest path.
     let locator = owner_locator(seed);
     if ObjectKey::owner_inventory(&locator)? != *path {
         return Err("direct R2 inventory belongs to another owner".into());
     }
-    let database_id = crate::personal_identity::database_id(seed);
-    let key = crate::host::owned::content_encryption_key(seed, &database_id)?;
-    let latest_path = ObjectKey::latest(&locator, &database_id)?;
-    let snapshot = snapshot(&fact.evidence()?, &latest_path, &key, owner)?;
-    if snapshot.revision != 1 {
-        return Err("direct R2 inventory requires the first snapshot".into());
+    let sealed = fact.evidence()?;
+    InventoryPointer {
+        revision: *revision,
+        inventory_sha256: inventory_sha256.clone(),
+        inventory_bytes: *inventory_bytes,
     }
-    let value = OwnerInventory {
-        revision: directory.revision,
-        databases: vec![OwnedDatabase {
-            database_id,
-            creation_id: snapshot.creation_id,
-        }],
-    };
+    .verify_bytes(&sealed)?;
+    let value: OwnerInventory = signed(&sealed, path, seed, owner)?;
     value.validate()?;
     Ok(value)
 }
@@ -149,7 +149,10 @@ pub(in crate::log_sync) fn roster(
     let mut roster: Option<StreamRegistry> = None;
     let mut previous = None;
     for fact in &directory.entries {
-        let AnnouncementKind::Register { stream_tag: tag } = &fact.kind else {
+        let AnnouncementKind::Register {
+            stream_tag: tag, ..
+        } = &fact.kind
+        else {
             return Err("unexpected publication in the direct R2 registry".into());
         };
         let proof = registration(&fact.evidence()?, path, key, owner)?;

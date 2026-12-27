@@ -217,6 +217,7 @@ impl Plan {
         }
         let kind = AnnouncementKind::Register {
             stream_tag: stream_tag(&self.stream)?,
+            stream_kind: cloud_log_storage::BundleKind::Direct,
         };
         writer
             .publish_fact(&self.database, kind, &self.registration)

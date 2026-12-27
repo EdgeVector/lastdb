@@ -107,6 +107,7 @@ impl Exchange<'_> {
             signer: identity.signer.to_hex(),
             stream: identity.stream.to_hex(),
             first_mutation_seq: 1,
+            stream_kind: cloud_log_storage::BundleKind::Direct,
         })
     }
 

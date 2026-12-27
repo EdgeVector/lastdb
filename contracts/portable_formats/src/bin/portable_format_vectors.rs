@@ -163,6 +163,10 @@ fn check_share_link(document: &Value) -> usize {
             relay: text(vector, "relay").to_owned(),
             database: text(vector, "database").to_owned(),
             owner: text(vector, "owner").to_owned(),
+            owner_locator: vector
+                .get("owner_locator")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             stream: text(vector, "stream").to_owned(),
             key_epoch: number(vector, "key_epoch"),
             content_key: bytes(vector, "content_key"),
