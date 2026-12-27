@@ -56,6 +56,8 @@ type Running = FuturesUnordered<Pin<Box<dyn Future<Output = Ended> + Send>>>;
 struct Held {
     work: HashSet<String>,
     reset: HashSet<String>,
+    /// A wake ended backoffs. The databases that wait to open are asked again after the round.
+    open: bool,
 }
 
 /// Take the pending wakes: the deadlines they end are due now.
@@ -69,10 +71,12 @@ fn take_wakes_beside(host: &Host, retries: &mut Retries, busy: &BTreeSet<String>
         wake::Wake::Explicit => {
             retries.clear_timers();
             held.reset.extend(busy.iter().cloned());
+            held.open = true;
         }
         wake::Wake::Databases { work, reset } => {
             retries.wake_polls(&work);
             retries.reset_databases(&reset);
+            held.open |= !reset.is_empty();
             held.work
                 .extend(work.into_iter().filter(|id| busy.contains(id)));
             held.reset
@@ -136,7 +140,11 @@ pub(super) async fn one_turn(
             first.remove(&id);
             let clean = finish(host, retries, ended);
             retries.wake_polls(&held.work.take(&id).into_iter().collect());
-            retries.reset_databases(&held.reset.take(&id).into_iter().collect());
+            // Signalled again and not applied here: a database without a deadline does not end
+            // the pause after the round, a pending wake does.
+            if held.reset.remove(&id) {
+                wake::wake_retry_database(&id);
+            }
             if clean && !ran.contains(&id) {
                 ran.push(id);
             }
@@ -151,6 +159,11 @@ pub(super) async fn one_turn(
                     waiting.push(database);
                 }
             }
+        }
+    }
+    if held.open {
+        for waiting in host.databases.waiting() {
+            wake::wake_retry_database(&waiting.id);
         }
     }
     if let Some(base) = host.relay_base_url() {
