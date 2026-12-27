@@ -165,10 +165,6 @@ impl DevDriver {
         self.node_writer = Some(writer);
     }
 
-    pub(super) fn relay(&self) -> &str {
-        &self.attachment_relay
-    }
-
     /// A fresh restore registers just its own stream. The initial snapshot
     /// already included the writer that created the database.
     pub(super) async fn admit_writer(
@@ -179,10 +175,7 @@ impl DevDriver {
         if restored {
             self.refresh_metadata(true).await?;
             check_directory(&self.navigation, &self.progress, None)?;
-            let journal = self
-                .paths
-                .cursor_file
-                .with_file_name("direct-r2-registration.json");
+            let journal = super::paths::registration_for_cursor(&self.paths.cursor_file);
             let request = Registration {
                 database: &self.database_id,
                 write: &self.write,

@@ -51,6 +51,10 @@ impl<'a> SnapshotScope<'a> {
         Ok(())
     }
 
+    pub(in crate::log_sync) fn uses_directory(&self) -> bool {
+        self.directory.get() == Some(&true)
+    }
+
     /// Recover the owned database inventory from the node seed without a relay read grant.
     pub(in crate::log_sync) async fn discover(
         &self,

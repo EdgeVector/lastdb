@@ -81,7 +81,7 @@ fn automatic_mode(home: &Path) -> Result<SyncMode, String> {
 enum SyncTask {
     Relay,
     #[cfg(feature = "direct-r2-dev")]
-    Direct(Box<log_sync::direct_r2::DevDriver>),
+    Direct(Box<log_sync::direct_r2::DevSupervisor>),
 }
 
 impl SyncMode {
@@ -131,7 +131,7 @@ impl SyncMode {
 fn prepare_direct(
     rt: &tokio::runtime::Runtime,
     host: Arc<Host>,
-) -> Result<log_sync::direct_r2::DevDriver, String> {
+) -> Result<log_sync::direct_r2::DevSupervisor, String> {
     let task = rt.spawn(
         async move {
             let startup = Box::pin(log_sync::direct_r2::start_node(&host));
