@@ -50,9 +50,9 @@ use crate::owner_seal::OwnerOpener;
 
 /// Deadlines discovered during one owner moderation pass.
 #[derive(Default)]
-pub(super) struct ModerateOutcome {
-    pub(super) renewal_at_ms: Option<u64>,
-    pub(super) inbox_due_at_ms: Option<u64>,
+pub(in crate::log_sync) struct ModerateOutcome {
+    pub(in crate::log_sync) renewal_at_ms: Option<u64>,
+    pub(in crate::log_sync) inbox_due_at_ms: Option<u64>,
 }
 
 /// Renew the grants that are due, then decide every proposal in the inbox of the
