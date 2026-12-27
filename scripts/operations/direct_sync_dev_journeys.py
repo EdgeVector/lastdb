@@ -129,6 +129,10 @@ class Proof:
                 if error.code == 404:
                     return None
                 raise RuntimeError(f"R2 read origin returned HTTP {error.code}") from None
+            except (urllib.error.URLError, OSError):
+                # Mid-body ConnectionResetError / TimeoutError and wrapped URLError
+                # are transient; wait() retries until the object is readable.
+                return None
             require(len(data) == upload["bytes"]
                     and hashlib.sha256(data).hexdigest() == upload["blob_id"],
                     "R2 read origin object differs from the uploaded object")
