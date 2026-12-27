@@ -1,5 +1,6 @@
 //! Ordered incoming-stream replay, including the direct-write batch path.
 
+use fold_db::record_value::InlineWrite;
 use futures::{FutureExt, StreamExt};
 use mutation_log::{SealOpener, SignedEntry, StreamKind};
 
@@ -8,7 +9,9 @@ use super::check_ahead::{check_files, named_files};
 use super::file::invalid_file_reason;
 use super::gap::{Gap, ReadFailure};
 use super::read_ahead::ReadAhead;
-use super::{apply as entry_apply, apply_entry, cited, verify, Applied, Ctx, Cursor};
+use super::{
+    apply as entry_apply, apply_entry, cited, hold, verify, versions, Applied, Ctx, Cursor,
+};
 use crate::log_sync::relay::{LogReadError, RelayClient};
 
 /// Apply the entries of the cursors in merge order.
@@ -25,12 +28,24 @@ pub(super) async fn apply(
             break;
         };
         ahead.advance(index, &cursors[index], PAGES).await;
-        if cursors.len() == 1 && !applied.paused_earlier && batchable(&entry) {
+        if !applied.paused_earlier && batchable(ctx, &entry) {
+            // Every other stream has its next entry buffered, or has ended. What is before the
+            // first of them in merge order would be applied next, one by one.
+            let others = cursors.iter().enumerate().filter(|(at, _)| *at != index);
+            let next_other = others.filter_map(|(_, cursor)| cursor.reader.front()).min();
             let mut entries = vec![entry.clone()];
-            entries.extend(cursors[index].reader.peek_batch(89, batchable));
-            if entries.len() > 1 && apply_batch(ctx, &mut cursors[index], &entries, applied).await?
-            {
-                for _ in 1..entries.len() {
+            entries.extend(cursors[index].reader.peek_batch(89, |entry| {
+                let h = entry.header();
+                let order = (h.time_ms, h.signer, h.stream, h.seq);
+                next_other.is_none_or(|other| order < other) && batchable(ctx, entry)
+            }));
+            let batched = if entries.len() > 1 {
+                apply_batch(ctx, &mut cursors[index], &entries, applied).await?
+            } else {
+                0
+            };
+            if batched > 0 {
+                for _ in 1..batched {
                     cursors[index]
                         .reader
                         .pop()
@@ -58,24 +73,29 @@ pub(super) async fn apply(
     Ok(())
 }
 
-/// The scale catch-up path is one owner stream of ordinary direct writes. A
-/// batch never crosses streams, citations, files, or incorporated proposals.
-fn batchable(entry: &SignedEntry) -> bool {
-    matches!(entry, SignedEntry::Data { body, .. }
+/// The scale catch-up path is a run of ordinary direct writes of the owner, which one commit
+/// applies: a commit for each of them is a disk flush for each of them. A batch never crosses
+/// streams, files, or incorporated proposals. Such a write cites the creation and nothing else,
+/// and leaves no row of the signed log beside the head row (`incoming_kinds::rows`).
+fn batchable(ctx: &Ctx<'_>, entry: &SignedEntry) -> bool {
+    matches!(entry, SignedEntry::Data { header, body, .. }
         if body.stream == StreamKind::Direct
             && body.file.is_none()
             && body.incorporated_from.is_none()
-            && entry.header().seen.is_empty())
+            && header.signer == ctx.owner_key()
+            && header.seen.iter().all(|id| *id == ctx.creation_entry_id))
+        && hold::unknown_wrapper(entry).is_none()
 }
 
-/// Verify and stage one contiguous page together. Returning false leaves the
-/// first entry to the normal path, which retains precise pause/wait handling.
+/// Verify and stage the leading entries that one commit can apply, and return how many it
+/// applied. The batch ends before the first entry that needs the normal path. Zero leaves the
+/// first entry to that path, which retains precise pause/wait handling.
 async fn apply_batch(
     ctx: &Ctx<'_>,
     cursor: &mut Cursor,
     entries: &[SignedEntry],
     applied: &mut Applied,
-) -> Result<bool, String> {
+) -> Result<usize, String> {
     let mut head = cursor.head.clone();
     let first_seq = entries[0].header().seq;
     let mut records = Vec::with_capacity(entries.len());
@@ -91,35 +111,40 @@ async fn apply_batch(
             &cites,
         )?;
         let verify::Verdict::Next { hash } = checked else {
-            return Ok(false);
+            break;
         };
         let SignedEntry::Data { body: data, .. } = entry else {
-            return Ok(false);
+            break;
         };
         let Some(plain) = ctx.sealer.open(entry.header(), &data.payload) else {
-            return Ok(false);
+            break;
         };
-        if body::has_additive_members(&plain) {
-            return Ok(false);
+        if body::has_additive_members(&plain) || body::not_understood(&plain).is_some() {
+            break;
         }
         let Ok(accepted) = body::parse(&plain) else {
-            return Ok(false);
+            break;
         };
         let Ok(change) = body::classify(&accepted) else {
-            return Ok(false);
+            break;
         };
         if invalid_file_reason(data, &change).is_some() {
-            return Ok(false);
+            break;
         }
         let body::Change::Record(mut record) = change else {
-            return Ok(false);
+            break;
         };
         match record.file {
             body::RecordFile::Keep => {}
             body::RecordFile::Clear => {
                 record.mutation.file_write = Some(fold_db::schema::types::FileWrite::Clear);
             }
-            body::RecordFile::Put(_) | body::RecordFile::Missing(_) => return Ok(false),
+            body::RecordFile::Put(_) | body::RecordFile::Missing(_) => break,
+        }
+        if let Some(InlineWrite::Put(inline)) = &record.inline {
+            if fold_db::record_value::encode_inline_file(inline).is_err() {
+                break;
+            }
         }
         record.mutation.inline_write = record.inline.take();
         let next = entry_apply::head_of(entry.header(), &hash);
@@ -131,14 +156,34 @@ async fn apply_batch(
         last = Some((next, entry.header().seq));
     }
     let Some((next, through)) = last else {
-        return Ok(false);
+        return Ok(0);
     };
-    entry_apply::records_at_head(ctx, &cursor.name, first_seq, &next, records).await?;
-    applied.entries += entries.len() as u64;
+    let count = records.len();
+    if count < 2 {
+        return Ok(0);
+    }
+    // A batch that fails writes nothing. The normal path then applies its first entry, and
+    // pauses, waits or reports the error of the one entry that has it.
+    if let Err(error) =
+        entry_apply::records_at_head(ctx, &cursor.name, first_seq, &next, records).await
+    {
+        tracing::debug!(
+            target: "lastdbd::log_sync",
+            stream = %cursor.name,
+            first_seq,
+            %error,
+            "a batch of entries was not applied; applying them one by one"
+        );
+        return Ok(0);
+    }
+    for entry in &entries[..count] {
+        versions::see(&mut applied.seen, &cursor.name, entry);
+    }
+    applied.entries += count as u64;
     applied.through = applied.through.max(through);
     applied.tip = applied.tip.max(through);
     cursor.head = Some(next);
-    Ok(true)
+    Ok(count)
 }
 
 /// Streams whose next page is read at once by [`fill_all`]. Each page fetches its segments.
