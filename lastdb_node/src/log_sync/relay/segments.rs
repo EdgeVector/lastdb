@@ -13,9 +13,9 @@ use futures::{FutureExt, StreamExt};
 
 use super::{append_counts, CallError, RelayClient, BEHIND_THE_TRIM};
 
-/// Segments of one page fetched at once. A page can hold one segment for each entry, and a reader
+/// Segments of one page asked for at once. A page can hold one segment for each entry, and a reader
 /// after an old snapshot reads thousands of them, so the time of a read is the round trips it
-/// waits for one after another. The connections are kept from one segment to the next.
+/// waits for one after another. The pages of all reads share the slots of `fetch_bytes`.
 const SEGMENT_FETCHES: usize = relay_transfer::SMALL_DOWNLOADS;
 
 /// A gap on a log read must be distinguished from failures of unrelated blobs or routes.
