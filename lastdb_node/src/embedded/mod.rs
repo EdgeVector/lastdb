@@ -299,7 +299,7 @@ impl Node {
     }
 
     #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
-    pub(super) fn direct_handle(&self) -> direct_r2::DirectHandle {
+    fn direct_handle(&self) -> direct_r2::DirectHandle {
         Arc::clone(&self.direct)
     }
 
