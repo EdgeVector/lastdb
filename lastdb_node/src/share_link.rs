@@ -61,6 +61,7 @@ impl OpenedLink {
     }
 
     /// Whether this link names a direct-R2 owner locator.
+    #[must_use]
     pub(crate) fn is_direct_r2(&self) -> bool {
         self.0.is_direct_r2()
     }

@@ -141,6 +141,14 @@ pub(super) async fn accept(
             return Err(HostError::new(lastdb_api::ErrorCode::InvalidRequest, message).into());
         }
     };
+    #[cfg(not(feature = "direct-r2-dev"))]
+    if opened.is_direct_r2() {
+        return Err(HostError::new(
+            lastdb_api::ErrorCode::InvalidRequest,
+            "this build cannot open a direct R2 public read link",
+        )
+        .into());
+    }
     let creating = host.owned.lock_creating().await;
     match host
         .owned

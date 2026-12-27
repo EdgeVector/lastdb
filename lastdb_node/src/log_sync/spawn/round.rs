@@ -223,7 +223,7 @@ fn start(
     let fast_proof = retry::fast_proof_relay(&base);
     Some(Box::pin(async move {
         let seen = Seen::before(&host, database);
-        let turn = Box::pin(personal::turn(&host, &client, &seen.database)).await;
+        let turn = Box::pin(run_turn(&host, &client, &seen.database)).await;
         Ended {
             seen,
             client,
@@ -232,6 +232,20 @@ fn start(
             turn,
         }
     }))
+}
+
+async fn run_turn(
+    host: &Arc<Host>,
+    client: &RelayClient,
+    database: &Database,
+) -> Result<TurnOutcome, String> {
+    #[cfg(feature = "direct-r2-dev")]
+    if crate::log_sync::direct_r2::public::drives(host, &database.id) {
+        return crate::log_sync::direct_r2::public::step(host, &database.id)
+            .await
+            .map(|result| result.outcome);
+    }
+    personal::turn(host, client, database).await
 }
 
 /// Record a turn that ended and plan the next one. True when it was clean.

@@ -214,6 +214,12 @@ pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>) -> HashMap<
         if mutation_log::DatabaseId::from_hex(&database.id).is_err() {
             continue;
         }
+        #[cfg(feature = "direct-r2-dev")]
+        if crate::log_sync::direct_r2::public::drives(host, &database.id) {
+            // Public direct-R2 replicas catch up through the read-only reader turn, not the relay.
+            catch_up::settle(host, &database.id);
+            continue;
+        }
         let Some(base) = crate::log_sync::database_relay_url_by_id(host, &database.id) else {
             continue;
         };

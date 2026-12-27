@@ -43,7 +43,7 @@ mod chunked_fetch;
 pub(super) use chunked_fetch::CHUNK_DIR;
 mod data;
 #[cfg(feature = "direct-r2-dev")]
-pub(in crate::log_sync::personal) mod direct;
+pub(in crate::log_sync) mod direct;
 mod file;
 mod gap;
 mod merge;

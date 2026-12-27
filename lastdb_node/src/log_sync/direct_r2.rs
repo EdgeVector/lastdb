@@ -1,4 +1,6 @@
 //! Explicit DEV owned-database sync. The daemon runs one transport for its home.
+//! Public `any -> read` replicas use [`public`] on classic homes; they never enroll
+//! or construct a writer.
 
 mod driver;
 mod driver_types;
@@ -15,6 +17,7 @@ mod navigation;
 mod origin;
 mod outbox;
 pub(in crate::log_sync) mod paths;
+pub(in crate::log_sync) mod public;
 mod read;
 mod registration;
 pub(crate) mod service;
