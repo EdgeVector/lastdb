@@ -123,7 +123,7 @@ pub(super) async fn turn_of(
     let sent = send(&ctx, client, &streams).await;
     let clean = sent.is_ok() && read.is_ok();
     let swept = sweep_step(&ctx, client, &streams, &held, clean).await;
-    let snapped = snapshot_step(&ctx, client, host, &held, clean).await;
+    let snapped = snapshot_step(&ctx, client, host, &streams, &held, clean).await;
     let applied = read?;
     let moderated = moderated?;
     sent?;
@@ -170,6 +170,7 @@ async fn snapshot_step(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     host: &Arc<Host>,
+    streams: &[RelayStream],
     held: &[hold::Held],
     clean: bool,
 ) -> Result<(), String> {
@@ -177,7 +178,7 @@ async fn snapshot_step(
         hold::refuse_snapshot(ctx, &paused.what());
         Ok(())
     } else if ctx.may(Operation::DepositSegment) && clean && !crate::prepare_stop::holding() {
-        snapshot::run(ctx, client, host).await
+        snapshot::run(ctx, client, host, streams).await
     } else {
         Ok(())
     }

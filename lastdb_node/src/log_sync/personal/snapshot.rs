@@ -45,7 +45,7 @@ use super::sweep;
 use super::{list_streams, Ctx};
 use crate::host::cloud_sync::SnapshotState;
 use crate::host::Host;
-use crate::log_sync::relay::RelayClient;
+use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
 /// The files and positions of one paused cut, and what the upload needs to finish and to
 /// leave the status as it found it.
@@ -66,6 +66,7 @@ pub(super) async fn run(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     host: &Arc<Host>,
+    streams: &[RelayStream],
 ) -> Result<(), String> {
     let home = &ctx.host.home;
     let lane_key = lane::key_for(home, &ctx.database_id);
@@ -78,7 +79,7 @@ pub(super) async fn run(
     // A snapshot this device named and could not verify is taken again, as a due one is.
     if request.is_none()
         && (known::waiting(home, &ctx.database_id).is_some()
-            || !(unverified(home, &ctx.database_id) || auto_due(ctx, client).await?))
+            || !(unverified(home, &ctx.database_id) || auto_due(ctx, client, streams).await?))
     {
         return Ok(());
     }
