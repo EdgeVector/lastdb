@@ -244,11 +244,15 @@ class DirectHome:
             if method is not None and row.get("method") != method:
                 continue
             if owner is not None:
-                prefix = f"r2-sync/v1/o/{owner}/"
+                digest = hashlib.sha256(owner.encode()).hexdigest()
+                traced = f"r2-sync/v1/o/{digest}/"
+                prefix = traced
                 if database is not None:
                     prefix += f"d/{database}/"
                 if not isinstance(path, str) or not path.startswith(prefix):
                     continue
+                # Restore the locator only in memory for the independent read check.
+                row = {**row, "object": f"r2-sync/v1/o/{owner}/" + path[len(traced):]}
             if kinds is not None and kind not in kinds:
                 continue
             found.append(row)
@@ -350,7 +354,10 @@ class DirectHome:
                     self.secrets.add(value["api_key"])
         identity = home / "identity.key"
         if identity.is_file():
-            self.secrets.add(identity.read_bytes().hex())
+            seed = identity.read_bytes()
+            self.secrets.add(seed.hex())
+            if len(seed) == 32:
+                self.secrets.add(derive(seed, "r2.sync.v1.locator", b"owner").hex())
 
     def close(self):
         try:

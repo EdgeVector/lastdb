@@ -1,5 +1,5 @@
 //! Opt-in, value-free record of Direct Sync transfers for the live DEV proof.
-//! Records canonical object paths only: never URLs, query strings, headers, or contents.
+//! Records object paths with a hashed owner locator: never URLs, query strings, headers, or contents.
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
@@ -64,12 +64,22 @@ fn origin(url: &Url) -> String {
     url.origin().ascii_serialization()
 }
 
+/// The owner locator is part of the read capability, so the trace keeps only its digest.
+fn redacted_object(object: &ObjectKey) -> Option<String> {
+    let mut parts: Vec<String> = object.as_str().split('/').map(str::to_owned).collect();
+    if parts.len() < 5 || parts[0] != "r2-sync" || parts[1] != "v1" || parts[2] != "o" {
+        return None;
+    }
+    parts[3] = app_identity_crypto::hex_lower(&Sha256::digest(parts[3].as_bytes()));
+    Some(parts.join("/"))
+}
+
 pub(in crate::log_sync::direct_r2) fn read(source: &Url, object: &ObjectKey, bytes: &[u8]) {
     record(|| {
         serde_json::json!({
             "version": 1,
             "method": "GET",
-            "object": object.as_str(),
+            "object": redacted_object(object),
             "origin": origin(source),
             "success": true,
             "bytes": bytes.len(),
@@ -84,7 +94,7 @@ pub(in crate::log_sync::direct_r2) fn put(begin: &WriteBegin, url: &Url, success
             .target
             .key(&begin.owner_locator)
             .ok()
-            .map(|key| key.as_str().to_owned());
+            .and_then(|key| redacted_object(&key));
         serde_json::json!({
             "version": 1,
             "method": "PUT",

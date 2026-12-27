@@ -202,9 +202,7 @@ def configure(args):
     selected = args.read_origin if args.read_origin is not None else expected_read
     args.read_origin = https_origin(selected, "--read-origin")
     require(urlsplit(args.read_origin).path in ("", "/"), "--read-origin must not have a path")
-    if expected_read:
-        require(args.read_origin == expected_read.rstrip("/"),
-                "--read-origin differs from the configured DEV read origin")
+    # An explicit --read-origin overrides the DEV default for every generated node.
     production = compiled.get("prod") or {}
     prod_hosts = {urlsplit(v).hostname for v in production.values()
                   if isinstance(v, str) and v.startswith("https://")}
@@ -300,7 +298,7 @@ def main():
     parser.add_argument("--cli", required=True)
     parser.add_argument("--relay-url", required=True,
                         help="configured DEV admission and attachment origin")
-    parser.add_argument("--read-origin", required=True, help="configured DEV R2 read origin")
+    parser.add_argument("--read-origin", required=True, help="DEV R2 read origin used by every generated node")
     parser.add_argument("--revision", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--version-marker", help="expected /api/version marker of a published binary")
