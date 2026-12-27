@@ -21,7 +21,7 @@ use super::snapshot_entry::{read_verified_head, SnapshotStream, VerifiedSnapshot
 use super::snapshot_known::{self as known, Taken};
 use super::snapshot_manifest::{self as manifest, Manifest, MANIFEST_LIMIT};
 use super::Ctx;
-use super::{attachment_index, attachment_restore, member_creation};
+use super::{attachment_index, attachment_restore, member_creation, snapshot_fetch};
 use crate::host::cloud_sync::SnapshotState;
 use crate::log_sync::device;
 use crate::log_sync::relay::RelayClient;
@@ -271,14 +271,7 @@ async fn install_files(
     }
     .map_err(|error| error.to_string())?;
     // validate_native already refused a native file store in a version 2 manifest.
-    for file in &list.files {
-        if !manifest::is_native(&file.path) {
-            continue;
-        }
-        client
-            .blob_get(db, &file.blob_id, file.bytes, &data.join(&file.path))
-            .await?;
-    }
+    snapshot_fetch::fetch(client, db, data, list).await?;
     if rebuild {
         attachment_restore::restore(client, stream, data, list).await?;
     }

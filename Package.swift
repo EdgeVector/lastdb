@@ -3,7 +3,7 @@ import Foundation
 import PackageDescription
 
 /// Swift SDK semver. Keep in sync with `swift/VERSION`.
-let version = "0.1.4"
+let version = "0.1.5"
 
 /// SHA-256 of `LastDBFFI.xcframework.zip` attached to the `swift-v<version>`
 /// GitHub release. The release workflow rewrites this constant. A local
