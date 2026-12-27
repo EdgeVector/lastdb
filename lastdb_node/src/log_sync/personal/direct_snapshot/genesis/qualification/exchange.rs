@@ -90,6 +90,8 @@ impl Exchange<'_> {
             schedule: DevSchedule::default(),
             signing_key: SigningKey::from_bytes(self.seed),
             content_key: *key,
+            owner_verify: None,
+            shared: false,
         })
     }
 

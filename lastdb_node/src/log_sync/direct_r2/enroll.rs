@@ -205,6 +205,8 @@ pub(super) async fn one(
         schedule: DevSchedule::default(),
         signing_key: signing_key.clone(),
         content_key: *crate::host::owned::content_encryption_key(&seed, id)?,
+        owner_verify: None,
+        shared: false,
     })?;
     if enrolled {
         driver.resume_writer(writer_row);

@@ -73,12 +73,33 @@ impl DirectWriter {
         &self.owner_locator
     }
 
-    /// Configure the signed admission origin.
+    /// Configure the signed admission origin for an owner (locator from the signing key).
     ///
     /// # Errors
     /// Refuses a malformed endpoint or client configuration.
     pub fn new(relay: &str, signing_key: SigningKey) -> Result<Self, String> {
         let owner_locator = cloud_log_storage::owner_locator(&signing_key.to_bytes());
+        Self::with_owner_locator(relay, signing_key, owner_locator)
+    }
+
+    /// Member writer: signs as this device, puts under the owner's locator.
+    ///
+    /// # Errors
+    /// Refuses a malformed locator, endpoint, or client configuration.
+    pub fn for_owner_locator(
+        relay: &str,
+        signing_key: SigningKey,
+        owner_locator: String,
+    ) -> Result<Self, String> {
+        cloud_log_storage::ObjectKey::owner_inventory(&owner_locator)?;
+        Self::with_owner_locator(relay, signing_key, owner_locator)
+    }
+
+    fn with_owner_locator(
+        relay: &str,
+        signing_key: SigningKey,
+        owner_locator: String,
+    ) -> Result<Self, String> {
         let admission = Admission::new(relay, signing_key)?;
         let transfer = relay_transfer::upload_client_with_resolver(Some(
             super::super::blob_transfer::dns_resolver(relay),
@@ -91,7 +112,7 @@ impl DirectWriter {
         })
     }
 
-    /// Upload a staged bundle without allowing a different object key.
+    /// Upload a staged Bundle or Proposal without allowing a different object key.
     ///
     /// # Errors
     /// Refuses a mismatched target or transport failure.
@@ -100,9 +121,7 @@ impl DirectWriter {
         target: WriteTarget,
         pending: &PreparedBundle,
     ) -> Result<WriteOutcome, String> {
-        if !matches!(&target, WriteTarget::Bundle { .. })
-            || target.key(&self.owner_locator)? != pending.object
-        {
+        if !target.is_bundle_file() || target.key(&self.owner_locator)? != pending.object {
             return Err("direct R2 write target does not match its staged bundle".into());
         }
         self.put_exact(
@@ -125,6 +144,18 @@ impl DirectWriter {
         upload_id: &str,
         bytes: &[u8],
     ) -> Result<WriteOutcome, String> {
+        self.put_exact_with_grant(target, condition, upload_id, bytes, None)
+            .await
+    }
+
+    async fn put_exact_with_grant(
+        &self,
+        target: WriteTarget,
+        condition: WriteCondition,
+        upload_id: &str,
+        bytes: &[u8],
+        grant_registration: Option<cloud_log_storage::GrantRegistration>,
+    ) -> Result<WriteOutcome, String> {
         let digest = Sha256::digest(bytes);
         let begin = WriteBegin {
             owner_locator: self.owner_locator.clone(),
@@ -133,7 +164,7 @@ impl DirectWriter {
             bytes: bytes.len() as u64,
             blob_id: hex_lower(&digest),
             condition,
-            grant_registration: None,
+            grant_registration,
         };
         let scope = begin.target.database_id().unwrap_or(&self.owner_locator);
         begin.validate(scope)?;
@@ -263,15 +294,33 @@ impl DirectWriter {
         kind: AnnouncementKind,
         sealed: &[u8],
     ) -> Result<(), String> {
+        self.publish_fact_with_grant(database, kind, sealed, None)
+            .await
+    }
+
+    /// Upload sealed discovery evidence, optionally carrying a plaintext grant index.
+    pub(in crate::log_sync) async fn publish_fact_with_grant(
+        &self,
+        database: &str,
+        kind: AnnouncementKind,
+        sealed: &[u8],
+        grant_registration: Option<cloud_log_storage::GrantRegistration>,
+    ) -> Result<(), String> {
         let event_id = hex_lower(&Sha256::digest(sealed));
         let target = WriteTarget::Evidence {
             database_id: database.to_owned(),
             event_id: event_id.clone(),
             fact: kind,
         };
-        self.put_exact(target, WriteCondition::CreateOnly, &event_id, sealed)
-            .await?
-            .into_receipt()?;
+        self.put_exact_with_grant(
+            target,
+            WriteCondition::CreateOnly,
+            &event_id,
+            sealed,
+            grant_registration,
+        )
+        .await?
+        .into_receipt()?;
         Ok(())
     }
 
@@ -338,7 +387,7 @@ fn checked_receipt(begin: &WriteBegin, receipt: WriteReceipt) -> Result<WriteRec
 }
 
 fn bundle_conflict(begin: &WriteBegin) -> Result<WriteOutcome, String> {
-    if !matches!(&begin.target, WriteTarget::Bundle { .. }) {
+    if !begin.target.is_bundle_file() {
         return Err("direct R2 bundle conflict on a non-bundle target".into());
     }
     Ok(WriteOutcome::CloneConflict)

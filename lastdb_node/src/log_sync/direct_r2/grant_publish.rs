@@ -1,0 +1,197 @@
+//! Publish owner-signed GrantRegistration evidence to the frame relay.
+//! The service indexes plaintext grant fields without decrypting sealed frames.
+
+use std::path::{Path, PathBuf};
+
+use app_identity_crypto::SigningKey;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use cloud_log_storage::{
+    directory::AnnouncementKind, seal_object, sign_metadata, GrantRegistration, GrantRole,
+    ObjectKey,
+};
+use mutation_log::{GrantBody, Grantee, Role};
+use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
+
+use super::outbox::{persist_new, sync_parent};
+use super::{paths, DirectWriter};
+use crate::host::Host;
+
+const JOURNAL_LIMIT: u64 = 64 * 1024;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pending {
+    database_id: String,
+    registration: GrantRegistration,
+    sealed: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrantProof {
+    grant_id: String,
+    frame: String,
+}
+
+/// Stage and publish one owner grant after it is committed to the local spool.
+///
+/// # Errors
+/// Refuses a foreign database, malformed registration, or unsettled write.
+pub(in crate::log_sync) async fn after_grant(
+    host: &Host,
+    database_id: &str,
+    body: &GrantBody,
+    entry_id: &str,
+    frame: &[u8],
+) -> Result<(), String> {
+    if !host.direct_r2 {
+        return Ok(());
+    }
+    let registration = registration(body, entry_id)?;
+    let seed = Zeroizing::new(host.keypair.secret_key_bytes());
+    let signer = SigningKey::from_bytes(&seed);
+    let locator = cloud_log_storage::owner_locator(&seed);
+    let key = crate::host::owned::content_encryption_key(&seed, database_id)?;
+    let sealed = seal_grant(
+        &signer,
+        &key,
+        &locator,
+        database_id,
+        &registration.grant_id,
+        frame,
+    )?;
+    let journal = journal_path(&host.home, database_id, host.owned.default_id(), entry_id);
+    let pending = Pending {
+        database_id: database_id.to_owned(),
+        registration: registration.clone(),
+        sealed: STANDARD.encode(&sealed),
+    };
+    if !persist_new(&journal, entry_id, &pending)? {
+        return settle(host, &journal).await;
+    }
+    settle(host, &journal).await
+}
+
+/// Replay any interrupted grant announcements for one database.
+pub(super) async fn settle_pending(
+    host: &Host,
+    database_id: &str,
+    writer: &DirectWriter,
+) -> Result<(), String> {
+    let dir = journal_dir(&host.home, database_id, host.owned.default_id());
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        settle_with(host, writer, &path).await?;
+    }
+    Ok(())
+}
+
+async fn settle(host: &Host, journal: &Path) -> Result<(), String> {
+    let relay = crate::cloud::load_verified_cloud_credentials(&host.home)?
+        .ok_or("direct R2 grant publish needs an enrolled DEV connection")?
+        .api_url;
+    let seed = Zeroizing::new(host.keypair.secret_key_bytes());
+    let writer = DirectWriter::new(relay, SigningKey::from_bytes(&seed))?;
+    settle_with(host, &writer, journal).await
+}
+
+async fn settle_with(host: &Host, writer: &DirectWriter, journal: &Path) -> Result<(), String> {
+    let Some(raw) = crate::offline_home::read_private_named(
+        journal,
+        JOURNAL_LIMIT,
+        "cannot verify private direct R2 grant journal",
+        "oversized direct R2 grant journal",
+    )?
+    else {
+        return Ok(());
+    };
+    let pending: Pending =
+        serde_json::from_slice(&raw).map_err(|_| "invalid direct R2 grant journal")?;
+    if cloud_log_storage::owner_locator(&host.keypair.secret_key_bytes()) != writer.owner_locator()
+    {
+        return Err("direct R2 grant journal belongs to another owner".into());
+    }
+    pending.registration.validate()?;
+    let sealed = STANDARD
+        .decode(&pending.sealed)
+        .map_err(|_| "invalid direct R2 grant evidence")?;
+    let kind = AnnouncementKind::Grant {
+        grant_id: pending.registration.grant_id.clone(),
+        grantee: pending.registration.grantee.clone(),
+        role: pending.registration.role,
+        until_ms: pending.registration.until_ms,
+    };
+    writer
+        .publish_fact_with_grant(
+            &pending.database_id,
+            kind,
+            &sealed,
+            Some(pending.registration.clone()),
+        )
+        .await?;
+    remove(journal)
+}
+
+fn registration(body: &GrantBody, entry_id: &str) -> Result<GrantRegistration, String> {
+    let registration = GrantRegistration {
+        grant_id: entry_id.to_owned(),
+        grantee: match body.grantee {
+            Grantee::Any => "any".into(),
+            Grantee::Member(key) => key.to_hex(),
+        },
+        role: match body.role {
+            Role::Read => GrantRole::Read,
+            Role::Submit => GrantRole::Submit,
+            Role::Write => GrantRole::Write,
+        },
+        until_ms: body.until_ms,
+    };
+    registration.validate()?;
+    Ok(registration)
+}
+
+fn seal_grant(
+    signer: &SigningKey,
+    key: &[u8; 32],
+    locator: &str,
+    database: &str,
+    grant_id: &str,
+    frame: &[u8],
+) -> Result<Vec<u8>, String> {
+    let path = ObjectKey::grants(locator, database)?;
+    let proof = GrantProof {
+        grant_id: grant_id.to_owned(),
+        frame: STANDARD.encode(frame),
+    };
+    let signed =
+        sign_metadata(&path, signer, &proof).map_err(|_| "cannot sign direct R2 grant evidence")?;
+    seal_object(&path, key, &signed, rand::random())
+        .map_err(|_| "cannot seal direct R2 grant evidence".into())
+}
+
+fn journal_dir(home: &Path, database_id: &str, personal: &str) -> PathBuf {
+    if database_id == personal {
+        home.join("direct-r2-grants")
+    } else {
+        home.join("direct-r2").join(database_id).join("grants")
+    }
+}
+
+fn journal_path(home: &Path, database_id: &str, personal: &str, grant_id: &str) -> PathBuf {
+    let _ = paths::ensure_dir(home, database_id, personal);
+    let dir = journal_dir(home, database_id, personal);
+    let _ = std::fs::create_dir_all(&dir);
+    dir.join(format!("{grant_id}.json"))
+}
+
+fn remove(path: &Path) -> Result<(), String> {
+    std::fs::remove_file(path).map_err(|_| "cannot retire settled direct R2 grant journal")?;
+    sync_parent(path).map_err(|_| "cannot sync direct R2 grant journal directory".into())
+}

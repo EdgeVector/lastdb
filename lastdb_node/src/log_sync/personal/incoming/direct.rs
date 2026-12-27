@@ -22,8 +22,8 @@ pub(in crate::log_sync::personal) async fn apply_direct_bundle(
     let header = first.header();
     let writer = header.signer.to_hex();
     let stream = header.stream.to_hex();
-    if writer != ctx.owner_hex || header.database_id != ctx.database {
-        return Err("direct R2 proof accepts only verified owner streams".into());
+    if header.database_id != ctx.database {
+        return Err("direct R2 proof accepts only the selected database".into());
     }
     let name = format!("{writer}:{stream}");
     let head = ctx

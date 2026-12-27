@@ -83,9 +83,12 @@ async fn grant(
     user_hash: String,
     operation: Option<&str>,
 ) -> Result<DatabasesGrantReply, HostError> {
-    host.require_relay_database_management()?;
     let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
     let selector = database_id(request.database.as_ref(), host)?;
+    host.require_grant_api(&selector).map_err(|error| {
+        let (code, message) = error.code();
+        HostError::new(code, message)
+    })?;
     let grantee = grantee(&request.grantee)?;
     let role = match request.role {
         lastdb_api::Role::Read => Role::Read,
@@ -147,9 +150,12 @@ async fn remove_member(
     request: DatabasesRemoveMemberRequest,
     host: &Host,
 ) -> Result<DatabasesGrantReply, HostError> {
-    host.require_relay_database_management()?;
     let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
     let selector = database_id(request.database.as_ref(), host)?;
+    host.require_grant_api(&selector).map_err(|error| {
+        let (code, message) = error.code();
+        HostError::new(code, message)
+    })?;
     let grantee = grantee(&request.grantee)?;
     Box::pin(chain_grant::remove_member(host, &selector, grantee))
         .await

@@ -53,6 +53,17 @@ impl OpenedLink {
     pub(crate) fn content_key(&self) -> &[u8; 32] {
         &self.0.content_key
     }
+
+    /// Opaque direct-R2 owner prefix from the link, when present.
+    #[cfg(feature = "direct-r2-dev")]
+    pub(crate) fn owner_locator(&self) -> Option<&str> {
+        self.0.owner_locator.as_deref()
+    }
+
+    /// Whether this link names a direct-R2 owner locator.
+    pub(crate) fn is_direct_r2(&self) -> bool {
+        self.0.is_direct_r2()
+    }
 }
 
 pub(crate) struct IssueError {

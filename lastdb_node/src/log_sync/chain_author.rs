@@ -37,6 +37,9 @@ pub(super) struct OwnedTarget {
 pub(super) struct Authored {
     pub(super) entry_id: EntryId,
     pub(super) seq: u64,
+    /// Exact signed frame bytes for discovery evidence (direct-R2 grants).
+    #[cfg(feature = "direct-r2-dev")]
+    pub(super) frame: Vec<u8>,
 }
 
 pub(crate) fn identity_of(host: &Host) -> Result<AuthorIdentity, ChainError> {
@@ -194,6 +197,8 @@ pub(super) async fn author_owner_rows(
     Ok(Authored {
         entry_id: entry.id(),
         seq: entry.header().seq,
+        #[cfg(feature = "direct-r2-dev")]
+        frame: entry.frame().to_vec(),
     })
 }
 

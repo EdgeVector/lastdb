@@ -83,7 +83,13 @@ impl Tables {
         opened: &OpenedLink,
         name: Option<&str>,
     ) -> Result<Entry, OwnedError> {
-        host.require_relay_database_management()?;
+        if host.direct_r2 {
+            if !opened.is_direct_r2() {
+                return Err(OwnedError::ClassicShareOnDirectR2);
+            }
+        } else {
+            host.require_relay_database_management()?;
+        }
         if let Some(name) = name {
             if !crate::profile::valid_database_name(name) {
                 return Err(OwnedError::InvalidName);
@@ -91,7 +97,7 @@ impl Tables {
         }
         let entry = self.register_link(&host.home, raw_link, opened, name)?;
         if host.databases.get(&entry.id).is_none() {
-            let sent = host.relay_base_url().is_some();
+            let sent = host.relay_base_url().is_some() || host.direct_r2;
             let opening = databases::Entry::of_registry(&host.home, &entry, false, sent, true)
                 .map_err(|_| OwnedError::Unavailable)?;
             host.databases.wait(opening, databases::NOT_ASKED);

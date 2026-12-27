@@ -51,6 +51,12 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
             None => Waited::Failed("its store is not open on this node".to_owned()),
         };
     };
+    #[cfg(feature = "direct-r2-dev")]
+    if host.direct_r2 {
+        if let Some(waited) = super::direct_r2::member_enroll::try_open(host, database_id).await {
+            return waited;
+        }
+    }
     let owner = entry.owner_hex(NodeKey::from_bytes(host.keypair.public_key_bytes()));
     let asked = match client_of(host, database_id) {
         Ok(client) => {

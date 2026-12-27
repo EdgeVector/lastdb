@@ -121,21 +121,59 @@ impl DirectRead {
         read_key: &[u8; 32],
         expected: BundleCursor,
     ) -> Result<Option<DecodedBundle>, String> {
-        let object = ObjectKey::bundle(
-            owner,
-            &expected.database.to_hex(),
-            generation,
-            &expected.stream.to_hex(),
-            expected.next_bundle_index,
-        )?;
+        self.poll_file(
+            &ObjectKey::bundle(
+                owner,
+                &expected.database.to_hex(),
+                generation,
+                &expected.stream.to_hex(),
+                expected.next_bundle_index,
+            )?,
+            read_key,
+            expected,
+        )
+        .await
+    }
+
+    /// Ask for exactly the proposal file named by the file cursor.
+    ///
+    /// # Errors
+    /// Refuses any transport or verification failure without advancing the supplied cursor.
+    pub async fn poll_proposal(
+        &self,
+        owner: &str,
+        generation: &str,
+        read_key: &[u8; 32],
+        expected: BundleCursor,
+    ) -> Result<Option<DecodedBundle>, String> {
+        self.poll_file(
+            &ObjectKey::proposal(
+                owner,
+                &expected.database.to_hex(),
+                generation,
+                &expected.stream.to_hex(),
+                expected.next_bundle_index,
+            )?,
+            read_key,
+            expected,
+        )
+        .await
+    }
+
+    async fn poll_file(
+        &self,
+        object: &ObjectKey,
+        read_key: &[u8; 32],
+        expected: BundleCursor,
+    ) -> Result<Option<DecodedBundle>, String> {
         // Unified seal v1 overhead is small; decode_bundle independently checks the segment limit.
         let max = relay_protocol::MAX_SEGMENT_BYTES as usize + 64;
         let started = std::time::Instant::now();
-        let Fetch::Found(download) = self.get(&object, max).await? else {
+        let Fetch::Found(download) = self.get(object, max).await? else {
             return Ok(None);
         };
         super::metrics::record(super::metrics::Event::Found(started));
-        let plaintext = open_object(&object, read_key, &download.bytes)
+        let plaintext = open_object(object, read_key, &download.bytes)
             .map_err(|_| "direct R2 bundle does not open for the expected file")?;
         decode_bundle(&plaintext, expected).map(Some)
     }

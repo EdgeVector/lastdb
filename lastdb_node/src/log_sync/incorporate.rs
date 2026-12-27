@@ -57,7 +57,7 @@ pub(super) struct ModerateOutcome {
 
 /// Renew the grants that are due, then decide every proposal in the inbox of the
 /// shared database `ctx` names. The caller holds the turn lock of the database.
-pub(super) async fn moderate(
+pub(in crate::log_sync) async fn moderate(
     ctx: &Ctx<'_>,
     streams: &[RelayStream],
 ) -> Result<ModerateOutcome, String> {
