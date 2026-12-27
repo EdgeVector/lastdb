@@ -136,6 +136,76 @@ fn navigation_path(cursor: &Path) -> PathBuf {
     PathBuf::from(format!("{}.navigation", cursor.display()))
 }
 
+fn first_roster(progress: &OwnerProgress, writer_row: &RegisteredStream) -> StreamRegistry {
+    StreamRegistry {
+        creation_id: progress.creation_id.clone(),
+        generation: progress.generation.clone(),
+        revision: 1,
+        streams: vec![writer_row.clone()],
+    }
+}
+
+/// Stage the first snapshot of an owned database that never enrolled, with no network.
+///
+/// The first snapshot holds no local write, and a write is sent only after enrollment. So the
+/// cut must exist before the first write: afterwards neither could happen. Enrollment then
+/// publishes the staged journal, and the writes follow it as bundles.
+///
+/// Creation and the sync task can both get here for one new database. The lock makes them
+/// agree on one generation: the second one finds the journal of the first.
+async fn stage_first(host: &Host, id: &str) -> Result<(), String> {
+    static STAGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _staging = STAGING.lock().await;
+    let personal = host.owned.default_id();
+    paths::ensure_dir(&host.home, id, personal)?;
+    let paths = paths::journals(&host.home, id, personal);
+    let journal = paths::genesis(&host.home, id, personal);
+    for started in [
+        &journal,
+        &paths::ready(&host.home, id, personal),
+        &paths::registration(&host.home, id, personal),
+        &navigation_path(&paths.cursor_file),
+        &paths.bundle_journal,
+        &paths.metadata_journal,
+    ] {
+        if exists(started)? {
+            return Ok(());
+        }
+    }
+    let (creation, writer_row) = local_owner(host, id).await?;
+    let progress = progress(&paths, creation.id().to_hex(), true)?;
+    if !progress.streams.is_empty() {
+        // A restored database continues from the snapshot it came from.
+        return Ok(());
+    }
+    let roster = first_roster(&progress, &writer_row);
+    personal::direct_snapshot::owner::stage(host, id, &roster, &paths, &journal)
+        .await
+        .map(drop)
+}
+
+/// Stage the first snapshot before the caller can write. Another database can hold the one
+/// native snapshot slot for a moment, so a refusal is tried again while nothing is written.
+/// A failure leaves the database usable on this device, and its enrollment reports the reason.
+pub(crate) async fn stage_before_writes(host: &Host, id: &str) {
+    const TRIES: u32 = 50;
+    for attempt in 1..=TRIES {
+        let Err(error) = stage_first(host, id).await else {
+            return;
+        };
+        let written = host.databases.get(id).is_none_or(|database| {
+            let status = database.store.db_ops().native_runtime().accepted_status();
+            status.head != status.acked
+        });
+        if written || attempt == TRIES {
+            super::metrics::trace::failure("first snapshot", &error);
+            tracing::warn!(target: "lastdbd::log_sync", %error, "the first direct R2 snapshot was not staged");
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
 /// Enroll one owned database and return its driver.
 pub(super) async fn one(
     host: &Host,
@@ -155,6 +225,7 @@ pub(super) async fn one(
     if exists(&paths.metadata_journal)? {
         return Err("direct R2 node refuses a pending legacy metadata upload".into());
     }
+    stage_first(host, id).await?;
     let can_start = !exists(&marker)?
         && !exists(&journal)?
         && !exists(&registration)?
@@ -246,12 +317,7 @@ async fn publish_baseline(base: Baseline<'_>) -> Result<(), String> {
         }
         return Ok(());
     }
-    let roster = StreamRegistry {
-        creation_id: base.progress.creation_id.clone(),
-        generation: base.progress.generation.clone(),
-        revision: 1,
-        streams: vec![base.writer_row.clone()],
-    };
+    let roster = first_roster(base.progress, base.writer_row);
     let staged = personal::direct_snapshot::owner::stage(
         base.host,
         base.id,

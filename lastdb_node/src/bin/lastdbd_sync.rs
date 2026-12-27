@@ -120,6 +120,17 @@ impl SyncMode {
                     home.join(cloud::CLOUD_CREDENTIALS_FILE).symlink_metadata(),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound
                 ) {
+                    let waiting = Arc::clone(&host);
+                    let staged = rt.spawn(
+                        async move {
+                            log_sync::direct_r2::auto::prepare_unenrolled(&waiting).await;
+                        }
+                        .in_current_span(),
+                    );
+                    if rt.block_on(staged).is_err() {
+                        close_stores(rt, &host)?;
+                        return Err("direct R2 first snapshot worker stopped".into());
+                    }
                     return Ok(Some((host, SyncTask::PendingDirect)));
                 }
                 let prepared = prepare_direct(rt, Arc::clone(&host));

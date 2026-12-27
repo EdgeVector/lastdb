@@ -91,6 +91,14 @@ pub(crate) fn unenrolled(home: &Path) -> bool {
     absent(&home.join(crate::cloud::CLOUD_CREDENTIALS_FILE))
 }
 
+/// Stage the first snapshot of the default database while the home waits for enrollment.
+/// Call it before the home serves writes.
+pub async fn prepare_unenrolled(host: &Host) {
+    if host.direct_r2 && unenrolled(&host.home) {
+        Box::pin(super::stage_before_writes(host, host.owned.default_id())).await;
+    }
+}
+
 /// Select the DEV environment of a signed DEV-only build for a marked home.
 pub fn prepare_marked_environment(home: &Path) {
     super::startup::prepare_environment(home, false);

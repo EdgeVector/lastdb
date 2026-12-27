@@ -40,6 +40,8 @@ pub(super) async fn create(
         .await;
     match created {
         Ok(entry) => {
+            #[cfg(feature = "direct-r2-dev")]
+            crate::log_sync::prepare_created(host, &entry.id).await;
             // A database this device joins opens once the relay gives its birth. Until then
             // it waits, and the reply names it as any registered database.
             if let Waited::Failed(error) = crate::log_sync::open_waiting(host, &entry.id).await {
