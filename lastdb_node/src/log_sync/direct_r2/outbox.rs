@@ -50,13 +50,58 @@ impl PendingBundle {
         cursor: BundleCursor,
         entries: &[&SignedEntry],
     ) -> Result<PreparedBundle, String> {
-        let key = ObjectKey::bundle(
+        Self::stage_at(
+            path,
             owner,
-            &cursor.database.to_hex(),
             generation,
-            &cursor.stream.to_hex(),
-            cursor.next_bundle_index,
-        )?;
+            read_key,
+            cursor,
+            entries,
+            ObjectKey::bundle(
+                owner,
+                &cursor.database.to_hex(),
+                generation,
+                &cursor.stream.to_hex(),
+                cursor.next_bundle_index,
+            )?,
+        )
+    }
+
+    /// Stage a proposal-stream file under the proposals object prefix.
+    pub fn stage_proposal(
+        path: &Path,
+        owner: &str,
+        generation: &str,
+        read_key: &[u8; 32],
+        cursor: BundleCursor,
+        entries: &[&SignedEntry],
+    ) -> Result<PreparedBundle, String> {
+        Self::stage_at(
+            path,
+            owner,
+            generation,
+            read_key,
+            cursor,
+            entries,
+            ObjectKey::proposal(
+                owner,
+                &cursor.database.to_hex(),
+                generation,
+                &cursor.stream.to_hex(),
+                cursor.next_bundle_index,
+            )?,
+        )
+    }
+
+    fn stage_at(
+        path: &Path,
+        owner: &str,
+        generation: &str,
+        read_key: &[u8; 32],
+        cursor: BundleCursor,
+        entries: &[&SignedEntry],
+        key: ObjectKey,
+    ) -> Result<PreparedBundle, String> {
         if let Some(pending) = Self::resume(path, owner, generation, read_key, cursor)? {
             return Ok(pending);
         }
@@ -103,13 +148,27 @@ impl PendingBundle {
                 .map_err(|_| "direct R2 outbox has an invalid predecessor")?,
             ..cursor
         };
-        let key = ObjectKey::bundle(
+        let bundle = ObjectKey::bundle(
             owner,
             &cursor.database.to_hex(),
             generation,
             &cursor.stream.to_hex(),
             old.next_bundle_index,
         )?;
+        let proposal = ObjectKey::proposal(
+            owner,
+            &cursor.database.to_hex(),
+            generation,
+            &cursor.stream.to_hex(),
+            old.next_bundle_index,
+        )?;
+        let key = if pending.object == bundle.as_str() {
+            bundle
+        } else if pending.object == proposal.as_str() {
+            proposal
+        } else {
+            return Err("direct R2 outbox object path disagrees with its journal".into());
+        };
         let held = pending.prepare(key, read_key, old)?;
         if old == cursor {
             return Ok(Some(held));

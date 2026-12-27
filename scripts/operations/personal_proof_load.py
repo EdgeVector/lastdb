@@ -126,9 +126,10 @@ def kill_under_load(relay, a, b, rounds):
     up.set()
 
     # The load is paced, so its size does not follow the write speed of the build. The scale step
-    # after it must keep A's stream below the routine snapshot (AUTO_SNAPSHOT_ENTRIES, 25,000
-    # entries in lastdb_node/src/log_sync/personal/snapshot.rs): that snapshot trims the entries
-    # that B, which applies slower than A writes, has not read yet, and B is then behind history.
+    # after it must keep A's stream below the routine snapshot (25,000 entries, or 1,000 an hour
+    # after the last one: lastdb_node/src/log_sync/personal/snapshot_due.rs). That snapshot trims
+    # the entries that B, which applies slower than A writes, has not read yet, and B is then
+    # behind history.
     def writer():
         batch, next_at = 0, time.monotonic()
         while not stop.is_set():

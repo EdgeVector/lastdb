@@ -54,13 +54,13 @@ impl OpenedLink {
         &self.0.content_key
     }
 
-    /// Opaque direct-R2 owner prefix when this link names a direct-R2 database.
+    /// Opaque direct-R2 owner prefix from the link, when present.
     #[cfg(feature = "direct-r2-dev")]
     pub(crate) fn owner_locator(&self) -> Option<&str> {
         self.0.owner_locator.as_deref()
     }
 
-    /// Whether this link carries a direct-R2 `owner_locator`.
+    /// Whether this link names a direct-R2 owner locator.
     #[must_use]
     pub(crate) fn is_direct_r2(&self) -> bool {
         self.0.is_direct_r2()

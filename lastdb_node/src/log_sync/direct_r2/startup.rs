@@ -192,13 +192,17 @@ pub async fn start_node(host: &Host) -> Result<DevSupervisor, String> {
     if !host.direct_r2 || database_id(&host.home)? != host.owned.default_id() {
         return Err("direct R2 requires the private default database".into());
     }
-    if host
-        .owned
-        .rows()
-        .iter()
-        .any(|row| !matches!(row.read_key, crate::host::owned::ReadKey::Derived))
-    {
-        return Err("direct R2 refuses received share databases".into());
+    for row in host.owned.rows() {
+        let crate::host::owned::ReadKey::Given { link, .. } = &row.read_key else {
+            continue;
+        };
+        let opened =
+            crate::share_link::open(link).map_err(|_| "direct R2 share link is invalid")?;
+        if !opened.is_direct_r2() {
+            return Err(
+                "direct R2 homes accept only share links that carry an owner locator".into(),
+            );
+        }
     }
     service::prepare(host, connection(&host.home)?).await
 }

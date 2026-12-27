@@ -3,10 +3,14 @@
 //! or construct a writer.
 
 mod driver;
+mod driver_types;
 mod enroll;
 pub(in crate::log_sync) mod facts;
+pub(in crate::log_sync) mod grant_publish;
 mod inventory;
 pub(in crate::log_sync) mod lookup;
+mod member_driver;
+pub(in crate::log_sync) mod member_enroll;
 mod metadata;
 pub(in crate::log_sync) mod metrics;
 mod navigation;
@@ -35,7 +39,8 @@ pub use super::personal::direct_snapshot::bootstrap::{
 pub(crate) use super::personal::direct_snapshot::genesis::stage_dev_genesis_fixture;
 pub use super::personal::direct_snapshot::genesis::{stage_dev_native_genesis, DevGenesisJournal};
 pub use super::personal::direct_turn::{stage_dev_first_bundle, OwnerProgress, OwnerTurn};
-pub use driver::{require_dev_root, DevDriver, DevDriverConfig, DevPaths, DevSchedule, DevStep};
+pub use driver::{require_dev_root, DevDriver};
+pub use driver_types::{DevDriverConfig, DevPaths, DevSchedule, DevStep};
 pub use metadata::MetadataIntent;
 pub use metrics::measure_exchange;
 pub use navigation::{verify_floor, Navigation, NavigationCache, RosterUpdate};

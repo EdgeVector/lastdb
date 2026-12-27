@@ -17,7 +17,7 @@ use super::snapshot_manifest::{self as native, Manifest};
 use crate::log_sync::direct_r2::{lookup, DirectRead};
 
 pub(in crate::log_sync) mod bootstrap;
-mod files;
+pub(in crate::log_sync) mod files;
 pub(in crate::log_sync) mod genesis;
 pub(in crate::log_sync) mod owner;
 pub(in crate::log_sync) mod publish;
@@ -99,10 +99,10 @@ impl<'a> SnapshotScope<'a> {
 }
 
 pub(in crate::log_sync) struct SelectedSnapshot {
-    pub latest: LatestSnapshot,
-    pub manifest: DirectSnapshotManifest,
-    pub roster: StreamRegistry,
-    pub latest_etag: Option<String>,
+    pub(in crate::log_sync) latest: LatestSnapshot,
+    pub(in crate::log_sync) manifest: DirectSnapshotManifest,
+    pub(in crate::log_sync) roster: StreamRegistry,
+    pub(in crate::log_sync) latest_etag: Option<String>,
 }
 
 fn validate_native(manifest: &DirectSnapshotManifest) -> Result<(), String> {
@@ -215,7 +215,7 @@ fn check_roster(
     if roster.creation_id != manifest.creation_id
         || roster.generation != manifest.generation
         || roster.revision < manifest.roster_revision
-        || roster.streams.iter().any(|stream| stream.signer != owner)
+        || !roster.streams.iter().any(|stream| stream.signer == owner)
     {
         return Err("direct R2 snapshot and signed owner stream registry disagree".into());
     }

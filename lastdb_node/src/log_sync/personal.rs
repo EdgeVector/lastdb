@@ -95,6 +95,7 @@ mod restore;
 mod shared_send;
 mod snapshot;
 mod snapshot_disk_codec;
+mod snapshot_due;
 mod snapshot_entry;
 mod snapshot_erase;
 mod snapshot_fetch;

@@ -229,6 +229,8 @@ impl DevGenesisJournal {
 
         let journal = root.join("direct-r2-bundle.json");
         let cursor_file = root.join("direct-r2-progress.json");
+        let owner_locator = writer.owner_locator().to_owned();
+        let read_key = *crate::host::owned::content_encryption_key(&seed, id)?;
         let turn = OwnerTurn {
             database_id: id,
             read: &reader,
@@ -236,6 +238,9 @@ impl DevGenesisJournal {
             attachment_relay: relay,
             journal: &journal,
             cursor_file: &cursor_file,
+            owner: &owner_locator,
+            read_key: &read_key,
+            shared: false,
         };
         let fresh_file = confirm_first(&turn, host, &roster, &file, root).await?;
         Ok(fresh_snapshot && fresh_file)

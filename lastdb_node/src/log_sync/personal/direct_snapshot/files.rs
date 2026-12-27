@@ -77,77 +77,8 @@ impl SnapshotScope<'_> {
         selected: &SelectedSnapshot,
         data: &Path,
     ) -> Result<(), String> {
-        let manifest = &selected.manifest;
-        if manifest.creation_id != owned.creation_id {
-            return Err("direct R2 staging was requested for another database creation".into());
-        }
-        validate_native(manifest)?;
-        let total = manifest.files.iter().try_fold(0u64, |sum, file| {
-            max_bytes(file)?;
-            sum.checked_add(file.bytes)
-                .ok_or("direct R2 snapshot bytes overflow".to_owned())
-        })?;
-        if data
-            .ancestors()
-            .find(|folder| folder.exists())
-            .and_then(|folder| rustix::fs::statvfs(folder).ok())
-            .is_some_and(|stats| stats.f_bavail.saturating_mul(stats.f_frsize) < total)
-        {
-            return Err("not enough free space to stage the direct R2 snapshot".into());
-        }
-        native::reserve_destination(data).map_err(|error| error.to_string())?;
-        if let Err(error) = self
-            .install_files(reader, &owned.database_id, manifest, data)
-            .await
-        {
-            let _ = native::remove_tree(data);
-            return Err(error);
-        }
-        Ok(())
-    }
-
-    async fn install_files(
-        &self,
-        reader: &DirectRead,
-        id: &str,
-        manifest: &DirectSnapshotManifest,
-        data: &Path,
-    ) -> Result<(), String> {
-        let key = db_key(self.seed, id)?;
-        native::create_layout(data).map_err(|error| error.to_string())?;
-        for file in manifest
-            .files
-            .iter()
-            .filter(|file| native::is_native(&file.path))
-        {
-            let path = self.file_path(id, &manifest.generation, &key, file)?;
-            let max = max_bytes(file)? + SEALED_OVERHEAD_ALLOWANCE;
-            let crate::log_sync::direct_r2::Fetch::Found(raw) = reader.get(&path, max).await?
-            else {
-                return Err("direct R2 snapshot is missing a signed file dependency".into());
-            };
-            let plain = open_object(&path, &key, &raw.bytes).map_err(|error| error.to_string())?;
-            verify_plain(file, &plain)?;
-            if file.path == disk_format::layout::LAYOUT_FILE
-                && !matches!(
-                    disk_format::snapshot::read_layout(&plain),
-                    disk_format::snapshot::Layout::Known
-                )
-            {
-                return Err("direct R2 snapshot has an unknown or damaged native layout".into());
-            }
-            let mut target = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(disk_format::layout::PRIVATE_FILE_MODE)
-                .open(data.join(&file.path))
-                .map_err(|error| error.to_string())?;
-            target
-                .write_all(&plain)
-                .and_then(|()| target.sync_all())
-                .map_err(|error| error.to_string())?;
-        }
-        native::sync_layout(data).map_err(|error| error.to_string())
+        let key = db_key(self.seed, &owned.database_id)?;
+        stage_with_key(reader, &self.locator, &key, owned, selected, data).await
     }
 
     fn file_path(
@@ -157,13 +88,99 @@ impl SnapshotScope<'_> {
         key: &[u8; 32],
         file: &SnapshotFileEntry,
     ) -> Result<ObjectKey, String> {
-        let digest =
-            decode_hex32(&file.blob_id).ok_or("invalid direct R2 snapshot file checksum")?;
-        ObjectKey::snapshot_file(
-            &self.locator,
-            id,
-            generation,
-            &snapshot_file_id(key, &digest),
-        )
+        file_path(&self.locator, id, generation, key, file)
     }
+}
+
+/// Stage a verified snapshot using an explicit owner locator and content key.
+///
+/// Used by accepted shares that read under a foreign owner prefix.
+pub(in crate::log_sync) async fn stage_with_key(
+    reader: &DirectRead,
+    locator: &str,
+    key: &[u8; 32],
+    owned: &OwnedDatabase,
+    selected: &SelectedSnapshot,
+    data: &Path,
+) -> Result<(), String> {
+    let manifest = &selected.manifest;
+    if manifest.creation_id != owned.creation_id {
+        return Err("direct R2 staging was requested for another database creation".into());
+    }
+    validate_native(manifest)?;
+    let total = manifest.files.iter().try_fold(0u64, |sum, file| {
+        max_bytes(file)?;
+        sum.checked_add(file.bytes)
+            .ok_or("direct R2 snapshot bytes overflow".to_owned())
+    })?;
+    if data
+        .ancestors()
+        .find(|folder| folder.exists())
+        .and_then(|folder| rustix::fs::statvfs(folder).ok())
+        .is_some_and(|stats| stats.f_bavail.saturating_mul(stats.f_frsize) < total)
+    {
+        return Err("not enough free space to stage the direct R2 snapshot".into());
+    }
+    native::reserve_destination(data).map_err(|error| error.to_string())?;
+    if let Err(error) =
+        install_files(reader, locator, key, &owned.database_id, manifest, data).await
+    {
+        let _ = native::remove_tree(data);
+        return Err(error);
+    }
+    Ok(())
+}
+
+async fn install_files(
+    reader: &DirectRead,
+    locator: &str,
+    key: &[u8; 32],
+    id: &str,
+    manifest: &DirectSnapshotManifest,
+    data: &Path,
+) -> Result<(), String> {
+    native::create_layout(data).map_err(|error| error.to_string())?;
+    for file in manifest
+        .files
+        .iter()
+        .filter(|file| native::is_native(&file.path))
+    {
+        let path = file_path(locator, id, &manifest.generation, key, file)?;
+        let max = max_bytes(file)? + SEALED_OVERHEAD_ALLOWANCE;
+        let crate::log_sync::direct_r2::Fetch::Found(raw) = reader.get(&path, max).await? else {
+            return Err("direct R2 snapshot is missing a signed file dependency".into());
+        };
+        let plain = open_object(&path, key, &raw.bytes).map_err(|error| error.to_string())?;
+        verify_plain(file, &plain)?;
+        if file.path == disk_format::layout::LAYOUT_FILE
+            && !matches!(
+                disk_format::snapshot::read_layout(&plain),
+                disk_format::snapshot::Layout::Known
+            )
+        {
+            return Err("direct R2 snapshot has an unknown or damaged native layout".into());
+        }
+        let mut target = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(disk_format::layout::PRIVATE_FILE_MODE)
+            .open(data.join(&file.path))
+            .map_err(|error| error.to_string())?;
+        target
+            .write_all(&plain)
+            .and_then(|()| target.sync_all())
+            .map_err(|error| error.to_string())?;
+    }
+    native::sync_layout(data).map_err(|error| error.to_string())
+}
+
+fn file_path(
+    locator: &str,
+    id: &str,
+    generation: &str,
+    key: &[u8; 32],
+    file: &SnapshotFileEntry,
+) -> Result<ObjectKey, String> {
+    let digest = decode_hex32(&file.blob_id).ok_or("invalid direct R2 snapshot file checksum")?;
+    ObjectKey::snapshot_file(locator, id, generation, &snapshot_file_id(key, &digest))
 }

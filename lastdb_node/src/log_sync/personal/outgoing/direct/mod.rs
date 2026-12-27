@@ -19,6 +19,8 @@ pub(in crate::log_sync::personal) struct DirectUpload<'a> {
     pub(in crate::log_sync::personal) read_key: &'a [u8; 32],
     /// Enrolled DEV relay that serves the ordinary B2 `blob/put` attachment route.
     pub(in crate::log_sync::personal) attachment_relay: &'a str,
+    /// Submit members publish under the proposal object prefix.
+    pub(in crate::log_sync::personal) proposals: bool,
 }
 
 impl DirectUpload<'_> {
@@ -33,10 +35,13 @@ impl DirectUpload<'_> {
             ctx,
             cursor,
             local.seq,
-            self.journal,
-            self.owner,
-            self.generation,
-            self.read_key,
+            &StageTarget {
+                journal: self.journal,
+                owner: self.owner,
+                generation: self.generation,
+                read_key: self.read_key,
+                proposals: self.proposals,
+            },
         )
         .await?
         else {
@@ -68,11 +73,20 @@ impl DirectUpload<'_> {
         // prior attempt put those files before confirming, so do not rebuild from spool.
         attach::publish_bundle_files(ctx, self.attachment_relay, &prepared, local.seq == through)
             .await?;
-        let target = WriteTarget::Bundle {
-            database_id: ctx.database_id.clone(),
-            generation: self.generation.to_owned(),
-            stream: cursor.stream.to_hex(),
-            bundle_index: cursor.next_bundle_index,
+        let target = if self.proposals {
+            WriteTarget::Proposal {
+                database_id: ctx.database_id.clone(),
+                generation: self.generation.to_owned(),
+                stream: cursor.stream.to_hex(),
+                bundle_index: cursor.next_bundle_index,
+            }
+        } else {
+            WriteTarget::Bundle {
+                database_id: ctx.database_id.clone(),
+                generation: self.generation.to_owned(),
+                stream: cursor.stream.to_hex(),
+                bundle_index: cursor.next_bundle_index,
+            }
         };
         // Pending and clone-conflict preserve the outbox; only a receipt advances local state.
         self.writer
@@ -86,39 +100,67 @@ impl DirectUpload<'_> {
     }
 }
 
+/// Durable staging inputs for one bundle or proposal file.
+pub(in crate::log_sync::personal) struct StageTarget<'a> {
+    pub(in crate::log_sync::personal) journal: &'a Path,
+    pub(in crate::log_sync::personal) owner: &'a str,
+    pub(in crate::log_sync::personal) generation: &'a str,
+    pub(in crate::log_sync::personal) read_key: &'a [u8; 32],
+    pub(in crate::log_sync::personal) proposals: bool,
+}
+
 // One staging path for the live DEV writer and the offline fixture. No confirmation here.
 pub(in crate::log_sync::personal) async fn stage_next(
     ctx: &Ctx<'_>,
     cursor: BundleCursor,
     local_seq: u64,
-    journal: &Path,
-    owner: &str,
-    generation: &str,
-    read_key: &[u8; 32],
+    target: &StageTarget<'_>,
 ) -> Result<Option<PreparedBundle>, String> {
-    if ctx.node_hex != ctx.owner_hex
-        || cursor.database != ctx.database
+    if cursor.database != ctx.database
         || cursor.signer != ctx.identity.signer
         || cursor.stream != ctx.identity.stream
     {
-        return Err("direct R2 upload requires the configured owner stream".into());
+        return Err("direct R2 upload requires this device's enrolled stream".into());
     }
 
-    let prepared =
-        if let Some(held) = PendingBundle::resume(journal, owner, generation, read_key, cursor)? {
-            held
-        } else {
-            if local_seq.checked_add(1) != Some(cursor.next_mutation_seq) {
-                return Err(
-                    "the direct R2 file cursor does not follow the native upload position".into(),
-                );
-            }
-            let Some(batch) = next_batch(ctx, &[]).await.map_err(|(error, _)| error)? else {
-                return Ok(None);
-            };
-            let entries: Vec<_> = batch.entries.iter().collect();
-            PendingBundle::stage(journal, owner, generation, read_key, cursor, &entries)?
+    let prepared = if let Some(held) = PendingBundle::resume(
+        target.journal,
+        target.owner,
+        target.generation,
+        target.read_key,
+        cursor,
+    )? {
+        held
+    } else {
+        if local_seq.checked_add(1) != Some(cursor.next_mutation_seq) {
+            return Err(
+                "the direct R2 file cursor does not follow the native upload position".into(),
+            );
+        }
+        let Some(batch) = next_batch(ctx, &[]).await.map_err(|(error, _)| error)? else {
+            return Ok(None);
         };
+        let entries: Vec<_> = batch.entries.iter().collect();
+        if target.proposals {
+            PendingBundle::stage_proposal(
+                target.journal,
+                target.owner,
+                target.generation,
+                target.read_key,
+                cursor,
+                &entries,
+            )?
+        } else {
+            PendingBundle::stage(
+                target.journal,
+                target.owner,
+                target.generation,
+                target.read_key,
+                cursor,
+                &entries,
+            )?
+        }
+    };
     Ok(Some(prepared))
 }
 
