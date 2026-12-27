@@ -10,7 +10,9 @@ use lastdb_cloud_api::scalar::AccountId;
 use mutation_log::DatabaseId;
 
 use super::tail::{self, DevRestoredTail};
-use super::{adopt, progress_of, verify_identity_file, DevRestoredBase, SnapshotScope};
+use super::{
+    adopt, progress_of, verify_identity_file, DevRestoredBase, SelectedSnapshot, SnapshotScope,
+};
 use crate::host::{owned, Host};
 use crate::log_sync::direct_r2::{dev_read_origin, DirectRead, NavigationCache};
 use crate::log_sync::personal::restore;
@@ -57,33 +59,7 @@ pub async fn restore_dev_owner(
         .map(|row| row.database_id.clone())
         .collect();
     owned::register_for_restore(home, seed, &ids, &BTreeMap::new())?;
-    let mut staged = Vec::new();
-    for owned_db in &inventory.databases {
-        let selected = scope
-            .select(&reader, owned_db, None)
-            .await?
-            .ok_or("owned DEV database has no verified direct R2 snapshot")?;
-        let started = Instant::now();
-        scope
-            .stage(
-                &reader,
-                owned_db,
-                &selected,
-                &owned::Tables::data_dir(home, &owned_db.database_id),
-            )
-            .await?;
-        let snapshot = CloudRestoredSnapshot {
-            seq: selected.latest.revision,
-            files: selected.manifest.files.len() as u64,
-            bytes: selected.manifest.files.iter().try_fold(0u64, |sum, file| {
-                sum.checked_add(file.bytes)
-                    .ok_or("direct R2 snapshot size overflow")
-            })?,
-            streams: selected.manifest.cursors.len() as u64,
-            download_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        };
-        staged.push((owned_db.clone(), selected, snapshot));
-    }
+    let staged = stage_owned_snapshots(home, &reader, &scope, &inventory.databases).await?;
     let host = Host::boot_for_restore(home).await?;
     let mut adopted = Vec::new();
     for (owned_db, selected, snapshot) in &staged {
@@ -129,6 +105,42 @@ pub async fn restore_dev_owner(
         persist_progress(home, seed, &tail.base)?;
     }
     Ok((tails, reports))
+}
+
+async fn stage_owned_snapshots(
+    home: &Path,
+    reader: &DirectRead,
+    scope: &SnapshotScope<'_>,
+    databases: &[OwnedDatabase],
+) -> Result<Vec<(OwnedDatabase, SelectedSnapshot, CloudRestoredSnapshot)>, String> {
+    let mut staged = Vec::new();
+    for owned_db in databases {
+        let selected = scope
+            .select(reader, owned_db, None)
+            .await?
+            .ok_or("owned DEV database has no verified direct R2 snapshot")?;
+        let started = Instant::now();
+        scope
+            .stage(
+                reader,
+                owned_db,
+                &selected,
+                &owned::Tables::data_dir(home, &owned_db.database_id),
+            )
+            .await?;
+        let snapshot = CloudRestoredSnapshot {
+            seq: selected.latest.revision,
+            files: selected.manifest.files.len() as u64,
+            bytes: selected.manifest.files.iter().try_fold(0u64, |sum, file| {
+                sum.checked_add(file.bytes)
+                    .ok_or("direct R2 snapshot size overflow")
+            })?,
+            streams: selected.manifest.cursors.len() as u64,
+            download_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        };
+        staged.push((owned_db.clone(), selected, snapshot));
+    }
+    Ok(staged)
 }
 
 fn persist_progress(home: &Path, seed: &[u8; 32], base: &DevRestoredBase) -> Result<(), String> {
