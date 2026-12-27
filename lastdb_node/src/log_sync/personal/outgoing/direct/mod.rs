@@ -64,7 +64,10 @@ impl DirectUpload<'_> {
             return Err("native head disagrees with the confirmed direct R2 file".into());
         }
         // Attachments stay on B2. Put them through the enrolled relay before the R2 bundle.
-        attach::publish_bundle_files(ctx, self.attachment_relay, &prepared).await?;
+        // When local.seq == through, confirm_admitted already retired the spool; the
+        // prior attempt put those files before confirming, so do not rebuild from spool.
+        attach::publish_bundle_files(ctx, self.attachment_relay, &prepared, local.seq == through)
+            .await?;
         let target = WriteTarget::Bundle {
             database_id: ctx.database_id.clone(),
             generation: self.generation.to_owned(),

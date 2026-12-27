@@ -11,12 +11,14 @@ use crate::log_sync::send::{self, UploadFile};
 
 /// Put every sealed file named by `prepared` onto B2 through the explicit relay.
 ///
-/// The spool still holds those files until the direct bundle is confirmed, so a
-/// resume can rebuild the same batch and repeat an idempotent put.
+/// The spool still holds those files until [`super::confirm_admitted`] retires them.
+/// A resume with `spool_retired` means that confirmation already happened (and the
+/// prior attempt put these attachments first), so rebuild is skipped.
 pub(super) async fn publish_bundle_files(
     ctx: &Ctx<'_>,
     relay: &str,
     prepared: &PreparedBundle,
+    spool_retired: bool,
 ) -> Result<(), String> {
     if !prepared
         .decoded
@@ -24,6 +26,9 @@ pub(super) async fn publish_bundle_files(
         .iter()
         .any(|entry| matches!(entry, SignedEntry::Data { body, .. } if body.file.is_some()))
     {
+        return Ok(());
+    }
+    if spool_retired {
         return Ok(());
     }
     let client = RelayClient::for_host(ctx.host, relay)?;
