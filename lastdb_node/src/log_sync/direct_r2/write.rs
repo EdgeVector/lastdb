@@ -140,6 +140,11 @@ impl DirectWriter {
         if self.proof.is_some() {
             return self.put_proof(&begin, scope, bytes, &digest).await;
         }
+        // Owner inventory is the one mutable object the node may CAS. Streams,
+        // latest and grants stay service-owned after evidence facts.
+        if matches!(begin.target, WriteTarget::Inventory) {
+            return self.put_begin(&begin, scope, bytes, &digest).await;
+        }
         if begin.condition != WriteCondition::CreateOnly || begin.target.is_mutable() {
             return Err("only the service may publish direct R2 directory objects".into());
         }
@@ -191,7 +196,19 @@ impl DirectWriter {
         bytes: &[u8],
         digest: &[u8],
     ) -> Result<WriteOutcome, String> {
-        let proof = self.proof.as_ref().ok_or("missing direct R2 proof scope")?;
+        if self.proof.is_none() {
+            return Err("missing direct R2 proof scope".into());
+        }
+        self.put_begin(begin, scope, bytes, digest).await
+    }
+
+    async fn put_begin(
+        &self,
+        begin: &WriteBegin,
+        scope: &str,
+        bytes: &[u8],
+        digest: &[u8],
+    ) -> Result<WriteOutcome, String> {
         let uploaded = match self.call(WRITE_BEGIN_PATH, scope, begin).await? {
             WriteBeginAnswer::Committed { receipt } => {
                 return Ok(WriteOutcome::Committed(checked_receipt(begin, receipt)?))
@@ -199,7 +216,13 @@ impl DirectWriter {
             WriteBeginAnswer::BundleConflict => return bundle_conflict(begin),
             WriteBeginAnswer::Upload { upload } => {
                 relay_transfer::validate_presigned_url(self.admission.relay.as_str(), &upload.url)?;
-                proof.check(&upload, begin, digest)?;
+                if let Some(proof) = &self.proof {
+                    proof.check(&upload, begin, digest)?;
+                } else {
+                    let url =
+                        Url::parse(&upload.url).map_err(|_| "invalid direct R2 PUT target")?;
+                    qualification::validate_lease(&url, &upload, begin, &STANDARD.encode(digest))?;
+                }
                 let headers = relay_transfer::presigned_headers(&upload.headers, true)?;
                 self.send_put(&upload.url, &headers, bytes).await
             }

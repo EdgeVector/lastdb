@@ -95,7 +95,7 @@ impl OwnedError {
         match self {
             Self::DirectR2 => fixed(
                 ErrorCode::PermissionDenied,
-                "direct R2 supports only the private default database without relay management",
+                "direct R2 does not accept received share databases",
             ),
             Self::InvalidName => fixed(ErrorCode::InvalidRequest, "invalid database name"),
             Self::SelectorInUse => fixed(

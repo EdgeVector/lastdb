@@ -1,16 +1,20 @@
-//! Explicit DEV personal sync. The daemon runs one transport for its home.
+//! Explicit DEV owned-database sync. The daemon runs one transport for its home.
 
 mod driver;
+mod enroll;
 pub(in crate::log_sync) mod facts;
+mod inventory;
 pub(in crate::log_sync) mod lookup;
 mod metadata;
 pub(in crate::log_sync) mod metrics;
 mod navigation;
 mod outbox;
+mod paths;
 mod read;
 mod registration;
 pub(crate) mod service;
 mod startup;
+mod supervisor;
 mod write;
 
 pub use super::personal::direct_snapshot::bootstrap::restore_dev_owner;
@@ -35,6 +39,7 @@ pub use navigation::{verify_floor, Navigation, NavigationCache, RosterUpdate};
 pub(in crate::log_sync) use outbox::persist_new;
 pub use outbox::{PendingBundle, PreparedBundle};
 pub use read::{DirectRead, Downloaded, Fetch};
+pub use supervisor::DevSupervisor;
 pub use write::{DirectWriter, WriteOutcome};
 
 /// Resolve the configured DEV direct R2 read origin from runtime config.

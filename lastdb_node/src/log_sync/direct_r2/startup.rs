@@ -1,6 +1,6 @@
 //! Select the DEV transport before serving requests. The persistent marker
 //! prevents an older or default launch from draining this spool to the relay.
-use super::{persist_new, service, DevDriver};
+use super::{persist_new, service, DevSupervisor};
 use crate::host::{Host, R2_MODE};
 use crate::profile::endpoints::Environment;
 use app_identity_crypto::hex_lower;
@@ -119,12 +119,13 @@ fn mark(home: &Path, database: &str) -> Result<(), String> {
 ///
 /// # Errors
 /// Refuses another owner, a missing recovery cursor, or an existing selection.
-pub fn mark_restored_home(home: &Path, database: &str) -> Result<(), String> {
+pub fn mark_restored_home(home: &Path) -> Result<(), String> {
     require_dev_build()?;
-    if database_id(home)? != database || !home.join("direct-r2-progress.json").is_file() {
+    let personal = database_id(home)?;
+    if !home.join("direct-r2-progress.json").is_file() {
         return Err("restored direct R2 identity or progress missing".into());
     }
-    mark(home, database)
+    mark(home, &personal)
 }
 
 fn connection(home: &Path) -> Result<&'static str, String> {
@@ -183,30 +184,35 @@ pub fn select_home(home: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Publish or resume the initial encrypted snapshot before the first socket write.
+/// Publish or resume encrypted snapshots before the first socket write.
 ///
 /// # Errors
-/// Refuses multiple databases, a shared database, or an incomplete enrollment.
-pub async fn start_node(host: &Host) -> Result<DevDriver, String> {
-    if !host.direct_r2
-        || host.owned.rows().len() != 1
-        || database_id(&host.home)? != host.owned.default_id()
+/// Refuses a missing personal default, a shared default, or incomplete enrollment.
+pub async fn start_node(host: &Host) -> Result<DevSupervisor, String> {
+    if !host.direct_r2 || database_id(&host.home)? != host.owned.default_id() {
+        return Err("direct R2 requires the private default database".into());
+    }
+    if host
+        .owned
+        .rows()
+        .iter()
+        .any(|row| !matches!(row.read_key, crate::host::owned::ReadKey::Derived))
     {
-        return Err("direct R2 requires one private default database".into());
+        return Err("direct R2 refuses received share databases".into());
     }
     service::prepare(host, connection(&host.home)?).await
 }
 
-/// Run the selected device writer until shutdown.
+/// Run the selected device writers until shutdown.
 ///
 /// # Errors
 /// Propagates a terminal sync error. The spool remains on disk.
 pub async fn run_node(
     host: Arc<Host>,
     stop: Arc<AtomicBool>,
-    driver: DevDriver,
+    supervisor: DevSupervisor,
 ) -> Result<(), String> {
-    service::serve(host, stop, driver).await
+    service::serve(host, stop, supervisor).await
 }
 
 pub(in crate::log_sync) async fn flush(host: &Host) -> Result<(), String> {

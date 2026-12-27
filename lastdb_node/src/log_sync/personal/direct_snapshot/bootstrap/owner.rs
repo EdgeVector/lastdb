@@ -1,23 +1,23 @@
-//! Restore a personal database when the original writer and its journals are gone.
+//! Restore every owned database listed in the signed owner inventory.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use cloud_log_storage::{owner_locator, LatestSnapshot, SnapshotCursor};
-use lastdb_api::cli::cloud::CloudRestoredDatabase;
+use cloud_log_storage::{owner_locator, LatestSnapshot, OwnedDatabase, SnapshotCursor};
+use lastdb_api::cli::cloud::{CloudRestoredDatabase, CloudRestoredSnapshot};
 use lastdb_cloud_api::scalar::AccountId;
 use mutation_log::DatabaseId;
 
 use super::tail::{self, DevRestoredTail};
-use super::{install, DevRestorePermit, DevRestoredBase, SnapshotScope};
+use super::{adopt, progress_of, verify_identity_file, DevRestoredBase, SnapshotScope};
 use crate::host::{owned, Host};
 use crate::log_sync::direct_r2::{dev_read_origin, DirectRead, NavigationCache};
-use crate::profile::endpoints::Environment;
+use crate::log_sync::personal::restore;
 
-/// Read the one private DEV database derived from the phrase. The caller must
-/// own the lock on a fresh, unpublished home containing the matching identity.
-/// Persist the returned progress before publishing that home.
+/// Read every private DEV database listed in the owner inventory. The caller
+/// must own the lock on a fresh, unpublished home containing the matching identity.
+/// Persist each returned progress before publishing that home.
 ///
 /// # Errors
 /// Rejects unverified identity or metadata, unusable data, deferred replay,
@@ -26,40 +26,123 @@ pub async fn restore_dev_owner(
     home: &Path,
     seed: &[u8; 32],
     account: AccountId,
-) -> Result<(DevRestoredTail, CloudRestoredDatabase), String> {
+) -> Result<(Vec<DevRestoredTail>, Vec<CloudRestoredDatabase>), String> {
     let scope = SnapshotScope::from_seed(seed);
-    let id = crate::personal_identity::database_id(seed);
-    let database = DatabaseId::from_hex(&id).map_err(|_| "invalid personal database id")?;
+    let personal = crate::personal_identity::database_id(seed);
     let read_origin = dev_read_origin()?;
-    let permit = DevRestorePermit::new(
-        Environment::Dev,
-        account,
-        scope.owner(),
-        &owner_locator(seed),
-        database,
-        &read_origin,
-    )?;
-    let (mut base, latest, snapshot) = install(home, &scope, &permit, true).await?;
-    let reader = permit.reader()?;
+    DirectRead::new(&read_origin)?;
+    if portable_formats::recovery::account_id(scope.owner().as_bytes()) != account.as_str() {
+        return Err("invalid disposable DEV direct R2 restore scope".into());
+    }
+    let reader = DirectRead::new(&read_origin)?;
+    let inventory = scope
+        .discover(&reader)
+        .await?
+        .ok_or("direct R2 owner inventory is missing")?;
+    if inventory.databases.is_empty() || scope.directory.get() != Some(&true) {
+        return Err("direct R2 DEV restore requires a service directory inventory".into());
+    }
+    if !inventory
+        .databases
+        .iter()
+        .any(|row| row.database_id == personal)
+    {
+        return Err("direct R2 inventory omits the private default database".into());
+    }
+    restore::require_fresh(home)?;
+    verify_identity_file(home, seed)?;
+    let ids: Vec<String> = inventory
+        .databases
+        .iter()
+        .map(|row| row.database_id.clone())
+        .collect();
+    owned::register_for_restore(home, seed, &ids, &BTreeMap::new())?;
+    let mut staged = Vec::new();
+    for owned_db in &inventory.databases {
+        let selected = scope
+            .select(&reader, owned_db, None)
+            .await?
+            .ok_or("owned DEV database has no verified direct R2 snapshot")?;
+        let started = Instant::now();
+        scope
+            .stage(
+                &reader,
+                owned_db,
+                &selected,
+                &owned::Tables::data_dir(home, &owned_db.database_id),
+            )
+            .await?;
+        let snapshot = CloudRestoredSnapshot {
+            seq: selected.latest.revision,
+            files: selected.manifest.files.len() as u64,
+            bytes: selected.manifest.files.iter().try_fold(0u64, |sum, file| {
+                sum.checked_add(file.bytes)
+                    .ok_or("direct R2 snapshot size overflow")
+            })?,
+            streams: selected.manifest.cursors.len() as u64,
+            download_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        };
+        staged.push((owned_db.clone(), selected, snapshot));
+    }
     let host = Host::boot_for_restore(home).await?;
-    let result = discover(&host, &mut base, &reader, seed).await;
+    let mut adopted = Vec::new();
+    for (owned_db, selected, snapshot) in &staged {
+        adopt(&host, &scope, owned_db, selected).await?;
+        adopted.push((
+            DevRestoredBase {
+                database: DatabaseId::from_hex(&owned_db.database_id)
+                    .map_err(|_| "invalid direct R2 database id")?,
+                snapshot_revision: selected.latest.revision,
+                progress: progress_of(selected)?,
+                roster: selected.roster.clone(),
+            },
+            selected.latest.clone(),
+            snapshot.clone(),
+        ));
+    }
     let closed = host.shutdown_databases().await;
-    let counts = result?;
     closed?;
-    confirm_metadata(home, &base, &latest, &reader, &scope).await?;
-    let report = CloudRestoredDatabase {
-        database: id,
-        devices: base.roster.streams.len() as u64,
-        through: counts.through,
-        replayed: counts.entries,
-        snapshot: Some(snapshot),
+    let mut tails = Vec::new();
+    let mut reports = Vec::new();
+    for (mut base, latest, snapshot) in adopted {
+        let host = Host::boot_for_restore(home).await?;
+        let result = discover(&host, &mut base, &reader, seed).await;
+        let closed = host.shutdown_databases().await;
+        let counts = result?;
+        closed?;
+        confirm_one(home, &base, &latest, &reader, &scope, &inventory.databases).await?;
+        reports.push(CloudRestoredDatabase {
+            database: base.database.to_hex(),
+            devices: base.roster.streams.len() as u64,
+            through: counts.through,
+            replayed: counts.entries,
+            snapshot: Some(snapshot),
+        });
+        tails.push(DevRestoredTail {
+            base,
+            applied_files: counts.files,
+            requests: counts.requests,
+        });
+    }
+    confirm_inventory(&reader, &scope, &inventory.databases).await?;
+    for tail in &tails {
+        persist_progress(home, seed, &tail.base)?;
+    }
+    Ok((tails, reports))
+}
+
+fn persist_progress(home: &Path, seed: &[u8; 32], base: &DevRestoredBase) -> Result<(), String> {
+    let personal = crate::personal_identity::database_id(seed);
+    let id = base.database.to_hex();
+    let path = if id == personal {
+        home.join("direct-r2-progress.json")
+    } else {
+        let dir = home.join("direct-r2").join(&id);
+        std::fs::create_dir_all(&dir)
+            .map_err(|_| "cannot create direct R2 restore journal directory")?;
+        dir.join("progress.json")
     };
-    let restored = DevRestoredTail {
-        base,
-        applied_files: counts.files,
-        requests: counts.requests,
-    };
-    Ok((restored, report))
+    base.progress.persist(&path)
 }
 
 #[derive(Default)]
@@ -70,8 +153,6 @@ struct Counts {
     requests: u64,
 }
 
-// A missing key ends just this stream for the round. Only a whole round
-// of uncached misses can end discovery. Never probe past a missing index.
 async fn discover(
     host: &Host,
     base: &mut DevRestoredBase,
@@ -90,8 +171,6 @@ async fn discover(
     let mut counts = Counts::default();
     let mut stalled = false;
     let mut blocked = BTreeMap::new();
-    // Each GET has a separate timeout. A continuously advancing writer
-    // must not keep a restore running forever without a terminal boundary.
     let deadline = Instant::now() + Duration::from_secs(600);
     loop {
         let before = counts.files;
@@ -148,32 +227,36 @@ async fn discover(
     Ok(counts)
 }
 
-async fn confirm_metadata(
+async fn confirm_one(
     home: &Path,
     base: &DevRestoredBase,
     latest: &LatestSnapshot,
     reader: &DirectRead,
     scope: &SnapshotScope<'_>,
+    inventory: &[OwnedDatabase],
 ) -> Result<(), String> {
-    let inventory = scope
-        .discover(reader)
-        .await?
-        .ok_or("direct R2 inventory disappeared")?;
     let id = base.database.to_hex();
-    if !matches!(inventory.databases.as_slice(), [entry] if entry.database_id == id
-        && entry.creation_id == base.progress.creation_id)
+    if !inventory
+        .iter()
+        .any(|row| row.database_id == id && row.creation_id == base.progress.creation_id)
     {
-        return Err("direct R2 inventory changed during recovery".into());
+        return Err("direct R2 inventory lost a restored database".into());
     }
     let key = owned::content_encryption_key(scope.seed, &id)?;
+    let personal = crate::personal_identity::database_id(scope.seed);
+    let cursor = if id == personal {
+        home.join("direct-r2-progress.json")
+    } else {
+        home.join("direct-r2").join(&id).join("progress.json")
+    };
     let mut cache = NavigationCache::new(
-        scope.locator.clone(),
+        owner_locator(scope.seed),
         id,
         base.progress.creation_id.clone(),
         base.progress.generation.clone(),
         Duration::ZERO,
     )
-    .with_floor(&home.join("direct-r2-progress.json"));
+    .with_floor(&cursor);
     cache
         .refresh(reader, &key, &scope.signer.verifying_key(), true)
         .await?;
@@ -183,6 +266,21 @@ async fn confirm_metadata(
         || verified.roster != base.roster
     {
         return Err("direct R2 snapshot or roster changed during recovery".into());
+    }
+    Ok(())
+}
+
+async fn confirm_inventory(
+    reader: &DirectRead,
+    scope: &SnapshotScope<'_>,
+    expected: &[OwnedDatabase],
+) -> Result<(), String> {
+    let inventory = scope
+        .discover(reader)
+        .await?
+        .ok_or("direct R2 inventory disappeared")?;
+    if inventory.databases != expected {
+        return Err("direct R2 inventory changed during recovery".into());
     }
     Ok(())
 }

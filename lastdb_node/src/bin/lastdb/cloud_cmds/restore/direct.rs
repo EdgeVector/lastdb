@@ -49,28 +49,27 @@ pub(super) fn run(source: Option<&Path>, args: &BackupRestoreArgs) -> Result<(),
             return Err("the source home does not match the recovered DEV account".into());
         }
     }
-    let report = signed_restore_worker(|| async {
+    let reports = signed_restore_worker(|| async {
         let staged = StagedHome::create(parent, &seed)?;
         let _lock = lastdb_node::host::lock_home(&staged.path)?;
-        let (restored, report) = restore_dev_owner(&staged.path, &seed, account).await?;
-        restored
-            .base
-            .progress
-            .persist(&staged.path.join("direct-r2-progress.json"))?;
-        mark_restored_home(&staged.path, &report.database)?;
+        let (_restored, reports) = restore_dev_owner(&staged.path, &seed, account).await?;
+        mark_restored_home(&staged.path)?;
         staged.publish(&destination)?;
-        Ok(report)
+        Ok(reports)
     })?;
+    let count = reports.len();
     print_backup(
         &CloudRestoreJson {
-            databases: vec![report],
+            databases: reports,
             peak_memory_bytes: peak_memory_bytes(),
             destination: destination.to_string_lossy().into_owned(),
         },
         args.json,
     )?;
     if !args.json {
-        println!("Restored the private DEV database. Use cloud connect --env dev on the recovered home before starting direct R2 sync.");
+        println!(
+            "Restored {count} owned DEV database(s). Use cloud connect --env dev on the recovered home before starting direct R2 sync."
+        );
     }
     Ok(())
 }

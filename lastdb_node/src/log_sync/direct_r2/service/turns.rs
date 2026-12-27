@@ -1,11 +1,13 @@
-//! One cancellable loop for the enrolled personal database. Local writes
+//! One cancellable loop for every enrolled owned database. Local writes
 //! interrupt idle polling, but only an explicit retry interrupts a refusal.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use super::{DevDriver, Host};
+use super::super::supervisor::DevSupervisor;
 use crate::host::cloud_sync::is_payment_refusal;
+use crate::host::Host;
 use crate::log_sync::{personal, wake};
 use crate::profile::endpoints::Environment;
 
@@ -24,11 +26,15 @@ pub(super) fn connected(host: &Host, relay: &str) -> bool {
             .is_ok_and(|id| saved.expected_account_id.as_ref() == Some(&id))
 }
 
-pub(super) async fn run(host: &Host, stop: &AtomicBool, driver: DevDriver) -> Result<(), String> {
+pub(in crate::log_sync::direct_r2) async fn run(
+    host: &Host,
+    stop: &AtomicBool,
+    supervisor: DevSupervisor,
+) -> Result<(), String> {
     tokio::select! {
         biased;
         () = stopped(stop) => Ok(()),
-        result = work(host, driver) => result,
+        result = work(host, supervisor) => result,
     }
 }
 
@@ -41,8 +47,7 @@ async fn stopped(stop: &AtomicBool) {
     }
 }
 
-async fn work(host: &Host, mut driver: DevDriver) -> Result<(), String> {
-    let id = host.owned.default_id();
+async fn work(host: &Host, mut supervisor: DevSupervisor) -> Result<(), String> {
     let mut deadline = Instant::now();
     let mut retry = None;
     loop {
@@ -52,59 +57,92 @@ async fn work(host: &Host, mut driver: DevDriver) -> Result<(), String> {
             retry = None;
             continue;
         }
-        let (local, reset) = match wake::consume_wake(&host.home) {
-            wake::Wake::Explicit => (false, true),
-            wake::Wake::Databases { work, reset } => (work.contains(id), reset.contains(id)),
-            wake::Wake::None => (false, false),
+        let (local, reset, all) = match wake::consume_wake(&host.home) {
+            wake::Wake::Explicit => (HashSet::new(), HashSet::new(), true),
+            wake::Wake::Databases { work, reset } => (work, reset, false),
+            wake::Wake::None => (HashSet::new(), HashSet::new(), false),
         };
+        let ids = supervisor.ids();
+        let any_local = all || ids.iter().any(|id| local.contains(id));
+        let any_reset = all || !reset.is_empty();
         let wait = deadline.saturating_duration_since(Instant::now());
-        if !wait.is_zero() && !reset && (!local || retry.is_some()) {
-            if local {
-                let (head, acked) = position(host, id)?;
-                host.cloud_sync.refresh_upload_queue(id, head, acked);
+        if !wait.is_zero() && !any_reset && (!any_local || retry.is_some()) {
+            for id in &ids {
+                if local.contains(id) {
+                    let (head, acked) = position(host, id)?;
+                    host.cloud_sync.refresh_upload_queue(id, head, acked);
+                }
             }
             wake::pause_unless_wake(&host.home, wait).await;
             continue;
         }
-        let result = if connected(host, driver.relay()) {
-            driver.step(host, reset).await
+        supervisor.sync_owned(host).await?;
+        let wait = if connected(host, supervisor.relay()) {
+            run_round(host, &mut supervisor, &local, &reset, all, &mut retry).await?
         } else {
-            Err(DISCONNECTED.to_owned())
-        };
-        let (head, acked) = position(host, id)?;
-        let wait = match result {
-            Ok(step) if step.clone_conflict => {
-                report_error(host, id, head, acked, CONFLICT);
-                return Err(CONFLICT.into());
-            }
-            Ok(step) => {
-                retry = None;
-                host.cloud_sync.clear_turn_error();
-                host.cloud_sync
-                    .record_upload(id, head, acked, None, None, true);
-                let (tip, blocked) = driver.download_status();
-                let held =
-                    blocked.then(|| "Direct R2 replay is waiting at a verified file".to_owned());
-                host.cloud_sync
-                    .record_download(id, Some(tip), held.clone(), true);
-                host.cloud_sync.record_turn(id, held, true);
-                step.wait
-            }
-            Err(error) => {
-                let (reason, wait) = refusal(&error, retry);
-                report_error(host, id, head, acked, &reason);
-                retry = Some(wait);
-                wait
-            }
+            let id = supervisor.ids().into_iter().next().unwrap_or_default();
+            let (head, acked) = if id.is_empty() {
+                (0, 0)
+            } else {
+                position(host, &id)?
+            };
+            report_error(host, &id, head, acked, DISCONNECTED);
+            retry = Some(HOLD);
+            HOLD
         };
         let wait = host
             .cloud_sync
-            .recheck_billing(driver.relay())
+            .recheck_billing(supervisor.relay())
             .await
             .map_or(wait, |until| until.min(wait));
         deadline = Instant::now() + wait;
         wake::pause_unless_wake(&host.home, wait).await;
     }
+}
+
+async fn run_round(
+    host: &Host,
+    supervisor: &mut DevSupervisor,
+    local: &HashSet<String>,
+    reset: &HashSet<String>,
+    all: bool,
+    retry: &mut Option<Duration>,
+) -> Result<Duration, String> {
+    let mut soonest = Duration::from_secs(10 * 60);
+    for id in supervisor.ids() {
+        let wake_db = all || local.contains(&id) || reset.contains(&id);
+        let result = supervisor.step_one(host, &id, wake_db).await;
+        let (head, acked) = position(host, &id)?;
+        match result {
+            Ok(step) if step.clone_conflict => {
+                report_error(host, &id, head, acked, CONFLICT);
+                return Err(CONFLICT.into());
+            }
+            Ok(step) => {
+                *retry = None;
+                host.cloud_sync.clear_turn_error();
+                host.cloud_sync
+                    .record_upload(&id, head, acked, None, None, true);
+                let (tip, blocked) = supervisor
+                    .get_mut(&id)
+                    .ok_or("direct R2 database left during turn")?
+                    .download_status();
+                let held =
+                    blocked.then(|| "Direct R2 replay is waiting at a verified file".to_owned());
+                host.cloud_sync
+                    .record_download(&id, Some(tip), held.clone(), true);
+                host.cloud_sync.record_turn(&id, held, true);
+                soonest = soonest.min(step.wait);
+            }
+            Err(error) => {
+                let (reason, wait) = refusal(&error, *retry);
+                report_error(host, &id, head, acked, &reason);
+                *retry = Some(wait);
+                return Ok(wait);
+            }
+        }
+    }
+    Ok(soonest)
 }
 
 fn position(host: &Host, id: &str) -> Result<(u64, u64), String> {

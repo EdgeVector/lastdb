@@ -46,7 +46,10 @@ impl Tables {
         args: CreateArgs<'_>,
         mint_birth: impl FnOnce(&str, [u8; 32]) -> Result<(), String>,
     ) -> Result<Entry, OwnedError> {
-        host.require_relay_database_management()?;
+        // Direct-R2 may create additional owned databases; joining a share stays relay-only.
+        if !host.direct_r2 {
+            host.require_relay_database_management()?;
+        }
         validate_create(args.name)?;
         let (id, birth) = self.resolve_source(&args, &host.keypair)?;
         let entry = Entry {

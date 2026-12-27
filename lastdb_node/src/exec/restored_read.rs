@@ -33,6 +33,16 @@ fn check(home: &Path) -> Result<String, String> {
     Ok(database)
 }
 
+fn owned_restored(node: &Host, personal: &str) -> bool {
+    node.direct_r2
+        && node.owned.default_id() == personal
+        && node
+            .owned
+            .rows()
+            .iter()
+            .all(|row| matches!(row.read_key, crate::host::owned::ReadKey::Derived))
+}
+
 /// Run the same read implementation as the owner socket on a restored home.
 ///
 /// # Errors
@@ -46,12 +56,11 @@ pub async fn read(home: &Path, request: ReadRequest) -> Result<ReadReply, String
     let _lock = host::lock_home(home)?;
     let database = check(home)?;
     let node = Host::boot(home).await?;
-    let result =
-        if node.direct_r2 && node.owned.rows().len() == 1 && node.owned.default_id() == database {
-            super::app_api::restored(&node, request).await
-        } else {
-            Err("unexpected restored database".into())
-        };
+    let result = if owned_restored(&node, &database) {
+        super::app_api::restored(&node, request).await
+    } else {
+        Err("unexpected restored database".into())
+    };
     node.shutdown_databases().await?;
     result
 }

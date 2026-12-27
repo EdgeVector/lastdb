@@ -145,8 +145,15 @@ fn link_relay(host: &Host, database: &Database) -> Result<String, IssueError> {
 
 /// The relay this node uses for `database`: its own relay for a database its seed derives;
 /// for a received one, the relay its registry row keeps, else the one its link names.
+/// Direct-R2 homes name the enrolled DEV admission origin (attachments + signing).
 fn database_relay(host: &Host, database: &Database) -> Option<String> {
     if matches!(database.keys, KeySource::SeedAndId) {
+        if host.direct_r2 {
+            return crate::cloud::load_verified_cloud_credentials(&host.home)
+                .ok()
+                .flatten()
+                .map(|creds| creds.api_url.trim_end_matches('/').to_owned());
+        }
         return host.relay_base_url();
     }
     if let Some(url) = host
@@ -174,12 +181,20 @@ pub(crate) fn issue(host: &Host, database: &Database) -> Result<String, IssueErr
         .map_err(|_| IssueError::unavailable("device id is unavailable"))?
         .to_hex();
     let content = content_key(host, database)?;
+    #[cfg(feature = "direct-r2-dev")]
+    let owner_locator = if host.direct_r2 {
+        let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
+        Some(cloud_log_storage::owner_locator(&seed))
+    } else {
+        None
+    };
+    #[cfg(not(feature = "direct-r2-dev"))]
+    let owner_locator = None;
     let link = ShareLink {
         relay,
         database: database.id.clone(),
         owner,
-        // Relay mint path; direct-R2 links set `owner_locator` when that transport is selected.
-        owner_locator: None,
+        owner_locator,
         stream,
         key_epoch: KEY_EPOCH,
         content_key: *content,
