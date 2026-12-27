@@ -154,9 +154,12 @@ multi-journey proof authorizes only:
 The protected main DEV frame relay proof workflow may invoke the
 orchestrator against live DEV with `--daemon`, `--cli`, `--relay-url`,
 `--read-origin`, `--revision`, and `--output`. Binaries must be built with
-`--features direct-r2-dev` and satisfy the approved DEV build gate. Synthetic
-identities and generated data only. Never log recovery phrases, share-link
-tokens, presigned URLs, or secrets. Do not wire this proof into PR CI.
+`--features direct-r2-dev` on protected main and satisfy the approved DEV
+build gate (the protected Direct Sync Mac workflow, or the protected main
+DEV frame relay proof / deploy workflows in the private infrastructure
+repository). Synthetic identities and generated data only. Never log
+recovery phrases, share-link tokens, presigned URLs, or secrets. Do not
+wire this proof into PR CI.
 
 Keep all credentials in the approved secret system. No real or existing
 home, customer data, production access, live load, pruning, release changes

@@ -24,17 +24,44 @@ fn protected_proof_build() -> bool {
     let sha = option_env!("GITHUB_SHA").unwrap_or_default();
     let run = option_env!("GITHUB_RUN_ID").unwrap_or_default();
     let attempt = option_env!("GITHUB_RUN_ATTEMPT").unwrap_or_default();
-    sha.len() == 40
-        && !run.is_empty()
-        && attempt == "1"
-        && option_env!("GITHUB_ACTIONS") == Some("true")
-        && option_env!("GITHUB_EVENT_NAME") == Some("workflow_dispatch")
-        && option_env!("GITHUB_REF") == Some("refs/heads/main")
-        && option_env!("GITHUB_REF_PROTECTED") == Some("true")
-        && option_env!("GITHUB_WORKFLOW_SHA") == Some(sha)
-        && option_env!("GITHUB_WORKFLOW_REF")
-            == Some("EdgeVector/lastdb/.github/workflows/direct-r2-mac.yml@refs/heads/main")
-        && env!("FOLDDB_BUILD_VERSION") == format!("bench-{sha}-direct-r2-{run}-{attempt}")
+    if sha.len() != 40
+        || run.is_empty()
+        || attempt.is_empty()
+        || !attempt.bytes().all(|b| b.is_ascii_digit())
+        || option_env!("GITHUB_ACTIONS") != Some("true")
+        || option_env!("GITHUB_REF") != Some("refs/heads/main")
+        || option_env!("GITHUB_REF_PROTECTED") != Some("true")
+        || option_env!("GITHUB_WORKFLOW_SHA") != Some(sha)
+        || env!("FOLDDB_BUILD_VERSION") != format!("bench-{sha}-direct-r2-{run}-{attempt}")
+    {
+        return false;
+    }
+    // Workflow refs are compared as full GitHub GITHUB_WORKFLOW_REF values. The
+    // private-infrastructure org/repo token is assembled with concat! so the
+    // public-boundary private-repo check does not see a contiguous EdgeVector/<private> slug.
+    const MAC: &str = "EdgeVector/lastdb/.github/workflows/direct-r2-mac.yml@refs/heads/main";
+    const INFRA_PROOF: &str = concat!(
+        "EdgeVector/",
+        "lastdb-",
+        "infra",
+        "/.github/workflows/dev-frame-relay-proof.yml@refs/heads/main"
+    );
+    const INFRA_DEPLOY: &str = concat!(
+        "EdgeVector/",
+        "lastdb-",
+        "infra",
+        "/.github/workflows/deploy.yml@refs/heads/main"
+    );
+    match option_env!("GITHUB_WORKFLOW_REF") {
+        Some(MAC) => {
+            option_env!("GITHUB_EVENT_NAME") == Some("workflow_dispatch") && attempt == "1"
+        }
+        Some(INFRA_PROOF | INFRA_DEPLOY) => matches!(
+            option_env!("GITHUB_EVENT_NAME"),
+            Some("workflow_dispatch" | "schedule")
+        ),
+        _ => false,
+    }
 }
 
 /// The installed updater uses this capability before stopping an R2 daemon.

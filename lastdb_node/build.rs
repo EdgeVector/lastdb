@@ -9,6 +9,34 @@ fn main() {
     for k in ["GITHUB_REF_NAME", "FOLDDB_BUILD_VERSION_OVERRIDE"] {
         println!("cargo:rerun-if-env-changed={k}");
     }
+    // Direct Sync gates read these through option_env!. Forward them so a
+    // fold_next submodule build still sees the parent workflow context.
+    for k in [
+        "GITHUB_SHA",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT",
+        "GITHUB_ACTIONS",
+        "GITHUB_EVENT_NAME",
+        "GITHUB_REF",
+        "GITHUB_REF_PROTECTED",
+        "GITHUB_WORKFLOW_SHA",
+        "GITHUB_WORKFLOW_REF",
+        "GITHUB_REPOSITORY",
+        "GITHUB_JOB",
+        "RUNNER_ENVIRONMENT",
+        "SOURCE_SHA",
+        "LASTDB_SIGNED_DEV_TRANSPORT",
+        "NIGHTLY_DEV_ONLY",
+        "LASTDB_APPLE_TEAM_ID",
+        "LASTDB_DIRECT_R2_CLIENT",
+        "LASTDB_DIRECT_R2_AUTHORIZED",
+        "LASTDB_DIRECT_R2_COMMITMENT",
+    ] {
+        println!("cargo:rerun-if-env-changed={k}");
+        if let Ok(value) = std::env::var(k) {
+            println!("cargo:rustc-env={k}={value}");
+        }
+    }
     for f in ["build.rs", ENVIRONMENTS_JSON] {
         println!("cargo:rerun-if-changed={f}");
     }
