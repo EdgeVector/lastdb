@@ -3,9 +3,11 @@ import LastDBUniFFI
 
 /// Thin, idiomatic wrapper around the UniFFI ``Node``.
 ///
-/// Apps that need a raw call can use ``node`` directly. Every method here maps
-/// 1:1 onto `lastdb_ffi` — nothing is invented.
-public final class LastDB: @unchecked Sendable {
+/// Named ``LastDBNode`` so it does not collide with the `LastDB` module name
+/// (which would shadow module types such as ``SeedStore``). Apps that need a
+/// raw call can use ``node`` directly. Every method here maps 1:1 onto
+/// `lastdb_ffi` — nothing is invented.
+public final class LastDBNode: @unchecked Sendable {
     /// The underlying UniFFI node. Prefer the helpers on this type when they exist.
     public let node: Node
 
@@ -23,12 +25,14 @@ public final class LastDB: @unchecked Sendable {
 
     /// Open an embedded node with Keychain seed management and a sandbox path.
     /// A new home gets a securely generated seed, stored in the configured seed store.
-    public static func open(_ configuration: Configuration = Configuration()) throws -> LastDB {
+    public static func open(_ configuration: Configuration = Configuration()) throws -> LastDBNode {
         try Identity.open(configuration)
     }
 
     /// Open an embedded node off the caller's actor.
-    public static func open(_ configuration: Configuration = Configuration()) async throws -> LastDB {
+    public static func open(
+        _ configuration: Configuration = Configuration()
+    ) async throws -> LastDBNode {
         try await Task.detached(priority: .userInitiated) {
             try Identity.open(configuration)
         }.value

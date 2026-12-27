@@ -18,6 +18,8 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
+# Exercises the handle type and module-qualified names so a LastDB / LastDBNode
+# collision would fail the consumer build.
 CONSUMER = r'''import Foundation
 import LastDB
 
@@ -29,8 +31,19 @@ struct ConsumerAlbum: Codable, Sendable {
 struct Consumer {
     static func main() async throws {
         let directory = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "")
-        let db = try await LastDB.open(
-            Configuration(dataDirectory: directory, seedStore: MemorySeedStore())
+        // Module types must resolve as LastDB.<Type> without class shadowing.
+        let _: LastDB.SeedStore.Type = MemorySeedStore.self
+        let _: LastDB.KeychainSeedStore = KeychainSeedStore(
+            accessibility: .afterFirstUnlockThisDeviceOnly
+        )
+        let _: LastDB.KeychainAccessibility = .whenUnlockedThisDeviceOnly
+        let store: any LastDB.SeedStore = MemorySeedStore()
+        let db = try await LastDBNode.open(
+            Configuration(
+                dataDirectory: directory,
+                seedStore: store,
+                allowGenerate: true
+            )
         )
         let databases = try db.listDatabases()
         if let database = databases.first {
@@ -55,10 +68,27 @@ struct Consumer {
 }
 '''
 
+REQUIRED_LINKER = (
+    '.linkedFramework("SystemConfiguration")',
+    '.linkedFramework("Security")',
+    '.linkedFramework("CoreServices")',
+    '.linkedLibrary("c++")',
+    '.linkedLibrary("z")',
+    '.linkedLibrary("iconv")',
+    '.linkedLibrary("resolv")',
+)
+
 
 def run(*args: str, cwd: pathlib.Path | None = None) -> None:
     print("+", " ".join(args), flush=True)
     subprocess.run(args, cwd=cwd, check=True)
+
+
+def assert_linker_settings(package: pathlib.Path) -> None:
+    body = (package / "Package.swift").read_text(encoding="utf-8")
+    for snippet in REQUIRED_LINKER:
+        if snippet not in body:
+            raise SystemExit(f"Package.swift missing linker setting {snippet}")
 
 
 def main() -> None:
@@ -88,6 +118,8 @@ def main() -> None:
             run("ditto", "-x", "-k", str(args.zip.resolve()), str(package / "swift"))
             if not (package / "swift" / "LastDBFFI.xcframework" / "Info.plist").is_file():
                 raise SystemExit("archive does not contain LastDBFFI.xcframework at its root")
+
+        assert_linker_settings(package)
 
         if package.name.lower() != "lastdb":
             alias = temp / "alias" / "lastdb"
@@ -120,6 +152,8 @@ def main() -> None:
         quickstart = [example for example in examples if "func demo(" in example]
         if len(quickstart) != 1:
             raise SystemExit("swift/README.md must contain one quickstart demo")
+        if "LastDBNode.open" not in quickstart[0]:
+            raise SystemExit("swift/README.md quickstart must open LastDBNode")
         (sources / "Quickstart.swift").write_text(quickstart[0], encoding="utf-8")
         run("swift", "build", "--package-path", str(consumer), "-c", "debug")
         if args.ios:

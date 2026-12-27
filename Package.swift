@@ -3,7 +3,7 @@ import Foundation
 import PackageDescription
 
 /// Swift SDK semver. Keep in sync with `swift/VERSION`.
-let version = "0.1.4"
+let version = "0.2.0"
 
 /// SHA-256 of `LastDBFFI.xcframework.zip` attached to the `swift-v<version>`
 /// GitHub release. The release workflow rewrites this constant. A local
@@ -30,6 +30,19 @@ if useLocalFramework {
     )
 }
 
+/// System libraries and frameworks required by the static `lastdb_ffi` slice
+/// (zstd → zlib/C++, TLS/network → Security/SystemConfiguration/resolv/iconv).
+/// Declared here so consuming apps do not need manual OTHER_LDFLAGS.
+let ffiLinkerSettings: [LinkerSetting] = [
+    .linkedFramework("SystemConfiguration"),
+    .linkedFramework("Security"),
+    .linkedFramework("CoreServices"),
+    .linkedLibrary("c++"),
+    .linkedLibrary("z"),
+    .linkedLibrary("iconv"),
+    .linkedLibrary("resolv"),
+]
+
 let package = Package(
     name: "LastDB",
     platforms: [
@@ -45,10 +58,7 @@ let package = Package(
             name: "LastDBUniFFI",
             dependencies: ["LastDBFFI"],
             path: "swift/Sources/LastDBUniFFI",
-            linkerSettings: [
-                .linkedFramework("SystemConfiguration"),
-                .linkedFramework("Security"),
-            ]
+            linkerSettings: ffiLinkerSettings
         ),
         .target(
             name: "LastDB",

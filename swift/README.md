@@ -7,6 +7,7 @@ so app developers do not need a Rust toolchain.
 | Layer | Module | Role |
 | --- | --- | --- |
 | Thin SDK | `LastDB` | Keychain seed, sandbox paths, `async`/`Codable` helpers |
+| Handle type | `LastDBNode` | Open embedded node (named to avoid colliding with the module) |
 | UniFFI bindings | `LastDBUniFFI` | Generated Swift for `lastdb_ffi` |
 | Native | `LastDBFFI` | XCFramework for iOS devices, iOS simulators, and macOS (Apple Silicon) |
 
@@ -14,40 +15,24 @@ LastDB is Dynamo-style NoSQL: point get by exact key, range under one hash key.
 
 ## Add the package
 
-### Xcode
-
-1. Choose **File → Add Package Dependencies…**.
-2. Enter `https://github.com/EdgeVector/lastdb.git`.
-3. Set the dependency rule to **Commit** and enter the full commit SHA of the
-   `swift-v0.1.0` release (or a later `swift-v*` release). You can find the SHA
-   on the release's tag page.
-4. Add the `LastDB` library product to your iOS or macOS app target.
-
-The repository publishes Swift releases under `swift-v*` tags, separately from
-the LastDB daemon's release tags. Swift Package Manager version ranges such as
-`from: "0.1.0"` therefore do not select these releases.
-
-### `Package.swift`
+Prefer the dedicated SwiftPM distribution repository (clean semver tags,
+Dependabot-friendly):
 
 ```swift
 dependencies: [
-    .package(
-        url: "https://github.com/EdgeVector/lastdb.git",
-        revision: "swift-v0.1.0"
-    ),
+    .package(url: "https://github.com/EdgeVector/lastdb-swift.git", from: "0.2.0"),
 ],
-targets: [
-    .target(
-        name: "MyApp",
-        dependencies: [
-            .product(name: "LastDB", package: "lastdb"),
-        ]
-    ),
-]
 ```
 
-SwiftPM verifies the downloaded archive against the SHA-256 checksum recorded in
-the release tag's `Package.swift`.
+Or pin a release from this monorepo at a `swift-v*` tag / commit revision.
+
+### Xcode
+
+1. Choose **File → Add Package Dependencies…**.
+2. Enter `https://github.com/EdgeVector/lastdb-swift.git` (or this repo).
+3. For `lastdb-swift`, use **Up to Next Major Version** from `0.2.0`. For this
+   monorepo, set the dependency rule to **Commit** / revision `swift-v0.2.0`.
+4. Add the `LastDB` library product to your iOS or macOS app target.
 
 ### Local development (with Rust)
 
@@ -64,8 +49,8 @@ XCFramework to use the released binary again.
 
 ## Minimal read, write, and sync
 
-The same code works on iOS and macOS. Keep one `LastDB` instance for the app's
-lifetime and close it when the app is finished with the node.
+The same code works on iOS and macOS. Keep one `LastDBNode` instance for the
+app's lifetime and close it when the app is finished with the node.
 
 ```swift
 import Foundation
@@ -78,7 +63,7 @@ struct Album: Codable, Sendable {
 func demo(cloudRelay: String?) async throws {
     // First launch generates a seed and stores it in the device-only Keychain.
     // Data lives in Application Support/LastDB on both iOS and macOS.
-    let db = try await LastDB.open(Configuration(relayURL: cloudRelay))
+    let db = try await LastDBNode.open(Configuration(relayURL: cloudRelay))
     defer { try? db.close() }
 
     let setup = Data("""
@@ -141,9 +126,14 @@ operations also have synchronous forms.
 - `Configuration(dataDirectory:)` selects a custom home directory.
   `Configuration(appSubdirectory: "Other")` uses a different directory under
   Application Support and a separate default Keychain item.
-- The default seed is a 32-byte value stored with
-  `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and iCloud synchronization
-  disabled. It is available only while the device is unlocked.
+- Pass `keychainService`, `keychainAccount`, and `keychainAccessibility` on
+  `Configuration` (or construct `KeychainSeedStore` yourself) to match an
+  existing Keychain item. Accessibility options are
+  `.whenUnlockedThisDeviceOnly` (default) and `.afterFirstUnlockThisDeviceOnly`.
+- Set `allowGenerate: false` to refuse opening a home that has no seed
+  (`LastDBError.missingSeed`) instead of creating a new identity.
+- Opening a home that already has a seed never rewrites the Keychain item.
+  Saving an identical seed also leaves the existing item untouched.
 - Each independent home needs its own seed store. Use
   `KeychainSeedStore(account: "another-home")` or implement `SeedStore`.
 - If an existing home has lost its seed, opening fails with
@@ -155,11 +145,12 @@ operations also have synchronous forms.
 Inject a seed for previews or custom key storage:
 
 ```swift
-let db = try LastDB.open(
+let db = try LastDBNode.open(
     Configuration(
         dataDirectory: previewDirectory,
         seedStore: MemorySeedStore(),
-        seed: seed // 32 bytes
+        seed: seed, // 32 bytes
+        allowGenerate: false
     )
 )
 ```
@@ -185,7 +176,7 @@ try await LastDBRestore.fromRecoveryPhrase(
     relayURL: cloudRelay,
     databaseIds: databaseIds
 )
-let db = try await LastDB.open(
+let db = try await LastDBNode.open(
     Configuration(appSubdirectory: "Restored", relayURL: cloudRelay)
 )
 ```
@@ -236,15 +227,18 @@ _ = try db.grant(
 
 ## Release artifacts
 
-GitHub Release `swift-v<version>` (see `swift/VERSION`) contains:
+GitHub Release `swift-v<version>` on `EdgeVector/lastdb` (see `swift/VERSION`)
+contains:
 
 - `LastDBFFI.xcframework.zip`
 - `SHA256SUMS`
 
-The release workflow builds a release XCFramework, links a consumer against the
-archive, creates the release tag with the correct checksum, and then builds the
-published package by downloading that archive. See the
-[release runbook](../docs/runbooks/swift-sdk-release.md).
+Stable LastDB releases (`X.Y.Z`) also attach the same archive when published.
+The dedicated package repo `EdgeVector/lastdb-swift` mirrors each release under
+a clean semver tag `X.Y.Z` / `swift/VERSION`, with `Package.swift` pointing at
+the public archive URL on `EdgeVector/lastdb` (the zip is not uploaded twice).
+
+See the [release runbook](../docs/runbooks/swift-sdk-release.md).
 
 ## Layout
 
@@ -253,12 +247,13 @@ Package.swift                     # SPM entry (repo root)
 swift/
   VERSION                         # Swift SDK semver
   README.md                       # this file
-  Sources/LastDB/                 # thin SDK
+  Sources/LastDB/                 # thin SDK (LastDBNode, SeedStore, …)
   Sources/LastDBUniFFI/           # committed UniFFI Swift bindings
 scripts/swift/
   build_xcframework.sh            # iOS + macOS XCFramework + bindings refresh
   package_check.py                # layout check (no Apple toolchain)
   verify_package.py               # build and link a separate consumer
   write_package_checksum.py       # write the archive checksum into Package.swift
-  publish_release.py              # create the release commit, tag, and release
+  publish_release.py              # create the swift-v* release commit, tag, release
+  publish_swift_repo.py           # mirror a clean package to EdgeVector/lastdb-swift
 ```
