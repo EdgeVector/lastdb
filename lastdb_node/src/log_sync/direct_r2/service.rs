@@ -58,6 +58,10 @@ pub(crate) async fn tick_embedded(
     Ok(ids)
 }
 
+pub(crate) async fn serve_pending(host: Arc<Host>, stop: Arc<AtomicBool>) -> Result<(), String> {
+    turns::pending(&host, &stop).await
+}
+
 pub(crate) async fn serve(
     host: Arc<Host>,
     stop: Arc<AtomicBool>,

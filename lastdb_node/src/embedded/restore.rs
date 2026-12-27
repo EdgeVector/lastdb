@@ -31,6 +31,30 @@ pub fn restore_from_recovery_phrase(
     }
     let relay_url = crate::cloud::validate_relay_url(relay_url)?;
     let seed = Zeroizing::new(crate::cloud::seed_from_phrase(&phrase)?);
+    #[cfg(feature = "direct-r2-dev")]
+    if database_ids.is_empty()
+        && super::enrollment::cloud_environment(Some(&relay_url))
+            == Some(crate::profile::endpoints::Environment::Dev)
+    {
+        use crate::log_sync::direct_r2::{auto, require_dev_build};
+        auto::prepare_restore_environment(destination, true);
+        if require_dev_build().is_ok() {
+            let rt = runtime()?;
+            let probe = seed.clone();
+            let found = run_on_worker(
+                &rt,
+                async move { auto::has_restore_inventory(&probe).await },
+            )?;
+            if found {
+                let origin = crate::log_sync::direct_r2::dev_read_origin()?;
+                return super::direct_r2::restore_from_recovery_phrase(
+                    phrase.to_string(),
+                    destination,
+                    &origin,
+                );
+            }
+        }
+    }
     drop(phrase);
     let staged = Staged::with_identity(destination, &seed)?;
     let rt = runtime()?;

@@ -79,3 +79,21 @@ fn load_or_generate(home: &Path) -> Result<(Zeroizing<[u8; 32]>, bool), String> 
         .map_err(|e| format!("failed to write {}: {e}", key_path.display()))?;
     Ok((seed, true))
 }
+
+/// Prepare the identity before marking a fresh DEV home, preserving the
+/// recovery-phrase notification that the subsequent boot would have made.
+#[cfg(feature = "direct-r2-dev")]
+pub(crate) fn prepare_direct(
+    home: &Path,
+    provided: Option<&[u8; 32]>,
+) -> Result<Zeroizing<[u8; 32]>, String> {
+    let provided = provided.map(|seed| Zeroizing::new(*seed));
+    let (seed, fresh) = load(home, provided)?;
+    if fresh {
+        #[cfg(feature = "embedded")]
+        super::recovery::note_unconfirmed(home);
+        #[cfg(not(feature = "embedded"))]
+        super::recovery::emit_fresh_recovery_phrase(&portable_formats::recovery::phrase(&seed));
+    }
+    Ok(seed)
+}

@@ -84,6 +84,35 @@ pub fn open_with_seed(
     )
 }
 
+/// Prepare a normal embedded open. Existing classic homes and other relay
+/// environments retain their original transport.
+pub(super) fn prepare_automatic(
+    home: &Path,
+    seed: Option<&Zeroizing<[u8; 32]>>,
+    relay_url: Option<&str>,
+) -> Result<bool, String> {
+    use crate::log_sync::direct_r2::auto;
+    use crate::profile::endpoints::Environment;
+
+    let dev_relay = super::enrollment::cloud_environment(relay_url) == Some(Environment::Dev);
+    if relay_url.is_some() && !dev_relay {
+        return Ok(false);
+    }
+    if dev_relay {
+        auto::prepare_embedded_environment(home);
+    }
+    let seed = seed.map(|seed| &**seed);
+    auto::enable(home, seed)?;
+    let marked = !matches!(
+        home.join(crate::host::R2_MODE).symlink_metadata(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+    );
+    if marked {
+        auto::validate(home, seed)?;
+    }
+    Ok(marked)
+}
+
 fn open_at(
     data_dir: impl AsRef<Path>,
     seed: Option<&Zeroizing<[u8; 32]>>,
@@ -96,15 +125,10 @@ fn open_at(
     }
     let read_origin = select_dev(read_origin)?;
     let relay_url = normalize_relay_url(relay_url)?;
-    if matches!(
-        home.join(crate::host::R2_MODE).symlink_metadata(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound
-    ) {
-        // Fresh enrolled DEV homes mark here. Classic-relay homes refuse.
-        crate::log_sync::direct_r2::select_home(home)
-            .map_err(|_| "open a restored, marked, or fresh enrolled direct R2 home".to_owned())?;
-    }
     let lock = lock_home(home)?;
+    let bytes = seed.map(|seed| &**seed);
+    crate::log_sync::direct_r2::auto::enable(home, bytes)?;
+    crate::log_sync::direct_r2::auto::validate(home, bytes)?;
     let rt = runtime()?;
     let host = boot_direct(&rt, home, seed)?;
     if !host.direct_r2 {
@@ -149,6 +173,10 @@ pub(super) fn sync_tick(node: &Node) -> Result<Vec<String>, String> {
     let direct = node.direct_handle();
     run_on_worker(node.runtime(), async move {
         if !crate::cloud::sync_enabled(&host.home) {
+            return Ok(Vec::new());
+        }
+        if crate::log_sync::direct_r2::auto::unenrolled(&host.home) {
+            crate::log_sync::direct_r2::auto::public_turn(&host).await;
             return Ok(Vec::new());
         }
         let (existing, read_origin) = {

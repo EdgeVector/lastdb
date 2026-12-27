@@ -48,9 +48,7 @@ fn open_inner(
 
 #[uniffi::export]
 impl Node {
-    /// Open a direct-R2 DEV home with an explicit read origin.
-    ///
-    /// Fresh enrolled homes are marked automatically; restored and marked homes reopen.
+    /// Open a marked direct-R2 DEV home with an explicit read origin.
     ///
     /// # Errors
     ///

@@ -16,6 +16,12 @@ const DISCONNECTED: &str = "Direct R2 paused because the DEV connection changed"
 const CONFLICT: &str = "Direct R2 writer stream conflict. Staged writes are preserved.";
 
 pub(super) fn connected(host: &Host, relay: &str) -> bool {
+    #[cfg(feature = "embedded")]
+    if super::super::auto::absent(&host.home.join(crate::host::IDENTITY_KEY_FILE)) {
+        let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
+        return super::super::startup::validate_connection(&host.home, &seed)
+            .is_ok_and(|saved| saved == relay);
+    }
     let Ok(Some(saved)) = crate::cloud::load_verified_cloud_credentials(&host.home) else {
         return false;
     };
@@ -36,6 +42,58 @@ pub(in crate::log_sync::direct_r2) async fn run(
         () = stopped(stop) => Ok(()),
         result = work(host, supervisor) => result,
     }
+}
+
+pub(in crate::log_sync::direct_r2) async fn pending(
+    host: &Host,
+    stop: &AtomicBool,
+) -> Result<(), String> {
+    let waiting = async {
+        let mut next_public = Instant::now();
+        let mut next_connect = Instant::now();
+        let mut backoff = Duration::from_secs(1);
+        loop {
+            let wake = crate::log_sync::wake::consume_wake(&host.home);
+            let woken = !matches!(wake, crate::log_sync::wake::Wake::None);
+            if !super::super::auto::unenrolled(&host.home)
+                && crate::cloud::sync_enabled(&host.home)
+                && (woken || Instant::now() >= next_connect)
+            {
+                let startup = Box::pin(super::super::startup::start_node(host));
+                match tokio::time::timeout(Duration::from_secs(600), startup).await {
+                    Ok(Ok(supervisor)) => return supervisor,
+                    Ok(Err(error)) => {
+                        tracing::debug!(target: "lastdbd::log_sync", %error, "direct R2 enrollment is waiting");
+                        host.cloud_sync.record_error(
+                            "Direct R2 enrollment is waiting. Local writes stay queued.",
+                        );
+                    }
+                    Err(_) => host
+                        .cloud_sync
+                        .record_error("Direct R2 enrollment timed out. Local writes stay queued."),
+                }
+                next_connect = Instant::now() + backoff;
+                backoff = backoff.saturating_mul(2).min(Duration::from_secs(60));
+            }
+            if woken || Instant::now() >= next_public {
+                super::super::auto::public_turn(host).await;
+                let joining = host
+                    .owned
+                    .rows()
+                    .iter()
+                    .any(|row| host.databases.waiting_entry(&row.id).is_some());
+                next_public = Instant::now() + Duration::from_secs(if joining { 1 } else { 10 });
+            }
+            // Enrollment is written by another process; check for its credentials promptly.
+            crate::log_sync::wake::pause_unless_wake(&host.home, Duration::from_millis(250)).await;
+        }
+    };
+    let supervisor = tokio::select! {
+        biased;
+        () = stopped(stop) => return Ok(()),
+        supervisor = waiting => supervisor,
+    };
+    run(host, stop, supervisor).await
 }
 
 async fn stopped(stop: &AtomicBool) {

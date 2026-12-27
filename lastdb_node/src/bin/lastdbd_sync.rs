@@ -72,11 +72,12 @@ fn absent(home: &Path, name: &str) -> Result<bool, String> {
 fn automatic_mode(home: &Path) -> Result<SyncMode, String> {
     // A previously marked home retains its original transport and spool.
     if !absent(home, host::R2_MODE)? {
+        log_sync::direct_r2::auto::prepare_marked_environment(home);
         return Ok(SyncMode::Direct);
     }
-    // Fresh enrolled DEV homes mark for direct R2. Existing classic-relay homes
-    // (databases/ or journals present) and ineligible builds stay on the relay.
-    if !relay_override() && log_sync::direct_r2::select_home(home).is_ok() {
+    // Fresh DEV homes mark for direct R2 before boot. Existing classic-relay
+    // homes and ineligible builds stay on the relay.
+    if !relay_override() && log_sync::direct_r2::auto::enable(home, None)? {
         return Ok(SyncMode::Direct);
     }
     Ok(SyncMode::Relay)
@@ -86,6 +87,8 @@ enum SyncTask {
     Relay,
     #[cfg(feature = "direct-r2-dev")]
     Direct(Box<log_sync::direct_r2::DevSupervisor>),
+    #[cfg(feature = "direct-r2-dev")]
+    PendingDirect,
 }
 
 impl SyncMode {
@@ -109,9 +112,16 @@ impl SyncMode {
                 if relay_override() {
                     return Err("direct R2 homes cannot use a relay override".into());
                 }
-                // Marks a convertible fresh enrolled home, or validates an existing mark.
-                log_sync::direct_r2::select_home(home)?;
+                log_sync::direct_r2::auto::enable(home, None)?;
+                log_sync::direct_r2::auto::validate(home, None)?;
+                log_sync::direct_r2::dev_read_origin()?;
                 let host = boot(rt, home)?;
+                if matches!(
+                    home.join(cloud::CLOUD_CREDENTIALS_FILE).symlink_metadata(),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                ) {
+                    return Ok(Some((host, SyncTask::PendingDirect)));
+                }
                 let prepared = prepare_direct(rt, Arc::clone(&host));
                 match prepared {
                     Ok(driver) => Ok(Some((host, SyncTask::Direct(Box::new(driver))))),
@@ -151,6 +161,19 @@ impl SyncTask {
             Self::Relay => {
                 if log_sync::spawn(host, stop).await.is_err() {
                     tracing::warn!(target: "lastdbd::log_sync", "log sync task stopped");
+                }
+            }
+            #[cfg(feature = "direct-r2-dev")]
+            Self::PendingDirect => {
+                if Box::pin(log_sync::direct_r2::auto::run_pending(
+                    host,
+                    Arc::clone(&stop),
+                ))
+                .await
+                .is_err()
+                {
+                    tracing::warn!(target: "lastdbd::log_sync", "direct R2 sync stopped with pending work retained");
+                    stop.store(true, Ordering::Release);
                 }
             }
             #[cfg(feature = "direct-r2-dev")]

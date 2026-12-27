@@ -4,10 +4,11 @@
 ///
 /// Checks `LASTDB_DIRECT_R2_READ_ORIGIN` first, then `direct_r2_read_origin`
 /// in `LASTDB_DEV_ENVIRONMENTS_JSON` / `LASTDB_DEV_ENVIRONMENTS_FILE` /
-/// `~/.config/lastdb/dev-environments.json`.
+/// `~/.config/lastdb/dev-environments.json`, then the DEV default in the
+/// compiled environment profile.
 ///
 /// # Errors
-/// Fails when no DEV direct R2 read origin is configured or the value is not a
+/// Fails when the DEV configuration was rejected or the value is not a
 /// valid HTTPS origin.
 pub fn dev_read_origin() -> Result<String, String> {
     let raw = std::env::var("LASTDB_DIRECT_R2_READ_ORIGIN")

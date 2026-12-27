@@ -58,7 +58,7 @@ scripts/swift/build_xcframework.sh --profile debug
 # Opt-in DEV direct-R2 XCFramework (until Phase 5; default builds omit it):
 scripts/swift/build_xcframework.sh --profile debug --features direct-r2-dev
 # or: LASTDB_FFI_FEATURES=direct-r2-dev scripts/swift/build_xcframework.sh --profile debug
-# Fresh enrolled DEV homes auto-enable Direct Sync; restored homes stay marked.
+# Fresh DEV homes auto-enable Direct Sync; restored homes stay marked.
 ```
 
 This writes `swift/LastDBFFI.xcframework` and refreshes the generated bindings.
@@ -67,10 +67,12 @@ This writes `swift/LastDBFFI.xcframework` and refreshes the generated bindings.
 or use `.package(path: "../lastdb")` in another package. Remove the local
 XCFramework to use the released binary again.
 
-For DEV direct-R2, open a restored/marked home with
-`Configuration(relayURL: "https://sync-dev.lastdb.com", directR2ReadOrigin: "<https read origin>")`,
-call `connectDev()`, then `syncTick()` / `syncChanged()`. Fresh-device restore uses
-`LastDBRestore.fromRecoveryPhraseDirectR2(...)`.
+For DEV direct-R2, open a home normally with the DEV cloud API as `relayURL`:
+`Configuration(relayURL: "<DEV cloud API>")`. An approved DEV build automatically
+enables Direct Sync for a fresh home and resumes a restored or marked home.
+`directR2ReadOrigin` overrides the DEV read origin. Call `connectDev()`, then
+`syncTick()` / `syncChanged()`. Fresh-device restore uses
+`LastDBRestore.fromRecoveryPhraseDirectR2(...)` or the normal recovery restore.
 Live direct-R2 access requires a protected DEV proof build or a signed DEV nightly build.
 
 ## Minimal read, write, and sync

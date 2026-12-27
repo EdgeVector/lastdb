@@ -15,7 +15,7 @@ pub use crate::profile::{user_hash_from_pubkey, IDENTITY_KEY_FILE};
 pub(crate) mod app_grants;
 pub(crate) mod cloud_sync;
 pub(crate) mod databases;
-mod identity_file;
+pub(crate) mod identity_file;
 mod logging;
 pub(crate) mod ops;
 pub(crate) mod owned;

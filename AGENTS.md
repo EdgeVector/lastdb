@@ -134,10 +134,9 @@ and compare the record and file position. This leaves the multi-device
 milestone separate and changes no installed service.
 
 A running DEV feature exists in addition to the one-shot command.
-A `direct-r2-dev` build auto-enables Direct Sync on a fresh enrolled DEV
+An approved `direct-r2-dev` build auto-enables Direct Sync on a fresh DEV
 home (no `--sync-mode r2` opt-in). Existing classic-relay homes, PROD, and
-default builds stay unchanged. `--sync-mode r2` still marks or resumes a
-convertible home. Use normal DEV enrollment, signed v5 creation and
+default builds stay unchanged. `--sync-mode r2` resumes a marked home. Use normal DEV enrollment, signed v5 creation and
 per-object admission. Only the service publishes the discovery files.
 Clients publish signed, encrypted facts and verify them on read. Keep real
 homes, migration of classic homes, production and release builds outside
@@ -145,14 +144,14 @@ this work. PR builds stay offline.
 
 ### Scoped extension: live DEV Direct Sync proof (Wave 4)
 
-Tom approved a clean cutover on fresh DEV homes and a live multi-journey
-proof for Direct Sync. This authorizes only:
+The Direct Sync clean cutover applies to fresh DEV homes. The live
+multi-journey proof authorizes only:
 
 - `scripts/operations/direct_sync_dev_proof.py`
 - `scripts/operations/direct_sync_dev_nodes.py`
 - `scripts/operations/direct_sync_dev_journeys.py`
 
-Infra (`EdgeVector/lastdb-infra`, `dev-frame-relay-proof.yml`) may invoke the
+The protected main DEV frame relay proof workflow may invoke the
 orchestrator against live DEV with `--daemon`, `--cli`, `--relay-url`,
 `--read-origin`, `--revision`, and `--output`. Binaries must be built with
 `--features direct-r2-dev` and satisfy the approved DEV build gate. Synthetic

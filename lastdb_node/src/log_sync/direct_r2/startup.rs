@@ -75,6 +75,32 @@ pub fn signed_dev_nightly_build() -> bool {
         && source == &sha[..9]
 }
 
+/// Infer DEV only for a fresh or marked home, and only when the caller names
+/// the DEV cloud API or this is a signed DEV-only nightly build.
+pub(super) fn prepare_environment(home: &Path, dev_relay: bool) {
+    if !(protected_proof_build() || signed_dev_nightly_build())
+        || !(dev_relay || signed_dev_nightly_build())
+        || Environment::from_env_or_pinned().is_some()
+        || ["LASTDB_ENV", "LASTDB_CLOUD_ENV"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some())
+    {
+        return;
+    }
+    let marked = home.join(R2_MODE).is_file();
+    let dev_credentials = match crate::cloud::load_saved_credentials(home) {
+        Ok(None) => true,
+        Ok(Some(saved)) => {
+            crate::profile::endpoints::environment_for_cloud_api_url(&saved.api_url)
+                == Some(Environment::Dev)
+        }
+        Err(_) => false,
+    };
+    if dev_credentials && (marked || super::auto::fresh(home)) {
+        let _ = crate::profile::endpoints::set_home_environment(Environment::Dev);
+    }
+}
+
 /// Live service access requires a protected DEV proof or signed nightly build.
 /// Runtime variables cannot enable the transport in a PR or standard stable build.
 ///
@@ -102,6 +128,35 @@ fn database_id(home: &Path) -> Result<String, String> {
     let seed = crate::offline_home::read_home_identity_seed(home)?
         .ok_or("direct R2 needs a DEV home identity")?;
     Ok(crate::personal_identity::database_id(&seed))
+}
+
+pub(super) fn mark_seed(home: &Path, seed: &[u8; 32]) -> Result<(), String> {
+    mark(home, &crate::personal_identity::database_id(seed))
+}
+
+pub(super) fn validate_connection(home: &Path, seed: &[u8; 32]) -> Result<&'static str, String> {
+    if crate::offline_home::read_home_identity_seed(home)?.is_some() {
+        return connection(home);
+    }
+    require_dev_build()?;
+    let creds = crate::cloud::load_saved_credentials(home)?
+        .ok_or("connect this new home to DEV before using R2")?;
+    let pair = fold_db::security::Ed25519KeyPair::from_secret_key(seed)
+        .map_err(|_| "invalid direct R2 home identity")?;
+    let account = crate::profile::user_hash_from_pubkey(&pair.public_key_base64())?;
+    let env = crate::profile::endpoints::environment_for_cloud_api_url(&creds.api_url);
+    if env != Some(Environment::Dev)
+        || !creds.api_url.starts_with("https://")
+        || !creds.connection.as_ref().is_some_and(|connection| {
+            connection.environment == Environment::Dev.as_str()
+                && connection.account_id.as_str() == account
+        })
+    {
+        return Err("direct R2 needs an enrolled DEV owner".into());
+    }
+    Ok(crate::profile::endpoints::cloud_api_url_for(
+        Environment::Dev,
+    ))
 }
 
 fn mark(home: &Path, database: &str) -> Result<(), String> {
@@ -145,7 +200,8 @@ fn connection(home: &Path) -> Result<&'static str, String> {
 /// DEV API origin from an enrolled home. Used by the embedded supervisor.
 #[cfg(feature = "embedded")]
 pub(super) fn connection_url(host: &Host) -> Result<&'static str, String> {
-    connection(&host.home)
+    let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
+    validate_connection(&host.home, &seed)
 }
 
 /// Mark a fresh enrolled DEV home for direct R2, or validate an existing mark.
@@ -229,6 +285,10 @@ pub async fn run_node(
 }
 
 pub(in crate::log_sync) async fn flush(host: &Host) -> Result<(), String> {
+    if super::auto::unenrolled(&host.home) {
+        // Local writes are durable and remain queued until the owner enrolls.
+        return Ok(());
+    }
     let store = host
         .default_store()
         .map_err(|_| "direct R2 store unavailable")?;

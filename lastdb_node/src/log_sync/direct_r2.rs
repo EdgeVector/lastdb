@@ -2,6 +2,7 @@
 //! Public `any -> read` replicas use [`public`] on classic homes; they never enroll
 //! or construct a writer.
 
+pub mod auto;
 mod driver;
 mod driver_types;
 mod enroll;

@@ -90,6 +90,12 @@ fn generate_environments_module() {
             key.to_uppercase()
         ));
     }
+    let direct_read = extract_string(&raw, "dev", "direct_r2_read_origin").unwrap_or_else(|| {
+        panic!("environments.json: missing environments.dev.direct_r2_read_origin")
+    });
+    out.push_str(&format!(
+        "#[cfg(feature = \"direct-r2-dev\")]\npub const DEV_DIRECT_R2_READ_ORIGIN: &str = {direct_read:?};\n"
+    ));
     let release_keys = extract_string_list(&raw, env, "node_release_keys").unwrap_or_else(|| {
         panic!("environments.json: environments.{env}.node_release_keys must be a list of strings")
     });
