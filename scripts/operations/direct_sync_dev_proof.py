@@ -237,6 +237,29 @@ def redact(text, proof):
     return text
 
 
+def failure_site(error):
+    """Innermost `filename:lineno in func` with a basename-only path for CI logs."""
+    tb = getattr(error, "__traceback__", None)
+    if tb is None:
+        return None
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    filename = Path(tb.tb_frame.f_code.co_filename).name
+    func = tb.tb_frame.f_code.co_name or ""
+    line = tb.tb_lineno
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", filename or ""):
+        filename = "unknown"
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", func):
+        pass
+    elif re.fullmatch(r"<([A-Za-z0-9_]+)>", func):
+        func = func[1:-1]
+    else:
+        func = "unknown"
+    if not isinstance(line, int) or line < 1 or line > 1_000_000:
+        return None
+    return f"{filename}:{line} in {func}"
+
+
 def cleanup(proof):
     errors, removed = [], {}
     for node in reversed(proof.nodes):
@@ -279,9 +302,13 @@ def run(proof, journeys):
                 result.update(owner_locator_share=checks["owner_locator_share"])
             journeys[name] = {**result, "status": "passed"}
         except BaseException as error:
-            journeys[name] = {"passed": False, "status": "failed",
-                              "direct_r2_read_verified": False,
-                              "error": redact(error, proof)[:2000] or type(error).__name__}
+            site = failure_site(error)
+            row = {"passed": False, "status": "failed",
+                   "direct_r2_read_verified": False,
+                   "error": redact(error, proof)[:2000] or type(error).__name__}
+            if site is not None:
+                row["failure_location"] = site
+            journeys[name] = row
             raise
         finally:
             journeys[name]["duration_seconds"] = round(time.monotonic() - started, 3)
@@ -307,7 +334,7 @@ def main():
     args.output.mkdir(mode=0o700, parents=True, exist_ok=True)
     journeys = {name: {"passed": False, "status": "not_run", "direct_r2_read_verified": False}
                 for name, _ in JOURNEYS}
-    proof, failure, cleaned = None, None, None
+    proof, failure, cleaned, location = None, None, None, None
     previous = signal.signal(signal.SIGTERM, interrupted)
     try:
         configure(args)
@@ -315,6 +342,7 @@ def main():
         run(proof, journeys)
     except (Exception, KeyboardInterrupt) as error:  # noqa: BLE001 record failure and clean up
         failure = redact(error, proof)[:2000] or type(error).__name__
+        location = failure_site(error)
     finally:
         if proof is not None:
             cleaned = cleanup(proof)
@@ -333,6 +361,8 @@ def main():
     }
     if failure is not None:
         result["failure"] = failure
+    if location is not None:
+        result["failure_location"] = location
     encoded = json.dumps(result, indent=2) + "\n"
     leaked = proof is not None and any(
         secret and secret in encoded for node in proof.nodes for secret in node.secrets)
@@ -348,6 +378,9 @@ def main():
     if not passed:
         print(f"Direct Sync DEV proof failed: {failure or 'cleanup or verification failed'}",
               file=sys.stderr)
+        if location is not None:
+            print(f"failure location: {location}", file=sys.stderr)
+        print(encoded, file=sys.stderr, end="")
         raise SystemExit(1)
     print("Direct Sync DEV proof passed", flush=True)
 
