@@ -87,6 +87,11 @@ pub(super) struct RelayClient {
     own_heads: Mutex<HashMap<String, u64>>,
 }
 
+/// Calls that one turn sends to the relay at once, and the connections kept open for them. Each
+/// has its own connection (HTTP/1.1): over HTTP/2 all share one, and the lists of a long log then
+/// arrive one after another at the speed of that one.
+pub(super) const CALLS_AT_ONCE: usize = 8;
+
 impl RelayClient {
     pub(super) fn new(
         base: &str,
@@ -100,8 +105,9 @@ impl RelayClient {
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
+            .http1_only()
             .pool_idle_timeout(Duration::from_secs(60))
-            .pool_max_idle_per_host(4)
+            .pool_max_idle_per_host(CALLS_AT_ONCE)
             .build()
             .map_err(|e| format!("relay http client: {e}"))?;
         let resolver = super::blob_transfer::dns_resolver(base);

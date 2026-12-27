@@ -12,7 +12,7 @@ use super::read_ahead::ReadAhead;
 use super::{
     apply as entry_apply, apply_entry, cited, hold, verify, versions, Applied, Ctx, Cursor,
 };
-use crate::log_sync::relay::{LogReadError, RelayClient};
+use crate::log_sync::relay::{LogReadError, RelayClient, CALLS_AT_ONCE};
 
 /// Apply the entries of the cursors in merge order.
 pub(super) async fn apply(
@@ -186,7 +186,7 @@ async fn apply_batch(
     Ok(count)
 }
 
-/// Streams whose next page is read at once by [`fill_all`]. Each page fetches its segments.
+/// Streams that read ahead at once. Each page fetches its segments.
 const PAGES: usize = 4;
 
 /// Read the next page of every stream that has none buffered. No page depends on another, and a
@@ -207,8 +207,10 @@ async fn fill_all(
             reads.push(fill_one(ctx, client, index, cursor).boxed());
         }
     }
-    let results: Vec<(usize, Result<(), LogReadError>)> =
-        futures::stream::iter(reads).buffered(PAGES).collect().await;
+    let results: Vec<(usize, Result<(), LogReadError>)> = futures::stream::iter(reads)
+        .buffered(CALLS_AT_ONCE)
+        .collect()
+        .await;
     for (index, result) in results {
         if let Err(error) = result {
             let reader = &cursors[index].reader;

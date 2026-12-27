@@ -19,7 +19,7 @@ const PAGES_AHEAD: usize = 2;
 /// Pages of one stream listed at once when no list needs the answer to another
 /// ([`StreamReader::ranges`]). A list is one round trip and holds no entries of a segment, so
 /// more of them can wait than pages with their segments.
-const LISTS_AHEAD: usize = 8;
+const LISTS_AHEAD: usize = crate::log_sync::relay::CALLS_AT_ONCE;
 
 struct Read {
     request: PageRequest,

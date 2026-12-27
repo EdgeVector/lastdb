@@ -23,9 +23,9 @@ pub(super) struct StreamReader {
     buffered: VecDeque<SignedEntry>,
     /// The next page, when a caller read it ahead ([`Self::next_page`]).
     given: Option<Page>,
-    /// The items of the last page held few entries each ([`SMALL_ITEM_ENTRIES`]), so a range of
-    /// positions covers a good part of what a page of items does ([`Self::ranges`]).
-    small_items: bool,
+    /// The items that a range of positions is likely to take, from what the items of the last page
+    /// held. `None` when they held more than [`SMALL_ITEM_ENTRIES`] each ([`Self::ranges`]).
+    range_items: Option<u32>,
 }
 
 /// The request of one page of a stream.
@@ -56,17 +56,20 @@ impl PageRequest {
         database: &str,
         client: &RelayClient,
     ) -> Result<LogReadAnswer, LogReadError> {
-        let mut answer = client
-            .list_page(&read_request(
-                database,
-                &self.writer,
-                Some(&self.device),
-                self.first,
-                self.cursor.as_deref(),
-                self.limit,
-            ))
-            .await?;
+        let mut answer = self.ask(database, client).await?;
         if self.range {
+            // The range can take more items than were asked for. Each item holds a position of it.
+            while answer.entries.len() < PAGE as usize {
+                let Some(rest) = self.after(&answer) else {
+                    break;
+                };
+                let more = rest.ask(database, client).await?;
+                if more.entries.is_empty() {
+                    break;
+                }
+                answer.entries.extend(more.entries);
+                answer.cursor = more.cursor;
+            }
             // What starts after the range is in the answer to another request.
             answer.entries.retain(|item| match item {
                 ReadItem::Entry { entry } => self.holds(entry.header().seq),
@@ -76,6 +79,23 @@ impl PageRequest {
             answer.cursor = None;
         }
         Ok(answer)
+    }
+
+    async fn ask(
+        &self,
+        database: &str,
+        client: &RelayClient,
+    ) -> Result<LogReadAnswer, LogReadError> {
+        client
+            .list_page(&read_request(
+                database,
+                &self.writer,
+                Some(&self.device),
+                self.first,
+                self.cursor.as_deref(),
+                self.limit,
+            ))
+            .await
     }
 
     fn holds(&self, seq: u64) -> bool {
@@ -117,6 +137,17 @@ impl PageRequest {
     }
 }
 
+/// The items to ask for in a range of [`PAGE`] positions, when the last page held `entries` in
+/// `items`: their share of the positions and a quarter more. An item is a presigned request of
+/// about a kilobyte, so asking for many that start after the range costs more than what is in it.
+fn range_items(entries: usize, items: usize) -> Option<u32> {
+    if entries > SMALL_ITEM_ENTRIES * items {
+        return None;
+    }
+    let share = (PAGE as usize * items * 5).div_ceil(entries.max(1) * 4);
+    Some(u32::try_from(share).unwrap_or(PAGE).clamp(1, PAGE))
+}
+
 impl StreamReader {
     pub(super) fn new(writer: &str, device: &str, first: u64, through: Option<u64>) -> Self {
         Self {
@@ -128,7 +159,7 @@ impl StreamReader {
             page_size: PAGE,
             buffered: VecDeque::new(),
             given: None,
-            small_items: false,
+            range_items: None,
         }
     }
 
@@ -180,20 +211,17 @@ impl StreamReader {
     }
 
     /// The requests for the rest of the stream, one for each [`PAGE`] positions, when they can be
-    /// sent together: no request needs the cursor in the answer to another. An item holds at least
-    /// one entry, so an answer reaches the end of its range unless the relay cut it short, and
-    /// then the page after it is not [due](Self::give) and is read again. `None` when the end of
+    /// sent together: no request needs the cursor in the answer to another. Each asks for the items
+    /// its range is likely to take, and for the rest when it takes more. `None` when the end of
     /// the stream is not known, or when the items hold many entries each: a page of them covers
     /// far more positions than a range does.
     pub(super) fn ranges(&self) -> Option<impl Iterator<Item = PageRequest> + Send + 'static> {
         let (first, through) = (self.next?, self.through?);
-        if !self.small_items || self.page_size != PAGE {
-            return None;
-        }
+        let items = self.range_items.filter(|_| self.page_size == PAGE)?;
         let whole = PageRequest {
             cursor: None,
             range: true,
-            ..self.request(first, PAGE)
+            ..self.request(first, items)
         };
         let starts = std::iter::successors(Some(first), move |start| {
             start
@@ -278,7 +306,7 @@ impl StreamReader {
             let continuation = page.cursor;
             let inline = page.entries.iter().filter(|item| item.inline_bytes > 0);
             let items = inline.count() + page.segments.len();
-            self.small_items = page.entries.len() <= SMALL_ITEM_ENTRIES * items;
+            self.range_items = range_items(page.entries.len(), items);
             for item in page.entries {
                 let entry = item.entry;
                 let Some(expected) = self.next else { break };
