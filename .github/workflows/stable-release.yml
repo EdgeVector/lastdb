@@ -419,6 +419,9 @@ jobs:
     environment: node-release
     permissions:
       contents: write
+    concurrency:
+      group: lastdb-swift-publication
+      cancel-in-progress: false
     env:
       IPHONEOS_DEPLOYMENT_TARGET: "17.0"
       MACOSX_DEPLOYMENT_TARGET: "14.0"
@@ -445,8 +448,7 @@ jobs:
           set -euo pipefail
           scripts/swift/build_xcframework.sh --profile release
           git diff --exit-code -- swift/Sources/LastDBUniFFI/lastdb_ffi.swift
-      - name: Zip, checksum, and attach to the stable release
-        id: pack
+      - name: Zip the XCFramework or reuse the published archive
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -457,44 +459,44 @@ jobs:
             swift/LastDBFFI.xcframework "$out/LastDBFFI.xcframework.zip"
           checksum="$(swift package compute-checksum "$out/LastDBFFI.xcframework.zip")"
           printf '%s  %s\n' "$checksum" LastDBFFI.xcframework.zip > "$out/SHA256SUMS"
+          python3 scripts/swift/publish_stable_asset.py reuse "$out"
           (cd "$out" && shasum -a 256 --check SHA256SUMS)
-          echo "zip_sha256=$checksum" >> "$GITHUB_OUTPUT"
-          # Idempotent: keep a matching asset; refuse a conflicting digest.
-          if gh release view "$TAG" --repo EdgeVector/lastdb --json assets \
-            --jq '.assets[].name' | grep -qx LastDBFFI.xcframework.zip; then
-            mkdir -p "$RUNNER_TEMP/existing-swift"
-            gh release download "$TAG" --repo EdgeVector/lastdb \
-              --pattern LastDBFFI.xcframework.zip --dir "$RUNNER_TEMP/existing-swift"
-            existing="$(shasum -a 256 "$RUNNER_TEMP/existing-swift/LastDBFFI.xcframework.zip" | awk '{print $1}')"
-            if [ "$existing" != "$checksum" ]; then
-              echo "::error::stable release $TAG already has LastDBFFI.xcframework.zip with a different checksum"
-              exit 1
-            fi
-            echo "Release asset already present with matching checksum"
-          else
-            gh release upload "$TAG" \
-              "$out/LastDBFFI.xcframework.zip" \
-              "$out/SHA256SUMS" \
-              --repo EdgeVector/lastdb \
-              --clobber
-          fi
       - name: Build and link a consumer against the archive
         run: python3 scripts/swift/verify_package.py --zip "$RUNNER_TEMP/swift-stable/LastDBFFI.xcframework.zip" --ios
+      - name: Create or resume the Swift binary release on EdgeVector/lastdb
+        id: pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_TAG_TOKEN: ${{ secrets.NIGHTLY_TAG_TOKEN || secrets.GH_PAT }}
+        run: python3 scripts/swift/publish_stable_asset.py publish "$RUNNER_TEMP/swift-stable"
+      - name: Resolve and build the standalone Swift package from the release asset
+        env:
+          CHECKSUM: ${{ steps.pack.outputs.zip_sha256 }}
+        run: |
+          set -euo pipefail
+          python3 scripts/swift/publish_swift_repo.py \
+            --version "$VERSION" \
+            --asset-url "https://github.com/EdgeVector/lastdb/releases/download/${TAG}/LastDBFFI.xcframework.zip" \
+            --checksum "$CHECKSUM" \
+            --asset-tag "$TAG" \
+            --output-dir "$RUNNER_TEMP/standalone/lastdb-swift"
+          python3 scripts/swift/verify_package.py --package "$RUNNER_TEMP/standalone/lastdb-swift"
       - name: Mirror clean semver tag to EdgeVector/lastdb-swift
         env:
           SWIFT_SDK_REPO_TOKEN: ${{ secrets.SWIFT_SDK_REPO_TOKEN || secrets.GH_PAT }}
+          CHECKSUM: ${{ steps.pack.outputs.zip_sha256 }}
         run: |
           set -euo pipefail
           if [ -z "${SWIFT_SDK_REPO_TOKEN:-}" ]; then
-            echo "::warning::SWIFT_SDK_REPO_TOKEN / GH_PAT not set; skipping EdgeVector/lastdb-swift mirror"
-            exit 0
+            echo "::error::Set SWIFT_SDK_REPO_TOKEN or GH_PAT to publish to EdgeVector/lastdb-swift"
+            exit 1
           fi
           # LastDB stable tags are vX.Y.Z; lastdb-swift tags are clean X.Y.Z.
           asset_url="https://github.com/EdgeVector/lastdb/releases/download/${TAG}/LastDBFFI.xcframework.zip"
           python3 scripts/swift/publish_swift_repo.py \
             --version "$VERSION" \
             --asset-url "$asset_url" \
-            --checksum "${{ steps.pack.outputs.zip_sha256 }}" \
+            --checksum "$CHECKSUM" \
             --asset-tag "$TAG"
 
   notify:

@@ -235,13 +235,29 @@ jobs:
     environment: node-release
     permissions:
       contents: read
+    concurrency:
+      group: lastdb-swift-publication
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: Use the Swift sources of the published release
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.publish.outputs.release_commit }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          git fetch origin "refs/tags/${TAG}:refs/tags/${TAG}"
+          test "$(git rev-parse "${TAG}^{commit}")" = "$RELEASE_COMMIT"
+          # Keep the current publisher; mirror the sources that match the binary.
+          rm -rf swift/Sources
+          git checkout "$RELEASE_COMMIT" -- swift/Sources LICENSE
       - name: Publish clean semver tag to lastdb-swift
         env:
           SWIFT_SDK_REPO_TOKEN: ${{ secrets.SWIFT_SDK_REPO_TOKEN || secrets.GH_PAT }}
@@ -251,8 +267,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${SWIFT_SDK_REPO_TOKEN:-}" ]; then
-            echo "::warning::SWIFT_SDK_REPO_TOKEN / GH_PAT not set; skipping EdgeVector/lastdb-swift mirror"
-            exit 0
+            echo "::error::Set SWIFT_SDK_REPO_TOKEN or GH_PAT to publish to EdgeVector/lastdb-swift"
+            exit 1
           fi
           asset_url="https://github.com/EdgeVector/lastdb/releases/download/${TAG}/LastDBFFI.xcframework.zip"
           gh release download "$TAG" --repo EdgeVector/lastdb --pattern SHA256SUMS --dir "$RUNNER_TEMP"

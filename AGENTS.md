@@ -389,6 +389,17 @@ no sleeps. `package_check.py` validates layout on Linux without an Apple
 toolchain. `swift-sdk-release.yml` publishes `LastDBFFI.xcframework.zip` to a
 `swift-v*` GitHub Release for the SPM `binaryTarget`.
 
+### Scoped extension: Swift distribution repository (2026-12-27)
+
+The user requested automatic publication of the Swift SDK to
+`EdgeVector/lastdb-swift` with plain `X.Y.Z` tags. This extends the Swift SDK
+scope to `scripts/swift/publish_swift_repo.py`,
+`scripts/swift/publish_stable_asset.py`, `.ci-layer.toml`, and the Swift
+publication jobs in `.github/workflows/stable-release.yml`. Stable releases
+build and publish the Swift package only after the stable LastDB release
+publishes from `main`. Pull requests run no additional Swift release build in
+that workflow.
+
 Keep every other test target retired.
 
 ### Scoped extension: signed snapshot round trip — RETIRED (cloud API v3)

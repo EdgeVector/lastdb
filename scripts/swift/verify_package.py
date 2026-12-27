@@ -32,7 +32,14 @@ struct Consumer {
     static func main() async throws {
         let directory = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "")
         // Module types must resolve as LastDB.<Type> without class shadowing.
-        let _: LastDB.SeedStore.Type = MemorySeedStore.self
+        let _: LastDB.Configuration = LastDB.Configuration(
+            dataDirectory: directory,
+            allowGenerate: false,
+            keychainService: "com.example.app.node",
+            keychainAccount: "seed",
+            keychainAccessibility: .afterFirstUnlockThisDeviceOnly
+        )
+        let _: LastDB.LastDBNode.Type = LastDBNode.self
         let _: LastDB.KeychainSeedStore = KeychainSeedStore(
             accessibility: .afterFirstUnlockThisDeviceOnly
         )
@@ -147,7 +154,12 @@ def main() -> None:
             ")\n",
             encoding="utf-8",
         )
-        readme = (args.package / "swift" / "README.md").read_text(encoding="utf-8")
+        readme_path = args.package / "swift" / "README.md"
+        if not readme_path.is_file():
+            # The standalone distribution package has the same API; compile the
+            # monorepo quickstart against it.
+            readme_path = ROOT / "swift" / "README.md"
+        readme = readme_path.read_text(encoding="utf-8")
         examples = re.findall(r"```swift\n(.*?)```", readme, re.S)
         quickstart = [example for example in examples if "func demo(" in example]
         if len(quickstart) != 1:

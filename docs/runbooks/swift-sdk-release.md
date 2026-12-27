@@ -56,11 +56,21 @@ When `stable-release.yml` publishes LastDB `vX.Y.Z` on main, the `swift-sdk`
 job (macOS, `environment: node-release`):
 
 1. Builds `LastDBFFI.xcframework` from the exact release `source` commit.
-2. Attaches `LastDBFFI.xcframework.zip` (+ `SHA256SUMS`) to the `vX.Y.Z`
-   release on `EdgeVector/lastdb` (idempotent on matching digest).
-3. Publishes clean tag `X.Y.Z` to `EdgeVector/lastdb-swift`, with
+2. Creates the matching `vX.Y.Z` release on `EdgeVector/lastdb` at that commit
+   and attaches `LastDBFFI.xcframework.zip` (+ `SHA256SUMS`). The stable daemon
+   release itself is published in `EdgeVector/homebrew-lastdb`. A retry reuses
+   the existing Swift archive.
+3. Builds a consumer against the generated standalone package, which downloads
+   the release asset through SwiftPM.
+4. Publishes clean tag `X.Y.Z` to `EdgeVector/lastdb-swift`, with
    `Package.swift` pointing at
    `https://github.com/EdgeVector/lastdb/releases/download/vX.Y.Z/LastDBFFI.xcframework.zip`.
+
+Both workflows publish into the same version sequence on
+`EdgeVector/lastdb-swift`. A new release must have a higher version than the
+one on that repository's `main`. After a stable release `0.24.x`, a separate
+Swift SDK release therefore needs a higher `swift/VERSION`. Retrying an
+existing matching tag does not move `main`.
 
 PR previews of `stable-release.yml` do not build the XCFramework. They only
 run the Swift layout / script syntax check when the workflow is in the PR.
@@ -74,14 +84,16 @@ Store one of these on the `node-release` environment (or repository secrets):
 | `SWIFT_SDK_REPO_TOKEN` (preferred) | Fine-scoped PAT or GitHub App token that can push to `EdgeVector/lastdb-swift` |
 | `GH_PAT` | Existing org PAT used by other release jobs; acceptable fallback |
 
-Required permissions on the token:
-
-- `contents: write` on `EdgeVector/lastdb-swift` (push `main`, annotated tags, releases)
-- Ability to create the repository under `EdgeVector` if it does not exist yet
-  (`admin:org` repo creation, or pre-create an empty public `lastdb-swift`)
+Create the public repository `EdgeVector/lastdb-swift` before the first
+publication. A fine-grained personal access token limited to that repository
+needs **Contents: Read and write** (GitHub also grants **Metadata: Read-only**).
+This allows updating `main`, creating annotated tags, and creating releases.
+If branch or tag protection rules apply, allow this token to push.
 
 The token does not need write access to attach assets on `EdgeVector/lastdb`;
-that uses `github.token` in the publishing workflows.
+that uses `github.token` in the publishing workflows. The stable workflow uses
+the existing `NIGHTLY_TAG_TOKEN || GH_PAT` to create the matching tag on
+`EdgeVector/lastdb`, or `github.token` if neither is set.
 
 ## Retry
 
