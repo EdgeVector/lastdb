@@ -178,6 +178,8 @@ pub(crate) fn issue(host: &Host, database: &Database) -> Result<String, IssueErr
         relay,
         database: database.id.clone(),
         owner,
+        // Relay mint path; direct-R2 links set `owner_locator` when that transport is selected.
+        owner_locator: None,
         stream,
         key_epoch: KEY_EPOCH,
         content_key: *content,

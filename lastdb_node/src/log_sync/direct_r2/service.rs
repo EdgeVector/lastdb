@@ -64,6 +64,7 @@ async fn local_owner(host: &Host, id: &str) -> Result<(SignedEntry, RegisteredSt
         signer: identity.signer.to_hex(),
         stream: identity.stream.to_hex(),
         first_mutation_seq: 1,
+        stream_kind: cloud_log_storage::BundleKind::Direct,
     };
     Ok((creation, writer))
 }

@@ -133,6 +133,7 @@ impl DirectWriter {
             bytes: bytes.len() as u64,
             blob_id: hex_lower(&digest),
             condition,
+            grant_registration: None,
         };
         let scope = begin.target.database_id().unwrap_or(&self.owner_locator);
         begin.validate(scope)?;
@@ -148,6 +149,7 @@ impl DirectWriter {
             upload_id: begin.upload_id.clone(),
             bytes: begin.bytes,
             blob_id: begin.blob_id.clone(),
+            grant_registration: begin.grant_registration.clone(),
         };
         put.validate(scope)?;
         match self.call(CLOUD_LOG_PUT_PATH, scope, &put).await? {

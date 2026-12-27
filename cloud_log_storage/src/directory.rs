@@ -1,6 +1,6 @@
 //! Signed intent in, server-owned discovery index out. The owner signs and seals
 //! one fact at a time. Only the service serializes the resulting collection.
-use super::{hex, ObjectKey, WriteTarget};
+use super::{hex, BundleKind, GrantRegistration, InventoryPointer, ObjectKey, WriteTarget};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -18,11 +18,17 @@ pub fn stream_tag(stream: &str) -> Result<String, String> {
     Ok(format!("{:x}", Sha256::digest(hex(stream)?.as_bytes())))
 }
 
+fn is_direct_kind(kind: &BundleKind) -> bool {
+    kind.is_direct()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AnnouncementKind {
     Register {
         stream_tag: String,
+        #[serde(default, skip_serializing_if = "is_direct_kind")]
+        stream_kind: BundleKind,
     },
     Snapshot {
         generation: String,
@@ -31,7 +37,19 @@ pub enum AnnouncementKind {
         manifest_bytes: u64,
         revision: u64,
     },
-    Inventory,
+    /// Replaceable owner inventory. Sealed bytes hold every owned database.
+    Inventory {
+        revision: u64,
+        inventory_sha256: String,
+        inventory_bytes: u64,
+    },
+    /// Owner-signed grant the relay indexes without opening sealed bundles.
+    Grant {
+        grant_id: String,
+        grantee: String,
+        role: super::GrantRole,
+        until_ms: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,7 +96,7 @@ impl Fact {
     fn validate(&self) -> Result<(), String> {
         self.evidence()?;
         match &self.kind {
-            AnnouncementKind::Register { stream_tag } => {
+            AnnouncementKind::Register { stream_tag, .. } => {
                 hex(stream_tag)?;
             }
             AnnouncementKind::Snapshot {
@@ -96,7 +114,28 @@ impl Fact {
                     return Err("invalid snapshot announcement".into());
                 }
             }
-            AnnouncementKind::Inventory => {}
+            AnnouncementKind::Inventory {
+                revision,
+                inventory_sha256,
+                inventory_bytes,
+            } => InventoryPointer {
+                revision: *revision,
+                inventory_sha256: inventory_sha256.clone(),
+                inventory_bytes: *inventory_bytes,
+            }
+            .validate()?,
+            AnnouncementKind::Grant {
+                grant_id,
+                grantee,
+                role,
+                until_ms,
+            } => GrantRegistration {
+                grant_id: grant_id.clone(),
+                grantee: grantee.clone(),
+                role: *role,
+                until_ms: *until_ms,
+            }
+            .validate()?,
         }
         Ok(())
     }
@@ -116,6 +155,7 @@ impl Directory {
             return Err("invalid discovery index".into());
         }
         let mut tags = BTreeSet::new();
+        let mut grants = BTreeSet::new();
         let mut ids = BTreeSet::new();
         for row in &self.entries {
             row.validate()?;
@@ -123,11 +163,14 @@ impl Directory {
                 return Err("duplicate discovery event".into());
             }
             match &row.kind {
-                AnnouncementKind::Register { stream_tag }
+                AnnouncementKind::Register { stream_tag, .. }
                     if self.revision == self.entries.len() as u64 && tags.insert(stream_tag) => {}
                 AnnouncementKind::Snapshot { revision, .. }
                     if self.entries.len() == 1 && *revision == self.revision => {}
-                AnnouncementKind::Inventory if self.entries.len() == 1 && self.revision == 1 => {}
+                AnnouncementKind::Inventory { revision, .. }
+                    if self.entries.len() == 1 && *revision == self.revision => {}
+                AnnouncementKind::Grant { grant_id, .. }
+                    if self.revision == self.entries.len() as u64 && grants.insert(grant_id) => {}
                 _ => return Err("inconsistent discovery index".into()),
             }
         }
@@ -171,10 +214,11 @@ impl Announcement {
     #[must_use]
     pub fn target(&self) -> WriteTarget {
         let database_id = self.database_id.clone();
-        match self.kind {
+        match &self.kind {
             AnnouncementKind::Register { .. } => WriteTarget::Streams { database_id },
             AnnouncementKind::Snapshot { .. } => WriteTarget::Latest { database_id },
-            AnnouncementKind::Inventory => WriteTarget::Inventory,
+            AnnouncementKind::Inventory { .. } => WriteTarget::Inventory,
+            AnnouncementKind::Grant { .. } => WriteTarget::Grants { database_id },
         }
     }
 
@@ -191,7 +235,11 @@ impl Announcement {
     /// # Errors
     /// Refuses a foreign scope, invalid identifier or malformed event.
     pub fn validate(&self, signed_scope: &str) -> Result<ObjectKey, String> {
-        if hex(&self.database_id)? != signed_scope {
+        let expected = match &self.kind {
+            AnnouncementKind::Inventory { .. } => self.owner_locator.as_str(),
+            _ => self.database_id.as_str(),
+        };
+        if hex(expected)? != signed_scope {
             return Err("wrong announcement scope".into());
         }
         self.fact().validate()?;
@@ -202,10 +250,14 @@ impl Announcement {
     /// A conflict must never authorize an unconditional replacement.
     ///
     /// # Errors
-    /// Rejects duplicate stream registrations with different evidence,
-    /// gaps, rollbacks, generation changes and unknown inventory replacements.
+    /// Rejects duplicate stream or grant registrations with different evidence,
+    /// gaps, rollbacks, generation changes and inventory revision mismatches.
     pub fn advance(&self, current: Option<&Directory>) -> Result<Option<Directory>, String> {
-        self.validate(&self.database_id)?;
+        let scope = match &self.kind {
+            AnnouncementKind::Inventory { .. } => self.owner_locator.as_str(),
+            _ => self.database_id.as_str(),
+        };
+        self.validate(scope)?;
         let row = self.fact();
         let mut next = Directory {
             format: RESOURCE.into(),
@@ -225,7 +277,14 @@ impl Announcement {
                 (AnnouncementKind::Register { .. }, AnnouncementKind::Register { .. }) => {
                     next.entries.extend_from_slice(&old.entries);
                     next.entries.sort_by_key(|item| match &item.kind {
-                        AnnouncementKind::Register { stream_tag } => stream_tag.clone(),
+                        AnnouncementKind::Register { stream_tag, .. } => stream_tag.clone(),
+                        _ => String::new(),
+                    });
+                }
+                (AnnouncementKind::Grant { .. }, AnnouncementKind::Grant { .. }) => {
+                    next.entries.extend_from_slice(&old.entries);
+                    next.entries.sort_by_key(|item| match &item.kind {
+                        AnnouncementKind::Grant { grant_id, .. } => grant_id.clone(),
                         _ => String::new(),
                     });
                 }
@@ -237,6 +296,10 @@ impl Announcement {
                         ..
                     },
                 ) if a == b && *revision == next.revision => {}
+                (
+                    AnnouncementKind::Inventory { .. },
+                    AnnouncementKind::Inventory { revision, .. },
+                ) if *revision == next.revision => {}
                 _ => return Err("conflicting discovery event".into()),
             }
         }

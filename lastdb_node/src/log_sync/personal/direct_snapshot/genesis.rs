@@ -278,6 +278,7 @@ pub(crate) async fn stage_dev_genesis_fixture(
                 stream: identity.stream.to_hex(),
                 // A brand-new native author's first sequence when no predecessor exists.
                 first_mutation_seq: 1,
+                stream_kind: cloud_log_storage::BundleKind::Direct,
             }],
         };
         let paths = DevPaths {

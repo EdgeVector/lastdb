@@ -244,7 +244,7 @@ impl DevDriver {
         }
         if !matches!(
             update.target,
-            WriteTarget::Streams { .. } | WriteTarget::Latest { .. }
+            WriteTarget::Streams { .. } | WriteTarget::Latest { .. } | WriteTarget::Grants { .. }
         ) {
             return Err("direct R2 DEV driver only publishes streams or latest metadata".into());
         }

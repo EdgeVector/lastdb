@@ -7,9 +7,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{directory::AnnouncementKind, hex, nonzero, BundleIndex, ObjectKey};
+use super::{directory::AnnouncementKind, hex, nonzero, BundleIndex, GrantRegistration, ObjectKey};
 use relay_protocol::Upload;
 
+pub use super::write_answer::WriteReceipt;
 pub use relay_protocol::CLOUD_LOG_PUT_PATH;
 
 /// Exact path for a signed POST to obtain or resume an upload lease.
@@ -33,6 +34,9 @@ pub enum WriteTarget {
     Streams {
         database_id: String,
     },
+    Grants {
+        database_id: String,
+    },
     Manifest {
         database_id: String,
         generation: String,
@@ -43,7 +47,15 @@ pub enum WriteTarget {
         generation: String,
         file_id: String,
     },
+    /// Applied direct mutations on a write-granted stream.
     Bundle {
+        database_id: String,
+        generation: String,
+        stream: String,
+        bundle_index: BundleIndex,
+    },
+    /// Submit-role proposal mutations; never shares a key with [`Self::Bundle`].
+    Proposal {
         database_id: String,
         generation: String,
         stream: String,
@@ -60,9 +72,11 @@ impl WriteTarget {
             Self::Evidence { database_id, .. }
             | Self::Latest { database_id }
             | Self::Streams { database_id }
+            | Self::Grants { database_id }
             | Self::Manifest { database_id, .. }
             | Self::SnapshotFile { database_id, .. }
-            | Self::Bundle { database_id, .. } => Some(database_id),
+            | Self::Bundle { database_id, .. }
+            | Self::Proposal { database_id, .. } => Some(database_id),
         }
     }
 
@@ -71,8 +85,14 @@ impl WriteTarget {
     pub const fn is_mutable(&self) -> bool {
         matches!(
             self,
-            Self::Inventory | Self::Latest { .. } | Self::Streams { .. }
+            Self::Inventory | Self::Latest { .. } | Self::Streams { .. } | Self::Grants { .. }
         )
+    }
+
+    /// Whether this target is an immutable numbered mutation file.
+    #[must_use]
+    pub const fn is_bundle_file(&self) -> bool {
+        matches!(self, Self::Bundle { .. } | Self::Proposal { .. })
     }
 
     /// The canonical object key from these checked components.
@@ -87,31 +107,12 @@ impl WriteTarget {
                 event_id,
                 fact,
             } => {
-                match fact {
-                    AnnouncementKind::Register { stream_tag } => {
-                        hex(stream_tag)?;
-                    }
-                    AnnouncementKind::Snapshot {
-                        generation,
-                        manifest_id,
-                        manifest_sha256,
-                        manifest_bytes,
-                        revision,
-                    } => {
-                        hex(generation)?;
-                        hex(manifest_id)?;
-                        hex(manifest_sha256)?;
-                        nonzero(*revision)?;
-                        if !(1..=relay_protocol::MANIFEST_LIMIT).contains(manifest_bytes) {
-                            return Err("invalid direct R2 snapshot evidence".into());
-                        }
-                    }
-                    AnnouncementKind::Inventory => return Err("invalid direct R2 evidence".into()),
-                }
+                validate_evidence_fact(fact)?;
                 ObjectKey::evidence(owner, database_id, event_id)
             }
             Self::Latest { database_id } => ObjectKey::latest(owner, database_id),
             Self::Streams { database_id } => ObjectKey::streams(owner, database_id),
+            Self::Grants { database_id } => ObjectKey::grants(owner, database_id),
             Self::Manifest {
                 database_id,
                 generation,
@@ -128,7 +129,53 @@ impl WriteTarget {
                 stream,
                 bundle_index,
             } => ObjectKey::bundle(owner, database_id, generation, stream, *bundle_index),
+            Self::Proposal {
+                database_id,
+                generation,
+                stream,
+                bundle_index,
+            } => ObjectKey::proposal(owner, database_id, generation, stream, *bundle_index),
         }
+    }
+}
+
+fn validate_evidence_fact(fact: &AnnouncementKind) -> Result<(), String> {
+    match fact {
+        AnnouncementKind::Register { stream_tag, .. } => {
+            hex(stream_tag)?;
+            Ok(())
+        }
+        AnnouncementKind::Snapshot {
+            generation,
+            manifest_id,
+            manifest_sha256,
+            manifest_bytes,
+            revision,
+        } => {
+            hex(generation)?;
+            hex(manifest_id)?;
+            hex(manifest_sha256)?;
+            nonzero(*revision)?;
+            if !(1..=relay_protocol::MANIFEST_LIMIT).contains(manifest_bytes) {
+                return Err("invalid direct R2 snapshot evidence".into());
+            }
+            Ok(())
+        }
+        AnnouncementKind::Inventory { .. } => {
+            Err("inventory uses the owner inventory object, not evidence".into())
+        }
+        AnnouncementKind::Grant {
+            grant_id,
+            grantee,
+            role,
+            until_ms,
+        } => GrantRegistration {
+            grant_id: grant_id.clone(),
+            grantee: grantee.clone(),
+            role: *role,
+            until_ms: *until_ms,
+        }
+        .validate(),
     }
 }
 
@@ -174,6 +221,9 @@ pub struct CloudLogPut {
     pub upload_id: String,
     pub bytes: u64,
     pub blob_id: String,
+    /// Owner-signed grant the relay indexes without decrypting the uploaded object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_registration: Option<GrantRegistration>,
 }
 
 impl CloudLogPut {
@@ -183,6 +233,9 @@ impl CloudLogPut {
         if self.target.is_mutable() {
             return Err("cloud log uploads cannot replace server-owned indexes".into());
         }
+        if let Some(grant) = &self.grant_registration {
+            grant.validate()?;
+        }
         WriteBegin {
             owner_locator: self.owner_locator.clone(),
             target: self.target.clone(),
@@ -190,6 +243,7 @@ impl CloudLogPut {
             bytes: self.bytes,
             blob_id: self.blob_id.clone(),
             condition: WriteCondition::CreateOnly,
+            grant_registration: self.grant_registration.clone(),
         }
         .validate(signed_scope)
     }
@@ -215,6 +269,9 @@ pub struct WriteBegin {
     /// Lowercase SHA-256 over the exact ciphertext to upload.
     pub blob_id: String,
     pub condition: WriteCondition,
+    /// Owner-signed grant the relay indexes without decrypting the uploaded object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_registration: Option<GrantRegistration>,
 }
 
 impl WriteBegin {
@@ -226,6 +283,9 @@ impl WriteBegin {
         nonzero(self.bytes)?;
         hex(&self.blob_id)?;
         self.condition.validate(&self.target)?;
+        if let Some(grant) = &self.grant_registration {
+            grant.validate()?;
+        }
         if let WriteTarget::Evidence { event_id, .. } = &self.target {
             if event_id != &self.blob_id || !(1..=32768).contains(&self.bytes) {
                 return Err("invalid direct R2 evidence bytes".into());
@@ -275,67 +335,4 @@ fn validate_write_scope(
         return Err("direct R2 target disagrees with signed request scope".into());
     }
     target.key(owner_locator)
-}
-
-/// Authority checked the stored object's exact digest and length before issuing this receipt.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WriteReceipt {
-    pub bytes: u64,
-    pub blob_id: String,
-    pub etag: String,
-}
-
-/// Authorize a PUT, replay a confirmed receipt, or stop a divergent stream writer.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum WriteBeginAnswer {
-    Upload {
-        upload: Upload,
-    },
-    Committed {
-        receipt: WriteReceipt,
-    },
-    /// A different ciphertext has already been confirmed at this exact bundle key.
-    /// An unsettled lease or a stale metadata ETag is not a clone conflict.
-    BundleConflict,
-}
-
-impl WriteBegin {
-    /// Compare an authenticated request with a settled lease in the same account.
-    /// Only immutable bundle receipts are reusable across upload IDs. A pending
-    /// reservation cannot establish that a competing writer has published.
-    #[must_use]
-    pub fn settled_bundle(&self, prior: &Self, receipt: &WriteReceipt) -> Option<WriteBeginAnswer> {
-        if !matches!(&self.target, WriteTarget::Bundle { .. })
-            || self.target != prior.target
-            || self.owner_locator != prior.owner_locator
-            || self.condition != WriteCondition::CreateOnly
-            || prior.condition != WriteCondition::CreateOnly
-            || receipt.blob_id != prior.blob_id
-            || receipt.bytes != prior.bytes
-            || receipt.etag.is_empty()
-        {
-            return None;
-        }
-        if receipt.blob_id == self.blob_id && receipt.bytes == self.bytes {
-            Some(WriteBeginAnswer::Committed {
-                receipt: receipt.clone(),
-            })
-        } else {
-            Some(WriteBeginAnswer::BundleConflict)
-        }
-    }
-}
-
-/// The result of checking a lease against the authoritative object store.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum WriteCommitAnswer {
-    /// Authoritative absence, or the prior matching ETag is still visible. Retry exact bytes.
-    Pending,
-    Committed {
-        receipt: WriteReceipt,
-    },
-    /// Another object occupies the key. Do not advance the file cursor.
-    Conflict,
 }

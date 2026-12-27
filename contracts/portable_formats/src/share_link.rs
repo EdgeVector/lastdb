@@ -9,10 +9,12 @@
 //! | `relay` | the relay that serves the database: `https://…`, or `http://` to a loopback host |
 //! | `database` | the database id, 64 lower-case hex digits |
 //! | `owner` | the owner's node key, 64 lower-case hex digits |
+//! | `owner_locator` | optional; the opaque direct-R2 owner prefix, 64 lower-case hex digits |
 //! | `stream` | the owner's stream the reader reads from seq 1, 64 lower-case hex digits |
 //! | `key_epoch` | the epoch of `content_key`; the first key of a database is epoch 0 |
 //! | `content_key` | the read key of the database, 64 lower-case hex digits, not zero |
 //!
+//! Presence of `owner_locator` identifies a direct-R2 link; absence keeps a relay share link.
 //! The version appears only in the prefix. A reader ignores a member it does not know, and
 //! checks that the bytes are the RFC 8785 form of the object it read (unknown members
 //! included). A prefix of a newer version is [`TooNew`].
@@ -40,6 +42,8 @@ pub struct ShareLink {
     pub relay: String,
     pub database: String,
     pub owner: String,
+    /// Opaque direct-R2 owner prefix. `Some` marks a direct-R2 link; `None` is a relay link.
+    pub owner_locator: Option<String>,
     pub stream: String,
     pub key_epoch: u64,
     pub content_key: [u8; 32],
@@ -66,12 +70,21 @@ impl ShareLink {
     /// # Errors
     ///
     /// A member is not valid, or the link is longer than [`MAX_LINK_BYTES`].
+    /// Whether this link names a direct-R2 owner locator.
+    #[must_use]
+    pub fn is_direct_r2(&self) -> bool {
+        self.owner_locator.is_some()
+    }
+
     pub fn encode(&self) -> Result<Zeroizing<String>, LinkError> {
         self.check()?;
         let mut object = Map::new();
         object.insert("relay".into(), Value::String(self.relay.clone()));
         object.insert("database".into(), Value::String(self.database.clone()));
         object.insert("owner".into(), Value::String(self.owner.clone()));
+        if let Some(locator) = &self.owner_locator {
+            object.insert("owner_locator".into(), Value::String(locator.clone()));
+        }
         object.insert("stream".into(), Value::String(self.stream.clone()));
         object.insert("key_epoch".into(), Value::from(self.key_epoch));
         object.insert(
@@ -162,10 +175,16 @@ impl ShareLink {
         let mut key_hex = Zeroizing::new(text("content_key")?);
         let content_key = hex32(&key_hex).ok_or(LinkError::Invalid)?;
         key_hex.zeroize();
+        let owner_locator = match object.get("owner_locator") {
+            None => None,
+            Some(Value::String(value)) => Some(value.clone()),
+            Some(_) => return Err(LinkError::Invalid),
+        };
         let link = Self {
             relay: text("relay")?,
             database: text("database")?,
             owner: text("owner")?,
+            owner_locator,
             stream: text("stream")?,
             key_epoch: object
                 .get("key_epoch")
@@ -178,9 +197,14 @@ impl ShareLink {
     }
 
     fn check(&self) -> Result<(), LinkError> {
+        let locator_ok = self
+            .owner_locator
+            .as_deref()
+            .is_none_or(|locator| hex32(locator).is_some());
         let valid = relay_is_valid(&self.relay)
             && hex32(&self.database).is_some()
             && hex32(&self.owner).is_some()
+            && locator_ok
             && hex32(&self.stream).is_some()
             && self.content_key != [0; 32];
         if valid {
