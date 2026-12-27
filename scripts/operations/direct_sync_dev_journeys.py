@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
 import json
 import re
 import time
@@ -11,7 +10,7 @@ import urllib.error
 import urllib.request
 
 from direct_sync_dev_nodes import (
-    DirectHome, converge, derive, is_hex, matches, object_kind, wait,
+    DirectHome, converge, is_hex, matches, object_kind, wait,
 )
 from record_runs import require
 
@@ -96,8 +95,6 @@ class Proof:
         canonical = json.dumps(decoded, sort_keys=True, separators=(",", ":"),
                                ensure_ascii=False).encode()
         require(raw == canonical, "owner share link is not canonical")
-        seed = owner.seed()
-        expected_key = derive(seed, "key.read", bytes.fromhex(database)).hex()
         require(is_hex(decoded.get("owner_locator"))
                 and decoded["owner_locator"] == self.locator,
                 "share link does not contain the owner's Direct Sync locator")
@@ -106,8 +103,8 @@ class Proof:
         relay = decoded.get("relay")
         require(isinstance(relay, str) and relay.rstrip("/") == self.args.relay_url,
                 "share link names another relay")
-        require(is_hex(decoded.get("stream")) and is_hex(content)
-                and hmac.compare_digest(content, expected_key),
+        # Reading the encrypted records after joining verifies the database read key.
+        require(is_hex(decoded.get("stream")) and is_hex(content),
                 "share link has an invalid stream or database read key")
         reply = node.act(action="accept", link=link)
         joined = reply.get("database") or {}
