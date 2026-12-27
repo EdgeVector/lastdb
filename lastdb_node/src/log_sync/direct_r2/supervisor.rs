@@ -1,11 +1,11 @@
-//! Direct-R2 supervisor over every owned SeedAndId database in the home.
+//! Direct-R2 supervisor over owned SeedAndId databases and accepted shares.
 
 use std::collections::BTreeMap;
 
 use app_identity_crypto::SigningKey;
 use zeroize::Zeroizing;
 
-use super::{enroll, DevDriver, DevStep, DirectRead, DirectWriter};
+use super::{enroll, member_enroll, DevDriver, DevStep, DirectRead, DirectWriter};
 use crate::host::{databases::KeySource, owned::ReadKey, Host};
 
 /// One live coordinator for all owned direct-R2 databases of a home.
@@ -51,7 +51,7 @@ impl DevSupervisor {
 
     /// Open drivers for newly created owned databases; drop ones that left the table.
     pub(super) async fn sync_owned(&mut self, host: &Host) -> Result<(), String> {
-        let mut wanted = owned_ids(host);
+        let mut wanted = sync_ids(host);
         if let Some(index) = wanted.iter().position(|id| id == &self.personal) {
             wanted.swap(0, index);
         }
@@ -59,16 +59,21 @@ impl DevSupervisor {
             if self.drivers.contains_key(id) {
                 continue;
             }
-            let driver = enroll::one(
-                host,
-                &self.relay,
-                id,
-                &self.personal,
-                &self.signing_key,
-                &self.read,
-                &self.write,
-            )
-            .await?;
+            let driver = if is_shared_locator(host, id) {
+                member_enroll::driver(host, &self.relay, id, &self.personal, &self.signing_key)
+                    .await?
+            } else {
+                enroll::one(
+                    host,
+                    &self.relay,
+                    id,
+                    &self.personal,
+                    &self.signing_key,
+                    &self.read,
+                    &self.write,
+                )
+                .await?
+            };
             self.drivers.insert(id.clone(), driver);
         }
         self.drivers
@@ -98,22 +103,39 @@ impl DevSupervisor {
     }
 }
 
-fn owned_ids(host: &Host) -> Vec<String> {
+fn sync_ids(host: &Host) -> Vec<String> {
     let mut wanted = Vec::new();
     for row in host.owned.rows() {
-        if !matches!(row.read_key, ReadKey::Derived) {
-            continue;
-        }
         let Some(Ok(database)) = host.databases.find(&row.id) else {
             continue;
         };
-        if host.databases.is_serving(&database)
-            && !database.is_shared()
-            && matches!(database.keys, KeySource::SeedAndId)
-        {
-            wanted.push(row.id.clone());
+        if !host.databases.is_serving(&database) {
+            continue;
+        }
+        match &row.read_key {
+            ReadKey::Derived
+                if !database.is_shared() && matches!(database.keys, KeySource::SeedAndId) =>
+            {
+                wanted.push(row.id.clone());
+            }
+            ReadKey::Given { link, .. }
+                if database.is_shared()
+                    && crate::share_link::open(link)
+                        .ok()
+                        .is_some_and(|opened| opened.is_direct_r2()) =>
+            {
+                wanted.push(row.id.clone());
+            }
+            _ => {}
         }
     }
     wanted.sort();
     wanted
+}
+
+fn is_shared_locator(host: &Host, id: &str) -> bool {
+    matches!(
+        host.owned.row_of(id).as_ref().map(|row| &row.read_key),
+        Some(ReadKey::Given { .. })
+    )
 }

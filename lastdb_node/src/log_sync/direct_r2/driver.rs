@@ -2,12 +2,13 @@
 //! Callers opt in with `direct-r2-dev` and an explicitly enrolled owner.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use app_identity_crypto::{SigningKey, VerifyingKey};
 use cloud_log_storage::{RegisteredStream, StreamRegistry, WriteReceipt, WriteTarget};
 
+use super::driver_types::{DevDriverConfig, DevPaths, DevSchedule, DevStep};
 use super::metadata::MetadataIntent;
 use super::navigation::{NavigationCache, RosterUpdate};
 use super::registration::{check_directory, Registration};
@@ -15,61 +16,6 @@ use super::write::DirectWriter;
 use super::{DirectRead, OwnerProgress, OwnerTurn};
 use crate::host::Host;
 use crate::log_sync::personal::direct_turn::StreamOutcome;
-
-/// Spec-aligned DEV intervals. Metadata refresh is independent of bundle polling.
-#[derive(Clone, Debug)]
-pub struct DevSchedule {
-    /// Active bundle polling while recent progress is observed.
-    pub active: Duration,
-    /// Short foreground mode for explicit DEV evaluation.
-    pub foreground: Duration,
-    /// Independent `latest`/`streams` refresh cadence.
-    pub metadata: Duration,
-    /// Upper bound for quiet exponential backoff between bundle turns.
-    pub idle_max: Duration,
-}
-
-impl Default for DevSchedule {
-    fn default() -> Self {
-        Self {
-            active: Duration::from_secs(30),
-            foreground: Duration::from_secs(5),
-            metadata: Duration::from_secs(10 * 60),
-            idle_max: Duration::from_secs(10 * 60),
-        }
-    }
-}
-
-/// Durable journals the coordinator owns for one disposable owner database.
-#[derive(Clone, Debug)]
-pub struct DevPaths {
-    pub bundle_journal: PathBuf,
-    pub cursor_file: PathBuf,
-    pub metadata_journal: PathBuf,
-}
-
-/// One bounded coordinator step. Callers sleep using [`DevStep::wait`] before the next wake.
-#[derive(Clone, Debug)]
-pub struct DevStep {
-    pub bundles: usize,
-    /// Verified peer files held during this step. Their file cursors did not move.
-    pub blocked: usize,
-    pub wait: Duration,
-    /// Same-stream clone collision: local staged work is preserved and writing stops.
-    pub clone_conflict: bool,
-}
-
-/// Construction inputs for one disposable owner database under an absolute DEV root.
-pub struct DevDriverConfig {
-    pub database_id: String,
-    pub read: DirectRead,
-    pub write: DirectWriter,
-    pub attachment_relay: String,
-    pub paths: DevPaths,
-    pub schedule: DevSchedule,
-    pub signing_key: SigningKey,
-    pub content_key: [u8; 32],
-}
 
 /// Explicit owner-device DEV driver. Never selected by a network response.
 pub struct DevDriver {
@@ -88,6 +34,7 @@ pub struct DevDriver {
     foreground: bool,
     node_writer: Option<RegisteredStream>,
     held: BTreeSet<String>,
+    shared: bool,
 }
 
 impl DevDriver {
@@ -111,9 +58,11 @@ impl DevDriver {
             return Err("invalid direct R2 polling intervals".into());
         }
         let progress = OwnerProgress::load(&config.paths.cursor_file)?;
-        let owner = cloud_log_storage::owner_locator(&config.signing_key.to_bytes());
+        let owner_verify = config
+            .owner_verify
+            .unwrap_or_else(|| config.signing_key.verifying_key());
         let navigation = NavigationCache::new(
-            owner,
+            config.write.owner_locator().to_owned(),
             config.database_id.clone(),
             progress.creation_id.clone(),
             progress.generation.clone(),
@@ -130,13 +79,18 @@ impl DevDriver {
             navigation,
             progress,
             content_key: config.content_key,
-            owner_verify: config.signing_key.verifying_key(),
+            owner_verify,
             signing_key: config.signing_key,
             quiet: BTreeMap::new(),
             foreground: false,
             node_writer: None,
             held: BTreeSet::new(),
+            shared: config.shared,
         })
+    }
+
+    pub(super) fn database_id(&self) -> &str {
+        &self.database_id
     }
 
     /// Enter the short foreground polling mode until the next quiet stretch.
@@ -165,6 +119,11 @@ impl DevDriver {
         self.node_writer = Some(writer);
     }
 
+    /// Read-only shared database: refresh navigation without announcing a writer.
+    pub(super) async fn admit_reader(&mut self) -> Result<(), String> {
+        self.refresh_metadata(true).await
+    }
+
     /// A fresh restore registers just its own stream. The initial snapshot
     /// already included the writer that created the database.
     pub(super) async fn admit_writer(
@@ -174,7 +133,9 @@ impl DevDriver {
     ) -> Result<(), String> {
         if restored {
             self.refresh_metadata(true).await?;
-            check_directory(&self.navigation, &self.progress, None)?;
+            if self.navigation.uses_directory() {
+                check_directory(&self.navigation, &self.progress, None)?;
+            }
             let journal = super::paths::registration_for_cursor(&self.paths.cursor_file);
             let request = Registration {
                 database: &self.database_id,
@@ -184,7 +145,9 @@ impl DevDriver {
                 progress: &self.progress,
             };
             let roster = self.roster().ok_or("missing direct R2 roster")?;
-            request.publish(&journal, &writer, roster).await?;
+            if !roster.streams.iter().any(|row| row.stream == writer.stream) {
+                request.publish(&journal, &writer, roster).await?;
+            }
         }
         self.resume_writer(writer);
         self.refresh_metadata(true).await
@@ -281,6 +244,9 @@ impl DevDriver {
             .ok_or("direct R2 DEV driver has no verified stream roster")?
             .roster
             .clone();
+        if !self.shared {
+            super::grant_publish::settle_pending(host, &self.database_id, &self.write).await?;
+        }
         let turn = OwnerTurn {
             database_id: &self.database_id,
             read: &self.read,
@@ -288,6 +254,9 @@ impl DevDriver {
             attachment_relay: &self.attachment_relay,
             journal: &self.paths.bundle_journal,
             cursor_file: &self.paths.cursor_file,
+            owner: self.write.owner_locator(),
+            read_key: &self.content_key,
+            shared: self.shared,
         };
         let now = Instant::now();
         let quiet = &self.quiet;
@@ -331,8 +300,10 @@ impl DevDriver {
         self.navigation
             .refresh(&self.read, &self.content_key, &self.owner_verify, immediate)
             .await?;
-        if let Some(writer) = &self.node_writer {
-            check_directory(&self.navigation, &self.progress, Some(writer))?;
+        if self.navigation.uses_directory() {
+            if let Some(writer) = &self.node_writer {
+                check_directory(&self.navigation, &self.progress, Some(writer))?;
+            }
         }
         Ok(())
     }

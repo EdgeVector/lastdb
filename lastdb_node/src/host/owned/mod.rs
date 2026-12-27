@@ -82,6 +82,8 @@ pub(crate) struct Entry {
 
 pub(crate) enum OwnedError {
     DirectR2,
+    /// Classic relay share link refused on a direct-R2 home.
+    ClassicShareOnDirectR2,
     InvalidName,
     SelectorInUse,
     AlreadyRegistered,
@@ -96,6 +98,10 @@ impl OwnedError {
             Self::DirectR2 => fixed(
                 ErrorCode::PermissionDenied,
                 "direct R2 does not accept received share databases",
+            ),
+            Self::ClassicShareOnDirectR2 => fixed(
+                ErrorCode::PermissionDenied,
+                "direct R2 homes accept only share links that carry an owner locator",
             ),
             Self::InvalidName => fixed(ErrorCode::InvalidRequest, "invalid database name"),
             Self::SelectorInUse => fixed(
@@ -236,10 +242,23 @@ impl Tables {
 }
 
 impl Host {
-    /// Direct sync can resume only a single private default database. Refuse
-    /// relay operations before creating any local or remote state for them.
+    /// Refuse classic relay-only database management on a direct-R2 home.
     pub(crate) fn require_relay_database_management(&self) -> Result<(), OwnedError> {
         if self.direct_r2 {
+            return Err(OwnedError::DirectR2);
+        }
+        Ok(())
+    }
+
+    /// Grant and remove-member are allowed for owned SeedAndId databases on direct-R2.
+    pub(crate) fn require_grant_api(&self, database_id: &str) -> Result<(), OwnedError> {
+        if !self.direct_r2 {
+            return self.require_relay_database_management();
+        }
+        let Some(Ok(database)) = self.databases.find(database_id) else {
+            return Err(OwnedError::Unavailable);
+        };
+        if !matches!(database.keys, super::databases::KeySource::SeedAndId) {
             return Err(OwnedError::DirectR2);
         }
         Ok(())

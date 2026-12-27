@@ -4,12 +4,13 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use cloud_log_storage::{BundleCursor, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX};
+use cloud_log_storage::{
+    BundleCursor, BundleKind, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX,
+};
 use mutation_log::{EntryId, NodeKey, StreamId};
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroizing;
 
-use super::{database, engine, incoming, member_streams, outgoing, Ctx, SyncDatabase};
+use super::{database, engine, incoming, outgoing, Ctx, SyncDatabase};
 use crate::host::databases::KeySource;
 use crate::host::Host;
 use crate::log_sync::direct_r2::metrics::{record, Event};
@@ -80,6 +81,12 @@ pub struct OwnerTurn<'a> {
     pub attachment_relay: &'a str,
     pub journal: &'a Path,
     pub cursor_file: &'a Path,
+    /// Owner locator under which objects live (foreign for accepted shares).
+    pub owner: &'a str,
+    /// Content key that opens sealed objects for this database.
+    pub read_key: &'a [u8; 32],
+    /// Accepted share: allow Link-keyed shared stores and member uploads.
+    pub shared: bool,
 }
 
 /// Only a genuine miss or an empty local spool is idle. A verified file can
@@ -134,10 +141,11 @@ impl OwnerTurn<'_> {
             .ok_or("direct R2 owner database is not open")?
             .map_err(|_| "direct R2 owner database is not serving")?;
         if !host.databases.is_serving(&database)
-            || database.is_shared()
-            || !matches!(&database.keys, KeySource::SeedAndId)
+            || (self.shared && !matches!(&database.keys, KeySource::Link { .. }))
+            || (!self.shared
+                && (database.is_shared() || !matches!(&database.keys, KeySource::SeedAndId)))
         {
-            return Err("direct R2 DEV turn requires an isolated owned database".into());
+            return Err("direct R2 DEV turn requires an enrolled database".into());
         }
         let creation = database::held_creation(host, &database)
             .await?
@@ -146,9 +154,6 @@ impl OwnerTurn<'_> {
             host,
             target: std::sync::Arc::new(SyncDatabase::of(host, &database, creation)?),
         };
-        if !member_streams::members(&ctx).await?.is_empty() {
-            return Err("direct R2 DEV turn refuses other writers' grants".into());
-        }
         roster.validate()?;
         if roster.creation_id != ctx.creation_entry_id.to_hex()
             || roster.creation_id != progress.creation_id
@@ -156,8 +161,6 @@ impl OwnerTurn<'_> {
         {
             return Err("direct R2 baseline and verified writer registry disagree".into());
         }
-        // Even before the first durable navigation refresh, a restored
-        // database already knows the writers in its adopted snapshot.
         if progress
             .streams
             .keys()
@@ -165,51 +168,74 @@ impl OwnerTurn<'_> {
         {
             return Err("direct R2 registry lost a writer with a durable cursor".into());
         }
-        let seed = Zeroizing::new(host.keypair.secret_key_bytes());
-        let key = crate::host::owned::content_encryption_key(&seed, self.database_id)?;
-        let owner = cloud_log_storage::owner_locator(&seed);
         let mut results = Vec::new();
+        let mut applied = false;
         for stream in &roster.streams {
             if stream.stream != ctx.device_hex && !due(&stream.stream) {
                 continue;
             }
-            let mut state = StreamOutcome::Idle;
-            let cursor = cursor_of(&ctx, progress, stream)?;
-            if stream.stream == ctx.device_hex {
-                let uploader = outgoing::direct::DirectUpload {
-                    writer: self.write,
-                    journal: self.journal,
-                    owner: &owner,
-                    generation: &roster.generation,
-                    read_key: &key,
-                    attachment_relay: self.attachment_relay,
-                };
-                if let Some(prepared) = uploader.publish_next(&ctx, cursor).await? {
+            let state = self
+                .one_stream(host, &ctx, roster, progress, stream)
+                .await?;
+            applied |= state == StreamOutcome::Advanced && stream.stream != ctx.device_hex;
+            results.push((stream.stream.clone(), state));
+        }
+        if !self.shared && applied {
+            let _ = crate::log_sync::incorporate::moderate(&ctx, &[]).await?;
+        }
+        Ok(results)
+    }
+
+    async fn one_stream(
+        &self,
+        host: &Host,
+        ctx: &Ctx<'_>,
+        roster: &StreamRegistry,
+        progress: &mut OwnerProgress,
+        stream: &cloud_log_storage::RegisteredStream,
+    ) -> Result<StreamOutcome, String> {
+        let cursor = cursor_of(ctx, progress, stream)?;
+        if stream.stream == ctx.device_hex {
+            let uploader = outgoing::direct::DirectUpload {
+                writer: self.write,
+                journal: self.journal,
+                owner: self.owner,
+                generation: &roster.generation,
+                read_key: self.read_key,
+                attachment_relay: self.attachment_relay,
+                proposals: stream.stream_kind == BundleKind::Proposal,
+            };
+            return match uploader.publish_next(ctx, cursor).await? {
+                Some(prepared) => {
                     record(Event::Published);
                     let next = prepared.decoded.next();
                     save_progress(progress, self.cursor_file, next)?;
                     prepared.retire_after_commit(self.journal, next)?;
-                    state = StreamOutcome::Advanced;
+                    Ok(StreamOutcome::Advanced)
                 }
-            } else if let Some(file) = self
-                .read
-                .poll_bundle(&owner, &roster.generation, &key, cursor)
-                .await?
-            {
-                let client = RelayClient::for_host(host, self.attachment_relay)?;
-                if let Some(next) =
-                    incoming::direct::apply_direct_bundle(&ctx, &client, &file).await?
-                {
-                    save_progress(progress, self.cursor_file, next)?;
-                    record(Event::Applied);
-                    state = StreamOutcome::Advanced;
-                } else {
-                    state = StreamOutcome::Blocked;
-                }
-            }
-            results.push((stream.stream.clone(), state));
+                None => Ok(StreamOutcome::Idle),
+            };
         }
-        Ok(results)
+        let file = if stream.stream_kind == BundleKind::Proposal {
+            self.read
+                .poll_proposal(self.owner, &roster.generation, self.read_key, cursor)
+                .await?
+        } else {
+            self.read
+                .poll_bundle(self.owner, &roster.generation, self.read_key, cursor)
+                .await?
+        };
+        let Some(file) = file else {
+            return Ok(StreamOutcome::Idle);
+        };
+        let client = RelayClient::for_host(host, self.attachment_relay)?;
+        if let Some(next) = incoming::direct::apply_direct_bundle(ctx, &client, &file).await? {
+            save_progress(progress, self.cursor_file, next)?;
+            record(Event::Applied);
+            Ok(StreamOutcome::Advanced)
+        } else {
+            Ok(StreamOutcome::Blocked)
+        }
     }
 }
 
@@ -218,9 +244,6 @@ fn cursor_of(
     progress: &OwnerProgress,
     stream: &cloud_log_storage::RegisteredStream,
 ) -> Result<BundleCursor, String> {
-    if stream.signer != ctx.owner_hex {
-        return Err("direct R2 DEV roster has another signer".into());
-    }
     let signer = NodeKey::from_hex(&stream.signer).map_err(|_| "bad direct R2 signer")?;
     let stream_id = StreamId::from_hex(&stream.stream).map_err(|_| "bad direct R2 stream")?;
     let (file, mutation, previous) = match progress.streams.get(&stream.stream) {
@@ -335,7 +358,6 @@ pub async fn stage_dev_first_bundle(
     if roster.creation_id != ctx.creation_entry_id.to_hex()
         || roster.creation_id != progress.creation_id
         || roster.generation != progress.generation
-        || !member_streams::members(&ctx).await?.is_empty()
     {
         return Err("direct R2 fixture differs from its verified baseline".into());
     }
@@ -352,17 +374,20 @@ pub async fn stage_dev_first_bundle(
     {
         return Err("direct R2 fixture is beyond the first publish boundary".into());
     }
-    let seed = Zeroizing::new(host.keypair.secret_key_bytes());
+    let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
     let owner = cloud_log_storage::owner_locator(&seed);
     let key = crate::host::owned::content_encryption_key(&seed, database_id)?;
     outgoing::direct::stage_next(
         &ctx,
         cursor,
         0,
-        &paths.bundle_journal,
-        &owner,
-        &roster.generation,
-        &key,
+        &outgoing::direct::StageTarget {
+            journal: &paths.bundle_journal,
+            owner: &owner,
+            generation: &roster.generation,
+            read_key: &key,
+            proposals: false,
+        },
     )
     .await?
     .ok_or_else(|| "direct R2 fixture has no real accepted edits to stage".into())

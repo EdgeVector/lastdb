@@ -127,7 +127,7 @@ impl NavigationCache {
         let signer = hex_lower(&owner.to_bytes());
         if roster.creation_id != self.creation
             || roster.generation != self.generation
-            || roster.streams.iter().any(|s| s.signer != signer)
+            || !roster.streams.iter().any(|s| s.signer == signer)
             || latest
                 .as_ref()
                 .is_some_and(|s| s.creation_id != self.creation || s.generation != self.generation)
