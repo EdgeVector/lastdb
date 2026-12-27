@@ -60,12 +60,12 @@ public final class LastDBPairing: @unchecked Sendable {
     }
 
     /// Open the paired home using the stored seed.
-    public func open() throws -> LastDB {
+    public func open() throws -> LastDBNode {
         var next = configuration
         next.dataDirectory = dataDirectory
         next.seed = nil
-        next.allowNewHomeWithoutSeed = false
-        return try LastDB.open(next)
+        next.allowGenerate = false
+        return try LastDBNode.open(next)
     }
 
     /// Delete the one-time pairing key for this home.

@@ -76,7 +76,7 @@ enum Identity {
         return Data(bytes)
     }
 
-    static func open(_ configuration: Configuration) throws -> LastDB {
+    static func open(_ configuration: Configuration) throws -> LastDBNode {
         lock.lock()
         defer { lock.unlock() }
         let directory = try StoragePaths.resolve(configuration)
@@ -92,9 +92,9 @@ enum Identity {
             )
         }
 
-        func finish(_ node: Node, persist: Data?) throws -> LastDB {
+        func finish(_ node: Node, persist: Data?, alreadyStored: Bool = false) throws -> LastDBNode {
             do {
-                if let persist = persist {
+                if let persist = persist, !alreadyStored {
                     try store.save(persist)
                 }
                 if persist != nil || configuration.seed == nil {
@@ -106,20 +106,25 @@ enum Identity {
                 try? node.close()
                 throw error
             }
-            return LastDB(node: node, dataDirectory: directory, seedStore: store)
+            return LastDBNode(node: node, dataDirectory: directory, seedStore: store)
         }
 
         if let injected = configuration.seed {
             try validate(injected)
+            var alreadyStored = false
             if configuration.persistInjectedSeed {
-                if let stored = try store.load(), stored != injected {
-                    throw LastDBError.seedConflict
+                if let stored = try store.load() {
+                    guard stored == injected else {
+                        throw LastDBError.seedConflict
+                    }
+                    alreadyStored = true
                 }
             }
             let node = try openSeed(injected)
             return try finish(
                 node,
-                persist: configuration.persistInjectedSeed ? injected : nil
+                persist: configuration.persistInjectedSeed ? injected : nil,
+                alreadyStored: alreadyStored
             )
         }
 
@@ -128,6 +133,7 @@ enum Identity {
             if let fileSeed = fileSeed, fileSeed != stored {
                 throw LastDBError.seedConflict
             }
+            // Opening with an existing seed never rewrites the Keychain item.
             let node = try openSeed(stored)
             return try finish(node, persist: nil)
         }
@@ -138,7 +144,7 @@ enum Identity {
             return try finish(node, persist: fileSeed)
         }
 
-        guard configuration.allowNewHomeWithoutSeed else {
+        guard configuration.allowGenerate else {
             throw LastDBError.missingSeed
         }
         if try hasExistingData(directory) {
@@ -150,7 +156,7 @@ enum Identity {
         try store.save(seed)
         do {
             let node = try openSeed(seed)
-            return LastDB(node: node, dataDirectory: directory, seedStore: store)
+            return LastDBNode(node: node, dataDirectory: directory, seedStore: store)
         } catch {
             if let existing = try? hasExistingData(directory), !existing {
                 try? store.delete()

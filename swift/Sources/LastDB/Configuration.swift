@@ -23,7 +23,7 @@ public struct Configuration: Sendable {
 
     /// When true, generate and store a seed if a new home has none.
     /// When false, a missing seed raises ``LastDBError/missingSeed``.
-    public var allowNewHomeWithoutSeed: Bool
+    public var allowGenerate: Bool
 
     public init(
         dataDirectory: URL? = nil,
@@ -32,16 +32,22 @@ public struct Configuration: Sendable {
         seedStore: (any SeedStore)? = nil,
         seed: Data? = nil,
         persistInjectedSeed: Bool = true,
-        allowNewHomeWithoutSeed: Bool = true
+        allowGenerate: Bool = true,
+        keychainService: String? = nil,
+        keychainAccount: String? = nil,
+        keychainAccessibility: KeychainAccessibility = .whenUnlockedThisDeviceOnly
     ) {
         self.dataDirectory = dataDirectory
         self.appSubdirectory = appSubdirectory
         self.relayURL = relayURL
         self.seedStore = seedStore ?? KeychainSeedStore(
-            account: appSubdirectory == "LastDB" ? "node-seed" : "node-seed:\(appSubdirectory)"
+            service: keychainService ?? "com.edgevector.lastdb.node-seed",
+            account: keychainAccount
+                ?? (appSubdirectory == "LastDB" ? "node-seed" : "node-seed:\(appSubdirectory)"),
+            accessibility: keychainAccessibility
         )
         self.seed = seed
         self.persistInjectedSeed = persistInjectedSeed
-        self.allowNewHomeWithoutSeed = allowNewHomeWithoutSeed
+        self.allowGenerate = allowGenerate
     }
 }

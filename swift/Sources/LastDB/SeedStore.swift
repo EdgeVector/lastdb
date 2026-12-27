@@ -41,17 +41,42 @@ public final class MemorySeedStore: SeedStore, @unchecked Sendable {
     }
 }
 
-/// Device-only Keychain seed store (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`).
+/// Keychain accessibility for ``KeychainSeedStore``.
+///
+/// Both cases are device-only (no iCloud Keychain sync).
+public enum KeychainAccessibility: Sendable, Equatable {
+    /// Readable only while the device is unlocked.
+    case whenUnlockedThisDeviceOnly
+    /// Readable after the first unlock following boot (survives lock).
+    case afterFirstUnlockThisDeviceOnly
+
+    var secAttr: CFString {
+        switch self {
+        case .whenUnlockedThisDeviceOnly:
+            return kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        case .afterFirstUnlockThisDeviceOnly:
+            return kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        }
+    }
+}
+
+/// Device-only Keychain seed store.
+///
+/// Opening a node that already has a seed never rewrites the Keychain item.
+/// ``save(_:)`` also leaves an identical existing item untouched.
 public struct KeychainSeedStore: SeedStore {
     public var service: String
     public var account: String
+    public var accessibility: KeychainAccessibility
 
     public init(
         service: String = "com.edgevector.lastdb.node-seed",
-        account: String = "node-seed"
+        account: String = "node-seed",
+        accessibility: KeychainAccessibility = .whenUnlockedThisDeviceOnly
     ) {
         self.service = service
         self.account = account
+        self.accessibility = accessibility
     }
 
     public func load() throws -> Data? {
@@ -78,6 +103,10 @@ public struct KeychainSeedStore: SeedStore {
 
     public func save(_ seed: Data) throws {
         try Identity.validate(seed)
+        // Never rewrite an existing item that already holds this seed.
+        if let existing = try load(), existing == seed {
+            return
+        }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -86,7 +115,7 @@ public struct KeychainSeedStore: SeedStore {
         ]
         let attributes: [String: Any] = [
             kSecValueData as String: seed,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecAttrAccessible as String: accessibility.secAttr,
         ]
         let updated = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         if updated == errSecSuccess {

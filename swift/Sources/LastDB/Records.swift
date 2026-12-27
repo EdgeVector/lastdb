@@ -1,7 +1,7 @@
 import Foundation
 import LastDBUniFFI
 
-extension LastDB {
+extension LastDBNode {
     /// Write one record. Returns its revision.
     public func putRecord(_ write: RecordWrite) throws -> String {
         try node.putRecord(write: write)
