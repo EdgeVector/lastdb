@@ -32,10 +32,7 @@ pub fn restore_from_recovery_phrase(
     let relay_url = crate::cloud::validate_relay_url(relay_url)?;
     let seed = Zeroizing::new(crate::cloud::seed_from_phrase(&phrase)?);
     drop(phrase);
-    let staged = Staged::create(destination)?;
-    let key = staged.path.join(crate::profile::IDENTITY_KEY_FILE);
-    crate::profile::private_fs::write_private(&key, seed.as_ref())
-        .map_err(|error| format!("the restored identity could not be written: {error}"))?;
+    let staged = Staged::with_identity(destination, &seed)?;
     let rt = runtime()?;
     let staged_path = staged.path.clone();
     let ids = database_ids.to_vec();
@@ -46,18 +43,38 @@ pub fn restore_from_recovery_phrase(
     })?;
     // The stage started empty, so this id is new. A relay is not required:
     // the file is written here when the restore did not already write one.
-    crate::device_identity::device_id(&staged.path)?;
+    crate::device_identity::device_id(staged.path())?;
     staged.publish(destination)
 }
 
 /// A disposable home. Drop removes it unless `publish` already renamed it
 /// onto the destination.
-struct Staged {
+pub(super) struct Staged {
     path: PathBuf,
     inode: crate::offline_home::DirInode,
 }
 
 impl Staged {
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(super) fn publish(self, destination: &Path) -> Result<(), String> {
+        self.publish_inner(destination)
+    }
+
+    /// Stage a fresh home and write `identity.key` from `seed`.
+    pub(super) fn with_identity(
+        destination: &Path,
+        seed: &Zeroizing<[u8; 32]>,
+    ) -> Result<Self, String> {
+        let staged = Self::create(destination)?;
+        let key = staged.path.join(crate::profile::IDENTITY_KEY_FILE);
+        crate::profile::private_fs::write_private(&key, seed.as_ref())
+            .map_err(|error| format!("the restored identity could not be written: {error}"))?;
+        Ok(staged)
+    }
+
     fn create(destination: &Path) -> Result<Self, String> {
         if destination.as_os_str().is_empty() {
             return Err("destination is empty".into());
@@ -89,7 +106,7 @@ impl Staged {
         Ok(Self { path, inode })
     }
 
-    fn publish(self, destination: &Path) -> Result<(), String> {
+    fn publish_inner(self, destination: &Path) -> Result<(), String> {
         if !self.inode.matches_dir(&self.path) {
             return Err("the staged recovery home changed".into());
         }
@@ -114,6 +131,15 @@ impl Staged {
         }
         Ok(())
     }
+}
+
+/// Stage a fresh home with `identity.key` for a direct-R2 restore.
+#[cfg(feature = "direct-r2-dev")]
+pub(super) fn stage_with_identity(
+    destination: &Path,
+    seed: &Zeroizing<[u8; 32]>,
+) -> Result<Staged, String> {
+    Staged::with_identity(destination, seed)
 }
 
 impl Drop for Staged {

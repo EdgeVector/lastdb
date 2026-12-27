@@ -85,6 +85,14 @@ enum Identity {
 
         func openSeed(_ seed: Data) throws -> Node {
             try validate(seed)
+            if let readOrigin = configuration.directR2ReadOrigin {
+                return try Node.openWithSeedDirectR2(
+                    dataDir: directory.path,
+                    relayUrl: configuration.relayURL,
+                    seed: seed,
+                    config: DirectR2DevConfig(readOrigin: readOrigin)
+                )
+            }
             return try Node.openWithSeed(
                 dataDir: directory.path,
                 relayUrl: configuration.relayURL,

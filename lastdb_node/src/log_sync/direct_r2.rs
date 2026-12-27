@@ -8,6 +8,7 @@ pub(in crate::log_sync) mod lookup;
 mod metadata;
 pub(in crate::log_sync) mod metrics;
 mod navigation;
+mod origin;
 mod outbox;
 pub(in crate::log_sync) mod paths;
 mod read;
@@ -36,50 +37,15 @@ pub use driver::{require_dev_root, DevDriver, DevDriverConfig, DevPaths, DevSche
 pub use metadata::MetadataIntent;
 pub use metrics::measure_exchange;
 pub use navigation::{verify_floor, Navigation, NavigationCache, RosterUpdate};
+pub use origin::{
+    clear_embedded_read_origin, dev_read_origin, embedded_read_origin_installed,
+    install_embedded_read_origin,
+};
 pub(in crate::log_sync) use outbox::persist_new;
 pub use outbox::{PendingBundle, PreparedBundle};
 pub use read::{DirectRead, Downloaded, Fetch};
 pub use supervisor::DevSupervisor;
 pub use write::{DirectWriter, WriteOutcome};
 
-/// Resolve the configured DEV direct R2 read origin from runtime config.
-///
-/// Checks `LASTDB_DIRECT_R2_READ_ORIGIN` first, then `direct_r2_read_origin`
-/// in `LASTDB_DEV_ENVIRONMENTS_JSON` / `LASTDB_DEV_ENVIRONMENTS_FILE` /
-/// `~/.config/lastdb/dev-environments.json`.
-///
-/// # Errors
-/// Fails when no DEV direct R2 read origin is configured or the value is not a
-/// valid HTTPS origin.
-pub fn dev_read_origin() -> Result<String, String> {
-    let raw = std::env::var("LASTDB_DIRECT_R2_READ_ORIGIN")
-        .ok()
-        .map(|value| value.trim().trim_end_matches('/').to_owned())
-        .filter(|value| !value.is_empty())
-        .or_else(|| {
-            let configured = crate::profile::endpoints::direct_r2_read_origin_for(
-                crate::profile::endpoints::Environment::Dev,
-            )
-            .trim()
-            .trim_end_matches('/');
-            (!configured.is_empty()).then(|| configured.to_owned())
-        })
-        .ok_or_else(|| {
-            crate::profile::endpoints::dev_setting_not_configured(
-                crate::profile::endpoints::Environment::Dev,
-                "direct_r2_read_origin (or LASTDB_DIRECT_R2_READ_ORIGIN)",
-            )
-        })?;
-    let url = reqwest::Url::parse(&raw).map_err(|_| "invalid direct R2 read origin")?;
-    if url.scheme() != "https"
-        || url.host().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || url.path() != "/"
-    {
-        return Err("direct R2 reads require a dedicated HTTPS origin".into());
-    }
-    Ok(raw)
-}
+#[cfg(feature = "embedded")]
+pub(crate) use service::{prepare_embedded, tick_embedded};
