@@ -152,7 +152,7 @@ impl Node {
             let direct = direct_r2::prepare_automatic(home, seed, relay_url.as_deref())?;
             let host_relay = if direct { None } else { relay_url.as_deref() };
             let host = boot_open(&rt, home, seed, host_relay)?;
-            direct_r2::prepare_unenrolled(&rt, &host)?;
+            direct_r2::prepare_first_snapshots(&rt, &host)?;
             host
         };
         #[cfg(not(all(feature = "embedded", feature = "direct-r2-dev")))]

@@ -50,6 +50,9 @@ pub(super) async fn ensure_listed(
         writer,
         journal: paths::inventory_journal(&host.home),
     };
+    // All databases of the home share this list and its journal. One at a time changes it.
+    static LISTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _listing = LISTING.lock().await;
     for _ in 0..ATTEMPTS {
         if let Some(pending) = publication.load()? {
             publication.settle(&pending).await?;

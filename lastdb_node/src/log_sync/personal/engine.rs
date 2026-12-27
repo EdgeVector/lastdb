@@ -17,9 +17,8 @@
 //! paused (`hold`): the turn still sends this device's own entries, and it sweeps nothing and
 //! publishes no snapshot. The status names what is not understood.
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::path::Path;
+use std::sync::Arc;
 
 use fold_db::storage::disk_pack::PackRuntime;
 use mutation_log::Operation;
@@ -30,9 +29,8 @@ use super::{
     shared_send, snapshot, snapshot_lane, snapshot_state, sweep, versions, Ctx, SyncDatabase,
 };
 use crate::host::Host;
+use crate::log_sync::database_locks::DatabaseLocks;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
-
-type TurnLocks = Mutex<HashMap<(PathBuf, String), Arc<tokio::sync::Mutex<()>>>>;
 
 /// One turn, or one send of the spool, of a database runs at a time, by home and database id.
 /// A turn of one database does not wait for a turn of another.
@@ -40,15 +38,8 @@ pub(in crate::log_sync) fn turn_lock(
     home: &Path,
     database_id: &str,
 ) -> Arc<tokio::sync::Mutex<()>> {
-    static LOCKS: LazyLock<TurnLocks> = LazyLock::new(|| Mutex::new(HashMap::new()));
-    let mut locks = LOCKS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    Arc::clone(
-        locks
-            .entry((home.to_path_buf(), database_id.to_owned()))
-            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
-    )
+    static TURNS: DatabaseLocks = DatabaseLocks::new();
+    TURNS.of(home, database_id)
 }
 
 /// One sync turn of `target`: list the streams, send what is in the spool, apply what the
