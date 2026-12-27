@@ -131,7 +131,7 @@ fn open_at(
     crate::log_sync::direct_r2::auto::validate(home, bytes)?;
     let rt = runtime()?;
     let host = boot_direct(&rt, home, seed)?;
-    prepare_unenrolled(&rt, &host)?;
+    prepare_first_snapshots(&rt, &host)?;
     if !host.direct_r2 {
         return Err("this home is not enrolled for direct R2 sync".into());
     }
@@ -141,14 +141,14 @@ fn open_at(
     Ok(node)
 }
 
-/// Stage the first snapshot of a home that waits for enrollment, before its first write.
-pub(super) fn prepare_unenrolled(
+/// Stage the first snapshot of every owned database that has none, before its first write.
+pub(super) fn prepare_first_snapshots(
     rt: &tokio::runtime::Runtime,
     host: &Arc<Host>,
 ) -> Result<(), String> {
     let host = Arc::clone(host);
     run_on_worker(rt, async move {
-        crate::log_sync::direct_r2::auto::prepare_unenrolled(&host).await;
+        crate::log_sync::direct_r2::auto::prepare_first_snapshots(&host).await;
         Ok(())
     })
 }
@@ -198,7 +198,7 @@ pub(super) fn sync_tick(node: &Node) -> Result<Vec<String>, String> {
         };
         let mut supervisor = match existing {
             Some(supervisor) => supervisor,
-            None => match prepare_embedded(&host, read_origin.as_deref()).await? {
+            None => match prepare_embedded(&host, read_origin.as_deref())? {
                 Some(supervisor) => supervisor,
                 None => return Ok(Vec::new()),
             },

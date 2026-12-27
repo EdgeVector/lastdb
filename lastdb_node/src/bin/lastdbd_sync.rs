@@ -86,9 +86,7 @@ fn automatic_mode(home: &Path) -> Result<SyncMode, String> {
 enum SyncTask {
     Relay,
     #[cfg(feature = "direct-r2-dev")]
-    Direct(Box<log_sync::direct_r2::DevSupervisor>),
-    #[cfg(feature = "direct-r2-dev")]
-    PendingDirect,
+    Direct,
 }
 
 impl SyncMode {
@@ -116,54 +114,22 @@ impl SyncMode {
                 log_sync::direct_r2::auto::validate(home, None)?;
                 log_sync::direct_r2::dev_read_origin()?;
                 let host = boot(rt, home)?;
-                if matches!(
-                    home.join(cloud::CLOUD_CREDENTIALS_FILE).symlink_metadata(),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
-                ) {
-                    let waiting = Arc::clone(&host);
-                    let staged = rt.spawn(
-                        async move {
-                            log_sync::direct_r2::auto::prepare_unenrolled(&waiting).await;
-                        }
-                        .in_current_span(),
-                    );
-                    if rt.block_on(staged).is_err() {
-                        close_stores(rt, &host)?;
-                        return Err("direct R2 first snapshot worker stopped".into());
+                // On a runtime worker: the snapshot future is too deep for the Mac main stack.
+                let opened = Arc::clone(&host);
+                let staged = rt.spawn(
+                    async move {
+                        log_sync::direct_r2::auto::prepare_first_snapshots(&opened).await;
                     }
-                    return Ok(Some((host, SyncTask::PendingDirect)));
+                    .in_current_span(),
+                );
+                if rt.block_on(staged).is_err() {
+                    close_stores(rt, &host)?;
+                    return Err("direct R2 first snapshot worker stopped".into());
                 }
-                let prepared = prepare_direct(rt, Arc::clone(&host));
-                match prepared {
-                    Ok(driver) => Ok(Some((host, SyncTask::Direct(Box::new(driver))))),
-                    Err(error) => {
-                        close_stores(rt, &host)?;
-                        Err(error)
-                    }
-                }
+                Ok(Some((host, SyncTask::Direct)))
             }
         }
     }
-}
-
-// As with relay catch-up, construct and poll the deep database replay future
-// on a runtime worker. Only the join handle fits safely on the Mac main stack.
-#[cfg(feature = "direct-r2-dev")]
-fn prepare_direct(
-    rt: &tokio::runtime::Runtime,
-    host: Arc<Host>,
-) -> Result<log_sync::direct_r2::DevSupervisor, String> {
-    let task = rt.spawn(
-        async move {
-            let startup = Box::pin(log_sync::direct_r2::start_node(&host));
-            tokio::time::timeout(Duration::from_secs(600), startup)
-                .await
-                .map_err(|_| "direct R2 enrollment timed out".to_owned())?
-        }
-        .in_current_span(),
-    );
-    rt.block_on(task)
-        .map_err(|_| "direct R2 enrollment worker stopped".to_owned())?
 }
 
 impl SyncTask {
@@ -175,32 +141,7 @@ impl SyncTask {
                 }
             }
             #[cfg(feature = "direct-r2-dev")]
-            Self::PendingDirect => {
-                if Box::pin(log_sync::direct_r2::auto::run_pending(
-                    host,
-                    Arc::clone(&stop),
-                ))
-                .await
-                .is_err()
-                {
-                    tracing::warn!(target: "lastdbd::log_sync", "direct R2 sync stopped with pending work retained");
-                    stop.store(true, Ordering::Release);
-                }
-            }
-            #[cfg(feature = "direct-r2-dev")]
-            Self::Direct(driver) => {
-                if Box::pin(log_sync::direct_r2::run_node(
-                    host,
-                    Arc::clone(&stop),
-                    *driver,
-                ))
-                .await
-                .is_err()
-                {
-                    tracing::warn!(target: "lastdbd::log_sync", "direct R2 sync stopped with pending work retained");
-                    stop.store(true, Ordering::Release);
-                }
-            }
+            Self::Direct => Box::pin(log_sync::direct_r2::auto::run(host, stop)).await,
         }
     }
 }

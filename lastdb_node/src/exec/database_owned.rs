@@ -38,6 +38,8 @@ pub(super) async fn create(
             },
         )
         .await;
+    // Opening can download a snapshot. Another database can be made or joined meanwhile.
+    drop(creating);
     match created {
         Ok(entry) => {
             #[cfg(feature = "direct-r2-dev")]
@@ -152,10 +154,11 @@ pub(super) async fn accept(
         .into());
     }
     let creating = host.owned.lock_creating().await;
-    match host
+    let accepted = host
         .owned
-        .accept(&creating, host, &body.link, &opened, body.name.as_deref())
-    {
+        .accept(&creating, host, &body.link, &opened, body.name.as_deref());
+    drop(creating);
+    match accepted {
         Ok(entry) => {
             if let Waited::Failed(error) = crate::log_sync::open_waiting(host, &entry.id).await {
                 tracing::warn!(

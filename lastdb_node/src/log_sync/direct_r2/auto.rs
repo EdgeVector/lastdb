@@ -1,6 +1,8 @@
 //! Automatic Direct Sync selection for a fresh DEV home, before its first database opens.
 use std::path::Path;
 
+use futures::StreamExt;
+
 use crate::host::{Host, R2_MODE};
 use crate::profile::endpoints::Environment;
 
@@ -91,11 +93,15 @@ pub(crate) fn unenrolled(home: &Path) -> bool {
     absent(&home.join(crate::cloud::CLOUD_CREDENTIALS_FILE))
 }
 
-/// Stage the first snapshot of the default database while the home waits for enrollment.
-/// Call it before the home serves writes.
-pub async fn prepare_unenrolled(host: &Host) {
-    if host.direct_r2 && unenrolled(&host.home) {
-        Box::pin(super::stage_before_writes(host, host.owned.default_id())).await;
+/// Stage the first snapshot of every owned database that has none, with no network.
+/// Call it before the home serves writes. One that fails keeps its reason for its first turn.
+pub async fn prepare_first_snapshots(host: &Host) {
+    if host.direct_r2 {
+        let ids = super::supervisor::owned_ids(host);
+        let staged = ids
+            .iter()
+            .map(|id| Box::pin(super::stage_before_writes(host, id)));
+        futures::future::join_all(staged).await;
     }
 }
 
@@ -146,34 +152,38 @@ pub(crate) async fn public_turn(host: &Host) {
     if !crate::cloud::sync_enabled(&host.home) {
         return;
     }
-    for row in host.owned.rows() {
-        if !super::share::is_given_direct_r2(host, &row.id) {
-            continue;
+    let shares: Vec<String> = host
+        .owned
+        .rows()
+        .iter()
+        .filter(|row| super::share::is_given_direct_r2(host, &row.id))
+        .map(|row| row.id.clone())
+        .collect();
+    futures::stream::iter(shares)
+        .for_each_concurrent(super::TURNS_AT_ONCE, |id| async move {
+            Box::pin(public_step(host, &id)).await;
+        })
+        .await;
+}
+
+async fn public_step(host: &Host, id: &str) {
+    if host.databases.waiting_entry(id).is_some() {
+        let _ = crate::log_sync::open_waiting(host, id).await;
+        if let Some(waiting) = host.databases.waiting().iter().find(|w| w.id == id) {
+            super::metrics::trace::failure("public", &waiting.error);
         }
-        if host.databases.waiting_entry(&row.id).is_some() {
-            let _ = crate::log_sync::open_waiting(host, &row.id).await;
-            if let Some(waiting) = host.databases.waiting().iter().find(|w| w.id == row.id) {
-                super::metrics::trace::failure("public", &waiting.error);
-            }
-        } else if host.databases.get(&row.id).is_some() {
-            if let Err(error) = Box::pin(super::public::step(host, &row.id)).await {
-                super::metrics::trace::failure("public", &error);
-                tracing::debug!(target: "lastdbd::log_sync", %error, "public direct R2 read is waiting");
-            }
+    } else if host.databases.get(id).is_some() {
+        if let Err(error) = super::public::step(host, id).await {
+            super::metrics::trace::failure("public", &error);
+            tracing::debug!(target: "lastdbd::log_sync", %error, "public direct R2 read is waiting");
         }
     }
 }
 
-/// Serve an unenrolled Direct Sync home locally and read public shares until
-/// the owner completes normal DEV enrollment.
-///
-/// # Errors
-/// Returns a terminal synchronization error.
-pub async fn run_pending(
-    host: std::sync::Arc<Host>,
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> Result<(), String> {
-    super::service::serve_pending(host, stop).await
+/// Sync a Direct Sync home until it stops. Until the owner completes normal DEV enrollment
+/// it only reads public shares.
+pub async fn run(host: std::sync::Arc<Host>, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    super::service::serve(host, stop).await;
 }
 
 /// Discover whether a recovery identity has a direct-R2 DEV inventory.

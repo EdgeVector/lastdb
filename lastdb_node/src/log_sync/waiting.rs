@@ -13,6 +13,7 @@ use std::io::Write as _;
 
 use mutation_log::NodeKey;
 
+use super::database_locks::DatabaseLocks;
 use super::personal::{self, Asked};
 use super::relay::RelayClient;
 use crate::host::Host;
@@ -29,8 +30,8 @@ pub(crate) enum Waited {
     Failed(String),
 }
 
-/// One at a time: a request that joins a database and the sync loop both come here.
-static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// One at a time for each database: a request that joins it and the sync loop both come here.
+static OPENING: DatabaseLocks = DatabaseLocks::new();
 
 /// Ask the relay for the creation of the waiting database `database_id`, and open its store when
 /// the relay gives it. A request that joins a database calls it once, and the sync loop calls
@@ -44,7 +45,8 @@ pub(crate) fn open_waiting<'a>(
 }
 
 async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
-    let _one = OPENING.lock().await;
+    let opening = OPENING.of(&host.home, database_id);
+    let _one = opening.lock().await;
     let Some(entry) = host.databases.waiting_entry(database_id) else {
         return match host.databases.get(database_id) {
             Some(_) => Waited::Open,

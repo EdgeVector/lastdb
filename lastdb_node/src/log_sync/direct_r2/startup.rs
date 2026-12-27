@@ -7,7 +7,6 @@ use app_identity_crypto::hex_lower;
 use disk_format::layout::DATABASES_DIR;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::sync::{atomic::AtomicBool, Arc};
 
 fn explicit_dev_environment() -> bool {
     ["LASTDB_ENV", "LASTDB_CLOUD_ENV"].iter().all(|name| {
@@ -276,39 +275,15 @@ pub fn select_home(home: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Publish or resume encrypted snapshots before the first socket write.
+/// The databases of this enrolled home. No network: each connects in its own first turn.
 ///
 /// # Errors
-/// Refuses a missing personal default, a shared default, or incomplete enrollment.
-pub async fn start_node(host: &Host) -> Result<DevSupervisor, String> {
+/// Refuses a home without its private default database or without a DEV connection.
+pub(super) fn start_node(host: &Host) -> Result<DevSupervisor, String> {
     if !host.direct_r2 || database_id(&host.home)? != host.owned.default_id() {
         return Err("direct R2 requires the private default database".into());
     }
-    for row in host.owned.rows() {
-        let crate::host::owned::ReadKey::Given { link, .. } = &row.read_key else {
-            continue;
-        };
-        let opened =
-            crate::share_link::open(link).map_err(|_| "direct R2 share link is invalid")?;
-        if !opened.is_direct_r2() {
-            return Err(
-                "direct R2 homes accept only share links that carry an owner locator".into(),
-            );
-        }
-    }
-    service::prepare(host, connection(&host.home)?).await
-}
-
-/// Run the selected device writers until shutdown.
-///
-/// # Errors
-/// Propagates a terminal sync error. The spool remains on disk.
-pub async fn run_node(
-    host: Arc<Host>,
-    stop: Arc<AtomicBool>,
-    supervisor: DevSupervisor,
-) -> Result<(), String> {
-    service::serve(host, stop, supervisor).await
+    service::prepare(host, connection(&host.home)?, None)
 }
 
 pub(in crate::log_sync) async fn flush(host: &Host) -> Result<(), String> {
