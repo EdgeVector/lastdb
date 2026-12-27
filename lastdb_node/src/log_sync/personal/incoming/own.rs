@@ -26,27 +26,26 @@ async fn within<F: std::future::Future>(each: Option<Duration>, request: F) -> O
 /// come first, because a sweep drops their entries with every snapshot; then the streams of
 /// the members that propose.
 ///
+/// One listing names the streams of every writer, as in a turn, so the start of a database with
+/// many members does not wait for a call for each of them.
+///
 /// `each` is how long the relay has for one answer. `Probe::TimedOut` when one answer did not come in
-/// that time. The time is for one answer and not for all of them: the relay lists the streams
-/// of one writer in one call, so a database with many members takes many calls, and a relay
-/// that answers each of them is asked to the end.
+/// that time. The time is for one answer and not for all of them: a relay that answers each
+/// read is asked to the end.
 pub(in crate::log_sync::personal) async fn reads_behind(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     each: Option<Duration>,
     include_own: bool,
 ) -> Result<Probe, String> {
-    let members = member_streams::members(ctx).await?;
-    let owner = std::slice::from_ref(&ctx.owner_hex);
-    for writers in [owner, members.as_slice()] {
-        let mut streams = Vec::new();
-        for writer in writers {
-            let listing = client.streams(&ctx.database_id, writer);
-            let Some(listed) = within(each, listing).await else {
-                return Ok(Probe::TimedOut);
-            };
-            streams.extend(listed?);
-        }
+    let Some(listed) = within(each, member_streams::list(ctx, client)).await else {
+        return Ok(Probe::TimedOut);
+    };
+    let (own, members): (Vec<_>, Vec<_>) = listed?
+        .streams
+        .into_iter()
+        .partition(|stream| stream.writer == ctx.owner_hex);
+    for streams in [own, members] {
         match behind_on(ctx, client, &streams, each, include_own).await? {
             Probe::Current => {}
             answer => return Ok(answer),

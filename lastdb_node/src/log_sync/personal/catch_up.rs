@@ -77,7 +77,7 @@ pub(super) use replace::pull_tail;
 use replace::{adopt_and_apply, finish, hand_over};
 
 /// How long a start waits for one answer of the relay while it asks whether a database is
-/// behind. A database with many members takes many answers (`incoming::reads_behind`).
+/// behind (`incoming::reads_behind`).
 const ASK: Duration = Duration::from_secs(5);
 /// How long a running node waits before it restarts again for a database that a start could
 /// not catch up.
