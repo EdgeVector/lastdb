@@ -9,36 +9,6 @@ use relay_protocol::{validate_entries_structure, SnapshotFileEntry};
 
 use super::{hex, nonzero, BundleIndex, DecodedBundle, FIRST_BUNDLE_INDEX};
 
-/// Whether a published file holds applied mutations or member proposals.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BundleKind {
-    /// Applied content (owner or write-granted member).
-    #[default]
-    Direct,
-    /// Proposal stream; content applies only after owner incorporation.
-    Proposal,
-}
-
-impl BundleKind {
-    #[must_use]
-    pub const fn is_direct(self) -> bool {
-        matches!(self, Self::Direct)
-    }
-
-    #[must_use]
-    pub const fn wire(self) -> &'static str {
-        match self {
-            Self::Direct => "direct",
-            Self::Proposal => "proposal",
-        }
-    }
-}
-
-fn skip_direct(kind: &BundleKind) -> bool {
-    kind.is_direct()
-}
-
 /// An owned database discovered through the node-key-derived inventory.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -136,9 +106,6 @@ pub struct RegisteredStream {
     pub signer: String,
     /// First signed mutation in this generation, carried separately from file numbering.
     pub first_mutation_seq: u64,
-    /// Direct applied stream or a submit member's proposal stream.
-    #[serde(default, skip_serializing_if = "skip_direct")]
-    pub stream_kind: BundleKind,
 }
 
 /// The owner-signed writer roster for a generation. There are no live heads in it.

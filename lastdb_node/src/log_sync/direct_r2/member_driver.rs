@@ -1,7 +1,7 @@
 //! Admit and register an accepted share's writer stream for direct-R2 sync.
 
 use app_identity_crypto::SigningKey;
-use cloud_log_storage::{BundleKind, RegisteredStream};
+use cloud_log_storage::RegisteredStream;
 use fold_db::fold_db_core::FoldDB;
 use mutation_log::DatabaseId;
 
@@ -96,21 +96,16 @@ async fn register_if_granted(
     store: &FoldDB,
 ) -> Result<(), String> {
     let (held, _) = personal::held(host, id, store).await?;
-    let stream_kind = if held.write {
-        BundleKind::Direct
-    } else if held.propose {
-        BundleKind::Proposal
-    } else {
+    if !held.write && !held.propose {
         // Read-only members poll without registering a writer stream.
         return driver.admit_reader().await;
-    };
+    }
     let author = crate::database_author::of(&host.home, id).ok_or("missing local author")?;
     let identity = author.identity();
     let writer = RegisteredStream {
         signer: identity.signer.to_hex(),
         stream: identity.stream.to_hex(),
         first_mutation_seq: 1,
-        stream_kind,
     };
     driver.admit_writer(writer, true).await
 }

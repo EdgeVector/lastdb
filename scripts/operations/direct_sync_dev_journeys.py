@@ -321,10 +321,10 @@ def prove_shared_member(proof):
         wait("owner to incorporate the member proposal", settled, (owner, member))
         proof.expected[first]["member-proposal"] = ("proposed-by-member", member.key)
         converge((owner, member), first, proof.expected[first])
-        proposals = member.uploads(locator, first, ("proposal",), proposal_start)
+        proposals = member.uploads(locator, first, ("bundle",), proposal_start)
         require(bool(proposals), "member did not upload its proposal to R2")
         owner_read = wait("owner to read the member proposal from R2",
-                          lambda: matched(owner.reads(locator, first, ("proposal",), owner_start),
+                          lambda: matched(owner.reads(locator, first, ("bundle",), owner_start),
                                           proposals), (owner,))
         incorporated = wait(
             "owner to publish the incorporated proposal",

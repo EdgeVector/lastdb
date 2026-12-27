@@ -75,7 +75,6 @@ pub async fn stage_dev_first_bundle(
             owner: &owner,
             generation: &roster.generation,
             read_key: &key,
-            proposals: false,
         },
     )
     .await?

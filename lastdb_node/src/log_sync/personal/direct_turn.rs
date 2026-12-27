@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use cloud_log_storage::{BundleKind, SnapshotCursor, StreamRegistry};
+use cloud_log_storage::{SnapshotCursor, StreamRegistry};
 use serde::{Deserialize, Serialize};
 
 use super::{database, engine, outgoing, Ctx, SyncDatabase};
@@ -200,7 +200,6 @@ impl OwnerTurn<'_> {
                 generation: &roster.generation,
                 read_key: self.read_key,
                 attachment_relay: self.attachment_relay,
-                proposals: stream.stream_kind == BundleKind::Proposal,
             };
             return match uploader.publish_next(ctx, cursor).await? {
                 Some(prepared) => {

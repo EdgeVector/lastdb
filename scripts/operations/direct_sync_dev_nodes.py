@@ -65,10 +65,10 @@ def object_kind(path):
     if len(tail) == 2 and tail[0] == "facts":
         return "facts"
     if len(tail) == 5 and tail[0] == "g":
-        # Bundles and proposals end in <stream>/<file index>.
+        # Every file of a writer ends in <stream>/<file index>.
         if tail[2] == "snapshot":
             return {"manifests": "snapshot_manifest", "files": "snapshot_file"}.get(tail[3])
-        return {"published": "bundle", "proposals": "proposal"}.get(tail[2])
+        return {"published": "bundle"}.get(tail[2])
     return None
 
 

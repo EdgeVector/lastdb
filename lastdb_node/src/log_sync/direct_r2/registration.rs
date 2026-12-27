@@ -90,7 +90,6 @@ impl Registration<'_> {
         // Readback of the resulting directory is mandatory before serving.
         let kind = AnnouncementKind::Register {
             stream_tag: stream_tag(&writer.stream)?,
-            stream_kind: writer.stream_kind,
         };
         self.write
             .publish_fact(self.database, kind, &sealed)

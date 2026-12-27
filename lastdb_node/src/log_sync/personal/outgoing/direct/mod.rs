@@ -19,8 +19,6 @@ pub(in crate::log_sync::personal) struct DirectUpload<'a> {
     pub(in crate::log_sync::personal) read_key: &'a [u8; 32],
     /// Enrolled DEV relay that serves the ordinary B2 `blob/put` attachment route.
     pub(in crate::log_sync::personal) attachment_relay: &'a str,
-    /// Submit members publish under the proposal object prefix.
-    pub(in crate::log_sync::personal) proposals: bool,
 }
 
 impl DirectUpload<'_> {
@@ -40,7 +38,6 @@ impl DirectUpload<'_> {
                 owner: self.owner,
                 generation: self.generation,
                 read_key: self.read_key,
-                proposals: self.proposals,
             },
         )
         .await?
@@ -73,20 +70,11 @@ impl DirectUpload<'_> {
         // prior attempt put those files before confirming, so do not rebuild from spool.
         attach::publish_bundle_files(ctx, self.attachment_relay, &prepared, local.seq == through)
             .await?;
-        let target = if self.proposals {
-            WriteTarget::Proposal {
-                database_id: ctx.database_id.clone(),
-                generation: self.generation.to_owned(),
-                stream: cursor.stream.to_hex(),
-                bundle_index: cursor.next_bundle_index,
-            }
-        } else {
-            WriteTarget::Bundle {
-                database_id: ctx.database_id.clone(),
-                generation: self.generation.to_owned(),
-                stream: cursor.stream.to_hex(),
-                bundle_index: cursor.next_bundle_index,
-            }
+        let target = WriteTarget::Bundle {
+            database_id: ctx.database_id.clone(),
+            generation: self.generation.to_owned(),
+            stream: cursor.stream.to_hex(),
+            bundle_index: cursor.next_bundle_index,
         };
         // Pending and clone-conflict preserve the outbox; only a receipt advances local state.
         self.writer
@@ -100,13 +88,12 @@ impl DirectUpload<'_> {
     }
 }
 
-/// Durable staging inputs for one bundle or proposal file.
+/// Durable staging inputs for one file.
 pub(in crate::log_sync::personal) struct StageTarget<'a> {
     pub(in crate::log_sync::personal) journal: &'a Path,
     pub(in crate::log_sync::personal) owner: &'a str,
     pub(in crate::log_sync::personal) generation: &'a str,
     pub(in crate::log_sync::personal) read_key: &'a [u8; 32],
-    pub(in crate::log_sync::personal) proposals: bool,
 }
 
 // One staging path for the live DEV writer and the offline fixture. No confirmation here.
@@ -141,25 +128,14 @@ pub(in crate::log_sync::personal) async fn stage_next(
             return Ok(None);
         };
         let entries: Vec<_> = batch.entries.iter().collect();
-        if target.proposals {
-            PendingBundle::stage_proposal(
-                target.journal,
-                target.owner,
-                target.generation,
-                target.read_key,
-                cursor,
-                &entries,
-            )?
-        } else {
-            PendingBundle::stage(
-                target.journal,
-                target.owner,
-                target.generation,
-                target.read_key,
-                cursor,
-                &entries,
-            )?
-        }
+        PendingBundle::stage(
+            target.journal,
+            target.owner,
+            target.generation,
+            target.read_key,
+            cursor,
+            &entries,
+        )?
     };
     Ok(Some(prepared))
 }

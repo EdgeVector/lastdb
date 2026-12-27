@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use cloud_log_storage::{
-    BundleCursor, BundleKind, RegisteredStream, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX,
+    BundleCursor, RegisteredStream, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX,
 };
 use mutation_log::{EntryId, NodeKey, StreamId};
 
@@ -141,17 +141,10 @@ pub(in crate::log_sync) async fn read_stream(
     journal: Option<&Path>,
 ) -> Result<StreamOutcome, String> {
     let cursor = cursor_of(ctx, progress, stream)?;
-    let file = if stream.stream_kind == BundleKind::Proposal {
-        source
-            .read
-            .poll_proposal(source.locator, generation, source.key, cursor)
-            .await?
-    } else {
-        source
-            .read
-            .poll_bundle(source.locator, generation, source.key, cursor)
-            .await?
-    };
+    let file = source
+        .read
+        .poll_bundle(source.locator, generation, source.key, cursor)
+        .await?;
     let Some(file) = file else {
         return Ok(StreamOutcome::Idle);
     };
