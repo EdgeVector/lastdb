@@ -8,6 +8,10 @@ use relay_protocol::{LogReadAnswer, ReadItem};
 
 const PAGE: u32 = relay_protocol::MAX_BATCH_U32;
 const EMPTY_PAGE_LIMIT: usize = 256;
+/// Entries in each item of a page, on average, up to which [`StreamReader::ranges`] is used. Ranges
+/// take this many times the requests that pages need, and are sent together, while each page
+/// waits for the one before it. A device that writes often uploads a few entries in each item.
+const SMALL_ITEM_ENTRIES: usize = 4;
 
 pub(super) struct StreamReader {
     pub(super) writer: String,
@@ -19,8 +23,8 @@ pub(super) struct StreamReader {
     buffered: VecDeque<SignedEntry>,
     /// The next page, when a caller read it ahead ([`Self::next_page`]).
     given: Option<Page>,
-    /// The last page held about one entry in each item, so a page of positions is about a page
-    /// of items ([`Self::ranges`]).
+    /// The items of the last page held few entries each ([`SMALL_ITEM_ENTRIES`]), so a range of
+    /// positions covers a good part of what a page of items does ([`Self::ranges`]).
     small_items: bool,
 }
 
@@ -274,7 +278,7 @@ impl StreamReader {
             let continuation = page.cursor;
             let inline = page.entries.iter().filter(|item| item.inline_bytes > 0);
             let items = inline.count() + page.segments.len();
-            self.small_items = page.entries.len() <= 2 * items;
+            self.small_items = page.entries.len() <= SMALL_ITEM_ENTRIES * items;
             for item in page.entries {
                 let entry = item.entry;
                 let Some(expected) = self.next else { break };
