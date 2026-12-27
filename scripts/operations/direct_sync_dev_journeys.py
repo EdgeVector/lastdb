@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+from pathlib import Path
 import re
 import time
 import urllib.error
@@ -15,6 +16,28 @@ from direct_sync_dev_nodes import (
 from record_runs import require
 
 SNAPSHOT = ("snapshot_manifest", "snapshot_file")
+
+
+def failure_report(error):
+    """Basename-only stack and the innermost project frame (else the leaf)."""
+    tb = getattr(error, "__traceback__", None)
+    stack, project = [], None
+    while tb is not None:
+        code = tb.tb_frame.f_code
+        path = Path(code.co_filename)
+        name, func, line = path.name, code.co_name or "", tb.tb_lineno
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
+            name = "unknown"
+        if re.fullmatch(r"<[A-Za-z0-9_]+>", func):
+            func = func[1:-1]
+        elif not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", func):
+            func = "unknown"
+        if isinstance(line, int) and 1 <= line <= 1_000_000:
+            stack.append(f"{name}:{line} in {func}")
+            if not code.co_filename.startswith("<") and path.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
+                project = stack[-1]
+        tb = tb.tb_next
+    return {"failure_location": project or stack[-1], "failure_stack": stack} if stack else {}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

@@ -22,7 +22,7 @@ _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 
 from direct_sync_dev_journeys import (  # noqa: E402
-    Proof, SNAPSHOT, counts, matched, prove_fresh_restore, prove_multi_db_owned, prove_shared_member,
+    Proof, SNAPSHOT, counts, failure_report, matched, prove_fresh_restore, prove_multi_db_owned, prove_shared_member,
     start_fresh, verified,
 )
 from direct_sync_dev_nodes import SCHEMA, converge, error_code, wait  # noqa: E402
@@ -237,27 +237,21 @@ def redact(text, proof):
     return text
 
 
-def failure_site(error):
-    """Innermost `filename:lineno in func` with a basename-only path for CI logs."""
-    tb = getattr(error, "__traceback__", None)
-    if tb is None:
-        return None
-    while tb.tb_next is not None:
-        tb = tb.tb_next
-    filename = Path(tb.tb_frame.f_code.co_filename).name
-    func = tb.tb_frame.f_code.co_name or ""
-    line = tb.tb_lineno
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", filename or ""):
-        filename = "unknown"
-    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", func):
-        pass
-    elif re.fullmatch(r"<([A-Za-z0-9_]+)>", func):
-        func = func[1:-1]
-    else:
-        func = "unknown"
-    if not isinstance(line, int) or line < 1 or line > 1_000_000:
-        return None
-    return f"{filename}:{line} in {func}"
+def daemon_snapshot(node, proof):
+    """Capture the daemon's exit status and redacted logs before cleanup."""
+    process = node.node.process
+    row = {"returncode": process.poll() if process is not None else None}
+    path = node.out / "node.log"
+    try:
+        text = path.read_text(errors="replace") if path.is_file() else ""
+        row["log_tail"] = [line[:300] for line in redact(text, proof).splitlines()[-24:]]
+    except Exception as error:  # noqa: BLE001 still report what we can
+        row["log_tail"] = [f"log unreadable ({type(error).__name__})"]
+    try:
+        row["failures"] = [redact(line, proof)[:300] for line in node.failures()]
+    except Exception as error:  # noqa: BLE001 still report what we can
+        row["failures"] = [f"unreadable ({type(error).__name__})"]
+    return row
 
 
 def cleanup(proof, failed):
@@ -269,9 +263,10 @@ def cleanup(proof, failed):
             errors.append(f"{node.name}: secret collection failed ({type(error).__name__})")
         try:
             if failed:
-                daemons[node.name] = [redact(line, proof)[:300] for line in node.failures()]
+                daemons[node.name] = daemon_snapshot(node, proof)
         except Exception as error:  # noqa: BLE001 the node must still close
-            daemons[node.name] = [f"unreadable ({type(error).__name__})"]
+            daemons[node.name] = {"returncode": None, "failures": [f"unreadable ({type(error).__name__})"],
+                                  "log_tail": []}
         try:
             node.close()
         except Exception as error:  # noqa: BLE001 continue removing every owned home
@@ -281,7 +276,7 @@ def cleanup(proof, failed):
         "local_cleanup_passed": not errors and all(removed.values()),
         "removed_nodes": removed,
         "errors": errors,
-        **({"daemon_failures": daemons} if failed else {}),
+        **({"daemons": daemons} if failed else {}),
         "remote_data": {
             "deleted": False,
             "reason": "Direct Sync homes do not support cloud deletion through the LastDB CLI; "
@@ -308,13 +303,10 @@ def run(proof, journeys):
                 result.update(owner_locator_share=checks["owner_locator_share"])
             journeys[name] = {**result, "status": "passed"}
         except BaseException as error:
-            site = failure_site(error)
-            row = {"passed": False, "status": "failed",
-                   "direct_r2_read_verified": False,
-                   "error": redact(error, proof)[:2000] or type(error).__name__}
-            if site is not None:
-                row["failure_location"] = site
-            journeys[name] = row
+            journeys[name] = {"passed": False, "status": "failed",
+                              "direct_r2_read_verified": False,
+                              "error": redact(error, proof)[:2000] or type(error).__name__,
+                              **failure_report(error)}
             raise
         finally:
             journeys[name]["duration_seconds"] = round(time.monotonic() - started, 3)
@@ -340,7 +332,7 @@ def main():
     args.output.mkdir(mode=0o700, parents=True, exist_ok=True)
     journeys = {name: {"passed": False, "status": "not_run", "direct_r2_read_verified": False}
                 for name, _ in JOURNEYS}
-    proof, failure, cleaned, location = None, None, None, None
+    proof, failure, cleaned, details = None, None, None, {}
     previous = signal.signal(signal.SIGTERM, interrupted)
     try:
         configure(args)
@@ -348,7 +340,7 @@ def main():
         run(proof, journeys)
     except (Exception, KeyboardInterrupt) as error:  # noqa: BLE001 record failure and clean up
         failure = redact(error, proof)[:2000] or type(error).__name__
-        location = failure_site(error)
+        details = failure_report(error)
     finally:
         if proof is not None:
             cleaned = cleanup(proof, failure is not None)
@@ -367,12 +359,12 @@ def main():
     }
     if failure is not None:
         result["failure"] = failure
-    if location is not None:
-        result["failure_location"] = location
+    result.update(details)
     encoded = json.dumps(result, indent=2) + "\n"
     leaked = proof is not None and any(
         secret and secret in encoded for node in proof.nodes for secret in node.secrets)
-    if leaked or re.search(r"lastdb-read-v\d+\.|X-Amz-(?:Signature|Credential)=", encoded, re.I):
+    withheld = leaked or re.search(r"lastdb-read-v\d+\.|X-Amz-(?:Signature|Credential)=", encoded, re.I)
+    if withheld:
         passed = False
         encoded = json.dumps({"source_revision": args.revision, "passed": False,
                               "failure": "summary withheld because it contained sensitive data"},
@@ -382,10 +374,15 @@ def main():
     with os.fdopen(fd, "w") as handle:
         handle.write(encoded)
     if not passed:
-        print(f"Direct Sync DEV proof failed: {failure or 'cleanup or verification failed'}",
-              file=sys.stderr)
-        if location is not None:
-            print(f"failure location: {location}", file=sys.stderr)
+        if withheld:
+            print("Direct Sync DEV proof failed: summary withheld because it contained sensitive data",
+                  file=sys.stderr)
+        else:
+            print(f"Direct Sync DEV proof failed: {failure or 'cleanup or verification failed'}",
+                  file=sys.stderr)
+            if details:
+                print(f"failure location: {details['failure_location']}", file=sys.stderr)
+                print("failure stack: " + " <- ".join(reversed(details["failure_stack"])), file=sys.stderr)
         print(encoded, file=sys.stderr, end="")
         raise SystemExit(1)
     print("Direct Sync DEV proof passed", flush=True)
