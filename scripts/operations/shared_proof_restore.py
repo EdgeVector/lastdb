@@ -47,7 +47,12 @@ def cli(device, *arguments):
     env = {name: value for name, value in os.environ.items()
            if name in keep_lastdb or not name.startswith("LASTDB")}
     env.update(LASTDB_SOCKET_PATH=str(device.node.socket), LASTDB_HOME=str(device.node.home))
-    result = subprocess.run([str(device.cli), *arguments], capture_output=True, text=True,
+    prefix = []
+    direct_environment = getattr(device, "direct_cli_environment", None)
+    if direct_environment is not None:
+        env = direct_environment()
+        prefix = ["--data-dir", str(device.node.home)]
+    result = subprocess.run([str(device.cli), *prefix, *arguments], capture_output=True, text=True,
                             timeout=600, check=False, env=env)
     require(result.returncode == 0,
             f"{device.name}: lastdb {' '.join(arguments[:2])} failed: {result.stderr[-1500:]}")

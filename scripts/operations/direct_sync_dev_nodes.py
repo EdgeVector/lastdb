@@ -1,148 +1,298 @@
-"""Node helpers for the live DEV Direct Sync proof.
-
-Owner and member homes omit relay URL overrides so a `direct-r2-dev` daemon can
-auto-mark a fresh enrolled home. Classic readers may set a relay URL so they
-stay on the classic transport and use the public any->read driver.
-"""
+"""Isolated real nodes and transport evidence for the live DEV Direct Sync proof."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
-import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import time
 import uuid
 
 from benchmarks.node import Node
 from harness import node_key, send_unix_request
-from record_runs import definition, require
+from record_runs import definition, held, require
 import v1_records as v1
 
 APP = "relayproof"
 SCHEMA = "relayproof/Note"
 WAIT_SECONDS = 180
+POLL_SECONDS = 0.1
+WAKE_SECONDS = 1.0
 R2_MODE = "direct-r2-home.json"
+CREDENTIALS = ("cloud-credentials.json", ".native_backup_credentials.pending",
+               ".native_backup_registration.json")
 
 
-def wait(what, probe, seconds=WAIT_SECONDS):
-    deadline, last = time.monotonic() + seconds, None
-    while time.monotonic() < deadline:
-        last = probe()
-        if last:
-            return last
-        time.sleep(0.5)
-    raise RuntimeError(f"timed out after {seconds}s waiting for {what}; last value {last!r}")
+def is_hex(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
-def keep_env(*extra):
-    keep = {"LASTDB_DEV_ENVIRONMENTS_JSON", "LASTDB_DEV_ENVIRONMENTS_FILE", *extra}
-    return {key: value for key, value in os.environ.items()
-            if key in keep or not key.startswith("LASTDB")}
+def derive(key, label, context):
+    """HKDF-SHA256 as used by the Unified crypto contract."""
+    extracted = hmac.new(bytes(32), key, hashlib.sha256).digest()
+    info = label.encode() + b"\x00" + context + b"\x01"
+    return hmac.new(extracted, info, hashlib.sha256).digest()
+
+
+def json_lines(path):
+    if not path.is_file():
+        return []
+    data = path.read_bytes()
+    # A writer may still be appending the final line.
+    complete = data[:data.rfind(b"\n") + 1]
+    rows = [json.loads(line) for line in complete.splitlines() if line]
+    for row in rows:
+        require(isinstance(row, dict) and row.get("version") == 1,
+                "unsupported transport evidence record")
+        require(not row.get("truncated"), "transport evidence was truncated")
+    return rows
+
+
+def object_kind(path):
+    if not isinstance(path, str):
+        return None
+    parts = path.split("/")
+    if len(parts) == 5 and parts[:3] == ["r2-sync", "v1", "o"] and parts[4] == "inventory":
+        return "inventory"
+    if len(parts) < 7 or parts[:3] != ["r2-sync", "v1", "o"] or parts[4] != "d":
+        return None
+    tail = parts[6:]
+    if len(tail) == 1 and tail[0] in ("latest", "streams", "grants"):
+        return tail[0]
+    if len(tail) == 2 and tail[0] == "facts":
+        return "facts"
+    if len(tail) == 4 and tail[0] == "g":
+        if tail[2] == "published":
+            return "bundle"
+        if tail[2] == "proposals":
+            return "proposal"
+    if len(tail) == 5 and tail[0] == "g" and tail[2] == "snapshot":
+        return {"manifests": "snapshot_manifest", "files": "snapshot_file"}.get(tail[3])
+    return None
+
+
+def wait(what, probe, nodes=(), seconds=WAIT_SECONDS):
+    deadline = time.monotonic() + seconds
+    while True:
+        for node in nodes:
+            node.check_alive()
+        result = probe()
+        if result:
+            return result
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"timed out after {seconds}s waiting for {what}")
+        for node in nodes:
+            node.wake()
+        time.sleep(POLL_SECONDS)
+
+
+def error_code(reply):
+    error = reply.get("error") if isinstance(reply, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    return code if isinstance(code, str) and re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", code) else "unknown"
 
 
 class DirectHome:
-    """One real node for Direct Sync. Connect before the first start."""
+    """One generated home. Its private root also holds transfer evidence and attachments."""
 
-    def __init__(self, name, args, out, *, classic=False):
+    def __init__(self, name, args, out):
         self.name, self.db, self.key, self.cli = name, None, None, Path(args.cli)
         self.args = args
         self.phrase = None
+        self.secrets = set()
+        self.last_wake = 0.0
         self.out = out / name
-        self.out.mkdir(parents=True)
-        environment = {
-            "LASTDB_ENV": "dev",
-            "LASTDB_DIRECT_R2_READ_ORIGIN": args.read_origin,
-            "LASTDB_TTL_SWEEP_INTERVAL_SECS": "2",
-        }
-        if classic:
-            # Keep classic transport so public any->read uses the R2 reader.
-            environment["LASTDB_RELAY_URL"] = args.relay_url
-        self.classic = classic
-        self.node = Node(Path(args.daemon), args.revision, self.out, environment=environment,
-                         version_marker=getattr(args, "version_marker", None))
+        self.out.mkdir(mode=0o700, parents=True)
+        environment = {"LASTDB_ENV": "dev", "LASTDB_TELEMETRY": "off",
+                       "LASTDB_DIRECT_R2_READ_ORIGIN": args.read_origin}
+        try:
+            self.node = Node(Path(args.daemon), args.revision, self.out, environment=environment,
+                             version_marker=getattr(args, "version_marker", None))
+        except BaseException:
+            shutil.rmtree(self.out, ignore_errors=True)
+            raise
+        self.trace = self.node.root / "direct-r2.jsonl"
+        self.relay_prefix = self.node.root / "relay"
+        self.node.environment.update({
+            "LASTDB_DIRECT_R2_TRACE_FILE": str(self.trace),
+            "LASTDB_RELAY_HTTP_METRICS_FILE": str(self.relay_prefix),
+        })
         self.sock = Path(self.node.socket).with_name("apps.sock")
-        self.node.home.rmdir()
+
+    def direct_cli_environment(self):
+        env = self.node.daemon_env()
+        env["LASTDB_SOCKET_PATH"] = str(self.node.socket)
+        return env
 
     def offline_cli(self, *arguments, text=None):
-        env = keep_env()
-        env.update(LASTDB_HOME=str(self.node.home), LASTDB_ENV="dev",
-                   LASTDB_DIRECT_R2_READ_ORIGIN=self.args.read_origin,
-                   LASTDB_TELEMETRY="off")
+        """Run a command that names its new home with --into."""
         result = subprocess.run(
-            [str(self.cli), "--data-dir", str(self.node.home), *arguments],
-            input=text, capture_output=True, text=True, timeout=600, check=False, env=env)
+            [str(self.cli), *arguments], input=text, capture_output=True, text=True,
+            timeout=600, check=False, env=self.direct_cli_environment())
         require(result.returncode == 0,
                 f"{self.name}: lastdb {' '.join(arguments[:3])} failed: {result.stderr[-1500:]}")
-        if not result.stdout.strip():
-            return {}
-        return json.loads(result.stdout[result.stdout.index("{"):])
+        start = result.stdout.find("{")
+        require(start >= 0, f"{self.name}: lastdb {' '.join(arguments[:3])} returned no JSON")
+        return json.loads(result.stdout[start:])
 
     def init_home(self):
-        phrase_path = self.out / "recovery-phrase.txt"
-        self.offline_cli("admin", "backup", "init", "--into", str(self.node.home),
+        home = self.node.home
+        home.rmdir()
+        phrase_path = home / "recovery-phrase.txt"
+        self.offline_cli("admin", "backup", "init", "--into", str(home),
                          "--recovery-phrase-out", str(phrase_path), "--env", "dev", "--json")
         self.phrase = phrase_path.read_text().strip()
-        phrase_path.unlink(missing_ok=True)
-        return self.phrase
+        require(bool(self.phrase), f"{self.name}: initialization returned no recovery phrase")
+        self.secrets.add(self.phrase)
+        phrase_path.unlink()
 
     def enroll(self):
-        reply = self.offline_cli("cloud", "connect", "--dev", "--json")
-        require(reply.get("credentials_saved") is True,
-                f"{self.name} DEV enrollment failed: {reply!r}")
-        return reply
+        from shared_proof_relay import enroll_publisher
+        reply = enroll_publisher(self, "dev", direct=True)
+        require(isinstance(reply, dict) and reply.get("credentials_saved") is True,
+                f"{self.name}: DEV enrollment did not save credentials")
+        saved = json.loads((self.node.home / CREDENTIALS[0]).read_text())
+        if isinstance(saved.get("api_key"), str) and saved["api_key"]:
+            self.secrets.add(saved["api_key"])
+        connection = saved.get("connection") or {}
+        require(saved.get("api_url", "").rstrip("/") == self.args.relay_url
+                and connection.get("environment") == "dev",
+                f"{self.name}: saved enrollment does not match the selected DEV relay")
+        self.wake(force=True)
 
     def restore_direct(self, phrase):
-        require(not self.classic, "classic homes restore through the relay path")
-        report = self.offline_cli(
-            "cloud", "restore", "--sync-mode", "r2", "--env", "dev",
-            "--recovery-phrase-stdin", "--into", str(self.node.home), "--json",
+        self.secrets.add(phrase)
+        home = self.node.home
+        home.rmdir()
+        return self.offline_cli(
+            "cloud", "restore", "--recovery-phrase-stdin", "--into", str(home), "--json",
             text=phrase)
-        found = report.get("databases") or []
-        require(found and all(isinstance(row.get("database_id"), str)
-                              and len(row["database_id"]) == 64 for row in found),
-                f"{self.name}: direct restore did not report databases: {report!r}")
-        return report
 
     def start(self):
         self.node.start()
-        names = [SCHEMA]
         self.node.call("/api/apps/register", {
             "app_api_version": v1.contract.APP_API_VERSION, "app": APP,
-            "access": {"read": names, "write": names, "extensions": ["databases"]}})
+            "access": {"read": [SCHEMA], "write": [SCHEMA], "extensions": ["databases"]}})
         self.key = node_key(self.node.socket)
 
-    def marker_present(self):
-        path = self.node.home / R2_MODE
-        if not path.is_file():
-            return False
-        raw = json.loads(path.read_text())
-        return isinstance(raw, str) and len(raw) == 64
+    def check_alive(self):
+        process = self.node.process
+        if process is not None and process.poll() is not None:
+            raise RuntimeError(f"{self.name}: daemon exited with code {process.returncode}")
+
+    def wake(self, force=False):
+        process = self.node.process
+        now = time.monotonic()
+        if process is None or process.poll() is not None:
+            return
+        if not force and now - self.last_wake < WAKE_SECONDS:
+            return
+        self.last_wake = now
+        self.node.call("/api/v2/cloud/wake", method="POST")
+
+    def seed(self):
+        seed = (self.node.home / "identity.key").read_bytes()
+        require(len(seed) == 32, f"{self.name}: invalid identity file")
+        return seed
+
+    def locator(self):
+        return derive(self.seed(), "r2.sync.v1.locator", b"owner").hex()
 
     def require_direct_marker(self):
-        require(self.marker_present(),
-                f"{self.name}: expected auto-enabled direct-r2-home.json after start")
+        path = self.node.home / R2_MODE
+        require(path.is_file(), f"{self.name}: Direct Sync was not enabled automatically")
+        marker = json.loads(path.read_text())
+        require(is_hex(marker), f"{self.name}: invalid Direct Sync marker")
+        env = self.node.daemon_env()
+        require(not any(name in env for name in (
+            "LASTDB_RELAY_URL", "LASTDB_PROD_RELAY_URL", "LASTDB_DEV_LOCAL_RELAY")),
+            f"{self.name}: daemon has a relay override")
+        require(not self.node.arguments, f"{self.name}: daemon has additional startup arguments")
+        return marker
 
-    def require_classic(self):
-        require(not self.marker_present(),
-                f"{self.name}: classic reader must not receive a direct-R2 marker")
+    def require_unenrolled(self):
+        present = [name for name in CREDENTIALS if (self.node.home / name).exists()]
+        require(not present, f"{self.name}: home has cloud enrollment or registration files")
 
-    def post(self, path, body, extra_headers=None, method="POST"):
+    def journal(self, database, kind):
+        home = self.node.home
+        personal = json.loads((home / R2_MODE).read_text())
+        if personal == database:
+            return home / f"direct-r2-{kind}.json"
+        return home / "direct-r2" / database / f"{kind}.json"
+
+    def drained(self, database):
+        if not self.journal(database, "ready").is_file():
+            return False
+        if self.journal(database, "bundle").exists():
+            return False
+        status = self.node.call("/api/v2/status")[0]["status"]
+        row = next((r for r in status["databases"]["all"] if r["id"] == database), None)
+        return bool(row and row.get("state") == "open"
+                    and row["spool_acked"] >= row["spool_head"]
+                    and not row.get("requires_recovery"))
+
+    def transfers(self, method=None, owner=None, database=None, kinds=None, since=0):
+        rows = json_lines(self.trace)[since:]
+        found = []
+        for row in rows:
+            path = row.get("object")
+            kind = object_kind(path)
+            if method is not None and row.get("method") != method:
+                continue
+            if owner is not None:
+                prefix = f"r2-sync/v1/o/{owner}/"
+                if database is not None:
+                    prefix += f"d/{database}/"
+                if not isinstance(path, str) or not path.startswith(prefix):
+                    continue
+            if kinds is not None and kind not in kinds:
+                continue
+            found.append(row)
+        return found
+
+    def reads(self, owner, database=None, kinds=None, since=0):
+        rows = self.transfers("GET", owner, database, kinds, since)
+        for row in rows:
+            require(row.get("origin") == self.args.read_origin,
+                    f"{self.name}: Direct Sync read used another origin")
+        return [row for row in rows if row.get("success") is True and row.get("bytes", 0) > 0]
+
+    def uploads(self, owner, database=None, kinds=None, since=0):
+        return [row for row in self.transfers("PUT", owner, database, kinds, since)
+                if row.get("success") is True and row.get("bytes", 0) > 0]
+
+    def relay(self, route=None):
+        rows = []
+        for path in sorted(self.relay_prefix.parent.glob(self.relay_prefix.name + ".*.jsonl")):
+            rows.extend(json_lines(path))
+        return rows if route is None else [row for row in rows if row.get("route") == route]
+
+    def relay_count(self, route):
+        return sum(1 for row in self.relay(route)
+                   if isinstance(row.get("status"), int) and 200 <= row["status"] < 300)
+
+    def post(self, path, body):
         headers = {"Content-Type": "application/json", "X-LastDB-App": APP}
-        if extra_headers:
-            headers.update(extra_headers)
-        status, raw, _, _, _ = send_unix_request(self.sock, method, path, body, headers)
+        status, raw, _, _, _ = send_unix_request(self.sock, "POST", path, body, headers)
         try:
             return status, (json.loads(raw) if raw else {})
         except json.JSONDecodeError:
-            return status, {"raw": raw[:300].decode("utf-8", "replace")}
+            raise RuntimeError(f"{self.name}: {path} returned non-JSON HTTP {status}") from None
 
     def act(self, expect=200, **body):
         status, reply = self.post("/app/x/databases", body)
-        require(status == expect, f"{self.name} {body.get('action')}: HTTP {status} {reply!r}")
+        require(status == expect,
+                f"{self.name} {body.get('action')}: HTTP {status} ({error_code(reply)})")
         return reply
 
-    def row(self, key, database=None):
-        database = self.db if database is None else database
+    def databases(self):
+        return {row["id"]: row for row in self.act(action="list")["databases"]}
+
+    def row(self, key, database):
         status, reply = self.post("/app/read", {
             "reads": [v1.point(SCHEMA, {"hash": key}, database=database)]})
         if status != 200:
@@ -150,65 +300,84 @@ class DirectHome:
         records = (reply.get("results") or [{}])[0].get("records") or []
         return records[0] if records else None
 
-    def write_note(self, key, note, database=None):
-        database = self.db if database is None else database
+    def send_note(self, database, key, note, *, proposal=False):
         item = v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": note}, database=database)
-        status, reply = self.post("/app/write", v1.contract.write_request([item]))
+        body = v1.contract.write_request([item])
+        if not proposal:
+            return self.post("/app/write", body)
+        mid = str(uuid.uuid4())
+        headers = {"Content-Type": "application/json", "X-LastDB-App": APP, "Idempotency-Key": mid}
+        status, raw, _, _, _ = send_unix_request(self.sock, "POST", "/app/write", body, headers)
+        reply = json.loads(raw) if raw else {}
+        return status, reply, mid
+
+    def write_note(self, database, key, note):
+        status, reply = self.send_note(database, key, note)
         require(status == 200 and reply.get("written") == 1,
-                f"{self.name} write {key}: HTTP {status} {reply!r}")
+                f"{self.name} write {key}: HTTP {status} ({error_code(reply)})")
+
+    def propose(self, database, key, note):
+        status, reply, mid = self.send_note(database, key, note, proposal=True)
+        require(status == 202 and reply.get("status") == "pending"
+                and reply.get("mutation_id") == mid,
+                f"{self.name} proposal {key}: HTTP {status} ({error_code(reply)})")
+        return mid
+
+    def proposal_status(self, database, mid):
+        status, reply = self.post("/app/x/databases", {
+            "action": "write_status", "database": database, "mutation_id": mid})
+        return reply.get("status") if status == 200 else None
 
     def declare(self, database):
         schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Direct Sync DEV ")
         self.act(action="declare_schema", database=database, schema=schema)
 
-    def propose(self, key, note):
-        mid = str(uuid.uuid4())
-        item = {"schema": SCHEMA, "op": "create", "key": {"hash": key},
-                "record": {"id": key, "note": note}}
-        status, reply = self.post(
-            "/app/write", {"database": self.db, "mutations": [item]},
-            extra_headers={"Idempotency-Key": mid})
-        require(status == 202 and reply.get("status") == "pending" and reply.get("mutation_id") == mid,
-                f"{self.name} propose {key}: HTTP {status} {reply!r}")
-        return mid
-
-    def status(self, mid):
-        status, reply = self.post("/app/x/databases", {
-            "action": "write_status", "database": self.db, "mutation_id": mid})
-        return reply.get("status") if status == 200 else f"HTTP {status}"
-
-    def progress_ready(self, database):
+    def remember_secrets(self):
         home = self.node.home
-        personal = json.loads((home / R2_MODE).read_text()) if (home / R2_MODE).is_file() else None
-        if personal == database:
-            return (home / "direct-r2-ready.json").is_file()
-        return (home / "direct-r2" / database / "ready.json").is_file()
+        phrase = home / "recovery-phrase.txt"
+        if phrase.is_file():
+            value = phrase.read_text().strip()
+            if value:
+                self.secrets.add(value)
+        for name in CREDENTIALS:
+            path = home / name
+            if path.is_file():
+                try:
+                    value = json.loads(path.read_text())
+                except (ValueError, UnicodeError):
+                    continue
+                if isinstance(value, dict) and isinstance(value.get("api_key"), str) and value["api_key"]:
+                    self.secrets.add(value["api_key"])
+        identity = home / "identity.key"
+        if identity.is_file():
+            self.secrets.add(identity.read_bytes().hex())
+
+    def close(self):
+        try:
+            self.node.close()
+        finally:
+            if not self.node.root.exists():
+                shutil.rmtree(self.out, ignore_errors=False)
+            self.phrase = None
+        require(not self.node.root.exists() and not self.out.exists(),
+                f"{self.name}: local home or output remains after cleanup")
 
 
-def converge(members, key, note, created_by, updated_by, database=None):
+def matches(node, database, key, expected):
+    note, author = expected
+    row = node.row(key, database)
+    return bool(row and held(row.get("record") or {}).get("id") == key
+                and held(row.get("record") or {}).get("note") == note
+                and row.get("created_by") == author and row.get("updated_by") == author)
+
+
+def converge(nodes, database, expected, wake=()):
+    """Wait until every node holds every named record with the expected author."""
+    participants = list(dict.fromkeys([*nodes, *wake]))
+
     def ready():
-        rows = []
-        for member in members:
-            db = member.db if database is None else database
-            row = member.row(key, database=db)
-            if not row:
-                return None
-            held = row.get("record") or {}
-            if (held.get("note") != note or row.get("created_by") != created_by
-                    or row.get("updated_by") != updated_by):
-                return None
-            rows.append(row)
-        return rows
+        return all(matches(node, database, key, value)
+                   for node in nodes for key, value in expected.items())
 
-    return wait(f"converge {key}={note!r}", ready)
-
-
-def dump(members):
-    for member in members:
-        print(f"{member.name} key={str(member.key)[:8] if member.key else None}", flush=True)
-        print(f"{member.name} marker={member.marker_present()}", flush=True)
-        path = member.out / "node.log"
-        log = path.read_text().splitlines() if path.is_file() else []
-        print(f"{member.name} log (last 25 warnings):", flush=True)
-        print("\n".join([line for line in log if "WARN" in line or "ERROR" in line][-25:]),
-              flush=True)
+    wait(f"{', '.join(node.name for node in nodes)} to hold {len(expected)} records "
+         f"in database {database[:12]}", ready, participants)
