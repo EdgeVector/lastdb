@@ -178,7 +178,7 @@ async fn work(host: &Host, mut supervisor: DevSupervisor) -> Result<(), String> 
 async fn open_databases(host: &Host, supervisor: &mut DevSupervisor) {
     for waiting in host.databases.waiting() {
         let id = &waiting.id;
-        if supervisor.is_held(id) || !super::super::public::is_given_direct_r2(host, id) {
+        if supervisor.is_held(id) || !super::super::share::is_given_direct_r2(host, id) {
             continue;
         }
         match crate::log_sync::open_waiting(host, id).await {

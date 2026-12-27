@@ -4,18 +4,15 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use cloud_log_storage::{
-    BundleCursor, BundleKind, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX,
-};
-use mutation_log::{EntryId, NodeKey, StreamId};
+use cloud_log_storage::{BundleKind, SnapshotCursor, StreamRegistry};
 use serde::{Deserialize, Serialize};
 
-use super::{database, engine, incoming, outgoing, Ctx, SyncDatabase};
+use super::{database, engine, outgoing, Ctx, SyncDatabase};
 use crate::host::databases::KeySource;
 use crate::host::Host;
 use crate::log_sync::direct_r2::metrics::{record, Event};
+use crate::log_sync::direct_r2::reader::{self, Source, StreamOutcome};
 use crate::log_sync::direct_r2::{DirectRead, DirectWriter};
-use crate::log_sync::relay::RelayClient;
 
 /// Durable file cursors after a baseline. Signed mutation progress remains in the native store.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -87,15 +84,6 @@ pub struct OwnerTurn<'a> {
     pub read_key: &'a [u8; 32],
     /// Accepted share: allow Link-keyed shared stores and member uploads.
     pub shared: bool,
-}
-
-/// Only a genuine miss or an empty local spool is idle. A verified file can
-/// be present but blocked by a dependency or a paused native replay head.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::log_sync) enum StreamOutcome {
-    Idle,
-    Advanced,
-    Blocked,
 }
 
 impl OwnerTurn<'_> {
@@ -175,9 +163,7 @@ impl OwnerTurn<'_> {
             if stream.stream != ctx.device_hex && !due(&stream.stream) {
                 continue;
             }
-            let state = self
-                .one_stream(host, &ctx, roster, progress, stream)
-                .await?;
+            let state = self.one_stream(&ctx, roster, progress, stream).await?;
             results.push((stream.stream.clone(), state));
         }
         // Another owner device may have decided a proposal in entries this one still has to
@@ -200,14 +186,13 @@ impl OwnerTurn<'_> {
 
     async fn one_stream(
         &self,
-        host: &Host,
         ctx: &Ctx<'_>,
         roster: &StreamRegistry,
         progress: &mut OwnerProgress,
         stream: &cloud_log_storage::RegisteredStream,
     ) -> Result<StreamOutcome, String> {
-        let cursor = cursor_of(ctx, progress, stream)?;
         if stream.stream == ctx.device_hex {
+            let cursor = reader::cursor_of(ctx, progress, stream)?;
             let uploader = outgoing::direct::DirectUpload {
                 writer: self.write,
                 journal: self.journal,
@@ -221,33 +206,21 @@ impl OwnerTurn<'_> {
                 Some(prepared) => {
                     record(Event::Published);
                     let next = prepared.decoded.next();
-                    save_progress(progress, self.cursor_file, next)?;
+                    reader::save_progress(progress, Some(self.cursor_file), next)?;
                     prepared.retire_after_commit(self.journal, next)?;
                     Ok(StreamOutcome::Advanced)
                 }
                 None => Ok(StreamOutcome::Idle),
             };
         }
-        let file = if stream.stream_kind == BundleKind::Proposal {
-            self.read
-                .poll_proposal(self.owner, &roster.generation, self.read_key, cursor)
-                .await?
-        } else {
-            self.read
-                .poll_bundle(self.owner, &roster.generation, self.read_key, cursor)
-                .await?
+        let source = Source {
+            read: self.read,
+            locator: self.owner,
+            key: self.read_key,
+            attachment_relay: self.attachment_relay,
         };
-        let Some(file) = file else {
-            return Ok(StreamOutcome::Idle);
-        };
-        let client = RelayClient::for_host(host, self.attachment_relay)?;
-        if let Some(next) = incoming::direct::apply_direct_bundle(ctx, &client, &file).await? {
-            save_progress(progress, self.cursor_file, next)?;
-            record(Event::Applied);
-            Ok(StreamOutcome::Advanced)
-        } else {
-            Ok(StreamOutcome::Blocked)
-        }
+        let journal = Some(self.cursor_file);
+        reader::read_stream(ctx, &source, &roster.generation, progress, stream, journal).await
     }
 }
 
@@ -261,60 +234,6 @@ fn moderate_wait(
         .filter(|&due| due > now)
         .map(|due| std::time::Duration::from_millis(due - now))
         .min()
-}
-
-pub(super) fn cursor_of(
-    ctx: &Ctx<'_>,
-    progress: &OwnerProgress,
-    stream: &cloud_log_storage::RegisteredStream,
-) -> Result<BundleCursor, String> {
-    let signer = NodeKey::from_hex(&stream.signer).map_err(|_| "bad direct R2 signer")?;
-    let stream_id = StreamId::from_hex(&stream.stream).map_err(|_| "bad direct R2 stream")?;
-    let (file, mutation, previous) = match progress.streams.get(&stream.stream) {
-        Some(held) if held.stream == stream.stream => (
-            held.next_bundle_index,
-            held.next_mutation_seq,
-            match &held.last_entry_id {
-                Some(id) => EntryId::from_hex(id).map_err(|_| "bad direct R2 saved predecessor")?,
-                None => EntryId::from_bytes([0; 32]),
-            },
-        ),
-        Some(_) => return Err("direct R2 saved cursor names the wrong stream".into()),
-        None => (
-            FIRST_BUNDLE_INDEX,
-            stream.first_mutation_seq,
-            EntryId::from_bytes([0; 32]),
-        ),
-    };
-    Ok(BundleCursor {
-        database: ctx.database,
-        signer,
-        stream: stream_id,
-        next_bundle_index: file,
-        next_mutation_seq: mutation,
-        previous,
-    })
-}
-
-fn save_progress(
-    progress: &mut OwnerProgress,
-    path: &Path,
-    next: BundleCursor,
-) -> Result<(), String> {
-    let mut updated = progress.clone();
-    let stream = next.stream.to_hex();
-    updated.streams.insert(
-        stream.clone(),
-        SnapshotCursor {
-            stream,
-            next_bundle_index: next.next_bundle_index,
-            next_mutation_seq: next.next_mutation_seq,
-            last_entry_id: Some(next.previous.to_hex()),
-        },
-    );
-    updated.persist(path)?;
-    *progress = updated;
-    Ok(())
 }
 
 pub(in crate::log_sync) fn write_progress(path: &Path, bytes: &[u8]) -> Result<(), String> {

@@ -5,16 +5,17 @@ use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::Path;
 
-use cloud_log_storage::{owner_locator, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX};
+use cloud_log_storage::{owner_locator, StreamRegistry};
 use lastdb_api::cli::cloud::CloudRestoredSnapshot;
 use lastdb_cloud_api::scalar::AccountId;
 use mutation_log::{DatabaseId, NodeKey};
 use zeroize::Zeroizing;
 
-use super::{native_positions, LatestSnapshot, SelectedSnapshot, SnapshotScope};
+use super::{LatestSnapshot, SelectedSnapshot, SnapshotScope};
 use crate::host::{owned, Host, IDENTITY_KEY_FILE};
+use crate::log_sync::direct_r2::reader::snapshot;
 use crate::log_sync::direct_r2::{DirectRead, OwnerProgress};
-use crate::log_sync::personal::{cited, restore};
+use crate::log_sync::personal::restore;
 use crate::profile::endpoints::Environment;
 
 mod owner;
@@ -153,7 +154,7 @@ async fn install(
     {
         return Err("fresh DEV restore selected another snapshot".into());
     }
-    let progress = progress_of(&selected)?;
+    let progress = snapshot::progress(&selected.roster, &selected.manifest.cursors);
     let started = std::time::Instant::now();
     scope
         .stage(
@@ -163,7 +164,7 @@ async fn install(
             &owned::Tables::data_dir(home, &id),
         )
         .await?;
-    let snapshot = CloudRestoredSnapshot {
+    let report = CloudRestoredSnapshot {
         seq: selected.latest.revision,
         files: selected.manifest.files.len() as u64,
         bytes: selected.manifest.files.iter().try_fold(0u64, |sum, file| {
@@ -185,7 +186,7 @@ async fn install(
         progress,
         roster: selected.roster,
     };
-    Ok((base, selected.latest, snapshot))
+    Ok((base, selected.latest, report))
 }
 
 fn verify_identity_file(home: &Path, seed: &[u8; 32]) -> Result<(), String> {
@@ -202,34 +203,6 @@ fn verify_identity_file(home: &Path, seed: &[u8; 32]) -> Result<(), String> {
     Ok(())
 }
 
-fn progress_of(selected: &SelectedSnapshot) -> Result<OwnerProgress, String> {
-    let mut streams: BTreeMap<_, _> = selected
-        .manifest
-        .cursors
-        .iter()
-        .map(|cursor| (cursor.stream.clone(), cursor.clone()))
-        .collect();
-    for stream in &selected.roster.streams {
-        if streams.contains_key(&stream.stream) {
-            continue;
-        }
-        streams.insert(
-            stream.stream.clone(),
-            SnapshotCursor {
-                stream: stream.stream.clone(),
-                next_bundle_index: FIRST_BUNDLE_INDEX,
-                next_mutation_seq: stream.first_mutation_seq,
-                last_entry_id: None,
-            },
-        );
-    }
-    Ok(OwnerProgress {
-        creation_id: selected.latest.creation_id.clone(),
-        generation: selected.latest.generation.clone(),
-        streams,
-    })
-}
-
 async fn adopt(
     host: &Host,
     scope: &SnapshotScope<'_>,
@@ -237,46 +210,10 @@ async fn adopt(
     selected: &SelectedSnapshot,
 ) -> Result<(), String> {
     let database = restore::opened(host, &owned.database_id).await?;
-    if database.is_shared()
-        || cited::grant_book(&database.store)
-            .await?
-            .grants()
-            .next()
-            .is_some()
-    {
-        return Err("direct R2 DEV restore refuses a database with sharing grants".into());
+    if database.is_shared() {
+        return Err("direct R2 restore reads only the databases of this owner".into());
     }
-    let creation = scope.verify_staged_creation(owned, &database.store).await?;
-    let runtime = database.store.db_ops().native_runtime();
-    let heads = runtime
-        .stream_head_rows()
+    snapshot::adopt(&database.store, &owned.database_id, scope.owner(), selected)
         .await
-        .map_err(|error| error.to_string())?;
-    let positions = native_positions(&selected.manifest, &selected.roster, scope.owner(), &heads)?;
-    let floor = positions
-        .iter()
-        .map(|position| position.time)
-        .max()
-        .unwrap_or(0)
-        .max(creation.header().time_ms);
-    // Reset the snapshot author's device-local rows; this is a fresh home with no
-    // existing author spool. In-place replacement is deliberately not supported here.
-    runtime
-        .adopt_restored_snapshot(None)
-        .await
-        .map_err(|error| error.to_string())?;
-    database
-        .store
-        .mutation_manager()
-        .seed_restored_author_clock(floor, None)
-        .await
-        .map_err(|error| error.to_string())?;
-    database
-        .store
-        .schema_manager()
-        .recover_blocked_schemas()
-        .await
-        .map_err(|error| error.to_string())?;
-    cited::keep_creation(&database.store, &creation).await?;
-    Ok(())
+        .map(drop)
 }

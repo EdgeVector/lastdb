@@ -11,11 +11,11 @@ use cloud_log_storage::{RegisteredStream, StreamRegistry, WriteReceipt, WriteTar
 use super::driver_types::{DevDriverConfig, DevPaths, DevSchedule, DevStep};
 use super::metadata::MetadataIntent;
 use super::navigation::{NavigationCache, RosterUpdate};
+use super::reader::StreamOutcome;
 use super::registration::{check_directory, Registration};
 use super::write::DirectWriter;
 use super::{DirectRead, OwnerProgress, OwnerTurn};
 use crate::host::Host;
-use crate::log_sync::personal::direct_turn::StreamOutcome;
 
 /// Explicit owner-device DEV driver. Never selected by a network response.
 pub struct DevDriver {

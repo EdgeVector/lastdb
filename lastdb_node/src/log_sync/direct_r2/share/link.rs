@@ -1,4 +1,4 @@
-//! ShareLink fields a public direct-R2 reader needs.
+//! The link of a received database whose files are in R2.
 
 use app_identity_crypto::VerifyingKey;
 use mutation_log::NodeKey;
@@ -6,11 +6,13 @@ use zeroize::Zeroizing;
 
 use crate::host::owned::ReadKey;
 use crate::host::Host;
+use crate::log_sync::direct_r2::reader::Source;
+use crate::log_sync::direct_r2::DirectRead;
 use crate::share_link::{self, OpenedLink};
 
-/// Verified public-read link for one direct-R2 database.
+/// Verified link of one received direct-R2 database.
 #[derive(Clone)]
-pub(in crate::log_sync) struct PublicLink {
+pub(in crate::log_sync) struct DirectLink {
     pub database_id: String,
     pub owner_hex: String,
     pub owner: VerifyingKey,
@@ -20,7 +22,7 @@ pub(in crate::log_sync) struct PublicLink {
     pub attachment_relay: String,
 }
 
-impl PublicLink {
+impl DirectLink {
     /// Build from an opened ShareLink that carries `owner_locator`.
     ///
     /// # Errors
@@ -28,7 +30,7 @@ impl PublicLink {
     pub(in crate::log_sync) fn from_opened(opened: &OpenedLink) -> Result<Self, String> {
         let locator = opened
             .owner_locator()
-            .ok_or("direct R2 public read requires owner_locator")?
+            .ok_or("direct R2 share link is missing an owner locator")?
             .to_owned();
         if relay_protocol::decode_hex32(&locator).is_none() {
             return Err("direct R2 owner_locator is not 64 lowercase hex digits".into());
@@ -40,7 +42,7 @@ impl PublicLink {
             VerifyingKey::from_bytes(&owner_bytes).map_err(|_| "direct R2 owner key is invalid")?;
         let attachment_relay = opened.relay_url();
         if !portable_formats::share_link::relay_is_valid(&attachment_relay) {
-            return Err("direct R2 public read link names an invalid attachment relay".into());
+            return Err("direct R2 share link names an invalid attachment relay".into());
         }
         Ok(Self {
             database_id: opened.database_id().to_owned(),
@@ -65,7 +67,7 @@ impl PublicLink {
             .row_of(database_id)
             .ok_or("database is not registered")?;
         let ReadKey::Given { link, owner, key } = &row.read_key else {
-            return Err("direct R2 public read requires a received share link".into());
+            return Err("direct R2 requires a received share link".into());
         };
         let opened = share_link::open(link).map_err(str::to_owned)?;
         if opened.database_id() != database_id || opened.owner_hex() != owner {
@@ -78,8 +80,18 @@ impl PublicLink {
         Self::from_opened(&opened)
     }
 
-    pub(in crate::log_sync) fn owner_node(&self) -> Result<NodeKey, String> {
-        NodeKey::from_hex(&self.owner_hex).map_err(|_| "direct R2 owner key is invalid".into())
+    pub(in crate::log_sync) fn owner_node(&self) -> NodeKey {
+        NodeKey::from_bytes(self.owner.to_bytes())
+    }
+
+    /// Where a reader finds this database, and the key that opens it.
+    pub(in crate::log_sync) fn source<'a>(&'a self, read: &'a DirectRead) -> Source<'a> {
+        Source {
+            read,
+            locator: &self.locator,
+            key: &self.content_key,
+            attachment_relay: &self.attachment_relay,
+        }
     }
 }
 

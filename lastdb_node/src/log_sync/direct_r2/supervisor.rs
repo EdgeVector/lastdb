@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use app_identity_crypto::SigningKey;
 use zeroize::Zeroizing;
 
-use super::{enroll, member_enroll, DevDriver, DevStep, DirectRead, DirectWriter};
+use super::{enroll, member_driver, DevDriver, DevStep, DirectRead, DirectWriter};
 use crate::host::{databases::KeySource, owned::ReadKey, Host};
 
 /// One live coordinator for all owned direct-R2 databases of a home.
@@ -94,7 +94,7 @@ impl DevSupervisor {
 
     async fn open(&self, host: &Host, id: &str) -> Result<DevDriver, String> {
         if is_shared_locator(host, id) {
-            return member_enroll::driver(host, &self.relay, id, &self.personal, &self.signing_key)
+            return member_driver::open(host, &self.relay, id, &self.personal, &self.signing_key)
                 .await;
         }
         enroll::one(

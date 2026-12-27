@@ -147,11 +147,11 @@ pub(crate) async fn public_turn(host: &Host) {
         return;
     }
     for row in host.owned.rows() {
-        if !super::public::is_given_direct_r2(host, &row.id) {
+        if !super::share::is_given_direct_r2(host, &row.id) {
             continue;
         }
         if host.databases.waiting_entry(&row.id).is_some() {
-            let _ = Box::pin(super::public::open_waiting(host, &row.id)).await;
+            let _ = crate::log_sync::open_waiting(host, &row.id).await;
             if let Some(waiting) = host.databases.waiting().iter().find(|w| w.id == row.id) {
                 super::metrics::trace::failure("public", &waiting.error);
             }
