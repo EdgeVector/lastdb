@@ -185,7 +185,6 @@ pub(super) async fn one(
         publish_baseline(Baseline {
             host,
             id,
-            personal,
             paths: &paths,
             journal: &journal,
             progress: &progress,
@@ -225,7 +224,6 @@ pub(super) async fn one(
 struct Baseline<'a> {
     host: &'a Host,
     id: &'a str,
-    personal: &'a str,
     paths: &'a DevPaths,
     journal: &'a Path,
     progress: &'a OwnerProgress,
@@ -261,11 +259,7 @@ async fn publish_baseline(base: Baseline<'_>) -> Result<(), String> {
     )
     .await?;
     staged.publish(base.write, base.read).await?;
-    if base.id == base.personal {
-        inventory::publish_initial(base.host, base.write, base.owned).await?;
-    } else {
-        inventory::ensure_listed(base.host, base.read, base.write, base.owned).await?;
-    }
+    inventory::ensure_listed(base.host, base.read, base.write, base.owned).await?;
     Ok(())
 }
 
