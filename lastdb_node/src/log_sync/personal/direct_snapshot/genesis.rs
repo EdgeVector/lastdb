@@ -224,10 +224,8 @@ pub(crate) async fn stage_dev_genesis_fixture(
 ) -> Result<(String, crate::host::HomeLock), String> {
     use crate::log_sync::direct_r2::{DevPaths, OwnerProgress};
     use cloud_log_storage::RegisteredStream;
-    use std::{
-        io::Write,
-        os::unix::fs::{OpenOptionsExt, PermissionsExt},
-    };
+    use os_compat::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::io::Write;
     let meta = root
         .symlink_metadata()
         .map_err(|_| "cannot inspect fixture directory")?;

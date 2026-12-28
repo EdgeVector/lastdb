@@ -5,7 +5,7 @@ use crate::host::{Host, R2_MODE};
 use crate::profile::endpoints::Environment;
 use app_identity_crypto::hex_lower;
 use disk_format::layout::DATABASES_DIR;
-use std::os::unix::fs::MetadataExt;
+use os_compat::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// Whether this is a signed DEV-only nightly build. Such a build selects DEV for a fresh or

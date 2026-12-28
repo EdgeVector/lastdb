@@ -44,8 +44,7 @@ impl Sealed {
             .truncate(false)
             .open(path.with_extension("navigation-lock"))
             .map_err(|_| "cannot open direct R2 navigation lock")?;
-        lock.try_lock()
-            .map_err(|_| "cannot lock direct R2 navigation floor")?;
+        os_compat::try_lock(&lock).map_err(|_| "cannot lock direct R2 navigation floor")?;
         if let Some(prior) = Self::load(path)? {
             // Exact equality with the freshly authenticated response suffices.
             if prior == *self {
