@@ -26,4 +26,4 @@ The page must also hold a Web Lock for as long as a node is open on a home.
 - A request body and an answer body are each held whole in memory.
 - File modes and owners do not exist. Every file reads as private.
 - Crash reporting is not compiled in.
-- Direct Sync is compiled in. It has not been run in a page.
+- Direct Sync runs in a page. A home made before it moves by itself in a sync turn.

@@ -18,6 +18,8 @@ use crate::log_sync::{direct_r2, personal};
 pub(crate) struct Unfinished {
     pub(crate) why: String,
     /// The relay refused for good, or asks for a plan: waiting does not change that.
+    /// The daemon waits on every failure, so only an embedded node reads it.
+    #[cfg_attr(not(feature = "embedded"), allow(dead_code))]
     pub(crate) for_good: bool,
 }
 
