@@ -110,6 +110,7 @@ mod verify;
 mod versions;
 
 pub use account::account_databases;
+pub(in crate::log_sync) use catch_up::direct as direct_change;
 pub(super) use catch_up::{abandon_join, behind, keep_unfinished, prepare_join, Asked};
 pub(crate) use erase_database::erase_copy as erase_database_copy;
 pub(crate) use permission::{held, write_path, WritePath};

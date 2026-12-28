@@ -185,8 +185,10 @@ impl Host {
             let replacing = crate::snapshot_move::has_replacing_mark(home, &id);
             let opened = match entry {
                 // This node did not learn the birth of the database yet: its store opens in
-                // the turn that learns it.
-                Ok(entry) if !entry.holds_creation(home) => {
+                // the turn that learns it. So does one that was changing to Direct Sync.
+                Ok(entry)
+                    if !entry.holds_creation(home) || (replacing && owned.has_direct_link(&id)) =>
+                {
                     databases.wait(entry, databases::NOT_ASKED);
                     continue;
                 }

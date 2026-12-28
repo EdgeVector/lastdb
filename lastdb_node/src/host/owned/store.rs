@@ -7,7 +7,9 @@ use fold_db::crypto::E2eKeys;
 use fold_db::security::Ed25519KeyPair;
 use zeroize::Zeroizing;
 
-use super::{ensure_free, validate_create, Entry, OwnedError, ReadKey, Tables};
+use super::{
+    ensure_free, registry, snapshot, validate_create, Entry, OwnedError, ReadKey, State, Tables,
+};
 use crate::host::databases;
 use crate::share_link::OpenedLink;
 
@@ -124,20 +126,26 @@ impl Tables {
         }) {
             return Err(OwnedError::SelectorInUse);
         }
-        if let Some(existing) = state.rows.iter().find(|row| row.id == id) {
-            return match &existing.read_key {
-                ReadKey::Given {
-                    key: existing_key,
-                    owner: existing_owner,
-                    ..
-                } if existing_key == &key_hex
-                    && existing_owner == owner
-                    && (name.is_none() || name == existing.name.as_deref()) =>
-                {
-                    Ok(existing.clone())
-                }
-                _ => Err(OwnedError::SelectorInUse),
+        if let Some(at) = state.rows.iter().position(|row| row.id == id) {
+            let existing = state.rows[at].clone();
+            let ReadKey::Given {
+                key: held_key,
+                owner: held_owner,
+                link: held_link,
+            } = &existing.read_key
+            else {
+                return Err(OwnedError::SelectorInUse);
             };
+            if held_key != &key_hex || held_owner != owner {
+                return Err(OwnedError::SelectorInUse);
+            }
+            if moves_link(held_link, opened) {
+                return self.replace_link(home, &mut state, at, raw_link, opened);
+            }
+            if name.is_some() && name != existing.name.as_deref() {
+                return Err(OwnedError::SelectorInUse);
+            }
+            return Ok(existing);
         }
         let entry = Entry {
             id: id.to_owned(),
@@ -152,6 +160,30 @@ impl Tables {
         self.commit_entry(home, &mut state, entry.clone())
             .map_err(|error| error.kind)?;
         Ok(entry)
+    }
+
+    /// Keep the row and its name, and find the database where `opened` says it is now.
+    fn replace_link(
+        &self,
+        home: &Path,
+        state: &mut State,
+        at: usize,
+        raw_link: &str,
+        opened: &OpenedLink,
+    ) -> Result<Entry, OwnedError> {
+        let before = state.rows[at].clone();
+        if let ReadKey::Given { link, .. } = &mut state.rows[at].read_key {
+            raw_link.clone_into(link);
+        }
+        state.rows[at].relay = Some(opened.relay_url());
+        if let Err(error) = registry::write(home, &snapshot(&self.default_id, state)) {
+            if !error.renamed {
+                state.rows[at] = before;
+            }
+            tracing::warn!(error = %error, "database registry write failed");
+            return Err(OwnedError::Unavailable);
+        }
+        Ok(state.rows[at].clone())
     }
 
     fn resolve_source(
@@ -216,6 +248,15 @@ impl Tables {
         host.databases.insert(database);
         Ok(entry)
     }
+}
+
+/// Whether `opened` names a Direct Sync location that the held link does not. A link with
+/// only a relay never replaces one with a location.
+fn moves_link(held: &str, opened: &OpenedLink) -> bool {
+    opened.is_direct_r2()
+        && crate::share_link::open(held)
+            .ok()
+            .is_none_or(|held| held.owner_locator() != opened.owner_locator())
 }
 
 pub(super) fn content_keys(node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, String> {

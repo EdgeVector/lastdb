@@ -1,109 +1,119 @@
-//! One read-only sync turn for a public direct-R2 share.
+//! One turn of a received database, and the read of its log until this node may read it.
 
 use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use app_identity_crypto::SigningKey;
 use cloud_log_storage::StreamRegistry;
+use fold_db::fold_db_core::FoldDB;
+use zeroize::Zeroizing;
 
-use super::grant::require_public_read;
-use crate::host::databases::KeySource;
 use crate::host::Host;
-use crate::log_sync::direct_r2::reader::{self, snapshot, StreamOutcome, Until};
+use crate::log_sync::direct_r2::reader::{self, Until};
 use crate::log_sync::direct_r2::share::DirectLink;
-use crate::log_sync::direct_r2::{paths, read_origin, DirectRead, NavigationCache, OwnerProgress};
-use crate::log_sync::personal::{held_creation, turn_lock, Ctx, SyncDatabase, TurnOutcome};
+use crate::log_sync::direct_r2::{member_driver, DirectRead, NavigationCache, OwnerProgress};
+use crate::log_sync::personal::{held, Ctx, TurnOutcome};
 
 const METADATA: Duration = Duration::from_secs(10 * 60);
+/// How long one turn goes on while it finds files to read or to send.
+const STRETCH: Duration = Duration::from_secs(5);
+const NO_GRANT: &str = "waiting for a grant: this node may not read the database";
 
-/// Result of one public-reader turn for the spawn loop.
-pub(in crate::log_sync) struct TurnResult {
-    pub outcome: TurnOutcome,
-}
-
-/// Run one bounded read-only turn. Never enrolls or writes to R2.
-///
-/// Streams are caught up before the public-grant check so an offline
-/// replica can pick up a renewed `any -> read` grant. App reads still go
-/// through admission on the folded grant book.
+/// Sync one open database as its member, with the driver that the supervisor uses.
 ///
 /// # Errors
-/// Refuses inconsistent local state, missing public grant after catch-up, or
-/// unverified data.
+/// Refuses inconsistent local state, unverified data, a missing grant and transport failures.
 pub(in crate::log_sync) async fn step(
     host: &Host,
     database_id: &str,
-) -> Result<TurnResult, String> {
+) -> Result<TurnOutcome, String> {
     let link = DirectLink::from_registry(host, database_id)?;
-    let lock = turn_lock(&host.home, database_id);
-    let _guard = lock.lock().await;
+    let signing_key = SigningKey::from_bytes(&Zeroizing::new(host.keypair.secret_key_bytes()));
+    let mut driver = member_driver::open(
+        host,
+        &link.attachment_relay,
+        database_id,
+        host.owned.default_id(),
+        &signing_key,
+    )
+    .await?;
+    let started = Instant::now();
+    let mut received = false;
+    loop {
+        let step = driver.step(host, false).await?;
+        if step.clone_conflict {
+            return Err("Direct R2 writer stream conflict. Staged writes are preserved.".into());
+        }
+        received |= step.bundles > 0;
+        if step.bundles == 0 || started.elapsed() >= STRETCH {
+            break;
+        }
+    }
     let database = host
         .databases
-        .find(database_id)
-        .ok_or("direct R2 public database is not open")?
-        .map_err(|_| "direct R2 public database is not serving")?;
-    if !host.databases.is_serving(&database) || !matches!(&database.keys, KeySource::Link { .. }) {
-        return Err("direct R2 public turn requires a received share database".into());
+        .get(database_id)
+        .ok_or("the received database is not open")?;
+    if !may_read(host, database_id, &database.store).await? {
+        return Err(NO_GRANT.into());
     }
-    let creation = held_creation(host, &database)
-        .await?
-        .ok_or("direct R2 public reader must learn creation first")?;
-    let ctx = Ctx {
-        host,
-        target: Arc::new(SyncDatabase::of(host, &database, creation)?),
-    };
-    if ctx.owner_hex != link.owner_hex {
-        return Err("direct R2 public turn owner disagrees with the share link".into());
-    }
-    let personal = host.owned.default_id();
-    paths::ensure_dir(&host.home, database_id, personal)?;
-    let cursor_file = paths::journals(&host.home, database_id, personal).cursor_file;
-    let read = DirectRead::new(&read_origin()?)?;
-    let mut progress = load_or_start(&cursor_file, &ctx, &link, &read).await?;
-    let roster = refresh_roster(&read, &link, &progress, &cursor_file).await?;
-    // Catch up first so an expired local grant can pick up a renewal, then
-    // require the resulting book before treating the turn as authorized.
-    let source = link.source(&read);
-    let results =
-        reader::read_pass(&ctx, &source, &roster, &mut progress, Some(&cursor_file)).await?;
-    let mut received = results
-        .iter()
-        .any(|(_, read)| read.state == StreamOutcome::Advanced);
-    if require_public_read(&ctx.store).await.is_err() {
-        catch_up_until_public(&ctx, &link, &read, &mut progress, &cursor_file).await?;
-        received = true;
-    }
-    Ok(TurnResult {
-        outcome: TurnOutcome {
-            received,
-            shared: true,
-            ..TurnOutcome::default()
-        },
+    Ok(TurnOutcome {
+        received,
+        shared: true,
+        ..TurnOutcome::default()
     })
 }
 
-/// Read on until the public grant is in force or no writer has a further file.
+/// Whether the grants in `store` let this node read the database now.
+pub(in crate::log_sync::direct_r2) async fn may_read(
+    host: &Host,
+    database_id: &str,
+    store: &FoldDB,
+) -> Result<bool, String> {
+    Ok(held(host, database_id, store).await?.0.read)
+}
+
+/// Read on until this node may read the database or no writer has a further file.
 ///
 /// # Errors
 /// Transport failures, or the grant still missing after the available tail.
-pub(in crate::log_sync::direct_r2) async fn catch_up_until_public(
+pub(in crate::log_sync::direct_r2) async fn catch_up_until_read(
     ctx: &Ctx<'_>,
     link: &DirectLink,
     read: &DirectRead,
     progress: &mut OwnerProgress,
     cursor_file: &Path,
 ) -> Result<(), String> {
+    read_on(ctx, link, read, progress, cursor_file, Until::Read).await?;
+    if may_read(ctx.host, &ctx.database_id, &ctx.store).await? {
+        Ok(())
+    } else {
+        Err(NO_GRANT.into())
+    }
+}
+
+/// Read the other writers until `until`.
+///
+/// # Errors
+/// Transport and verification failures.
+pub(in crate::log_sync) async fn read_on(
+    ctx: &Ctx<'_>,
+    link: &DirectLink,
+    read: &DirectRead,
+    progress: &mut OwnerProgress,
+    cursor_file: &Path,
+    until: Until,
+) -> Result<(), String> {
     let source = link.source(read);
     // A blocked file can depend on a writer that registered after the first look.
     for _ in 0..2 {
         let roster = refresh_roster(read, link, progress, cursor_file).await?;
         let journal = Some(cursor_file);
-        let end = reader::catch_up(ctx, &source, &roster, progress, journal, Until::PublicRead);
+        let end = reader::catch_up(ctx, &source, &roster, progress, journal, until);
         if !end.await?.blocked {
             break;
         }
     }
-    require_public_read(&ctx.store).await
+    Ok(())
 }
 
 async fn refresh_roster(
@@ -126,27 +136,5 @@ async fn refresh_roster(
     navigation
         .current()
         .map(|held| held.roster.clone())
-        .ok_or_else(|| "direct R2 public navigation has no verified roster".into())
-}
-
-/// The saved position, or the first file of every writer for a store that came from a relay.
-async fn load_or_start(
-    path: &Path,
-    ctx: &Ctx<'_>,
-    link: &DirectLink,
-    read: &DirectRead,
-) -> Result<OwnerProgress, String> {
-    if path.exists() {
-        let held = OwnerProgress::load(path)?;
-        if !held.generation.is_empty() {
-            return Ok(held);
-        }
-    }
-    let (roster, _) = snapshot::roster(&link.source(read), &link.database_id, &link.owner).await?;
-    if roster.creation_id != ctx.creation_entry_id.to_hex() {
-        return Err("direct R2 public roster belongs to another creation".into());
-    }
-    let progress = snapshot::progress(&roster, &[]);
-    progress.persist(path)?;
-    Ok(progress)
+        .ok_or_else(|| "direct R2 navigation has no verified roster".into())
 }

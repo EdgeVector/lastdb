@@ -178,6 +178,16 @@ impl Tables {
             .find(|entry| entry.id == selector || entry.name.as_deref() == Some(selector))
     }
 
+    /// Whether `id` was received with a link that says where its Direct Sync files are.
+    pub(crate) fn has_direct_link(&self, id: &str) -> bool {
+        self.row_of(id).is_some_and(|row| match &row.read_key {
+            ReadKey::Given { link, .. } => {
+                crate::share_link::open(link).is_ok_and(|opened| opened.is_direct_r2())
+            }
+            ReadKey::Derived => false,
+        })
+    }
+
     /// The id of the database of this registry that `selector` names, by id or by name.
     pub(crate) fn id_of(&self, selector: &str) -> Option<String> {
         self.row_of(selector).map(|entry| entry.id)

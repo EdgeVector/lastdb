@@ -117,6 +117,42 @@ pub(in crate::log_sync) async fn hold_position(
     Ok(())
 }
 
+/// [`hold_position`] for this device's own stream. After a change from the relay the store
+/// holds entries that no log file does: the first file starts at the first one in the spool.
+async fn hold_own_position(
+    ctx: &Ctx<'_>,
+    progress: &mut OwnerProgress,
+    stream: &cloud_log_storage::RegisteredStream,
+    journal: &Path,
+) -> Result<(), String> {
+    if progress.streams.contains_key(&stream.stream) {
+        return Ok(());
+    }
+    let acked = ctx.runtime.accepted_status().acked;
+    if ctx.own_head().await?.is_none_or(|head| head.seq <= acked) {
+        return hold_position(ctx, progress, stream, Some(journal)).await;
+    }
+    let runtime = std::sync::Arc::clone(&ctx.runtime);
+    let first = tokio::task::spawn_blocking(move || runtime.accepted_prefix(acked, 1))
+        .await
+        .map_err(|_| "the spool reader stopped".to_owned())?
+        .map_err(|error| format!("the spool of this device could not be read: {error:?}"))?
+        .items
+        .into_iter()
+        .next()
+        .ok_or("the spool does not hold what the own stream lacks")?;
+    let first = mutation_log::SignedEntry::from_frame(&first.signed)
+        .map_err(|_| "a spool entry is not a signed entry of this device".to_owned())?;
+    let cursor = SnapshotCursor {
+        stream: stream.stream.clone(),
+        next_bundle_index: FIRST_BUNDLE_INDEX,
+        next_mutation_seq: first.header().seq,
+        last_entry_id: (acked > 0).then(|| first.header().prev.to_hex()),
+    };
+    progress.streams.insert(stream.stream.clone(), cursor);
+    progress.persist(journal)
+}
+
 /// Paths and provider interfaces approved for one disposable owner database.
 pub struct OwnerTurn<'a> {
     pub database_id: &'a str,
@@ -239,7 +275,7 @@ impl OwnerTurn<'_> {
         stream: &cloud_log_storage::RegisteredStream,
     ) -> Result<StreamOutcome, String> {
         if stream.stream == ctx.device_hex {
-            hold_position(ctx, progress, stream, Some(self.cursor_file)).await?;
+            hold_own_position(ctx, progress, stream, self.cursor_file).await?;
             let cursor = reader::cursor_of(ctx, progress, stream)?;
             let uploader = outgoing::direct::DirectUpload {
                 writer: self.write,
