@@ -12,14 +12,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use disk_format::layout;
-use zeroize::Zeroizing;
 
 use super::client_for_base;
 use super::round::Clients;
 use crate::host::databases::Database;
 use crate::host::owned::ReadKey;
 use crate::host::Host;
-use crate::log_sync::{direct_r2, personal};
+use crate::log_sync::{direct_r2, move_steps, personal};
 
 /// How long a move that could not finish waits before it tries again.
 const EVERY: Duration = Duration::from_secs(60);
@@ -68,19 +67,11 @@ async fn attempt(host: &Arc<Host>, cached: &mut Clients) -> Result<(), String> {
     if upgrade_running(&host.home) {
         return Err("an upgrade is still checking this version".into());
     }
-    // A second device of an account cannot join what another one published.
-    let seed = Zeroizing::new(host.keypair.secret_key_bytes());
-    let taken = direct_r2::auto::has_restore_inventory(&seed).await?;
-    host.cloud_sync.set_move_refused(taken);
-    if taken {
-        return Err("another device of this account already publishes with Direct Sync".into());
-    }
-    owned_all_open(host)?;
+    move_steps::ready(host).await?;
     for database in host.databases.all() {
         finish(host, cached, &database).await?;
     }
-    let _admitted = crate::prepare_stop::admit().ok_or("the node is about to stop")?;
-    direct_r2::commit_move(host)
+    move_steps::commit(host)
 }
 
 /// True while `lastdb upgrade` holds its lock. Until it accepts this version it can go back to
@@ -91,24 +82,6 @@ fn upgrade_running(home: &Path) -> bool {
         .join(layout::UPGRADE_LOCK_FILE);
     std::fs::File::open(lock)
         .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
-}
-
-/// Every database this node owns is open and captures its writes: the first upload of each
-/// one publishes what its store holds.
-fn owned_all_open(host: &Host) -> Result<(), String> {
-    for row in &host.owned.rows() {
-        if !matches!(row.read_key, ReadKey::Derived) {
-            continue;
-        }
-        let open = host.databases.find(&row.id).and_then(Result::ok);
-        if !open.is_some_and(|database| {
-            host.databases.is_serving(&database)
-                && database.store.db_ops().native_runtime().captures_accepted()
-        }) {
-            return Err(format!("database {} is not open for sync", row.id));
-        }
-    }
-    Ok(())
 }
 
 async fn finish(host: &Arc<Host>, cached: &mut Clients, database: &Database) -> Result<(), String> {

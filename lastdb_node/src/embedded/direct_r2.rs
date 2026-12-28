@@ -19,6 +19,8 @@ use lastdb_cloud_api::scalar::AccountId;
 pub(super) struct DirectState {
     read_origin: Option<String>,
     supervisor: Option<DevSupervisor>,
+    /// When this node last tried to move its relay home here ([`super::move_home`]).
+    pub(super) move_tried: Option<std::time::Instant>,
 }
 
 pub(super) type DirectHandle = Arc<Mutex<DirectState>>;

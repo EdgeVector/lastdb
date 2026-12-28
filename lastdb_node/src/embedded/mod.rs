@@ -16,6 +16,8 @@ mod enrollment;
 mod mailbox;
 #[cfg(feature = "embedded")]
 mod member_write;
+#[cfg(feature = "embedded")]
+mod move_home;
 #[cfg(all(feature = "embedded", target_os = "wasi"))]
 mod page_signature;
 #[cfg(feature = "embedded")]

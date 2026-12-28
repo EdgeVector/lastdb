@@ -25,8 +25,11 @@ impl Node {
             })
         })?;
         #[cfg(feature = "embedded")]
-        if crate::in_process::requested(&self.home) {
-            return self.catch_up_in_process();
+        {
+            if crate::in_process::requested(&self.home) {
+                self.catch_up_in_process()?;
+            }
+            self.move_to_direct()?;
         }
         Ok(())
     }
@@ -61,8 +64,11 @@ impl Node {
             Err(err) => return Err(err),
         };
         #[cfg(feature = "embedded")]
-        if crate::in_process::requested(&self.home) {
-            self.catch_up_in_process()?;
+        {
+            if crate::in_process::requested(&self.home) {
+                self.catch_up_in_process()?;
+            }
+            self.move_to_direct()?;
         }
         Ok(ran)
     }
