@@ -15,9 +15,9 @@ use super::super::metrics::trace;
 use super::super::share::DirectLink;
 use super::super::supervisor::{Connection, DevSupervisor, Start};
 use super::super::{DevDriver, DevStep, TURNS_AT_ONCE};
-use crate::host::cloud_sync::is_payment_refusal;
+use crate::host::cloud_sync::{is_payment_refusal, BlockedUploadStatus};
 use crate::host::Host;
-use crate::log_sync::{personal, wake, Waited};
+use crate::log_sync::{personal, publish_state, wake, Waited};
 use crate::profile::endpoints::Environment;
 
 const HOLD: Duration = Duration::from_secs(600);
@@ -315,7 +315,13 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
         Ok(step) => {
             if let (Some((head, acked)), Some(driver)) = (position, &driver) {
                 let status = &host.cloud_sync;
-                status.record_upload(&id, head, acked, None, None, true);
+                let refused = publish_state::grant_refusal(&id);
+                let oldest = refused.clone().map(|reason| BlockedUploadStatus {
+                    seq: acked.saturating_add(1),
+                    time_ms: None,
+                    reason,
+                });
+                status.record_upload(&id, head, acked, refused, oldest, true);
                 let (tip, blocked) = driver.download_status();
                 let held =
                     blocked.then(|| "Direct R2 replay is waiting at a verified file".to_owned());
