@@ -41,6 +41,7 @@ impl CloudSyncTracker {
                 boot_error,
                 turn_error: None,
                 move_waiting: None,
+                move_refused: false,
                 personal_database_id,
                 databases: BTreeMap::new(),
                 maintenance: BTreeMap::new(),
@@ -76,6 +77,15 @@ impl CloudSyncTracker {
     /// Why the home has not moved to Direct Sync yet. It shows while nothing else fails.
     pub(crate) fn set_move_waiting(&self, waiting: Option<String>) {
         self.lock().move_waiting = waiting;
+    }
+
+    /// Whether this home cannot move, so the relay stays its cloud copy and needs its upkeep.
+    pub(crate) fn set_move_refused(&self, refused: bool) {
+        self.lock().move_refused = refused;
+    }
+
+    pub(crate) fn move_refused(&self) -> bool {
+        self.lock().move_refused
     }
 
     /// Clear only the turn-wide error slot; per-database upload and download errors stay active

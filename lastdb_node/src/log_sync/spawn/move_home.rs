@@ -64,7 +64,9 @@ async fn attempt(host: &Arc<Host>, cached: &mut Clients) -> Result<(), String> {
     }
     // A second device of an account cannot join what another one published.
     let seed = Zeroizing::new(host.keypair.secret_key_bytes());
-    if direct_r2::auto::has_restore_inventory(&seed).await? {
+    let taken = direct_r2::auto::has_restore_inventory(&seed).await?;
+    host.cloud_sync.set_move_refused(taken);
+    if taken {
         return Err("another device of this account already publishes with Direct Sync".into());
     }
     owned_all_open(host)?;

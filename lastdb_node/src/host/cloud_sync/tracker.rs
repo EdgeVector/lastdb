@@ -17,6 +17,7 @@ pub(super) struct TrackerState {
     pub(super) turn_error: Option<String>,
     /// Why the home has not moved to Direct Sync yet.
     pub(super) move_waiting: Option<String>,
+    pub(super) move_refused: bool,
     pub(super) personal_database_id: Option<String>,
     pub(super) databases: BTreeMap<String, DatabaseSyncStatus>,
     /// The snapshot and the sweep of each database, by id.

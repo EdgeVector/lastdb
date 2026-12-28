@@ -156,9 +156,10 @@ async fn sweep_step(
 }
 
 /// True while the home moves to Direct Sync, or moved: the relay copy then stays as it is,
-/// with no sweep, erase or new snapshot.
+/// with no sweep, erase or new snapshot. A home that cannot move keeps its relay upkeep.
 fn moving(host: &Host) -> bool {
-    crate::log_sync::direct_r2::move_offered(host) || host.moved_to_direct()
+    host.moved_to_direct()
+        || (crate::log_sync::direct_r2::move_offered(host) && !host.cloud_sync.move_refused())
 }
 
 /// The snapshot of a turn. A snapshot is paused only after a clean turn: the spool is on the
