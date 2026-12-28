@@ -125,7 +125,7 @@ pub fn validate(home: &Path, seed: Option<&[u8; 32]>) -> Result<(), String> {
     let stored = stored
         .as_deref()
         .or(seed)
-        .ok_or("direct R2 needs a DEV home identity")?;
+        .ok_or("Direct Sync needs a home identity")?;
     if seed.is_some_and(|seed| seed != stored) {
         return Err("the supplied seed does not match identity.key".into());
     }

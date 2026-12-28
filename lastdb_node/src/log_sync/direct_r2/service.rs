@@ -15,7 +15,7 @@ pub(crate) fn prepare(
     origin: Option<&str>,
 ) -> Result<DevSupervisor, String> {
     if !turns::connected(host, relay) {
-        return Err("direct R2 requires an active DEV connection for this home".into());
+        return Err("Direct Sync requires an active cloud connection for this home".into());
     }
     DevSupervisor::new(host, relay, origin)
 }
@@ -42,7 +42,7 @@ pub(crate) async fn tick_embedded(
         return Ok(Vec::new());
     }
     if !turns::connected(host, supervisor.relay()) {
-        return Err("direct R2 requires an active DEV connection for this home".into());
+        return Err("Direct Sync requires an active cloud connection for this home".into());
     }
     turns::one_round(host, supervisor).await
 }

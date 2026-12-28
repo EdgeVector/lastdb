@@ -86,7 +86,7 @@ impl Publication<'_> {
     async fn current(&self) -> Result<Option<OwnerInventory>, String> {
         let inventory = self.scope.discover(self.reader).await?;
         if inventory.is_some() && !self.scope.uses_directory() {
-            return Err("direct R2 DEV inventory requires a service directory".into());
+            return Err("Direct Sync inventory requires a service directory".into());
         }
         Ok(inventory)
     }

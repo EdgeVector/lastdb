@@ -95,7 +95,7 @@ pub(super) async fn settle_pending(
 
 async fn settle(host: &Host, journal: &Path) -> Result<(), String> {
     let relay = crate::cloud::load_verified_cloud_credentials(&host.home)?
-        .ok_or("direct R2 grant publish needs an enrolled DEV connection")?
+        .ok_or("Direct Sync grant publish needs an enrolled cloud connection")?
         .api_url;
     let seed = Zeroizing::new(host.keypair.secret_key_bytes());
     let writer = DirectWriter::new(relay, SigningKey::from_bytes(&seed))?;

@@ -52,7 +52,7 @@ impl DevDriver {
                 .paths
                 .cursor_file
                 .parent()
-                .ok_or("direct R2 DEV cursor journal needs a parent directory")?,
+                .ok_or("Direct Sync cursor journal needs a parent directory")?,
         )?;
         if config.schedule.active.is_zero()
             || config.schedule.foreground.is_zero()
@@ -215,7 +215,7 @@ impl DevDriver {
             update.target,
             WriteTarget::Streams { .. } | WriteTarget::Latest { .. } | WriteTarget::Grants { .. }
         ) {
-            return Err("direct R2 DEV driver only publishes streams or latest metadata".into());
+            return Err("Direct Sync driver only publishes streams or latest metadata".into());
         }
         let intent = MetadataIntent::stage(
             &self.paths.metadata_journal,
@@ -257,7 +257,7 @@ impl DevDriver {
         let roster = self
             .navigation
             .current()
-            .ok_or("direct R2 DEV driver has no verified stream roster")?
+            .ok_or("Direct Sync driver has no verified stream roster")?
             .roster
             .clone();
         if !self.shared {
@@ -381,7 +381,7 @@ impl DevDriver {
 /// Refuses a relative or empty root.
 pub fn require_dev_root(root: &Path) -> Result<(), String> {
     if root.as_os_str().is_empty() || !root.is_absolute() {
-        return Err("direct R2 DEV driver requires an absolute work directory".into());
+        return Err("Direct Sync driver requires an absolute work directory".into());
     }
     Ok(())
 }

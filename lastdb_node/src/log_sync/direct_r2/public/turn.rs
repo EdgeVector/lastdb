@@ -42,7 +42,7 @@ pub(in crate::log_sync) async fn step(
     loop {
         let step = driver.step(host, false).await?;
         if step.clone_conflict {
-            return Err("Direct R2 writer stream conflict. Staged writes are preserved.".into());
+            return Err("Direct Sync writer stream conflict. Staged writes are preserved.".into());
         }
         received |= step.bundles > 0;
         if step.bundles == 0 || started.elapsed() >= STRETCH {

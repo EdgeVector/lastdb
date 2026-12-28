@@ -118,7 +118,7 @@ async fn confirm_creation(
     creation: &SignedEntry,
 ) -> Result<(), String> {
     let client = RelayClient::for_host(host, relay)
-        .map_err(|_| "cannot open the signed DEV relay client")?;
+        .map_err(|_| "cannot open the signed Direct Sync relay client")?;
     match client.append(id, std::slice::from_ref(creation)).await {
         Ok((1, 0) | (0, 1)) => Ok(()),
         Err(error)
