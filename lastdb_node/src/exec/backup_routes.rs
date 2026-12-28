@@ -10,6 +10,12 @@ use super::admin_routes::require_owner;
 use super::reply::HostError;
 use crate::host::Host;
 
+const DIRECT_SYNC_SWEEP_UNSUPPORTED: &str = "Direct Sync automatically removes superseded snapshots after each new snapshot; manual relay sweeps do not apply.";
+const DIRECT_SYNC_ERASE_OLD_BACKUP_UNSUPPORTED: &str = "Direct Sync does not support --erase-old-backup: there is no relay copy to erase, and superseded snapshots are removed automatically.";
+const DIRECT_SYNC_ERASE_RELAY_COPY_UNSUPPORTED: &str = "Direct Sync has no relay copy to erase.";
+const MOVED_TO_DIRECT_SNAPSHOT_WAIT: &str =
+    "This home moved to Direct Sync; restart the daemon before requesting a snapshot.";
+
 /// `POST /api/v2/backup/snapshot {"database": "personal"}` asks for a snapshot of the
 /// personal database now, or of a shared database this node owns when `database` is
 /// its id, and returns the nonce of the request. `GET` with that nonce (and the same
@@ -25,6 +31,13 @@ pub(super) fn snapshot_status(
     require_owner(ctx, "backup snapshot is owner-only")?;
     let database = query.database.filter(|d| !d.is_empty());
     if let Some(nonce) = query.sweep {
+        if host.direct_r2 || host.moved_to_direct() {
+            return Err(HostError::new(
+                lastdb_api::ErrorCode::InvalidRequest,
+                DIRECT_SYNC_SWEEP_UNSUPPORTED,
+            )
+            .into());
+        }
         if nonce.is_empty() {
             return Err(HostError::new(
                 lastdb_api::ErrorCode::InvalidRequest,
@@ -68,8 +81,31 @@ async fn backup_snapshot_post(
         ));
     }
     // A direct-R2 home takes a snapshot on request. It has no sweep and no relay copy.
-    if body.sweep || body.erase_old_backup || body.erase_relay_copy {
-        host.require_relay_database_management()?;
+    if host.direct_r2 || host.moved_to_direct() {
+        if body.sweep {
+            return Err(HostError::new(
+                lastdb_api::ErrorCode::InvalidRequest,
+                DIRECT_SYNC_SWEEP_UNSUPPORTED,
+            ));
+        }
+        if body.erase_old_backup {
+            return Err(HostError::new(
+                lastdb_api::ErrorCode::InvalidRequest,
+                DIRECT_SYNC_ERASE_OLD_BACKUP_UNSUPPORTED,
+            ));
+        }
+        if body.erase_relay_copy {
+            return Err(HostError::new(
+                lastdb_api::ErrorCode::InvalidRequest,
+                DIRECT_SYNC_ERASE_RELAY_COPY_UNSUPPORTED,
+            ));
+        }
+        if host.moved_to_direct() {
+            return Err(HostError::new(
+                lastdb_api::ErrorCode::Busy,
+                MOVED_TO_DIRECT_SNAPSHOT_WAIT,
+            ));
+        }
     }
     if body.sweep && body.erase_old_backup {
         return Err(HostError::new(
