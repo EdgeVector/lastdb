@@ -23,7 +23,7 @@ pub(super) fn run(source: Option<&Path>, args: &BackupRestoreArgs) -> Result<(),
     run_with_phrase(source, args, None)
 }
 
-const REFUSED: &str = "direct R2 restore requires --env with no database or relay override";
+const REFUSED: &str = "Direct Sync restore requires --env with no database or relay override";
 
 /// The environment the command line or the source home names.
 fn named(source: Option<&Path>, args: &BackupRestoreArgs) -> Result<Option<Environment>, String> {
@@ -90,7 +90,7 @@ fn run_with_phrase(
     }
     if let Some(environment) = named(source, args)? {
         if !lastdb_node::profile::endpoints::set_home_environment(environment) {
-            return Err("direct R2 restore conflicts with the selected environment".into());
+            return Err("Direct Sync restore conflicts with the selected environment".into());
         }
     }
     let environment = require_environment()?;
@@ -130,8 +130,19 @@ fn run_with_phrase(
         args.json,
     )?;
     if !args.json {
+        let default_home = lastdb_node::host::resolve_home(None).ok();
+        let same_as_default = default_home.as_deref().is_some_and(|def| {
+            def == destination
+                || std::fs::canonicalize(def).ok() == std::fs::canonicalize(&destination).ok()
+        });
+        let flag = if same_as_default {
+            String::new()
+        } else {
+            format!("--data-dir {} ", destination.display())
+        };
+        println!("Restored {count} owned {environment} database(s).");
         println!(
-            "Restored {count} owned {environment} database(s). Use cloud connect --env {environment} on the recovered home before starting direct R2 sync."
+            "Next: start LastDB ('lastdb {flag}setup') and run 'lastdb {flag}cloud connect --env {environment}' to resume Direct Sync."
         );
     }
     Ok(())

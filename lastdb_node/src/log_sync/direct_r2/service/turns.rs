@@ -20,8 +20,8 @@ use crate::host::Host;
 use crate::log_sync::{personal, publish_state, wake, Waited};
 
 const HOLD: Duration = Duration::from_secs(600);
-const DISCONNECTED: &str = "Direct R2 paused because the DEV connection changed";
-const CONFLICT: &str = "Direct R2 writer stream conflict. Staged writes are preserved.";
+const DISCONNECTED: &str = "Direct Sync paused because the cloud connection changed";
+const CONFLICT: &str = "Direct Sync writer stream conflict. Staged writes are preserved.";
 
 /// A turn that ended. `driver` is `None` when the database did not connect.
 struct Ended {
@@ -87,8 +87,9 @@ async fn connect(host: &Host) -> DevSupervisor {
                 Err(error) => {
                     trace::failure("enroll", &error);
                     tracing::debug!(target: "lastdbd::log_sync", %error, "direct R2 enrollment is waiting");
-                    host.cloud_sync
-                        .record_error("Direct R2 enrollment is waiting. Local writes stay queued.");
+                    host.cloud_sync.record_error(
+                        "Direct Sync enrollment is waiting. Local writes stay queued.",
+                    );
                 }
             }
             next_connect = Instant::now() + backoff;
@@ -333,7 +334,7 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
                 status.record_upload(&id, head, acked, refused, oldest, true);
                 let (tip, blocked) = driver.download_status();
                 let held =
-                    blocked.then(|| "Direct R2 replay is waiting at a verified file".to_owned());
+                    blocked.then(|| "Direct Sync replay is waiting at a verified file".to_owned());
                 status.record_download(&id, Some(tip), held.clone(), true);
                 status.record_turn(&id, held, true);
             }
@@ -379,7 +380,7 @@ fn refusal(error: &str, prior: Option<Duration>) -> (String, Duration) {
     }
     if error.contains("HTTP 40") {
         return (
-            "Direct R2 admission refused. Local writes stay queued.".into(),
+            "Direct Sync admission refused. Local writes stay queued.".into(),
             HOLD,
         );
     }
@@ -388,7 +389,7 @@ fn refusal(error: &str, prior: Option<Duration>) -> (String, Duration) {
         .saturating_mul(2)
         .min(Duration::from_secs(60));
     (
-        "Direct R2 sync failed. Pending work is preserved.".into(),
+        "Direct Sync failed. Pending work is preserved.".into(),
         wait,
     )
 }

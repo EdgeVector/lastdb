@@ -116,7 +116,7 @@ pub(crate) fn serves_link(relay: &str) -> bool {
 
 fn database_id(home: &Path) -> Result<String, String> {
     let seed = crate::offline_home::read_home_identity_seed(home)?
-        .ok_or("direct R2 needs a DEV home identity")?;
+        .ok_or("Direct Sync needs a home identity")?;
     Ok(crate::personal_identity::database_id(&seed))
 }
 
@@ -253,9 +253,9 @@ pub(crate) fn commit_move(host: &Host) -> Result<(), String> {
 /// Refuses an existing relay database or a different owner's transport marker.
 pub fn select_home(home: &Path) -> Result<(), String> {
     connection(home)?;
-    let dir = home.symlink_metadata().map_err(|_| "missing DEV home")?;
+    let dir = home.symlink_metadata().map_err(|_| "missing home")?;
     if !dir.is_dir() || dir.mode() & 0o077 != 0 || !home.is_absolute() {
-        return Err("direct R2 needs a private absolute DEV home".into());
+        return Err("Direct Sync needs a private absolute home".into());
     }
     let database = database_id(home)?;
     let marker = crate::offline_home::read_private_named(
