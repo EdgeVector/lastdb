@@ -5,6 +5,7 @@ use super::supervisor::DevSupervisor;
 use crate::host::Host;
 use std::sync::{atomic::AtomicBool, Arc};
 
+mod status;
 mod turns;
 
 /// The databases of a connected home. Each connects in its own first turn, so the node
