@@ -165,39 +165,34 @@ pub(super) fn status(
             println!("{}", super::status_lines::commit_log_line(log));
         }
         super::status_lines::print_local(warm.as_ref(), status_val.as_ref());
-        if let Some(line) = cloud_sync.as_ref().and_then(format_cloud_sync_line) {
-            println!("{line}");
-        }
-        if let Some(line) = cloud_sync
-            .as_ref()
-            .and_then(|sync| super::cloud_cmds::free_months_line(sync.free_until_ms))
-        {
-            println!("{line}");
-        }
-        let direct_sync = home.join(lastdb_node::host::R2_MODE).exists();
-        for line in cloud_sync
-            .iter()
-            .flat_map(super::snapshot_line::snapshot_lines)
-        {
-            println!("{line}");
-        }
-        if !direct_sync {
-            for line in cloud_sync
-                .iter()
-                .flat_map(super::snapshot_line::storage_lines)
-            {
-                println!("{line}");
-            }
-        }
-        for line in cloud_sync
-            .iter()
-            .flat_map(|sync| super::usage_line::status_tail_lines(sync, !direct_sync))
-        {
-            println!("{line}");
-        }
+        print_cloud_sync_lines(&home, cloud_sync.as_ref());
         super::status_lines::print_tail(&home);
     }
     Ok(running)
+}
+
+fn print_cloud_sync_lines(home: &Path, cloud_sync: Option<&StatusCloudSync>) {
+    let Some(sync) = cloud_sync else {
+        return;
+    };
+    if let Some(line) = format_cloud_sync_line(sync) {
+        println!("{line}");
+    }
+    if let Some(line) = super::cloud_cmds::free_months_line(sync.free_until_ms) {
+        println!("{line}");
+    }
+    let direct_sync = home.join(lastdb_node::host::R2_MODE).exists();
+    for line in super::snapshot_line::snapshot_lines(sync) {
+        println!("{line}");
+    }
+    if !direct_sync {
+        for line in super::snapshot_line::storage_lines(sync) {
+            println!("{line}");
+        }
+    }
+    for line in super::usage_line::status_tail_lines(sync, !direct_sync) {
+        println!("{line}");
+    }
 }
 
 fn format_cloud_sync_line(sync: &StatusCloudSync) -> Option<String> {
