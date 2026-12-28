@@ -138,9 +138,11 @@ fn version_lines(sync: &StatusCloudSync) -> Vec<String> {
 }
 
 /// Blocked upload, version and usage lines of `lastdb status`.
-pub(crate) fn status_tail_lines(sync: &StatusCloudSync) -> Vec<String> {
+pub(crate) fn status_tail_lines(sync: &StatusCloudSync, include_usage: bool) -> Vec<String> {
     let mut lines = blocked_upload_lines(sync);
     lines.extend(version_lines(sync));
-    push_usage_lines(sync, &mut lines);
+    if include_usage {
+        push_usage_lines(sync, &mut lines);
+    }
     lines
 }
