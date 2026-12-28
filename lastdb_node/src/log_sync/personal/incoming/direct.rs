@@ -4,7 +4,8 @@ use cloud_log_storage::{BundleCursor, DecodedBundle};
 use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use mutation_log::SignedEntry;
 
-use super::merge::{apply_batch, batchable};
+use super::super::{outgoing, versions};
+use super::merge::{apply_batch, batchable, BatchOutcome};
 use super::{apply_entry, Applied, Cursor};
 use crate::log_sync::personal::Ctx;
 use crate::log_sync::relay::RelayClient;
@@ -68,10 +69,29 @@ pub(in crate::log_sync) async fn apply_direct_files(
         let run = rest.take_while(|entry| batchable(ctx, entry)).count();
         if run > 1 {
             let batch = &entries[at..at + run];
-            let count = apply_batch(ctx, &mut cursor, batch, &mut applied).await?;
-            if count > 0 {
-                at += count;
-                continue;
+            match apply_batch(ctx, &mut cursor, batch, &mut applied).await {
+                BatchOutcome::Applied(count) => {
+                    at += count;
+                    continue;
+                }
+                BatchOutcome::NotBatched => {}
+                BatchOutcome::Failed(count) => {
+                    let mut stopped = false;
+                    for one in &entries[at..at + count] {
+                        if !apply_entry(ctx, Some(client), &mut cursor, one, &mut applied).await?
+                            || cursor.head.as_ref().is_some_and(|head| head.paused)
+                            || !applied.held.is_empty()
+                        {
+                            stopped = true;
+                            break;
+                        }
+                        at += 1;
+                    }
+                    if stopped {
+                        break;
+                    }
+                    continue;
+                }
             }
         }
         if !apply_entry(ctx, Some(client), &mut cursor, entry, &mut applied).await?
@@ -81,6 +101,12 @@ pub(in crate::log_sync) async fn apply_direct_files(
             break;
         }
         at += 1;
+    }
+    if !applied.seen.is_empty() {
+        let versions = versions::record(ctx, Some(&applied.seen)).await;
+        ctx.host
+            .cloud_sync
+            .record_versions(&ctx.database_id, versions, outgoing::owned(ctx));
     }
     let through = cursor.head.as_ref().map_or(0, |head| head.seq);
     let complete = ends

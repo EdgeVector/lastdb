@@ -123,8 +123,16 @@ pub(super) fn records_at_head<'a>(
     first_seq: u64,
     next: &'a ReplayStreamHead,
     records: Vec<ReplayRecord>,
+    earlier_paused: bool,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
-    Box::pin(records_at_head_inner(ctx, stream, first_seq, next, records))
+    Box::pin(records_at_head_inner(
+        ctx,
+        stream,
+        first_seq,
+        next,
+        records,
+        earlier_paused,
+    ))
 }
 
 async fn records_at_head_inner(
@@ -133,6 +141,7 @@ async fn records_at_head_inner(
     first_seq: u64,
     next: &ReplayStreamHead,
     records: Vec<ReplayRecord>,
+    earlier_paused: bool,
 ) -> Result<(), String> {
     for record in &records {
         ctx.store
@@ -152,7 +161,7 @@ async fn records_at_head_inner(
                     record.mutation,
                     &[],
                     None,
-                    (by_member, false),
+                    (by_member, earlier_paused),
                 )
                 .await?;
             }

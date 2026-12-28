@@ -39,31 +39,70 @@ pub(super) async fn apply(
                 let order = (h.time_ms, h.signer, h.stream, h.seq);
                 next_other.is_none_or(|other| order < other) && batchable(ctx, entry)
             }));
-            let batched = if entries.len() > 1 {
-                ahead
+            if entries.len() > 1 {
+                match ahead
                     .beside(apply_batch(ctx, &mut cursors[index], &entries, applied))
-                    .await?
-            } else {
-                0
-            };
-            if batched > 0 {
-                for _ in 1..batched {
-                    cursors[index]
-                        .reader
-                        .pop()
-                        .expect("entries were peeked before the batch applied");
+                    .await
+                {
+                    BatchOutcome::Applied(batched) => {
+                        for _ in 1..batched {
+                            cursors[index]
+                                .reader
+                                .pop()
+                                .expect("entries were peeked before the batch applied");
+                        }
+                        continue;
+                    }
+                    BatchOutcome::NotBatched => {}
+                    BatchOutcome::Failed(failed_count) => {
+                        if apply_one(
+                            ctx,
+                            client,
+                            &mut ahead,
+                            &mut cursors[index],
+                            &entry,
+                            applied,
+                        )
+                        .await?
+                        {
+                            for _ in 1..failed_count {
+                                let Some(next_entry) = cursors[index].reader.pop() else {
+                                    break;
+                                };
+                                if !apply_one(
+                                    ctx,
+                                    client,
+                                    &mut ahead,
+                                    &mut cursors[index],
+                                    &next_entry,
+                                    applied,
+                                )
+                                .await?
+                                {
+                                    break;
+                                }
+                            }
+                        }
+                        if applied.database_held() {
+                            for cursor in cursors.iter_mut() {
+                                cursor.reader.stop();
+                            }
+                            return Ok(());
+                        }
+                        continue;
+                    }
                 }
-                continue;
             }
         }
-        let next = apply_entry(ctx, Some(client), &mut cursors[index], &entry, applied);
-        if !ahead.beside(next).await? {
-            cursors[index].reader.stop();
-            applied.waited = true;
-            if cursors[index].reader.writer == ctx.owner_hex {
-                applied.paused_earlier = true;
-            }
-        }
+        apply_one(
+            ctx,
+            client,
+            &mut ahead,
+            &mut cursors[index],
+            &entry,
+            applied,
+        )
+        .await?;
         // A stream of the owner that waits at an entry this build does not understand holds
         // the whole database: nothing later of any stream is applied.
         if applied.database_held() {
@@ -74,6 +113,40 @@ pub(super) async fn apply(
         }
     }
     Ok(())
+}
+
+/// Apply one entry through the normal path, recording waits on `applied`.
+/// Returns `true` when the cursor was not stopped by a wait, pause, or hold.
+async fn apply_one(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    ahead: &mut ReadAhead<'_>,
+    cursor: &mut Cursor,
+    entry: &SignedEntry,
+    applied: &mut Applied,
+) -> Result<bool, ReadFailure> {
+    let next = apply_entry(ctx, Some(client), cursor, entry, applied);
+    if !ahead.beside(next).await? {
+        cursor.reader.stop();
+        applied.waited = true;
+        if cursor.reader.writer == ctx.owner_hex {
+            applied.paused_earlier = true;
+        }
+        return Ok(false);
+    }
+    Ok(!applied.database_held() && !cursor.head.as_ref().is_some_and(|head| head.paused))
+}
+
+/// Outcome of attempting to apply a leading run of entries in one commit.
+pub(super) enum BatchOutcome {
+    /// Applied `usize` leading entries in one commit.
+    Applied(usize),
+    /// Fewer than two leading entries could be batched; fall back to the normal path
+    /// for the first entry.
+    NotBatched,
+    /// Staged `usize` leading entries, but the batch transaction failed and wrote nothing;
+    /// apply those entries one by one through the normal path without retrying the batch.
+    Failed(usize),
 }
 
 /// The scale catch-up path is a run of ordinary direct writes of the owner, which one commit
@@ -90,30 +163,35 @@ pub(super) fn batchable(ctx: &Ctx<'_>, entry: &SignedEntry) -> bool {
         && hold::unknown_wrapper(entry).is_none()
 }
 
-/// Verify and stage the leading entries that one commit can apply, and return how many it
-/// applied. The batch ends before the first entry that needs the normal path. Zero leaves the
-/// first entry to that path, which retains precise pause/wait handling.
+/// Verify and stage the leading entries that one commit can apply. The batch ends before the
+/// first entry that needs the normal path or cannot be prepared. If the batch transaction fails,
+/// nothing is written and the caller applies the staged entries one by one through the normal
+/// path, which retains precise pause, wait, and error handling.
 pub(super) async fn apply_batch(
     ctx: &Ctx<'_>,
     cursor: &mut Cursor,
     entries: &[SignedEntry],
     applied: &mut Applied,
-) -> Result<usize, String> {
+) -> BatchOutcome {
     let mut head = cursor.head.clone();
     let first_seq = entries[0].header().seq;
     let mut records = Vec::with_capacity(entries.len());
     let mut last = None;
     for entry in entries {
-        let cites = cited::load(ctx, &entry.header().seen).await?;
-        let checked = verify::check(
+        let Ok(cites) = cited::load(ctx, &entry.header().seen).await else {
+            break;
+        };
+        let Ok(chain_head) = head.as_ref().map(super::super::chain_head).transpose() else {
+            break;
+        };
+        let Ok(verify::Verdict::Next { hash }) = verify::check(
             ctx,
             &cursor.reader.writer,
             &cursor.reader.device,
-            head.as_ref().map(super::super::chain_head).transpose()?,
+            chain_head,
             entry,
             &cites,
-        )?;
-        let verify::Verdict::Next { hash } = checked else {
+        ) else {
             break;
         };
         let SignedEntry::Data { body: data, .. } = entry else {
@@ -159,16 +237,23 @@ pub(super) async fn apply_batch(
         last = Some((next, entry.header().seq));
     }
     let Some((next, through)) = last else {
-        return Ok(0);
+        return BatchOutcome::NotBatched;
     };
     let count = records.len();
     if count < 2 {
-        return Ok(0);
+        return BatchOutcome::NotBatched;
     }
-    // A batch that fails writes nothing. The normal path then applies its first entry, and
-    // pauses, waits or reports the error of the one entry that has it.
-    if let Err(error) =
-        entry_apply::records_at_head(ctx, &cursor.name, first_seq, &next, records).await
+    // A batch that fails writes nothing. The caller then applies these entries one by one
+    // through the normal path, which pauses, waits or reports the error of the entry that has it.
+    if let Err(error) = entry_apply::records_at_head(
+        ctx,
+        &cursor.name,
+        first_seq,
+        &next,
+        records,
+        applied.paused_earlier,
+    )
+    .await
     {
         tracing::debug!(
             target: "lastdbd::log_sync",
@@ -177,7 +262,7 @@ pub(super) async fn apply_batch(
             %error,
             "a batch of entries was not applied; applying them one by one"
         );
-        return Ok(0);
+        return BatchOutcome::Failed(count);
     }
     for entry in &entries[..count] {
         versions::see(&mut applied.seen, &cursor.name, entry);
@@ -186,7 +271,7 @@ pub(super) async fn apply_batch(
     applied.through = applied.through.max(through);
     applied.tip = applied.tip.max(through);
     cursor.head = Some(next);
-    Ok(count)
+    BatchOutcome::Applied(count)
 }
 
 /// Streams that read ahead at once. Each page fetches its segments.
