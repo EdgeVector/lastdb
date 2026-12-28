@@ -83,11 +83,8 @@ pub(super) async fn capture(
         .find(database_id)
         .ok_or("direct R2 snapshot database is not open")?
         .map_err(|_| "direct R2 snapshot database is not serving")?;
-    if !host.databases.is_serving(&database)
-        || database.is_shared()
-        || !matches!(&database.keys, KeySource::SeedAndId)
-    {
-        return Err("direct R2 snapshot requires an isolated owned database".into());
+    if !host.databases.is_serving(&database) || !matches!(&database.keys, KeySource::SeedAndId) {
+        return Err("direct R2 snapshot requires a database of this owner".into());
     }
     let entry = database::held_creation(host, &database)
         .await?

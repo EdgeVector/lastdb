@@ -229,9 +229,8 @@ pub(super) fn owned_ids(host: &Host) -> Vec<String> {
     rows.iter()
         .filter(|row| {
             matches!(row.read_key, ReadKey::Derived)
-                && serving(host, &row.id).is_some_and(|database| {
-                    !database.is_shared() && matches!(database.keys, KeySource::SeedAndId)
-                })
+                && serving(host, &row.id)
+                    .is_some_and(|database| matches!(database.keys, KeySource::SeedAndId))
         })
         .map(|row| row.id.clone())
         .collect()
