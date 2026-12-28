@@ -5,11 +5,13 @@ mod commit_log;
 mod compaction;
 mod manifest;
 mod memory;
+mod open_timed;
 mod pin;
 pub(super) mod range;
 mod read;
 mod seal;
 
+pub use crate::CommitTiming;
 pub use cleanup::{CheckpointSpec, LogicalInventory, RunHomeDiagnostics};
 pub use commit_log::{CommitLogStats, LOG};
 pub use compaction::HomeMutation;
@@ -142,6 +144,7 @@ pub struct RunHome {
     readers: Arc<ReaderPool>,
     poisoned: AtomicBool,
     lock: Arc<File>,
+    timing: commit_log::timing::Timing,
 }
 
 impl RunHome {
@@ -198,16 +201,21 @@ impl RunHome {
     /// Open an existing home, take its owner lock, and remove crash leftovers. Commits write
     /// runs. Logged commits left by a logged owner are sealed, and the log is removed.
     pub fn open(root: &Path, key: &[u8; 32]) -> Result<Self> {
-        Self::open_with(root, key, false)
+        Self::open_with(root, key, false, None)
     }
 
     /// Open an existing home whose commits append one frame each to a commit log, with one
     /// ordered flush. A background seal moves logged commits into runs.
     pub fn open_logged(root: &Path, key: &[u8; 32]) -> Result<Self> {
-        Self::open_with(root, key, true)
+        Self::open_with(root, key, true, None)
     }
 
-    fn open_with(root: &Path, key: &[u8; 32], logged: bool) -> Result<Self> {
+    pub(super) fn open_with(
+        root: &Path,
+        key: &[u8; 32],
+        logged: bool,
+        timing: Option<Arc<dyn crate::CommitTiming>>,
+    ) -> Result<Self> {
         let (root_dir, identity, lock, mut manifest) = lock_and_load(root, key, true)?;
         for entry in fs::read_dir(&root_dir)? {
             let entry = entry?;
@@ -224,7 +232,10 @@ impl RunHome {
         let (memory, found) = commit_log::replay(&root_dir, key, &manifest, true)?;
         manifest.mem = memory;
         let (stale_log, log) = if logged {
-            (false, Some(CommitLog::open(root_dir.join(LOG), found)?))
+            (
+                false,
+                Some(CommitLog::open(root_dir.join(LOG), found, timing.clone())?),
+            )
         } else {
             (found.is_some(), None)
         };
@@ -243,6 +254,7 @@ impl RunHome {
             readers: Arc::default(),
             poisoned: AtomicBool::new(false),
             lock: Arc::new(lock),
+            timing,
         };
         if stale_log {
             home.seal_and_drop_log()?;

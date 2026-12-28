@@ -109,7 +109,7 @@ impl RunHome {
     /// Commit sorted records with unique keys through the commit log.
     /// Each record is `(key, body, logical bytes the tombstone hides)`.
     pub(super) fn commit_logged(&self, records: LoggedRecords) -> Result<()> {
-        let mut clock = Append::start();
+        let mut clock = Append::start(&self.timing);
         let mut prev: &[u8] = &[];
         let mut size = 0;
         for (key, body, _) in &records {
@@ -228,7 +228,7 @@ impl RunHome {
         if !held.mem.has_frozen() {
             return Ok(());
         }
-        let _activity = Activity::start("seal");
+        let _activity = Activity::start(&self.timing, "seal");
         let mut writer = RunWriter::open(&self.runs_dir, &self.key, None)?;
         for (key, body) in held.mem.frozen_records() {
             writer.push(&key, body.as_deref())?;

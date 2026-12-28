@@ -27,7 +27,7 @@ pub(super) fn attach_original(
     media_type: Option<String>,
     bytes: &[u8],
 ) -> Result<(), String> {
-    let limit = fold_db::storage::attach_limit();
+    let limit = store.attach_limit();
     if bytes.len() as u64 > limit {
         return Err(format!(
             "the file is {} bytes; a record file holds at most {limit} bytes",

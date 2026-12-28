@@ -102,7 +102,7 @@ impl PackRuntime {
                 return (gate, sealed);
             };
             drop(gate);
-            let wait = timing::enabled().then(std::time::Instant::now);
+            let wait = timing::enabled(self.commit_timing()).then(std::time::Instant::now);
             let _ = self.wait_for_queue(target).await;
             if let Some(start) = wait {
                 sealed += start.elapsed();
@@ -273,12 +273,12 @@ impl PackRuntime {
         let rt = Arc::clone(&self);
         let res = run_blocking(move || {
             let _held = (prep, gate);
-            let timer = timing::turn_start();
+            let timer = timing::turn_start(rt.commit_timing());
             let result = rt
                 .commit_queue()
                 .inspect_err(|_| rt.failed.store(true, Ordering::Release))?;
             drop(_held);
-            timing::end_turn(timer, result.0, result.1.len());
+            timing::end_turn(rt.commit_timing(), timer, result.0, result.1.len());
             Ok(result)
         })
         .await;

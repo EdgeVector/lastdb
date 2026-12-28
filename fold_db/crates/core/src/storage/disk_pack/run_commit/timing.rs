@@ -1,38 +1,38 @@
 //! Correlate a durable queue turn with the requests it served in generated homes.
 //! No keys, values, paths, database identities or untrusted strings enter this stream.
-use std::io::Write;
-use std::sync::OnceLock;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use crate::storage::CommitTiming;
+use std::time::{Duration, Instant};
 
-pub(super) fn enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var("LASTDB_COMMIT_TIMING").as_deref() == Ok("1")
-            && std::env::var("LASTDB_ISOLATED_COPY").as_deref() == Ok("1")
-    })
+pub(super) fn enabled(timing: Option<&dyn CommitTiming>) -> bool {
+    timing.is_some()
 }
 
-fn micros() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_micros()
+fn micros(timing: &dyn CommitTiming) -> u128 {
+    timing.wall_micros().unwrap_or_default()
 }
 
-pub(super) fn turn_start() -> Option<(u128, Instant)> {
-    enabled().then(|| (micros(), Instant::now()))
+pub(super) fn turn_start(timing: Option<&dyn CommitTiming>) -> Option<(u128, Instant)> {
+    let timing = timing?;
+    Some((micros(timing), Instant::now()))
 }
 
-pub(super) fn end_turn(timer: Option<(u128, Instant)>, last: u64, count: usize) {
-    if let Some((start, clock)) = timer {
-        let duration = clock.elapsed().as_nanos();
-        let _ =
-            writeln!(std::io::stderr().lock(),
-            "lastdb_commit event=turn start_us={start} duration_ns={duration} last={last} count={count}");
-    }
+pub(super) fn end_turn(
+    timing: Option<&dyn CommitTiming>,
+    timer: Option<(u128, Instant)>,
+    last: u64,
+    count: usize,
+) {
+    let (Some(timing), Some((start, clock))) = (timing, timer) else {
+        return;
+    };
+    let duration = clock.elapsed().as_nanos();
+    timing.emit(&format!(
+        "lastdb_commit event=turn start_us={start} duration_ns={duration} last={last} count={count}\n"
+    ));
 }
 
 pub(in crate::storage::disk_pack) fn request(
+    timing: Option<&dyn CommitTiming>,
     sequence: u64,
     asked: Instant,
     resumed: Instant,
@@ -41,16 +41,20 @@ pub(in crate::storage::disk_pack) fn request(
     publication: Duration,
     staged: Duration,
 ) {
-    if !enabled() {
+    let Some(timing) = timing else {
         return;
-    }
+    };
     let Some(task) = tokio::task::try_id() else {
         return;
     };
-    let start = micros().saturating_sub(asked.elapsed().as_micros());
+    let start = micros(timing).saturating_sub(asked.elapsed().as_micros());
     let elapsed = resumed.duration_since(asked);
-    let _ = writeln!(std::io::stderr().lock(),
-        "lastdb_commit event=request start_us={start} duration_ns={} task={task} seq={sequence} prepare_ns={} sealed_ns={} publication_ns={} stage_ns={}",
-        elapsed.as_nanos(), gate.saturating_sub(sealed).as_nanos(), sealed.as_nanos(),
-        publication.as_nanos(), staged.as_nanos());
+    timing.emit(&format!(
+        "lastdb_commit event=request start_us={start} duration_ns={} task={task} seq={sequence} prepare_ns={} sealed_ns={} publication_ns={} stage_ns={}\n",
+        elapsed.as_nanos(),
+        gate.saturating_sub(sealed).as_nanos(),
+        sealed.as_nanos(),
+        publication.as_nanos(),
+        staged.as_nanos()
+    ));
 }

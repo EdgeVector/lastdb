@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use fold_db::fold_db_core::factory::{create_fold_db_with_options, FoldDbOptions};
+use fold_db::fold_db_core::factory::create_fold_db_with_options;
 use fold_db::fold_db_core::mutation_manager::ReplayStamp;
 use fold_db::record_value::FileMarker;
 use fold_db::schema::types::{KeyValue, Schema};
@@ -105,7 +105,7 @@ async fn read_temp_snapshot(
         &DatabaseConfig::local(temp_data.to_path_buf()),
         &content_keys,
         &ctx.host.keypair,
-        FoldDbOptions::default(),
+        crate::host::store_open::fold_db_options(false, None),
     )
     .await
     .map_err(|error| format!("the snapshot store could not be opened for recovery: {error}"))?;

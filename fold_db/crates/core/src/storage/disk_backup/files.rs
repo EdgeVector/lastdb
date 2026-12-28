@@ -66,7 +66,12 @@ pub(super) fn capture(
     };
     let stage = Stage::create(data, bytes)?;
     copy_publication(physical.cas.path(), source, stage.path())?;
-    let home = RunHome::open(stage.path(), &run_node::cas_key(content_key)).map_err(map)?;
+    let home = RunHome::open_timed(
+        stage.path(),
+        &run_node::cas_key(content_key),
+        physical.cas.commit_timing(),
+    )
+    .map_err(map)?;
     let mut pending = Vec::new();
     let mut bytes = 0;
     local_file_ref::snapshot_rows(references, content_key, main_frontier, |path, row| {

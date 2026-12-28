@@ -305,6 +305,7 @@ pub(crate) async fn scope<T, E: From<StorageError>>(
     );
     blocked::note(resumed.duration_since(held_from));
     crate::storage::disk_pack::run_commit::timing::request(
+        runtime.commit_timing(),
         sequence,
         asked,
         resumed,

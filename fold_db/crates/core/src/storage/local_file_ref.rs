@@ -21,7 +21,7 @@ use std::sync::MutexGuard;
 use zeroize::Zeroize;
 
 /// Largest plaintext file a single-blob record may name. Chunked attaches use
-/// [`crate::storage::file_chunks::attach_limit`] instead.
+/// [`crate::storage::file_chunks::attach_limit`] with the store's write flag instead.
 ///
 /// A sealed file row adds `1 + NONCE_SIZE + TAG_SIZE` (29 bytes) and must fit
 /// inside a single `laststore::disk_run::MAX_RUN_VALUE_BYTES` (32 MiB) run value.
@@ -173,7 +173,8 @@ pub(crate) fn describe(runtime: &PackRuntime, path: &Path) -> StorageResult<Desc
     // A snapshot and a receiving device hold the file as native CAS rows. A
     // file above the attach limit is refused here so nothing after the write
     // has to back an impossible size.
-    let (length, sha256, chunks) = sha256_regular_file(&canonical, None)?;
+    let (length, sha256, chunks) =
+        sha256_regular_file(&canonical, None, runtime.file_chunks_write)?;
     let file_name = canonical
         .file_name()
         .and_then(|name| name.to_str())

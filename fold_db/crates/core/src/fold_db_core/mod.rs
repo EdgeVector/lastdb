@@ -32,6 +32,10 @@ pub mod factory {
         /// each captured write is signed, when it commits, as the next entry of
         /// the author's device stream.
         pub capture_author: Option<Arc<dyn accepted::CaptureAuthor>>,
+        /// Write record files above the single-blob limit as ordered chunks.
+        pub file_chunks_write: bool,
+        /// Optional commit-timing observer. Product homes leave this unset.
+        pub commit_timing: Option<Arc<dyn crate::storage::CommitTiming>>,
     }
 
     /// Creates a fully initialized FoldDB instance based on the database configuration.
@@ -57,8 +61,15 @@ pub mod factory {
             ));
         }
         let key = zeroize::Zeroizing::new(e2e_keys.encryption_key());
-        let store =
-            PackNamespacedStore::open_keyed(&config.path, Some(&key), options.capture_accepted)?;
+        let store = PackNamespacedStore::open_keyed(
+            &config.path,
+            Some(&key),
+            crate::storage::disk_pack::StoreOpen {
+                capture_accepted: options.capture_accepted,
+                file_chunks_write: options.file_chunks_write,
+                commit_timing: options.commit_timing.clone(),
+            },
+        )?;
         let writer_id = signer.public_key_base64();
         let db_ops = DbOperations::from_namespaced_store_with_content_and_field_keys(
             store,
@@ -176,6 +187,12 @@ impl FoldDB {
     /// The folder that holds this store on disk.
     pub fn folder(&self) -> Option<std::path::PathBuf> {
         self.db_ops.native_runtime().folder()
+    }
+
+    /// Attach size ceiling for this store's injected file-chunk write flag.
+    #[must_use]
+    pub fn attach_limit(&self) -> u64 {
+        self.db_ops.native_runtime().attach_limit()
     }
 
     pub fn query_executor(&self) -> &QueryExecutor {

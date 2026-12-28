@@ -10,8 +10,11 @@ extern crate os_compat_rustix as rustix;
 
 use std::fmt;
 
+mod commit_timing;
 pub mod disk_run;
 pub mod space;
+
+pub use commit_timing::CommitTiming;
 
 /// Result alias for Last Store operations.
 pub type Result<T> = std::result::Result<T, Error>;

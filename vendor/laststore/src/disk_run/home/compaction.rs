@@ -197,7 +197,7 @@ impl RunHome {
         inputs: Vec<Arc<RunFile>>,
         policy: &SpacePolicy,
     ) -> Result<()> {
-        let _activity = super::commit_log::timing::Activity::start("merge");
+        let _activity = super::commit_log::timing::Activity::start(&self.timing, "merge");
         if level + 1 >= MAX_LEVELS {
             return Err(Error::WriteCapacity(
                 "disk run home: no level is left for a merge".into(),
@@ -238,7 +238,7 @@ impl RunHome {
         start: Option<Vec<Arc<RunFile>>>,
         policy: &SpacePolicy,
     ) -> Result<()> {
-        let _activity = super::commit_log::timing::Activity::start("merge");
+        let _activity = super::commit_log::timing::Activity::start(&self.timing, "merge");
         let held = self.held();
         let (merging, cut) = start.as_ref().map_or_else(
             || (held.merging.clone(), held.merge_cut.clone()),
