@@ -4,6 +4,10 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+// The browser build has no Unix: see `os_compat`.
+#[cfg(not(unix))]
+extern crate os_compat_rustix as rustix;
+
 use std::fmt;
 
 pub mod disk_run;
@@ -82,8 +86,8 @@ pub fn flush_drive(path: &std::path::Path) -> Result<()> {
 /// Create a private file (mode 0600) holding `bytes`, as ordered writes of the file and of its
 /// folder entry (see `durability`). An existing file is an error. A failed write removes it.
 pub fn write_new_file_ordered(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    use os_compat::unix::fs::OpenOptionsExt;
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let parent = path
         .parent()
         .ok_or_else(|| Error::Config("a file needs a folder".into()))?;

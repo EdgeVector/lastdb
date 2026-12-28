@@ -4,7 +4,7 @@
 
 use super::Error;
 use crate::storage::disk_pack::admit;
-use std::os::unix::fs::MetadataExt;
+use os_compat::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 pub(super) fn path(dir: &Path, sequence: u64) -> PathBuf {

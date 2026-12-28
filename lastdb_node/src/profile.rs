@@ -41,9 +41,9 @@ pub mod private_fs {
 
     use flush::{sync_file, sync_folder};
     pub(crate) use flush::{touch_marker, Flush};
+    use os_compat::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::fs::{self, OpenOptions};
     use std::io::{self, Read, Write};
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::path::Path;
 
     pub fn read_file_limited(
@@ -117,7 +117,7 @@ pub mod private_fs {
                 .mode(0o600)
                 .custom_flags(libc::O_NOFOLLOW)
                 .open(&temporary)?;
-            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            os_compat::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
             file.write_all(bytes)?;
             sync_file(&file, flush)
         })();

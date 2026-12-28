@@ -1,8 +1,8 @@
 //! Disk space policy, write reservations, and the bounded native-root inventory.
 
 use crate::{Error, Result};
+use os_compat::unix::fs::MetadataExt;
 use std::collections::HashMap;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 

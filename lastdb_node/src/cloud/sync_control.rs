@@ -1,6 +1,6 @@
 //! The sync preference belongs to this installation, outside snapshots and credentials.
+use os_compat::unix::fs::DirBuilderExt;
 use std::io::ErrorKind;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

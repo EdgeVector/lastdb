@@ -27,6 +27,7 @@ serde_json = { workspace = true }
 disk_format = { workspace = true }
 unified_crypto = { path = "../../../contracts/unified_crypto" }
 laststore = { workspace = true }
+os_compat = { workspace = true }
 json-canon = { workspace = true }
 lastdb_cloud_api = { workspace = true }
 
@@ -55,6 +56,10 @@ lastdb_model = { workspace = true }
 # node's UDS control socket. Non-Unix targets pull in no `libc` peer-cred FFI.
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2" }
+
+# The browser build's `libc`.
+[target.'cfg(not(unix))'.dependencies]
+os_compat_libc = { workspace = true }
 
 [lib]
 bench = false

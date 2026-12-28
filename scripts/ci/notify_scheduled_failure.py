@@ -21,6 +21,7 @@ MARKER = "lastdb-scheduled-failure"
 WORKFLOWS = {
     "bench.yml": "LastDB benchmarks",
     "codeql.yml": "CodeQL",
+    "lastdb-wasm.yml": "Browser build",
     "nightly-release.yml": "Nightly LastDB release",
     "node-rollout.yml": "Node release rollout",
     "stable-release.yml": "Stable Homebrew release",

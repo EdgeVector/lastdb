@@ -13,8 +13,8 @@ use crate::profile::private_fs as disk;
 use fold_db::crypto::unified::{derive, open, open_to_key, seal};
 use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
 use mutation_log::SnapshotThrough;
+use os_compat::unix::fs::MetadataExt;
 use std::collections::BTreeMap;
-use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use zeroize::Zeroizing;
 

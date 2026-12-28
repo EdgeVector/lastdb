@@ -71,7 +71,7 @@ fn load_or_generate(home: &Path) -> Result<(Zeroizing<[u8; 32]>, bool), String> 
     opts.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt as _;
+        use os_compat::unix::fs::OpenOptionsExt as _;
         opts.mode(0o600);
     }
     opts.open(&key_path)

@@ -39,6 +39,7 @@ mod device {
 }
 mod incorporate;
 mod incorporate_publish;
+pub(crate) mod move_steps;
 mod personal;
 #[cfg(feature = "proof-future-label")]
 mod proof_future;

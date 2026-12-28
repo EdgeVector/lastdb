@@ -1,8 +1,8 @@
 //! Materialize signed snapshot files into a new, unpublished native data directory.
 
+use os_compat::unix::fs::OpenOptionsExt;
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, Write};
-use std::os::unix::fs::OpenOptionsExt;
 
 use cloud_log_storage::{snapshot_file_id, WriteTarget};
 use fold_db::crypto::unified::derive;

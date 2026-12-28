@@ -13,6 +13,9 @@ use std::sync::Arc;
 mod direct_r2;
 #[cfg(feature = "embedded")]
 mod pairing;
+// The browser build's calls. They are not part of the UniFFI surface.
+#[cfg(all(feature = "embedded", target_os = "wasi"))]
+mod page;
 #[cfg(feature = "embedded")]
 mod share;
 #[cfg(feature = "embedded")]
@@ -23,6 +26,8 @@ pub use pairing::{
     pairing_cancel, pairing_commit, pairing_poll, pairing_scan, pairing_start, PairingImported,
     PairingPreview, PairingScan,
 };
+#[cfg(all(feature = "embedded", target_os = "wasi"))]
+pub use share::SignedGrant;
 #[cfg(feature = "embedded")]
 pub use social::{
     restore_from_recovery_phrase, AttachedBytes, DatabaseInfo, RecordAddress, RecordWrite,

@@ -95,6 +95,8 @@ pub struct RunSnapshot {
     pub(super) root: RunRoot,
     pub(super) descriptor: File,
     pub(super) current: File,
+    /// The home folder, where a target without `dup` makes its copy of the two files above.
+    pub(super) home: PathBuf,
 }
 
 impl RunHome {
@@ -128,6 +130,7 @@ impl RunHome {
             root: self.current_root(),
             descriptor,
             current,
+            home: self.path().to_path_buf(),
         })
     }
 }
@@ -157,10 +160,10 @@ impl RunSnapshot {
     /// Open a file belonging to the held publication.
     pub fn open_file(&self, path: &Path) -> Result<File> {
         if path == Path::new(RUN_HOME_MARKER) {
-            return Ok(self.descriptor.try_clone()?);
+            return Ok(os_compat::duplicate(&self.descriptor, &self.home)?);
         }
         if path == Path::new(CURRENT) {
-            return Ok(self.current.try_clone()?);
+            return Ok(os_compat::duplicate(&self.current, &self.home)?);
         }
         let name = path
             .strip_prefix(RUNS)

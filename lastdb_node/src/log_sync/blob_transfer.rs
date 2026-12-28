@@ -100,9 +100,11 @@ impl RelayClient {
         if !self.uses_named_files() || !relay_protocol::is_hex64(name) {
             return Err("invalid linked file upload".into());
         }
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        let file = options
             .open(source)
             .await
             .map_err(|_| "cannot open the linked file upload")?;

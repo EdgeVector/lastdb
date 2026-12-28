@@ -1,0 +1,18 @@
+[package]
+autotests = false
+name = "os_compat_rustix"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "rustix with the calls a browser (WASI) build lacks. A crate takes it in place of rustix off Unix."
+
+[lints]
+workspace = true
+
+[dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
+[lib]
+test = false
+doctest = false
+bench = false

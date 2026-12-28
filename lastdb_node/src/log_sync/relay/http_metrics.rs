@@ -76,7 +76,7 @@ fn record(
     let path = PathBuf::from(format!(
         "{}.{}.{extension}",
         prefix.to_string_lossy(),
-        std::process::id()
+        os_compat::process_id()
     ));
 
     if state.records_written >= MAX_RECORDS {

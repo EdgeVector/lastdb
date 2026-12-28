@@ -1,0 +1,18 @@
+[package]
+autotests = false
+name = "os_compat"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "The operating system calls LastDB makes that a browser (WASI) build lacks. On Unix every name is the real one."
+
+[lints]
+workspace = true
+
+[target.'cfg(not(unix))'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[lib]
+test = false
+doctest = false
+bench = false

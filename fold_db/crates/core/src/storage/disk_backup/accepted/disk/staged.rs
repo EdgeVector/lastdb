@@ -1,8 +1,8 @@
 //! Encrypted transfer chunks held on disk between capture and the durable spool.
 
+use os_compat::unix::fs::{FileExt, OpenOptionsExt};
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 

@@ -1,9 +1,9 @@
 //! Durable registry of owned database identity, separate from each store.
 
+#[cfg(unix)]
+use os_compat::unix::fs::OpenOptionsExt as _;
 use std::collections::HashSet;
 use std::io::Write;
-#[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use disk_format::dto_home::{DatabaseRegistryFile, RegistryEntryFile};
@@ -152,7 +152,7 @@ pub(crate) fn write(home: &Path, registry: &RegistryFile) -> Result<(), WriteErr
     std::fs::create_dir_all(&dir)
         .map_err(|error| WriteError::unchanged(format!("create database registry dir: {error}")))?;
     let path = dir.join(REGISTRY_FILE);
-    let temporary = dir.join(format!("{REGISTRY_FILE}.tmp.{}", std::process::id()));
+    let temporary = dir.join(format!("{REGISTRY_FILE}.tmp.{}", os_compat::process_id()));
     let wire = DatabaseRegistryFile {
         format: registry.format,
         default_id: registry.default_id.clone(),

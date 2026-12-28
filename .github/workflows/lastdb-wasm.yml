@@ -1,0 +1,100 @@
+name: Browser build
+
+# Builds `lastdb.wasm`, the LastDB node a browser page loads, with its source revision and
+# checksum. No secrets. It publishes nothing: a page's owner downloads the artifact.
+
+on:
+  pull_request:
+    paths:
+      - "lastdb_wasm/**"
+      - "os_compat/**"
+      - "lastdb_ffi/**"
+      - "lastdb_node/**"
+      - "fold_db/crates/**"
+      - "vendor/laststore/**"
+      - "contracts/**"
+      - "relay_transfer/**"
+      - "cloud_log_storage/**"
+      - "shared_record/**"
+      - "app_identity_crypto/**"
+      - "schema_service/crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - ".github/workflows/lastdb-wasm.yml"
+      - ".github/actions/setup-rust/**"
+  push:
+    branches: [main]
+    paths:
+      - "lastdb_wasm/**"
+      - "os_compat/**"
+      - "lastdb_ffi/**"
+      - "lastdb_node/**"
+      - "fold_db/crates/**"
+      - "vendor/laststore/**"
+      - "contracts/**"
+      - "relay_transfer/**"
+      - "cloud_log_storage/**"
+      - "shared_record/**"
+      - "app_identity_crypto/**"
+      - "schema_service/crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - ".github/workflows/lastdb-wasm.yml"
+      - ".github/actions/setup-rust/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lastdb-wasm-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: Build lastdb.wasm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - name: Add the wasm target and the C tools
+        run: |
+          rustup target add wasm32-wasip1-threads
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends clang llvm lld wasi-libc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: lastdb_wasm
+      - name: Build
+        run: python3 lastdb_wasm/build.py --out "$RUNNER_TEMP/lastdb-wasm"
+      - name: Summary
+        run: cat "$RUNNER_TEMP/lastdb-wasm/SHA256SUMS" "$RUNNER_TEMP/lastdb-wasm/REVISION" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: lastdb-wasm-${{ github.sha }}
+          path: ${{ runner.temp }}/lastdb-wasm/
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
+  notify:
+    name: Notify on failure
+    needs: [build]
+    if: always() && github.event_name == 'push'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/notify-scheduled-failure.yml
+    with:
+      workflow_file: lastdb-wasm.yml
+      job_results: ${{ needs.build.result }}

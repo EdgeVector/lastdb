@@ -182,7 +182,7 @@ pub(super) fn write_catalog(node: &Path, key: &[u8; 32], catalog: &Catalog) -> S
     );
     let sealed = encrypt_envelope_with_aad(key, CATALOG_AAD, &plain)
         .map_err(|e| invalid(format!("local file reference catalog encrypt failed: {e}")))?;
-    let tmp = node.join(format!("local-file-refs.{}.tmp", std::process::id()));
+    let tmp = node.join(format!("local-file-refs.{}.tmp", os_compat::process_id()));
     let write_res = (|| -> StorageResult<()> {
         let mut file = admit::open_private_write(&tmp, false)?;
         file.write_all(&sealed)?;

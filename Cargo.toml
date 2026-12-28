@@ -73,7 +73,14 @@ members = [
     # workspace builds require no sibling repos.
     "vendor/laststore",
 
+    # The operating system calls a browser (WASI) build lacks, and `libc` and `rustix` stand-ins
+    # for it. On Unix they are the real calls. The browser build itself is `lastdb_wasm/`, its
+    # own workspace.
+    "os_compat",
+    "os_compat/libc",
+    "os_compat/rustix",
 ]
+exclude = ["lastdb_wasm"]
 
 # Default scope for bare `cargo build` / `cargo check` (no -p / --workspace):
 # the default product crates.
@@ -102,6 +109,7 @@ default-members = [
     "shared_record",
     "relay_probe",
     "lastdb_node",
+    "os_compat",
 ]
 
 [workspace.package]
@@ -377,6 +385,9 @@ app_identity_crypto = { path = "app_identity_crypto" }
 disk_format = { path = "contracts/disk_format" }
 lastdb_cloud_api = { path = "contracts/lastdb_cloud_api" }
 laststore = { path = "vendor/laststore" }
+os_compat = { path = "os_compat" }
+os_compat_libc = { path = "os_compat/libc" }
+os_compat_rustix = { path = "os_compat/rustix" }
 
 tracing = "0.1"
 http = "1"

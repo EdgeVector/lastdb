@@ -1,0 +1,40 @@
+# The browser build of LastDB. It is its own workspace, so the stand-ins it patches in and its
+# build settings never reach a native build. Build it with `build.py`.
+[package]
+autotests = false
+name = "lastdb_wasm"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "The LastDB node as one WebAssembly module for a browser page."
+
+[workspace]
+resolver = "2"
+members = ["standins/reqwest", "standins/tracing-appender"]
+
+[workspace.package]
+edition = "2021"
+publish = false
+
+[lib]
+test = false
+doctest = false
+bench = false
+crate-type = ["cdylib"]
+
+[dependencies]
+lastdb_ffi = { path = "../lastdb_ffi", features = ["embedded"] }
+serde_json = "1"
+
+# Crates that do not build for WASI, replaced for this whole build by stand-ins that keep the
+# part of their API LastDB calls. Each stand-in carries the version the root `Cargo.lock` pins.
+[patch.crates-io]
+reqwest = { path = "standins/reqwest" }
+tracing-appender = { path = "standins/tracing-appender" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

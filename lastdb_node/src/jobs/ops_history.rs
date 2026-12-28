@@ -134,7 +134,7 @@ fn sample_line(host: &Host, marks: &mut Marks) -> (u64, Vec<u8>) {
     }
     let sample = OpsHistorySample {
         ts: now,
-        pid: std::process::id(),
+        pid: os_compat::process_id(),
         start_ts: host.process_start_ts,
         uptime_secs,
         interval_secs,

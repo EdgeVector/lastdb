@@ -67,6 +67,7 @@ impl RunHome {
             descriptor: open_nofollow(&self.path().join(RUN_HOME_MARKER))?,
             current: open_nofollow(&self.path().join(CURRENT))?,
             root: RunRoot(Arc::new(state)),
+            home: self.path().to_path_buf(),
         })
     }
 }

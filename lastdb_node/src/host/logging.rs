@@ -173,7 +173,7 @@ fn rotate_fd_if_needed(fd: RawFd, path: &Path, max: u64, keep: usize) -> io::Res
             std::fs::rename(rot(i - 1), rot(i))?;
         }
         std::fs::copy(path, rot(1))?;
-        std::fs::set_permissions(rot(1), meta.permissions())?;
+        os_compat::set_path_permissions(rot(1), meta.permissions())?;
     }
     // SAFETY: `fd` is one of this process's stdio descriptors; `ftruncate` and `lseek` do not consume it.
     if unsafe { libc::ftruncate(fd, 0) } != 0 || unsafe { libc::lseek(fd, 0, libc::SEEK_SET) } < 0 {

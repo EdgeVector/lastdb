@@ -1,0 +1,29 @@
+# LastDB in a browser page
+
+`lastdb.wasm` is the embedded node built for `wasm32-wasip1-threads`. CI builds it
+(`.github/workflows/lastdb-wasm.yml`) from the source as it is and uploads it with `REVISION` and
+`SHA256SUMS`. `build.py` is the whole build; it changes no source file.
+
+This folder is its own workspace. It replaces `reqwest` and `tracing-appender` with the crates in
+`standins/`, which a native build never sees. `os_compat/` holds the other operating system calls;
+on Unix those are the real calls.
+
+## What the page supplies
+
+The module imports shared memory, the WASI preview 1 calls, `wasi.thread-spawn`, and four
+functions of module `lastdb_host`: `http_open`, `http_head`, `http_read`, `http_close`
+(`standins/reqwest/src/host.rs`). It exports `_initialize`, `wasi_thread_start`, `tab_alloc`,
+`tab_call` and `tab_free`. The page must be cross-origin isolated.
+
+The page must also hold a Web Lock for as long as a node is open on a home.
+
+## Limits of this build
+
+- File locks always succeed. A second tab is kept out by the page's Web Lock only, and two tasks
+  of one node are not kept apart. A real lock needs a lock call in the page's file worker.
+- A rename that must not replace looks for the target first; the two steps are not one.
+- Free disk space always reads as 1 GiB. The browser's quota is not asked.
+- A request body and an answer body are each held whole in memory.
+- File modes and owners do not exist. Every file reads as private.
+- Crash reporting is not compiled in.
+- Direct Sync runs in a page. A home made before it moves by itself in a sync turn.

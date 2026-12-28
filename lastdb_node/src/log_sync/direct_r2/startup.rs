@@ -5,7 +5,7 @@ use crate::host::{Host, R2_MODE};
 use crate::profile::endpoints::Environment;
 use app_identity_crypto::hex_lower;
 use disk_format::layout::DATABASES_DIR;
-use std::os::unix::fs::MetadataExt;
+use os_compat::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// Whether this is a signed DEV-only nightly build. Such a build selects DEV for a fresh or
@@ -67,7 +67,9 @@ pub(super) fn prepare_environment(home: &Path, dev_relay: bool) {
         }
         Err(_) => false,
     };
-    if dev_credentials && (marked || super::auto::fresh(home)) {
+    // An embedded node that names the DEV relay selects DEV for the home it already has
+    // too, as one that names the PROD relay does: that home can then move.
+    if dev_credentials && (dev_relay || marked || super::auto::fresh(home)) {
         let _ = crate::profile::endpoints::set_home_environment(Environment::Dev);
     }
 }
@@ -217,18 +219,23 @@ pub(crate) fn move_offered(host: &Host) -> bool {
 
 fn movable(host: &Host) -> Result<(), String> {
     let home = host.home.as_path();
-    connection(home)?;
+    // The app may hold the seed of an embedded home, which then has no identity file. The
+    // daemon reads that file at its next start.
+    if !cfg!(feature = "embedded") {
+        connection(home)?;
+    }
+    let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
+    validate_connection(home, &seed)?;
     let dir = home.symlink_metadata().map_err(|_| "missing home")?;
     if !dir.is_dir() || dir.mode() & 0o077 != 0 || !home.is_absolute() {
         return Err("Direct Sync needs a private absolute home".into());
     }
-    if database_id(home)? != host.owned.default_id()
+    if crate::personal_identity::database_id(&seed) != host.owned.default_id()
         || JOURNALS.iter().any(|file| present(&home.join(file)))
     {
         return Err("this home cannot move to Direct Sync".into());
     }
-    let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
-    validate_connection(home, &seed).map(drop)
+    Ok(())
 }
 
 /// Write the transport marker of a relay home. This one atomic write is the move.

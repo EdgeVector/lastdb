@@ -17,6 +17,10 @@ mod mailbox;
 #[cfg(feature = "embedded")]
 mod member_write;
 #[cfg(feature = "embedded")]
+mod move_home;
+#[cfg(all(feature = "embedded", target_os = "wasi"))]
+mod page_signature;
+#[cfg(feature = "embedded")]
 mod phrase;
 #[cfg(feature = "embedded")]
 mod publish;
@@ -43,6 +47,8 @@ pub use direct_r2::{
 };
 #[cfg(feature = "embedded")]
 pub use mailbox::{MailboxIdentity, OpenedMailbox};
+#[cfg(all(feature = "embedded", target_os = "wasi"))]
+pub use page_signature::RelayQuestion;
 #[cfg(feature = "embedded")]
 pub use restore::restore_from_recovery_phrase;
 #[cfg(feature = "embedded")]
@@ -62,7 +68,12 @@ use crate::host::{lock_home, HomeLock, Host};
 use worker::{normalize_relay_url, run_on_worker, runtime};
 
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
-pub(super) const WORKER_STACK_BYTES: usize = 64 * 1024 * 1024;
+// A browser build takes every thread's stack from one shared memory that stops at 1 GiB.
+pub(super) const WORKER_STACK_BYTES: usize = if cfg!(target_os = "wasi") {
+    8 * 1024 * 1024
+} else {
+    64 * 1024 * 1024
+};
 pub(super) const WORKER_THREADS: usize = 2;
 
 /// One open home. The lock is held until this value is dropped.
