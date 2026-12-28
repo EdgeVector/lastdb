@@ -15,10 +15,8 @@ use disk_format::layout;
 
 use super::client_for_base;
 use super::round::Clients;
-use crate::host::databases::Database;
-use crate::host::owned::ReadKey;
 use crate::host::Host;
-use crate::log_sync::{direct_r2, move_steps, personal};
+use crate::log_sync::{direct_r2, move_steps};
 
 /// How long a move that could not finish waits before it tries again.
 const EVERY: Duration = Duration::from_secs(60);
@@ -69,7 +67,10 @@ async fn attempt(host: &Arc<Host>, cached: &mut Clients) -> Result<(), String> {
     }
     move_steps::ready(host).await?;
     for database in host.databases.all() {
-        finish(host, cached, &database).await?;
+        let client_of = |base: &str| client_for_base(host, cached, base);
+        move_steps::finish(host, &database, client_of)
+            .await
+            .map_err(|unfinished| unfinished.why)?;
     }
     move_steps::commit(host)
 }
@@ -82,34 +83,4 @@ fn upgrade_running(home: &Path) -> bool {
         .join(layout::UPGRADE_LOCK_FILE);
     std::fs::File::open(lock)
         .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
-}
-
-async fn finish(host: &Arc<Host>, cached: &mut Clients, database: &Database) -> Result<(), String> {
-    let id = database.id.as_str();
-    // A public Direct Sync share reads from Direct Sync already.
-    if !host.databases.is_serving(database) || direct_r2::public::drives(host, id) {
-        return Ok(());
-    }
-    let given = matches!(
-        host.owned.row_of(id).as_ref().map(|row| &row.read_key),
-        Some(ReadKey::Given { .. })
-    );
-    let Some(base) = crate::log_sync::database_relay_url_by_id(host, id) else {
-        return if given {
-            Ok(())
-        } else {
-            Err(format!("database {id} has no relay to finish with"))
-        };
-    };
-    let client = client_for_base(host, cached, &base)?;
-    match personal::drain(host, &client, database).await {
-        Ok(()) => Ok(()),
-        // Another owner refuses this node for good: waiting changes nothing. The store and
-        // its unsent writes stay.
-        Err(error) if given && client.take_permanent(id).is_some() => {
-            tracing::warn!(target: "lastdbd::log_sync", %id, %error, "a received database could not finish on the relay");
-            Ok(())
-        }
-        Err(error) => Err(format!("database {id}: {error}")),
-    }
 }

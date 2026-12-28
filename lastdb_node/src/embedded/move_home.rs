@@ -14,9 +14,9 @@ use crate::log_sync::move_steps;
 const EVERY: Duration = Duration::from_secs(60);
 
 impl Node {
-    /// Called after a relay turn, which brought in what others wrote. A relay that refused
-    /// or failed that turn does not hold the move back: the first Direct Sync upload
-    /// publishes the local databases, with the writes the relay never took.
+    /// Called after a relay turn. The home moves once one last turn of every open database
+    /// has brought in what others wrote and sent what this node wrote, or the relay refused
+    /// it for good. A failure that can pass is tried again after [`EVERY`].
     ///
     /// Once the marker is written, this reopens the home in process, as a catch-up does,
     /// and the next turn is a Direct Sync turn.
@@ -50,10 +50,12 @@ impl Node {
             return false;
         }
         let done = run_on_worker(&self.rt, async move {
-            let done = match move_steps::ready(&host).await {
-                Ok(()) => move_steps::commit(&host),
-                Err(why) => Err(why),
-            };
+            let done = async {
+                move_steps::ready(&host).await?;
+                move_steps::last_relay_turns(&host).await?;
+                move_steps::commit(&host)
+            }
+            .await;
             let waiting = done.as_ref().err();
             host.cloud_sync.set_move_waiting(
                 waiting.map(|why| format!("the move to Direct Sync waits: {why}")),

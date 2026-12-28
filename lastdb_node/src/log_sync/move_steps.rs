@@ -3,11 +3,23 @@
 //! The move is one atomic write of the transport marker. The next start runs Direct Sync,
 //! whose first upload publishes the local databases.
 
+use std::sync::Arc;
+
 use zeroize::Zeroizing;
 
+use crate::host::cloud_sync::is_payment_refusal;
+use crate::host::databases::Database;
 use crate::host::owned::ReadKey;
 use crate::host::Host;
-use crate::log_sync::direct_r2;
+use crate::log_sync::relay::RelayClient;
+use crate::log_sync::{direct_r2, personal};
+
+/// Why the last relay turn of a database did not finish.
+pub(crate) struct Unfinished {
+    pub(crate) why: String,
+    /// The relay refused for good, or asks for a plan: waiting does not change that.
+    pub(crate) for_good: bool,
+}
 
 /// What a move needs so that no data is lost: no other device of this account publishes
 /// already, and every database this node owns is open for sync.
@@ -20,6 +32,71 @@ pub(crate) async fn ready(host: &Host) -> Result<(), String> {
         return Err("another device of this account already publishes with Direct Sync".into());
     }
     owned_all_open(host)
+}
+
+/// The last relay turn of `database`, then one more read. `Ok` when the relay holds every
+/// write the node had, and the node holds every entry the relay had.
+pub(in crate::log_sync) async fn finish(
+    host: &Arc<Host>,
+    database: &Database,
+    client_of: impl FnOnce(&str) -> Result<Arc<RelayClient>, String>,
+) -> Result<(), Unfinished> {
+    let passing = |why| Unfinished {
+        why,
+        for_good: false,
+    };
+    let id = database.id.as_str();
+    // A public Direct Sync share reads from Direct Sync already.
+    if !host.databases.is_serving(database) || direct_r2::public::drives(host, id) {
+        return Ok(());
+    }
+    let given = matches!(
+        host.owned.row_of(id).as_ref().map(|row| &row.read_key),
+        Some(ReadKey::Given { .. })
+    );
+    let Some(base) = crate::log_sync::database_relay_url_by_id(host, id) else {
+        return if given {
+            Ok(())
+        } else {
+            Err(passing(format!(
+                "database {id} has no relay to finish with"
+            )))
+        };
+    };
+    let client = client_of(&base).map_err(passing)?;
+    let Err(error) = personal::drain(host, &client, database).await else {
+        return Ok(());
+    };
+    let refused = client.take_permanent(id).is_some();
+    // Another owner refuses this node for good: waiting changes nothing. The store and
+    // its unsent writes stay.
+    if given && refused {
+        tracing::warn!(target: "lastdbd::log_sync", %id, %error, "a received database could not finish on the relay");
+        return Ok(());
+    }
+    Err(Unfinished {
+        for_good: refused || is_payment_refusal(&error),
+        why: format!("database {id}: {error}"),
+    })
+}
+
+/// [`finish`] every database for an embedded node. A relay that refuses for good does not
+/// hold the move back: the first Direct Sync upload publishes the local database, with the
+/// writes the relay never took. A failure that can pass does, so that nothing another member
+/// wrote is left behind.
+#[cfg(feature = "embedded")]
+pub(crate) async fn last_relay_turns(host: &Arc<Host>) -> Result<(), String> {
+    for database in host.databases.all() {
+        let client_of = |base: &str| RelayClient::for_host(host, base).map(Arc::new);
+        match finish(host, &database, client_of).await {
+            Ok(()) => {}
+            Err(unfinished) if unfinished.for_good => {
+                tracing::warn!(target: "lastdbd::log_sync", why = %unfinished.why, "the relay refuses; the home moves without this turn");
+            }
+            Err(unfinished) => return Err(unfinished.why),
+        }
+    }
+    Ok(())
 }
 
 /// Write the transport marker, unless the node is about to stop.
