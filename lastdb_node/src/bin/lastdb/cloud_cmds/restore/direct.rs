@@ -51,17 +51,16 @@ pub(super) fn automatic(
         return Ok(false);
     }
     let destination = lastdb_node::profile::paths::expand_tilde_path(&args.into)?;
-    let environment = match named(source, args)? {
-        Some(environment) => environment,
-        None => {
-            // A signed DEV-only build selects DEV; every other build restores from PROD.
-            auto::prepare_restore_environment(&destination, false);
-            match Environment::from_env_or_pinned() {
-                Some(environment) => environment,
-                // Nothing is selected, and PROD offers no Direct Sync: restore as before.
-                None if read_origin().is_err() => return Ok(false),
-                None => Environment::Prod,
-            }
+    let environment = if let Some(environment) = named(source, args)? {
+        environment
+    } else {
+        // A signed DEV-only build selects DEV; every other build restores from PROD.
+        auto::prepare_restore_environment(&destination, false);
+        match Environment::from_env_or_pinned() {
+            Some(environment) => environment,
+            // Nothing is selected, and PROD offers no Direct Sync: restore as before.
+            None if read_origin().is_err() => return Ok(false),
+            None => Environment::Prod,
         }
     };
     lastdb_node::profile::endpoints::set_home_environment(environment);

@@ -29,7 +29,7 @@ pub(super) struct Mover {
 impl Mover {
     /// True once the marker is written: the loop runs no more relay turns.
     pub(super) async fn step(&mut self, host: &Arc<Host>, cached: &mut Clients) -> bool {
-        if direct_r2::moved(host) {
+        if host.moved_to_direct() {
             // Refused while an updater holds writes for a stop: the loop asks again.
             crate::soft_restart::request();
             return true;
@@ -78,7 +78,7 @@ async fn attempt(host: &Arc<Host>, cached: &mut Clients) -> Result<(), String> {
 /// Every database this node owns is open and captures its writes: the first upload of each
 /// one publishes what its store holds.
 fn owned_all_open(host: &Host) -> Result<(), String> {
-    for row in host.owned.rows().iter() {
+    for row in &host.owned.rows() {
         if !matches!(row.read_key, ReadKey::Derived) {
             continue;
         }

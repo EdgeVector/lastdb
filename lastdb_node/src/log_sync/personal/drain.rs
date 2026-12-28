@@ -30,7 +30,7 @@ pub(in crate::log_sync) async fn drain(
     if status.snapshot_required || status.acked < wrote {
         return Err(UNSENT.into());
     }
-    if catch_up::has_mark(&host.home, &database.id) {
+    if catch_up::has_mark(&host.home, &database.id)? {
         return Err("behind the relay: the node catches up first".into());
     }
     let Some(creation) = held_creation(host, database).await? else {

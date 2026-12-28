@@ -242,9 +242,16 @@ impl Tables {
 }
 
 impl Host {
+    /// Whether a home that syncs through the relay wrote its transport marker. No relay turn,
+    /// sweep or erase runs after that: the node restarts and the next start runs Direct Sync.
+    pub(crate) fn moved_to_direct(&self) -> bool {
+        let marker = self.home.join(super::R2_MODE).symlink_metadata();
+        !self.direct_r2 && !matches!(marker, Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    }
+
     /// Refuse classic relay-only database management on a direct-R2 home.
     pub(crate) fn require_relay_database_management(&self) -> Result<(), OwnedError> {
-        if self.direct_r2 || crate::log_sync::direct_r2::moved(self) {
+        if self.direct_r2 || self.moved_to_direct() {
             return Err(OwnedError::DirectR2);
         }
         Ok(())

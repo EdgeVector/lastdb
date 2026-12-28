@@ -204,12 +204,6 @@ fn present(path: &Path) -> bool {
     !matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
-/// Whether a home that syncs through the relay wrote its transport marker. No relay turn,
-/// sweep or erase runs after that: the node restarts and the next start runs Direct Sync.
-pub(crate) fn moved(host: &Host) -> bool {
-    !host.direct_r2 && present(&host.home.join(R2_MODE))
-}
-
 /// Whether the environment offers Direct Sync to this relay home, so that it moves. It holds
 /// what the next start checks, so a home that writes the marker also starts. An embedded node
 /// cannot restart in place and does not move.
