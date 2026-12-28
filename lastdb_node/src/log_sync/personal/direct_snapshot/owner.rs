@@ -114,15 +114,12 @@ impl First<'_> {
     /// Persist and expose the published snapshot metadata so `cloud_sync.snapshot` is populated
     /// even when the first publication recovered from a kept journal or an existing remote cut.
     fn record_published(&self, selected: &SelectedSnapshot) {
-        let existing = match snapshot_known::known_checked(&self.host.home, self.id) {
-            Ok(saved) => saved,
-            Err(_) => {
-                tracing::warn!(
-                    target: "lastdbd::log_sync",
-                    "preserving unreadable snapshot status; a newer LastDB may be required"
-                );
-                return;
-            }
+        let Ok(existing) = snapshot_known::known_checked(&self.host.home, self.id) else {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                "preserving unreadable snapshot status; a newer LastDB may be required"
+            );
+            return;
         };
         let same_manifest = existing.as_ref().filter(|saved| {
             saved.manifest_blob_id.as_deref() == Some(selected.latest.manifest_sha256.as_str())

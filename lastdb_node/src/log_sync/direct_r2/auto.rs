@@ -188,6 +188,16 @@ async fn public_step(host: &Host, id: &str) {
 /// Sync a Direct Sync home until it stops. Until the owner completes normal DEV enrollment
 /// it only syncs the databases it received.
 pub async fn run(host: std::sync::Arc<Host>, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    // The status names the snapshot and the sweep each database kept, before the first turn
+    // runs.
+    for database in host.databases.all() {
+        if let Some(snapshot) = crate::log_sync::known_snapshot(&host.home, &database.id) {
+            host.cloud_sync.record_snapshot(&database.id, snapshot);
+        }
+        if let Some(sweep) = crate::log_sync::last_sweep(&host.home, &database.id) {
+            host.cloud_sync.record_sweep(&database.id, sweep);
+        }
+    }
     super::service::serve(host, stop).await;
 }
 

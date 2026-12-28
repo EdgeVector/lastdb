@@ -298,7 +298,12 @@ impl CloudSyncTracker {
         guard.refresh_connection_if_disconnected();
         let mut databases = guard.databases.clone();
         guard.attach_tracked(&mut databases);
-        let default = guard.default_maintenance();
+        let default = guard
+            .personal_database_id
+            .as_ref()
+            .and_then(|id| guard.maintenance.get(id))
+            .cloned()
+            .unwrap_or_default();
         let sync_enabled = crate::cloud::sync_enabled(&guard.home);
         cloud_sync_status(CloudSyncFacts {
             connected: guard.connected,

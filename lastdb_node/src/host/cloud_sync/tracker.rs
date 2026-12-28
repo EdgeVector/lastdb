@@ -1,7 +1,7 @@
 //! In-memory cloud sync facts for one node, and the status derived from them.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::read_home_connection;
 use super::types::{empty_snapshot, DatabaseSyncStatus, SnapshotStatus, SweepStatus};
@@ -40,44 +40,27 @@ impl Default for Maintenance {
     }
 }
 
-fn load_maintenance(home: &Path, database_id: &str) -> Maintenance {
-    Maintenance {
-        snapshot: crate::log_sync::known_snapshot(home, database_id).unwrap_or_else(empty_snapshot),
-        sweep: crate::log_sync::last_sweep(home, database_id).unwrap_or_default(),
-    }
-}
-
 impl TrackerState {
     pub(super) fn maintenance(&mut self, database_id: &str) -> &mut Maintenance {
-        let home = &self.home;
-        self.maintenance
-            .entry(database_id.to_owned())
-            .or_insert_with(|| load_maintenance(home, database_id))
-    }
-
-    pub(super) fn default_maintenance(&mut self) -> Maintenance {
-        let Some(id) = self.personal_database_id.clone() else {
-            return Maintenance::default();
-        };
-        self.maintenance(&id).clone()
+        self.maintenance.entry(database_id.to_owned()).or_default()
     }
 
     pub(super) fn attach_rows(
-        &mut self,
+        &self,
         databases: &mut BTreeMap<String, lastdb_api::StatusCloudSyncDatabase>,
     ) {
         // Every entry holds both: the facts this node kept, or the empty state before it
         // kept any.
         for (id, db) in databases {
-            let kept = self.maintenance(id).clone();
+            let kept = self.maintenance.get(id).cloned().unwrap_or_default();
             db.snapshot = Some(kept.snapshot);
             db.cleanup = Some(kept.sweep);
         }
     }
 
-    pub(super) fn attach_tracked(&mut self, databases: &mut BTreeMap<String, DatabaseSyncStatus>) {
+    pub(super) fn attach_tracked(&self, databases: &mut BTreeMap<String, DatabaseSyncStatus>) {
         for (id, db) in databases {
-            let kept = self.maintenance(id).clone();
+            let kept = self.maintenance.get(id).cloned().unwrap_or_default();
             db.snapshot = Some(kept.snapshot);
             db.cleanup = Some(kept.sweep);
         }
