@@ -1,5 +1,6 @@
 //! Ordered incoming-stream replay, including the direct-write batch path.
 
+use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use fold_db::record_value::InlineWrite;
 use futures::{FutureExt, StreamExt};
 use mutation_log::{SealOpener, SignedEntry, StreamKind};
@@ -55,34 +56,15 @@ pub(super) async fn apply(
                     }
                     BatchOutcome::NotBatched => {}
                     BatchOutcome::Failed(failed_count) => {
-                        if apply_one(
+                        apply_failed_batch(
                             ctx,
                             client,
                             &mut ahead,
                             &mut cursors[index],
-                            &entry,
+                            (&entry, failed_count),
                             applied,
                         )
-                        .await?
-                        {
-                            for _ in 1..failed_count {
-                                let Some(next_entry) = cursors[index].reader.pop() else {
-                                    break;
-                                };
-                                if !apply_one(
-                                    ctx,
-                                    client,
-                                    &mut ahead,
-                                    &mut cursors[index],
-                                    &next_entry,
-                                    applied,
-                                )
-                                .await?
-                                {
-                                    break;
-                                }
-                            }
-                        }
+                        .await?;
                         if applied.database_held() {
                             for cursor in cursors.iter_mut() {
                                 cursor.reader.stop();
@@ -110,6 +92,29 @@ pub(super) async fn apply(
                 cursor.reader.stop();
             }
             return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// Apply the entries of a failed batch one by one through the normal path.
+async fn apply_failed_batch(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    ahead: &mut ReadAhead<'_>,
+    cursor: &mut Cursor,
+    (first, count): (&SignedEntry, usize),
+    applied: &mut Applied,
+) -> Result<(), ReadFailure> {
+    if !apply_one(ctx, client, ahead, cursor, first, applied).await? {
+        return Ok(());
+    }
+    for _ in 1..count {
+        let Some(next_entry) = cursor.reader.pop() else {
+            break;
+        };
+        if !apply_one(ctx, client, ahead, cursor, &next_entry, applied).await? {
+            break;
         }
     }
     Ok(())
@@ -178,62 +183,12 @@ pub(super) async fn apply_batch(
     let mut records = Vec::with_capacity(entries.len());
     let mut last = None;
     for entry in entries {
-        let Ok(cites) = cited::load(ctx, &entry.header().seen).await else {
+        let Some((next, record)) = stage_batch_entry(ctx, cursor, head.as_ref(), entry).await
+        else {
             break;
         };
-        let Ok(chain_head) = head.as_ref().map(super::super::chain_head).transpose() else {
-            break;
-        };
-        let Ok(verify::Verdict::Next { hash }) = verify::check(
-            ctx,
-            &cursor.reader.writer,
-            &cursor.reader.device,
-            chain_head,
-            entry,
-            &cites,
-        ) else {
-            break;
-        };
-        let SignedEntry::Data { body: data, .. } = entry else {
-            break;
-        };
-        let Some(plain) = ctx.sealer.open(entry.header(), &data.payload) else {
-            break;
-        };
-        if body::has_additive_members(&plain) || body::not_understood(&plain).is_some() {
-            break;
-        }
-        let Ok(accepted) = body::parse(&plain) else {
-            break;
-        };
-        let Ok(change) = body::classify(&accepted) else {
-            break;
-        };
-        if invalid_file_reason(data, &change).is_some() {
-            break;
-        }
-        let body::Change::Record(mut record) = change else {
-            break;
-        };
-        match record.file {
-            body::RecordFile::Keep => {}
-            body::RecordFile::Clear => {
-                record.mutation.file_write = Some(fold_db::schema::types::FileWrite::Clear);
-            }
-            body::RecordFile::Put(_) | body::RecordFile::Missing(_) => break,
-        }
-        if let Some(InlineWrite::Put(inline)) = &record.inline {
-            if fold_db::record_value::encode_inline_file(inline).is_err() {
-                break;
-            }
-        }
-        record.mutation.inline_write = record.inline.take();
-        let next = entry_apply::head_of(entry.header(), &hash);
         head = Some(next.clone());
-        records.push(entry_apply::ReplayRecord {
-            stamp: entry_apply::stamp_of(entry.header()),
-            mutation: record.mutation,
-        });
+        records.push(record);
         last = Some((next, entry.header().seq));
     }
     let Some((next, through)) = last else {
@@ -272,6 +227,64 @@ pub(super) async fn apply_batch(
     applied.tip = applied.tip.max(through);
     cursor.head = Some(next);
     BatchOutcome::Applied(count)
+}
+
+/// Verify and prepare one batchable record entry. Returns `None` if the entry needs the normal
+/// path or fails preparation, ending the batch before it.
+async fn stage_batch_entry(
+    ctx: &Ctx<'_>,
+    cursor: &Cursor,
+    head: Option<&ReplayStreamHead>,
+    entry: &SignedEntry,
+) -> Option<(ReplayStreamHead, entry_apply::ReplayRecord)> {
+    let cites = cited::load(ctx, &entry.header().seen).await.ok()?;
+    let chain_head = head.map(super::super::chain_head).transpose().ok()?;
+    let verify::Verdict::Next { hash } = verify::check(
+        ctx,
+        &cursor.reader.writer,
+        &cursor.reader.device,
+        chain_head,
+        entry,
+        &cites,
+    )
+    .ok()?
+    else {
+        return None;
+    };
+    let SignedEntry::Data { body: data, .. } = entry else {
+        return None;
+    };
+    let plain = ctx.sealer.open(entry.header(), &data.payload)?;
+    if body::has_additive_members(&plain) || body::not_understood(&plain).is_some() {
+        return None;
+    }
+    let accepted = body::parse(&plain).ok()?;
+    let change = body::classify(&accepted).ok()?;
+    if invalid_file_reason(data, &change).is_some() {
+        return None;
+    }
+    let body::Change::Record(mut record) = change else {
+        return None;
+    };
+    match record.file {
+        body::RecordFile::Keep => {}
+        body::RecordFile::Clear => {
+            record.mutation.file_write = Some(fold_db::schema::types::FileWrite::Clear);
+        }
+        body::RecordFile::Put(_) | body::RecordFile::Missing(_) => return None,
+    }
+    if let Some(InlineWrite::Put(inline)) = &record.inline {
+        fold_db::record_value::encode_inline_file(inline).ok()?;
+    }
+    record.mutation.inline_write = record.inline.take();
+    let next = entry_apply::head_of(entry.header(), &hash);
+    Some((
+        next,
+        entry_apply::ReplayRecord {
+            stamp: entry_apply::stamp_of(entry.header()),
+            mutation: record.mutation,
+        },
+    ))
 }
 
 /// Streams that read ahead at once. Each page fetches its segments.

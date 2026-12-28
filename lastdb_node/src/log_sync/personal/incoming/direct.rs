@@ -63,45 +63,7 @@ pub(in crate::log_sync) async fn apply_direct_files(
         paused_earlier: true,
         ..Applied::default()
     };
-    let mut at = skip;
-    while let Some(entry) = entries.get(at) {
-        let rest = entries[at..].iter().take(relay_protocol::MAX_BATCH);
-        let run = rest.take_while(|entry| batchable(ctx, entry)).count();
-        if run > 1 {
-            let batch = &entries[at..at + run];
-            match apply_batch(ctx, &mut cursor, batch, &mut applied).await {
-                BatchOutcome::Applied(count) => {
-                    at += count;
-                    continue;
-                }
-                BatchOutcome::NotBatched => {}
-                BatchOutcome::Failed(count) => {
-                    let mut stopped = false;
-                    for one in &entries[at..at + count] {
-                        if !apply_entry(ctx, Some(client), &mut cursor, one, &mut applied).await?
-                            || cursor.head.as_ref().is_some_and(|head| head.paused)
-                            || !applied.held.is_empty()
-                        {
-                            stopped = true;
-                            break;
-                        }
-                        at += 1;
-                    }
-                    if stopped {
-                        break;
-                    }
-                    continue;
-                }
-            }
-        }
-        if !apply_entry(ctx, Some(client), &mut cursor, entry, &mut applied).await?
-            || cursor.head.as_ref().is_some_and(|head| head.paused)
-            || !applied.held.is_empty()
-        {
-            break;
-        }
-        at += 1;
-    }
+    let at = apply_direct_entries(ctx, client, &mut cursor, &entries, skip, &mut applied).await?;
     if !applied.seen.is_empty() {
         let versions = versions::record(ctx, Some(&applied.seen)).await;
         ctx.host
@@ -125,6 +87,58 @@ pub(in crate::log_sync) async fn apply_direct_files(
         return Err("native store did not confirm the complete direct R2 files".into());
     }
     Ok(complete)
+}
+
+/// Apply `entries[skip..]` in order, batching runs of owner writes and falling back to single-entry
+/// replay on failure. Returns the index after the last applied entry.
+async fn apply_direct_entries(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    cursor: &mut Cursor,
+    entries: &[SignedEntry],
+    skip: usize,
+    applied: &mut Applied,
+) -> Result<usize, String> {
+    let mut at = skip;
+    while let Some(entry) = entries.get(at) {
+        let rest = entries[at..].iter().take(relay_protocol::MAX_BATCH);
+        let run = rest.take_while(|entry| batchable(ctx, entry)).count();
+        if run > 1 {
+            let batch = &entries[at..at + run];
+            match apply_batch(ctx, cursor, batch, applied).await {
+                BatchOutcome::Applied(count) => {
+                    at += count;
+                    continue;
+                }
+                BatchOutcome::NotBatched => {}
+                BatchOutcome::Failed(count) => {
+                    let mut stopped = false;
+                    for one in &entries[at..at + count] {
+                        if !apply_entry(ctx, Some(client), cursor, one, applied).await?
+                            || cursor.head.as_ref().is_some_and(|head| head.paused)
+                            || !applied.held.is_empty()
+                        {
+                            stopped = true;
+                            break;
+                        }
+                        at += 1;
+                    }
+                    if stopped {
+                        break;
+                    }
+                    continue;
+                }
+            }
+        }
+        if !apply_entry(ctx, Some(client), cursor, entry, applied).await?
+            || cursor.head.as_ref().is_some_and(|head| head.paused)
+            || !applied.held.is_empty()
+        {
+            break;
+        }
+        at += 1;
+    }
+    Ok(at)
 }
 
 /// How many of `entries` the native store holds already, checked against its head.
