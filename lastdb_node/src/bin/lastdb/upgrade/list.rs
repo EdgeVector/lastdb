@@ -49,6 +49,16 @@ fn nightly_version(version: &str, oid: &str) -> bool {
         && oid.starts_with(commit)
 }
 
+/// The release channel that can list `version`: `"nightly"` for a `-nightly.`
+/// version, `"stable"` otherwise.
+pub(super) fn channel_for_version(version: &str) -> &'static str {
+    if version.contains("-nightly.") {
+        "nightly"
+    } else {
+        "stable"
+    }
+}
+
 pub(super) fn parse_time(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     chrono::DateTime::parse_from_rfc3339(text)
         .ok()

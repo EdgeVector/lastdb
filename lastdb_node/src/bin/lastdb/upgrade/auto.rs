@@ -16,7 +16,7 @@ pub(super) fn auto(paths: &Paths, cfg: &Config, env: Environment) -> Result<Outc
     if cfg.auto == "off" {
         return Ok(Outcome::upgraded("automatic upgrades are off."));
     }
-    let Ok(run) = running(paths) else {
+    let Ok(mut run) = running(paths) else {
         return Ok(Outcome::upgraded(
             "no service is set up here; nothing to check.",
         ));
@@ -35,10 +35,26 @@ pub(super) fn auto(paths: &Paths, cfg: &Config, env: Environment) -> Result<Outc
             return Ok(outcome);
         }
     };
+    backfill_release(paths, &list, &mut run);
     if let Some(outcome) = withdrawn(paths, cfg, &list, &run)? {
         return Ok(outcome);
     }
     apply(paths, cfg, &list, &run)
+}
+
+/// If the running pair has no `release.json` (for example, `service install` ran offline or
+/// before the list updated), attach the verified list entry when the installed binaries match
+/// its exact listed sizes and SHA-256 hashes. Unlisted or modified `--pair` builds never match.
+fn backfill_release(paths: &Paths, list: &NodeList, run: &mut Running) {
+    if run.release.is_some() {
+        return;
+    }
+    let Some(release) = list.releases.iter().find(|r| r.version == run.version) else {
+        return;
+    };
+    if stage::attach_release(&paths.program(&run.version), release).is_ok() {
+        run.release = Some(release.clone());
+    }
 }
 
 /// Record a waiting state once: an hourly run that finds the same state again adds no
