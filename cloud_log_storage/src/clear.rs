@@ -30,6 +30,8 @@ pub struct CloudLogList {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredObject {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
     pub target: WriteTarget,
     pub bytes: u64,
 }
@@ -49,6 +51,8 @@ pub struct CloudLogListed {
 #[serde(deny_unknown_fields)]
 pub struct CloudLogDrop {
     pub owner_locator: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
     pub database_id: String,
     /// The newest snapshot, which this drop leaves in place.
     pub revision: u64,
@@ -85,6 +89,9 @@ impl CloudLogDrop {
     /// snapshots. A reader takes a missing log file for the end of the log.
     pub fn validate(&self, signed_scope: &str) -> Result<(), String> {
         scope(&self.owner_locator, &self.database_id, signed_scope)?;
+        if let Some(prefix) = &self.prefix {
+            hex(prefix)?;
+        }
         nonzero(self.revision)?;
         hex(&self.manifest_id)?;
         if !(1..=MAX_CLOUD_LOG_DROP).contains(&self.targets.len()) {
@@ -106,7 +113,7 @@ impl CloudLogDrop {
             {
                 return Err("a cloud log drop names an object that stays".into());
             }
-            target.key(&self.owner_locator)?;
+            target.key_at(&self.owner_locator, self.prefix.as_deref())?;
         }
         Ok(())
     }

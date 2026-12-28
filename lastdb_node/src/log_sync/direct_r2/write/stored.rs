@@ -50,6 +50,7 @@ impl DirectWriter {
     ) -> Result<bool, super::AdmissionError> {
         let request = CloudLogDrop {
             owner_locator: self.owner_locator.clone(),
+            prefix: None,
             database_id: database.to_owned(),
             revision,
             manifest_id: manifest_id.to_owned(),

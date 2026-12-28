@@ -100,6 +100,7 @@ impl Publication<'_> {
         let digest = hex_lower(&Sha256::digest(&sealed));
         let announcement = Announcement {
             owner_locator: locator.to_owned(),
+            prefix: None,
             database_id: locator.to_owned(),
             event_id: digest.clone(),
             kind: AnnouncementKind::Inventory {

@@ -125,7 +125,7 @@ impl WriteTarget {
     }
 }
 
-fn validate_evidence_fact(fact: &AnnouncementKind) -> Result<(), String> {
+pub(super) fn validate_evidence_fact(fact: &AnnouncementKind) -> Result<(), String> {
     match fact {
         AnnouncementKind::Register { stream_tag, .. } => {
             hex(stream_tag)?;
@@ -203,6 +203,8 @@ fn valid_strong_etag(etag: &str) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct CloudLogPut {
     pub owner_locator: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
     pub target: WriteTarget,
     pub upload_id: String,
     pub bytes: u64,
@@ -228,6 +230,7 @@ impl CloudLogPut {
         }
         WriteBegin {
             owner_locator: self.owner_locator.clone(),
+            prefix: self.prefix.clone(),
             target: self.target.clone(),
             upload_id: self.upload_id.clone(),
             bytes: self.bytes,
@@ -253,6 +256,8 @@ pub enum CloudLogAnswer {
 #[serde(deny_unknown_fields)]
 pub struct WriteBegin {
     pub owner_locator: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
     pub target: WriteTarget,
     pub upload_id: String,
     pub bytes: u64,
@@ -283,6 +288,7 @@ impl WriteBegin {
         }
         validate_write_scope(
             &self.owner_locator,
+            self.prefix.as_deref(),
             &self.target,
             &self.upload_id,
             signed_scope,
@@ -295,6 +301,8 @@ impl WriteBegin {
 #[serde(deny_unknown_fields)]
 pub struct WriteCommit {
     pub owner_locator: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
     pub target: WriteTarget,
     pub upload_id: String,
 }
@@ -307,6 +315,7 @@ impl WriteCommit {
     pub fn validate(&self, signed_scope: &str) -> Result<ObjectKey, String> {
         validate_write_scope(
             &self.owner_locator,
+            self.prefix.as_deref(),
             &self.target,
             &self.upload_id,
             signed_scope,
@@ -316,13 +325,17 @@ impl WriteCommit {
 
 fn validate_write_scope(
     owner_locator: &str,
+    prefix: Option<&str>,
     target: &WriteTarget,
     upload_id: &str,
     signed_scope: &str,
 ) -> Result<ObjectKey, String> {
     hex(upload_id)?;
+    if let Some(prefix) = prefix {
+        hex(prefix)?;
+    }
     if signed_scope != target.database_id().unwrap_or(owner_locator) {
         return Err("direct R2 target disagrees with signed request scope".into());
     }
-    target.key(owner_locator)
+    target.key_at(owner_locator, prefix)
 }
