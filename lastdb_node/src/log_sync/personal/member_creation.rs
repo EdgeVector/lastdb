@@ -89,8 +89,8 @@ pub(super) async fn fetch(
             Ok(read) => read,
             // The relay dropped the first entries of this stream after a snapshot. The creation
             // stream keeps its creation, so this is not it.
-            Err(error) if error.contains(BEHIND_THE_TRIM) => continue,
-            Err(error) => return Err(error),
+            Err(error) if error.message.contains(BEHIND_THE_TRIM) => continue,
+            Err(error) => return Err(error.into()),
         };
         let Some(entry) = entries.into_iter().next() else {
             continue;

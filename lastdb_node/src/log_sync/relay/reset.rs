@@ -17,12 +17,12 @@ impl RelayClient {
         database_id: &str,
         owner_hex: &str,
         streams: &[StreamHead],
-    ) -> Result<(), String> {
+    ) -> Result<(), super::CallError> {
         if let Some(other) = streams.iter().find(|s| s.writer != owner_hex) {
-            return Err(format!(
+            return Err(super::CallError::text(format!(
                 "the relay holds a stream of another key ({}) in this database; only a personal database that no one else writes can be erased",
                 other.writer
-            ));
+            )));
         }
         let request = DatabaseResetRequest {
             database_id: database_id.to_owned(),
@@ -50,6 +50,8 @@ impl RelayClient {
                 return Ok(());
             }
         }
-        Err("the relay did not finish erasing the database; ask again to go on".into())
+        Err(super::CallError::text(
+            "the relay did not finish erasing the database; ask again to go on",
+        ))
     }
 }

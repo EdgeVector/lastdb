@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use crate::host::cloud_sync::is_payment_refusal;
 use crate::host::Host;
+use crate::log_sync::direct_r2::AdmissionError;
 use crate::log_sync::personal;
 
 pub(super) const HOLD: Duration = Duration::from_secs(600);
@@ -27,14 +27,14 @@ pub(super) fn report_error(host: &Host, id: &str, head: u64, acked: u64, reason:
         .record_turn(id, Some(reason.to_owned()), true);
 }
 
-pub(super) fn refusal(error: &str, prior: Option<Duration>) -> (String, Duration) {
-    if error == DISCONNECTED {
-        return (error.to_owned(), HOLD);
+pub(super) fn refusal(error: &AdmissionError, prior: Option<Duration>) -> (String, Duration) {
+    if error.message == DISCONNECTED {
+        return (error.message.clone(), HOLD);
     }
-    if is_payment_refusal(error) || personal::is_retired(error) {
-        return (personal::normalize_error(error), HOLD);
+    if error.is_payment() || error.is_retired() {
+        return (personal::normalize_error(&error.message), HOLD);
     }
-    if error.contains("HTTP 40") {
+    if error.is_client_refusal() {
         return (
             "Direct Sync admission refused. Local writes stay queued.".into(),
             HOLD,

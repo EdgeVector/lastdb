@@ -24,7 +24,7 @@ pub(super) async fn adopt_and_apply(
     client: &RelayClient,
     base: &SnapshotBase,
     own: Option<Own>,
-) -> Result<(), String> {
+) -> Result<(), crate::log_sync::relay::CallError> {
     let (host, id) = (ctx.host, ctx.database_id.as_str());
     let home = &host.home;
     // The files are the owner's signed snapshot of this database: a creation they hold is its creation.
@@ -51,7 +51,7 @@ pub(super) async fn adopt_and_apply(
     let Some(own) = own else {
         clear(host, id)?;
         if let Err(error) = pull_tail(ctx, client).await {
-            if behind(&error) {
+            if behind(&error.message) {
                 let mark = Mark::Behind {
                     cause: None,
                     at_ms: now_ms(),
@@ -97,7 +97,7 @@ pub(super) async fn adopt_and_apply(
 pub(in crate::log_sync::personal) async fn pull_tail(
     ctx: &Ctx<'_>,
     client: &RelayClient,
-) -> Result<(), String> {
+) -> Result<(), crate::log_sync::relay::CallError> {
     let owned = outgoing::owned(ctx);
     match incoming::receive(ctx, client, false).await {
         Ok((_, Ok(applied))) => {
@@ -106,11 +106,26 @@ pub(in crate::log_sync::personal) async fn pull_tail(
                 .record_download(&ctx.database_id, Some(applied.tip), None, owned);
             Ok(())
         }
-        Ok((_, Err(error))) | Err(error) => {
+        Ok((_, Err(error))) => {
             ctx.host.cloud_sync.record_download(
                 &ctx.database_id,
                 None,
-                Some(normalize_error(&error)),
+                Some(normalize_error(&error.message)),
+                owned,
+            );
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                database = %ctx.database_id,
+                %error,
+                "initial tail pull after join or snapshot adoption did not complete"
+            );
+            Err(error)
+        }
+        Err(error) => {
+            ctx.host.cloud_sync.record_download(
+                &ctx.database_id,
+                None,
+                Some(normalize_error(&error.message)),
                 owned,
             );
             tracing::warn!(
@@ -139,11 +154,11 @@ pub(super) async fn finish(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     through: u64,
-) -> Result<(), String> {
+) -> Result<(), crate::log_sync::relay::CallError> {
     match read_back(ctx, client, through).await {
-        Ok(()) => clear(ctx.host, &ctx.database_id),
+        Ok(()) => clear(ctx.host, &ctx.database_id).map_err(Into::into),
         Err(error) => {
-            if !behind(&error) {
+            if !behind(&error.message) {
                 waits(ctx.host, &ctx.database_id, through, &error);
             }
             Err(error)
@@ -154,17 +169,21 @@ pub(super) async fn finish(
 /// [`apply_own`], again while it says the relay holds more of this device's entries and each
 /// pass applied some. One pass reads every entry the relay holds; one that cites an entry of
 /// another stream waits for a later pass. A pass that applied none ends it: the next turn reads on.
-async fn read_back(ctx: &Ctx<'_>, client: &RelayClient, through: u64) -> Result<(), String> {
+async fn read_back(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    through: u64,
+) -> Result<(), crate::log_sync::relay::CallError> {
     let mut before = None;
     loop {
         let Some((held, relay)) = apply_own(ctx, client, through).await? else {
             return Ok(());
         };
         if before.is_some_and(|before| held <= before) {
-            return Err(format!(
+            return Err(crate::log_sync::relay::CallError::text(format!(
                 "this device's own entries are applied through {held} and the relay holds them \
                  through {relay}; the next turn reads on"
-            ));
+            )));
         }
         before = Some(held);
     }
@@ -179,7 +198,7 @@ async fn apply_own(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     through: u64,
-) -> Result<Option<(u64, u64)>, String> {
+) -> Result<Option<(u64, u64)>, crate::log_sync::relay::CallError> {
     let (streams, applied) = incoming::receive(ctx, client, true).await?;
     let applied = applied?;
     ctx.host.cloud_sync.record_download(
@@ -204,6 +223,7 @@ async fn apply_own(
     incoming::apply_spooled(ctx, client, through)
         .await
         .map(|()| None)
+        .map_err(crate::log_sync::relay::CallError::from)
 }
 
 /// Step 3: the snapshot is installed and the own stream is kept, and the store that is open is

@@ -1,5 +1,6 @@
 //! Relay refusals that can affect retry and sync state.
-use super::{is_transient, CallError, ErrorAnswer, ErrorCode};
+use super::{is_transient, ErrorAnswer, ErrorCode};
+use crate::log_sync::relay::CallError;
 
 pub(super) fn decode(
     route: relay_protocol::Route,

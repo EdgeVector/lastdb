@@ -16,17 +16,16 @@ use super::super::share::DirectLink;
 use super::super::supervisor::{Connection, DevSupervisor, Start};
 use super::super::{DevDriver, DevStep, TURNS_AT_ONCE};
 use super::status::{position, refusal, report_error, CONFLICT, DISCONNECTED, HOLD};
-#[cfg(feature = "embedded")]
-use crate::host::cloud_sync::is_payment_refusal;
 use crate::host::cloud_sync::BlockedUploadStatus;
 use crate::host::Host;
+use crate::log_sync::direct_r2::AdmissionError;
 use crate::log_sync::{publish_state, wake, Waited};
 
 /// A turn that ended. `driver` is `None` when the database did not connect.
 struct Ended {
     id: String,
     driver: Option<DevDriver>,
-    result: Result<DevStep, String>,
+    result: Result<DevStep, AdmissionError>,
 }
 
 type Running<'a> = FuturesUnordered<Pin<Box<dyn Future<Output = Ended> + Send + 'a>>>;
@@ -244,7 +243,7 @@ async fn advance(
     id: &str,
     driver: &mut Option<DevDriver>,
     woken: bool,
-) -> Result<DevStep, String> {
+) -> Result<DevStep, AdmissionError> {
     if driver.is_none() {
         if host.databases.waiting_entry(id).is_some() {
             open_received(host, id)
@@ -255,7 +254,7 @@ async fn advance(
         *driver = Some(opened.inspect_err(|error| trace::failure("enroll", error))?);
     }
     let driver = driver.as_mut().ok_or("direct R2 driver missing")?;
-    driver.step(host, woken).await
+    driver.step_checked(host, woken).await
 }
 
 async fn open_received(host: &Host, id: &str) -> Result<(), String> {
@@ -299,8 +298,8 @@ pub(super) async fn one_round(
         match &ended.result {
             Err(error) if ended.driver.is_none() => {
                 let open = position(host, &ended.id).is_some();
-                if failed.is_none() && open && !is_payment_refusal(error) {
-                    failed = Some(error.clone());
+                if failed.is_none() && open && !error.is_payment() {
+                    failed = Some(error.message.clone());
                 }
             }
             _ => ran.push(ended.id.clone()),
@@ -358,7 +357,7 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
                     id: &id,
                     driver,
                     position,
-                    diagnostic: &error,
+                    diagnostic: &error.message,
                     reason: &reason,
                     wait,
                 },

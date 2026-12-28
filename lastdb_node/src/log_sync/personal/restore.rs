@@ -338,11 +338,11 @@ async fn restore_one(
     let mut gap = None;
     let (_, applied) = match incoming::receive_for_restore(&ctx, &client, &mut gap).await {
         Ok(received) => received,
-        Err(error) if unpublished_default(host, database, base.is_none(), &error) => {
+        Err(error) if unpublished_default(host, database, base.is_none(), &error.message) => {
             return Ok(empty_report(&database.id));
         }
-        Err(error) if is_unborn_403(&error) => return Err(none_held(&database.id)),
-        Err(error) => return Err(error),
+        Err(error) if error.is_unborn_403() => return Err(none_held(&database.id)),
+        Err(error) => return Err(error.into()),
     };
     let applied = applied.inspect_err(|_| {
         if let Some((stream, through)) = gap {

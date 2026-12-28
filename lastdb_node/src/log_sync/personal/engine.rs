@@ -9,8 +9,8 @@ use mutation_log::Operation;
 
 use super::turn::TurnOutcome;
 use super::{
-    catch_up, hold, incoming, is_unborn_403, member_streams, normalize_error, outgoing,
-    shared_send, snapshot, snapshot_lane, snapshot_state, sweep, versions, Ctx, SyncDatabase,
+    catch_up, hold, incoming, member_streams, normalize_error, outgoing, shared_send, snapshot,
+    snapshot_lane, snapshot_state, sweep, versions, Ctx, SyncDatabase,
 };
 use crate::host::Host;
 use crate::log_sync::database_locks::DatabaseLocks;
@@ -231,7 +231,9 @@ async fn share_activity(ctx: &Ctx<'_>) -> Result<(bool, bool, bool), String> {
 /// node sends its proposals.
 async fn send(ctx: &Ctx<'_>, client: &RelayClient, streams: &[RelayStream]) -> Result<(), String> {
     if ctx.may(Operation::DepositSegment) {
-        outgoing::run(ctx, client, streams).await
+        outgoing::run(ctx, client, streams)
+            .await
+            .map_err(String::from)
     } else {
         shared_send::member(ctx, client, streams).await
     }
@@ -277,12 +279,12 @@ async fn read_streams(
     client: &RelayClient,
 ) -> Result<(Vec<RelayStream>, Result<incoming::Applied, String>), String> {
     match incoming::receive(ctx, client, false).await {
-        Ok(read) => Ok(read),
+        Ok((streams, applied)) => Ok((streams, applied.map_err(|error| error.message))),
         Err(error) => {
             if unborn(ctx, &error).await? {
                 Ok((Vec::new(), Ok(incoming::Applied::default())))
             } else {
-                Err(error)
+                Err(error.into())
             }
         }
     }
@@ -318,8 +320,8 @@ async fn send_spool(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(), String> {
         Ok(listed) => listed.streams,
         Err(error) => {
             if !unborn(ctx, &error).await? {
-                outgoing::record_streams_error(ctx, &error);
-                return Err(error);
+                outgoing::record_streams_error(ctx, &error.message);
+                return Err(error.into());
             }
             Vec::new()
         }
@@ -365,7 +367,7 @@ pub(super) async fn list_streams(
             if unborn(ctx, &error).await? {
                 Ok(None)
             } else {
-                Err(error)
+                Err(error.into())
             }
         }
     }
@@ -375,8 +377,8 @@ pub(super) async fn list_streams(
 /// owner who has not written anywhere: an empty relay. A payment refusal is not one. A store
 /// that already holds the head of a stream other than the creation's read or sent it on a relay,
 /// so for it the same answer is an error.
-async fn unborn(ctx: &Ctx<'_>, error: &str) -> Result<bool, String> {
-    if !ctx.may(Operation::DepositSegment) || !is_unborn_403(error) {
+async fn unborn(ctx: &Ctx<'_>, error: &crate::log_sync::relay::CallError) -> Result<bool, String> {
+    if !ctx.may(Operation::DepositSegment) || !error.is_unborn_403() {
         return Ok(false);
     }
     let creation_stream = format!("{}:{}", ctx.owner_hex, ctx.creation_device_hex);

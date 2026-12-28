@@ -16,6 +16,73 @@ use std::time::Duration;
 /// them for a moment.
 const RETRIES: u32 = 6;
 
+/// An admission call that failed: printable text, HTTP status, and the service answer.
+#[derive(Clone, Debug)]
+pub(in crate::log_sync) struct AdmissionError {
+    pub(in crate::log_sync) message: String,
+    pub(in crate::log_sync) status: Option<u16>,
+    pub(in crate::log_sync) answer: Option<ErrorAnswer>,
+}
+
+impl AdmissionError {
+    pub(in crate::log_sync) fn text(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            status: None,
+            answer: None,
+        }
+    }
+
+    /// True when the admission origin answered a 4xx refusal.
+    pub(in crate::log_sync) fn is_client_refusal(&self) -> bool {
+        self.status
+            .is_some_and(|status| (400..500).contains(&status))
+    }
+
+    pub(in crate::log_sync) fn is_payment(&self) -> bool {
+        self.answer.as_ref().is_some_and(|answer| {
+            answer.code == ErrorCode::PaymentRequired || answer.is_payment_failed()
+        }) || crate::host::cloud_sync::is_payment_refusal(&self.message)
+    }
+
+    pub(in crate::log_sync) fn is_retired(&self) -> bool {
+        self.answer
+            .as_ref()
+            .is_some_and(|answer| answer.code == ErrorCode::Forbidden && answer.field == "retired")
+            || crate::log_sync::personal::is_retired(&self.message)
+    }
+}
+
+impl From<AdmissionError> for String {
+    fn from(error: AdmissionError) -> Self {
+        error.message
+    }
+}
+
+impl From<String> for AdmissionError {
+    fn from(message: String) -> Self {
+        Self::text(message)
+    }
+}
+
+impl From<&str> for AdmissionError {
+    fn from(message: &str) -> Self {
+        Self::text(message)
+    }
+}
+
+impl std::fmt::Display for AdmissionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl PartialEq<&str> for AdmissionError {
+    fn eq(&self, other: &&str) -> bool {
+        self.message == *other
+    }
+}
+
 impl Admission {
     pub(super) fn new(relay: &str, signing_key: SigningKey) -> Result<Self, String> {
         let relay = endpoint(relay)?;
@@ -47,10 +114,10 @@ impl Admission {
         scope: &str,
         payload: &T,
         confirmation: bool,
-    ) -> Result<A, String> {
+    ) -> Result<A, AdmissionError> {
         self.ask(path, scope, payload, confirmation, None)
             .await?
-            .ok_or_else(|| "direct R2 admission gave no answer".into())
+            .ok_or_else(|| AdmissionError::text("direct R2 admission gave no answer"))
     }
 
     /// As [`Self::call`], with `None` for an answer of status `expected`.
@@ -60,7 +127,7 @@ impl Admission {
         scope: &str,
         payload: &T,
         expected: StatusCode,
-    ) -> Result<Option<A>, String> {
+    ) -> Result<Option<A>, AdmissionError> {
         self.ask(path, scope, payload, false, Some(expected)).await
     }
 
@@ -71,22 +138,23 @@ impl Admission {
         payload: &T,
         confirmation: bool,
         expected: Option<StatusCode>,
-    ) -> Result<Option<A>, String> {
-        let raw = serde_json::to_vec(payload).map_err(|_| "cannot encode direct R2 admission")?;
+    ) -> Result<Option<A>, AdmissionError> {
+        let raw = serde_json::to_vec(payload)
+            .map_err(|_| AdmissionError::text("cannot encode direct R2 admission"))?;
         let mut retried = 0;
         loop {
             let (status, body) = self.send(path, scope, &raw, confirmation).await?;
             if status == StatusCode::OK {
                 return serde_json::from_slice(&body)
                     .map(Some)
-                    .map_err(|_| "invalid direct R2 admission answer".into());
+                    .map_err(|_| AdmissionError::text("invalid direct R2 admission answer"));
             }
             let answer = serde_json::from_slice::<ErrorAnswer>(&body).ok();
             if retried == RETRIES || !is_transient(status.as_u16(), answer.as_ref()) {
                 if expected == Some(status) {
                     return Ok(None);
                 }
-                return Err(refused(status, answer.as_ref()));
+                return Err(refused(status, answer));
             }
             tokio::time::sleep(retry_wait(retried)).await;
             retried += 1;
@@ -100,7 +168,7 @@ impl Admission {
         scope: &str,
         raw: &[u8],
         confirmation: bool,
-    ) -> Result<(StatusCode, Vec<u8>), String> {
+    ) -> Result<(StatusCode, Vec<u8>), AdmissionError> {
         let headers = sign_headers(
             &self.signing_key,
             &self.signer,
@@ -124,16 +192,18 @@ impl Admission {
         let mut response = request
             .send()
             .await
-            .map_err(|_| "direct R2 admission unavailable")?;
+            .map_err(|_| AdmissionError::text("direct R2 admission unavailable"))?;
         let status = response.status();
         let mut body = Vec::new();
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|_| "cannot read direct R2 admission reply")?
+            .map_err(|_| AdmissionError::text("cannot read direct R2 admission reply"))?
         {
             if body.len().saturating_add(chunk.len()) > relay_protocol::MAX_ANSWER_BYTES {
-                return Err("direct R2 admission answer exceeded its size limit".into());
+                return Err(AdmissionError::text(
+                    "direct R2 admission answer exceeded its size limit",
+                ));
             }
             body.extend_from_slice(&chunk);
         }
@@ -141,8 +211,8 @@ impl Admission {
     }
 }
 
-fn refused(status: StatusCode, answer: Option<&ErrorAnswer>) -> String {
-    match answer {
+fn refused(status: StatusCode, answer: Option<ErrorAnswer>) -> AdmissionError {
+    let message = match answer.as_ref() {
         Some(answer) if status == StatusCode::FORBIDDEN && answer.is_payment_failed() => {
             crate::cloud::PAYMENT_FAILED_MESSAGE.into()
         }
@@ -158,5 +228,10 @@ fn refused(status: StatusCode, answer: Option<&ErrorAnswer>) -> String {
             )
         }
         _ => format!("direct R2 admission returned HTTP {status}"),
+    };
+    AdmissionError {
+        message,
+        status: Some(status.as_u16()),
+        answer,
     }
 }

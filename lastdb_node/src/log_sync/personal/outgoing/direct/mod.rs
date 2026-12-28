@@ -40,7 +40,7 @@ impl DirectUpload<'_> {
         &self,
         ctx: &Ctx<'_>,
         cursor: BundleCursor,
-    ) -> Result<BundleWrite, String> {
+    ) -> Result<BundleWrite, crate::log_sync::direct_r2::AdmissionError> {
         let local = position(ctx).await?;
         let Some(prepared) = stage_next(
             ctx,
@@ -94,7 +94,7 @@ impl DirectUpload<'_> {
             bundle_index: cursor.next_bundle_index,
         };
         // Pending and clone-conflict preserve the outbox; only a receipt advances local state.
-        match self.writer.put_bundle(target, &prepared).await? {
+        match self.writer.put_bundle_checked(target, &prepared).await? {
             WriteOutcome::Committed(_) => {}
             WriteOutcome::Pending => return Ok(BundleWrite::Pending),
             WriteOutcome::CloneConflict => return Ok(BundleWrite::CloneConflict),

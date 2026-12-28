@@ -182,15 +182,15 @@ pub(super) fn chain_head(head: &ReplayStreamHead) -> Result<StreamHead, String> 
 }
 
 pub(super) fn is_retired(error: &str) -> bool {
-    refusal_403(error).is_some_and(|body| body.field == "retired")
+    forbidden_answer(error).is_some_and(|body| body.field == "retired")
 }
 
 pub(in crate::log_sync) fn is_unborn_403(error: &str) -> bool {
-    refusal_403(error).is_some_and(|body| body.field != "retired")
+    forbidden_answer(error).is_some_and(|body| body.field != "retired")
 }
 
-fn refusal_403(error: &str) -> Option<relay_protocol::ErrorAnswer> {
-    if !error.contains("HTTP 403") || is_payment_refusal(error) {
+fn forbidden_answer(error: &str) -> Option<relay_protocol::ErrorAnswer> {
+    if is_payment_refusal(error) {
         return None;
     }
     error
@@ -214,12 +214,36 @@ pub(super) fn normalize_error(error: &str) -> String {
         crate::cloud::PAYMENT_FAILED_MESSAGE.to_owned()
     } else if is_payment_refusal(error) {
         crate::cloud::PAYMENT_REQUIRED_MESSAGE.to_owned()
-    } else if is_retired(error) {
+    } else if retired_answer(error) {
         "This cloud database was retired. Local data remains, but this ID cannot sync again."
             .to_owned()
     } else {
         error.to_owned()
     }
+}
+
+pub(super) fn normalize_call(error: &crate::log_sync::relay::CallError) -> String {
+    if error.is_payment() {
+        if error.message.contains(crate::cloud::PAYMENT_FAILED_MESSAGE) {
+            crate::cloud::PAYMENT_FAILED_MESSAGE.to_owned()
+        } else {
+            crate::cloud::PAYMENT_REQUIRED_MESSAGE.to_owned()
+        }
+    } else if error.is_retired() {
+        "This cloud database was retired. Local data remains, but this ID cannot sync again."
+            .to_owned()
+    } else {
+        error.message.clone()
+    }
+}
+
+fn retired_answer(error: &str) -> bool {
+    error
+        .find('{')
+        .and_then(|at| serde_json::from_str::<relay_protocol::ErrorAnswer>(&error[at..]).ok())
+        .is_some_and(|body| {
+            body.code == relay_protocol::ErrorCode::Forbidden && body.field == "retired"
+        })
 }
 
 /// The same mark a running daemon leaves before it re-execs. The embedded

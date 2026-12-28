@@ -32,9 +32,7 @@ pub(super) async fn fetch(
         record.transfer_bytes.as_ref(),
         record.manifest_bytes,
     ) else {
-        return Err(ReadFailure::Other(
-            "a chunked transfer lacks its transfer digests".into(),
-        ));
+        return Err("a chunked transfer lacks its transfer digests".into());
     };
     if digests.len() != map.chunks.len()
         || sizes.len() != map.chunks.len()
@@ -72,7 +70,7 @@ pub(super) async fn fetch(
                 &manifest_dest,
             )
             .await
-            .map_err(ReadFailure::Other)?;
+            .map_err(ReadFailure::from)?;
         for (digest, &bytes) in digests.iter().zip(sizes.iter()) {
             let dest = chunks.join(digest);
             if resume_ok(&dest, digest, bytes) {
@@ -82,12 +80,10 @@ pub(super) async fn fetch(
             client
                 .blob_get(&ctx.database_id, digest, bytes, &dest)
                 .await
-                .map_err(ReadFailure::Other)?;
+                .map_err(ReadFailure::from)?;
             if !resume_ok(&dest, digest, bytes) {
                 let _ = std::fs::remove_file(&dest);
-                return Err(ReadFailure::Other(
-                    "a fetched chunk envelope does not match its digest".into(),
-                ));
+                return Err("a fetched chunk envelope does not match its digest".into());
             }
         }
     }
@@ -107,19 +103,17 @@ fn copy_spooled(
         .map_err(|error| format!("cannot copy the file of a spool entry: {error}"))?;
     let parent = held
         .parent()
-        .ok_or_else(|| ReadFailure::Other("a spool file has no parent directory".into()))?;
+        .ok_or_else(|| ReadFailure::from("a spool file has no parent directory"))?;
     let stem = held
         .file_stem()
         .and_then(|s| s.to_str())
-        .ok_or_else(|| ReadFailure::Other("a spool file name is invalid".into()))?;
+        .ok_or_else(|| ReadFailure::from("a spool file name is invalid"))?;
     for (index, (digest, &bytes)) in digests.iter().zip(sizes.iter()).enumerate() {
         let src = parent.join(format!("{stem}.c{index:04}.bin"));
         let sealed =
             std::fs::read(&src).map_err(|error| format!("cannot read a spool chunk: {error}"))?;
         if sealed.len() as u64 != bytes || hex_sha(&sealed) != *digest {
-            return Err(ReadFailure::Other(
-                "a spool chunk envelope does not match its entry".into(),
-            ));
+            return Err("a spool chunk envelope does not match its entry".into());
         }
         disk::write_private(&incoming.join(digest), &sealed)
             .map_err(|error| format!("cannot copy a spool chunk: {error}"))?;

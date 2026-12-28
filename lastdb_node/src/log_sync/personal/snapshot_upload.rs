@@ -15,8 +15,8 @@ use super::snapshot_pending::Prepared;
 use super::snapshot_state::Last;
 use super::Ctx;
 use crate::host::cloud_sync::SnapshotState;
-use crate::log_sync::blob_transfer::SIZE_REFUSED;
-use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
+use crate::log_sync::blob_transfer::{is_quota_bytes, SIZE_REFUSED};
+use crate::log_sync::relay::{CallError, RelayClient, StreamHead as RelayStream};
 
 /// Starts the error of a snapshot that cannot be published until the relay takes larger files.
 pub(super) const TOO_LARGE: &str = "snapshot cannot be published";
@@ -65,11 +65,8 @@ pub(super) async fn check_unchanged(
 }
 
 /// True when `log/append` definitively refused the entry without storing it.
-pub(super) fn definitive_append_rejection(error: &str) -> bool {
-    error.contains("HTTP 400")
-        || error.contains("HTTP 403")
-        || error.contains("HTTP 409")
-        || (error.contains("HTTP 429") && error.contains("quota.bytes"))
+pub(super) fn definitive_append_rejection(error: &CallError) -> bool {
+    matches!(error.status, Some(400 | 403 | 409)) || is_quota_bytes(error)
 }
 
 /// The relay takes a blob only for a database whose creation it holds.

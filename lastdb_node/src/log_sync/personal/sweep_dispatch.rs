@@ -40,6 +40,7 @@ async fn call(ctx: &Ctx<'_>, client: &RelayClient, cleanup: Step) -> Result<Answ
             cleanup,
         })
         .await
+        .map_err(String::from)
 }
 
 async fn recover(ctx: &Ctx<'_>, client: &RelayClient) -> Result<BTreeMap<String, String>, String> {

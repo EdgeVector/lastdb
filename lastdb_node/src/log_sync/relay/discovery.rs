@@ -74,7 +74,7 @@ impl RelayClient {
         &self,
         request: &LogStreamsRequest,
         use_discovery: bool,
-    ) -> Result<Vec<StreamHead>, String> {
+    ) -> Result<Vec<StreamHead>, super::CallError> {
         let id = &request.database_id;
         if !use_discovery || !self.hosted_discovery() || request.check().is_err() {
             self.forget_discovery(id);

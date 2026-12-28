@@ -2,11 +2,6 @@
 
 use std::path::PathBuf;
 
-use fold_db::fold_db_core::mutation_manager::{ReplayAttachmentSlots, ReplayStamp};
-use fold_db::schema::types::{Mutation, SchemaError};
-use mutation_log::{DataBody, EntryHeader};
-use relay_protocol::{ErrorAnswer, ErrorCode};
-
 use super::super::apply;
 use super::super::body::{Change, RecordFile};
 use super::super::{files, Ctx};
@@ -14,6 +9,9 @@ use super::gap::{Gap, ReadFailure};
 use super::{Cursor, StreamReader};
 use crate::log_sync::relay::RelayClient;
 use crate::profile::private_fs as disk;
+use fold_db::fold_db_core::mutation_manager::{ReplayAttachmentSlots, ReplayStamp};
+use fold_db::schema::types::{Mutation, SchemaError};
+use mutation_log::{DataBody, EntryHeader};
 
 /// Pre-fetch disposition of a remote direct entry before downloading any record file blob.
 pub(super) enum PreFetch {
@@ -212,7 +210,7 @@ pub(super) async fn fetch(
         // The explicit read checks the encrypted bytes, then the signed plaintext digest.
         if !cursor.checked.contains(&(sha256.clone(), bytes)) {
             if let Err(error) = client
-                .check_attachment(&ctx.database_id, &sha256, bytes)
+                .check_attachment_checked(&ctx.database_id, &sha256, bytes)
                 .await
             {
                 return classify_fetch_error(ctx, client, cursor, header, error).await;
@@ -222,7 +220,7 @@ pub(super) async fn fetch(
         return Ok(FetchedFile::Ready(None));
     }
     match client
-        .blob_get(
+        .blob_get_checked(
             &ctx.database_id,
             &sha256,
             marker.size_bytes + files::ENVELOPE_OVERHEAD,
@@ -240,16 +238,20 @@ async fn classify_fetch_error(
     client: &RelayClient,
     cursor: &Cursor,
     header: &EntryHeader,
-    error: String,
+    error: crate::log_sync::blob_transfer::BlobFetchError,
 ) -> Result<FetchedFile, ReadFailure> {
     let owner = header.signer == ctx.owner_key();
-    if !owner && error.starts_with("blob.get size differs from its entry") {
+    if !owner
+        && error
+            .message()
+            .starts_with("blob.get size differs from its entry")
+    {
         return Ok(FetchedFile::InvalidEntry(
             "a member's record file size does not match its entry",
         ));
     }
-    if !is_missing_blob_404(&error) {
-        return Err(ReadFailure::Other(error));
+    if !error.is_not_found() {
+        return Err(error.into());
     }
     // The attachment alone cannot establish a gap. Recheck the log at the
     // entry being applied, not the reader's position after a buffered page.
@@ -269,20 +271,10 @@ async fn classify_fetch_error(
         return Err(ReadFailure::Missing(Gap::from_read(&probe, missing)?));
     }
     if owner {
-        return Err(ReadFailure::Other(error));
+        return Err(error.into());
     }
     // A live member entry can still be waiting on upload repair.
     Ok(FetchedFile::MissingBlob)
-}
-
-fn is_missing_blob_404(error: &str) -> bool {
-    if !error.contains("HTTP 404") {
-        return false;
-    }
-    error
-        .find('{')
-        .and_then(|at| serde_json::from_str::<ErrorAnswer>(&error[at..]).ok())
-        .is_some_and(|body| body.code == ErrorCode::NotFound)
 }
 
 /// Remove any temporary or leftover incoming blob files and `recover-snap-*` directories

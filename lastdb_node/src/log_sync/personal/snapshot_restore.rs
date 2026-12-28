@@ -86,7 +86,7 @@ pub(super) async fn install_newest_snapshot(
     let stream = device::device_id(home)?;
     let client = RelayClient::new(relay_url, signing_key, node_hex.clone(), &stream)?;
     let streams = match client.streams(database_id, &node_hex).await {
-        Err(error) if super::is_unborn_403(&error) => return Ok(None),
+        Err(error) if error.is_unborn_403() => return Ok(None),
         result => result?,
     };
     // The creation stream holds only the creation, so a stream with more entries is not asked for it.

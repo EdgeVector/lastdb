@@ -3,16 +3,14 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use fold_db::fold_db_core::mutation_manager::ReplayStamp;
-use fold_db::record_value::FileMarker;
-use fold_db::schema::types::{FileWrite, Mutation, MutationType};
-use relay_protocol::{ErrorAnswer, ErrorCode};
-
 use super::super::body::RecordFile;
 use super::super::{attachment_links, files, Ctx};
 use super::recover::Candidate;
 use crate::log_sync::relay::RelayClient;
 use crate::profile::private_fs as disk;
+use fold_db::fold_db_core::mutation_manager::ReplayStamp;
+use fold_db::record_value::FileMarker;
+use fold_db::schema::types::{FileWrite, Mutation, MutationType};
 
 pub(super) fn verified_marker(
     file: &RecordFile,
@@ -282,22 +280,22 @@ pub(super) async fn fetch_candidate_blob(
     let named = client.uses_named_files();
     let result = if named {
         client
-            .check_attachment(&ctx.database_id, sha256, bytes)
+            .check_attachment_checked(&ctx.database_id, sha256, bytes)
             .await
     } else {
         client
-            .blob_get(&ctx.database_id, sha256, bytes, &dest)
+            .blob_get_checked(&ctx.database_id, sha256, bytes, &dest)
             .await
     };
     if let Err(error) = result {
         if !named {
             let _ = disk::remove_private(&dest);
         }
-        if cand.snapshot_covered && is_not_found_blob_error(&error) {
+        if cand.snapshot_covered && error.is_not_found() {
             if cand.header.signer != ctx.owner_key() && !snap_mentions_stamp(snap, stamp) {
                 tracing::warn!(
                     target: "lastdbd::log_sync",
-                    %error,
+                    error = %error.message(),
                     "skipping unverified member attachment candidate absent from snapshot"
                 );
                 return Ok(CandidateBlob::InvalidMember);
@@ -307,12 +305,12 @@ pub(super) async fn fetch_candidate_blob(
         if cand.header.signer != ctx.owner_key() && is_permanent_member_blob_error(&error) {
             tracing::warn!(
                 target: "lastdbd::log_sync",
-                %error,
+                error = %error.message(),
                 "skipping invalid member attachment candidate during schema recovery"
             );
             return Ok(CandidateBlob::InvalidMember);
         }
-        return Err(error);
+        return Err(error.into());
     }
     if named {
         attachment_links::defer(
@@ -328,16 +326,9 @@ pub(super) async fn fetch_candidate_blob(
     Ok(CandidateBlob::Ready(Some(dest), true))
 }
 
-fn is_permanent_member_blob_error(error: &str) -> bool {
-    error.starts_with("blob.get size differs from its entry") || is_not_found_blob_error(error)
-}
-
-fn is_not_found_blob_error(error: &str) -> bool {
-    if !error.contains("HTTP 404") {
-        return false;
-    }
+fn is_permanent_member_blob_error(error: &crate::log_sync::blob_transfer::BlobFetchError) -> bool {
     error
-        .find('{')
-        .and_then(|at| serde_json::from_str::<ErrorAnswer>(&error[at..]).ok())
-        .is_some_and(|body| body.code == ErrorCode::NotFound)
+        .message()
+        .starts_with("blob.get size differs from its entry")
+        || error.is_not_found()
 }

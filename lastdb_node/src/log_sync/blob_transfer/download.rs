@@ -14,8 +14,63 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use super::url_guard;
-use crate::log_sync::relay::{LogReadError, RelayClient};
+use crate::log_sync::relay::{CallError, LogReadError, RelayClient};
 use crate::profile::private_fs as disk;
+
+/// A blob fetch that failed: a relay refusal, or a later transfer or local error.
+pub(in crate::log_sync) enum BlobFetchError {
+    Relay(CallError),
+    Other(String),
+}
+
+impl BlobFetchError {
+    pub(in crate::log_sync) fn is_not_found(&self) -> bool {
+        matches!(self, Self::Relay(error) if error.is_not_found())
+    }
+
+    pub(in crate::log_sync) fn message(&self) -> &str {
+        match self {
+            Self::Relay(error) => &error.message,
+            Self::Other(message) => message,
+        }
+    }
+}
+
+impl From<CallError> for BlobFetchError {
+    fn from(error: CallError) -> Self {
+        Self::Relay(error)
+    }
+}
+
+impl From<String> for BlobFetchError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl From<&str> for BlobFetchError {
+    fn from(message: &str) -> Self {
+        Self::Other(message.to_owned())
+    }
+}
+
+impl From<BlobFetchError> for String {
+    fn from(error: BlobFetchError) -> Self {
+        match error {
+            BlobFetchError::Relay(error) => error.message,
+            BlobFetchError::Other(message) => message,
+        }
+    }
+}
+
+impl From<BlobFetchError> for CallError {
+    fn from(error: BlobFetchError) -> Self {
+        match error {
+            BlobFetchError::Relay(error) => error,
+            BlobFetchError::Other(message) => Self::text(message),
+        }
+    }
+}
 
 /// The log segments that download at once, for every read of the process together.
 static SEGMENT_SLOTS: Semaphore = Semaphore::const_new(relay_transfer::SMALL_DOWNLOADS);
@@ -45,6 +100,18 @@ impl RelayClient {
         expect_size: u64,
         dest: &Path,
     ) -> Result<(), String> {
+        self.blob_get_checked(database_id, blob_id, expect_size, dest)
+            .await
+            .map_err(String::from)
+    }
+
+    pub(in crate::log_sync) async fn blob_get_checked(
+        &self,
+        database_id: &str,
+        blob_id: &str,
+        expect_size: u64,
+        dest: &Path,
+    ) -> Result<(), BlobFetchError> {
         let (url, headers) = self
             .presigned_get(database_id, blob_id, expect_size)
             .await?;
@@ -67,11 +134,11 @@ impl RelayClient {
         drop(file);
         if let Err(failed) = fetched {
             cleanup_part(&part).await;
-            return Err(failed.message);
+            return Err(BlobFetchError::Other(failed.message));
         }
         fs::rename(&part, dest)
             .await
-            .map_err(|e| format!("blob file: {e}"))
+            .map_err(|e| BlobFetchError::Other(format!("blob file: {e}")))
     }
 
     /// Fetch a bounded blob into memory via `blob.get`, verifying `expect_size` and `sha256`.
@@ -171,6 +238,17 @@ impl RelayClient {
         blob_id: &str,
         bytes: u64,
     ) -> Result<(), String> {
+        self.check_attachment_checked(database_id, blob_id, bytes)
+            .await
+            .map_err(String::from)
+    }
+
+    pub(in crate::log_sync) async fn check_attachment_checked(
+        &self,
+        database_id: &str,
+        blob_id: &str,
+        bytes: u64,
+    ) -> Result<(), BlobFetchError> {
         self.presigned_get(database_id, blob_id, bytes)
             .await
             .map(|_| ())
@@ -181,9 +259,9 @@ impl RelayClient {
         database_id: &str,
         blob_id: &str,
         expect_size: u64,
-    ) -> Result<(String, Vec<(HeaderName, HeaderValue)>), String> {
+    ) -> Result<(String, Vec<(HeaderName, HeaderValue)>), BlobFetchError> {
         mutation_log::Hex32::from_hex(blob_id)
-            .map_err(|_| "blob digest is not 64 lowercase hex characters".to_owned())?;
+            .map_err(|_| "blob digest is not 64 lowercase hex characters")?;
         let request = BlobGetRequest {
             database_id: database_id.to_owned(),
             blob_id: blob_id.to_owned(),
@@ -192,9 +270,9 @@ impl RelayClient {
         url_guard::validate_presigned_url(&self.base, &meta.url)?;
         let headers = url_guard::presigned_headers(&meta.headers, false)?;
         if meta.blob_id != blob_id || meta.bytes != expect_size {
-            return Err(format!(
+            return Err(BlobFetchError::Other(format!(
                 "blob.get size differs from its entry for {blob_id}"
-            ));
+            )));
         }
         Ok((meta.url, headers))
     }

@@ -47,7 +47,7 @@ impl DirectWriter {
         revision: u64,
         manifest_id: &str,
         targets: Vec<WriteTarget>,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, super::AdmissionError> {
         let request = CloudLogDrop {
             owner_locator: self.owner_locator.clone(),
             database_id: database.to_owned(),
@@ -72,7 +72,7 @@ impl DirectWriter {
         &self,
         database: &str,
         after: Option<String>,
-    ) -> Result<Option<CloudLogListed>, String> {
+    ) -> Result<Option<CloudLogListed>, super::AdmissionError> {
         let request = CloudLogList {
             owner_locator: self.owner_locator.clone(),
             database_id: database.to_owned(),

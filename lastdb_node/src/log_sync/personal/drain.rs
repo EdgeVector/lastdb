@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::database::held_creation;
-use super::{catch_up, engine, hold, incoming, is_unborn_403, normalize_error, turn};
+use super::{catch_up, engine, hold, incoming, normalize_error, turn};
 use super::{Ctx, SyncDatabase};
 use crate::host::databases::Database;
 use crate::host::Host;
@@ -48,8 +48,8 @@ pub(in crate::log_sync) async fn drain(
     let applied = match incoming::receive(&ctx, client, false).await {
         Ok((_, Ok(applied))) => applied,
         // A relay that never heard of an empty database has nothing to give.
-        Ok((_, Err(error))) | Err(error) if wrote == 0 && is_unborn_403(&error) => return Ok(()),
-        Ok((_, Err(error))) | Err(error) => return Err(normalize_error(&error)),
+        Err(error) if wrote == 0 && error.is_unborn_403() => return Ok(()),
+        Ok((_, Err(error))) | Err(error) => return Err(normalize_error(&error.message)),
     };
     if !applied.settled() || !hold::held(&ctx).await?.is_empty() {
         return Err(UNREAD.into());

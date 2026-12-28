@@ -26,7 +26,7 @@ use super::super::snapshot_entry::SnapshotStream;
 use super::super::snapshot_manifest as manifest;
 use super::super::snapshot_restore::install_database_snapshot;
 use super::super::snapshot_state::file_of;
-use super::super::{engine, is_unborn_403, member_creation};
+use super::super::{engine, member_creation};
 use super::mark::{read_mark, waits, write_mark, Mark, MARK};
 use crate::host::databases::Entry;
 use crate::host::Host;
@@ -74,7 +74,7 @@ pub(in crate::log_sync) async fn prepare(
         });
     }
     let streams = match client.streams(database_id, owner).await {
-        Err(error) if is_unborn_403(&error) => return Ok(Asked::Waits(NO_GRANT.to_owned())),
+        Err(error) if error.is_unborn_403() => return Ok(Asked::Waits(NO_GRANT.to_owned())),
         streams => streams?,
     };
     let Some((_, creation)) =
@@ -151,7 +151,12 @@ pub(in crate::log_sync) fn keep_unfinished(
 ) -> Result<(), String> {
     if read_mark(&host.home, database_id)?.is_none() {
         write_mark(host, database_id, &Mark::Applying { through: 0 })?;
-        waits(host, database_id, 0, cause);
+        waits(
+            host,
+            database_id,
+            0,
+            &crate::log_sync::relay::CallError::text(cause),
+        );
     }
     Ok(())
 }

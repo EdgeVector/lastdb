@@ -11,7 +11,7 @@ use super::super::snapshot_restore::SnapshotBase;
 use super::super::snapshot_state::file_of;
 use crate::host::cloud_sync::CatchUpStatus;
 use crate::host::Host;
-use crate::log_sync::relay::not_reached;
+use crate::log_sync::relay::{not_reached, CallError};
 use crate::profile::private_fs as disk;
 use lastdb_api::StatusCatchUpPhase;
 
@@ -224,11 +224,11 @@ pub(super) fn show(host: &Host, database_id: &str, mark: &Mark) {
 
 /// Adoption of an installed snapshot failed while `Mark::Replacing` remains on disk.
 /// Record the cause in `/api/v2/status` without overwriting the preserved mark.
-pub(super) fn replacing_failed(host: &Host, database_id: &str, error: &str) {
+pub(super) fn replacing_failed(host: &Host, database_id: &str, error: &CallError) {
     let status = CatchUpStatus {
         phase: StatusCatchUpPhase::Replacing,
         own_through: None,
-        cause: Some(error.to_owned()),
+        cause: Some(error.message.clone()),
         relay_reached: Some(!not_reached(error)),
     };
     host.cloud_sync.record_catch_up(database_id, Some(status));
@@ -237,11 +237,11 @@ pub(super) fn replacing_failed(host: &Host, database_id: &str, error: &str) {
 /// The store holds the snapshot, and the read of this device's own entries through `through`
 /// ended with `error`. The node serves the store without them, and `/api/v2/status` says so, and
 /// whether the relay was reached.
-pub(super) fn waits(host: &Host, database_id: &str, through: u64, error: &str) {
+pub(super) fn waits(host: &Host, database_id: &str, through: u64, error: &CallError) {
     let status = CatchUpStatus {
         phase: StatusCatchUpPhase::Applying,
         own_through: Some(through),
-        cause: Some(error.to_owned()),
+        cause: Some(error.message.clone()),
         relay_reached: Some(!not_reached(error)),
     };
     host.cloud_sync.record_catch_up(database_id, Some(status));

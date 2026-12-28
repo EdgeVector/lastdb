@@ -344,10 +344,10 @@ pub(super) fn clear_if_drained(
 }
 
 /// Map a relay append refusal into a snapshot error that leaves the prior cut intact.
-pub(super) fn append_refusal(error: &str) -> Option<&'static str> {
-    if error.contains("HTTP 429") && error.contains("quota.bytes") {
+pub(super) fn append_refusal(error: &CallError) -> Option<&'static str> {
+    if is_quota_bytes(error) {
         Some(ACCOUNT_FULL)
-    } else if error.contains("HTTP 409") && error.contains("snapshot.staging") {
+    } else if is_staging_conflict(error) {
         Some(STAGING_BUSY)
     } else {
         None

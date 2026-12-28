@@ -36,7 +36,7 @@ pub(super) async fn send_batch(
     entries: &[SignedEntry],
     files: &[UploadFile<'_>],
     transport: Transport,
-) -> Result<HashSet<String>, String> {
+) -> Result<HashSet<String>, CallError> {
     let known_head = match transport {
         Transport::Inline => client.known_own_head(database_id).unwrap_or(0),
         Transport::SegmentAfter(head) => head,
@@ -206,20 +206,20 @@ async fn append_inline(
     entries: &[SignedEntry],
     fresh_files: &[UploadFile<'_>],
     repair_files: &[UploadFile<'_>],
-) -> Result<(), String> {
+) -> Result<(), CallError> {
     let mut tried = 0;
     loop {
         tried += 1;
         match client.append_checked(database_id, entries).await {
-            Ok(counts) => return expect_all(counts, entries.len()),
+            Ok(counts) => return expect_all(counts, entries.len()).map_err(CallError::from),
             Err(error) if tried < 2 && is_missing_entry_file(&error) => {
                 if fresh_files.is_empty() && repair_files.is_empty() {
-                    return Err(error.message);
+                    return Err(error);
                 }
                 put_files(client, database_id, fresh_files).await?;
                 put_files(client, database_id, repair_files).await?;
             }
-            Err(error) => return Err(error.message),
+            Err(error) => return Err(error),
         }
     }
 }
@@ -266,7 +266,7 @@ async fn send_segments(
     client: &RelayClient,
     entries: &[&SignedEntry],
     files: &[UploadFile<'_>],
-) -> Result<(), String> {
+) -> Result<(), CallError> {
     if !client.uses_hosted_log_put() {
         return send_segment(database_id, client, entries, files).await;
     }
@@ -313,7 +313,7 @@ async fn send_segment(
     client: &RelayClient,
     entries: &[&SignedEntry],
     files: &[UploadFile<'_>],
-) -> Result<(), String> {
+) -> Result<(), CallError> {
     if entries.is_empty() {
         return Ok(());
     }
@@ -340,12 +340,12 @@ async fn send_segment(
             Err(error) if tried < 2 && is_missing_entry_file(&error) => {
                 let referenced = segment_files(entries, files);
                 if referenced.is_empty() {
-                    return Err(error.message);
+                    return Err(error);
                 }
                 put_files(client, database_id, &referenced).await?;
             }
             Err(error) if tried < 2 && error.status == Some(404) => {}
-            Err(error) => return Err(error.message),
+            Err(error) => return Err(error),
         }
     }
 }

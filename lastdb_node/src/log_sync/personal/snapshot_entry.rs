@@ -322,7 +322,7 @@ pub(super) async fn append_snapshot(
     let entry = sign(ctx, head, manifest, through)?;
     super::snapshot_state::mark_unverified(ctx)?;
     let stored = match client
-        .append(&ctx.database_id, std::slice::from_ref(&entry))
+        .append_checked(&ctx.database_id, std::slice::from_ref(&entry))
         .await
     {
         Ok(stored) => stored,
@@ -333,7 +333,7 @@ pub(super) async fn append_snapshot(
             if let Some(message) = super::snapshot_staging::append_refusal(&error) {
                 return Err(message.into());
             }
-            return Err(error);
+            return Err(error.into());
         }
     };
     if stored.0 + stored.1 != 1 {

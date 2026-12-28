@@ -235,6 +235,14 @@ impl DevDriver {
     /// Surfaces transport, verification, and pending-confirmation stops. Local staged work stays.
     /// A clone collision returns [`DevStep::clone_conflict`] with the journal preserved.
     pub async fn step(&mut self, host: &Host, wake: bool) -> Result<DevStep, String> {
+        self.step_checked(host, wake).await.map_err(String::from)
+    }
+
+    pub(in crate::log_sync::direct_r2) async fn step_checked(
+        &mut self,
+        host: &Host,
+        wake: bool,
+    ) -> Result<DevStep, super::AdmissionError> {
         if wake {
             self.wake_foreground();
         }
@@ -247,7 +255,7 @@ impl DevDriver {
         let refresh = self.foreground || pending.is_some() || due_metadata;
         if let Some(pending) = pending {
             pending
-                .publish(&self.paths.metadata_journal, &self.write)
+                .publish_checked(&self.paths.metadata_journal, &self.write)
                 .await?;
         }
         // An authenticated empty baseline is ordinary idle state, not a known gap.
@@ -293,10 +301,10 @@ impl DevDriver {
             Some(UnsettledWrite::Pending) => {
                 Err("direct R2 upload not yet confirmed; retry the same staged file".into())
             }
-            None => {
-                self.complete_due(host, due.results, due.moderate_wait, refresh)
-                    .await
-            }
+            None => self
+                .complete_due(host, due.results, due.moderate_wait, refresh)
+                .await
+                .map_err(super::AdmissionError::from),
         }
     }
 

@@ -59,6 +59,7 @@ pub use outbox::{PendingBundle, PreparedBundle};
 pub use read::{DirectRead, Downloaded, Fetch};
 pub(in crate::log_sync) use registration::Registration;
 pub use supervisor::DevSupervisor;
+pub(in crate::log_sync) use write::AdmissionError;
 pub use write::{DirectWriter, WriteOutcome};
 
 #[cfg(feature = "embedded")]

@@ -186,7 +186,7 @@ impl Publication<'_> {
                 if matches!(self.reached(pending.revision).await, Ok(true)) {
                     self.retire(announcement)
                 } else {
-                    Err(error)
+                    Err(error.into())
                 }
             }
         }

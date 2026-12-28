@@ -16,6 +16,7 @@ mod staging_header;
 mod sweep;
 mod url_guard;
 
+pub(in crate::log_sync) use download::BlobFetchError;
 pub(super) use relay_transfer::describe;
 pub(in crate::log_sync) use staging_header::{
     is_mark_route_missing, is_quota_bytes, is_staging_conflict, staging_enabled,
