@@ -30,7 +30,6 @@ const MAX_IN_MEMORY_FILE: u64 = 128 * 1024 * 1024;
 const FILES_AT_ONCE: usize = 16;
 const SEALED_OVERHEAD_ALLOWANCE: usize = 64;
 const NONCE: &str = "lastdb/direct-snapshot-file-nonce/v1";
-const NONCE_BYTES: usize = 12;
 
 fn max_bytes(file: &SnapshotFileEntry) -> Result<usize, String> {
     if file.bytes > MAX_IN_MEMORY_FILE {
@@ -116,9 +115,8 @@ impl SnapshotScope<'_> {
         let key = db_key(self.seed, id)?;
         let path = self.file_path(id, generation, &key, file)?;
         let bound = derive(&*key, NONCE, path.as_str().as_bytes());
-        let mut nonce = [0; NONCE_BYTES];
-        nonce.copy_from_slice(&bound[..NONCE_BYTES]);
-        let sealed = seal_object(&path, &key, plain, nonce).map_err(|error| error.to_string())?;
+        let nonce = bound.first_chunk().ok_or("short nonce")?;
+        let sealed = seal_object(&path, &key, plain, *nonce).map_err(|error| error.to_string())?;
         Ok((path, sealed))
     }
 
