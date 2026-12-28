@@ -56,6 +56,12 @@ fn fresh_log_sync(path: &Path) -> bool {
 }
 
 /// Whether this build and environment automatically select Direct Sync for this home.
+///
+/// Fresh homes with no credentials, and fresh homes with a verified enrolled
+/// `CloudConnection` for this environment, may auto-mark. A credentials-only
+/// recovery home (`connection: None`, Cloud Sync off) stays on the classic
+/// relay: marking it would fail the same connection check that startup
+/// validation runs after writing `direct-r2-home.json`.
 #[must_use]
 pub fn eligible(home: &Path) -> bool {
     // The selected environment offers Direct Sync by having a read origin. A plain-HTTP API
@@ -70,11 +76,14 @@ pub fn eligible(home: &Path) -> bool {
     {
         return false;
     }
-    match crate::cloud::load_saved_credentials(home) {
+    match crate::cloud::load_verified_cloud_credentials(home) {
         Ok(None) => true,
-        Ok(Some(saved)) => {
-            crate::profile::endpoints::environment_for_cloud_api_url(&saved.api_url)
-                == Some(environment)
+        Ok(Some(creds)) => {
+            // Same enrollment gate as `startup::connection`: API URL alone is not enough.
+            creds.env == environment
+                && creds.connection.is_some()
+                && creds.expected_account_id.is_some()
+                && creds.api_url.starts_with("https://")
         }
         Err(_) => false,
     }
