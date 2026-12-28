@@ -210,6 +210,10 @@ pub struct CloudLogPut {
     /// Owner-signed grant the relay indexes without decrypting the uploaded object.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_registration: Option<GrantRegistration>,
+    /// With the evidence of a snapshot: the count of drops ([`super::CloudLogListed::drops`])
+    /// before its files went up. The service refuses the snapshot when another drop came since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drops: Option<u64>,
 }
 
 impl CloudLogPut {

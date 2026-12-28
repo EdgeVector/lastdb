@@ -181,6 +181,7 @@ impl DirectWriter {
             bytes: begin.bytes,
             blob_id: begin.blob_id.clone(),
             grant_registration: begin.grant_registration.clone(),
+            drops: None,
         };
         put.validate(scope)?;
         match self.call(CLOUD_LOG_PUT_PATH, scope, &put).await? {
