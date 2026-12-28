@@ -2,9 +2,9 @@
 
 use super::compaction::tail;
 use super::manifest::{Manifest, RunFile};
-use super::{invalid, open_nofollow, sweep_runs, unpoison, write_private_file, RunHome};
+use super::{invalid, open_nofollow, unpoison, write_private_file, RunHome};
 use crate::disk_run::codec::corrupt;
-use crate::disk_run::{Found, MergeIter, RunRange, RunReader};
+use crate::disk_run::{Found, MergeIter, RunRange, RunReader, RUN_SUFFIX};
 use crate::durability::sync_directory;
 use crate::frame::{decode_frame, encode_frame};
 use crate::space::SpacePolicy;
@@ -15,7 +15,7 @@ use std::fs;
 use std::io::Read;
 use std::ops::Bound;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 use uuid::Uuid;
@@ -330,4 +330,32 @@ fn count_merged_keys(
     })()
     .is_ok();
     (complete, merged)
+}
+
+/// Remove run files that `keep` does not name, and unfinished ones.
+pub(super) fn sweep_runs(runs: &Path, keep: &HashSet<Uuid>, cap: usize) -> Result<u64> {
+    let mut removed = 0;
+    for (idx, entry) in fs::read_dir(runs)?.enumerate() {
+        if idx >= cap {
+            return Err(Error::WriteCapacity(
+                "cleanup run-directory entry bound exceeded".into(),
+            ));
+        }
+        let entry = entry?;
+        let name = entry.file_name();
+        let text = name.to_string_lossy();
+        let orphan = text
+            .strip_suffix(RUN_SUFFIX)
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .is_some_and(|id| !keep.contains(&id))
+            || (text.starts_with('.') && text.ends_with(".tmp"));
+        if orphan {
+            match fs::remove_file(entry.path()) {
+                Ok(()) => removed += 1,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+    Ok(removed)
 }
