@@ -8,7 +8,6 @@ use cloud_log_storage::{
     StreamRegistry,
 };
 use fold_db::fold_db_core::FoldDB;
-use fold_db::storage::disk_backup::accepted::OwnStream;
 use futures::{stream, StreamExt, TryStreamExt};
 use mutation_log::{DatabaseId, NodeKey, SignedEntry};
 use relay_protocol::MANIFEST_LIMIT;
@@ -159,7 +158,6 @@ pub(in crate::log_sync) async fn continued(
 
 /// Make a staged store this node's own: check that its content is what the owner signed,
 /// remove the rows of the device that took the snapshot, and move the local clock past it.
-/// `own` is the stream this device goes on with, when it has one.
 /// Call it once, before the store serves a request.
 ///
 /// # Errors
@@ -169,7 +167,6 @@ pub(in crate::log_sync) async fn adopt(
     database_id: &str,
     owner: NodeKey,
     selected: &SelectedSnapshot,
-    own: Option<OwnStream>,
 ) -> Result<SignedEntry, String> {
     let creation = staged_creation(store, database_id, owner, &selected.latest.creation_id).await?;
     let runtime = store.db_ops().native_runtime();
@@ -182,10 +179,9 @@ pub(in crate::log_sync) async fn adopt(
         .map(|position| position.time)
         .max()
         .unwrap_or(0)
-        .max(creation.header().time_ms)
-        .max(own.as_ref().map_or(0, |own| own.head.time));
+        .max(creation.header().time_ms);
     runtime
-        .adopt_restored_snapshot(own)
+        .adopt_restored_snapshot(None)
         .await
         .map_err(|error| error.to_string())?;
     store

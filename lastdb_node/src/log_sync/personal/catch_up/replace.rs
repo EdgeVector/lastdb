@@ -66,18 +66,8 @@ pub(super) async fn adopt_and_apply(
         return Ok(());
     };
     let through = own.head.seq;
-    restore_rows(ctx, own.mine).await?;
-    write_mark(host, id, &Mark::Applying { through })?;
-    let _ = manifest::remove_tree(&file_of(home, id, KEPT));
-    finish(ctx, client, through).await
-}
-
-/// Put the kept rows of this device's own proposals and grant operations in the store again.
-pub(super) async fn restore_rows(
-    ctx: &Ctx<'_>,
-    mine: Vec<(String, Vec<u8>)>,
-) -> Result<(), String> {
-    let rows: Vec<LogRow> = mine
+    let rows: Vec<LogRow> = own
+        .mine
         .into_iter()
         .filter(|(key, _)| {
             key.starts_with("share/mine/")
@@ -97,7 +87,9 @@ pub(super) async fn restore_rows(
                 format!("kept proposal and grant operation rows could not be restored: {error}")
             })?;
     }
-    Ok(())
+    write_mark(host, id, &Mark::Applying { through })?;
+    let _ = manifest::remove_tree(&file_of(home, id, KEPT));
+    finish(ctx, client, through).await
 }
 
 /// Pull remote streams once after snapshot adoption or non-snapshot join, updating download

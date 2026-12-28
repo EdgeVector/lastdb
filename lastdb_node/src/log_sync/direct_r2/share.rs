@@ -5,6 +5,7 @@ use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
+use cloud_log_storage::OwnedDatabase;
 use fold_db::storage::disk_pack::LAYOUT_FILE;
 
 use super::reader::snapshot;
@@ -12,11 +13,10 @@ use super::{paths, public, read_origin, DirectRead, OwnerProgress};
 use crate::host::databases::Entry;
 use crate::host::owned::ReadKey;
 use crate::host::Host;
-use crate::log_sync::personal::direct_snapshot::{staged_creation, SelectedSnapshot};
-use crate::log_sync::personal::{direct_change, turn_lock, Ctx, SyncDatabase};
+use crate::log_sync::personal::direct_snapshot::{files, staged_creation, SelectedSnapshot};
+use crate::log_sync::personal::{turn_lock, Ctx, SyncDatabase};
 use crate::log_sync::waiting::Waited;
 
-mod change;
 mod link;
 
 pub(in crate::log_sync) use link::{is_given_direct_r2, DirectLink};
@@ -31,15 +31,7 @@ enum Stop {
     Failed(String),
 }
 
-/// The entry of a received database that a turn has to open first: it waits, or it still
-/// holds what came through the relay log.
-pub(in crate::log_sync) fn to_open(host: &Host, id: &str) -> Option<Entry> {
-    host.databases
-        .waiting_entry(id)
-        .or_else(|| change::due(host, id))
-}
-
-/// Open one received database that [`to_open`] names, or return `None` when its files are not in R2.
+/// Open one waiting received database, or return `None` when its files are not in R2.
 pub(in crate::log_sync) async fn open_waiting(host: &Host, entry: &Entry) -> Option<Waited> {
     let id = entry.id.as_str();
     if !matches!(host.owned.row_of(id)?.read_key, ReadKey::Given { .. })
@@ -86,13 +78,10 @@ async fn open(host: &Host, entry: &Entry, link: &DirectLink) -> Result<(), Stop>
         .and_then(|origin| DirectRead::new(&origin))
         .map_err(Stop::Waits)?;
     // The journal is written after the adoption, so a store without it never served a request.
-    let whole = entry.folder.join(LAYOUT_FILE).exists()
-        && journal.exists()
-        && !direct_change::has_begun(host, id).map_err(Stop::Failed)?;
-    let staged = if whole {
+    let staged = if entry.folder.join(LAYOUT_FILE).exists() && journal.exists() {
         None
     } else {
-        Some(Box::pin(change::prepare(host, entry, link, &read)).await?)
+        Some(stage(link, &read, entry).await.map_err(Stop::Waits)?)
     };
     host.databases.hold(id);
     let installed = if staged.is_some() {
@@ -112,10 +101,44 @@ async fn open(host: &Host, entry: &Entry, link: &DirectLink) -> Result<(), Stop>
     if let Some(database) = host.databases.evict_held(id, cause.clone()) {
         let _ = database.store.shutdown().await;
     }
-    if let Stop::Waits(cause) = &stop {
-        host.databases.wait(entry.clone(), cause);
+    match &stop {
+        Stop::Waits(cause) => host.databases.wait(entry.clone(), cause),
+        Stop::Failed(_) if staged.is_some() => {
+            let _ = std::fs::remove_dir_all(&entry.folder);
+        }
+        Stop::Failed(_) => {}
     }
     Err(stop)
+}
+
+/// Download the newest snapshot into the folder of the database. A failed download leaves
+/// no partial store, so a later turn can start again.
+async fn stage(
+    link: &DirectLink,
+    read: &DirectRead,
+    entry: &Entry,
+) -> Result<SelectedSnapshot, String> {
+    let (selected, _) = snapshot::select(&link.source(read), &link.database_id, &link.owner)
+        .await?
+        .ok_or(NO_SNAPSHOT)?;
+    if entry.folder.join(LAYOUT_FILE).exists() {
+        std::fs::remove_dir_all(&entry.folder)
+            .map_err(|_| "cannot remove an unfinished direct R2 download")?;
+    }
+    let database = OwnedDatabase {
+        database_id: link.database_id.clone(),
+        creation_id: selected.latest.creation_id.clone(),
+    };
+    files::stage_with_key(
+        read,
+        &link.locator,
+        &link.content_key,
+        &database,
+        &selected,
+        &entry.folder,
+    )
+    .await?;
+    Ok(selected)
 }
 
 async fn finish(
@@ -131,8 +154,7 @@ async fn finish(
         .get(id)
         .ok_or_else(|| Stop::Failed("its store is not open on this node".into()))?;
     if let Some(selected) = staged {
-        let own = direct_change::kept(host, id).map_err(Stop::Failed)?;
-        let creation = snapshot::adopt(&database.store, id, link.owner_node(), selected, own)
+        let creation = snapshot::adopt(&database.store, id, link.owner_node(), selected)
             .await
             .map_err(Stop::Failed)?;
         if let Some(author) = crate::database_author::of(&host.home, id) {
@@ -143,11 +165,6 @@ async fn finish(
         snapshot::progress(&selected.roster, &selected.manifest.cursors)
             .persist(journal)
             .map_err(Stop::Failed)?;
-        let ctx = Ctx {
-            host,
-            target: Arc::new(SyncDatabase::of(host, &database, creation).map_err(Stop::Failed)?),
-        };
-        direct_change::adopted(&ctx).await.map_err(Stop::Failed)?;
     }
     let mut progress = OwnerProgress::load(journal).map_err(Stop::Failed)?;
     let creation = staged_creation(
@@ -158,8 +175,8 @@ async fn finish(
     )
     .await
     .map_err(Stop::Failed)?;
-    // An enrolled home reads on in its own turns. Any other node opens the database once the
-    // entries it read let it read.
+    // A member of an enrolled home reads on in its own turns. Any other node opens
+    // the database once the entries it read let it read.
     if host.direct_r2 && !super::auto::unenrolled(&host.home) {
         return Ok(());
     }

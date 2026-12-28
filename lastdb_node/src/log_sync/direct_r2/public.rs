@@ -7,8 +7,8 @@
 
 mod turn;
 
+pub(in crate::log_sync) use turn::step;
 pub(super) use turn::{catch_up_until_read, may_read};
-pub(in crate::log_sync) use turn::{read_on, step};
 
 use crate::host::Host;
 
@@ -17,5 +17,5 @@ use crate::host::Host;
 /// The supervisor of a Direct Sync home with an account runs them itself.
 #[must_use]
 pub(in crate::log_sync) fn drives(host: &Host, database_id: &str) -> bool {
-    !host.direct_r2 && host.owned.has_direct_link(database_id)
+    !host.direct_r2 && super::share::is_given_direct_r2(host, database_id)
 }

@@ -95,5 +95,13 @@ impl DirectLink {
 /// Whether the registry row is a Given share whose link carries `owner_locator`.
 #[must_use]
 pub(in crate::log_sync) fn is_given_direct_r2(host: &Host, database_id: &str) -> bool {
-    host.owned.has_direct_link(database_id)
+    let Some(row) = host.owned.row_of(database_id) else {
+        return false;
+    };
+    let ReadKey::Given { link, .. } = &row.read_key else {
+        return false;
+    };
+    share_link::open(link)
+        .ok()
+        .is_some_and(|opened| opened.is_direct_r2())
 }

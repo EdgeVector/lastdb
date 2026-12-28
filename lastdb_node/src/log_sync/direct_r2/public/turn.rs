@@ -83,37 +83,21 @@ pub(in crate::log_sync::direct_r2) async fn catch_up_until_read(
     progress: &mut OwnerProgress,
     cursor_file: &Path,
 ) -> Result<(), String> {
-    read_on(ctx, link, read, progress, cursor_file, Until::Read).await?;
-    if may_read(ctx.host, &ctx.database_id, &ctx.store).await? {
-        Ok(())
-    } else {
-        Err(NO_GRANT.into())
-    }
-}
-
-/// Read the other writers until `until`.
-///
-/// # Errors
-/// Transport and verification failures.
-pub(in crate::log_sync) async fn read_on(
-    ctx: &Ctx<'_>,
-    link: &DirectLink,
-    read: &DirectRead,
-    progress: &mut OwnerProgress,
-    cursor_file: &Path,
-    until: Until,
-) -> Result<(), String> {
     let source = link.source(read);
     // A blocked file can depend on a writer that registered after the first look.
     for _ in 0..2 {
         let roster = refresh_roster(read, link, progress, cursor_file).await?;
         let journal = Some(cursor_file);
-        let end = reader::catch_up(ctx, &source, &roster, progress, journal, until);
+        let end = reader::catch_up(ctx, &source, &roster, progress, journal, Until::Read);
         if !end.await?.blocked {
             break;
         }
     }
-    Ok(())
+    if may_read(ctx.host, &ctx.database_id, &ctx.store).await? {
+        Ok(())
+    } else {
+        Err(NO_GRANT.into())
+    }
 }
 
 async fn refresh_roster(

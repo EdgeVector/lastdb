@@ -35,8 +35,7 @@ static OPENING: DatabaseLocks = DatabaseLocks::new();
 
 /// Ask the relay for the creation of the waiting database `database_id`, and open its store when
 /// the relay gives it. A request that joins a database calls it once, and the sync loop calls
-/// it each turn. A received database that still holds what came through the relay log changes to
-/// Direct Sync here. It does nothing for any other database.
+/// it each turn. It does nothing for a database that does not wait.
 #[inline(never)]
 pub(crate) fn open_waiting<'a>(
     host: &'a Host,
@@ -48,7 +47,7 @@ pub(crate) fn open_waiting<'a>(
 async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
     let opening = OPENING.of(&host.home, database_id);
     let _one = opening.lock().await;
-    let Some(entry) = super::direct_r2::share::to_open(host, database_id) else {
+    let Some(entry) = host.databases.waiting_entry(database_id) else {
         return match host.databases.get(database_id) {
             Some(_) => Waited::Open,
             None => Waited::Failed("its store is not open on this node".to_owned()),

@@ -61,7 +61,12 @@ impl DirectUpload<'_> {
         if local.seq != local.spool_through || (local.seq != before && local.seq != through) {
             return Err("direct R2 spool is not at either boundary of the staged file".into());
         }
-        if local.seq == through && !head_covers(ctx, last).await? {
+        if local.seq == through
+            && !ctx
+                .own_head()
+                .await?
+                .is_some_and(|head| head.seq == through && head.hash == last.id().to_hex())
+        {
             return Err("native head disagrees with the confirmed direct R2 file".into());
         }
         // A file the spool already retired is up: only its journal is left.
@@ -182,16 +187,6 @@ pub(in crate::log_sync::personal) async fn stage_next(
     Ok(Some(prepared))
 }
 
-/// Whether the own head row is at `last`, or after it: a store that kept its stream across a
-/// snapshot applied its queued entries before they went up.
-async fn head_covers(ctx: &Ctx<'_>, last: &mutation_log::SignedEntry) -> Result<bool, String> {
-    let seq = last.header().seq;
-    Ok(ctx
-        .own_head()
-        .await?
-        .is_some_and(|head| head.seq > seq || (head.seq == seq && head.hash == last.id().to_hex())))
-}
-
 async fn confirm_admitted(
     ctx: &Ctx<'_>,
     last: &mutation_log::SignedEntry,
@@ -200,7 +195,11 @@ async fn confirm_admitted(
 ) -> Result<(), String> {
     // Head first, like the legacy spool, so a crash can repeat confirmation.
     commit_head(ctx, last).await?;
-    if !head_covers(ctx, last).await? {
+    if !ctx
+        .own_head()
+        .await?
+        .is_some_and(|head| head.seq == through && head.hash == last.id().to_hex())
+    {
         return Err("native head could not confirm the admitted direct R2 file".into());
     }
     confirm(

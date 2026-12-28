@@ -62,7 +62,6 @@ use super::{incoming, Ctx, SyncDatabase};
 use crate::host::Host;
 use crate::log_sync::relay::{RelayClient, BEHIND_THE_TRIM};
 
-pub(in crate::log_sync) mod direct;
 mod join;
 mod keep;
 mod mark;

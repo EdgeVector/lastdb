@@ -213,13 +213,7 @@ async fn adopt(
     if !matches!(database.keys, KeySource::SeedAndId) {
         return Err("direct R2 restore reads only the databases of this owner".into());
     }
-    snapshot::adopt(
-        &database.store,
-        &owned.database_id,
-        scope.owner(),
-        selected,
-        None,
-    )
-    .await
-    .map(drop)
+    snapshot::adopt(&database.store, &owned.database_id, scope.owner(), selected)
+        .await
+        .map(drop)
 }

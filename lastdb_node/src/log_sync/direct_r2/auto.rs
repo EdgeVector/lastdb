@@ -172,7 +172,7 @@ pub(crate) async fn public_turn(host: &Host) {
 }
 
 async fn public_step(host: &Host, id: &str) {
-    if super::share::to_open(host, id).is_some() {
+    if host.databases.waiting_entry(id).is_some() {
         let _ = crate::log_sync::open_waiting(host, id).await;
         if let Some(waiting) = host.databases.waiting().iter().find(|w| w.id == id) {
             super::metrics::trace::failure("public", &waiting.error);

@@ -220,27 +220,22 @@ async fn run_turn_and_pause(
 
 async fn open_waiting_databases(host: &Arc<Host>, retries: &mut Retries) {
     // A database that waits for its creation opens when the relay gives it. Its turn runs below.
-    // A received database that leaves the relay log changes to Direct Sync here, while no turn
-    // runs.
-    let mut ids: Vec<String> = host.databases.waiting().into_iter().map(|w| w.id).collect();
-    let open = host.databases.all().into_iter().map(|open| open.id.clone());
-    ids.extend(open.filter(|id| super::direct_r2::share::to_open(host, id).is_some()));
-    for id in ids {
+    for waiting in host.databases.waiting() {
         if crate::soft_restart::requested() {
             return;
         }
-        let base = super::database_relay_url_by_id(host, &id);
-        retries.select_database(&id, base.as_deref());
-        if base.is_none() || !retries.due(&id) {
+        let base = super::database_relay_url_by_id(host, &waiting.id);
+        retries.select_database(&waiting.id, base.as_deref());
+        if base.is_none() || !retries.due(&waiting.id) {
             continue;
         }
         let Some(_admitted) = crate::prepare_stop::admit() else {
             continue;
         };
-        match Box::pin(super::waiting::open_waiting(host, &id)).await {
-            super::Waited::Waits => retries.back_off_waiting(&id),
-            super::Waited::NeedsUpgrade => retries.hold(&id),
-            super::Waited::Open => retries.settled(&id),
+        match Box::pin(super::waiting::open_waiting(host, &waiting.id)).await {
+            super::Waited::Waits => retries.back_off_waiting(&waiting.id),
+            super::Waited::NeedsUpgrade => retries.hold(&waiting.id),
+            super::Waited::Open => retries.settled(&waiting.id),
             super::Waited::Failed(_) => {}
         }
     }

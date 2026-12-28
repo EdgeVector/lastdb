@@ -86,6 +86,8 @@ pub(crate) enum OwnedError {
     ClassicShareOnDirectR2,
     InvalidName,
     SelectorInUse,
+    /// This home holds the database from the relay log, and the link names Direct Sync files.
+    HeldFromRelay,
     AlreadyRegistered,
     Unavailable,
 }
@@ -107,6 +109,12 @@ impl OwnedError {
             Self::SelectorInUse => fixed(
                 ErrorCode::InvalidRequest,
                 "database selector already in use",
+            ),
+            Self::HeldFromRelay => fixed(
+                ErrorCode::InvalidRequest,
+                "this home holds an earlier copy of the database that cannot change to Direct \
+                 Sync. The copy and its unsent writes stay as they are. To join, open the link \
+                 in a new LastDB home and ask the owner for a grant to its key",
             ),
             Self::AlreadyRegistered => {
                 fixed(ErrorCode::Conflict, "database name is already registered")
@@ -176,16 +184,6 @@ impl Tables {
         self.rows()
             .into_iter()
             .find(|entry| entry.id == selector || entry.name.as_deref() == Some(selector))
-    }
-
-    /// Whether `id` was received with a link that says where its Direct Sync files are.
-    pub(crate) fn has_direct_link(&self, id: &str) -> bool {
-        self.row_of(id).is_some_and(|row| match &row.read_key {
-            ReadKey::Given { link, .. } => {
-                crate::share_link::open(link).is_ok_and(|opened| opened.is_direct_r2())
-            }
-            ReadKey::Derived => false,
-        })
     }
 
     /// The id of the database of this registry that `selector` names, by id or by name.

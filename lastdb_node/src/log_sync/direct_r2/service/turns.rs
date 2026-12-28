@@ -52,7 +52,7 @@ pub(super) fn connected(host: &Host, relay: &str) -> bool {
             .is_ok_and(|id| saved.expected_account_id.as_ref() == Some(&id))
 }
 
-/// Serve received databases until the home is connected, then every database. Ends only on a stop.
+/// Serve public shares until the home is connected, then every database. Ends only on a stop.
 pub(super) async fn run(host: &Host, stop: &AtomicBool) {
     tokio::select! {
         biased;
@@ -246,7 +246,7 @@ async fn advance(
     woken: bool,
 ) -> Result<DevStep, String> {
     if driver.is_none() {
-        if super::super::share::to_open(host, id).is_some() {
+        if host.databases.waiting_entry(id).is_some() {
             open_received(host, id)
                 .await
                 .inspect_err(|error| trace::failure("share", error))?;
