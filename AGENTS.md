@@ -138,9 +138,11 @@ Every build holds Direct Sync and selects it on a fresh DEV home
 (no `--sync-mode r2` opt-in). Existing classic-relay homes and PROD stay
 unchanged. `--sync-mode r2` resumes a marked home. Use normal DEV enrollment, signed v5 creation and
 per-object admission. Only the service publishes the discovery files.
-Clients publish signed, encrypted facts and verify them on read. Keep real
-homes, migration of classic homes, production and release builds outside
-this work. PR builds stay offline.
+Clients publish signed, encrypted facts and verify them on read. Release
+builds hold Direct Sync so that one release can use either cloud storage
+(owner decision, 2026-12-27). Production has no read origin, so no production
+home selects it. Turning it on there, real homes and migration of classic homes
+stay outside this work. PR builds stay offline.
 
 ### Scoped extension: live DEV Direct Sync proof (Wave 4)
 
@@ -154,10 +156,9 @@ multi-journey proof authorizes only:
 The protected main DEV frame relay proof workflow may invoke the
 orchestrator against live DEV with `--daemon`, `--cli`, `--relay-url`,
 `--read-origin`, `--revision`, and `--output`. Binaries must be built with
-`--features direct-r2-dev` on protected main and satisfy the approved DEV
-build gate (the protected Direct Sync Mac workflow, or the protected main
-DEV frame relay proof / deploy workflows in the private infrastructure
-repository). Synthetic identities and generated data only. Never log
+`--features direct-r2-dev` on protected main by an approved workflow (the
+protected Direct Sync Mac workflow, or the protected main DEV frame relay
+proof / deploy workflows in the private infrastructure repository). Synthetic identities and generated data only. Never log
 recovery phrases, share-link tokens, presigned URLs, or secrets. Do not
 wire this proof into PR CI.
 
