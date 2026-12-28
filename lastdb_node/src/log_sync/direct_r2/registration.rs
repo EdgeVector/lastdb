@@ -74,11 +74,13 @@ impl Registration<'_> {
                 let bytes = facts::seal_registration_at(
                     self.signer,
                     self.key,
-                    locator,
-                    self.database,
-                    prefix,
-                    &self.progress.creation_id,
-                    &self.progress.generation,
+                    &facts::RegistrationScope {
+                        locator,
+                        database: self.database,
+                        prefix,
+                        creation: &self.progress.creation_id,
+                        generation: &self.progress.generation,
+                    },
                     writer,
                 )?;
                 let id = hex_lower(&rand::random::<[u8; 32]>());

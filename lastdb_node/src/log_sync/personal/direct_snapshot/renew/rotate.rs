@@ -94,11 +94,13 @@ pub(super) async fn register_owner(
     let sealed_reg = facts::seal_registration_at(
         &scope.signer,
         &key,
-        &scope.locator,
-        &ctx.database_id,
-        prefix,
-        &manifest.creation_id,
-        &manifest.generation,
+        &facts::RegistrationScope {
+            locator: &scope.locator,
+            database: &ctx.database_id,
+            prefix,
+            creation: &manifest.creation_id,
+            generation: &manifest.generation,
+        },
         owner_row,
     )?;
     let reg_kind = AnnouncementKind::Register {
@@ -107,5 +109,4 @@ pub(super) async fn register_owner(
     write
         .publish_fact(&ctx.database_id, reg_kind, &sealed_reg)
         .await
-        .map_err(String::from)
 }

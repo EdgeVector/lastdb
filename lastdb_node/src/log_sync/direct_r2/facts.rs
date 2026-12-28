@@ -68,49 +68,28 @@ fn seal(
         .map_err(|_| "cannot seal direct R2 owner evidence".into())
 }
 
-pub(in crate::log_sync) fn seal_registration(
-    signer: &SigningKey,
-    key: &[u8; 32],
-    locator: &str,
-    database: &str,
-    creation: &str,
-    generation: &str,
-    writer: &RegisteredStream,
-) -> Result<Vec<u8>, String> {
-    seal_registration_at(
-        signer, key, locator, database, None, creation, generation, writer,
-    )
+pub(in crate::log_sync) struct RegistrationScope<'a> {
+    pub locator: &'a str,
+    pub database: &'a str,
+    pub prefix: Option<&'a str>,
+    pub creation: &'a str,
+    pub generation: &'a str,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::log_sync) fn seal_registration_at(
     signer: &SigningKey,
     key: &[u8; 32],
-    locator: &str,
-    database: &str,
-    prefix: Option<&str>,
-    creation: &str,
-    generation: &str,
+    scope: &RegistrationScope<'_>,
     writer: &RegisteredStream,
 ) -> Result<Vec<u8>, String> {
-    let path = super::paths::streams_key(locator, database, prefix)?;
+    let path = super::paths::streams_key(scope.locator, scope.database, scope.prefix)?;
     let proof = WriterProof {
-        creation_id: creation.to_owned(),
-        generation: generation.to_owned(),
+        creation_id: scope.creation.to_owned(),
+        generation: scope.generation.to_owned(),
         writer: writer.clone(),
     };
     proof.validate(&signer.verifying_key())?;
     seal(&path, signer, key, &proof)
-}
-
-pub(in crate::log_sync) fn seal_snapshot(
-    signer: &SigningKey,
-    key: &[u8; 32],
-    locator: &str,
-    database: &str,
-    latest: &LatestSnapshot,
-) -> Result<Vec<u8>, String> {
-    seal_snapshot_at(signer, key, locator, database, None, latest)
 }
 
 pub(in crate::log_sync) fn seal_snapshot_at(

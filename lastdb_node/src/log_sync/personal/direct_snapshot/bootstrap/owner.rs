@@ -172,13 +172,15 @@ async fn stage_owned_snapshots(
     let relay = crate::cloud::load_saved_credentials(home)
         .ok()
         .flatten()
-        .map(|saved| saved.api_url)
-        .unwrap_or_else(|| {
-            crate::profile::endpoints::cloud_api_url_for(
-                crate::profile::endpoints::Environment::from_env_or_prod(),
-            )
-            .to_owned()
-        });
+        .map_or_else(
+            || {
+                crate::profile::endpoints::cloud_api_url_for(
+                    crate::profile::endpoints::Environment::from_env_or_prod(),
+                )
+                .to_owned()
+            },
+            |saved| saved.api_url,
+        );
     let mut staged = Vec::new();
     for owned_db in databases {
         let (prefix, prefix_epoch) = match crate::log_sync::direct_r2::fetch_location_with(

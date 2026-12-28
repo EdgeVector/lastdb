@@ -82,14 +82,6 @@ impl NavigationCache {
         self.held = None;
     }
 
-    pub(in crate::log_sync) fn prefix(&self) -> Option<&str> {
-        self.prefix.as_deref()
-    }
-
-    pub(in crate::log_sync) fn prefix_epoch(&self) -> u64 {
-        self.prefix_epoch
-    }
-
     pub(in crate::log_sync) fn with_floor(mut self, cursor: &std::path::Path) -> Self {
         let mut path = cursor.as_os_str().to_owned();
         path.push(".navigation");

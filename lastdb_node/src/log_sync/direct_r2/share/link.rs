@@ -81,11 +81,6 @@ impl DirectLink {
         NodeKey::from_bytes(self.owner.to_bytes())
     }
 
-    /// Where a reader finds this database, and the key that opens it.
-    pub(in crate::log_sync) fn source<'a>(&'a self, read: &'a DirectRead) -> Source<'a> {
-        self.source_at(read, None)
-    }
-
     /// Where a reader finds this database under an active snapshot prefix.
     pub(in crate::log_sync) fn source_at<'a>(
         &'a self,

@@ -145,7 +145,11 @@ async fn settle_with(
         return Err("direct R2 grant journal belongs to another owner".into());
     }
     pending.registration.validate()?;
-    let sealed = if writer.prefix() != pending.prefix.as_deref() {
+    let sealed = if writer.prefix() == pending.prefix.as_deref() {
+        STANDARD
+            .decode(&pending.sealed)
+            .map_err(|_| "invalid direct R2 grant evidence")?
+    } else {
         let Some(frame_b64) = pending.frame.as_deref() else {
             return Err("direct R2 grant journal belongs to a retired prefix".into());
         };
@@ -164,10 +168,6 @@ async fn settle_with(
             &pending.registration.grant_id,
             &frame,
         )?
-    } else {
-        STANDARD
-            .decode(&pending.sealed)
-            .map_err(|_| "invalid direct R2 grant evidence")?
     };
     let kind = AnnouncementKind::Grant {
         grant_id: pending.registration.grant_id.clone(),
