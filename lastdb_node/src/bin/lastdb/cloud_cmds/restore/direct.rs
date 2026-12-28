@@ -4,7 +4,7 @@ use std::path::Path;
 
 use lastdb_api::cli::cloud::CloudRestoreJson;
 use lastdb_node::cloud::{load_verified_cloud_credentials, seed_from_phrase};
-use lastdb_node::log_sync::direct_r2::{mark_restored_home, require_dev_build, restore_dev_owner};
+use lastdb_node::log_sync::direct_r2::{mark_restored_home, require_environment, restore_dev_owner};
 use lastdb_node::profile::endpoints::Environment;
 use zeroize::Zeroizing;
 
@@ -30,7 +30,7 @@ pub(super) fn automatic(
     args: &BackupRestoreArgs,
     phrase: &str,
 ) -> Result<bool, String> {
-    use lastdb_node::log_sync::direct_r2::{auto, require_dev_build};
+    use lastdb_node::log_sync::direct_r2::{auto, require_environment};
     if args.relay_url.is_some()
         || !args.databases.is_empty()
         || args
@@ -50,7 +50,7 @@ pub(super) fn automatic(
         }
     }
     auto::prepare_restore_environment(&destination, args.env.as_deref() == Some("dev"));
-    if require_dev_build().is_err() {
+    if require_environment() != Ok(Environment::Dev) {
         return Ok(false);
     }
     FreshHome::preflight_empty(&destination)?;
@@ -86,7 +86,7 @@ fn run_with_phrase(
     if !lastdb_node::profile::endpoints::set_home_environment(Environment::Dev) {
         return Err("direct R2 restore conflicts with the selected environment".into());
     }
-    require_dev_build()?;
+    require_environment()?;
     let destination = lastdb_node::profile::paths::expand_tilde_path(&args.into)?;
     let parent = destination.parent().ok_or("missing recovery parent")?;
     FreshHome::preflight_empty(&destination)?;

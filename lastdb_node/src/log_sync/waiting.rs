@@ -53,7 +53,6 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
             None => Waited::Failed("its store is not open on this node".to_owned()),
         };
     };
-    #[cfg(feature = "direct-r2-dev")]
     if let Some(waited) = super::direct_r2::share::open_waiting(host, &entry).await {
         return waited;
     }

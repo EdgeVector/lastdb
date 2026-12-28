@@ -31,7 +31,6 @@ pub(crate) mod chain_grant;
 pub(crate) mod chain_read;
 mod chain_renewal;
 mod database_locks;
-#[cfg(feature = "direct-r2-dev")]
 pub mod direct_r2;
 pub(crate) mod grant_operation;
 pub(crate) mod publication;
@@ -130,7 +129,7 @@ pub(crate) fn database_relay_url_by_id(
 /// Relay URL for B2 attachment traffic (`blob/put`, attachment reads/restores).
 ///
 /// Direct-R2 homes keep ordinary log sync off [`crate::host::Host::relay_base_url`]
-/// (always `None`) while still using the enrolled DEV API for file attachments.
+/// (always `None`) while still using the enrolled cloud API for file attachments.
 /// Prefer an explicit URL from the direct driver when one is in hand; this helper
 /// covers later reads that only have the [`crate::host::Host`].
 #[must_use]
@@ -145,7 +144,7 @@ pub(crate) fn database_attachment_relay_url(
             .or_else(|| crate::cloud::relay_base_url(&host.home))
             .or_else(|| {
                 let url = crate::profile::endpoints::cloud_api_url_for(
-                    crate::profile::endpoints::Environment::Dev,
+                    crate::profile::endpoints::Environment::from_env_or_prod(),
                 );
                 let trimmed = url.trim().trim_end_matches('/');
                 (!trimmed.is_empty()).then(|| trimmed.to_owned())
@@ -172,7 +171,6 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
     if !crate::cloud::sync_enabled(&host.home) {
         return Err("cloud sync is off".to_owned());
     }
-    #[cfg(feature = "direct-r2-dev")]
     if host.direct_r2 {
         return direct_r2::flush(host).await;
     }

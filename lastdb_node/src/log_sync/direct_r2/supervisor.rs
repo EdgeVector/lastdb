@@ -85,7 +85,7 @@ impl DevSupervisor {
         let signing_key = SigningKey::from_bytes(&seed);
         let read_origin = match origin {
             Some(origin) => origin.to_owned(),
-            None => super::dev_read_origin()?,
+            None => super::read_origin()?,
         };
         Ok(Self {
             connection: Arc::new(Connection {

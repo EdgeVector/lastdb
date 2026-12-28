@@ -19,7 +19,6 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
-#[cfg(feature = "direct-r2-dev")]
 #[path = "restore/direct.rs"]
 mod direct;
 
@@ -35,12 +34,10 @@ const RECOVERY_ERRS: [&str; 4] = [
 /// home named by `--data-dir`, if any. It is used only to find saved cloud credentials for
 /// the relay URL.
 pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), String> {
-    #[cfg(feature = "direct-r2-dev")]
     if args.sync_mode.is_some() {
         return direct::run(home, &args);
     }
     let phrase = read_stdin_secret(4096, "recovery phrase")?;
-    #[cfg(feature = "direct-r2-dev")]
     if direct::automatic(home, &args, &phrase)? {
         return Ok(());
     }

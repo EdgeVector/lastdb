@@ -18,7 +18,6 @@ use super::super::{DevDriver, DevStep, TURNS_AT_ONCE};
 use crate::host::cloud_sync::is_payment_refusal;
 use crate::host::Host;
 use crate::log_sync::{personal, wake, Waited};
-use crate::profile::endpoints::Environment;
 
 const HOLD: Duration = Duration::from_secs(600);
 const DISCONNECTED: &str = "Direct R2 paused because the DEV connection changed";
@@ -46,7 +45,7 @@ pub(super) fn connected(host: &Host, relay: &str) -> bool {
     let Ok(Some(saved)) = crate::cloud::load_verified_cloud_credentials(&host.home) else {
         return false;
     };
-    saved.env == Environment::Dev
+    super::super::require_environment() == Ok(saved.env)
         && saved.api_url == relay
         && saved.connection.is_some()
         && crate::profile::user_hash_from_pubkey(&host.keypair.public_key_base64())

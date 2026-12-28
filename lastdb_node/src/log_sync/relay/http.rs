@@ -3,7 +3,6 @@
 mod refusal;
 mod signing;
 
-#[cfg(feature = "direct-r2-dev")]
 pub(in crate::log_sync) use signing::sign_headers;
 
 use refusal::is_permanent_refusal;
@@ -354,14 +353,14 @@ fn retryable_transport(error: &reqwest::Error, elapsed: Duration) -> bool {
 /// relay error answer that [`ErrorAnswer::is_transient`] calls transient with the status of its
 /// code (`unavailable` 500, `rate_limited` 429 with a provider or failed-read field). Quota (429)
 /// and payment (403) refusals end this attempt and use the normal sync backoff.
-fn is_transient(status: u16, answer: Option<&ErrorAnswer>) -> bool {
+pub(in crate::log_sync) fn is_transient(status: u16, answer: Option<&ErrorAnswer>) -> bool {
     matches!(status, 502..=504)
         || answer.is_some_and(|answer| answer.code.status() == status && answer.is_transient())
 }
 
 /// The wait before retry number `retried` (0 first): 250 ms, doubled each time, cut to between
 /// half and all of it.
-fn retry_wait(retried: u32) -> Duration {
+pub(in crate::log_sync) fn retry_wait(retried: u32) -> Duration {
     use rand::Rng;
     let full = RETRY_BASE * 2u32.pow(retried);
     let low = full / 2;

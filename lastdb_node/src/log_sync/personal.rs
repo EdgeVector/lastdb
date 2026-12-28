@@ -39,32 +39,20 @@ mod apply;
 mod apply_schema;
 mod catch_up;
 use crate::accepted_body as body;
-#[cfg(feature = "direct-r2-dev")]
 pub(in crate::log_sync) mod cited;
-#[cfg(not(feature = "direct-r2-dev"))]
-pub(super) mod cited;
 mod database;
-#[cfg(feature = "direct-r2-dev")]
 #[allow(
     dead_code,
     reason = "direct R2 snapshot primitives await coordinator activation"
 )]
 pub(in crate::log_sync) mod direct_snapshot; // public reader + owner restore share this module
-#[cfg(feature = "direct-r2-dev")]
 pub(in crate::log_sync) use database::held_creation;
 pub(super) use database::upload_identity;
-#[cfg(feature = "direct-r2-dev")]
 pub(in crate::log_sync) use database::SyncDatabase;
-#[cfg(not(feature = "direct-r2-dev"))]
-use database::SyncDatabase;
-#[cfg(feature = "direct-r2-dev")]
 pub(super) mod direct_capture;
-#[cfg(feature = "direct-r2-dev")]
 pub(super) mod direct_first_bundle;
-#[cfg(feature = "direct-r2-dev")]
 pub(super) mod direct_turn;
 mod engine;
-#[cfg(feature = "direct-r2-dev")]
 pub(in crate::log_sync) use engine::turn_lock;
 mod erase_database;
 pub(super) mod hold;
@@ -83,10 +71,7 @@ pub(crate) use attachment_read::{read_attachment, ExportStream};
 mod attachment_restore;
 mod attachment_retirement;
 mod file_store;
-#[cfg(feature = "direct-r2-dev")]
 pub(in crate::log_sync) mod incoming;
-#[cfg(not(feature = "direct-r2-dev"))]
-mod incoming;
 mod incoming_kinds;
 mod member_creation;
 mod member_streams;
@@ -145,10 +130,7 @@ pub(super) use startup::{
     catch_up_at_start, pull_joined, settle_replacing_at_start, start_joined, JoinError,
 };
 pub(crate) use turn::pending;
-#[cfg(feature = "direct-r2-dev")]
 pub(in crate::log_sync) use turn::TurnOutcome;
-#[cfg(not(feature = "direct-r2-dev"))]
-pub(super) use turn::TurnOutcome;
 pub(super) use turn::{send_spool, turn, waits_for_first_snapshot};
 
 use std::sync::Arc;
@@ -160,16 +142,9 @@ use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use mutation_log::{EntryId, StreamHead};
 
 /// Node services used for one sync turn, paired with the database selected by its caller.
-#[cfg(feature = "direct-r2-dev")]
 pub(in crate::log_sync) struct Ctx<'a> {
     pub(in crate::log_sync) host: &'a Host,
     pub(in crate::log_sync) target: Arc<SyncDatabase>,
-}
-
-#[cfg(not(feature = "direct-r2-dev"))]
-pub(super) struct Ctx<'a> {
-    pub(super) host: &'a Host,
-    pub(super) target: Arc<SyncDatabase>,
 }
 
 impl std::ops::Deref for Ctx<'_> {
