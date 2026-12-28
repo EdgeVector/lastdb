@@ -12,7 +12,7 @@ impl Node {
     ///
     /// The node is closed, or the in-process catch-up could not reopen the store.
     pub fn sync_tick(&self) -> Result<(), String> {
-        #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+        #[cfg(feature = "embedded")]
         if self.with_host(|host| Ok(host.direct_r2))? {
             super::direct_r2::sync_tick(self)?;
             return Ok(());
@@ -40,7 +40,7 @@ impl Node {
     ///
     /// The node is closed, or catch-up could not reopen the store.
     pub fn sync_changed(&self) -> Result<Vec<String>, String> {
-        #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+        #[cfg(feature = "embedded")]
         if self.with_host(|host| Ok(host.direct_r2))? {
             return super::direct_r2::sync_tick(self);
         }

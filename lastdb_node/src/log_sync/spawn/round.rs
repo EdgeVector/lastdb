@@ -239,7 +239,6 @@ async fn run_turn(
     client: &RelayClient,
     database: &Database,
 ) -> Result<TurnOutcome, String> {
-    #[cfg(feature = "direct-r2-dev")]
     if crate::log_sync::direct_r2::public::drives(host, &database.id) {
         return crate::log_sync::direct_r2::public::step(host, &database.id)
             .await

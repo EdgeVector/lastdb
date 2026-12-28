@@ -8,7 +8,7 @@
 mod catch_up;
 #[cfg(feature = "embedded")]
 mod databases;
-#[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+#[cfg(feature = "embedded")]
 mod direct_r2;
 #[cfg(feature = "embedded")]
 mod enrollment;
@@ -36,7 +36,7 @@ mod worker;
 
 #[cfg(feature = "embedded")]
 pub use databases::ListedDatabase;
-#[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+#[cfg(feature = "embedded")]
 pub use direct_r2::{
     open_with_relay as open_direct_r2, open_with_seed as open_direct_r2_with_seed,
     restore_from_recovery_phrase as restore_from_recovery_phrase_direct_r2,
@@ -80,7 +80,7 @@ pub struct Node {
     host: RwLock<Option<Arc<Host>>>,
     /// What [`Self::sync_changed`] keeps between turns.
     versions: std::sync::Mutex<crate::log_sync::Versions>,
-    #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+    #[cfg(feature = "embedded")]
     direct: direct_r2::DirectHandle,
     _lock: HomeLock,
 }
@@ -147,7 +147,7 @@ impl Node {
         let relay_url = normalize_relay_url(relay_url)?;
         let lock = lock_home(home)?;
         let rt = runtime()?;
-        #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+        #[cfg(feature = "embedded")]
         let host = {
             let direct = direct_r2::prepare_automatic(home, seed, relay_url.as_deref())?;
             let host_relay = if direct { None } else { relay_url.as_deref() };
@@ -155,7 +155,7 @@ impl Node {
             direct_r2::prepare_first_snapshots(&rt, &host)?;
             host
         };
-        #[cfg(not(all(feature = "embedded", feature = "direct-r2-dev")))]
+        #[cfg(not(feature = "embedded"))]
         let host = boot_open(&rt, home, seed, relay_url.as_deref())?;
         Ok(Self {
             rt,
@@ -167,7 +167,7 @@ impl Node {
             relay_url,
             host: RwLock::new(Some(host)),
             versions: std::sync::Mutex::default(),
-            #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+            #[cfg(feature = "embedded")]
             direct: direct_r2::empty_handle(),
             _lock: lock,
         })
@@ -185,7 +185,7 @@ impl Node {
             crate::host::recovery::clear_unconfirmed(&self.home);
             crate::in_process::clear(&self.home);
         }
-        #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+        #[cfg(feature = "embedded")]
         {
             direct_r2::close(&self.direct);
         }
@@ -307,13 +307,13 @@ impl Node {
         &self.rt
     }
 
-    #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+    #[cfg(feature = "embedded")]
     fn direct_handle(&self) -> direct_r2::DirectHandle {
         Arc::clone(&self.direct)
     }
 
     /// Build a node already booted for direct R2 (no host relay override).
-    #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+    #[cfg(feature = "embedded")]
     pub(super) fn from_direct_parts(
         rt: tokio::runtime::Runtime,
         home: PathBuf,

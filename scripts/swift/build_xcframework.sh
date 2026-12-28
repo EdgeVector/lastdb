@@ -6,18 +6,17 @@
 #   scripts/swift/build_xcframework.sh [--profile debug|release] [--out DIR]
 #   scripts/swift/build_xcframework.sh [--profile debug|release] --slice TARGET --out DIR
 #   scripts/swift/build_xcframework.sh --assemble DIR [--out DIR]
-#   scripts/swift/build_xcframework.sh --features direct-r2-dev [...]
+#   scripts/swift/build_xcframework.sh --features NAME[,NAME] [...]
 #
 # CI builds the three slices on separate runners and then assembles them.
-# Default builds stay on `--features embedded` only. Pass `--features direct-r2-dev`
-# (or set LASTDB_FFI_FEATURES=direct-r2-dev) to opt into DEV direct-R2 until Phase 5.
+# Builds use `--features embedded`, which includes Direct Sync.
 #
 # Environment:
 #   IPHONEOS_DEPLOYMENT_TARGET  (default 17.0)
 #   MACOSX_DEPLOYMENT_TARGET    (default 14.0)
 #   CARGO_BUILD_JOBS            (optional)
 #   CARGO_TARGET_DIR            (optional)
-#   LASTDB_FFI_FEATURES         (optional; comma-separated extras, e.g. direct-r2-dev)
+#   LASTDB_FFI_FEATURES         (optional; comma-separated extras)
 set -euo pipefail
 
 profile=release
@@ -94,10 +93,6 @@ if [[ -n "$extra_features" ]]; then
   ffi_features="embedded,${extra_features}"
 fi
 bindgen_features="${ffi_features},bindgen"
-direct_r2_enabled=0
-case ",${extra_features}," in
-  *,direct-r2-dev,*) direct_r2_enabled=1 ;;
-esac
 
 build_target() {
   local triple="$1"
@@ -259,10 +254,6 @@ do
     exit 1
   }
 done
-
-if [[ "$direct_r2_enabled" -eq 1 ]]; then
-  echo "direct-r2-dev feature enabled for this XCFramework build"
-fi
 
 echo "Wrote $out"
 echo "Wrote $bindings_out/lastdb_ffi.swift"

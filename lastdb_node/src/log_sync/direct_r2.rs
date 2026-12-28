@@ -1,4 +1,4 @@
-//! Explicit DEV owned-database sync. The daemon runs one transport for its home.
+//! Direct Sync of owned databases. The daemon runs one transport for its home.
 //! Public `any -> read` replicas use [`public`] on classic homes; they never enroll
 //! or construct a writer.
 
@@ -30,7 +30,8 @@ mod write;
 pub use super::personal::direct_snapshot::bootstrap::restore_dev_owner;
 pub(crate) use enroll::stage_before_writes;
 pub(super) use startup::flush;
-pub use startup::{mark_restored_home, require_dev_build, select_home, signed_dev_nightly_build};
+pub(crate) use startup::serves_link;
+pub use startup::{mark_restored_home, require_environment, select_home, signed_dev_nightly_build};
 
 pub use super::personal::direct_capture::{capture_owner_snapshot, CapturedOwnerSnapshot};
 pub use super::personal::direct_first_bundle::stage_dev_first_bundle;
@@ -40,6 +41,7 @@ pub use super::personal::direct_snapshot::bootstrap::tail::{restore_dev_through,
 pub use super::personal::direct_snapshot::bootstrap::{
     restore_dev_base, DevRestorePermit, DevRestoredBase,
 };
+#[cfg(feature = "direct-r2-dev")]
 pub(crate) use super::personal::direct_snapshot::genesis::stage_dev_genesis_fixture;
 pub use super::personal::direct_snapshot::genesis::{stage_dev_native_genesis, DevGenesisJournal};
 pub use super::personal::direct_turn::{OwnerProgress, OwnerTurn};
@@ -48,9 +50,10 @@ pub use driver_types::{DevDriverConfig, DevPaths, DevSchedule, DevStep};
 pub use metadata::MetadataIntent;
 pub use metrics::measure_exchange;
 pub use navigation::{verify_floor, Navigation, NavigationCache, RosterUpdate};
-pub use origin::dev_read_origin;
+pub(crate) use origin::read_origin_for;
 #[cfg(feature = "embedded")]
 pub(crate) use origin::validate_read_origin;
+pub use origin::{dev_read_origin, read_origin};
 pub(in crate::log_sync) use outbox::persist_new;
 pub use outbox::{PendingBundle, PreparedBundle};
 pub use read::{DirectRead, Downloaded, Fetch};

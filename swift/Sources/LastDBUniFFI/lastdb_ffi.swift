@@ -1054,7 +1054,7 @@ public static func openWithSeed(dataDir: String, relayUrl: String?, seed: Data)t
      *
      * # Errors
      *
-     * This build lacks `direct-r2-dev`, the origin is invalid, or the home could not be opened.
+     * This build lacks `embedded`, the origin is invalid, or the home could not be opened.
      */
 public static func openDirectR2(dataDir: String, relayUrl: String?, config: DirectR2DevConfig)throws  -> Node  {
     return try  FfiConverterTypeNode_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
@@ -1072,7 +1072,7 @@ public static func openDirectR2(dataDir: String, relayUrl: String?, config: Dire
      *
      * # Errors
      *
-     * The seed is not 32 bytes, this build lacks `direct-r2-dev`, or open failed.
+     * The seed is not 32 bytes, this build lacks `embedded`, or open failed.
      */
 public static func openWithSeedDirectR2(dataDir: String, relayUrl: String?, seed: Data, config: DirectR2DevConfig)throws  -> Node  {
     return try  FfiConverterTypeNode_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
@@ -3061,7 +3061,7 @@ fileprivate struct FfiConverterSequenceTypeRecordAddress: FfiConverterRustBuffer
  *
  * # Errors
  *
- * This build lacks `direct-r2-dev`, the phrase/origin is invalid, or restore failed.
+ * This build lacks `embedded`, the phrase/origin is invalid, or restore failed.
  */
 public func restoreFromRecoveryPhraseDirectR2(phrase: String, destination: String, config: DirectR2DevConfig)throws   {try rustCallWithError(FfiConverterTypeFfiError_lift) {
         uniffiCallStatus in
@@ -3204,7 +3204,7 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_lastdb_ffi_checksum_func_restore_from_recovery_phrase_direct_r2() != 4519) {
+    if (uniffi_lastdb_ffi_checksum_func_restore_from_recovery_phrase_direct_r2() != 18283) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lastdb_ffi_checksum_func_pairing_cancel() != 55167) {
@@ -3342,10 +3342,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lastdb_ffi_checksum_constructor_node_open_with_seed() != 49405) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lastdb_ffi_checksum_constructor_node_open_direct_r2() != 570) {
+    if (uniffi_lastdb_ffi_checksum_constructor_node_open_direct_r2() != 35895) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lastdb_ffi_checksum_constructor_node_open_with_seed_direct_r2() != 9361) {
+    if (uniffi_lastdb_ffi_checksum_constructor_node_open_with_seed_direct_r2() != 21923) {
         return InitializationResult.apiChecksumMismatch
     }
 

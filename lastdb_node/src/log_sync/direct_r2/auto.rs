@@ -59,7 +59,13 @@ fn fresh_log_sync(path: &Path) -> bool {
 /// Whether this build and environment automatically select Direct Sync for this home.
 #[must_use]
 pub fn eligible(home: &Path) -> bool {
-    if super::require_dev_build().is_err() || !absent(&home.join(R2_MODE)) || !fresh(home) {
+    // Only DEV selects Direct Sync by itself. A plain-HTTP DEV API is a local relay.
+    let api = crate::profile::endpoints::cloud_api_url_for(Environment::Dev);
+    if super::require_environment() != Ok(Environment::Dev)
+        || !(api.is_empty() || api.starts_with("https://"))
+        || !absent(&home.join(R2_MODE))
+        || !fresh(home)
+    {
         return false;
     }
     match crate::cloud::load_saved_credentials(home) {
@@ -82,7 +88,7 @@ pub fn enable(home: &Path, seed: Option<&[u8; 32]>) -> Result<bool, String> {
     if !eligible(home) {
         return Ok(false);
     }
-    super::dev_read_origin()?;
+    super::read_origin()?;
     let seed = crate::host::identity_file::prepare_direct(home, seed)?;
     super::startup::mark_seed(home, &seed)?;
     Ok(true)
@@ -113,9 +119,9 @@ pub fn prepare_marked_environment(home: &Path) {
 /// Validate a marked home without requiring cloud enrollment.
 ///
 /// # Errors
-/// Refuses an unapproved build, another environment, or a different owner's marker.
+/// Refuses an environment without Direct Sync, another environment, or a different owner's marker.
 pub fn validate(home: &Path, seed: Option<&[u8; 32]>) -> Result<(), String> {
-    super::require_dev_build()?;
+    super::require_environment()?;
     let stored = crate::offline_home::read_home_identity_seed(home)?;
     let stored = stored
         .as_deref()
@@ -192,8 +198,8 @@ pub async fn run(host: std::sync::Arc<Host>, stop: std::sync::Arc<std::sync::ato
 /// # Errors
 /// Returns discovery or verification failures.
 pub async fn has_restore_inventory(seed: &[u8; 32]) -> Result<bool, String> {
-    super::require_dev_build()?;
-    let reader = super::DirectRead::new(&super::dev_read_origin()?)?;
+    super::require_environment()?;
+    let reader = super::DirectRead::new(&super::read_origin()?)?;
     crate::log_sync::personal::direct_snapshot::SnapshotScope::from_seed(seed)
         .discover(&reader)
         .await

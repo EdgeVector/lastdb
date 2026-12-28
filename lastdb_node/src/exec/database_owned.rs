@@ -42,7 +42,6 @@ pub(super) async fn create(
     drop(creating);
     match created {
         Ok(entry) => {
-            #[cfg(feature = "direct-r2-dev")]
             crate::log_sync::prepare_created(host, &entry.id).await;
             // A database this device joins opens once the relay gives its birth. Until then
             // it waits, and the reply names it as any registered database.
@@ -145,8 +144,7 @@ pub(super) async fn accept(
             return Err(HostError::new(lastdb_api::ErrorCode::InvalidRequest, message).into());
         }
     };
-    #[cfg(not(feature = "direct-r2-dev"))]
-    if opened.is_direct_r2() {
+    if opened.is_direct_r2() && !crate::log_sync::direct_r2::serves_link(opened.relay()) {
         return Err(HostError::new(
             lastdb_api::ErrorCode::InvalidRequest,
             "this build cannot open a direct R2 public read link",
