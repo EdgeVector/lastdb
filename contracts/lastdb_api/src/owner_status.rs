@@ -1,5 +1,4 @@
-//! Owner Socket API status types: `GET /api/v2/status`, the database rows it shares with
-//! prepare-stop, and the cloud sync report.
+//! Owner Socket API status types, shared prepare-stop database rows, and cloud sync report.
 
 use crate::define_literal_tag;
 #[cfg(feature = "schema")]
@@ -21,7 +20,6 @@ pub struct StatusUdsPool {
     pub submitted: u64,
     pub queue_full_rejects: u64,
 }
-
 /// What the spool of a database holds (`status.spool` for the default database; `spool` of an open row of `databases.all`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -35,7 +33,6 @@ pub struct StatusSpool {
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
     pub uploaded_seq: Option<u64>,
 }
-
 /// Ordered flushes of one store's commit log since it opened, and its memory layer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -48,7 +45,6 @@ pub struct StatusCommitLog {
     pub memory_commits: u64,
     pub memory_bytes: u64,
 }
-
 /// A database whose store is not open on this node (`databases.unavailable[]` and `databases.waiting[]`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -57,9 +53,7 @@ pub struct StatusUnavailableDatabase {
     pub id: String,
     pub error: String,
 }
-
 define_literal_tag!(enum DatabaseStateOpen = "open");
-
 /// A row of `databases.all` (and `databases` of prepare-stop) for an open database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -76,7 +70,6 @@ pub struct StatusOpenDatabaseRow {
     pub default: bool,
     pub id: String,
 }
-
 /// The state of a database whose store is not open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -86,7 +79,6 @@ pub enum ClosedDatabaseState {
     Waiting,
     Unavailable,
 }
-
 /// A row of `databases.all` (and `databases` of prepare-stop) for a database whose store is not open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -96,7 +88,6 @@ pub struct StatusClosedDatabaseRow {
     pub default: bool,
     pub id: String,
 }
-
 /// One database of the node, default first: an open row or a waiting/unavailable row, told apart by `state`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -106,7 +97,6 @@ pub enum StatusDatabaseRow {
     Open(StatusOpenDatabaseRow),
     Closed(StatusClosedDatabaseRow),
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -118,12 +108,10 @@ pub enum StatusSnapshotState {
     Published,
     Installed,
     Blocked,
-    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
     #[serde(other, skip_serializing)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     Unknown,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -148,7 +136,6 @@ pub struct StatusSnapshot {
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub message: Option<String>,
 }
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -242,7 +229,6 @@ pub enum StatusCatchUpPhase {
     Behind,
     Replacing,
     Applying,
-    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
     #[serde(other, skip_serializing)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     Unknown,
@@ -371,8 +357,11 @@ pub struct StatusCloudSync {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub billing_after_ms: Option<u64>,
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::some",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub free_until_ms: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]

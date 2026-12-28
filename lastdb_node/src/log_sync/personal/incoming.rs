@@ -32,26 +32,19 @@ pub(super) use own::{apply_spooled, reads_behind};
 #[derive(Default)]
 pub(super) struct Applied {
     pub(super) entries: u64,
-    /// The highest sequence number among them.
     pub(super) through: u64,
-    /// Highest applied sequence number across non-paused remote streams.
     pub(super) tip: u64,
     pub(super) streams: usize,
-    /// True when a stream stopped at an entry that cites one not held yet.
     waited: bool,
-    /// True when an owner stream paused earlier in this pass (`Wait` or `MissingBlob`).
     paused_earlier: bool,
-    /// True when a member file may remain deferred after the receive passes.
     deferred: bool,
-    /// The streams that wait at an entry this build does not understand.
     pub(super) held: Vec<hold::Held>,
-    /// The LastDB versions the entries read carried, by stream (`versions`).
     pub(super) seen: versions::Seen,
+    pub(super) listing_complete: bool,
 }
 
 impl Applied {
-    /// True when a stream of the owner waits at an entry this build does not understand:
-    /// nothing later of any stream of the database is applied.
+    /// Whether an owner stream waits at an unknown entry, stopping all later database entries.
     pub(super) fn database_held(&self) -> bool {
         hold::pauses_writes(&self.held).is_some()
     }
@@ -70,17 +63,13 @@ struct Cursor {
     reader: StreamReader,
     name: String,
     head: Option<ReplayStreamHead>,
-    /// The sealed file of the entry being applied, when this device's spool holds it
-    /// ([`apply_spooled`]). An entry read from the relay has none: its file is fetched.
+    /// A spooled entry's sealed file; relay entries fetch theirs (`apply_spooled`).
     spooled: Option<PathBuf>,
     /// Files of the page being applied, which the relay said it holds ([`check_ahead::check_files`]).
     checked: check_ahead::Checked,
 }
 
-/// Apply what the listed `streams` hold that this node does not: one pass of [`receive`].
-///
-/// With `own`, this device's own stream is read as any other: a store restored from another
-/// device's snapshot holds it only through the snapshot's position (`catch_up`).
+/// Apply one pass of streams; `own` includes this device after another device's snapshot restore.
 async fn run(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -141,10 +130,8 @@ async fn run(
 
 type ReceiveResult = Result<(Vec<RelayStream>, Result<Applied, String>), String>;
 
-/// Apply what the relay holds of a database: the owner's streams, and the streams of every
-/// member a grant let propose. Returns the last listing with what the read applied or why it
-/// stopped, so a caller can send on that listing after a failed read. `Err` when the relay
-/// gave no listing or a missing range could not be verified.
+/// Apply owner and granted-member streams, retaining the listing even when their read fails.
+/// `Err` means no listing arrived or a missing range could not be verified.
 #[inline(never)]
 pub(super) fn receive<'a>(
     ctx: &'a Ctx<'_>,
@@ -220,12 +207,15 @@ async fn receive_inner(
         }
         versions::merge(&mut total.seen, pass.seen);
         if total.database_held() {
+            total.listing_complete = true;
             break;
         }
         // Another pass helps only when this pass made progress (applied an entry or learned a
         // new member from a grant) and either an entry waited or new members need listing.
         let new_members = member_streams::members(ctx).await? != listed.members;
-        if !new_members && (!pass.waited || pass.entries == 0) {
+        let relist = new_members || (pass.waited && pass.entries > 0);
+        if !relist {
+            total.listing_complete = true;
             break;
         }
     }

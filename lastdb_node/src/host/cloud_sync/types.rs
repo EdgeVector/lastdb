@@ -33,6 +33,7 @@ pub(crate) struct PullStreamFacts {
 /// Sort and classify every required stream observed by one pull.
 pub(crate) fn pull_streams(
     mut facts: Vec<PullStreamFacts>,
+    listing_complete: bool,
     read_error: bool,
 ) -> (bool, Vec<StatusPullStream>) {
     facts.sort_by(|left, right| left.stream.cmp(&right.stream));
@@ -64,7 +65,8 @@ pub(crate) fn pull_streams(
             }
         })
         .collect();
-    let caught_up = !read_error && rows.iter().all(|row| row.state == "matching");
+    let caught_up =
+        listing_complete && !read_error && rows.iter().all(|row| row.state == "matching");
     (caught_up, rows)
 }
 

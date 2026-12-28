@@ -44,6 +44,7 @@ pub(super) async fn pull_streams(
         .collect();
     Ok(crate::host::cloud_sync::types::pull_streams(
         facts,
+        read.as_ref().is_ok_and(|applied| applied.listing_complete),
         read.is_err(),
     ))
 }
