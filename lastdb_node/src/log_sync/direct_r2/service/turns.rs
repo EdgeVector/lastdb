@@ -319,7 +319,16 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
     match result {
         Ok(step) if step.clone_conflict => {
             refuse_turn(
-                host, supervisor, &id, driver, position, CONFLICT, CONFLICT, HOLD,
+                host,
+                supervisor,
+                RefusedTurn {
+                    id: &id,
+                    driver,
+                    position,
+                    diagnostic: CONFLICT,
+                    reason: CONFLICT,
+                    wait: HOLD,
+                },
             );
         }
         Ok(step) => {
@@ -343,7 +352,16 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
         Err(error) => {
             let (reason, wait) = refusal(&error, supervisor.prior(&id));
             refuse_turn(
-                host, supervisor, &id, driver, position, &error, &reason, wait,
+                host,
+                supervisor,
+                RefusedTurn {
+                    id: &id,
+                    driver,
+                    position,
+                    diagnostic: &error,
+                    reason: &reason,
+                    wait,
+                },
             );
         }
     }
@@ -352,16 +370,24 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
     }
 }
 
-fn refuse_turn(
-    host: &Host,
-    supervisor: &mut DevSupervisor,
-    id: &str,
+struct RefusedTurn<'a> {
+    id: &'a str,
     driver: Option<DevDriver>,
     position: Option<(u64, u64)>,
-    diagnostic: &str,
-    reason: &str,
+    diagnostic: &'a str,
+    reason: &'a str,
     wait: Duration,
-) {
+}
+
+fn refuse_turn(host: &Host, supervisor: &mut DevSupervisor, refused: RefusedTurn<'_>) {
+    let RefusedTurn {
+        id,
+        driver,
+        position,
+        diagnostic,
+        reason,
+        wait,
+    } = refused;
     trace::failure("turn", diagnostic);
     tracing::debug!(target: "lastdbd::log_sync", %id, error = diagnostic, "the direct R2 turn of a database failed; the others run");
     if let Some((head, acked)) = position {
