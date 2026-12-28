@@ -76,19 +76,20 @@ pub(super) fn prepare_environment(home: &Path, dev_relay: bool) {
 /// origin and the relay all belong to it.
 ///
 /// # Errors
-/// No environment is selected, the selections differ, a relay override is set, or the
+/// The selections of an environment differ, a relay override is set, or the
 /// environment has no read origin.
 pub fn require_environment() -> Result<Environment, String> {
-    let environment = Environment::from_env_or_pinned()
-        .filter(|selected| {
-            ["LASTDB_ENV", "LASTDB_CLOUD_ENV"].iter().all(|name| {
-                std::env::var_os(name).is_none_or(|value| {
-                    let value = value.to_str().map(str::trim);
-                    value.and_then(|s| Environment::try_from_str(s).ok()) == Some(*selected)
-                })
-            })
+    // A normal install names no environment: that is PROD, as for every other endpoint.
+    let environment = Environment::from_env_or_prod();
+    let agree = ["LASTDB_ENV", "LASTDB_CLOUD_ENV"].iter().all(|name| {
+        std::env::var_os(name).is_none_or(|value| {
+            let value = value.to_str().map(str::trim);
+            value.and_then(|s| Environment::try_from_str(s).ok()) == Some(environment)
         })
-        .ok_or("Direct Sync needs one selected environment")?;
+    });
+    if !agree {
+        return Err("Direct Sync needs one selected environment".into());
+    }
     if [
         "LASTDB_RELAY_URL",
         "LASTDB_PROD_RELAY_URL",
