@@ -63,6 +63,15 @@ impl From<BlobFetchError> for String {
     }
 }
 
+impl From<BlobFetchError> for CallError {
+    fn from(error: BlobFetchError) -> Self {
+        match error {
+            BlobFetchError::Relay(error) => error,
+            BlobFetchError::Other(message) => Self::text(message),
+        }
+    }
+}
+
 /// The log segments that download at once, for every read of the process together.
 static SEGMENT_SLOTS: Semaphore = Semaphore::const_new(relay_transfer::SMALL_DOWNLOADS);
 

@@ -110,7 +110,7 @@ pub(in crate::log_sync::personal) async fn pull_tail(
             ctx.host.cloud_sync.record_download(
                 &ctx.database_id,
                 None,
-                Some(normalize_error(&error)),
+                Some(normalize_error(&error.message)),
                 owned,
             );
             tracing::warn!(
@@ -119,7 +119,7 @@ pub(in crate::log_sync::personal) async fn pull_tail(
                 %error,
                 "initial tail pull after join or snapshot adoption did not complete"
             );
-            Err(error.into())
+            Err(error)
         }
         Err(error) => {
             ctx.host.cloud_sync.record_download(

@@ -28,6 +28,8 @@ pub(in crate::log_sync) enum LogReadError {
     },
     Trimmed(String),
     Other(String),
+    /// The relay call failed. The original [`CallError`] keeps transport and status.
+    Relay(CallError),
 }
 
 impl LogReadError {
@@ -45,7 +47,7 @@ impl LogReadError {
                 message: error.message,
             }
         } else {
-            Self::Other(error.message)
+            Self::Relay(error)
         }
     }
 }
@@ -61,13 +63,17 @@ impl From<LogReadError> for String {
         match error {
             LogReadError::Trimmed(message) => format!("{BEHIND_THE_TRIM}: {message}"),
             LogReadError::Missing { message, .. } | LogReadError::Other(message) => message,
+            LogReadError::Relay(error) => error.message,
         }
     }
 }
 
 impl From<LogReadError> for CallError {
     fn from(error: LogReadError) -> Self {
-        Self::text(String::from(error))
+        match error {
+            LogReadError::Relay(error) => error,
+            other => Self::text(String::from(other)),
+        }
     }
 }
 

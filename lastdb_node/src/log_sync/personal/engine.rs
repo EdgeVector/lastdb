@@ -279,7 +279,7 @@ async fn read_streams(
     client: &RelayClient,
 ) -> Result<(Vec<RelayStream>, Result<incoming::Applied, String>), String> {
     match incoming::receive(ctx, client, false).await {
-        Ok(read) => Ok(read),
+        Ok((streams, applied)) => Ok((streams, applied.map_err(|error| error.message))),
         Err(error) => {
             if unborn(ctx, &error).await? {
                 Ok((Vec::new(), Ok(incoming::Applied::default())))

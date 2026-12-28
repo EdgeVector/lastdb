@@ -49,8 +49,7 @@ pub(in crate::log_sync) async fn drain(
         Ok((_, Ok(applied))) => applied,
         // A relay that never heard of an empty database has nothing to give.
         Err(error) if wrote == 0 && error.is_unborn_403() => return Ok(()),
-        Ok((_, Err(error))) => return Err(normalize_error(&error)),
-        Err(error) => return Err(normalize_error(&error.message)),
+        Ok((_, Err(error))) | Err(error) => return Err(normalize_error(&error.message)),
     };
     if !applied.settled() || !hold::held(&ctx).await?.is_empty() {
         return Err(UNREAD.into());

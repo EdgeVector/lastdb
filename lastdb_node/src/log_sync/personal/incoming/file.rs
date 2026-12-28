@@ -251,7 +251,7 @@ async fn classify_fetch_error(
         ));
     }
     if !error.is_not_found() {
-        return Err(ReadFailure::Other(error.into()));
+        return Err(error.into());
     }
     // The attachment alone cannot establish a gap. Recheck the log at the
     // entry being applied, not the reader's position after a buffered page.
@@ -271,7 +271,7 @@ async fn classify_fetch_error(
         return Err(ReadFailure::Missing(Gap::from_read(&probe, missing)?));
     }
     if owner {
-        return Err(ReadFailure::Other(error.into()));
+        return Err(error.into());
     }
     // A live member entry can still be waiting on upload repair.
     Ok(FetchedFile::MissingBlob)

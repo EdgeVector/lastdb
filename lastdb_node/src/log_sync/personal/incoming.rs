@@ -101,10 +101,13 @@ async fn run(
                 continue;
             }
             if held.seq == stream.head_seq && held.hash != stream.head_entry_id {
-                return Err(ReadFailure::Other(format!(
-                    "the relay's entry {} of a stream differs from the applied one",
-                    held.seq
-                )));
+                return Err(ReadFailure::Other(
+                    format!(
+                        "the relay's entry {} of a stream differs from the applied one",
+                        held.seq
+                    )
+                    .into(),
+                ));
             }
             applied.tip = applied.tip.max(held.seq);
         }
@@ -128,8 +131,13 @@ async fn run(
     Ok(applied)
 }
 
-type ReceiveResult =
-    Result<(Vec<RelayStream>, Result<Applied, String>), crate::log_sync::relay::CallError>;
+type ReceiveResult = Result<
+    (
+        Vec<RelayStream>,
+        Result<Applied, crate::log_sync::relay::CallError>,
+    ),
+    crate::log_sync::relay::CallError,
+>;
 
 /// Apply owner and granted-member streams, retaining the listing even when their read fails.
 /// `Err` means no listing arrived or a missing range could not be verified.
@@ -173,7 +181,7 @@ async fn receive_inner(
             Ok(listed) => listed,
             Err(error) => {
                 return match streams {
-                    Some(streams) => Ok((streams, Err(error.into()))),
+                    Some(streams) => Ok((streams, Err(error))),
                     None => Err(error),
                 }
             }
@@ -187,7 +195,7 @@ async fn receive_inner(
                 if let Some(position) = covered {
                     *position = Some(gap.position());
                 }
-                return Ok((listed.streams, Err(gap.behind())));
+                return Ok((listed.streams, Err(gap.behind().into())));
             }
         };
         streams = Some(listed.streams);

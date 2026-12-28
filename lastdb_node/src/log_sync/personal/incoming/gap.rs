@@ -3,7 +3,7 @@
 
 use super::super::snapshot_entry::{read_verified_head, SnapshotStream, VerifiedSnapshot};
 use super::super::Ctx;
-use crate::log_sync::relay::{LogReadError, RelayClient, StreamHead, BEHIND_THE_TRIM};
+use crate::log_sync::relay::{CallError, LogReadError, RelayClient, StreamHead, BEHIND_THE_TRIM};
 use crate::log_sync::stream_reader::StreamReader;
 
 pub(in crate::log_sync::personal) enum Probe {
@@ -13,13 +13,31 @@ pub(in crate::log_sync::personal) enum Probe {
 }
 
 pub(super) enum ReadFailure {
-    Other(String),
+    Other(CallError),
     Missing(Gap),
 }
 
 impl From<String> for ReadFailure {
     fn from(message: String) -> Self {
-        Self::Other(message)
+        Self::Other(message.into())
+    }
+}
+
+impl From<&str> for ReadFailure {
+    fn from(message: &str) -> Self {
+        Self::Other(message.into())
+    }
+}
+
+impl From<CallError> for ReadFailure {
+    fn from(error: CallError) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<crate::log_sync::blob_transfer::BlobFetchError> for ReadFailure {
+    fn from(error: crate::log_sync::blob_transfer::BlobFetchError) -> Self {
+        Self::Other(error.into())
     }
 }
 
@@ -28,8 +46,17 @@ impl From<String> for ReadFailure {
 impl From<ReadFailure> for String {
     fn from(error: ReadFailure) -> Self {
         match error {
-            ReadFailure::Other(message) => message,
+            ReadFailure::Other(error) => error.message,
             ReadFailure::Missing(_) => "a log is missing during local replay".to_owned(),
+        }
+    }
+}
+
+impl From<ReadFailure> for CallError {
+    fn from(error: ReadFailure) -> Self {
+        match error {
+            ReadFailure::Other(error) => error,
+            ReadFailure::Missing(_) => Self::text("a log is missing during local replay"),
         }
     }
 }
@@ -42,14 +69,15 @@ pub(in crate::log_sync::personal) struct Gap {
 }
 
 impl Gap {
-    pub(super) fn from_read(reader: &StreamReader, error: LogReadError) -> Result<Self, String> {
+    pub(super) fn from_read(reader: &StreamReader, error: LogReadError) -> Result<Self, CallError> {
         let Some(next) = reader.next_seq() else {
             return Err(error.into());
         };
         let end = match error {
             LogReadError::Trimmed(_) => None,
             LogReadError::Missing { through, .. } => through,
-            LogReadError::Other(message) => return Err(message),
+            LogReadError::Other(message) => return Err(CallError::text(message)),
+            LogReadError::Relay(error) => return Err(error),
         };
         Ok(Self {
             writer: reader.writer.clone(),
@@ -131,6 +159,7 @@ impl Gap {
                 .await
                 .map_err(|error| match error {
                     LogReadError::Other(message) => message,
+                    LogReadError::Relay(error) => error.message,
                     _ => "the first log after the snapshot is still missing".to_owned(),
                 })?;
         }
