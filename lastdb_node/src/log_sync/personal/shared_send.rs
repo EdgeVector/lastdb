@@ -31,6 +31,7 @@ pub(super) async fn authorize_segments(
 
 /// Why the current grant keeps `entries` queued, or `None` when it admits them. The owner
 /// is always admitted.
+#[cfg(feature = "direct-r2-dev")]
 pub(super) async fn refusal(
     ctx: &Ctx<'_>,
     entries: &[SignedEntry],
