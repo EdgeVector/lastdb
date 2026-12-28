@@ -42,7 +42,6 @@ struct Hold {
 struct Slot {
     hold: Option<Hold>,
     /// Why the current grant keeps this database's next Direct Sync file queued.
-    #[cfg(feature = "direct-r2-dev")]
     grant_refusal: Option<String>,
     attempt: Option<Attempt>,
     /// `None` until [`note_pending`] has run in this process.
@@ -55,7 +54,6 @@ pub(crate) fn note_pending(database_id: &str, pending: u64) {
 }
 
 /// Keep or clear why the current grant holds back the next Direct Sync file.
-#[cfg(feature = "direct-r2-dev")]
 pub(crate) fn note_grant_refusal(database_id: &str, reason: Option<String>) {
     slots()
         .entry(database_id.to_owned())
@@ -64,7 +62,6 @@ pub(crate) fn note_grant_refusal(database_id: &str, reason: Option<String>) {
 }
 
 /// The reason [`note_grant_refusal`] keeps.
-#[cfg(feature = "direct-r2-dev")]
 pub(crate) fn grant_refusal(database_id: &str) -> Option<String> {
     slots()
         .get(database_id)
