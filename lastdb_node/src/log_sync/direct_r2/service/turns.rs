@@ -15,13 +15,12 @@ use super::super::metrics::trace;
 use super::super::share::DirectLink;
 use super::super::supervisor::{Connection, DevSupervisor, Start};
 use super::super::{DevDriver, DevStep, TURNS_AT_ONCE};
-use crate::host::cloud_sync::{is_payment_refusal, BlockedUploadStatus};
+use super::status::{position, refusal, report_error, CONFLICT, DISCONNECTED, HOLD};
+#[cfg(feature = "embedded")]
+use crate::host::cloud_sync::is_payment_refusal;
+use crate::host::cloud_sync::BlockedUploadStatus;
 use crate::host::Host;
-use crate::log_sync::{personal, publish_state, wake, Waited};
-
-const HOLD: Duration = Duration::from_secs(600);
-const DISCONNECTED: &str = "Direct Sync paused because the cloud connection changed";
-const CONFLICT: &str = "Direct Sync writer stream conflict. Staged writes are preserved.";
+use crate::log_sync::{publish_state, wake, Waited};
 
 /// A turn that ended. `driver` is `None` when the database did not connect.
 struct Ended {
@@ -256,11 +255,7 @@ async fn advance(
         *driver = Some(opened.inspect_err(|error| trace::failure("enroll", error))?);
     }
     let driver = driver.as_mut().ok_or("direct R2 driver missing")?;
-    let step = driver.step(host, woken).await?;
-    if step.clone_conflict {
-        return Err(CONFLICT.into());
-    }
-    Ok(step)
+    driver.step(host, woken).await
 }
 
 async fn open_received(host: &Host, id: &str) -> Result<(), String> {
@@ -322,6 +317,20 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
     // A received database that still waits to open has no position to report.
     let position = position(host, &id);
     match result {
+        Ok(step) if step.clone_conflict => {
+            refuse_turn(
+                host,
+                supervisor,
+                RefusedTurn {
+                    id: &id,
+                    driver,
+                    position,
+                    diagnostic: CONFLICT,
+                    reason: CONFLICT,
+                    wait: HOLD,
+                },
+            );
+        }
         Ok(step) => {
             if let (Some((head, acked)), Some(driver)) = (position, &driver) {
                 let status = &host.cloud_sync;
@@ -341,13 +350,19 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
             supervisor.end(&id, driver, step.wait, false);
         }
         Err(error) => {
-            trace::failure("turn", &error);
-            tracing::debug!(target: "lastdbd::log_sync", %id, %error, "the direct R2 turn of a database failed; the others run");
             let (reason, wait) = refusal(&error, supervisor.prior(&id));
-            if let Some((head, acked)) = position {
-                report_error(host, &id, head, acked, &reason);
-            }
-            supervisor.end(&id, driver, wait, true);
+            refuse_turn(
+                host,
+                supervisor,
+                RefusedTurn {
+                    id: &id,
+                    driver,
+                    position,
+                    diagnostic: &error,
+                    reason: &reason,
+                    wait,
+                },
+            );
         }
     }
     if !supervisor.any_refused(host) {
@@ -355,41 +370,28 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
     }
 }
 
-/// The local write position, or `None` when the database is not open.
-fn position(host: &Host, id: &str) -> Option<(u64, u64)> {
-    let database = host.databases.get(id)?;
-    let status = database.store.db_ops().native_runtime().accepted_status();
-    Some((status.head, status.acked))
+struct RefusedTurn<'a> {
+    id: &'a str,
+    driver: Option<DevDriver>,
+    position: Option<(u64, u64)>,
+    diagnostic: &'a str,
+    reason: &'a str,
+    wait: Duration,
 }
 
-fn report_error(host: &Host, id: &str, head: u64, acked: u64, reason: &str) {
-    host.cloud_sync.record_error(reason);
-    let error = (acked < head).then(|| reason.to_owned());
-    host.cloud_sync
-        .record_upload(id, head, acked, error, None, true);
-    host.cloud_sync
-        .record_turn(id, Some(reason.to_owned()), true);
-}
-
-fn refusal(error: &str, prior: Option<Duration>) -> (String, Duration) {
-    if error == DISCONNECTED || error == CONFLICT {
-        return (error.to_owned(), HOLD);
-    }
-    if is_payment_refusal(error) || personal::is_retired(error) {
-        return (personal::normalize_error(error), HOLD);
-    }
-    if error.contains("HTTP 40") {
-        return (
-            "Direct Sync admission refused. Local writes stay queued.".into(),
-            HOLD,
-        );
-    }
-    let wait = prior
-        .unwrap_or(Duration::from_secs(1))
-        .saturating_mul(2)
-        .min(Duration::from_secs(60));
-    (
-        "Direct Sync failed. Pending work is preserved.".into(),
+fn refuse_turn(host: &Host, supervisor: &mut DevSupervisor, refused: RefusedTurn<'_>) {
+    let RefusedTurn {
+        id,
+        driver,
+        position,
+        diagnostic,
+        reason,
         wait,
-    )
+    } = refused;
+    trace::failure("turn", diagnostic);
+    tracing::debug!(target: "lastdbd::log_sync", %id, error = diagnostic, "the direct R2 turn of a database failed; the others run");
+    if let Some((head, acked)) = position {
+        report_error(host, id, head, acked, reason);
+    }
+    supervisor.end(id, driver, wait, true);
 }
