@@ -15,23 +15,33 @@ use futures::stream::FuturesOrdered;
 use futures::{FutureExt, StreamExt};
 
 use super::Source;
-use crate::log_sync::direct_r2::read::OpenedFile;
+use crate::log_sync::direct_r2::read::{LogFile, OpenedFile};
 
 /// The most files of one writer asked for at once.
 const FILES: usize = 64;
-/// The most bytes they may take, by the size of the largest file found so far.
+/// The most bytes they may take. Each request has a size limit, and the limits together stay
+/// within this.
 const BYTES: usize = 32 * 1024 * 1024;
+/// The largest log file.
+const LARGEST: usize = relay_protocol::MAX_SEGMENT_BYTES as usize;
 
 type Answer = Result<Option<OpenedFile>, String>;
+/// The file asked for, the size limit of the request, and the answer.
+type Asked = (BundleIndex, usize, Result<LogFile, String>);
 
 pub(super) struct Ahead<'a> {
     source: Source<'a>,
     generation: &'a str,
     at: BundleCursor,
     next: Option<BundleIndex>,
-    running: FuturesOrdered<BoxFuture<'a, Answer>>,
+    running: FuturesOrdered<BoxFuture<'a, Asked>>,
     ready: VecDeque<Answer>,
+    /// How many files may be on the way or waiting.
     window: usize,
+    /// The size limit of the next request. Only the first one, which is alone, may bring a file
+    /// of any size.
+    limit: usize,
+    /// The largest file so far.
     largest: usize,
 }
 
@@ -45,7 +55,8 @@ impl<'a> Ahead<'a> {
             running: FuturesOrdered::new(),
             ready: VecDeque::new(),
             window: 1,
-            largest: 1,
+            limit: LARGEST,
+            largest: 0,
         }
     }
 
@@ -80,10 +91,20 @@ impl<'a> Ahead<'a> {
 
     fn found(&mut self, answer: Answer) -> Answer {
         if let Ok(Some(file)) = &answer {
-            self.largest = self.largest.max(file.bytes.len());
-            self.window = (self.window + 1).min((BYTES / self.largest).clamp(1, FILES));
+            self.window += 1;
+            self.make_room(file.bytes.len());
         }
         answer
+    }
+
+    /// Expect files of `size` bytes: allow each request somewhat more, and send fewer of them.
+    fn make_room(&mut self, size: usize) {
+        self.largest = self.largest.max(size);
+        self.limit = self
+            .largest
+            .next_power_of_two()
+            .clamp(BYTES / FILES, LARGEST);
+        self.window = self.window.min(BYTES / self.limit);
     }
 
     fn poll(&mut self, context: &mut Context<'_>) {
@@ -93,19 +114,34 @@ impl<'a> Ahead<'a> {
                 self.next = index.checked_next();
                 self.running.push_back(self.fetch(index));
             }
-            let Poll::Ready(Some(answer)) = self.running.poll_next_unpin(context) else {
+            let Poll::Ready(Some((index, limit, answer))) = self.running.poll_next_unpin(context)
+            else {
                 return;
             };
-            if !matches!(answer, Ok(Some(_))) {
-                // Nothing after a missing or failed file can be applied.
-                self.next = None;
-                self.running.clear();
-            }
+            let answer = match answer {
+                Ok(LogFile::Found(file)) => {
+                    self.ready.push_back(Ok(Some(file)));
+                    continue;
+                }
+                Ok(LogFile::Larger) if limit < LARGEST => {
+                    // Ask again from this file on, with a higher limit.
+                    self.running.clear();
+                    self.next = Some(index);
+                    self.make_room(limit + 1);
+                    continue;
+                }
+                Ok(LogFile::Larger) => Err("direct R2 log file exceeds its size limit".into()),
+                Ok(LogFile::Missing) => Ok(None),
+                Err(error) => Err(error),
+            };
+            // Nothing after a missing or failed file can be applied.
+            self.next = None;
+            self.running.clear();
             self.ready.push_back(answer);
         }
     }
 
-    fn fetch(&self, index: BundleIndex) -> BoxFuture<'a, Answer> {
+    fn fetch(&self, index: BundleIndex) -> BoxFuture<'a, Asked> {
         let object = ObjectKey::bundle(
             self.source.locator,
             &self.at.database.to_hex(),
@@ -114,6 +150,14 @@ impl<'a> Ahead<'a> {
             index,
         );
         let Source { read, key, .. } = self.source;
-        async move { read.open_file(&object?, key).await }.boxed()
+        let limit = self.limit;
+        async move {
+            let file = match object {
+                Ok(object) => read.open_file(&object, key, limit).await,
+                Err(error) => Err(error),
+            };
+            (index, limit, file)
+        }
+        .boxed()
     }
 }
