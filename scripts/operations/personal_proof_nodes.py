@@ -142,7 +142,6 @@ class Device:
         self.name, self.args, self.relay = name, args, relay
         self.out = out / name
         self.out.mkdir(parents=True)
-        # A named local relay keeps a home on the relay, also while it starts without the URL.
         self.node = node_class(Path(args.daemon), args.revision, self.out,
                          environment={"LASTDB_RELAY_URL": relay.url, "LASTDB_DEV_LOCAL_RELAY": "0"}, version_marker=getattr(args, "version_marker", None))
         self.cli = Path(args.cli)

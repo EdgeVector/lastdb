@@ -107,9 +107,13 @@ impl PackRuntime {
     ///
     /// The cut is taken under the write gate with the spool empty, so every later write is in
     /// the spool and none is in the cut twice.
+    ///
+    /// `live`: the first snapshot of this home is a cut of the live store (Direct Sync), which
+    /// holds the earlier data, so nothing is preserved here.
     pub async fn begin_first_snapshot(
         self: &Arc<Self>,
         key: zeroize::Zeroizing<[u8; 32]>,
+        live: bool,
     ) -> StorageResult<()> {
         let Some(log) = &self.accepted else {
             return Ok(());
@@ -122,6 +126,13 @@ impl PackRuntime {
         }
         if self.fresh_initialization_pending() {
             return Ok(());
+        }
+        if live && awaits_first_snapshot(status) {
+            let held = self.physical.current_root().frontiers().total;
+            return self
+                .note_accepted_snapshot(held)
+                .await
+                .map_err(accepted::storage);
         }
         let interrupted_recut = log.is_unstarted_initial()
             && !prearm::has_ready(&self.physical)

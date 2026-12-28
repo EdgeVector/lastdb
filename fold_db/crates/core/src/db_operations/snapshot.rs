@@ -24,9 +24,9 @@ impl DbOperations {
 
     /// Preserve the files of a home that held data before it began to capture writes, as the
     /// cut of its first snapshot. See [`crate::storage::disk_pack::PackRuntime::begin_first_snapshot`].
-    pub async fn begin_first_snapshot(&self) -> StorageResult<()> {
+    pub async fn begin_first_snapshot(&self, live: bool) -> StorageResult<()> {
         self.runtime
-            .begin_first_snapshot(self.record_store.node_key.clone())
+            .begin_first_snapshot(self.record_store.node_key.clone(), live)
             .await
     }
 
