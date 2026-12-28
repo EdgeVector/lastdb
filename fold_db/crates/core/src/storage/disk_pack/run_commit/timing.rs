@@ -31,15 +31,19 @@ pub(super) fn end_turn(
     ));
 }
 
+pub(in crate::storage::disk_pack) struct RequestClocks {
+    pub sequence: u64,
+    pub asked: Instant,
+    pub resumed: Instant,
+    pub gate: Duration,
+    pub sealed: Duration,
+    pub publication: Duration,
+    pub staged: Duration,
+}
+
 pub(in crate::storage::disk_pack) fn request(
     timing: Option<&dyn CommitTiming>,
-    sequence: u64,
-    asked: Instant,
-    resumed: Instant,
-    gate: Duration,
-    sealed: Duration,
-    publication: Duration,
-    staged: Duration,
+    clocks: RequestClocks,
 ) {
     let Some(timing) = timing else {
         return;
@@ -47,14 +51,15 @@ pub(in crate::storage::disk_pack) fn request(
     let Some(task) = tokio::task::try_id() else {
         return;
     };
-    let start = micros(timing).saturating_sub(asked.elapsed().as_micros());
-    let elapsed = resumed.duration_since(asked);
+    let start = micros(timing).saturating_sub(clocks.asked.elapsed().as_micros());
+    let elapsed = clocks.resumed.duration_since(clocks.asked);
     timing.emit(&format!(
-        "lastdb_commit event=request start_us={start} duration_ns={} task={task} seq={sequence} prepare_ns={} sealed_ns={} publication_ns={} stage_ns={}\n",
+        "lastdb_commit event=request start_us={start} duration_ns={} task={task} seq={} prepare_ns={} sealed_ns={} publication_ns={} stage_ns={}\n",
         elapsed.as_nanos(),
-        gate.saturating_sub(sealed).as_nanos(),
-        sealed.as_nanos(),
-        publication.as_nanos(),
-        staged.as_nanos()
+        clocks.sequence,
+        clocks.gate.saturating_sub(clocks.sealed).as_nanos(),
+        clocks.sealed.as_nanos(),
+        clocks.publication.as_nanos(),
+        clocks.staged.as_nanos()
     ));
 }

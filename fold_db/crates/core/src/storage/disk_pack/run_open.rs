@@ -28,7 +28,7 @@ impl PackNamespacedStore {
     pub(crate) fn open_keyed(
         path: &Path,
         key: Option<&[u8; 32]>,
-        open: StoreOpen,
+        open: &StoreOpen,
     ) -> StorageResult<Self> {
         let is_new = match fs::read_dir(path) {
             Ok(mut dir) => dir.next().is_none(),
@@ -41,7 +41,7 @@ impl PackNamespacedStore {
         Self::open_run(path, key, open)
     }
 
-    fn create_run(path: &Path, node_key: &[u8; 32], open: StoreOpen) -> StorageResult<Self> {
+    fn create_run(path: &Path, node_key: &[u8; 32], open: &StoreOpen) -> StorageResult<Self> {
         fs::create_dir_all(path)?;
         let folder = File::open(path)?;
         os_compat::try_lock(&folder).map_err(|e| {
@@ -84,7 +84,7 @@ impl PackNamespacedStore {
         store
     }
 
-    fn open_run(path: &Path, node_key: Option<&[u8; 32]>, open: StoreOpen) -> StorageResult<Self> {
+    fn open_run(path: &Path, node_key: Option<&[u8; 32]>, open: &StoreOpen) -> StorageResult<Self> {
         let node_key = require_key(node_key)?;
         require_home_format(path)?;
         admit_stopped_home(path, node_key)?;

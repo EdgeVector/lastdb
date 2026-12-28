@@ -64,7 +64,7 @@ pub mod factory {
         let store = PackNamespacedStore::open_keyed(
             &config.path,
             Some(&key),
-            crate::storage::disk_pack::StoreOpen {
+            &crate::storage::disk_pack::StoreOpen {
                 capture_accepted: options.capture_accepted,
                 file_chunks_write: options.file_chunks_write,
                 commit_timing: options.commit_timing.clone(),
