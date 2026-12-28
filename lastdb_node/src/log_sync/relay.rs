@@ -7,9 +7,9 @@ mod http_metrics;
 mod reset;
 mod segments;
 
-#[cfg(feature = "direct-r2-dev")]
-pub(super) use http::sign_headers;
 pub(super) use http::CallError;
+#[cfg(feature = "direct-r2-dev")]
+pub(super) use http::{is_transient, retry_wait, sign_headers};
 pub(in crate::log_sync) use segments::{read_request, LogReadError, Page, ReadEntry};
 
 use std::collections::HashMap;
