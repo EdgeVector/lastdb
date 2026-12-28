@@ -131,7 +131,6 @@ fn open_at(
     crate::log_sync::direct_r2::auto::validate(home, bytes)?;
     let rt = runtime()?;
     let host = boot_direct(&rt, home, seed)?;
-    prepare_first_snapshots(&rt, &host)?;
     if !host.direct_r2 {
         return Err("this home is not enrolled for direct R2 sync".into());
     }
@@ -139,18 +138,6 @@ fn open_at(
         Node::from_direct_parts(rt, home.to_path_buf(), seed.cloned(), relay_url, host, lock);
     lock_handle(&node.direct_handle()).read_origin = Some(read_origin);
     Ok(node)
-}
-
-/// Stage the first snapshot of every owned database that has none, before its first write.
-pub(super) fn prepare_first_snapshots(
-    rt: &tokio::runtime::Runtime,
-    host: &Arc<Host>,
-) -> Result<(), String> {
-    let host = Arc::clone(host);
-    run_on_worker(rt, async move {
-        crate::log_sync::direct_r2::auto::prepare_first_snapshots(&host).await;
-        Ok(())
-    })
 }
 
 fn boot_direct(

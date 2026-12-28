@@ -3,14 +3,16 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use cloud_log_storage::{
-    DirectSnapshotManifest, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX,
-};
+use cloud_log_storage::{DirectSnapshotManifest, SnapshotCursor, StreamRegistry};
+use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
 use mutation_log::SnapshotThrough;
 
 use super::attachment_links::Cut as Links;
-use super::{database, direct_snapshot, direct_turn::OwnerProgress, engine, Ctx, SyncDatabase};
+use super::{
+    database, direct_snapshot, direct_turn::position_after, direct_turn::OwnerProgress, engine,
+    Ctx, SyncDatabase,
+};
 use super::{snapshot_manifest, snapshot_slot};
 use crate::host::{databases::KeySource, Host};
 
@@ -100,9 +102,9 @@ pub(super) async fn capture(
     {
         return Err("direct R2 snapshot scope differs from its verified stream state".into());
     }
-    let cursors = snapshot_cursors(roster, &progress)?;
-    // Held for the cut alone. The pinned files need no guard while they go up.
-    let Some(_slot) = snapshot_slot::take(database_id, revision == 1).await else {
+    // Held for the cut alone. The pinned files need no guard while they go up. A turn never
+    // waits here: the other database wakes it.
+    let Some(_slot) = snapshot_slot::take(database_id, false).await else {
         return Ok(None);
     };
     let store = ctx.store.db_ops();
@@ -114,6 +116,7 @@ pub(super) async fn capture(
     let Some(cut) = captured.map_err(|_| "cannot capture native direct R2 snapshot")? else {
         return Ok(None);
     };
+    let cursors = snapshot_cursors(roster, &progress, &cut.heads)?;
     let creation_id = progress.creation_id.clone();
     let generation = progress.generation.clone();
     let roster_revision = roster.revision;
@@ -156,9 +159,12 @@ pub(super) async fn capture(
     }))
 }
 
+/// Where each registered writer continues after the cut. A writer without a file cursor
+/// continues the last entry of its that the cut holds, so its history needs no log file.
 fn snapshot_cursors(
     roster: &StreamRegistry,
     progress: &OwnerProgress,
+    heads: &[(String, ReplayStreamHead)],
 ) -> Result<Vec<SnapshotCursor>, String> {
     roster
         .streams
@@ -166,12 +172,11 @@ fn snapshot_cursors(
         .map(|stream| match progress.streams.get(&stream.stream) {
             Some(cursor) if cursor.stream == stream.stream => Ok(cursor.clone()),
             Some(_) => Err("direct R2 snapshot cursor names the wrong stream".into()),
-            None => Ok(SnapshotCursor {
-                stream: stream.stream.clone(),
-                next_bundle_index: FIRST_BUNDLE_INDEX,
-                next_mutation_seq: stream.first_mutation_seq,
-                last_entry_id: None,
-            }),
+            None => {
+                let name = format!("{}:{}", stream.signer, stream.stream);
+                let head = heads.iter().find(|(held, _)| *held == name);
+                position_after(stream, head.map(|(_, head)| head))
+            }
         })
         .collect()
 }

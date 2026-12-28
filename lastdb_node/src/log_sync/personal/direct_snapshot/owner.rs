@@ -1,159 +1,81 @@
-//! A durable cut for an enrolled owner. The device publishes immutable ciphertext
-//! and two signed facts. It never prepares a mutable object or a directory PUT.
-use super::{db_key, files::target_of, hex_lower, SnapshotScope};
-use crate::log_sync::direct_r2::{
-    capture_owner_snapshot, facts, persist_new, CapturedOwnerSnapshot, DevPaths, DirectRead,
-    DirectWriter, Fetch,
-};
+//! The first snapshot of an owned database, which may hold data already, of any size.
+//!
+//! The device registers its writer, sends the files and the manifest as every newer snapshot
+//! does, then announces the snapshot. Writes that wait in the spool are numbered first, so the
+//! snapshot holds them. A restart before the announcement cuts and sends again. The
+//! announcement is kept on disk first, so a restart after it sends the same one and never
+//! another cut.
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
 use cloud_log_storage::{
-    directory::{stream_tag, AnnouncementKind},
-    LatestSnapshot, OwnedDatabase, StreamRegistry, WriteCondition, WriteTarget,
+    directory::AnnouncementKind, LatestSnapshot, ObjectKey, OwnedDatabase, RegisteredStream,
+    StreamRegistry,
 };
+use relay_protocol::MANIFEST_LIMIT;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, path::Path};
+use zeroize::Zeroizing;
 
-const LIMIT: u64 = 4 * 1024 * 1024;
+use super::renew::{upload::Job, ONE};
+use super::{db_key, hex_lower, SelectedSnapshot, SnapshotScope};
+use crate::host::Host;
+use crate::log_sync::chain_grant::now_ms;
+use crate::log_sync::direct_r2::{
+    lookup, persist_new, DevPaths, DirectRead, DirectWriter, Fetch, OwnerProgress, Registration,
+};
+use crate::log_sync::personal::direct_capture::{capture, CapturedOwnerSnapshot};
+use crate::log_sync::personal::{
+    attachment_repair, database, engine, note_billing_error, outgoing, snapshot_known as known,
+    Ctx, SyncDatabase,
+};
+use crate::log_sync::relay::RelayClient;
 
-#[derive(Serialize, Deserialize)]
-struct Part {
-    target: WriteTarget,
-    upload_id: String,
-    bytes: Vec<u8>,
+/// How often a cut is tried while local writes keep arriving.
+const TRIES: u32 = 50;
+const TAKEN: &str = "another device already published this database to direct R2";
+
+/// What the first publication of one database needs.
+pub(in crate::log_sync) struct First<'a> {
+    pub host: &'a Host,
+    pub id: &'a str,
+    pub read: &'a DirectRead,
+    pub write: &'a DirectWriter,
+    pub relay: &'a str,
+    pub paths: &'a DevPaths,
+    /// The kept announcement.
+    pub journal: &'a Path,
+    /// The kept writer registration.
+    pub registration: &'a Path,
+    /// Holds the creation and the generation of this publication.
+    pub progress: &'a OwnerProgress,
+    pub writer: &'a RegisteredStream,
 }
 
 #[derive(Serialize, Deserialize)]
-pub(in crate::log_sync) struct Plan {
-    owner: String,
-    database: String,
-    parts: Vec<Part>,
-    stream: String,
-    registration: Vec<u8>,
-    snapshot: LatestSnapshot,
-    completion: Vec<u8>,
+struct Announced {
+    kind: AnnouncementKind,
+    fact: Vec<u8>,
 }
 
-pub(in crate::log_sync) async fn stage(
-    host: &crate::host::Host,
-    id: &str,
-    roster: &StreamRegistry,
-    paths: &DevPaths,
-    path: &Path,
-) -> Result<Plan, String> {
-    roster.validate()?;
-    let [writer] = roster.streams.as_slice() else {
-        return Err("initial snapshot needs one writer".into());
+/// Keep the announcement before it goes out.
+pub(super) fn keep(journal: &Path, kind: &AnnouncementKind, fact: &[u8]) -> Result<(), String> {
+    let kept = Announced {
+        kind: kind.clone(),
+        fact: fact.to_vec(),
     };
-    let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
-    let scope = SnapshotScope::from_seed(&seed);
-    let error = "invalid direct R2 publication journal";
-    if let Some(bytes) = crate::offline_home::read_private_named(path, LIMIT * 6, error, error)? {
-        let plan: Plan = serde_json::from_slice(&bytes).map_err(|_| error)?;
-        if plan.owner != scope.locator
-            || plan.database != id
-            || plan.stream != writer.stream
-            || plan.snapshot.creation_id != roster.creation_id
-            || plan.snapshot.generation != roster.generation
-            || plan.snapshot.revision != 1
-        {
-            return Err(error.into());
-        }
-        return Ok(plan);
+    let id = hex_lower(&rand::random::<[u8; 32]>());
+    if !persist_new(journal, &id, &kept)? {
+        return Err("direct R2 announcement journal appeared concurrently".into());
     }
-    let cut = capture_owner_snapshot(
-        host,
-        id,
-        roster,
-        &paths.cursor_file,
-        &paths.bundle_journal,
-        1,
-    )
-    .await?
-    .ok_or("direct R2 snapshot is not ready")?;
-    let plan = prepare(&scope, id, &cut, roster, writer)?;
-    if !persist_new(path, &new_id(), &plan)? {
-        return Err("direct R2 publication journal appeared concurrently".into());
-    }
-    Ok(plan)
+    Ok(())
 }
 
-pub(super) fn new_id() -> String {
-    hex_lower(&rand::random::<[u8; 32]>())
-}
-
-fn prepare(
-    scope: &SnapshotScope<'_>,
-    id: &str,
-    cut: &CapturedOwnerSnapshot,
-    roster: &StreamRegistry,
-    writer: &cloud_log_storage::RegisteredStream,
-) -> Result<Plan, String> {
-    let manifest = cut.manifest();
-    let total = manifest
-        .files
-        .iter()
-        .try_fold(0_u64, |n, f| n.checked_add(f.bytes));
-    if manifest.files.len() > 32
-        || total.is_none_or(|n| n > LIMIT)
-        || manifest.cursors.iter().any(|c| {
-            c.next_bundle_index != cloud_log_storage::FIRST_BUNDLE_INDEX
-                || c.last_entry_id.is_some()
-        })
-    {
-        return Err("invalid initial direct R2 snapshot bounds or positions".into());
-    }
-    let owned = OwnedDatabase {
-        database_id: id.to_owned(),
-        creation_id: roster.creation_id.clone(),
-    };
-    let (path, bytes, snapshot) = scope.prepare_cut(&owned, cut, roster, None, |_, _, _| false)?;
-    let mut seen = BTreeSet::new();
-    let mut parts = Vec::new();
-    for file in &manifest.files {
-        let (object, ciphertext) = scope.prepare_file(id, &snapshot.generation, cut.cut(), file)?;
-        if !seen.insert(object.as_str().to_owned()) {
-            continue;
-        }
-        let target = target_of(&scope.locator, id, &snapshot.generation, &object)?;
-        parts.push(Part {
-            target,
-            upload_id: new_id(),
-            bytes: ciphertext,
-        });
-    }
-    let target = WriteTarget::Manifest {
-        database_id: id.to_owned(),
-        generation: snapshot.generation.clone(),
-        manifest_id: snapshot.manifest_id.clone(),
-    };
-    if target.key(&scope.locator)? != path {
-        return Err("wrong manifest path".into());
-    }
-    parts.push(Part {
-        target,
-        upload_id: new_id(),
-        bytes,
-    });
-    let key = db_key(scope.seed, id)?;
-    let registration = facts::seal_registration(
-        &scope.signer,
-        &key,
-        &scope.locator,
-        id,
-        &snapshot.creation_id,
-        &snapshot.generation,
-        writer,
-    )?;
-    let completion = facts::seal_snapshot(&scope.signer, &key, &scope.locator, id, &snapshot)?;
-    Ok(Plan {
-        owner: scope.locator.clone(),
-        database: id.to_owned(),
-        parts,
-        stream: writer.stream.clone(),
-        registration,
-        snapshot,
-        completion,
-    })
+fn kept(journal: &Path) -> Result<Option<Announced>, String> {
+    let error = "invalid direct R2 announcement journal";
+    crate::offline_home::read_private_named(journal, 256 * 1024, error, error)?
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(|_| error.to_owned()))
+        .transpose()
 }
 
 /// The fact that names `snapshot` as the newest one.
@@ -167,66 +89,157 @@ pub(super) fn announcement(snapshot: &LatestSnapshot) -> AnnouncementKind {
     }
 }
 
-impl Plan {
-    pub(in crate::log_sync) async fn publish(
-        &self,
-        writer: &DirectWriter,
-        reader: &DirectRead,
-    ) -> Result<(), String> {
-        self.snapshot.validate()?;
-        if writer.owner_locator() != self.owner || !(2..=33).contains(&self.parts.len()) {
-            return Err("wrong initial R2 publication scope".into());
-        }
-        for (index, part) in self.parts.iter().enumerate() {
-            let final_part = index + 1 == self.parts.len();
-            let valid = match &part.target {
-                WriteTarget::SnapshotFile { generation, .. } => {
-                    !final_part && *generation == self.snapshot.generation
+impl First<'_> {
+    /// Publish unless it already is. Returns the file cursors that follow the published
+    /// snapshot.
+    pub(in crate::log_sync) async fn publish(&self) -> Result<OwnerProgress, String> {
+        let selected = if let Some(selected) = self.published().await? {
+            selected
+        } else {
+            match kept(self.journal)? {
+                Some(sent) => {
+                    self.write
+                        .publish_fact(self.id, sent.kind, &sent.fact)
+                        .await?;
                 }
-                WriteTarget::Manifest {
-                    generation,
-                    manifest_id,
-                    ..
-                } => {
-                    final_part
-                        && *generation == self.snapshot.generation
-                        && *manifest_id == self.snapshot.manifest_id
-                        && self.snapshot.manifest_bytes == part.bytes.len() as u64
-                        && self.snapshot.manifest_sha256 == hex_lower(&Sha256::digest(&part.bytes))
-                }
-                _ => false,
-            };
-            if !valid || part.target.database_id() != Some(self.database.as_str()) {
-                return Err("invalid direct R2 immutable upload".into());
+                None => self.send().await?,
             }
-            let key = part.target.key(&self.owner)?;
-            writer
-                .put_exact(
-                    part.target.clone(),
-                    WriteCondition::CreateOnly,
-                    &part.upload_id,
-                    &part.bytes,
-                )
+            self.published()
                 .await?
-                .into_receipt()?;
-            match reader.get(&key, part.bytes.len()).await? {
-                Fetch::Found(data) if data.bytes == part.bytes => {}
-                _ => return Err("direct R2 snapshot dependency unavailable".into()),
+                .ok_or("the first direct R2 snapshot is not yet visible")?
+        };
+        OwnerProgress::from_manifest(&selected.manifest)
+    }
+
+    /// The snapshot that the storage holds, if it is this publication.
+    async fn published(&self) -> Result<Option<SelectedSnapshot>, String> {
+        let seed = Zeroizing::new(self.host.keypair.secret_key_bytes());
+        let owned = OwnedDatabase {
+            database_id: self.id.to_owned(),
+            creation_id: self.progress.creation_id.clone(),
+        };
+        let selected = SnapshotScope::from_seed(&seed)
+            .select(self.read, &owned, None)
+            .await?;
+        if selected
+            .as_ref()
+            .is_some_and(|s| s.latest.generation != self.progress.generation)
+        {
+            return Err(TAKEN.into());
+        }
+        Ok(selected)
+    }
+
+    /// Register this writer, unless another publication of the database got there.
+    async fn register(&self) -> Result<(), String> {
+        let seed = Zeroizing::new(self.host.keypair.secret_key_bytes());
+        let scope = SnapshotScope::from_seed(&seed);
+        let key = db_key(&seed, self.id)?;
+        let path = ObjectKey::streams(&scope.locator, self.id)?;
+        let listed = match self.read.get(&path, MANIFEST_LIMIT as usize).await? {
+            Fetch::Found(raw) => {
+                let owner = scope.signer.verifying_key();
+                lookup::roster(&raw.bytes, &path, &key, &owner)?
+            }
+            _ => StreamRegistry {
+                streams: Vec::new(),
+                ..self.roster()
+            },
+        };
+        if listed.generation != self.progress.generation {
+            return Err(TAKEN.into());
+        }
+        let registration = Registration {
+            database: self.id,
+            write: self.write,
+            signer: &scope.signer,
+            key: &key,
+            progress: self.progress,
+        };
+        registration
+            .publish(self.registration, self.writer, &listed)
+            .await
+    }
+
+    fn roster(&self) -> StreamRegistry {
+        StreamRegistry {
+            creation_id: self.progress.creation_id.clone(),
+            generation: self.progress.generation.clone(),
+            revision: 1,
+            streams: vec![self.writer.clone()],
+        }
+    }
+
+    /// Cut the database and send it. One snapshot of the process goes up at a time.
+    async fn send(&self) -> Result<(), String> {
+        let _one = ONE
+            .try_acquire()
+            .map_err(|_| "another direct R2 snapshot is going up")?;
+        self.register().await?;
+        let roster = self.roster();
+        for _ in 0..TRIES {
+            let (taken_at_ms, started) = (now_ms(), Instant::now());
+            let Some(cut) = self.cut(&roster).await? else {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            };
+            let ctx = Ctx {
+                host: self.host,
+                target: Arc::clone(&cut.target),
+            };
+            let prior = known::resting_state(&self.host.home, self.id);
+            let job = Job {
+                ctx: &ctx,
+                read: self.read,
+                write: self.write,
+                relay: self.relay,
+                last: None,
+                first: Some(self.journal),
+                roster: &roster,
+                taken_at_ms,
+                started,
+            };
+            let Err(error) = job.run(cut).await else {
+                return Ok(());
+            };
+            known::mark(&ctx, prior.0, prior.1);
+            // A repaired file goes up as a write first: the next cut holds it.
+            if error != attachment_repair::RECUT {
+                note_billing_error(self.host, self.id, true, &error);
+                return Err(error);
             }
         }
-        let kind = AnnouncementKind::Register {
-            stream_tag: stream_tag(&self.stream)?,
-        };
-        writer
-            .publish_fact(&self.database, kind, &self.registration)
-            .await?;
-        writer
-            .publish_fact(
-                &self.database,
-                announcement(&self.snapshot),
-                &self.completion,
-            )
-            .await?;
-        Ok(())
+        Err("local writes have not settled for the first direct R2 snapshot".into())
+    }
+
+    /// Number the waiting writes, then pause the files.
+    async fn cut(&self, roster: &StreamRegistry) -> Result<Option<CapturedOwnerSnapshot>, String> {
+        {
+            let lock = engine::turn_lock(&self.host.home, self.id);
+            let _turn = lock.lock().await;
+            let database = self
+                .host
+                .databases
+                .find(self.id)
+                .ok_or("direct R2 snapshot database is not open")?
+                .map_err(|_| "direct R2 snapshot database is not serving")?;
+            let entry = database::held_creation(self.host, &database)
+                .await?
+                .ok_or("direct R2 snapshot requires a verified creation")?;
+            let ctx = Ctx {
+                host: self.host,
+                target: Arc::new(SyncDatabase::of(self.host, &database, entry)?),
+            };
+            outgoing::direct::number_waiting(&ctx, self.relay).await?;
+        }
+        capture(
+            self.host,
+            self.id,
+            roster,
+            (&self.paths.cursor_file, &self.paths.bundle_journal),
+            1,
+            RelayClient::named_files_at(self.relay),
+        )
+        .await
     }
 }

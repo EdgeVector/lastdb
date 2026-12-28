@@ -93,18 +93,6 @@ pub(crate) fn unenrolled(home: &Path) -> bool {
     absent(&home.join(crate::cloud::CLOUD_CREDENTIALS_FILE))
 }
 
-/// Stage the first snapshot of every owned database that has none, with no network.
-/// Call it before the home serves writes. One that fails keeps its reason for its first turn.
-pub async fn prepare_first_snapshots(host: &Host) {
-    if host.direct_r2 {
-        let ids = super::supervisor::owned_ids(host);
-        let staged = ids
-            .iter()
-            .map(|id| Box::pin(super::stage_before_writes(host, id)));
-        futures::future::join_all(staged).await;
-    }
-}
-
 /// Select the DEV environment of a signed DEV-only build for a marked home.
 pub fn prepare_marked_environment(home: &Path) {
     super::startup::prepare_environment(home, false);

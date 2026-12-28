@@ -251,9 +251,7 @@ pub(in crate::log_sync) fn native_positions(
     if creation_head.is_some_and(|row| row.seq != 1 || row.hash != manifest.creation_id) {
         return Err("direct R2 staged store has a mismatched creation head".into());
     }
-    let mut positions = Vec::new();
     for cursor in &manifest.cursors {
-        let stream = StreamId::from_hex(&cursor.stream).map_err(|_| "invalid direct R2 stream")?;
         let signer = roster
             .streams
             .iter()
@@ -272,23 +270,35 @@ pub(in crate::log_sync) fn native_positions(
             .next_mutation_seq
             .checked_sub(1)
             .ok_or("invalid direct R2 cursor")?;
-        let head = held
-            .filter(|head| head.seq == seq && head.hash == *hash)
-            .ok_or("direct R2 native head disagrees with a signed cursor")?;
-        let entry = EntryId::from_hex(hash).map_err(|_| "invalid direct R2 cursor hash")?;
-        positions.push(SnapshotThrough::new(
-            owner,
-            SignerStream {
-                signer: NodeKey::from_hex(signer).map_err(|_| "invalid direct R2 signer")?,
-                stream,
-            },
-            seq,
-            entry,
-            head.time_ms,
-        ));
+        if !held.is_some_and(|head| head.seq == seq && head.hash == *hash) {
+            return Err("direct R2 native head disagrees with a signed cursor".into());
+        }
     }
-    if positions.len() + usize::from(creation_head.is_some()) != rows.len() {
-        return Err("direct R2 native image carries an unlisted stream head".into());
-    }
-    Ok(positions)
+    // The store also holds writers that have no file in this storage. The snapshot alone holds
+    // their entries.
+    rows.iter()
+        .filter(|(name, _)| **name != creation)
+        .map(|(name, head)| position(owner, name, head))
+        .collect()
+}
+
+/// The signed position of the head row `name` (`<signer>:<stream>`).
+fn position(
+    owner: NodeKey,
+    name: &str,
+    head: &ReplayStreamHead,
+) -> Result<SnapshotThrough, String> {
+    let (signer, stream) = name
+        .split_once(':')
+        .ok_or("invalid direct R2 stream head")?;
+    Ok(SnapshotThrough::new(
+        owner,
+        SignerStream {
+            signer: NodeKey::from_hex(signer).map_err(|_| "invalid direct R2 signer")?,
+            stream: StreamId::from_hex(stream).map_err(|_| "invalid direct R2 stream")?,
+        },
+        head.seq,
+        EntryId::from_hex(&head.hash).map_err(|_| "invalid direct R2 cursor hash")?,
+        head.time_ms,
+    ))
 }

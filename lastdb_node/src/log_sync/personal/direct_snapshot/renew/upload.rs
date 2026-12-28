@@ -19,12 +19,15 @@ use cloud_log_storage::WriteTarget;
 const FILES_AT_ONCE: usize = 8;
 const ROOM: u32 = 64;
 
-pub(super) struct Job<'a> {
+pub(in super::super) struct Job<'a> {
     pub ctx: &'a Ctx<'a>,
     pub read: &'a DirectRead,
     pub write: &'a DirectWriter,
     pub relay: &'a str,
-    pub last: &'a SelectedSnapshot,
+    /// `None` for the first snapshot of the database.
+    pub last: Option<&'a SelectedSnapshot>,
+    /// Where the first snapshot keeps its fact before it announces it.
+    pub first: Option<&'a std::path::Path>,
     pub roster: &'a StreamRegistry,
     pub taken_at_ms: u64,
     pub started: Instant,
@@ -32,7 +35,10 @@ pub(super) struct Job<'a> {
 
 impl Job<'_> {
     /// Its report, and whether it is a new snapshot. False when the last one holds the same.
-    pub(super) async fn run(&self, cut: CapturedOwnerSnapshot) -> Result<(Report, bool), String> {
+    pub(in super::super) async fn run(
+        &self,
+        cut: CapturedOwnerSnapshot,
+    ) -> Result<(Report, bool), String> {
         let ctx = self.ctx;
         let capture_ms = elapsed_ms(self.started);
         let uploading = Instant::now();
@@ -40,7 +46,7 @@ impl Job<'_> {
         let (cut, index) = self.attachments(cut).await?;
         let manifest = &cut.manifest;
         let mut report = Report {
-            seq: self.last.latest.revision,
+            seq: self.last.map_or(0, |last| last.latest.revision),
             files: manifest.files.len(),
             snapshot_bytes: manifest.files.iter().map(|file| file.bytes).sum(),
             uploaded_files: 0,
@@ -49,8 +55,8 @@ impl Job<'_> {
             capture_ms,
             upload_ms: 0,
         };
-        let last = &self.last.manifest;
-        if last.files == manifest.files && last.cursors == manifest.cursors {
+        let last = self.last.map(|last| &last.manifest);
+        if last.is_some_and(|l| l.files == manifest.files && l.cursors == manifest.cursors) {
             return Ok((report, false));
         }
         let seed = Zeroizing::new(ctx.host.keypair.secret_key_bytes());
@@ -61,14 +67,18 @@ impl Job<'_> {
             key: ctx.sealer.content_key(),
             attachment_relay: self.relay,
         };
-        let continued =
-            snapshot::continued(&source, ctx.database, self.roster, last, manifest).await?;
+        let continued = match last {
+            Some(last) => {
+                snapshot::continued(&source, ctx.database, self.roster, last, manifest).await?
+            }
+            None => BTreeSet::new(),
+        };
         let owned = OwnedDatabase {
             database_id: ctx.database_id.clone(),
             creation_id: manifest.creation_id.clone(),
         };
         let (_, bytes, latest) =
-            scope.prepare_cut(&owned, &cut, self.roster, Some(self.last), |id, _, _| {
+            scope.prepare_cut(&owned, &cut, self.roster, self.last, |id, _, _| {
                 continued.contains(id)
             })?;
         let cut = Arc::new(cut);
@@ -104,14 +114,15 @@ impl Job<'_> {
         let ctx = self.ctx;
         let client = RelayClient::for_host(ctx.host, self.relay)?;
         attachment_missing::repair(ctx, &cut.cut).await?;
-        let list = native_list(&self.last.manifest);
-        let prior = if list.version == attachment_index::VERSION {
-            let locator = self.write.owner_locator();
-            let key = ctx.sealer.content_key();
-            let generation = &self.last.manifest.generation;
-            fetch_index(self.read, locator, key, &ctx.database_id, generation, &list).await?
-        } else {
-            Default::default()
+        let list = self.last.map(|last| native_list(&last.manifest));
+        let prior = match list.filter(|list| list.version == attachment_index::VERSION) {
+            Some(list) => {
+                let locator = self.write.owner_locator();
+                let key = ctx.sealer.content_key();
+                let generation = &cut.manifest.generation;
+                fetch_index(self.read, locator, key, &ctx.database_id, generation, &list).await?
+            }
+            None => Default::default(),
         };
         let CapturedOwnerSnapshot {
             cut,
@@ -155,7 +166,7 @@ impl Job<'_> {
         cut: &Arc<CapturedOwnerSnapshot>,
         index: Vec<u8>,
     ) -> Result<(usize, u64), String> {
-        let held = self.last.manifest.files.iter();
+        let held = self.last.into_iter().flat_map(|last| &last.manifest.files);
         let mut held: BTreeSet<&str> = held
             .filter(|file| is_stored(file))
             .map(|file| file.blob_id.as_str())
@@ -188,7 +199,7 @@ impl Job<'_> {
                 })
                 .await
                 .map_err(|_| "direct R2 snapshot file worker stopped")??;
-                let generation = &self.last.latest.generation;
+                let generation = &self.roster.generation;
                 let target = target_of(locator, &self.ctx.database_id, generation, &object)?;
                 // The object is the same on every attempt, so its request is too.
                 let request = object.as_str().rsplit('/').next().unwrap_or_default();
@@ -238,8 +249,10 @@ impl Job<'_> {
             .into_receipt()?;
         let key = db_key(scope.seed, id)?;
         let fact = facts::seal_snapshot(&scope.signer, &key, &scope.locator, id, latest)?;
-        self.write
-            .publish_fact(id, owner::announcement(latest), &fact)
-            .await
+        let kind = owner::announcement(latest);
+        if let Some(journal) = self.first {
+            owner::keep(journal, &kind, &fact)?;
+        }
+        self.write.publish_fact(id, kind, &fact).await
     }
 }

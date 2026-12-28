@@ -9,6 +9,7 @@ use fold_db::storage::disk_backup::accepted::UploadPosition;
 
 use super::{commit_head, confirm, next_batch, position, Ctx};
 use crate::log_sync::direct_r2::{DirectWriter, PendingBundle, PreparedBundle};
+use crate::log_sync::relay::RelayClient;
 
 /// An isolated owner upload with an explicit file cursor and durable journal.
 pub(in crate::log_sync::personal) struct DirectUpload<'a> {
@@ -86,6 +87,27 @@ impl DirectUpload<'_> {
         }
         Ok(Some(prepared))
     }
+}
+
+/// Give each write that waits now its place in the own stream, without a log file: the first
+/// snapshot, cut next, holds it. Its attachments go to the attachment relay.
+pub(in crate::log_sync::personal) async fn number_waiting(
+    ctx: &Ctx<'_>,
+    attachment_relay: &str,
+) -> Result<(), String> {
+    let through = ctx.runtime.accepted_status().head;
+    while position(ctx).await?.spool_through < through {
+        let Some(batch) = next_batch(ctx, &[]).await.map_err(|(error, _)| error)? else {
+            break;
+        };
+        if !batch.files.is_empty() {
+            let client = RelayClient::for_host(ctx.host, attachment_relay)?;
+            attach::put_files(ctx, &client, &batch).await?;
+        }
+        let last = batch.entries.last().ok_or("a batch holds no entry")?;
+        confirm_admitted(ctx, last, batch.after, batch.through).await?;
+    }
+    Ok(())
 }
 
 /// Durable staging inputs for one file.

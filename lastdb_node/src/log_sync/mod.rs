@@ -221,15 +221,6 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
     }
 }
 
-/// Ready a database this device just created, before anyone can write it. On a direct-R2 home
-/// its first snapshot must exist before the first write.
-#[cfg(feature = "direct-r2-dev")]
-pub(crate) async fn prepare_created(host: &crate::host::Host, database_id: &str) {
-    if host.direct_r2 && host.databases.get(database_id).is_some() {
-        Box::pin(direct_r2::stage_before_writes(host, database_id)).await;
-    }
-}
-
 /// The startup step of every database: one that is behind what the relay kept takes the
 /// newest snapshot and keeps its own stream (`personal::catch_up`). The daemon calls it after
 /// the host boots and before it serves. Any database still holding `Mark::Replacing` after

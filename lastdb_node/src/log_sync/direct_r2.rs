@@ -28,7 +28,6 @@ mod supervisor;
 mod write;
 
 pub use super::personal::direct_snapshot::bootstrap::restore_dev_owner;
-pub(crate) use enroll::stage_before_writes;
 pub(super) use startup::flush;
 pub use startup::{mark_restored_home, require_dev_build, select_home, signed_dev_nightly_build};
 
@@ -54,6 +53,7 @@ pub(crate) use origin::validate_read_origin;
 pub(in crate::log_sync) use outbox::persist_new;
 pub use outbox::{PendingBundle, PreparedBundle};
 pub use read::{DirectRead, Downloaded, Fetch};
+pub(in crate::log_sync) use registration::Registration;
 pub use supervisor::DevSupervisor;
 pub use write::{DirectWriter, WriteOutcome};
 
