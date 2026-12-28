@@ -279,7 +279,8 @@ async fn open_received(host: &Host, id: &str) -> Result<(), String> {
 }
 
 /// Exactly one turn of every database. Returns those that connected, or the first reason that
-/// an open database could not.
+/// an open database could not. A database the account may not store is not such a reason: its
+/// refusal is in the status, as on a relay home, and the turns of the others stand.
 #[cfg(feature = "embedded")]
 pub(super) async fn one_round(
     host: &Host,
@@ -301,7 +302,8 @@ pub(super) async fn one_round(
         done.insert(ended.id.clone());
         match &ended.result {
             Err(error) if ended.driver.is_none() => {
-                if failed.is_none() && position(host, &ended.id).is_some() {
+                let open = position(host, &ended.id).is_some();
+                if failed.is_none() && open && !is_payment_refusal(error) {
                     failed = Some(error.clone());
                 }
             }
