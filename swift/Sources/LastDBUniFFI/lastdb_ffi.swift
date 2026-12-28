@@ -3204,7 +3204,7 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_lastdb_ffi_checksum_func_restore_from_recovery_phrase_direct_r2() != 4519) {
+    if (uniffi_lastdb_ffi_checksum_func_restore_from_recovery_phrase_direct_r2() != 18283) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lastdb_ffi_checksum_func_pairing_cancel() != 55167) {
@@ -3342,10 +3342,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lastdb_ffi_checksum_constructor_node_open_with_seed() != 49405) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lastdb_ffi_checksum_constructor_node_open_direct_r2() != 570) {
+    if (uniffi_lastdb_ffi_checksum_constructor_node_open_direct_r2() != 35895) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lastdb_ffi_checksum_constructor_node_open_with_seed_direct_r2() != 9361) {
+    if (uniffi_lastdb_ffi_checksum_constructor_node_open_with_seed_direct_r2() != 21923) {
         return InitializationResult.apiChecksumMismatch
     }
 

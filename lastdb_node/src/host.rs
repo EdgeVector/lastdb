@@ -102,7 +102,7 @@ pub struct Host {
 /// is the cloud API of its environment.
 fn direct_mode(home: &Path, signed_restore: bool, relay: Option<&str>) -> Result<bool, String> {
     let selected = !matches!(home.join(R2_MODE).symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound);
-    let foreign = relay.is_some_and(|url| !crate::log_sync::direct_r2::serves_relay(url));
+    let foreign = relay.is_some_and(|url| !crate::profile::endpoints::is_own_cloud_api(url));
     if selected && (foreign || signed_restore) {
         return Err("this home requires direct R2 sync".into());
     }

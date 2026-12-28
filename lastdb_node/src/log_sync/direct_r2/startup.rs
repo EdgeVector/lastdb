@@ -111,13 +111,6 @@ pub(crate) fn serves_link(relay: &str) -> bool {
         && crate::profile::endpoints::environment_for_cloud_api_url(relay) == Some(environment)
 }
 
-/// Whether an explicit relay URL of a host is the cloud API of its Direct Sync environment.
-pub(crate) fn serves_relay(relay: &str) -> bool {
-    require_environment().is_ok_and(|environment| {
-        crate::profile::endpoints::environment_for_cloud_api_url(relay) == Some(environment)
-    })
-}
-
 fn database_id(home: &Path) -> Result<String, String> {
     let seed = crate::offline_home::read_home_identity_seed(home)?
         .ok_or("direct R2 needs a DEV home identity")?;

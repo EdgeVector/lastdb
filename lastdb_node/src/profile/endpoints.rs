@@ -105,6 +105,12 @@ pub(crate) fn environment_for_cloud_api_url(api_url: &str) -> Option<Environment
         .flatten()
 }
 
+/// Whether `api_url` is the cloud API of the one environment selected for this process.
+pub(crate) fn is_own_cloud_api(api_url: &str) -> bool {
+    let selected = Environment::from_env_or_pinned();
+    selected.is_some() && environment_for_cloud_api_url(api_url) == selected
+}
+
 #[must_use]
 pub fn environment_for_registry_api_url(api_url: &str) -> Option<Environment> {
     let url = api_url.trim().trim_end_matches('/');

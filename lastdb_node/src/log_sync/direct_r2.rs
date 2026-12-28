@@ -30,8 +30,8 @@ mod write;
 pub use super::personal::direct_snapshot::bootstrap::restore_dev_owner;
 pub(crate) use enroll::stage_before_writes;
 pub(super) use startup::flush;
+pub(crate) use startup::serves_link;
 pub use startup::{mark_restored_home, require_environment, select_home, signed_dev_nightly_build};
-pub(crate) use startup::{serves_link, serves_relay};
 
 pub use super::personal::direct_capture::{capture_owner_snapshot, CapturedOwnerSnapshot};
 pub use super::personal::direct_first_bundle::stage_dev_first_bundle;
