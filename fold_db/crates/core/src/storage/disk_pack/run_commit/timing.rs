@@ -31,6 +31,7 @@ pub(super) fn end_turn(
     ));
 }
 
+#[derive(Clone, Copy)]
 pub(in crate::storage::disk_pack) struct RequestClocks {
     pub sequence: u64,
     pub asked: Instant,
