@@ -1,6 +1,8 @@
 //! Apply verified direct-R2 files through the existing atomic mutation path.
 
 use cloud_log_storage::{BundleCursor, DecodedBundle};
+use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
+use mutation_log::SignedEntry;
 
 use super::merge::{apply_batch, batchable};
 use super::{apply_entry, Applied, Cursor};
@@ -41,35 +43,10 @@ pub(in crate::log_sync) async fn apply_direct_files(
     if head.as_ref().is_some_and(|head| head.paused) {
         return Ok(0);
     }
-    let held = head.as_ref().map_or(0, |head| head.seq);
-    let before = header
-        .seq
-        .checked_sub(1)
-        .ok_or("zero direct R2 mutation sequence")?;
-    // One commit can hold several files, and the node can stop before it saves the file cursor.
-    // The file that ends at the native head, or holds it, is checked against its hash below.
-    if entries.last().is_some_and(|last| last.header().seq < held) {
+    let skip = committed(&entries, head.as_ref())?;
+    if skip == entries.len() {
         return Ok(ends.len());
     }
-    let skip = if held == before {
-        if head
-            .as_ref()
-            .is_some_and(|h| h.hash != header.prev.to_hex())
-        {
-            return Err("direct R2 first mutation does not follow the native head".into());
-        }
-        0
-    } else {
-        let (at, entry) = entries
-            .iter()
-            .enumerate()
-            .find(|(_, entry)| entry.header().seq == held)
-            .ok_or("the native replay position is outside this direct R2 file")?;
-        if head.as_ref().is_none_or(|h| h.hash != entry.id().to_hex()) {
-            return Err("the native replay hash conflicts with the direct R2 file".into());
-        }
-        at + 1
-    };
     let mut cursor = Cursor {
         // This reader only supplies the stream identity. It is not used for fetching.
         reader: StreamReader::new(&writer, &stream, 1, Some(0)),
@@ -122,4 +99,34 @@ pub(in crate::log_sync) async fn apply_direct_files(
         return Err("native store did not confirm the complete direct R2 files".into());
     }
     Ok(complete)
+}
+
+/// How many of `entries` the native store holds already, checked against its head.
+fn committed(entries: &[SignedEntry], head: Option<&ReplayStreamHead>) -> Result<usize, String> {
+    let header = entries.first().ok_or("direct R2 bundle is empty")?.header();
+    let held = head.map_or(0, |head| head.seq);
+    let before = header
+        .seq
+        .checked_sub(1)
+        .ok_or("zero direct R2 mutation sequence")?;
+    if held == before {
+        if head.is_some_and(|head| head.hash != header.prev.to_hex()) {
+            return Err("direct R2 first mutation does not follow the native head".into());
+        }
+        return Ok(0);
+    }
+    // One commit can hold several files, and the node can stop before it saves the file cursor.
+    // The file that ends at the native head, or holds it, is checked against its hash.
+    if entries.last().is_some_and(|last| last.header().seq < held) {
+        return Ok(entries.len());
+    }
+    let (at, entry) = entries
+        .iter()
+        .enumerate()
+        .find(|(_, entry)| entry.header().seq == held)
+        .ok_or("the native replay position is outside this direct R2 file")?;
+    if head.is_none_or(|head| head.hash != entry.id().to_hex()) {
+        return Err("the native replay hash conflicts with the direct R2 file".into());
+    }
+    Ok(at + 1)
 }
