@@ -8,7 +8,9 @@
 mod file;
 pub mod unix;
 
-pub use file::{lock, process_id, set_path_permissions, set_permissions, try_lock, unlock};
+pub use file::{
+    duplicate, lock, process_id, set_path_permissions, set_permissions, try_lock, unlock,
+};
 
 /// `tokio::signal::unix` for a target with no signals. A signal never arrives.
 #[cfg(not(unix))]

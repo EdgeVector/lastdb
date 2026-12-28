@@ -345,7 +345,7 @@ impl DatabaseSnapshot {
     /// Open a file held by this capture.
     pub fn open_file(&self, path: &Path) -> StorageResult<File> {
         if path == Path::new(LAYOUT_FILE) {
-            Ok(self.marker.try_clone()?)
+            Ok(os_compat::duplicate(&self.marker, &self.files_root)?)
         } else if let Ok(relative) = path.strip_prefix(RUN_DIR) {
             self.main.open_file(relative).map_err(map)
         } else if let Ok(relative) = path.strip_prefix(CAS_DIR) {

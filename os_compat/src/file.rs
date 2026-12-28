@@ -4,6 +4,37 @@ use std::fs::{File, Permissions, TryLockError};
 use std::io;
 use std::path::Path;
 
+/// `File::try_clone`. WASI has no `dup`, and the standard library answers "not supported".
+/// Off Unix the second handle reads a private copy of the bytes. The copy is made in
+/// `scratch` and removed at once: an open handle still reads a removed file.
+///
+/// # Errors
+///
+/// The second handle could not be made.
+pub fn duplicate(file: &File, scratch: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        let _ = scratch;
+        file.try_clone()
+    }
+    #[cfg(not(unix))]
+    {
+        use crate::unix::fs::FileExt;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let length = usize::try_from(file.metadata()?.len()).map_err(io::Error::other)?;
+        let mut bytes = vec![0; length];
+        file.read_exact_at(&mut bytes, 0)?;
+        let next = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = scratch.join(format!(".held-{next}"));
+        std::fs::write(&path, &bytes)?;
+        let copy = File::open(&path);
+        std::fs::remove_file(&path)?;
+        copy
+    }
+}
+
 /// `std::process::id`. WASI has no process ids and the standard library panics there.
 #[must_use]
 pub fn process_id() -> u32 {
