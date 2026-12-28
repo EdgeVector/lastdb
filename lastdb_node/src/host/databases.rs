@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use fold_db::crypto::E2eKeys;
-use fold_db::fold_db_core::factory::{create_fold_db_with_options, FoldDbOptions};
+use fold_db::fold_db_core::factory::create_fold_db_with_options;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::security::Ed25519KeyPair;
 use fold_db::storage::config::DatabaseConfig;
@@ -314,10 +314,7 @@ pub(crate) async fn open(
         &DatabaseConfig::local(folder.clone()),
         &content_keys,
         signer,
-        FoldDbOptions {
-            capture_accepted: capture,
-            capture_author,
-        },
+        crate::host::store_open::fold_db_options(capture, capture_author),
     )
     .await
     .map_err(|error| OpenError::Store {

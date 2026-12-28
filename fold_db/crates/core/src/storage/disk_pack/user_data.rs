@@ -20,7 +20,11 @@ pub fn path_holds_user_data(path: &std::path::Path, content_key: &[u8; 32]) -> S
     {
         return Ok(true);
     }
-    let store = super::PackNamespacedStore::open_keyed(path, Some(content_key), false)?;
+    let store = super::PackNamespacedStore::open_keyed(
+        path,
+        Some(content_key),
+        &super::StoreOpen::default(),
+    )?;
     let root = store.runtime.physical.current_root();
     caller_data(&store.runtime.physical, &root)
 }

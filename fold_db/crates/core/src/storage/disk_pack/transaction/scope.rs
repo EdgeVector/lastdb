@@ -305,13 +305,16 @@ pub(crate) async fn scope<T, E: From<StorageError>>(
     );
     blocked::note(resumed.duration_since(held_from));
     crate::storage::disk_pack::run_commit::timing::request(
-        sequence,
-        asked,
-        resumed,
-        gate_wait,
-        sealed,
-        pub_wait,
-        staged.duration_since(held_from),
+        runtime.commit_timing(),
+        crate::storage::disk_pack::run_commit::timing::RequestClocks {
+            sequence,
+            asked,
+            resumed,
+            gate: gate_wait,
+            sealed,
+            publication: pub_wait,
+            staged: staged.duration_since(held_from),
+        },
     );
     Ok(result)
 }

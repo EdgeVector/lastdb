@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
+use timing::Timing;
 
 /// Directory of the commit log inside a home.
 pub const LOG: &str = disk_format::binary::COMMIT_LOG_DIR;
@@ -61,6 +62,7 @@ pub(super) struct CommitLog {
     flushes: AtomicU64,
     flush_nanos: AtomicU64,
     slowest_nanos: AtomicU64,
+    timing: Timing,
 }
 
 /// Ordered flushes of one home's commit log since the home opened, and its memory layer.
@@ -86,8 +88,8 @@ fn file_path(dir: &Path, seq: u64) -> PathBuf {
 
 /// Create one empty log file. It grows with each append; a frame cut short by a crash is the
 /// end of the file at replay. Files are not preallocated: an idle home holds no empty log bytes.
-fn create_file(dir: &Path, seq: u64, cap: u64) -> Result<LogFile> {
-    let _activity = timing::Activity::start("log_create");
+fn create_file(dir: &Path, seq: u64, cap: u64, timing: &Timing) -> Result<LogFile> {
+    let _activity = timing::Activity::start(timing, "log_create");
     let path = file_path(dir, seq);
     let file = OpenOptions::new()
         .read(true)
@@ -107,7 +109,7 @@ fn create_file(dir: &Path, seq: u64, cap: u64) -> Result<LogFile> {
 
 impl CommitLog {
     /// Open for appends with a new empty file after the replayed ones.
-    pub(super) fn open(dir: PathBuf, found: Option<LogFiles>) -> Result<Self> {
+    pub(super) fn open(dir: PathBuf, found: Option<LogFiles>, timing: Timing) -> Result<Self> {
         if found.is_none() {
             fs::DirBuilder::new().mode(0o700).create(&dir)?;
             sync_directory(dir.parent().unwrap_or(Path::new(".")))?;
@@ -127,6 +129,7 @@ impl CommitLog {
             flushes: AtomicU64::new(0),
             flush_nanos: AtomicU64::new(0),
             slowest_nanos: AtomicU64::new(0),
+            timing,
         };
         let active = log.new_file(FILE_BYTES)?;
         unpoison(&log.state).active = Some(active);
@@ -138,6 +141,7 @@ impl CommitLog {
             &self.dir,
             self.next_seq.fetch_add(1, Ordering::Relaxed),
             cap,
+            &self.timing,
         )
     }
 
@@ -210,7 +214,7 @@ impl CommitLog {
 
     /// Send later appends to the spare file. The caller holds the commit lock.
     pub(super) fn switch_to_spare(&self) {
-        let _activity = timing::Activity::start("switch");
+        let _activity = timing::Activity::start(&self.timing, "switch");
         let mut st = unpoison(&self.state);
         if let Some(fresh) = st.spare.take() {
             if st.active.as_ref().is_some_and(|a| fresh.seq <= a.seq) {

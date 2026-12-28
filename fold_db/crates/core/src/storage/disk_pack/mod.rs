@@ -21,6 +21,7 @@ mod read_frontiers;
 pub(crate) mod record_warm;
 mod run_commit;
 pub(in crate::storage) mod run_node;
+mod run_open;
 pub(in crate::storage) use run_node as admit;
 mod store_marker;
 pub use store_marker::require_repaired_file_reader;
@@ -97,11 +98,31 @@ pub struct PackRuntime {
     pub(in crate::storage) serving: AtomicBool,
     pub(in crate::storage::disk_pack) failed_write: Mutex<Option<SpaceReservation>>,
     pub(in crate::storage) space_policy: SpacePolicy,
+    pub(in crate::storage) file_chunks_write: bool,
+    pub(in crate::storage) commit_timing: Option<std::sync::Arc<dyn crate::storage::CommitTiming>>,
+}
+
+/// Inputs for opening one native store. The node shell fills the process flags.
+#[derive(Clone, Default)]
+pub(crate) struct StoreOpen {
+    pub capture_accepted: bool,
+    pub file_chunks_write: bool,
+    pub commit_timing: Option<std::sync::Arc<dyn crate::storage::CommitTiming>>,
 }
 
 impl PackRuntime {
     pub fn requires_recovery(&self) -> bool {
         self.failed.load(Ordering::Acquire)
+    }
+
+    pub(in crate::storage) fn commit_timing(&self) -> Option<&dyn crate::storage::CommitTiming> {
+        self.commit_timing.as_deref()
+    }
+
+    /// Attach size ceiling for this store's injected file-chunk write flag.
+    #[must_use]
+    pub fn attach_limit(&self) -> u64 {
+        crate::storage::file_chunks::attach_limit(self.file_chunks_write)
     }
 
     pub(in crate::storage) fn min_active_main_frontier(&self, fallback: u64) -> u64 {
