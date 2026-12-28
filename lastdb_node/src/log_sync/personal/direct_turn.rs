@@ -112,7 +112,7 @@ impl OwnerTurn<'_> {
         Ok(advanced)
     }
 
-    /// Check one file per due peer. Local publication is always eligible when
+    /// Read each due peer once. Local publication is always eligible when
     /// the coordinator runs, even if every remote reader is backing off.
     ///
     /// The optional duration is the soonest owner moderation retry (inbox/renewal).
@@ -219,7 +219,9 @@ impl OwnerTurn<'_> {
             attachment_relay: self.attachment_relay,
         };
         let journal = Some(self.cursor_file);
-        reader::read_stream(ctx, &source, &roster.generation, progress, stream, journal).await
+        reader::read_stream(ctx, &source, &roster.generation, progress, stream, journal)
+            .await
+            .map(|read| read.state)
     }
 }
 
