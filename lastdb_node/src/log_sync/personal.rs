@@ -79,6 +79,7 @@ mod member_creation;
 mod member_streams;
 mod outgoing;
 mod permission;
+mod pull_streams;
 mod recovery_inventory;
 mod restore;
 mod shared_send;

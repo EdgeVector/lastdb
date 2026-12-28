@@ -7,6 +7,9 @@ use crate::types::Nullable;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod pull_stream;
+pub use pull_stream::{StatusDownloadSync, StatusPullStream};
+
 /// Worker pool snapshot of one Unix socket listener (`status.uds` for the owner socket, `status.app_socket` for the app socket).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -227,34 +230,6 @@ pub struct StatusUploadSync {
     pub last_error: Option<String>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusBlockedUpload>"))]
     pub oldest_blocked: Option<StatusBlockedUpload>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct StatusPullStream {
-    pub stream: String,
-    pub relay_seq: u64,
-    pub relay_entry_id: String,
-    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub local_seq: Option<u64>,
-    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
-    pub local_entry_id: Option<String>,
-    pub state: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct StatusDownloadSync {
-    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub applied_through: Option<u64>,
-    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
-    pub last_error: Option<String>,
-    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
-    pub observation_boundary: Option<String>,
-    pub caught_up: bool,
-    pub streams: Vec<StatusPullStream>,
 }
 
 /// Phase of the catch-up of a database that is behind what the relay kept.

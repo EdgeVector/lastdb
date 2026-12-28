@@ -7,6 +7,7 @@ use crate::log_sync::stream_reader::StreamReader;
 use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use mutation_log::{SignedEntry, StreamKind};
 
+use super::pull_streams::required;
 use super::verify::{self, Verdict};
 use super::{apply, cited, hold, incoming_kinds, member_streams, versions, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
@@ -21,6 +22,7 @@ mod gap;
 mod merge;
 mod own;
 mod read_ahead;
+pub(super) use super::pull_streams::pull_streams;
 use data::{apply_data, DataStep};
 use gap::ReadFailure;
 pub(super) use gap::{Gap, Probe};
@@ -135,50 +137,6 @@ async fn run(
     }
     merge::apply(ctx, client, &mut cursors, &mut applied).await?;
     Ok(applied)
-}
-
-fn required(ctx: &Ctx<'_>, stream: &RelayStream, own: bool) -> bool {
-    (own || !stream.is(&ctx.node_hex, &ctx.device_hex))
-        && !stream.is(&ctx.owner_hex, &ctx.creation_device_hex)
-        && !stream.is(&ctx.owner_hex, &ctx.snapshot_device_hex)
-}
-
-pub(super) async fn pull_streams(
-    ctx: &Ctx<'_>,
-    streams: &[RelayStream],
-    read: &Result<Applied, String>,
-) -> Result<(bool, Vec<lastdb_api::owner_status::StatusPullStream>), String> {
-    let required: Vec<_> = streams
-        .iter()
-        .filter(|stream| required(ctx, stream, false))
-        .collect();
-    let names: Vec<_> = required.iter().map(|stream| stream.row()).collect();
-    let heads = ctx
-        .store
-        .mutation_manager()
-        .replay_stream_heads(&names)
-        .await
-        .map_err(|error| format!("the pull observation heads could not be read: {error}"))?;
-    let held = read.as_ref().ok().map(|applied| &applied.held);
-    let facts = required
-        .into_iter()
-        .zip(heads)
-        .map(
-            |(stream, head)| crate::host::cloud_sync::types::PullStreamFacts {
-                stream: stream.row(),
-                relay_seq: stream.head_seq,
-                relay_entry_id: stream.head_entry_id.clone(),
-                local_seq: head.as_ref().map(|row| row.seq),
-                local_entry_id: head.as_ref().map(|row| row.hash.clone()),
-                paused: head.as_ref().is_some_and(|row| row.paused),
-                held: held.is_some_and(|rows| rows.iter().any(|row| row.stream == stream.row())),
-            },
-        )
-        .collect();
-    Ok(crate::host::cloud_sync::types::pull_streams(
-        facts,
-        read.is_err(),
-    ))
 }
 
 type ReceiveResult = Result<(Vec<RelayStream>, Result<Applied, String>), String>;
