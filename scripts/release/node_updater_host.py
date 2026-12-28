@@ -39,6 +39,11 @@ BROKEN_C = r"""
 int main(int argc, char **argv) {
   if (argc > 1 && strcmp(argv[1], "--version") == 0) { printf("%s %s\n", NAME, VERSION); return 0; }
   if (argc > 1 && strcmp(argv[1], "--accepted-home-format") == 0) { fputs(ACCEPTED, stdout); return 0; }
+  /* Direct Sync homes call these before download; a refuse here skips the switch/rollback. */
+  if (argc == 2 && (strcmp(argv[1], "--supports-direct-sync") == 0
+      || strcmp(argv[1], "--supports-direct-r2-dev") == 0)) {
+    return 0;
+  }
   /* `lastdb upgrade step probe`: the candidate speaks the handoff, so the upgrade starts it. */
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "probe") == 0) {
@@ -350,8 +355,9 @@ def upgrade_handoff_version():
 
 def broken_pair(host, folder, version):
     folder.mkdir()
-    # The broken candidate says it opens the home: its home format is the writer format of a
-    # store marker of the home (`writer=<n>` and `min_reader=<n>`).
+    # The broken candidate says it opens the home and supports Direct Sync: its home format is
+    # the writer format of a store marker (`writer=<n>` and `min_reader=<n>`), and it answers
+    # --supports-direct-sync so a Direct Sync home proceeds to the switch and rollback.
     marker = next((host.home / "databases").glob("*/data/home-format"), None)
     require(marker is not None, "the home has no home marker")
     found = re.match(rb"writer=([1-9][0-9]*)\n", marker.read_bytes())
