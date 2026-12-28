@@ -33,10 +33,6 @@ def require(ok, message):
 def say(text):
     print(f"proof: {text}", flush=True)
 
-# Preflight flags a real lastdbd answers before the upgrade stops the current daemon.
-# Keep in sync with lastdb_node/src/bin/lastdbd_main.rs and upgrade/checks.rs.
-BROKEN_SUPPORT_FLAGS = ("--supports-direct-sync", "--supports-direct-r2-dev")
-
 BROKEN_C = r"""
 #include <stdio.h>
 #include <string.h>
@@ -357,27 +353,6 @@ def upgrade_handoff_version():
     return int(found[1])
 
 
-def broken_source_answers_support_flags(source=BROKEN_C):
-    """True when the synthetic broken candidate answers every Direct Sync support flag."""
-    return all(flag in source for flag in BROKEN_SUPPORT_FLAGS)
-
-
-def compile_broken_binary(folder, *, name, version, home_format, handoff, source_text=BROKEN_C):
-    """Compile one synthetic broken binary. Used by the updater proof and its unit check."""
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    source = folder / "broken.c"
-    source.write_text(source_text)
-    binary = folder / name
-    flags = [f'-DNAME="{name}"', f'-DVERSION="{version}"',
-             f'-DACCEPTED="format={int(home_format)}\\n"', f"-DHANDOFF={int(handoff)}"]
-    done = subprocess.run(["cc", "-O1", *flags, "-o", str(binary), str(source)],
-                          capture_output=True, text=True, timeout=120, check=False)
-    require(done.returncode == 0, f"cc failed: {done.stderr[-500:]}")
-    source.unlink(missing_ok=True)
-    return binary
-
-
 def broken_pair(host, folder, version):
     folder.mkdir()
     # The broken candidate says it opens the home and supports Direct Sync: its home format is
@@ -387,9 +362,14 @@ def broken_pair(host, folder, version):
     require(marker is not None, "the home has no home marker")
     found = re.match(rb"writer=([1-9][0-9]*)\n", marker.read_bytes())
     require(found is not None, f"{marker} is not a home marker")
+    source = folder / "broken.c"
+    source.write_text(BROKEN_C)
     for name in ("lastdb", "lastdbd"):
-        binary = compile_broken_binary(
-            folder, name=name, version=version, home_format=int(found[1]),
-            handoff=upgrade_handoff_version())
-        subprocess.run(["codesign", "--force", "--sign", "-", str(binary)], check=True, timeout=60)
+        flags = [f'-DNAME="{name}"', f'-DVERSION="{version}"', f'-DACCEPTED="format={int(found[1])}\\n"',
+                 f"-DHANDOFF={upgrade_handoff_version()}"]
+        done = subprocess.run(["cc", "-O1", *flags, "-o", str(folder / name), str(source)],
+                              capture_output=True, text=True, timeout=120, check=False)
+        require(done.returncode == 0, f"cc failed: {done.stderr[-500:]}")
+        subprocess.run(["codesign", "--force", "--sign", "-", str(folder / name)], check=True, timeout=60)
+    source.unlink()
     return folder
