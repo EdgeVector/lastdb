@@ -86,6 +86,8 @@ pub(crate) enum OwnedError {
     ClassicShareOnDirectR2,
     InvalidName,
     SelectorInUse,
+    /// This home holds the database from the relay log, and the link names Direct Sync files.
+    HeldFromRelay,
     AlreadyRegistered,
     Unavailable,
 }
@@ -107,6 +109,12 @@ impl OwnedError {
             Self::SelectorInUse => fixed(
                 ErrorCode::InvalidRequest,
                 "database selector already in use",
+            ),
+            Self::HeldFromRelay => fixed(
+                ErrorCode::InvalidRequest,
+                "this home holds an earlier copy of the database that cannot change to Direct \
+                 Sync. The copy and its unsent writes stay as they are. To join, open the link \
+                 in a new LastDB home and ask the owner for a grant to its key",
             ),
             Self::AlreadyRegistered => {
                 fixed(ErrorCode::Conflict, "database name is already registered")

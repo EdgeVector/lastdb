@@ -14,7 +14,6 @@ use crate::share_link::{self, OpenedLink};
 #[derive(Clone)]
 pub(in crate::log_sync) struct DirectLink {
     pub database_id: String,
-    pub owner_hex: String,
     pub owner: VerifyingKey,
     pub locator: String,
     pub content_key: Zeroizing<[u8; 32]>,
@@ -35,9 +34,8 @@ impl DirectLink {
         if relay_protocol::decode_hex32(&locator).is_none() {
             return Err("direct R2 owner_locator is not 64 lowercase hex digits".into());
         }
-        let owner_hex = opened.owner_hex().to_owned();
-        let owner_bytes =
-            relay_protocol::decode_hex32(&owner_hex).ok_or("direct R2 owner key is invalid")?;
+        let owner_bytes = relay_protocol::decode_hex32(opened.owner_hex())
+            .ok_or("direct R2 owner key is invalid")?;
         let owner =
             VerifyingKey::from_bytes(&owner_bytes).map_err(|_| "direct R2 owner key is invalid")?;
         let attachment_relay = opened.relay_url();
@@ -46,7 +44,6 @@ impl DirectLink {
         }
         Ok(Self {
             database_id: opened.database_id().to_owned(),
-            owner_hex,
             owner,
             locator,
             content_key: Zeroizing::new(*opened.content_key()),

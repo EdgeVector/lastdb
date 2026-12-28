@@ -240,9 +240,7 @@ async fn run_turn(
     database: &Database,
 ) -> Result<TurnOutcome, String> {
     if crate::log_sync::direct_r2::public::drives(host, &database.id) {
-        return crate::log_sync::direct_r2::public::step(host, &database.id)
-            .await
-            .map(|result| result.outcome);
+        return crate::log_sync::direct_r2::public::step(host, &database.id).await;
     }
     personal::turn(host, client, database).await
 }

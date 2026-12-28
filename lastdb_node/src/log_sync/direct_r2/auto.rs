@@ -152,7 +152,7 @@ pub(crate) fn prepare_embedded_environment(home: &Path) {
     super::startup::prepare_environment(home, true);
 }
 
-/// Read public shares and retry waiting joins without enrolling or writing.
+/// Sync the received databases and retry waiting joins without an account.
 pub(crate) async fn public_turn(host: &Host) {
     if !crate::cloud::sync_enabled(&host.home) {
         return;
@@ -180,13 +180,13 @@ async fn public_step(host: &Host, id: &str) {
     } else if host.databases.get(id).is_some() {
         if let Err(error) = super::public::step(host, id).await {
             super::metrics::trace::failure("public", &error);
-            tracing::debug!(target: "lastdbd::log_sync", %error, "public direct R2 read is waiting");
+            tracing::debug!(target: "lastdbd::log_sync", %error, "a received database is waiting");
         }
     }
 }
 
 /// Sync a Direct Sync home until it stops. Until the owner completes normal DEV enrollment
-/// it only reads public shares.
+/// it only syncs the databases it received.
 pub async fn run(host: std::sync::Arc<Host>, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) {
     super::service::serve(host, stop).await;
 }

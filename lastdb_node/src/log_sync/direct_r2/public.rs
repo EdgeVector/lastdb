@@ -1,27 +1,21 @@
-//! Read-only direct-R2 driver for public `any -> read` ShareLinks.
+//! The turns of received databases on a node whose supervisor does not run.
 //!
-//! Runs on classic (relay) homes. The viewer's node key need not be enrolled or
-//! subscribed. Ciphertext comes from the dedicated read origin; B2 attachments
-//! still use the ShareLink relay. Never constructs [`super::DirectWriter`] or
-//! calls `/relay/v5/log/put`.
+//! That is a home on the relay log, and a Direct Sync home without an account. The node key
+//! signs for a member, and what it may do comes from the owner's grants alone: it reads with a
+//! read grant (its own or the public one), and it sends its writes or proposals with a grant
+//! that takes them.
 
-mod grant;
 mod turn;
 
-pub(super) use grant::require_public_read;
-pub(super) use turn::catch_up_until_public;
 pub(in crate::log_sync) use turn::step;
+pub(super) use turn::{catch_up_until_read, may_read};
 
-use super::share::is_given_direct_r2;
 use crate::host::Host;
 
-/// True when this registered database should use the public direct-R2 reader
-/// instead of the classic relay personal turn.
+/// True when [`step`] runs the turns of this database in place of the relay turn.
 ///
-/// Direct-R2 homes route Given+locator shares through the
-/// DevSupervisor member driver, including public `any -> read` accepts that
-/// admit as readers. The public reader is classic-home only.
+/// The supervisor of a Direct Sync home with an account runs them itself.
 #[must_use]
 pub(in crate::log_sync) fn drives(host: &Host, database_id: &str) -> bool {
-    !host.direct_r2 && is_given_direct_r2(host, database_id)
+    !host.direct_r2 && super::share::is_given_direct_r2(host, database_id)
 }

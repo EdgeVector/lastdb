@@ -129,6 +129,17 @@ impl Tables {
                 ReadKey::Given {
                     key: existing_key,
                     owner: existing_owner,
+                    link,
+                } if existing_key == &key_hex
+                    && existing_owner == owner
+                    && opened.is_direct_r2()
+                    && !names_direct_files(link) =>
+                {
+                    Err(OwnedError::HeldFromRelay)
+                }
+                ReadKey::Given {
+                    key: existing_key,
+                    owner: existing_owner,
                     ..
                 } if existing_key == &key_hex
                     && existing_owner == owner
@@ -216,6 +227,10 @@ impl Tables {
         host.databases.insert(database);
         Ok(entry)
     }
+}
+
+fn names_direct_files(link: &str) -> bool {
+    crate::share_link::open(link).is_ok_and(|held| held.is_direct_r2())
 }
 
 pub(super) fn content_keys(node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, String> {

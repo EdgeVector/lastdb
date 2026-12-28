@@ -16,7 +16,7 @@ use cloud_log_storage::{
 use mutation_log::{DatabaseId, EntryId, NodeKey, StreamId};
 
 use super::metrics::{record, Event};
-use super::public::require_public_read;
+use super::public::may_read;
 use super::{DirectRead, OwnerProgress};
 use crate::log_sync::personal::direct_turn::hold_position;
 use crate::log_sync::personal::{incoming, Ctx};
@@ -52,13 +52,13 @@ pub(in crate::log_sync) enum StreamOutcome {
 pub(in crate::log_sync) enum Until {
     /// Every writer has no further file.
     End,
-    /// The database grants public read, or every writer has no further file.
-    PublicRead,
+    /// This node may read the database, or every writer has no further file.
+    Read,
 }
 
-/// How long to wait for the public grant ([`Until::PublicRead`]). [`Until::End`] has no limit: a
+/// How long to wait for a grant ([`Until::Read`]). [`Until::End`] has no limit: a
 /// long log takes long, each request has its own limit, and every pass applies a file or ends.
-const PUBLIC_READ_WAIT: Duration = Duration::from_secs(60);
+const READ_WAIT: Duration = Duration::from_secs(60);
 
 /// How long one read of a writer goes on before the other writers and the uploads of this
 /// device have their turn.
@@ -272,9 +272,9 @@ pub(in crate::log_sync) async fn catch_up(
     let mut requests = 0;
     let mut stalled = false;
     loop {
-        if until == Until::PublicRead
-            && (started.elapsed() >= PUBLIC_READ_WAIT
-                || require_public_read(&ctx.store).await.is_ok())
+        if until == Until::Read
+            && (started.elapsed() >= READ_WAIT
+                || may_read(ctx.host, &ctx.database_id, &ctx.store).await?)
         {
             break;
         }

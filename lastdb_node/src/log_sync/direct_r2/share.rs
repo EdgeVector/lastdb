@@ -1,5 +1,5 @@
 //! Open a received database. A member and a public reader come through the same steps; a
-//! node without write access also waits until the owner grants public read.
+//! node without an account also waits until a grant lets it read.
 
 use std::io::Write as _;
 use std::path::Path;
@@ -175,8 +175,8 @@ async fn finish(
     )
     .await
     .map_err(Stop::Failed)?;
-    // A member of an enrolled home reads on in its own turns. A node that only has the
-    // public link opens once the entries it read grant public read.
+    // A member of an enrolled home reads on in its own turns. Any other node opens
+    // the database once the entries it read let it read.
     if host.direct_r2 && !super::auto::unenrolled(&host.home) {
         return Ok(());
     }
@@ -184,7 +184,7 @@ async fn finish(
         host,
         target: Arc::new(SyncDatabase::of(host, &database, creation).map_err(Stop::Failed)?),
     };
-    Box::pin(public::catch_up_until_public(
+    Box::pin(public::catch_up_until_read(
         &ctx,
         link,
         read,
