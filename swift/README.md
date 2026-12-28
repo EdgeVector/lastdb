@@ -55,10 +55,7 @@ the release tag's `Package.swift`.
 # From the lastdb repo root, on a Mac with Xcode:
 scripts/swift/build_xcframework.sh --profile debug
 
-# Opt-in DEV direct-R2 XCFramework (until Phase 5; default builds omit it):
-scripts/swift/build_xcframework.sh --profile debug --features direct-r2-dev
-# or: LASTDB_FFI_FEATURES=direct-r2-dev scripts/swift/build_xcframework.sh --profile debug
-# Fresh DEV homes auto-enable Direct Sync; restored homes stay marked.
+# Every XCFramework includes Direct Sync. Fresh DEV homes select it; restored homes stay marked.
 ```
 
 This writes `swift/LastDBFFI.xcframework` and refreshes the generated bindings.
@@ -73,7 +70,7 @@ enables Direct Sync for a fresh home and resumes a restored or marked home.
 `directR2ReadOrigin` overrides the DEV read origin. Call `connectDev()`, then
 `syncTick()` / `syncChanged()`. Fresh-device restore uses
 `LastDBRestore.fromRecoveryPhraseDirectR2(...)` or the normal recovery restore.
-Live direct-R2 access requires a protected DEV proof build or a signed DEV nightly build.
+Direct Sync needs an environment with a read origin. Only DEV has one.
 
 ## Minimal read, write, and sync
 

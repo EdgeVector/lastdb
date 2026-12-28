@@ -1,5 +1,5 @@
 {
-  "_comment": "Single source of truth for PROD URLs and pinned registry public keys. Edit prod ONLY here; DEV endpoints load at runtime from LASTDB_DEV_ENVIRONMENTS_JSON, LASTDB_DEV_ENVIRONMENTS_FILE, or ~/.config/lastdb/dev-environments.json. lastdb_node/build.rs reads this at compile time and emits Rust constants in OUT_DIR. DO NOT hardcode any gateway hostnames anywhere else; scripts/lints/source_lints.py enforces this in CI.",
+  "_comment": "Single source of truth for PROD URLs and pinned registry public keys. Edit prod ONLY here; DEV endpoints load at runtime from LASTDB_DEV_ENVIRONMENTS_JSON, LASTDB_DEV_ENVIRONMENTS_FILE, or ~/.config/lastdb/dev-environments.json. An absent direct_r2_read_origin means that environment has no Direct Sync. lastdb_node/build.rs reads this at compile time and emits Rust constants in OUT_DIR. DO NOT hardcode any gateway hostnames anywhere else; scripts/lints/source_lints.py enforces this in CI.",
   "environments": {
     "prod": {
       "registry_index": "https://index.lastdb.com/lists/v3",

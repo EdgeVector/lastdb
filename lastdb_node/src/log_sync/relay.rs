@@ -8,7 +8,6 @@ mod reset;
 mod segments;
 
 pub(super) use http::CallError;
-#[cfg(feature = "direct-r2-dev")]
 pub(super) use http::{is_transient, retry_wait, sign_headers};
 pub(in crate::log_sync) use segments::{read_request, LogReadError, Page, ReadEntry};
 

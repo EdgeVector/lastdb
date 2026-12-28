@@ -26,7 +26,7 @@ pub(super) async fn open(
     }
     let mut driver = DevDriver::open(DevDriverConfig {
         database_id: id.to_owned(),
-        read: DirectRead::new(&super::dev_read_origin()?)?,
+        read: DirectRead::new(&super::read_origin()?)?,
         write: DirectWriter::for_owner_locator(relay, signing_key.clone(), link.locator.clone())?,
         attachment_relay: relay.to_owned(),
         paths,

@@ -213,7 +213,7 @@ public enum LastDBRestore {
     }
 
     /// Restore every owned DEV database through direct R2 into a fresh home.
-    /// Requires an XCFramework built with `direct-r2-dev`.
+    /// DEV only.
     public static func fromRecoveryPhraseDirectR2(
         phrase: String,
         destination: URL,
