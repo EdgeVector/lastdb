@@ -8,10 +8,18 @@ use cloud_log_storage::{BundleCursor, WriteTarget};
 use fold_db::storage::disk_backup::accepted::UploadPosition;
 
 use super::{commit_head, confirm, next_batch, position, Ctx};
-use crate::log_sync::direct_r2::{DirectWriter, PendingBundle, PreparedBundle};
+use crate::log_sync::direct_r2::{DirectWriter, PendingBundle, PreparedBundle, WriteOutcome};
 use crate::log_sync::personal::shared_send;
 use crate::log_sync::publish_state;
 use crate::log_sync::relay::RelayClient;
+
+/// Result of publishing the next staged bundle. Pending and clone-conflict keep the journal.
+pub(in crate::log_sync::personal) enum BundleWrite {
+    Idle,
+    Confirmed(Box<PreparedBundle>),
+    Pending,
+    CloneConflict,
+}
 
 /// An isolated owner upload with an explicit file cursor and durable journal.
 pub(in crate::log_sync::personal) struct DirectUpload<'a> {
@@ -26,12 +34,13 @@ pub(in crate::log_sync::personal) struct DirectUpload<'a> {
 
 impl DirectUpload<'_> {
     /// Return the fully confirmed file; persist its next index before retiring its journal.
-    /// `None` when nothing is queued, or the current grant keeps the next file queued.
+    /// Idle when nothing is queued, or the current grant keeps the next file queued.
+    /// Pending and clone-conflict leave the staged journal in place.
     pub(in crate::log_sync::personal) async fn publish_next(
         &self,
         ctx: &Ctx<'_>,
         cursor: BundleCursor,
-    ) -> Result<Option<PreparedBundle>, crate::log_sync::direct_r2::AdmissionError> {
+    ) -> Result<BundleWrite, crate::log_sync::direct_r2::AdmissionError> {
         let local = position(ctx).await?;
         let Some(prepared) = stage_next(
             ctx,
@@ -46,7 +55,7 @@ impl DirectUpload<'_> {
         )
         .await?
         else {
-            return Ok(None);
+            return Ok(BundleWrite::Idle);
         };
         let last = prepared
             .decoded
@@ -71,7 +80,7 @@ impl DirectUpload<'_> {
         }
         // A file the spool already retired is up: only its journal is left.
         if local.seq == before && held_by_grant(ctx, &prepared).await? {
-            return Ok(None);
+            return Ok(BundleWrite::Idle);
         }
         // Attachments stay on B2. Put them through the enrolled relay before the R2 bundle.
         // When local.seq == through, confirm_admitted already retired the spool; the
@@ -85,18 +94,18 @@ impl DirectUpload<'_> {
             bundle_index: cursor.next_bundle_index,
         };
         // Pending and clone-conflict preserve the outbox; only a receipt advances local state.
-        self.writer
-            .put_bundle_checked(target, &prepared)
-            .await?
-            .into_receipt()
-            .map_err(crate::log_sync::direct_r2::AdmissionError::from)?;
+        match self.writer.put_bundle_checked(target, &prepared).await? {
+            WriteOutcome::Committed(_) => {}
+            WriteOutcome::Pending => return Ok(BundleWrite::Pending),
+            WriteOutcome::CloneConflict => return Ok(BundleWrite::CloneConflict),
+        }
         if local.seq == before {
             confirm_admitted(ctx, last, before, through).await?;
         }
         let status = ctx.runtime.accepted_status();
         let left = status.head.saturating_sub(status.acked);
         publish_state::note_confirmed(&ctx.database_id, left);
-        Ok(Some(prepared))
+        Ok(BundleWrite::Confirmed(Box::new(prepared)))
     }
 }
 

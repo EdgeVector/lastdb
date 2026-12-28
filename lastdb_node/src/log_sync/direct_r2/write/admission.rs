@@ -39,10 +39,6 @@ impl AdmissionError {
             .is_some_and(|status| (400..500).contains(&status))
     }
 
-    pub(in crate::log_sync) fn contains(&self, needle: &str) -> bool {
-        self.message.contains(needle)
-    }
-
     pub(in crate::log_sync) fn is_payment(&self) -> bool {
         self.answer.as_ref().is_some_and(|answer| {
             answer.code == ErrorCode::PaymentRequired || answer.is_payment_failed()

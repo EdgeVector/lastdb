@@ -1,10 +1,11 @@
 //! Native 16 MiB record-file chunking (default-off write path).
 //!
-//! When [`write_enabled`] is false, attach limits and storage stay on the
-//! single-blob [`MAX_RECORD_FILE_BYTES`] path. When it is true, a file larger
+//! When chunked writes are off, attach limits and storage stay on the
+//! single-blob [`MAX_RECORD_FILE_BYTES`] path. When they are on, a file larger
 //! than that limit is sealed as ordered CAS rows at `{record_file_path}:cNNNN`
 //! and the record carries a [`FileChunks`] map. Readers of this build always
-//! understand that map; only new chunked writes are gated.
+//! understand that map; only new chunked writes are gated. The node shell
+//! injects the write flag; this module does not read the process environment.
 
 use crate::error::FoldDbError;
 use crate::schema::types::SchemaError;
@@ -15,21 +16,12 @@ use lastdb_model::record_value::{FileChunk, FileChunks};
 use sha2::{Digest, Sha256};
 use std::io::Read;
 
-/// Process environment that enables writing chunked record files.
-pub const FLAG: &str = "LASTDB_FILE_CHUNKS";
-
 const INV: &str = "record file chunks are inconsistent";
 
-/// True when this process may attach a file above the single-blob limit.
+/// Attach size ceiling: chunked cap when writes are enabled, else the single-blob cap.
 #[must_use]
-pub fn write_enabled() -> bool {
-    crate::platform::env_flag::var_truthy(FLAG)
-}
-
-/// Attach size ceiling: chunked cap when the flag is on, else the single-blob cap.
-#[must_use]
-pub fn attach_limit() -> u64 {
-    if write_enabled() {
+pub fn attach_limit(file_chunks_write: bool) -> u64 {
+    if file_chunks_write {
         disk_format::versions::MAX_CHUNKED_RECORD_FILE_BYTES
     } else {
         MAX_RECORD_FILE_BYTES

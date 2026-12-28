@@ -11,14 +11,14 @@ use cloud_log_storage::{RegisteredStream, StreamRegistry, WriteReceipt, WriteTar
 use super::driver_types::{DevDriverConfig, DevPaths, DevSchedule, DevStep};
 use super::metadata::MetadataIntent;
 use super::navigation::{NavigationCache, RosterUpdate};
-use super::reader::StreamOutcome;
 use super::registration::{check_directory, Registration};
 use super::write::DirectWriter;
-use super::{DirectRead, OwnerProgress, OwnerTurn};
+use super::{DirectRead, OwnerProgress, OwnerTurn, UnsettledWrite};
 use crate::host::Host;
 use crate::log_sync::personal::direct_snapshot::renew::Renewals;
 
 mod renew;
+mod step;
 
 /// Explicit owner-device DEV driver. Never selected by a network response.
 pub struct DevDriver {
@@ -232,7 +232,8 @@ impl DevDriver {
     /// Wake and pending publications refresh metadata once. Quiet misses do not.
     ///
     /// # Errors
-    /// Surfaces transport, verification, and clone-collision stops. Local staged work stays.
+    /// Surfaces transport, verification, and pending-confirmation stops. Local staged work stays.
+    /// A clone collision returns [`DevStep::clone_conflict`] with the journal preserved.
     pub async fn step(&mut self, host: &Host, wake: bool) -> Result<DevStep, String> {
         self.step_checked(host, wake).await.map_err(String::from)
     }
@@ -289,44 +290,21 @@ impl DevDriver {
                 .get(id)
                 .is_none_or(|(last, wait)| now.duration_since(*last) >= *wait)
         };
-        match turn.run_due(host, &roster, &mut self.progress, due).await {
-            Ok((results, moderate_wait)) => {
-                let blocked = results
-                    .iter()
-                    .filter(|(_, state)| *state == StreamOutcome::Blocked)
-                    .count();
-                let bundles = results
-                    .iter()
-                    .filter(|(_, state)| *state == StreamOutcome::Advanced)
-                    .count();
-                // Other peers have had their turn. Check for newly registered
-                // dependencies or a newer checkpoint without skipping this file.
-                if blocked > 0 && !refresh {
-                    self.refresh_metadata(true).await?;
-                }
-                let mut wait = self.next_wait(results);
-                if let Some(due) = moderate_wait {
-                    wait = wait.min(due);
-                }
-                if blocked == 0 && !self.shared && self.navigation.uses_directory() {
-                    if let Some(again) = self.renew(host).await {
-                        wait = wait.min(again);
-                    }
-                }
-                Ok(DevStep {
-                    bundles,
-                    blocked,
-                    wait,
-                    clone_conflict: false,
-                })
-            }
-            Err(error) if error.contains("staged work preserved") => Ok(DevStep {
+        let due = turn.run_due(host, &roster, &mut self.progress, due).await?;
+        match due.unsettled {
+            Some(UnsettledWrite::CloneConflict) => Ok(DevStep {
                 bundles: 0,
                 blocked: 0,
                 wait: self.schedule.idle_max,
                 clone_conflict: true,
             }),
-            Err(error) => Err(error),
+            Some(UnsettledWrite::Pending) => {
+                Err("direct R2 upload not yet confirmed; retry the same staged file".into())
+            }
+            None => self
+                .complete_due(host, due.results, due.moderate_wait, refresh)
+                .await
+                .map_err(super::AdmissionError::from),
         }
     }
 
@@ -340,46 +318,6 @@ impl DevDriver {
             }
         }
         Ok(())
-    }
-
-    // A successful stream is due again after all its peers have had a turn.
-    // A miss delays just that stream. Neither state changes a durable cursor.
-    fn next_wait(&mut self, results: Vec<(String, StreamOutcome)>) -> Duration {
-        let now = Instant::now();
-        let mut wait = self.navigation.remaining().min(self.schedule.idle_max);
-        for (id, state) in results {
-            if state == StreamOutcome::Blocked {
-                self.held.insert(id.clone());
-            } else {
-                self.held.remove(&id);
-            }
-            if state == StreamOutcome::Advanced {
-                self.quiet.remove(&id);
-                wait = Duration::ZERO;
-                continue;
-            }
-            if state == StreamOutcome::Blocked {
-                // Retry at active cadence, never spin on a paused file or
-                // double its delay as though the peer had nothing to publish.
-                self.quiet.insert(id, (now, self.schedule.active));
-                continue;
-            }
-            let delay = match self.quiet.get(&id) {
-                // An early local spool check must not push out its deadline.
-                Some((last, prior)) if now.duration_since(*last) < *prior => continue,
-                Some((_, prior)) if *prior >= self.schedule.active => {
-                    prior.saturating_mul(2).min(self.schedule.idle_max)
-                }
-                _ if self.foreground => self.schedule.foreground,
-                _ => self.schedule.active,
-            };
-            self.quiet.insert(id, (now, delay));
-        }
-        self.foreground = false;
-        for (last, delay) in self.quiet.values() {
-            wait = wait.min(delay.saturating_sub(now.duration_since(*last)));
-        }
-        wait
     }
 }
 

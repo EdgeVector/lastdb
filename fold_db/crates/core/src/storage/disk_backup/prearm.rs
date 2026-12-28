@@ -113,8 +113,18 @@ pub(super) fn open(physical: &V2Home, key: &[u8; 32]) -> StorageResult<Option<Da
         }
     }
     admit::admit_stopped_home(&ready, key)?;
-    let main = RunHome::open(&ready.join(RUN_DIR), &run_node::home_key(key)).map_err(map)?;
-    let files = RunHome::open(&ready.join(CAS_DIR), &run_node::cas_key(key)).map_err(map)?;
+    let main = RunHome::open_timed(
+        &ready.join(RUN_DIR),
+        &run_node::home_key(key),
+        physical.home.commit_timing(),
+    )
+    .map_err(map)?;
+    let files = RunHome::open_timed(
+        &ready.join(CAS_DIR),
+        &run_node::cas_key(key),
+        physical.cas.commit_timing(),
+    )
+    .map_err(map)?;
     if main.identity() != physical.home.identity() || files.identity() != physical.cas.identity() {
         return Err(unavailable());
     }

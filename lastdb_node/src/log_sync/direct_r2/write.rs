@@ -40,6 +40,9 @@ pub enum WriteOutcome {
 impl WriteOutcome {
     /// Return the server's receipt after it verifies the stored object.
     ///
+    /// Callers that continue only after publication use this. The Direct Sync
+    /// driver matches [`Self::Pending`] and [`Self::CloneConflict`] directly.
+    ///
     /// # Errors
     /// Reports pending confirmation or a same-stream clone collision.
     pub fn into_receipt(self) -> Result<WriteReceipt, String> {

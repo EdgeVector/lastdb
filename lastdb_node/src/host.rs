@@ -22,6 +22,7 @@ pub(crate) mod owned;
 pub(crate) mod recovery;
 mod select;
 mod stop;
+pub(crate) mod store_open;
 
 pub use logging::init_daemon_logging;
 pub use recovery::{lock_home, resolve_home, HomeLock};

@@ -92,6 +92,7 @@ fn seal_chunked_snapshot(
 pub(in crate::storage) fn sha256_regular_file(
     path: &Path,
     expected_size: Option<u64>,
+    file_chunks_write: bool,
 ) -> StorageResult<(u64, String, Option<FileChunks>)> {
     let display = path.display();
     let file = admit::open_nofollow_read(path)
@@ -104,7 +105,7 @@ pub(in crate::storage) fn sha256_regular_file(
             "local file {display} is not a regular file"
         )));
     }
-    let attach_limit = crate::storage::file_chunks::attach_limit();
+    let attach_limit = crate::storage::file_chunks::attach_limit(file_chunks_write);
     if held.len() > attach_limit {
         return Err(invalid(format!(
             "local file {display} is {} bytes; a record file holds at most {attach_limit} bytes",
@@ -114,8 +115,7 @@ pub(in crate::storage) fn sha256_regular_file(
     if expected_size.is_some_and(|size| held.len() != size) {
         return Err(invalid(format!("local file {display} size mismatch")));
     }
-    let chunked =
-        crate::storage::file_chunks::write_enabled() && held.len() > MAX_RECORD_FILE_BYTES;
+    let chunked = file_chunks_write && held.len() > MAX_RECORD_FILE_BYTES;
     let window = disk_format::versions::RECORD_FILE_CHUNK_BYTES as usize;
     let read_limit = expected_size.unwrap_or(held.len());
     let (mut reader, mut whole, mut buffer, mut seen) = (

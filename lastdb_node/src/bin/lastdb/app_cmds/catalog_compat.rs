@@ -179,3 +179,94 @@ pub(in super::super::super) fn explain(
         format!("{error}\n{}", details.join("\n"))
     }
 }
+
+fn cmp_versions(left: &str, right: &str) -> std::cmp::Ordering {
+    app_identity_crypto::compare_versions(left, right).unwrap_or_else(|_| left.cmp(right))
+}
+
+/// Detect requested apps where a newer eligible release exists on the target channel
+/// but was held back by dependency constraints (for example, an installed dependent's range).
+pub(in super::super::super) fn collect_held_back(
+    req: &super::super::ResolveRequest<'_>,
+    default_channel: &str,
+    selected: &[Resolution],
+    candidates: &[Resolution],
+    installed: &BTreeMap<String, InstallReceipt>,
+) -> BTreeMap<String, super::super::super::lifecycle::HeldBack> {
+    let selected_map: BTreeMap<&str, &Resolution> = selected
+        .iter()
+        .map(|row| (row.entry.app_id.as_str(), row))
+        .collect();
+    let mut effective_entries: BTreeMap<&str, ListEntry> = BTreeMap::new();
+    for (app, receipt) in installed {
+        effective_entries.insert(app.as_str(), receipt.entry());
+    }
+    for row in selected {
+        effective_entries.insert(row.entry.app_id.as_str(), row.entry.clone());
+    }
+    let mut held = BTreeMap::new();
+    for app in req.requested {
+        let Some(chosen) = selected_map.get(app.as_str()) else {
+            continue;
+        };
+        let target_channel = req
+            .root_channels
+            .get(app)
+            .map_or(default_channel, String::as_str);
+        let Some(newer) = candidates
+            .iter()
+            .filter(|row| {
+                row.entry.app_id == *app
+                    && row.entry.channel == target_channel
+                    && cmp_versions(&row.entry.app_version, &chosen.entry.app_version).is_gt()
+            })
+            .max_by(|left, right| cmp_versions(&left.entry.app_version, &right.entry.app_version))
+        else {
+            continue;
+        };
+        let mut blockers = Vec::new();
+        for (parent, entry) in &effective_entries {
+            if *parent == app.as_str() {
+                continue;
+            }
+            for (dep, range) in entry.dependency_requirements().unwrap_or_default() {
+                if dep == *app
+                    && !app_identity_crypto::npm_satisfies(&newer.entry.app_version, &range)
+                        .unwrap_or(false)
+                {
+                    blockers.push(format!("{parent} requires {app} {range}"));
+                }
+            }
+        }
+        if blockers.is_empty() {
+            for (dep, range) in newer.entry.dependency_requirements().unwrap_or_default() {
+                if req.excluded.contains(&dep) {
+                    blockers.push(format!(
+                        "{app} {} requires {dep} {range} (excluded by --exclude-app)",
+                        newer.entry.app_version
+                    ));
+                } else if effective_entries
+                    .get(dep.as_str())
+                    .is_some_and(|dep_entry| {
+                        !app_identity_crypto::npm_satisfies(&dep_entry.app_version, &range)
+                            .unwrap_or(false)
+                    })
+                {
+                    blockers.push(format!(
+                        "{app} {} requires {dep} {range}",
+                        newer.entry.app_version
+                    ));
+                }
+            }
+        }
+        held.insert(
+            app.clone(),
+            super::super::super::lifecycle::HeldBack {
+                version: newer.entry.app_version.clone(),
+                channel: target_channel.to_owned(),
+                blockers,
+            },
+        );
+    }
+    held
+}

@@ -16,10 +16,14 @@ use std::path::{Path, PathBuf};
 pub(super) fn run(
     data_dir: Option<PathBuf>,
     read_only: bool,
+    allow_apps: bool,
     allow_sharing: bool,
 ) -> Result<(), String> {
     if read_only && allow_sharing {
         return Err("--read-only cannot be combined with --allow-sharing".into());
+    }
+    if read_only && allow_apps {
+        return Err("--read-only cannot be combined with --allow-apps".into());
     }
     let (home, socket) = resolve_client_home_and_socket(data_dir)?;
     if socket != Client::owner(&home).socket()
@@ -35,9 +39,10 @@ pub(super) fn run(
     }
 
     let mut tools = apps::tools()?;
-    if std::env::var("LASTDB_MCP_APPS")
-        .unwrap_or_default()
-        .is_empty()
+    if !allow_apps
+        && std::env::var("LASTDB_MCP_APPS")
+            .unwrap_or_default()
+            .is_empty()
     {
         tools.retain(|tool| tool["name"] != "app_run");
     }
@@ -49,7 +54,7 @@ pub(super) fn run(
     if read_only {
         tools.retain(|tool| tool["annotations"]["readOnlyHint"] == true);
     }
-    protocol::serve(&home, &tools)
+    protocol::serve(&home, &tools, allow_apps)
 }
 
 fn object<const N: usize>(fields: [(&str, Document); N]) -> Document {
@@ -122,12 +127,12 @@ fn check_node(home: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn call(home: &Path, name: &str, args: &Document) -> Result<Document, String> {
+fn call(home: &Path, name: &str, args: &Document, allow_apps: bool) -> Result<Document, String> {
     if !matches!(name, "apps_list" | "app_skill") {
         check_node(home)?;
     }
     match name {
-        "apps_list" | "app_skill" | "app_run" => apps::call(home, name, args),
+        "apps_list" | "app_skill" | "app_run" => apps::call(home, name, args, allow_apps),
         "schemas_list" | "schema_get" | "records_read" | "records_write" | "records_changes" => {
             records::call(home, name, args)
         }

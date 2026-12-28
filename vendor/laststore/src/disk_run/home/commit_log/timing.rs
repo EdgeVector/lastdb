@@ -1,31 +1,25 @@
 //! Optional storage clocks for generated benchmark homes. Use wall time to
 //! align intervals across threads, and monotonic time for their durations.
 
-use std::io::{self, Write};
-use std::sync::LazyLock;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use crate::CommitTiming;
+use std::sync::Arc;
+use std::time::Instant;
 
-static ENABLED: LazyLock<bool> = LazyLock::new(|| {
-    std::env::var_os("LASTDB_COMMIT_TIMING").is_some_and(|v| v == "1")
-        && std::env::var_os("LASTDB_ISOLATED_COPY").is_some_and(|v| v == "1")
-});
+pub(in crate::disk_run::home) type Timing = Option<Arc<dyn CommitTiming>>;
 
 struct Clock {
     start_us: u128,
     start: Instant,
+    sink: Arc<dyn CommitTiming>,
 }
 
 impl Clock {
-    fn start() -> Option<Self> {
-        if !*ENABLED {
-            return None;
-        }
+    fn start(timing: &Timing) -> Option<Self> {
+        let sink = Arc::clone(timing.as_ref()?);
         Some(Self {
-            start_us: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .ok()?
-                .as_micros(),
+            start_us: sink.wall_micros()?,
             start: Instant::now(),
+            sink,
         })
     }
 
@@ -36,8 +30,7 @@ impl Clock {
             self.start.elapsed().as_nanos(),
             fields
         );
-        // A closed diagnostic stream must never abort a durable write.
-        let _ = io::stderr().lock().write_all(line.as_bytes());
+        self.sink.emit(&line);
     }
 }
 
@@ -47,8 +40,8 @@ pub(in crate::disk_run::home) struct Activity {
 }
 
 impl Activity {
-    pub(in crate::disk_run::home) fn start(event: &'static str) -> Option<Self> {
-        Clock::start().map(|clock| Self { event, clock })
+    pub(in crate::disk_run::home) fn start(timing: &Timing, event: &'static str) -> Option<Self> {
+        Clock::start(timing).map(|clock| Self { event, clock })
     }
 }
 
@@ -83,8 +76,8 @@ struct Parts {
 pub(in crate::disk_run::home) struct Append(Option<(Clock, Parts)>);
 
 impl Append {
-    pub(in crate::disk_run::home) fn start() -> Self {
-        Self(Clock::start().map(|clock| (clock, Parts::default())))
+    pub(in crate::disk_run::home) fn start(timing: &Timing) -> Self {
+        Self(Clock::start(timing).map(|clock| (clock, Parts::default())))
     }
 
     pub(in crate::disk_run::home) fn measure<T>(

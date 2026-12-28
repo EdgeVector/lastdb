@@ -43,6 +43,7 @@ pub use super::personal::direct_snapshot::bootstrap::{
 #[cfg(feature = "direct-r2-dev")]
 pub(crate) use super::personal::direct_snapshot::genesis::stage_dev_genesis_fixture;
 pub use super::personal::direct_snapshot::genesis::{stage_dev_native_genesis, DevGenesisJournal};
+pub(in crate::log_sync) use super::personal::direct_turn::UnsettledWrite;
 pub use super::personal::direct_turn::{OwnerProgress, OwnerTurn};
 pub use driver::{require_dev_root, DevDriver};
 pub use driver_types::{DevDriverConfig, DevPaths, DevSchedule, DevStep};

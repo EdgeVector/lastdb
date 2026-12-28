@@ -67,14 +67,19 @@ struct RunArgs {
     database: Option<String>,
 }
 
-pub(super) fn call(home: &Path, name: &str, args: &Document) -> Result<Document, String> {
+pub(super) fn call(
+    home: &Path,
+    name: &str,
+    args: &Document,
+    allow_apps: bool,
+) -> Result<Document, String> {
     match name {
         "apps_list" if args.as_object().is_some_and(serde_json::Map::is_empty) => list(),
         "apps_list" => Err("apps_list takes no arguments".into()),
         "app_skill" => skill(&SkillArgs::deserialize(args).map_err(str_err)?),
         "app_run" => {
             let request = RunArgs::deserialize(args).map_err(str_err)?;
-            crate::block_on("app_run", run(home, &request))
+            crate::block_on("app_run", run(home, &request, allow_apps))
         }
         _ => Err(format!("unknown app tool '{name}'")),
     }
@@ -142,19 +147,20 @@ fn skill(args: &SkillArgs) -> Result<Document, String> {
     .map_err(str_err)
 }
 
-fn launcher(home: &Path, args: &RunArgs) -> Result<Command, String> {
+fn launcher(home: &Path, args: &RunArgs, allow_apps: bool) -> Result<Command, String> {
     let app = launch::resolve(&args.app_id, &args.command)?;
     if app.receipt.inactive || app.receipt.app_id != args.app_id {
         return Err("app has no matching active install receipt".into());
     }
 
     let pin = format!("{}@{}", args.app_id, app.receipt.sha);
-    if !app.receipt.is_pinned()
-        || !std::env::var("LASTDB_MCP_APPS")
-            .unwrap_or_default()
-            .split(',')
-            .any(|allowed| allowed == pin)
-    {
+    let env_apps = std::env::var("LASTDB_MCP_APPS").unwrap_or_default();
+    let approved = if env_apps.is_empty() {
+        allow_apps
+    } else {
+        env_apps.split(',').any(|allowed| allowed == pin)
+    };
+    if !app.receipt.is_pinned() || !approved {
         return Err("App revision not approved for MCP output capture".into());
     }
     let source = managed::app_root(&args.app_id)?.join("current/source");
@@ -221,8 +227,8 @@ fn launcher(home: &Path, args: &RunArgs) -> Result<Command, String> {
     Ok(cmd)
 }
 
-async fn run(home: &Path, args: &RunArgs) -> Result<Document, String> {
-    let mut child = launcher(home, args)?.spawn().map_err(str_err)?;
+async fn run(home: &Path, args: &RunArgs, allow_apps: bool) -> Result<Document, String> {
+    let mut child = launcher(home, args, allow_apps)?.spawn().map_err(str_err)?;
     let error = match timeout(RUN_TIMEOUT, communicate(&mut child, &args.stdin)).await {
         Ok(Ok(result)) => return serde_json::to_value(result).map_err(str_err),
         Ok(Err(error)) => format!("app command I/O failed: {error}"),

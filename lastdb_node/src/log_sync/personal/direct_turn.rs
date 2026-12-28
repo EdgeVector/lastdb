@@ -8,6 +8,7 @@ use cloud_log_storage::{SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX};
 use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use serde::{Deserialize, Serialize};
 
+use super::outgoing::direct::BundleWrite;
 use super::{database, engine, outgoing, Ctx, SyncDatabase};
 use crate::host::databases::KeySource;
 use crate::host::Host;
@@ -117,6 +118,20 @@ pub(in crate::log_sync) async fn hold_position(
     Ok(())
 }
 
+/// Local bundle publication that did not settle. Staged work stays in the journal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::log_sync) enum UnsettledWrite {
+    Pending,
+    CloneConflict,
+}
+
+/// One due owner turn: peer outcomes, the next moderation wait, and any unsettled local write.
+pub(in crate::log_sync) struct DueTurn {
+    pub results: Vec<(String, StreamOutcome)>,
+    pub moderate_wait: Option<std::time::Duration>,
+    pub unsettled: Option<UnsettledWrite>,
+}
+
 /// Paths and provider interfaces approved for one disposable owner database.
 pub struct OwnerTurn<'a> {
     pub database_id: &'a str,
@@ -146,12 +161,22 @@ impl OwnerTurn<'_> {
         roster: &StreamRegistry,
         progress: &mut OwnerProgress,
     ) -> Result<usize, String> {
-        let (results, _) = self
-            .run_due(host, roster, progress, |_| true)
-            .await
-            .map_err(String::from)?;
+        let due = self.run_due(host, roster, progress, |_| true).await?;
+        match due.unsettled {
+            Some(UnsettledWrite::Pending) => {
+                return Err(
+                    "direct R2 upload not yet confirmed; retry the same staged file".into(),
+                );
+            }
+            Some(UnsettledWrite::CloneConflict) => {
+                return Err(
+                    "another object occupies the direct R2 file; staged work preserved".into(),
+                );
+            }
+            None => {}
+        }
         let mut advanced = 0;
-        for (_, state) in results {
+        for (_, state) in due.results {
             match state {
                 StreamOutcome::Advanced => advanced += 1,
                 StreamOutcome::Blocked => {
@@ -173,10 +198,7 @@ impl OwnerTurn<'_> {
         roster: &StreamRegistry,
         progress: &mut OwnerProgress,
         due: impl Fn(&str) -> bool,
-    ) -> Result<
-        (Vec<(String, StreamOutcome)>, Option<std::time::Duration>),
-        crate::log_sync::direct_r2::AdmissionError,
-    > {
+    ) -> Result<DueTurn, crate::log_sync::direct_r2::AdmissionError> {
         let lock = engine::turn_lock(&host.home, self.database_id);
         let _guard = lock.lock().await;
         let database = host
@@ -216,8 +238,16 @@ impl OwnerTurn<'_> {
             if stream.stream != ctx.device_hex && !due(&stream.stream) {
                 continue;
             }
-            let state = self.one_stream(&ctx, roster, progress, stream).await?;
-            results.push((stream.stream.clone(), state));
+            match self.one_stream(&ctx, roster, progress, stream).await? {
+                LocalStream::Outcome(state) => results.push((stream.stream.clone(), state)),
+                LocalStream::Unsettled(unsettled) => {
+                    return Ok(DueTurn {
+                        results,
+                        moderate_wait: None,
+                        unsettled: Some(unsettled),
+                    });
+                }
+            }
         }
         // Another owner device may have decided a proposal in entries this one still has to
         // read. Deciding it here again would write over its later edits.
@@ -234,7 +264,11 @@ impl OwnerTurn<'_> {
             let outcome = crate::log_sync::incorporate::moderate(&ctx, &[]).await?;
             moderate_wait(&outcome)
         };
-        Ok((results, moderate_wait))
+        Ok(DueTurn {
+            results,
+            moderate_wait,
+            unsettled: None,
+        })
     }
 
     async fn one_stream(
@@ -243,7 +277,7 @@ impl OwnerTurn<'_> {
         roster: &StreamRegistry,
         progress: &mut OwnerProgress,
         stream: &cloud_log_storage::RegisteredStream,
-    ) -> Result<StreamOutcome, crate::log_sync::direct_r2::AdmissionError> {
+    ) -> Result<LocalStream, crate::log_sync::direct_r2::AdmissionError> {
         if stream.stream == ctx.device_hex {
             hold_position(ctx, progress, stream, Some(self.cursor_file)).await?;
             let cursor = reader::cursor_of(ctx, progress, stream)?;
@@ -256,14 +290,18 @@ impl OwnerTurn<'_> {
                 attachment_relay: self.attachment_relay,
             };
             return match uploader.publish_next(ctx, cursor).await? {
-                Some(prepared) => {
+                BundleWrite::Confirmed(prepared) => {
                     record(Event::Published);
                     let next = prepared.decoded.next();
                     reader::save_progress(progress, Some(self.cursor_file), next)?;
                     prepared.retire_after_commit(self.journal, next)?;
-                    Ok(StreamOutcome::Advanced)
+                    Ok(LocalStream::Outcome(StreamOutcome::Advanced))
                 }
-                None => Ok(StreamOutcome::Idle),
+                BundleWrite::Idle => Ok(LocalStream::Outcome(StreamOutcome::Idle)),
+                BundleWrite::Pending => Ok(LocalStream::Unsettled(UnsettledWrite::Pending)),
+                BundleWrite::CloneConflict => {
+                    Ok(LocalStream::Unsettled(UnsettledWrite::CloneConflict))
+                }
             };
         }
         let source = Source {
@@ -275,9 +313,14 @@ impl OwnerTurn<'_> {
         let journal = Some(self.cursor_file);
         reader::read_stream(ctx, &source, &roster.generation, progress, stream, journal)
             .await
-            .map(|read| read.state)
+            .map(|read| LocalStream::Outcome(read.state))
             .map_err(crate::log_sync::direct_r2::AdmissionError::from)
     }
+}
+
+enum LocalStream {
+    Outcome(StreamOutcome),
+    Unsettled(UnsettledWrite),
 }
 
 fn moderate_wait(
