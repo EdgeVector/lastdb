@@ -217,7 +217,7 @@ fn scan_records(
     )
 }
 
-fn scan_prefix(
+pub(super) fn scan_prefix(
     collection: &str,
     prefix: &str,
     mut page_reader: impl FnMut(ReadBudget) -> Result<RunRead, String>,

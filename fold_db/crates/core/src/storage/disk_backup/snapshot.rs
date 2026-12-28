@@ -1,12 +1,12 @@
 //! Capture the matching main and file roots at one durable write boundary.
 //!
 //! The write gate keeps pinned roots and stream heads consistent. A head
-//! covers only the writes present in this cut.
+//! covers only the writes present in this cut. A routine snapshot holds the gate only to
+//! set the state aside (`synced_cut`).
 
 use super::{accepted, prearm};
 use crate::storage::disk_pack::{
-    admit, cas_delete, map, physical::V2Home, run_blocking, PackRuntime, CAS_DIR, LAYOUT_FILE,
-    RUN_DIR,
+    admit, map, physical::V2Home, run_blocking, PackRuntime, CAS_DIR, LAYOUT_FILE, RUN_DIR,
 };
 use crate::storage::error::{StorageError, StorageResult};
 use crate::storage::format::metadata::{Metadata, ReplayStreamHead};
@@ -21,6 +21,8 @@ use std::sync::Arc;
 mod file_rows;
 #[path = "live_file_refs.rs"]
 mod live_file_refs;
+#[path = "synced_cut.rs"]
+mod synced_cut;
 pub use file_rows::{open_file_row, seal_file_row, FileStoreBuilder};
 pub use live_file_refs::LiveFileRef;
 
@@ -147,57 +149,6 @@ impl PackRuntime {
         .await
     }
 
-    /// Pin both native publications after the local upload queue drains.
-    /// `None` means a local edit still needs to be published in the log.
-    async fn capture_synced_snapshot_inner(
-        self: &Arc<Self>,
-        key: zeroize::Zeroizing<[u8; 32]>,
-        for_refs: bool,
-    ) -> StorageResult<Option<DatabaseSnapshot>> {
-        // Settle first without blocking writers, then again under the write gate, where only
-        // the commits of that short window remain.
-        let runtime = Arc::clone(self);
-        run_blocking(move || runtime.settle_runs()).await?;
-        let _write = self.enter_write().await;
-        if self.requires_recovery() {
-            return Err(StorageError::invalid(
-                "database snapshot requires a healthy writer",
-            ));
-        }
-        let accepted = self.accepted_status();
-        if !self.captures_accepted() || accepted.gap {
-            return Err(StorageError::invalid(
-                "snapshot needs intact local write capture",
-            ));
-        }
-        if accepted.snapshot_required {
-            return Err(StorageError::invalid(
-                "the first snapshot of this home comes from its preserved cut",
-            ));
-        }
-        if accepted.acked != accepted.head {
-            return Ok(None);
-        }
-        cas_delete::require_clear(&self.physical)?;
-        let heads = self.stream_head_rows().await?;
-        let runtime = Arc::clone(self);
-        run_blocking(move || {
-            runtime.settle_runs()?;
-            // Commits acknowledge after an ordered write. The files of a snapshot leave this
-            // machine, so the drive is flushed to the medium first.
-            laststore::flush_drive(runtime.physical.path()).map_err(map)?;
-            let _references = crate::storage::local_file_ref::catalog_lock(&runtime)?;
-            let mut cut = DatabaseSnapshot::from_roots(&runtime.physical, heads)?;
-            // Synced snapshots may already have cloud-only attachments.
-            cut.initial_cas = None;
-            if for_refs {
-                return Ok(Some(cut));
-            }
-            cut.with_local_files(&runtime.physical, &key).map(Some)
-        })
-        .await
-    }
-
     /// Seal the commit log and finish pending merges on both the main and file run homes, so a
     /// snapshot holds the runs this home keeps. Without it a later merge shrinks the local files
     /// below what the relay holds.
@@ -261,8 +212,10 @@ impl PackRuntime {
         self: &Arc<Self>,
         key: zeroize::Zeroizing<[u8; 32]>,
     ) -> StorageResult<Option<DatabaseSnapshot>> {
-        let _write = self.enter_write().await;
+        // The preserved files do not change with later writes, so opening them needs no gate.
+        let write = self.enter_write().await;
         let status = self.accepted_status();
+        drop(write);
         if self.requires_recovery() || status.gap || !status.snapshot_required || status.acked != 0
         {
             return Ok(None);
@@ -313,15 +266,27 @@ impl PackRuntime {
             .map(|(key, value)| {
                 let key = String::from_utf8(key)
                     .map_err(|_| StorageError::invalid("a stream head row has a bad key"))?;
-                let stream = key
-                    .strip_prefix(HEAD_PREFIX)
-                    .ok_or_else(|| StorageError::invalid("a stream head row has a bad key"))?;
-                let head = serde_json::from_slice(&value)
-                    .map_err(|_| StorageError::invalid("a stream head row is invalid"))?;
-                Ok((stream.to_owned(), head))
+                head_row(&key, &value)
             })
             .collect()
     }
+}
+
+fn head_row(key: &str, value: &[u8]) -> StorageResult<(String, ReplayStreamHead)> {
+    let stream = key
+        .strip_prefix(HEAD_PREFIX)
+        .ok_or_else(|| StorageError::invalid("a stream head row has a bad key"))?;
+    let head = serde_json::from_slice(value)
+        .map_err(|_| StorageError::invalid("a stream head row is invalid"))?;
+    Ok((stream.to_owned(), head))
+}
+
+fn open_marker(physical: &V2Home) -> StorageResult<File> {
+    let parent = physical
+        .path()
+        .parent()
+        .ok_or_else(|| StorageError::invalid("database snapshot root"))?;
+    Ok(admit::open_nofollow_read(&parent.join(LAYOUT_FILE))?)
 }
 
 impl DatabaseSnapshot {
@@ -329,11 +294,7 @@ impl DatabaseSnapshot {
         physical: &V2Home,
         heads: Vec<(String, ReplayStreamHead)>,
     ) -> StorageResult<Self> {
-        let parent = physical
-            .path()
-            .parent()
-            .ok_or_else(|| StorageError::invalid("database snapshot root"))?;
-        let marker = admit::open_nofollow_read(&parent.join(LAYOUT_FILE))?;
+        let marker = open_marker(physical)?;
         Ok(Self {
             native_frontier: physical.current_root().frontier(),
             heads,
@@ -347,15 +308,6 @@ impl DatabaseSnapshot {
             files_root: physical.cas.path().to_path_buf(),
             _files_stage: None,
         })
-    }
-
-    fn with_local_files(mut self, physical: &V2Home, key: &[u8; 32]) -> StorageResult<Self> {
-        if let Some((files, stage)) = super::files::capture(physical, &self.files, key)? {
-            self.files = files;
-            self.files_root = stage.path().to_path_buf();
-            self._files_stage = Some(stage);
-        }
-        Ok(self)
     }
 
     pub(super) fn source_path(&self, data: &Path, relative: &Path) -> PathBuf {

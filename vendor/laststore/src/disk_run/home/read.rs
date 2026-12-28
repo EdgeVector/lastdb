@@ -92,9 +92,9 @@ impl RunRoot {
 
 /// A held run directory publication and the exact files it references.
 pub struct RunSnapshot {
-    root: RunRoot,
-    descriptor: File,
-    current: File,
+    pub(super) root: RunRoot,
+    pub(super) descriptor: File,
+    pub(super) current: File,
 }
 
 impl RunHome {
@@ -133,6 +133,11 @@ impl RunHome {
 }
 
 impl RunSnapshot {
+    /// The state these files hold.
+    pub fn root(&self) -> &RunRoot {
+        &self.root
+    }
+
     /// List relative paths and byte lengths in the held publication.
     pub fn files(&self) -> Result<Vec<(PathBuf, u64)>> {
         let mut out = vec![

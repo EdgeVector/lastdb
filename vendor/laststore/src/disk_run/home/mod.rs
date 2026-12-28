@@ -5,6 +5,7 @@ mod commit_log;
 mod compaction;
 mod manifest;
 mod memory;
+mod pin;
 pub(super) mod range;
 mod read;
 mod seal;
@@ -13,18 +14,19 @@ pub use cleanup::{CheckpointSpec, LogicalInventory, RunHomeDiagnostics};
 pub use commit_log::{CommitLogStats, LOG};
 pub use compaction::HomeMutation;
 pub use manifest::RUNS;
+pub use pin::Pin;
 pub use range::{RunHashRange, RunRangePage};
 pub use read::{ReadBudget, RunRead, RunReadCosts, RunRoot, RunSnapshot};
 
 use super::codec::corrupt;
-use super::{MergeSpace, MAX_RUN_KEY_BYTES, RUN_SUFFIX};
+use super::{MergeSpace, MAX_RUN_KEY_BYTES};
 use crate::durability::{sync_directory, sync_dirty_file};
 use crate::{Error, Result};
+use cleanup::sweep_runs;
 use commit_log::CommitLog;
 use manifest::{Manifest, RunFile};
 use read::ReaderPool;
 use rustix::fs::{FlockOperation, OFlags};
-use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -361,33 +363,6 @@ fn storage_key(collection: &str, rk: &[u8]) -> Result<String> {
         return Err(corrupt("run key outside its collection"));
     }
     String::from_utf8(rk[at..].to_vec()).map_err(|_| corrupt("storage key is not UTF-8"))
-}
-
-fn sweep_runs(runs: &Path, keep: &HashSet<Uuid>, cap: usize) -> Result<u64> {
-    let mut removed = 0;
-    for (idx, entry) in fs::read_dir(runs)?.enumerate() {
-        if idx >= cap {
-            return Err(Error::WriteCapacity(
-                "cleanup run-directory entry bound exceeded".into(),
-            ));
-        }
-        let entry = entry?;
-        let name = entry.file_name();
-        let text = name.to_string_lossy();
-        let orphan = text
-            .strip_suffix(RUN_SUFFIX)
-            .and_then(|id| Uuid::parse_str(id).ok())
-            .is_some_and(|id| !keep.contains(&id))
-            || (text.starts_with('.') && text.ends_with(".tmp"));
-        if orphan {
-            match fs::remove_file(entry.path()) {
-                Ok(()) => removed += 1,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-    }
-    Ok(removed)
 }
 
 fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {

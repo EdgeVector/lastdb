@@ -8,7 +8,7 @@ use super::error::{StorageError, StorageResult};
 pub(in crate::storage) use catalog::LocalFileRefsState;
 use catalog::{
     apply_plan_ops, empty_catalog, entry_needed, load_catalog, reconcile_entries, sweep_temp_files,
-    Entry,
+    Catalog, Entry,
 };
 pub(in crate::storage) use hash_seal::{sha256_regular_file, snapshot_rows};
 use lastdb_model::hex::sha256_hex;
@@ -89,6 +89,14 @@ pub(in crate::storage) fn node_dir(runtime: &PackRuntime) -> StorageResult<PathB
         .ok_or_else(|| invalid("no node dir"))
 }
 
+/// The references of one moment. Later writes replace the catalog and leave this one as it is.
+pub(in crate::storage) type PinnedCatalog = std::sync::Arc<Catalog>;
+
+/// Call it under the write gate, so the catalog belongs to the pinned records.
+pub(super) fn pinned_catalog(runtime: &PackRuntime) -> StorageResult<PinnedCatalog> {
+    runtime.local_file_refs.read_catalog(|| node_dir(runtime))
+}
+
 pub(super) type Originals = std::collections::BTreeMap<String, Entry>;
 
 /// Pin only the encrypted sidecar. Later writes may replace it or prune
@@ -116,12 +124,9 @@ pub(super) fn initial_originals(
 /// The space a snapshot needs to seal every local file reference into a private
 /// copy of the files store, or `None` when the home keeps no local reference.
 pub(super) fn snapshot_budget(
-    node: &Path,
-    content_key: &[u8; 32],
+    catalog: &PinnedCatalog,
     main_frontier: u64,
 ) -> StorageResult<Option<u64>> {
-    let key = run_node::local_refs_key(content_key);
-    let catalog = load_catalog(node, &key)?;
     let mut bytes = 1u64 << 20;
     let mut found = false;
     for entry in catalog

@@ -209,7 +209,7 @@ impl RunHome {
         Ok(())
     }
 
-    fn freeze(&self, switch: Option<&CommitLog>) -> Result<()> {
+    pub(super) fn freeze(&self, switch: Option<&CommitLog>) -> Result<()> {
         let mut cur = self.current.write().map_err(|_| self.poisoned_lock())?;
         let mut next = (**cur).clone();
         if next.mem.freeze() {
@@ -223,7 +223,7 @@ impl RunHome {
 
     /// Write the frozen part as one new newest run and publish it. The caller holds the seal
     /// lock, so the frozen part cannot change.
-    fn write_frozen(&self) -> Result<()> {
+    pub(super) fn write_frozen(&self) -> Result<()> {
         let held = self.held();
         if !held.mem.has_frozen() {
             return Ok(());

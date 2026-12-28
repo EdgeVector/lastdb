@@ -48,17 +48,19 @@ impl Drop for Stage {
     }
 }
 
+/// `references` and `main_frontier` belong to the same cut as `source`.
 pub(super) fn capture(
     physical: &V2Home,
     source: &RunSnapshot,
     content_key: &[u8; 32],
+    references: &local_file_ref::PinnedCatalog,
+    main_frontier: u64,
 ) -> StorageResult<Option<(RunSnapshot, Stage)>> {
     let data = physical
         .path()
         .parent()
         .ok_or_else(|| StorageError::invalid("snapshot data root"))?;
-    let main_frontier = physical.home.current_root().frontier();
-    let Some(bytes) = local_file_ref::snapshot_budget(data, content_key, main_frontier)? else {
+    let Some(bytes) = local_file_ref::snapshot_budget(references, main_frontier)? else {
         lease::reclaim(data);
         return Ok(None);
     };
@@ -67,7 +69,7 @@ pub(super) fn capture(
     let home = RunHome::open(stage.path(), &run_node::cas_key(content_key)).map_err(map)?;
     let mut pending = Vec::new();
     let mut bytes = 0;
-    local_file_ref::snapshot_rows(data, content_key, main_frontier, |path, row| {
+    local_file_ref::snapshot_rows(references, content_key, main_frontier, |path, row| {
         if pending.len() >= BATCH_ROWS || (!pending.is_empty() && bytes + row.len() > BATCH_BYTES) {
             home.commit(std::mem::take(&mut pending)).map_err(map)?;
             bound_inputs(&home)?;
