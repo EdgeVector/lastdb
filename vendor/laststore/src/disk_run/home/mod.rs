@@ -5,6 +5,7 @@ mod commit_log;
 mod compaction;
 mod manifest;
 mod memory;
+mod pin;
 pub(super) mod range;
 mod read;
 mod seal;
@@ -13,6 +14,7 @@ pub use cleanup::{CheckpointSpec, LogicalInventory, RunHomeDiagnostics};
 pub use commit_log::{CommitLogStats, LOG};
 pub use compaction::HomeMutation;
 pub use manifest::RUNS;
+pub use pin::Pin;
 pub use range::{RunHashRange, RunRangePage};
 pub use read::{ReadBudget, RunRead, RunReadCosts, RunRoot, RunSnapshot};
 

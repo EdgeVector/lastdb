@@ -1,8 +1,8 @@
 //! Take a snapshot of the personal database, or of a shared database on an owner device, and
 //! name it on the relay. A shared database has one snapshot, on its own snapshot stream.
 //!
-//! 1. Under the write gate, pin the store and each stream's position together once
-//!    accepted writes have settled. Later commits cannot change this cut.
+//! 1. Pin the store and each stream's position together once accepted writes have settled.
+//!    Later commits cannot change this cut, and they do not wait for its files.
 //! 2. Hash the record files and prepare the attachment references. Steps 2–5
 //!    run in the snapshot lane while sync continues. The first snapshot instead
 //!    runs inside its turn because it must precede the spool.

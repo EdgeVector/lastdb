@@ -1,8 +1,8 @@
 //! Streaming hash and snapshot seal for linked local files.
 
-use super::catalog::{load_catalog, Entry};
-use super::{invalid, MAX_RECORD_FILE_BYTES};
-use crate::storage::disk_pack::{admit, run_node};
+use super::catalog::Entry;
+use super::{invalid, PinnedCatalog, MAX_RECORD_FILE_BYTES};
+use crate::storage::disk_pack::admit;
 use crate::storage::error::StorageResult;
 use lastdb_model::hex::hex_lower;
 use lastdb_model::record_value::{FileChunk, FileChunks};
@@ -16,13 +16,12 @@ use zeroize::Zeroizing;
 /// A chunked linked file yields one sealed row per `:cNNNN` path. A single-blob
 /// file yields one row at the base path.
 pub(in crate::storage) fn snapshot_rows(
-    node: &Path,
+    catalog: &PinnedCatalog,
     content_key: &[u8; 32],
     main_frontier: u64,
     mut accept: impl FnMut(String, Vec<u8>) -> StorageResult<()>,
 ) -> StorageResult<()> {
-    let key = run_node::local_refs_key(content_key);
-    for (path, entry) in load_catalog(node, &key)?.files {
+    for (path, entry) in &catalog.files {
         if !entry.is_live_at(main_frontier) {
             continue;
         }
@@ -30,15 +29,15 @@ pub(in crate::storage) fn snapshot_rows(
             return Err(invalid("snapshot reference has an invalid file key"));
         }
         if entry.size_bytes > MAX_RECORD_FILE_BYTES {
-            seal_chunked_snapshot(content_key, &path, &entry, &mut accept)?;
+            seal_chunked_snapshot(content_key, path, entry, &mut accept)?;
         } else {
-            let bytes = Zeroizing::new(super::read_verified_local_file(&entry)?);
+            let bytes = Zeroizing::new(super::read_verified_local_file(entry)?);
             let (sha256, row) = crate::storage::format::metadata::seal_row(content_key, &bytes)
                 .map_err(|error| invalid(format!("snapshot file encryption: {error}")))?;
             if sha256 != entry.blob_id {
                 return Err(invalid("snapshot file differs from its reference marker"));
             }
-            accept(path, row)?;
+            accept(path.clone(), row)?;
         }
     }
     Ok(())
