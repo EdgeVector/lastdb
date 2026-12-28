@@ -26,7 +26,6 @@ pub(in crate::log_sync::personal) struct DirectUpload<'a> {
     pub(in crate::log_sync::personal) writer: &'a DirectWriter,
     pub(in crate::log_sync::personal) journal: &'a Path,
     pub(in crate::log_sync::personal) owner: &'a str,
-    pub(in crate::log_sync::personal) prefix: Option<&'a str>,
     pub(in crate::log_sync::personal) generation: &'a str,
     pub(in crate::log_sync::personal) read_key: &'a [u8; 32],
     /// Enrolled DEV relay that serves the ordinary B2 `blob/put` attachment route.

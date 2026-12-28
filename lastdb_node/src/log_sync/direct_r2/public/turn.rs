@@ -83,7 +83,8 @@ pub(in crate::log_sync::direct_r2) async fn catch_up_until_read(
     progress: &mut OwnerProgress,
     cursor_file: &Path,
 ) -> Result<(), String> {
-    let source = link.source_at(read, progress.prefix.as_deref());
+    let prefix = progress.prefix.clone();
+    let source = link.source_at(read, prefix.as_deref());
     // A blocked file can depend on a writer that registered after the first look.
     for _ in 0..2 {
         let roster = refresh_roster(read, link, progress, cursor_file).await?;

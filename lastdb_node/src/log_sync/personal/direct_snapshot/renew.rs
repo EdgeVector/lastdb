@@ -28,6 +28,7 @@ use crate::log_sync::personal::{
 use crate::log_sync::relay::RelayClient;
 
 mod clear;
+mod rotate;
 pub(super) mod upload;
 
 /// A snapshot is due once this many log files follow the last one. A device that starts from it

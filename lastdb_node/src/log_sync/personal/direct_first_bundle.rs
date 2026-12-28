@@ -73,6 +73,7 @@ pub async fn stage_dev_first_bundle(
         &outgoing::direct::StageTarget {
             journal: &paths.bundle_journal,
             owner: &owner,
+            prefix: None,
             generation: &roster.generation,
             read_key: &key,
         },

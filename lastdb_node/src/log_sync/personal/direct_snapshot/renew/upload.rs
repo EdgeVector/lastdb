@@ -1,15 +1,11 @@
 //! Send one cut.
 
-use app_identity_crypto::hex_lower;
-use cloud_log_storage::{
-    directory::{stream_tag, AnnouncementKind},
-    RegisteredStream, WriteTarget, FIRST_BUNDLE_INDEX,
-};
+use cloud_log_storage::WriteTarget;
 use futures::{stream, StreamExt, TryStreamExt};
 
 use super::super::files::{fetch, fetch_index_at, is_stored, opens, target_of_at};
 use super::super::{db_key, native_list, owner};
-use super::*;
+use super::{rotate, *};
 use crate::host::cloud_sync::SnapshotState;
 use crate::log_sync::direct_r2::facts;
 use crate::log_sync::direct_r2::reader::{snapshot, Source};
@@ -67,56 +63,15 @@ impl Job<'_> {
             return Ok((report, None));
         }
         let seed = Zeroizing::new(ctx.host.keypair.secret_key_bytes());
-        let (cut, roster, staged_scope, staged_write, expected_epoch, new_prefix) = if rotating {
-            let location = self
-                .write
-                .fetch_location(&ctx.database_id)
-                .await
-                .map_err(String::from)?;
-            let new_prefix = hex_lower(&rand::random::<[u8; 32]>());
-            let owner_stream = RegisteredStream {
-                signer: ctx.identity.signer.to_hex(),
-                stream: ctx.identity.stream.to_hex(),
-                first_mutation_seq: 1,
-            };
-            let new_roster = StreamRegistry {
-                creation_id: cut.manifest.creation_id.clone(),
-                generation: new_prefix.clone(),
-                revision: 1,
-                streams: vec![owner_stream],
-            };
-            let mut cut = cut;
-            cut.manifest.generation.clone_from(&new_prefix);
-            cut.manifest.revision = 1;
-            cut.manifest.roster_revision = 1;
-            cut.manifest
-                .cursors
-                .retain(|cursor| cursor.stream == ctx.device_hex);
-            for cursor in &mut cut.manifest.cursors {
-                cursor.next_bundle_index = FIRST_BUNDLE_INDEX;
-            }
-            let scope = SnapshotScope::from_seed(&seed).with_prefix(Some(new_prefix.clone()));
-            let write = self.write.with_prefix(Some(new_prefix.clone()));
-            (
-                cut,
-                new_roster,
-                scope,
-                write,
-                Some(location.prefix_epoch),
-                Some(new_prefix),
-            )
-        } else {
-            let scope =
-                SnapshotScope::from_seed(&seed).with_prefix(self.write.prefix().map(str::to_owned));
-            (
-                cut,
-                self.roster.clone(),
-                scope,
-                self.write.clone(),
-                None,
-                None,
-            )
-        };
+        let target = rotate::prepare(ctx, self.write, self.roster, cut, &seed, rotating).await?;
+        let rotate::Target {
+            cut,
+            roster,
+            scope: staged_scope,
+            write: staged_write,
+            expected_epoch,
+            new_prefix,
+        } = target;
         let source = Source {
             read: self.read,
             locator: &staged_scope.locator,
@@ -156,28 +111,16 @@ impl Job<'_> {
             )
             .await?;
         if rotating {
-            let owner_row = roster
-                .streams
-                .first()
-                .ok_or("direct R2 rotated roster missing owner stream")?;
-            let key = db_key(&seed, &ctx.database_id)?;
-            let sealed_reg = facts::seal_registration_at(
-                &staged_scope.signer,
-                &key,
-                &staged_scope.locator,
-                &ctx.database_id,
+            rotate::register_owner(
+                ctx,
+                &staged_scope,
+                &staged_write,
+                &seed,
+                &roster,
+                &cut.manifest,
                 new_prefix.as_deref(),
-                &cut.manifest.creation_id,
-                &cut.manifest.generation,
-                owner_row,
-            )?;
-            let reg_kind = AnnouncementKind::Register {
-                stream_tag: stream_tag(&owner_row.stream)?,
-            };
-            staged_write
-                .publish_fact(&ctx.database_id, reg_kind, &sealed_reg)
-                .await
-                .map_err(String::from)?;
+            )
+            .await?;
         }
         self.name(&staged_scope, &staged_write, &latest, &bytes, drops)
             .await?;
@@ -312,6 +255,7 @@ impl Job<'_> {
                         .acquire_many(size.saturating_add(1).min(ROOM))
                         .await
                         .map_err(|_| "direct R2 snapshot upload stopped")?;
+                    let generation = cut.manifest.generation.clone();
                     let (seed, cut, index) = (seed.clone(), Arc::clone(cut), Arc::clone(index));
                     let id = self.ctx.database_id.clone();
                     let entry = file.clone();
@@ -327,12 +271,11 @@ impl Job<'_> {
                     })
                     .await
                     .map_err(|_| "direct R2 snapshot file worker stopped")??;
-                    let generation = &cut.manifest.generation;
                     let target = target_of_at(
                         locator,
                         prefix_owned.as_deref(),
                         &self.ctx.database_id,
-                        generation,
+                        &generation,
                         &object,
                     )?;
                     // The object is the same on every attempt, so its request is too.

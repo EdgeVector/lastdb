@@ -83,31 +83,7 @@ impl DevDriver {
             .await
             .map_err(AdmissionError::from)?;
 
-        // Re-register this device's writer stream under the new prefix if needed.
-        if let Some(writer) = self.node_writer.clone() {
-            let roster = self
-                .roster()
-                .ok_or_else(|| AdmissionError::text("missing direct R2 roster on new prefix"))?
-                .clone();
-            if !roster.streams.iter().any(|row| row.stream == writer.stream) {
-                let request = Registration {
-                    database: &self.database_id,
-                    write: &self.write,
-                    signer: &self.signing_key,
-                    key: &self.content_key,
-                    progress: &self.progress,
-                };
-                request
-                    .publish(&reg_journal, &writer, &roster)
-                    .await
-                    .map_err(AdmissionError::from)?;
-                self.navigation
-                    .refresh(&self.read, &self.content_key, &self.owner_verify, true)
-                    .await
-                    .map_err(AdmissionError::from)?;
-            }
-        }
-
+        self.re_register_writer(&reg_journal).await?;
         self.quiet.clear();
         let _ = host;
         tracing::info!(
@@ -117,6 +93,37 @@ impl DevDriver {
             "direct R2 switched to rotated snapshot prefix"
         );
         Ok(true)
+    }
+
+    async fn re_register_writer(
+        &mut self,
+        reg_journal: &std::path::Path,
+    ) -> Result<(), AdmissionError> {
+        let Some(writer) = self.node_writer.clone() else {
+            return Ok(());
+        };
+        let roster = self
+            .roster()
+            .ok_or_else(|| AdmissionError::text("missing direct R2 roster on new prefix"))?
+            .clone();
+        if roster.streams.iter().any(|row| row.stream == writer.stream) {
+            return Ok(());
+        }
+        let request = Registration {
+            database: &self.database_id,
+            write: &self.write,
+            signer: &self.signing_key,
+            key: &self.content_key,
+            progress: &self.progress,
+        };
+        request
+            .publish(reg_journal, &writer, &roster)
+            .await
+            .map_err(AdmissionError::from)?;
+        self.navigation
+            .refresh(&self.read, &self.content_key, &self.owner_verify, true)
+            .await
+            .map_err(AdmissionError::from)
     }
 }
 

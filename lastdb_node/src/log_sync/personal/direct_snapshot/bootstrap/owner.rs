@@ -181,7 +181,7 @@ async fn stage_owned_snapshots(
         });
     let mut staged = Vec::new();
     for owned_db in databases {
-        let (prefix, prefix_epoch) = match crate::log_sync::direct_r2::write::fetch_location_with(
+        let (prefix, prefix_epoch) = match crate::log_sync::direct_r2::fetch_location_with(
             &relay,
             scope.signer.clone(),
             &owned_db.database_id,
