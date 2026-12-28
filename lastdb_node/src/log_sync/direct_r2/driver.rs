@@ -234,6 +234,14 @@ impl DevDriver {
     /// # Errors
     /// Surfaces transport, verification, and clone-collision stops. Local staged work stays.
     pub async fn step(&mut self, host: &Host, wake: bool) -> Result<DevStep, String> {
+        self.step_checked(host, wake).await.map_err(String::from)
+    }
+
+    pub(in crate::log_sync::direct_r2) async fn step_checked(
+        &mut self,
+        host: &Host,
+        wake: bool,
+    ) -> Result<DevStep, super::AdmissionError> {
         if wake {
             self.wake_foreground();
         }
@@ -246,7 +254,7 @@ impl DevDriver {
         let refresh = self.foreground || pending.is_some() || due_metadata;
         if let Some(pending) = pending {
             pending
-                .publish(&self.paths.metadata_journal, &self.write)
+                .publish_checked(&self.paths.metadata_journal, &self.write)
                 .await?;
         }
         // An authenticated empty baseline is ordinary idle state, not a known gap.

@@ -16,7 +16,7 @@ impl RelayClient {
     pub(in crate::log_sync) async fn changed(
         &self,
         database_ids: &[String],
-    ) -> Result<BTreeMap<String, Option<String>>, String> {
+    ) -> Result<BTreeMap<String, Option<String>>, super::CallError> {
         let mut versions = self.direct_versions(database_ids).await;
         let missing: Vec<_> = database_ids
             .iter()

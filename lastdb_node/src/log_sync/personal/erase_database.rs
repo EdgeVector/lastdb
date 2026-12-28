@@ -59,7 +59,10 @@ pub(crate) async fn erase_copy(host: &Host, selector: Option<&str>) -> Result<St
         if streams.is_empty() {
             return Ok(());
         }
-        client.reset(&id, &ctx.owner_hex, &streams).await
+        client
+            .reset(&id, &ctx.owner_hex, &streams)
+            .await
+            .map_err(String::from)
     }
     .await;
     if let Err(error) = erased {

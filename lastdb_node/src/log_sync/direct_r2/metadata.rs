@@ -87,6 +87,16 @@ impl MetadataIntent {
     /// # Errors
     /// Refuses mutated journal data, changed request identity, an unsettled write or I/O failure.
     pub async fn publish(self, path: &Path, writer: &DirectWriter) -> Result<WriteReceipt, String> {
+        self.publish_checked(path, writer)
+            .await
+            .map_err(String::from)
+    }
+
+    pub(in crate::log_sync::direct_r2) async fn publish_checked(
+        self,
+        path: &Path,
+        writer: &DirectWriter,
+    ) -> Result<WriteReceipt, super::AdmissionError> {
         let raw = URL_SAFE_NO_PAD
             .decode(&self.sealed)
             .map_err(|_| "invalid direct R2 metadata ciphertext")?;
@@ -98,14 +108,15 @@ impl MetadataIntent {
             return Err("direct R2 metadata intent did not verify".into());
         }
         let receipt = writer
-            .put_exact(
+            .put_exact_checked(
                 self.target.clone(),
                 self.condition.clone(),
                 &self.upload_id,
                 &raw,
             )
             .await?
-            .into_receipt()?;
+            .into_receipt()
+            .map_err(super::AdmissionError::from)?;
         let current =
             Self::load(path)?.ok_or("direct R2 metadata intent is missing after receipt")?;
         if current.upload_id != self.upload_id {

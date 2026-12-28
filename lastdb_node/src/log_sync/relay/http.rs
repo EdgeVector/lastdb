@@ -12,7 +12,7 @@ use super::http_metrics::record_attempt;
 
 use relay_protocol::{Endpoint, ErrorAnswer, ErrorCode, LogRead, LogReadRequest};
 
-use super::RelayClient;
+use super::{CallError, RelayClient};
 
 /// Bounded retries with 250/500/1000 ms jittered waits (at most 1.75 s total).
 const RETRIES: u32 = 3;
@@ -20,37 +20,6 @@ const RETRY_BASE: Duration = Duration::from_millis(250);
 const FAST_TRANSPORT_LIMIT: Duration = Duration::from_secs(5);
 /// Maximum JSON response payload read from the relay routes (the contract's read cap).
 const MAX_RESPONSE_BYTES: usize = relay_protocol::MAX_ANSWER_BYTES;
-
-/// A relay call that failed: the text a caller prints, and the relay's answer when it gave one
-/// other than 200.
-pub(in crate::log_sync) struct CallError {
-    pub(in crate::log_sync) message: String,
-    /// The HTTP status of the relay's answer, when it answered other than 200.
-    pub(in crate::log_sync) status: Option<u16>,
-    /// The body of that answer, when it is an [`ErrorAnswer`].
-    pub(in crate::log_sync) answer: Option<ErrorAnswer>,
-}
-
-impl CallError {
-    pub(super) fn text(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            status: None,
-            answer: None,
-        }
-    }
-
-    /// The relay's error answer, when it answered with `status`.
-    pub(in crate::log_sync) fn refusal(&self, status: u16) -> Option<&ErrorAnswer> {
-        self.answer.as_ref().filter(|_| self.status == Some(status))
-    }
-}
-
-impl From<CallError> for String {
-    fn from(error: CallError) -> Self {
-        error.message
-    }
-}
 
 impl RelayClient {
     /// A 426 with the protocol's upgrade code, even when a higher layer wrapped its error.
@@ -73,11 +42,10 @@ impl RelayClient {
     pub(in crate::log_sync) async fn call<E: Endpoint>(
         &self,
         request: &E::Request,
-    ) -> Result<E::Answer, String> {
+    ) -> Result<E::Answer, CallError> {
         self.call_tracked::<E>(request)
             .await
             .map(|(answer, _)| answer)
-            .map_err(String::from)
     }
 
     /// True when `seq` on this device's own stream was dropped by `log.trim` (`410 trimmed`).
@@ -185,7 +153,7 @@ impl RelayClient {
                 }
                 Err(e) => {
                     record_attempt(path, retried + 1, None, raw.len(), 0);
-                    return Err(CallError::text(format!(
+                    return Err(CallError::transport(format!(
                         "relay request failed: {}",
                         crate::log_sync::blob_transfer::describe(e, &url)
                     )));
@@ -214,7 +182,7 @@ impl RelayClient {
                     continue;
                 }
                 Err(RelayBodyReadError::Transport(e)) => {
-                    return Err(CallError::text(format!(
+                    return Err(CallError::transport(format!(
                         "relay response body: {}",
                         crate::log_sync::blob_transfer::describe(e, &url)
                     )));
@@ -256,6 +224,7 @@ impl RelayClient {
             message: format!("relay {path} HTTP {status}: {text}"),
             status: Some(status.as_u16()),
             answer,
+            transport: false,
         };
         // Preserve the typed refusal and normal retry schedule, including for a
         // snapshot upload that reports this message directly to the caller.

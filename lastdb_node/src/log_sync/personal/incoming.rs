@@ -128,7 +128,8 @@ async fn run(
     Ok(applied)
 }
 
-type ReceiveResult = Result<(Vec<RelayStream>, Result<Applied, String>), String>;
+type ReceiveResult =
+    Result<(Vec<RelayStream>, Result<Applied, String>), crate::log_sync::relay::CallError>;
 
 /// Apply owner and granted-member streams, retaining the listing even when their read fails.
 /// `Err` means no listing arrived or a missing range could not be verified.
@@ -172,7 +173,7 @@ async fn receive_inner(
             Ok(listed) => listed,
             Err(error) => {
                 return match streams {
-                    Some(streams) => Ok((streams, Err(error))),
+                    Some(streams) => Ok((streams, Err(error.into()))),
                     None => Err(error),
                 }
             }

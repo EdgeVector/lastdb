@@ -121,11 +121,8 @@ async fn confirm_creation(
         .map_err(|_| "cannot open the signed Direct Sync relay client")?;
     match client.append(id, std::slice::from_ref(creation)).await {
         Ok((1, 0) | (0, 1)) => Ok(()),
-        Err(error)
-            if crate::host::cloud_sync::is_payment_refusal(&error)
-                || personal::is_retired(&error) =>
-        {
-            Err(personal::normalize_error(&error))
+        Err(error) if error.is_payment() || error.is_retired() => {
+            Err(personal::normalize_call(&error))
         }
         _ => Err("relay did not confirm the signed database creation".into()),
     }

@@ -21,6 +21,7 @@
 
 mod boundary;
 pub(in crate::log_sync::personal) mod direct;
+mod drain;
 use std::sync::Arc;
 
 use fold_db::storage::disk_backup::accepted::{
@@ -31,7 +32,7 @@ use mutation_log::SignedEntry;
 
 use super::{apply, normalize_error, shared_send, Ctx};
 use crate::host::cloud_sync::BlockedUploadStatus;
-use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
+use crate::log_sync::relay::{CallError, RelayClient, StreamHead as RelayStream};
 use crate::log_sync::send::{self, Transport};
 
 /// The spool is read this many entries at a time.
@@ -104,8 +105,8 @@ pub(super) async fn run(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     streams: &[RelayStream],
-) -> Result<(), String> {
-    let result = drain(ctx, client, streams).await;
+) -> Result<(), CallError> {
+    let result = drain::drain(ctx, client, streams).await;
     let status = ctx.runtime.accepted_status();
     match result {
         Ok(()) => {
@@ -120,7 +121,7 @@ pub(super) async fn run(
             Ok(())
         }
         Err((error, first)) => {
-            let message = normalize_error(&error);
+            let message = normalize_error(&error.message);
             let oldest = oldest_blocked(status.head, status.acked, first, &message);
             ctx.host.cloud_sync.record_upload(
                 &ctx.database_id,
@@ -153,39 +154,6 @@ fn oldest_blocked(
         time_ms: None,
         reason: reason.to_owned(),
     })
-}
-
-async fn drain(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    streams: &[RelayStream],
-) -> Result<(), (String, Option<(u64, Option<u64>)>)> {
-    if !ctx.runtime.captures_accepted() {
-        return Err((
-            "local capture is off: the node must restart with a relay configured".into(),
-            None,
-        ));
-    }
-    let mut creation_known = streams
-        .iter()
-        .any(|stream| stream.is(&ctx.owner_hex, &ctx.creation_device_hex));
-    let mut relay_head = streams
-        .iter()
-        .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex))
-        .map_or(0, |stream| stream.head_seq);
-    while let Some(batch) = next_batch(ctx, streams).await? {
-        let first = batch
-            .entries
-            .first()
-            .map(|entry| (entry.header().seq, Some(entry.header().time_ms)));
-        let batch = boundary::resume_or_save(ctx, client, batch)
-            .await
-            .map_err(|err| (err, first))?;
-        finish(ctx, client, &batch, &mut creation_known, &mut relay_head)
-            .await
-            .map_err(|err| (err, first))?;
-    }
-    Ok(())
 }
 
 /// Run blocking spool work off the async threads.
@@ -230,7 +198,7 @@ async fn confirm(ctx: &Ctx<'_>, after: u64, position: UploadPosition) -> Result<
 }
 
 /// The next entries of the spool, as many as fit in a batch. `None` when the spool is empty.
-async fn next_batch(
+pub(super) async fn next_batch(
     ctx: &Ctx<'_>,
     streams: &[RelayStream],
 ) -> Result<Option<Batch>, (String, Option<(u64, Option<u64>)>)> {
@@ -329,13 +297,13 @@ fn signed_entry(ctx: &Ctx<'_>, item: Entry) -> Result<(SignedEntry, Vec<EntryFil
 }
 
 /// Send one batch, move the own head row to its last entry, and retire it from the spool.
-async fn finish(
+pub(super) async fn finish(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     batch: &Batch,
     creation_known: &mut bool,
     relay_head: &mut u64,
-) -> Result<(), String> {
+) -> Result<(), CallError> {
     if !*creation_known {
         // Only the key that signed the creation may deposit it.
         if !ctx.may(mutation_log::Operation::Deposit(&ctx.creation_entry)) {
@@ -377,7 +345,8 @@ async fn finish(
         seq: last.header().seq,
         spool_through: batch.through,
     };
-    confirm(ctx, batch.after, position).await
+    confirm(ctx, batch.after, position).await?;
+    Ok(())
 }
 
 /// Move the own head row to an entry the relay acknowledged. It repeats safely.

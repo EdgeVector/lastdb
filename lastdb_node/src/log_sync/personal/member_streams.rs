@@ -27,7 +27,10 @@ pub(super) async fn members(ctx: &Ctx<'_>) -> Result<Vec<String>, String> {
 /// List the streams to read: the owner's and those of every member that may
 /// deposit. Grant-only ListStreams admits every reader, so one whole-database
 /// listing covers the turn.
-pub(super) async fn list(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Listed, String> {
+pub(super) async fn list(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+) -> Result<Listed, crate::log_sync::relay::CallError> {
     let members = members(ctx).await?;
     let streams = active(ctx, client.all_streams(&ctx.database_id).await?, &members);
     Ok(Listed { streams, members })

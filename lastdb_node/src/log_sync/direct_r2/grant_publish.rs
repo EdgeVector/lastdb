@@ -78,7 +78,7 @@ pub(super) async fn settle_pending(
     host: &Host,
     database_id: &str,
     writer: &DirectWriter,
-) -> Result<(), String> {
+) -> Result<(), super::AdmissionError> {
     let dir = journal_dir(&host.home, database_id, host.owned.default_id());
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Ok(());
@@ -99,10 +99,16 @@ async fn settle(host: &Host, journal: &Path) -> Result<(), String> {
         .api_url;
     let seed = Zeroizing::new(host.keypair.secret_key_bytes());
     let writer = DirectWriter::new(relay, SigningKey::from_bytes(&seed))?;
-    settle_with(host, &writer, journal).await
+    settle_with(host, &writer, journal)
+        .await
+        .map_err(String::from)
 }
 
-async fn settle_with(host: &Host, writer: &DirectWriter, journal: &Path) -> Result<(), String> {
+async fn settle_with(
+    host: &Host,
+    writer: &DirectWriter,
+    journal: &Path,
+) -> Result<(), super::AdmissionError> {
     let Some(raw) = crate::offline_home::read_private_named(
         journal,
         JOURNAL_LIMIT,
@@ -136,7 +142,7 @@ async fn settle_with(host: &Host, writer: &DirectWriter, journal: &Path) -> Resu
             Some(pending.registration.clone()),
         )
         .await?;
-    remove(journal)
+    remove(journal).map_err(super::AdmissionError::from)
 }
 
 fn registration(body: &GrantBody, entry_id: &str) -> Result<GrantRegistration, String> {

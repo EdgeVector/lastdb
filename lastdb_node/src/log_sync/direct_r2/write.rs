@@ -24,6 +24,8 @@ mod publish;
 mod qualification;
 mod stored;
 
+pub(in crate::log_sync) use admission::AdmissionError;
+
 /// The result of an exact PUT. Directory publication remains server-owned.
 #[derive(Clone, Debug)]
 pub enum WriteOutcome {
@@ -122,10 +124,22 @@ impl DirectWriter {
         target: WriteTarget,
         pending: &PreparedBundle,
     ) -> Result<WriteOutcome, String> {
+        self.put_bundle_checked(target, pending)
+            .await
+            .map_err(String::from)
+    }
+
+    pub(in crate::log_sync) async fn put_bundle_checked(
+        &self,
+        target: WriteTarget,
+        pending: &PreparedBundle,
+    ) -> Result<WriteOutcome, AdmissionError> {
         if !target.is_bundle_file() || target.key(&self.owner_locator)? != pending.object {
-            return Err("direct R2 write target does not match its staged bundle".into());
+            return Err(AdmissionError::text(
+                "direct R2 write target does not match its staged bundle",
+            ));
         }
-        self.put_exact(
+        self.put_exact_checked(
             target,
             WriteCondition::CreateOnly,
             &pending.upload_id,
@@ -145,6 +159,18 @@ impl DirectWriter {
         upload_id: &str,
         bytes: &[u8],
     ) -> Result<WriteOutcome, String> {
+        self.put_exact_checked(target, condition, upload_id, bytes)
+            .await
+            .map_err(String::from)
+    }
+
+    pub(in crate::log_sync) async fn put_exact_checked(
+        &self,
+        target: WriteTarget,
+        condition: WriteCondition,
+        upload_id: &str,
+        bytes: &[u8],
+    ) -> Result<WriteOutcome, AdmissionError> {
         self.put_exact_with_grant(target, condition, upload_id, bytes, None, None)
             .await
     }
@@ -157,7 +183,7 @@ impl DirectWriter {
         bytes: &[u8],
         grant_registration: Option<cloud_log_storage::GrantRegistration>,
         drops: Option<u64>,
-    ) -> Result<WriteOutcome, String> {
+    ) -> Result<WriteOutcome, AdmissionError> {
         let digest = Sha256::digest(bytes);
         let begin = WriteBegin {
             owner_locator: self.owner_locator.clone(),
@@ -190,7 +216,7 @@ impl DirectWriter {
             CloudLogAnswer::Committed { receipt } => {
                 Ok(WriteOutcome::Committed(checked_receipt(&begin, receipt)?))
             }
-            CloudLogAnswer::BundleConflict => bundle_conflict(&begin),
+            CloudLogAnswer::BundleConflict => bundle_conflict(&begin).map_err(AdmissionError::from),
             CloudLogAnswer::Upload { upload } => {
                 relay_transfer::validate_presigned_url(self.admission.relay.as_str(), &upload.url)?;
                 let url = Url::parse(&upload.url).map_err(|_| "invalid direct R2 PUT target")?;
@@ -208,12 +234,14 @@ impl DirectWriter {
                     Ok(CloudLogAnswer::Committed { receipt }) => {
                         Ok(WriteOutcome::Committed(checked_receipt(&begin, receipt)?))
                     }
-                    Ok(CloudLogAnswer::BundleConflict) => bundle_conflict(&begin),
+                    Ok(CloudLogAnswer::BundleConflict) => {
+                        bundle_conflict(&begin).map_err(AdmissionError::from)
+                    }
                     Ok(CloudLogAnswer::Upload { .. }) => {
                         uploaded?;
                         Ok(WriteOutcome::Pending)
                     }
-                    Err(error) => Err(uploaded.err().unwrap_or(error)),
+                    Err(error) => Err(uploaded.err().map_or(error, AdmissionError::from)),
                 }
             }
         }
@@ -225,13 +253,15 @@ impl DirectWriter {
         scope: &str,
         bytes: &[u8],
         digest: &[u8],
-    ) -> Result<WriteOutcome, String> {
+    ) -> Result<WriteOutcome, AdmissionError> {
         let proof = self.proof.as_ref().ok_or("missing direct R2 proof scope")?;
         let uploaded = match self.call(WRITE_BEGIN_PATH, scope, begin).await? {
             WriteBeginAnswer::Committed { receipt } => {
                 return Ok(WriteOutcome::Committed(checked_receipt(begin, receipt)?))
             }
-            WriteBeginAnswer::BundleConflict => return bundle_conflict(begin),
+            WriteBeginAnswer::BundleConflict => {
+                return bundle_conflict(begin).map_err(AdmissionError::from)
+            }
             WriteBeginAnswer::Upload { upload } => {
                 relay_transfer::validate_presigned_url(self.admission.relay.as_str(), &upload.url)?;
                 proof.check(&upload, begin, digest)?;
@@ -253,7 +283,7 @@ impl DirectWriter {
                 Ok(WriteOutcome::Pending)
             }
             Ok(WriteCommitAnswer::Conflict) => Ok(WriteOutcome::CloneConflict),
-            Err(error) => Err(uploaded.err().unwrap_or(error)),
+            Err(error) => Err(uploaded.err().map_or(error, AdmissionError::from)),
         }
     }
 
@@ -262,7 +292,7 @@ impl DirectWriter {
         path: &str,
         scope: &str,
         payload: &T,
-    ) -> Result<A, String> {
+    ) -> Result<A, AdmissionError> {
         self.admission.call(path, scope, payload, false).await
     }
 

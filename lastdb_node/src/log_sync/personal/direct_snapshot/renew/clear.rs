@@ -72,6 +72,7 @@ impl Named {
                     write
                         .drop_stored(database, revision, manifest_id, batch)
                         .await
+                        .map_err(String::from)
                 }
             })
             .collect();

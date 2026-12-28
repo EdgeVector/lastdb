@@ -15,9 +15,11 @@ use super::super::metrics::trace;
 use super::super::share::DirectLink;
 use super::super::supervisor::{Connection, DevSupervisor, Start};
 use super::super::{DevDriver, DevStep, TURNS_AT_ONCE};
-use crate::host::cloud_sync::{is_payment_refusal, BlockedUploadStatus};
+use super::refusal::refusal;
+use crate::host::cloud_sync::BlockedUploadStatus;
 use crate::host::Host;
-use crate::log_sync::{personal, publish_state, wake, Waited};
+use crate::log_sync::direct_r2::AdmissionError;
+use crate::log_sync::{publish_state, wake, Waited};
 
 const HOLD: Duration = Duration::from_secs(600);
 const DISCONNECTED: &str = "Direct Sync paused because the cloud connection changed";
@@ -27,7 +29,7 @@ const CONFLICT: &str = "Direct Sync writer stream conflict. Staged writes are pr
 struct Ended {
     id: String,
     driver: Option<DevDriver>,
-    result: Result<DevStep, String>,
+    result: Result<DevStep, AdmissionError>,
 }
 
 type Running<'a> = FuturesUnordered<Pin<Box<dyn Future<Output = Ended> + Send + 'a>>>;
@@ -245,7 +247,7 @@ async fn advance(
     id: &str,
     driver: &mut Option<DevDriver>,
     woken: bool,
-) -> Result<DevStep, String> {
+) -> Result<DevStep, AdmissionError> {
     if driver.is_none() {
         if host.databases.waiting_entry(id).is_some() {
             open_received(host, id)
@@ -256,9 +258,9 @@ async fn advance(
         *driver = Some(opened.inspect_err(|error| trace::failure("enroll", error))?);
     }
     let driver = driver.as_mut().ok_or("direct R2 driver missing")?;
-    let step = driver.step(host, woken).await?;
+    let step = driver.step_checked(host, woken).await?;
     if step.clone_conflict {
-        return Err(CONFLICT.into());
+        return Err(AdmissionError::text(CONFLICT));
     }
     Ok(step)
 }
@@ -304,8 +306,8 @@ pub(super) async fn one_round(
         match &ended.result {
             Err(error) if ended.driver.is_none() => {
                 let open = position(host, &ended.id).is_some();
-                if failed.is_none() && open && !is_payment_refusal(error) {
-                    failed = Some(error.clone());
+                if failed.is_none() && open && !error.is_payment() {
+                    failed = Some(error.message.clone());
                 }
             }
             _ => ran.push(ended.id.clone()),
@@ -341,7 +343,7 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
             supervisor.end(&id, driver, step.wait, false);
         }
         Err(error) => {
-            trace::failure("turn", &error);
+            trace::failure("turn", &error.message);
             tracing::debug!(target: "lastdbd::log_sync", %id, %error, "the direct R2 turn of a database failed; the others run");
             let (reason, wait) = refusal(&error, supervisor.prior(&id));
             if let Some((head, acked)) = position {
@@ -369,27 +371,4 @@ fn report_error(host: &Host, id: &str, head: u64, acked: u64, reason: &str) {
         .record_upload(id, head, acked, error, None, true);
     host.cloud_sync
         .record_turn(id, Some(reason.to_owned()), true);
-}
-
-fn refusal(error: &str, prior: Option<Duration>) -> (String, Duration) {
-    if error == DISCONNECTED || error == CONFLICT {
-        return (error.to_owned(), HOLD);
-    }
-    if is_payment_refusal(error) || personal::is_retired(error) {
-        return (personal::normalize_error(error), HOLD);
-    }
-    if error.contains("HTTP 40") {
-        return (
-            "Direct Sync admission refused. Local writes stay queued.".into(),
-            HOLD,
-        );
-    }
-    let wait = prior
-        .unwrap_or(Duration::from_secs(1))
-        .saturating_mul(2)
-        .min(Duration::from_secs(60));
-    (
-        "Direct Sync failed. Pending work is preserved.".into(),
-        wait,
-    )
 }

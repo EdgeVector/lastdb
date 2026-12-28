@@ -177,7 +177,7 @@ pub(super) async fn in_turn(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool,
         }
         Some(Mark::Applying { through }) => match finish(ctx, client, through).await {
             Ok(()) => Ok(false),
-            Err(error) if behind(&error) => {
+            Err(error) if behind(error.as_ref()) => {
                 // Keep the own replay boundary until adoption succeeds. A failed
                 // replacement refreshes this marker to bound restart frequency.
                 if mark::age(&host.home, id).is_some_and(|age| age >= RETRY) {
@@ -186,9 +186,9 @@ pub(super) async fn in_turn(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool,
                     #[cfg(feature = "embedded")]
                     crate::in_process::request(&host.home);
                 }
-                Err(error)
+                Err(error.into())
             }
-            Err(error) => Err(error),
+            Err(error) => Err(error.into()),
         },
         Some(mark @ Mark::Replacing { .. }) => {
             // A start stopped while it replaced the store. The next start goes on.
@@ -250,8 +250,8 @@ pub(super) async fn start(
     let applying = match found {
         Some(Mark::Applying { through }) => match finish(&ctx, client, through).await {
             // A newer snapshot passed this store too. Its own stream is whole in it.
-            Err(error) if behind(&error) => Some(through),
-            done => return done,
+            Err(error) if behind(&error.message) => Some(through),
+            done => return done.map_err(String::from),
         },
         // Preserve the kept stream and restart guard until adoption succeeds.
         Some(Mark::Replacing {
@@ -263,14 +263,16 @@ pub(super) async fn start(
                 if matches!(read_mark(home, &id), Ok(Some(Mark::Replacing { .. }))) {
                     mark::replacing_failed(host, &id, &error);
                 }
-                return Err(error);
+                return Err(error.into());
             }
             return Ok(());
         }
         Some(Mark::Replacing { base: None, .. }) => {
-            let error = "the catch-up mark lacks the installed snapshot metadata".to_owned();
+            let error = crate::log_sync::relay::CallError::text(
+                "the catch-up mark lacks the installed snapshot metadata",
+            );
             mark::replacing_failed(host, &id, &error);
-            return Err(error);
+            return Err(error.into());
         }
         None if !*ask => return Ok(()),
         _ => None,

@@ -70,7 +70,9 @@ pub(super) async fn member(
     let pending = status.head.saturating_sub(status.acked);
     publish_state::note_pending(id, pending);
     if pending == 0 {
-        return outgoing::run(ctx, client, streams).await;
+        return outgoing::run(ctx, client, streams)
+            .await
+            .map_err(String::from);
     }
     let book = cited::grant_book(&ctx.store).await?;
     let tip = format!("{:?}", book.latest().map(|tip| tip.entry_id.to_hex()));
@@ -108,7 +110,7 @@ pub(super) async fn member(
             publish_state::note_confirmed(id, left);
             Ok(())
         }
-        Err(error) if error.contains("HTTP 403") => {
+        Err(error) if error.is_forbidden() => {
             tracing::warn!(
                 target: "lastdbd::log_sync",
                 %id,
@@ -116,11 +118,11 @@ pub(super) async fn member(
                 "the relay refused this member's entries; sends wait"
             );
             publish_state::note_pending(id, left);
-            publish_state::note_failure(id, &error);
+            publish_state::note_failure(id, &error.message);
             publish_state::hold_uploads(id, Some(tip));
             Ok(())
         }
-        Err(error) if error == GRANT_REFUSED => {
+        Err(error) if error.message == GRANT_REFUSED => {
             tracing::warn!(
                 target: "lastdbd::log_sync",
                 %id,
@@ -128,14 +130,14 @@ pub(super) async fn member(
                 "the current grant does not permit queued entries; sends wait"
             );
             publish_state::note_pending(id, left);
-            publish_state::note_failure(id, &error);
+            publish_state::note_failure(id, &error.message);
             publish_state::hold_uploads(id, Some(tip));
             Ok(())
         }
         Err(error) => {
             publish_state::note_pending(id, left);
-            publish_state::note_failure(id, &error);
-            Err(error)
+            publish_state::note_failure(id, &error.message);
+            Err(error.into())
         }
     }
 }

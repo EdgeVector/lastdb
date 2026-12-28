@@ -14,12 +14,14 @@ impl DirectWriter {
     pub(in crate::log_sync::direct_r2) async fn publish_inventory(
         &self,
         announcement: &cloud_log_storage::directory::Announcement,
-    ) -> Result<(), String> {
+    ) -> Result<(), super::AdmissionError> {
         if !matches!(announcement.kind, AnnouncementKind::Inventory { .. })
             || announcement.owner_locator != self.owner_locator
             || announcement.database_id != self.owner_locator
         {
-            return Err("direct R2 inventory announcement belongs to another scope".into());
+            return Err(super::AdmissionError::text(
+                "direct R2 inventory announcement belongs to another scope",
+            ));
         }
         announcement.validate(&self.owner_locator)?;
         let sealed = announcement.evidence()?;
@@ -34,11 +36,13 @@ impl DirectWriter {
             {
                 Ok(())
             }
-            CloudLogAnswer::Committed { .. } => {
-                Err("direct R2 receipt does not match the staged inventory".into())
-            }
+            CloudLogAnswer::Committed { .. } => Err(super::AdmissionError::text(
+                "direct R2 receipt does not match the staged inventory",
+            )),
             CloudLogAnswer::Upload { .. } | CloudLogAnswer::BundleConflict => {
-                Err("direct R2 service did not confirm the inventory announcement".into())
+                Err(super::AdmissionError::text(
+                    "direct R2 service did not confirm the inventory announcement",
+                ))
             }
         }
     }
@@ -52,6 +56,7 @@ impl DirectWriter {
     ) -> Result<(), String> {
         self.publish_fact_with_grant(database, kind, sealed, None)
             .await
+            .map_err(String::from)
     }
 
     /// Upload sealed discovery evidence, optionally carrying a plaintext grant index.
@@ -61,7 +66,7 @@ impl DirectWriter {
         kind: AnnouncementKind,
         sealed: &[u8],
         grant_registration: Option<cloud_log_storage::GrantRegistration>,
-    ) -> Result<(), String> {
+    ) -> Result<(), super::AdmissionError> {
         let target = WriteTarget::Evidence {
             database_id: database.to_owned(),
             event_id: hex_lower(&Sha256::digest(sealed)),
@@ -85,7 +90,9 @@ impl DirectWriter {
             event_id: hex_lower(&Sha256::digest(sealed)),
             fact: kind,
         };
-        self.put_evidence(target, sealed, None, drops).await
+        self.put_evidence(target, sealed, None, drops)
+            .await
+            .map_err(String::from)
     }
 
     async fn put_evidence(
@@ -94,7 +101,7 @@ impl DirectWriter {
         sealed: &[u8],
         grant_registration: Option<cloud_log_storage::GrantRegistration>,
         drops: Option<u64>,
-    ) -> Result<(), String> {
+    ) -> Result<(), super::AdmissionError> {
         let event_id = hex_lower(&Sha256::digest(sealed));
         self.put_exact_with_grant(
             target,
@@ -105,7 +112,8 @@ impl DirectWriter {
             drops,
         )
         .await?
-        .into_receipt()?;
+        .into_receipt()
+        .map_err(super::AdmissionError::from)?;
         Ok(())
     }
 }

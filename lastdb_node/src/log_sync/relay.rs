@@ -1,5 +1,6 @@
 //! HTTP client for the relay protocol ([`relay_protocol`]). Entries travel as their frames.
 
+mod call_error;
 mod changed;
 mod discovery;
 mod http;
@@ -7,7 +8,7 @@ mod http_metrics;
 mod reset;
 mod segments;
 
-pub(super) use http::CallError;
+pub(super) use call_error::CallError;
 pub(super) use http::{is_transient, retry_wait, sign_headers};
 pub(in crate::log_sync) use segments::{read_request, LogReadError, Page, ReadEntry};
 
@@ -30,16 +31,9 @@ const HUNG_PEER_BUDGET: Duration = Duration::from_secs(45);
 /// Starts the error of a read of entries that the relay dropped after a snapshot.
 pub(super) const BEHIND_THE_TRIM: &str = "this device is behind history that the relay dropped after a snapshot; it takes the newest snapshot and keeps its own writes when the node starts";
 
-/// True when `error`, of a call of the relay, says the relay could not be reached: no answer
-/// came (`relay request failed`, `relay response body`), or the answer was a 5xx after the
-/// client's own retries. Any other answer is the relay's word on the request.
-pub(super) fn not_reached(error: &str) -> bool {
-    error.contains("relay request failed: ")
-        || error.contains("relay response body: ")
-        || error
-            .split(" HTTP ")
-            .skip(1)
-            .any(|answer| answer.starts_with('5'))
+/// True when `error`, of a call of the relay, says the relay could not be reached.
+pub(super) fn not_reached(error: &CallError) -> bool {
+    error.not_reached()
 }
 
 /// A contiguous relay head bound to the writer whose streams were requested.
@@ -194,10 +188,8 @@ impl RelayClient {
         &self,
         database_id: &str,
         entries: &[SignedEntry],
-    ) -> Result<(u64, u64), String> {
-        self.append_checked(database_id, entries)
-            .await
-            .map_err(String::from)
+    ) -> Result<(u64, u64), CallError> {
+        self.append_checked(database_id, entries).await
     }
 
     pub(super) async fn append_checked(
@@ -230,7 +222,7 @@ impl RelayClient {
         from_seq: u64,
         cursor: Option<&str>,
         limit: u32,
-    ) -> Result<(Vec<SignedEntry>, Option<String>), String> {
+    ) -> Result<(Vec<SignedEntry>, Option<String>), CallError> {
         if cursor.is_none() && limit == 1 {
             if let Some(snapshot) = self.discovered_snapshot(database_id, signer, stream, from_seq)
             {
@@ -239,7 +231,8 @@ impl RelayClient {
         }
         let page = self
             .read_page(database_id, signer, stream, from_seq, cursor, limit)
-            .await?;
+            .await
+            .map_err(CallError::from)?;
         let entries = page.entries.into_iter().map(|item| item.entry).collect();
         Ok((entries, page.cursor))
     }
@@ -253,7 +246,7 @@ impl RelayClient {
         database_id: &str,
         stream: &str,
         seq: u64,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, CallError> {
         let request = LogTrimRequest {
             database_id: database_id.to_owned(),
             stream: stream.to_owned(),
@@ -275,12 +268,15 @@ impl RelayClient {
         &self,
         database_id: &str,
         signer: &str,
-    ) -> Result<Vec<StreamHead>, String> {
+    ) -> Result<Vec<StreamHead>, CallError> {
         self.streams_for(database_id, Some(signer), true).await
     }
 
     /// The streams of every writer in a database. Grant-only ListStreams admits every reader.
-    pub(super) async fn all_streams(&self, database_id: &str) -> Result<Vec<StreamHead>, String> {
+    pub(super) async fn all_streams(
+        &self,
+        database_id: &str,
+    ) -> Result<Vec<StreamHead>, CallError> {
         self.streams_for(database_id, None, true).await
     }
 
@@ -288,7 +284,7 @@ impl RelayClient {
     pub(super) async fn authoritative_streams(
         &self,
         database_id: &str,
-    ) -> Result<Vec<StreamHead>, String> {
+    ) -> Result<Vec<StreamHead>, CallError> {
         self.streams_for(database_id, None, false).await
     }
 
@@ -299,7 +295,7 @@ impl RelayClient {
         database_id: &str,
         owner: &str,
         fence_members: bool,
-    ) -> Result<Vec<StreamHead>, String> {
+    ) -> Result<Vec<StreamHead>, CallError> {
         self.streams_for(database_id, (!fence_members).then_some(owner), false)
             .await
     }
@@ -309,7 +305,7 @@ impl RelayClient {
         database_id: &str,
         scope: Option<&str>,
         use_discovery: bool,
-    ) -> Result<Vec<StreamHead>, String> {
+    ) -> Result<Vec<StreamHead>, CallError> {
         let request = LogStreamsRequest {
             database_id: database_id.to_owned(),
             signer: scope.map(str::to_owned),
@@ -321,11 +317,13 @@ impl RelayClient {
             .map(|head| {
                 let writer = match (scope, head.signer.as_deref()) {
                     (Some(requested), Some(returned)) if requested != returned => {
-                        return Err("unexpected stream writer".to_owned())
+                        return Err(CallError::text("unexpected stream writer"))
                     }
                     (Some(requested), _) => requested,
                     (None, Some(returned)) => returned,
-                    (None, None) => return Err("stream listing omitted the writer".to_owned()),
+                    (None, None) => {
+                        return Err(CallError::text("stream listing omitted the writer"))
+                    }
                 };
                 mutation_log::NodeKey::from_hex(writer).map_err(|_| "invalid stream writer")?;
                 mutation_log::StreamId::from_hex(&head.stream)
@@ -339,7 +337,7 @@ impl RelayClient {
                     head_entry_id: head.head_entry_id,
                 })
             })
-            .collect::<Result<Vec<StreamHead>, String>>()?;
+            .collect::<Result<Vec<StreamHead>, CallError>>()?;
         if scope.is_none() || scope == Some(self.signer_hex.as_str()) {
             let own = streams
                 .iter()

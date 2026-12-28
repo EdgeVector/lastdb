@@ -31,7 +31,7 @@ impl DirectUpload<'_> {
         &self,
         ctx: &Ctx<'_>,
         cursor: BundleCursor,
-    ) -> Result<Option<PreparedBundle>, String> {
+    ) -> Result<Option<PreparedBundle>, crate::log_sync::direct_r2::AdmissionError> {
         let local = position(ctx).await?;
         let Some(prepared) = stage_next(
             ctx,
@@ -86,9 +86,10 @@ impl DirectUpload<'_> {
         };
         // Pending and clone-conflict preserve the outbox; only a receipt advances local state.
         self.writer
-            .put_bundle(target, &prepared)
+            .put_bundle_checked(target, &prepared)
             .await?
-            .into_receipt()?;
+            .into_receipt()
+            .map_err(crate::log_sync::direct_r2::AdmissionError::from)?;
         if local.seq == before {
             confirm_admitted(ctx, last, before, through).await?;
         }

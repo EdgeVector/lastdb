@@ -65,6 +65,12 @@ impl From<LogReadError> for String {
     }
 }
 
+impl From<LogReadError> for CallError {
+    fn from(error: LogReadError) -> Self {
+        Self::text(String::from(error))
+    }
+}
+
 /// One entry returned by [`RelayClient::read_page`].
 pub(in crate::log_sync) struct ReadEntry {
     pub(in crate::log_sync) entry: SignedEntry,

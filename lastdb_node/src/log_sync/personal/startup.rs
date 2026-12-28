@@ -191,7 +191,7 @@ async fn pull_joined_inner(
     let ctx = super::Ctx { host, target };
     catch_up::pull_tail(&ctx, client)
         .await
-        .map_err(JoinError::Retry)
+        .map_err(|error| JoinError::Retry(error.into()))
 }
 
 /// Catch up every database of this node that is behind what the relay kept: the ones

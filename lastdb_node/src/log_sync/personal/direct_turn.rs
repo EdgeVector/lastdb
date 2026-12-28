@@ -146,7 +146,10 @@ impl OwnerTurn<'_> {
         roster: &StreamRegistry,
         progress: &mut OwnerProgress,
     ) -> Result<usize, String> {
-        let (results, _) = self.run_due(host, roster, progress, |_| true).await?;
+        let (results, _) = self
+            .run_due(host, roster, progress, |_| true)
+            .await
+            .map_err(String::from)?;
         let mut advanced = 0;
         for (_, state) in results {
             match state {
@@ -170,7 +173,10 @@ impl OwnerTurn<'_> {
         roster: &StreamRegistry,
         progress: &mut OwnerProgress,
         due: impl Fn(&str) -> bool,
-    ) -> Result<(Vec<(String, StreamOutcome)>, Option<std::time::Duration>), String> {
+    ) -> Result<
+        (Vec<(String, StreamOutcome)>, Option<std::time::Duration>),
+        crate::log_sync::direct_r2::AdmissionError,
+    > {
         let lock = engine::turn_lock(&host.home, self.database_id);
         let _guard = lock.lock().await;
         let database = host
@@ -237,7 +243,7 @@ impl OwnerTurn<'_> {
         roster: &StreamRegistry,
         progress: &mut OwnerProgress,
         stream: &cloud_log_storage::RegisteredStream,
-    ) -> Result<StreamOutcome, String> {
+    ) -> Result<StreamOutcome, crate::log_sync::direct_r2::AdmissionError> {
         if stream.stream == ctx.device_hex {
             hold_position(ctx, progress, stream, Some(self.cursor_file)).await?;
             let cursor = reader::cursor_of(ctx, progress, stream)?;
@@ -270,6 +276,7 @@ impl OwnerTurn<'_> {
         reader::read_stream(ctx, &source, &roster.generation, progress, stream, journal)
             .await
             .map(|read| read.state)
+            .map_err(crate::log_sync::direct_r2::AdmissionError::from)
     }
 }
 
