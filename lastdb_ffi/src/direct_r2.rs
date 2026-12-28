@@ -1,7 +1,7 @@
 //! Direct-R2 DEV open and restore surfaces for the Swift / UniFFI SDK.
 //!
 //! The types are always exported so default XCFramework bindings stay stable once
-//! landed. Bodies require the `direct-r2-dev` Cargo feature (and `embedded`).
+//! landed. Bodies require the `embedded` Cargo feature.
 
 use std::sync::Arc;
 
@@ -14,12 +14,12 @@ pub struct DirectR2DevConfig {
     pub read_origin: String,
 }
 
-#[cfg(not(all(feature = "embedded", feature = "direct-r2-dev")))]
+#[cfg(not(feature = "embedded"))]
 fn unavailable() -> FfiError {
-    FfiError::node("this build does not include direct-r2-dev")
+    FfiError::node("this build does not include the embedded node")
 }
 
-#[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+#[cfg(feature = "embedded")]
 fn open_inner(
     data_dir: String,
     relay_url: Option<String>,
@@ -36,7 +36,7 @@ fn open_inner(
     Ok(Node::from_inner(inner))
 }
 
-#[cfg(not(all(feature = "embedded", feature = "direct-r2-dev")))]
+#[cfg(not(feature = "embedded"))]
 fn open_inner(
     _data_dir: String,
     _relay_url: Option<String>,
@@ -52,7 +52,7 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// This build lacks `direct-r2-dev`, the origin is invalid, or the home could not be opened.
+    /// This build lacks `embedded`, the origin is invalid, or the home could not be opened.
     #[uniffi::constructor]
     #[allow(
         clippy::needless_pass_by_value,
@@ -75,7 +75,7 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// The seed is not 32 bytes, this build lacks `direct-r2-dev`, or open failed.
+    /// The seed is not 32 bytes, this build lacks `embedded`, or open failed.
     #[uniffi::constructor]
     #[allow(
         clippy::needless_pass_by_value,
@@ -95,7 +95,7 @@ impl Node {
 ///
 /// # Errors
 ///
-/// This build lacks `direct-r2-dev`, the phrase/origin is invalid, or restore failed.
+/// This build lacks `embedded`, the phrase/origin is invalid, or restore failed.
 #[uniffi::export]
 #[allow(
     clippy::needless_pass_by_value,
@@ -106,7 +106,7 @@ pub fn restore_from_recovery_phrase_direct_r2(
     destination: &str,
     config: DirectR2DevConfig,
 ) -> Result<(), FfiError> {
-    #[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+    #[cfg(feature = "embedded")]
     {
         lastdb_node::embedded::restore_from_recovery_phrase_direct_r2(
             phrase,
@@ -115,7 +115,7 @@ pub fn restore_from_recovery_phrase_direct_r2(
         )
         .map_err(FfiError::node)
     }
-    #[cfg(not(all(feature = "embedded", feature = "direct-r2-dev")))]
+    #[cfg(not(feature = "embedded"))]
     {
         let _ = (phrase, destination, config);
         Err(unavailable())

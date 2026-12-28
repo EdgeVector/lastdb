@@ -9,9 +9,8 @@ struct Cli {
     #[cfg(feature = "direct-r2-dev")]
     #[arg(long, conflicts_with_all = ["data_dir", "socket_path", "accepted_home_format"])]
     direct_r2_dev: Option<PathBuf>,
-    /// Direct R2 for this home. Fresh enrolled DEV homes may mark here; marked homes resume.
-    #[cfg(feature = "direct-r2-dev")]
-    #[arg(long, requires = "data_dir", value_parser=["r2"], conflicts_with_all=["direct_r2_dev","accepted_home_format"])]
+    /// Direct Sync for this home. Fresh enrolled DEV homes may mark here; marked homes resume.
+    #[arg(long, requires = "data_dir", value_parser=["r2"], hide = true, conflicts_with = "accepted_home_format")]
     sync_mode: Option<String>,
     #[arg(long)]
     data_dir: Option<PathBuf>,
@@ -25,30 +24,19 @@ struct Cli {
 
 enum SyncMode {
     Relay,
-    #[cfg(feature = "direct-r2-dev")]
     Direct,
-    #[cfg(feature = "direct-r2-dev")]
     Automatic,
 }
 
 impl Cli {
     fn selected_mode(&self) -> SyncMode {
-        #[cfg(feature = "direct-r2-dev")]
         if self.sync_mode.is_some() {
             return SyncMode::Direct;
         }
-        #[cfg(feature = "direct-r2-dev")]
-        {
-            SyncMode::Automatic
-        }
-        #[cfg(not(feature = "direct-r2-dev"))]
-        {
-            SyncMode::Relay
-        }
+        SyncMode::Automatic
     }
 }
 
-#[cfg(feature = "direct-r2-dev")]
 fn relay_override() -> bool {
     [
         "LASTDB_RELAY_URL",
@@ -59,7 +47,6 @@ fn relay_override() -> bool {
     .any(|name| std::env::var_os(name).is_some())
 }
 
-#[cfg(feature = "direct-r2-dev")]
 fn absent(home: &Path, name: &str) -> Result<bool, String> {
     match home.join(name).symlink_metadata() {
         Ok(_) => Ok(false),
@@ -68,7 +55,6 @@ fn absent(home: &Path, name: &str) -> Result<bool, String> {
     }
 }
 
-#[cfg(feature = "direct-r2-dev")]
 fn automatic_mode(home: &Path) -> Result<SyncMode, String> {
     // A previously marked home retains its original transport and spool.
     if !absent(home, host::R2_MODE)? {
@@ -85,7 +71,6 @@ fn automatic_mode(home: &Path) -> Result<SyncMode, String> {
 
 enum SyncTask {
     Relay,
-    #[cfg(feature = "direct-r2-dev")]
     Direct,
 }
 
@@ -96,7 +81,6 @@ impl SyncMode {
         home: &Path,
     ) -> Result<Option<(Arc<Host>, SyncTask)>, String> {
         match self {
-            #[cfg(feature = "direct-r2-dev")]
             Self::Automatic => automatic_mode(home)?.open(rt, home),
             Self::Relay => {
                 if !matches!(home.join(host::R2_MODE).symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound)
@@ -105,14 +89,13 @@ impl SyncMode {
                 }
                 Ok(open_caught_up(rt, home)?.map(|h| (h, SyncTask::Relay)))
             }
-            #[cfg(feature = "direct-r2-dev")]
             Self::Direct => {
                 if relay_override() {
                     return Err("direct R2 homes cannot use a relay override".into());
                 }
                 log_sync::direct_r2::auto::enable(home, None)?;
                 log_sync::direct_r2::auto::validate(home, None)?;
-                log_sync::direct_r2::dev_read_origin()?;
+                log_sync::direct_r2::read_origin()?;
                 let host = boot(rt, home)?;
                 Ok(Some((host, SyncTask::Direct)))
             }
@@ -128,7 +111,6 @@ impl SyncTask {
                     tracing::warn!(target: "lastdbd::log_sync", "log sync task stopped");
                 }
             }
-            #[cfg(feature = "direct-r2-dev")]
             Self::Direct => Box::pin(log_sync::direct_r2::auto::run(host, stop)).await,
         }
     }

@@ -13,7 +13,7 @@ use super::tail::{self, Counts, DevRestoredTail};
 use super::{adopt, verify_identity_file, DevRestoredBase, SelectedSnapshot, SnapshotScope};
 use crate::host::{owned, Host};
 use crate::log_sync::direct_r2::reader::snapshot;
-use crate::log_sync::direct_r2::{dev_read_origin, DirectRead, NavigationCache};
+use crate::log_sync::direct_r2::{read_origin, DirectRead, NavigationCache};
 use crate::log_sync::personal::restore;
 
 /// Read every private DEV database listed in the owner inventory. The caller
@@ -52,7 +52,7 @@ async fn restore_owner(
     let personal = crate::personal_identity::database_id(seed);
     let read_origin = match origin {
         Some(origin) => origin.to_owned(),
-        None => dev_read_origin()?,
+        None => read_origin()?,
     };
     DirectRead::new(&read_origin)?;
     if portable_formats::recovery::account_id(scope.owner().as_bytes()) != account.as_str() {

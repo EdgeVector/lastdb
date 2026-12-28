@@ -9,7 +9,7 @@ use cloud_log_storage::OwnedDatabase;
 use fold_db::storage::disk_pack::LAYOUT_FILE;
 
 use super::reader::snapshot;
-use super::{dev_read_origin, paths, public, DirectRead, OwnerProgress};
+use super::{paths, public, read_origin, DirectRead, OwnerProgress};
 use crate::host::databases::Entry;
 use crate::host::owned::ReadKey;
 use crate::host::Host;
@@ -74,7 +74,7 @@ async fn open(host: &Host, entry: &Entry, link: &DirectLink) -> Result<(), Stop>
     let personal = host.owned.default_id();
     paths::ensure_dir(&host.home, id, personal).map_err(Stop::Waits)?;
     let journal = paths::journals(&host.home, id, personal).cursor_file;
-    let read = dev_read_origin()
+    let read = read_origin()
         .and_then(|origin| DirectRead::new(&origin))
         .map_err(Stop::Waits)?;
     // The journal is written after the adoption, so a store without it never served a request.

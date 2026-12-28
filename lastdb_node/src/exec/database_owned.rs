@@ -143,8 +143,7 @@ pub(super) async fn accept(
             return Err(HostError::new(lastdb_api::ErrorCode::InvalidRequest, message).into());
         }
     };
-    #[cfg(not(feature = "direct-r2-dev"))]
-    if opened.is_direct_r2() {
+    if opened.is_direct_r2() && !crate::log_sync::direct_r2::serves_link(opened.relay()) {
         return Err(HostError::new(
             lastdb_api::ErrorCode::InvalidRequest,
             "this build cannot open a direct R2 public read link",
