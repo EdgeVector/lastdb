@@ -308,10 +308,16 @@ fn transport(host: &Host) -> Result<Transport, String> {
     if !mailbox::enabled_for_home(&host.home) {
         return Err("mailbox disabled".into());
     }
-    let relay = host
-        .relay_url_override
-        .as_deref()
-        .ok_or("no explicit relay")?;
+    // A Direct Sync home keeps no relay override. Its mailbox is that of the LastDB Cloud it
+    // registered with, as for the relay a share link names.
+    let relay = match &host.relay_url_override {
+        Some(url) => url.clone(),
+        None if host.direct_r2 => crate::cloud::load_verified_cloud_credentials(&host.home)?
+            .map(|saved| saved.api_url.trim_end_matches('/').to_owned())
+            .ok_or("connect this node to LastDB Cloud first")?,
+        None => return Err("no explicit relay".into()),
+    };
+    let relay = relay.as_str();
     if crate::cloud::is_loopback_http_url(relay) {
         return Ok(Transport::Loopback(relay.trim_end_matches('/').to_owned()));
     }
