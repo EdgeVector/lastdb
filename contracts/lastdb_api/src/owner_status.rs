@@ -108,6 +108,7 @@ pub enum StatusSnapshotState {
     Published,
     Installed,
     Blocked,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
     #[serde(other, skip_serializing)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     Unknown,
@@ -229,6 +230,7 @@ pub enum StatusCatchUpPhase {
     Behind,
     Replacing,
     Applying,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
     #[serde(other, skip_serializing)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     Unknown,
