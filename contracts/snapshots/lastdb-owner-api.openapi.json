@@ -7911,16 +7911,12 @@
       },
       "StatusCatchUpPhase": {
         "description": "Phase of the catch-up of a database that is behind what the relay kept.",
-        "oneOf": [
-          {
-            "enum": [
-              "behind",
-              "replacing",
-              "applying"
-            ],
-            "type": "string"
-          }
+        "enum": [
+          "behind",
+          "replacing",
+          "applying"
         ],
+        "type": "string",
         "x-lastdb-open": true
       },
       "StatusClosedDatabaseRow": {
@@ -8697,18 +8693,14 @@
         "type": "object"
       },
       "StatusSnapshotState": {
-        "oneOf": [
-          {
-            "enum": [
-              "none",
-              "in_progress",
-              "published",
-              "installed",
-              "blocked"
-            ],
-            "type": "string"
-          }
+        "enum": [
+          "none",
+          "in_progress",
+          "published",
+          "installed",
+          "blocked"
         ],
+        "type": "string",
         "x-lastdb-open": true
       },
       "StatusSpool": {
