@@ -12,12 +12,20 @@ type UpgradeRow = lastdb_api::cli::app_outputs::UpgradeRow<
 >;
 type StatusRow = lastdb_api::cli::app_outputs::StatusRow<host::InstallReceipt>;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HeldBack {
+    pub version: String,
+    pub channel: String,
+    pub blockers: Vec<String>,
+}
+
 pub(crate) enum UpgradeOutcome {
     Current {
         app: String,
         changed: bool,
         receipt: Option<host::InstallReceipt>,
         revocation: Option<registry::SignedAppRevocation>,
+        held_back: Option<HeldBack>,
     },
     RolledBack {
         app: String,
@@ -109,20 +117,42 @@ impl UpgradeOutcome {
                 app,
                 changed,
                 receipt,
+                held_back,
                 ..
-            } => match receipt {
-                Some(r) => {
-                    let sha = short_sha(&r.sha);
-                    let suffix = if r.inactive { " (inactive)" } else { "" };
-                    if *changed {
-                        format!("upgraded {app} to {} ({sha}){suffix}", r.app_version)
+            } => {
+                let hold_reason = held_back.as_ref().map(|h| {
+                    let why = if h.blockers.is_empty() {
+                        "dependency constraints".to_owned()
                     } else {
-                        format!("{app} {} ({sha}) is already current{suffix}", r.app_version)
+                        h.blockers.join("; ")
+                    };
+                    (h, why)
+                });
+                match receipt {
+                    Some(r) => {
+                        let sha = short_sha(&r.sha);
+                        let suffix = if r.inactive { " (inactive)" } else { "" };
+                        match (*changed, hold_reason) {
+                            (true, Some((h, why))) => format!(
+                                "upgraded {app} to {} ({sha}){suffix}; {} on {} is held back ({why})",
+                                r.app_version, h.version, h.channel
+                            ),
+                            (true, None) => {
+                                format!("upgraded {app} to {} ({sha}){suffix}", r.app_version)
+                            }
+                            (false, Some((h, why))) => format!(
+                                "{app} {} ({sha}){suffix} is held back; {} is listed on {} ({why})",
+                                r.app_version, h.version, h.channel
+                            ),
+                            (false, None) => {
+                                format!("{app} {} ({sha}) is already current{suffix}", r.app_version)
+                            }
+                        }
                     }
+                    None if *changed => format!("upgraded {app}"),
+                    None => format!("{app} is already current"),
                 }
-                None if *changed => format!("upgraded {app}"),
-                None => format!("{app} is already current"),
-            },
+            }
             Self::RolledBack { app, receipt, .. } => {
                 let sha = short_sha(&receipt.sha);
                 format!("rolled back {app} to {} ({sha})", receipt.app_version)

@@ -11,7 +11,7 @@ use crate::app_registry_index::{self as registry, managed::InstallReceipt, Resol
 #[path = "catalog_compat.rs"]
 mod compat;
 
-pub(super) use compat::{explain, CompatibilityTracker};
+pub(super) use compat::{collect_held_back, explain, CompatibilityTracker};
 
 /// Recheck only the exact selected catalogue sources just before activation.
 pub fn revalidate(

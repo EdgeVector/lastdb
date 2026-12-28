@@ -52,6 +52,7 @@ pub(super) fn install(
             flexible_roots: false,
         },
         None,
+        None,
     )?;
     super::install_count::report_first_installs(home, before.as_ref(), &receipts);
     Ok(receipts)
@@ -65,8 +66,15 @@ pub(super) fn upgrade(
     root_channels: &BTreeMap<String, String>,
     root_indexes: &BTreeMap<String, String>,
     trust_out: &mut super::revocation_enforce::TrustLinks,
-) -> Result<Vec<host::InstallReceipt>, String> {
-    run_plan(
+) -> Result<
+    (
+        Vec<host::InstallReceipt>,
+        BTreeMap<String, super::lifecycle::HeldBack>,
+    ),
+    String,
+> {
+    let mut held_back = BTreeMap::new();
+    let receipts = run_plan(
         home,
         &PlanRequest {
             consent,
@@ -78,7 +86,9 @@ pub(super) fn upgrade(
             flexible_roots: true,
         },
         Some(trust_out),
-    )
+        Some(&mut held_back),
+    )?;
+    Ok((receipts, held_back))
 }
 
 struct PlanRequest<'a> {
@@ -95,6 +105,7 @@ fn run_plan(
     home: &Path,
     req: &PlanRequest<'_>,
     trust_out: Option<&mut super::revocation_enforce::TrustLinks>,
+    held_back_out: Option<&mut BTreeMap<String, super::lifecycle::HeldBack>>,
 ) -> Result<Vec<host::InstallReceipt>, String> {
     let policy = InstallPolicy::new(req.consent.excluded)?;
     policy.check_roots(req.ids)?;
@@ -111,7 +122,8 @@ fn run_plan(
         excluded: &policy.excluded,
     };
     let mut trust = (Vec::new(), Vec::new());
-    let resolve_result = catalog_candidates::resolve(home, &resolve_req, &installed, &mut trust);
+    let resolve_result =
+        catalog_candidates::resolve(home, &resolve_req, &installed, &mut trust, held_back_out);
     if let Some(out) = trust_out {
         *out = trust.clone();
     }

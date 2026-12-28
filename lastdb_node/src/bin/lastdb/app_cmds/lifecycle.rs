@@ -11,7 +11,7 @@ use app_identity_crypto::DependencyRequirements;
 use lastdb_node::profile::endpoints::Environment;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
-pub(super) use upgrade_output::{status_apps, UpgradeOutcome};
+pub(super) use upgrade_output::{status_apps, HeldBack, UpgradeOutcome};
 
 pub(super) fn installed_app_ids() -> Result<Vec<String>, String> {
     let root = host::apps_root()?;
@@ -186,7 +186,9 @@ pub(super) fn upgrade_group(
         &mut trust,
     );
     match upgrade_res {
-        Ok(receipts) => record_upgraded_group(polling, group, &receipts, &trust),
+        Ok((receipts, held_back)) => {
+            record_upgraded_group(polling, group, &receipts, &trust, &held_back)
+        }
         Err(error) => super::revocation_enforce::handle_revoked_group_error(
             home, consent, polling, src, group, &trust, error,
         ),
@@ -198,6 +200,7 @@ fn record_upgraded_group(
     group: &[UpgradeTarget],
     receipts: &[host::InstallReceipt],
     trust: &super::revocation_enforce::TrustLinks,
+    held_back: &BTreeMap<String, HeldBack>,
 ) -> Result<(Vec<UpgradeOutcome>, bool), String> {
     let now = chrono::Utc::now().to_rfc3339();
     let mut rows = Vec::new();
@@ -238,6 +241,7 @@ fn record_upgraded_group(
                 changed,
                 receipt: receipt.cloned(),
                 revocation: matched_rev.filter(|_| changed).cloned(),
+                held_back: held_back.get(&target.app).cloned(),
             });
         }
     }
