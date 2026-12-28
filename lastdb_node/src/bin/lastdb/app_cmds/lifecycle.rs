@@ -334,6 +334,13 @@ pub(super) fn upgrade_apps(
         }
     }
     upgrade_output::emit(&results, consent.json, polling);
+    if !failed
+        && results
+            .iter()
+            .any(|outcome| matches!(outcome, UpgradeOutcome::Current { changed: true, .. }))
+    {
+        lastdb_node::usage::emit(home, "app_upgrade", &[]);
+    }
     (!failed)
         .then_some(())
         .ok_or_else(|| "one or more app upgrades failed; prior versions retained".into())

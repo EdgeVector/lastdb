@@ -94,6 +94,13 @@ pub(super) fn unavailable(error: &str) -> bool {
 }
 
 impl CloudSyncTracker {
+    /// Ask the next billing check to run now instead of waiting for `HEALTHY_CHECK`.
+    pub(crate) fn refresh_billing_now(&self) {
+        let mut state = self.lock();
+        state.billing.healthy_next = None;
+        state.billing.next = None;
+    }
+
     pub(crate) fn billing_pause(&self, pause: Duration) -> Duration {
         let now = Instant::now();
         self.lock()
@@ -212,7 +219,12 @@ impl CloudSyncTracker {
             return None;
         }
         if let Some(reply) = &answer {
-            state.billing.free_until_ms = (reply.free_until_ms > 0).then_some(reply.free_until_ms);
+            let in_free_period = matches!(
+                reply.status,
+                SubscriptionStatus::Active | SubscriptionStatus::Trialing
+            ) && !reply.payment_failed
+                && reply.free_until_ms > 0;
+            state.billing.free_until_ms = in_free_period.then_some(reply.free_until_ms);
         }
         if !held {
             if answer.is_none() {
