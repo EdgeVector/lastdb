@@ -4,7 +4,8 @@
 //! goes on beside the turns, and local writes never wait for it. It sends the files that the
 //! last snapshot does not hold, then the manifest, then the signed fact that names it. An
 //! upload that stops part way leaves the last snapshot in place, and the next one sends the
-//! same objects again.
+//! same objects again. A published snapshot is followed by the removal of what it replaces
+//! ([`clear`]).
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,6 +27,7 @@ use crate::log_sync::personal::{
 };
 use crate::log_sync::relay::RelayClient;
 
+mod clear;
 pub(super) mod upload;
 
 /// A snapshot is due once this many log files follow the last one. A device that starts from it
@@ -58,6 +60,8 @@ pub(in crate::log_sync) struct Renewals {
     hold: Option<Instant>,
     /// The revision of the last snapshot that this node published.
     named: Arc<AtomicU64>,
+    /// Counts the cuts. A newer one ends the cleanup of the one before.
+    cuts: Arc<AtomicU64>,
     ready: Option<Renewal>,
 }
 
@@ -70,6 +74,7 @@ pub(in crate::log_sync) struct Renewal {
     taken_at_ms: u64,
     started: Instant,
     named: Arc<AtomicU64>,
+    cuts: Arc<AtomicU64>,
     one: SemaphorePermit<'static>,
 }
 
@@ -153,6 +158,7 @@ impl Renewals {
         };
         // Lifted when a newer snapshot shows up.
         self.hold = Some(Instant::now() + PAUSE);
+        self.cuts.fetch_add(1, Ordering::AcqRel);
         self.ready = Some(Renewal {
             cut,
             last,
@@ -161,6 +167,7 @@ impl Renewals {
             taken_at_ms,
             started,
             named: Arc::clone(&self.named),
+            cuts: Arc::clone(&self.cuts),
             one,
         });
         Ok(true)
@@ -222,7 +229,7 @@ fn due(turn: &Turn<'_>, last: &SelectedSnapshot, seen: Instant) -> bool {
 }
 
 impl Renewal {
-    /// Upload and name the snapshot, and answer the request it serves.
+    /// Upload and name the snapshot, answer the request it serves, then remove what it replaces.
     pub(in crate::log_sync) async fn publish(
         self,
         host: &Host,
@@ -238,8 +245,10 @@ impl Renewal {
             taken_at_ms,
             started,
             named,
+            cuts,
             one,
         } = self;
+        let cut_number = cuts.load(Ordering::Acquire);
         let ctx = Ctx {
             host,
             target: Arc::clone(&cut.target),
@@ -257,11 +266,12 @@ impl Renewal {
             taken_at_ms,
             started,
         };
+        let mut published = None;
         match job.run(cut).await {
-            Ok((report, fresh)) => {
+            Ok((report, snapshot)) => {
                 named.store(report.seq, Ordering::Release);
                 tracing::info!(target: "lastdbd::log_sync", id, revision = report.seq, files = report.files, uploaded = report.uploaded_files, "direct R2 snapshot published");
-                if !fresh {
+                if snapshot.is_none() {
                     known::mark(&ctx, prior.0, prior.1);
                 }
                 if let Some(nonce) = request {
@@ -269,6 +279,7 @@ impl Renewal {
                         tracing::warn!(target: "lastdbd::log_sync", %error, "snapshot request could not be answered");
                     }
                 }
+                published = snapshot;
             }
             Err(error) => {
                 known::mark(&ctx, prior.0, prior.1);
@@ -284,5 +295,10 @@ impl Renewal {
         }
         // Not before the request is answered, so no turn serves it twice.
         drop(one);
+        if let Some(snapshot) = published {
+            let newest = || cuts.load(Ordering::Acquire) == cut_number;
+            let seed = Zeroizing::new(host.keypair.secret_key_bytes());
+            snapshot.clear(write, &seed, id, newest).await;
+        }
     }
 }
