@@ -1,31 +1,4 @@
-//! Read the other devices' streams from the relay and apply them.
-//!
-//! Each turn the node asks the relay for the heads of the owner's device
-//! streams, which is one call and no entries. A stream whose relay head is above
-//! the head row of this node is read from the entry after that row. The streams
-//! are merged by order value (then node key, device id and sequence number), one
-//! page of each at a time, so memory does not depend on how many entries there
-//! are, and a schema change arrives before the records that use it.
-//!
-//! Every entry is verified (signature, chain to the head row, order rule), opened
-//! and applied by [`apply::remote`], which writes the record, its winner row and
-//! the head row of the stream in one store transaction. After a restart nothing
-//! is replayed: the head rows say where each stream stands. A file that a record
-//! names is fetched and checked before the record commits.
-//!
-//! Every database, on an owner device and on a member's replica, runs the same
-//! reader over the owner's streams and the streams of every member a grant let
-//! propose ([`receive`]). A database with no grants has no such member, so the
-//! reader lists and reads its owner's streams only. Each entry is checked by kind
-//! (`verify::check`) and leaves its rows by kind (`incoming_kinds`). An entry that
-//! cites one this node does not hold yet stops its stream for the pass, and the
-//! streams are listed again, a bounded number of times, so a grant read in one
-//! pass names the member streams of the next.
-//!
-//! An entry that verifies and that this build does not understand (a label, a seal wrapper or
-//! a content kind a newer LastDB wrote) is not damage. It is kept and its stream waits at it
-//! (`hold`); on a stream of the owner the read of the whole database stops there. A stream is
-//! paused only for damage: an entry of a known label that is not valid.
+//! Read, verify and apply other devices' signed relay streams to durable replay heads.
 
 use std::path::PathBuf;
 
@@ -34,6 +7,7 @@ use crate::log_sync::stream_reader::StreamReader;
 use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use mutation_log::{SignedEntry, StreamKind};
 
+use super::pull_streams::required;
 use super::verify::{self, Verdict};
 use super::{apply, cited, hold, incoming_kinds, member_streams, versions, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
@@ -48,6 +22,7 @@ mod gap;
 mod merge;
 mod own;
 mod read_ahead;
+pub(super) use super::pull_streams::pull_streams;
 use data::{apply_data, DataStep};
 use gap::ReadFailure;
 pub(super) use gap::{Gap, Probe};
@@ -56,29 +31,20 @@ pub(super) use own::{apply_spooled, reads_behind};
 /// What one run applied.
 #[derive(Default)]
 pub(super) struct Applied {
-    /// Entries applied.
     pub(super) entries: u64,
-    /// The highest sequence number among them.
     pub(super) through: u64,
-    /// Highest applied sequence number across non-paused remote streams.
     pub(super) tip: u64,
-    /// Device streams of other devices that the relay lists.
     pub(super) streams: usize,
-    /// True when a stream stopped at an entry that cites one not held yet.
     waited: bool,
-    /// True when an owner stream paused earlier in this pass (`Wait` or `MissingBlob`).
     paused_earlier: bool,
-    /// True when a member file may remain deferred after the receive passes.
     deferred: bool,
-    /// The streams that wait at an entry this build does not understand.
     pub(super) held: Vec<hold::Held>,
-    /// The LastDB versions the entries read carried, by stream (`versions`).
     pub(super) seen: versions::Seen,
+    pub(super) listing_complete: bool,
 }
 
 impl Applied {
-    /// True when a stream of the owner waits at an entry this build does not understand:
-    /// nothing later of any stream of the database is applied.
+    /// Whether an owner stream waits at an unknown entry, stopping all later database entries.
     pub(super) fn database_held(&self) -> bool {
         hold::pauses_writes(&self.held).is_some()
     }
@@ -97,17 +63,13 @@ struct Cursor {
     reader: StreamReader,
     name: String,
     head: Option<ReplayStreamHead>,
-    /// The sealed file of the entry being applied, when this device's spool holds it
-    /// ([`apply_spooled`]). An entry read from the relay has none: its file is fetched.
+    /// A spooled entry's sealed file; relay entries fetch theirs (`apply_spooled`).
     spooled: Option<PathBuf>,
     /// Files of the page being applied, which the relay said it holds ([`check_ahead::check_files`]).
     checked: check_ahead::Checked,
 }
 
-/// Apply what the listed `streams` hold that this node does not: one pass of [`receive`].
-///
-/// With `own`, this device's own stream is read as any other: a store restored from another
-/// device's snapshot holds it only through the snapshot's position (`catch_up`).
+/// Apply one pass of streams; `own` includes this device after another device's snapshot restore.
 async fn run(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -119,12 +81,7 @@ async fn run(
     // member's proposal leaves its cited stub in the commit that signs it.
     let others: Vec<&RelayStream> = streams
         .iter()
-        .filter(|stream| {
-            let skipped = (!own && stream.is(&ctx.node_hex, &ctx.device_hex))
-                || stream.is(&ctx.owner_hex, &ctx.creation_device_hex)
-                || stream.is(&ctx.owner_hex, &ctx.snapshot_device_hex);
-            !skipped
-        })
+        .filter(|stream| required(ctx, stream, own))
         .collect();
     let names: Vec<String> = others.iter().map(|stream| stream.row()).collect();
     let heads = ctx
@@ -173,10 +130,8 @@ async fn run(
 
 type ReceiveResult = Result<(Vec<RelayStream>, Result<Applied, String>), String>;
 
-/// Apply what the relay holds of a database: the owner's streams, and the streams of every
-/// member a grant let propose. Returns the last listing with what the read applied or why it
-/// stopped, so a caller can send on that listing after a failed read. `Err` when the relay
-/// gave no listing or a missing range could not be verified.
+/// Apply owner and granted-member streams, retaining the listing even when their read fails.
+/// `Err` means no listing arrived or a missing range could not be verified.
 #[inline(never)]
 pub(super) fn receive<'a>(
     ctx: &'a Ctx<'_>,
@@ -252,12 +207,15 @@ async fn receive_inner(
         }
         versions::merge(&mut total.seen, pass.seen);
         if total.database_held() {
+            total.listing_complete = true;
             break;
         }
         // Another pass helps only when this pass made progress (applied an entry or learned a
         // new member from a grant) and either an entry waited or new members need listing.
         let new_members = member_streams::members(ctx).await? != listed.members;
-        if !new_members && (!pass.waited || pass.entries == 0) {
+        let relist = new_members || (pass.waited && pass.entries > 0);
+        if !relist {
+            total.listing_complete = true;
             break;
         }
     }
