@@ -64,9 +64,10 @@ fn read_native(cut: &DatabaseSnapshot, file: &SnapshotFileEntry) -> Result<Vec<u
     Ok(plain)
 }
 
-/// Where the sealed `object` of a snapshot file goes.
-pub(super) fn target_of(
+/// Where the sealed `object` of a snapshot file goes under an optional prefix.
+pub(super) fn target_of_at(
     locator: &str,
+    prefix: Option<&str>,
     id: &str,
     generation: &str,
     object: &ObjectKey,
@@ -77,7 +78,7 @@ pub(super) fn target_of(
         generation: generation.to_owned(),
         file_id: name.ok_or("missing snapshot file ID")?.to_owned(),
     };
-    if target.key(locator)? != *object {
+    if target.key_at(locator, prefix)? != *object {
         return Err("wrong snapshot path".into());
     }
     Ok(target)
@@ -131,7 +132,16 @@ impl SnapshotScope<'_> {
         data: &Path,
     ) -> Result<(), String> {
         let key = db_key(self.seed, &owned.database_id)?;
-        stage_with_key(reader, &self.locator, &key, owned, selected, data).await
+        stage_with_key_at(
+            reader,
+            &self.locator,
+            self.prefix(),
+            &key,
+            owned,
+            selected,
+            data,
+        )
+        .await
     }
 
     fn file_path(
@@ -141,16 +151,15 @@ impl SnapshotScope<'_> {
         key: &[u8; 32],
         file: &SnapshotFileEntry,
     ) -> Result<ObjectKey, String> {
-        file_path(&self.locator, id, generation, key, file)
+        file_path_at(&self.locator, self.prefix(), id, generation, key, file)
     }
 }
 
-/// Stage a verified snapshot using an explicit owner locator and content key.
-///
-/// Used by accepted shares that read under a foreign owner prefix.
-pub(in crate::log_sync) async fn stage_with_key(
+/// Stage a verified snapshot under an optional active snapshot prefix.
+pub(in crate::log_sync) async fn stage_with_key_at(
     reader: &DirectRead,
     locator: &str,
+    prefix: Option<&str>,
     key: &[u8; 32],
     owned: &OwnedDatabase,
     selected: &SelectedSnapshot,
@@ -176,8 +185,16 @@ pub(in crate::log_sync) async fn stage_with_key(
         return Err("not enough free space to stage the direct R2 snapshot".into());
     }
     native::reserve_destination(data).map_err(|error| error.to_string())?;
-    if let Err(error) =
-        install_files(reader, locator, key, &owned.database_id, manifest, data).await
+    if let Err(error) = install_files(
+        reader,
+        locator,
+        prefix,
+        key,
+        &owned.database_id,
+        manifest,
+        data,
+    )
+    .await
     {
         let _ = native::remove_tree(data);
         return Err(error);
@@ -188,6 +205,7 @@ pub(in crate::log_sync) async fn stage_with_key(
 async fn install_files(
     reader: &DirectRead,
     locator: &str,
+    prefix: Option<&str>,
     key: &[u8; 32],
     id: &str,
     manifest: &DirectSnapshotManifest,
@@ -223,7 +241,7 @@ async fn install_files(
             break;
         }
         bytes += file.bytes;
-        let object = file_path(locator, id, &manifest.generation, key, file);
+        let object = file_path_at(locator, prefix, id, &manifest.generation, key, file);
         running.push(
             async move {
                 let result = install_file(reader, object, *key, file.clone(), data).await;
@@ -238,8 +256,16 @@ async fn install_files(
     }
     installed?;
     if linked {
-        let (rows, index) =
-            fetch_index(reader, locator, key, id, &manifest.generation, &list).await?;
+        let (rows, index) = fetch_index_at(
+            reader,
+            locator,
+            prefix,
+            key,
+            id,
+            &manifest.generation,
+            &list,
+        )
+        .await?;
         attachment_restore::install_index(data, key, !rows.is_empty(), index).await?;
     }
     attachment_restore::protect(data, key).await?;
@@ -247,9 +273,10 @@ async fn install_files(
 }
 
 /// Fetch the attachment index that `list` names, and check it against that list.
-pub(super) async fn fetch_index(
+pub(super) async fn fetch_index_at(
     reader: &DirectRead,
     locator: &str,
+    prefix: Option<&str>,
     key: &[u8; 32],
     id: &str,
     generation: &str,
@@ -260,7 +287,7 @@ pub(super) async fn fetch_index(
         .iter()
         .find(|file| file.path == attachment_index::PATH)
         .ok_or("direct R2 snapshot has no attachment index")?;
-    let object = file_path(locator, id, generation, key, file)?;
+    let object = file_path_at(locator, prefix, id, generation, key, file)?;
     let raw = fetch(reader, &object, file).await?;
     let bytes = open_object(&object, key, &raw).map_err(|error| error.to_string())?;
     let rows = attachment_index::verify(id, key, list, &bytes)?;
@@ -334,13 +361,20 @@ fn write_file(
         .map_err(|error| error.to_string())
 }
 
-fn file_path(
+fn file_path_at(
     locator: &str,
+    prefix: Option<&str>,
     id: &str,
     generation: &str,
     key: &[u8; 32],
     file: &SnapshotFileEntry,
 ) -> Result<ObjectKey, String> {
     let digest = decode_hex32(&file.blob_id).ok_or("invalid direct R2 snapshot file checksum")?;
-    ObjectKey::snapshot_file(locator, id, generation, &snapshot_file_id(key, &digest))
+    crate::log_sync::direct_r2::paths::snapshot_file_key(
+        locator,
+        id,
+        generation,
+        &snapshot_file_id(key, &digest),
+        prefix,
+    )
 }

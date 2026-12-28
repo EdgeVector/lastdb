@@ -187,6 +187,7 @@ impl Renewals {
             creation_id: turn.latest.creation_id.clone(),
         };
         let selected = SnapshotScope::from_seed(&seed)
+            .with_prefix(turn.progress.prefix.clone())
             .select(turn.read, &owned, Some(turn.latest))
             .await?
             .ok_or("direct R2 has no snapshot to follow")?;

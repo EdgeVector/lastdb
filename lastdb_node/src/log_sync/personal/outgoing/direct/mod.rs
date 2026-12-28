@@ -26,6 +26,7 @@ pub(in crate::log_sync::personal) struct DirectUpload<'a> {
     pub(in crate::log_sync::personal) writer: &'a DirectWriter,
     pub(in crate::log_sync::personal) journal: &'a Path,
     pub(in crate::log_sync::personal) owner: &'a str,
+    pub(in crate::log_sync::personal) prefix: Option<&'a str>,
     pub(in crate::log_sync::personal) generation: &'a str,
     pub(in crate::log_sync::personal) read_key: &'a [u8; 32],
     /// Enrolled DEV relay that serves the ordinary B2 `blob/put` attachment route.
@@ -49,6 +50,7 @@ impl DirectUpload<'_> {
             &StageTarget {
                 journal: self.journal,
                 owner: self.owner,
+                prefix: self.writer.prefix(),
                 generation: self.generation,
                 read_key: self.read_key,
             },
@@ -134,6 +136,7 @@ pub(in crate::log_sync::personal) async fn number_waiting(
 pub(in crate::log_sync::personal) struct StageTarget<'a> {
     pub(in crate::log_sync::personal) journal: &'a Path,
     pub(in crate::log_sync::personal) owner: &'a str,
+    pub(in crate::log_sync::personal) prefix: Option<&'a str>,
     pub(in crate::log_sync::personal) generation: &'a str,
     pub(in crate::log_sync::personal) read_key: &'a [u8; 32],
 }
@@ -167,9 +170,10 @@ pub(in crate::log_sync::personal) async fn stage_next(
         return Err("direct R2 upload requires this device's enrolled stream".into());
     }
 
-    let prepared = if let Some(held) = PendingBundle::resume(
+    let prepared = if let Some(held) = PendingBundle::resume_at(
         target.journal,
         target.owner,
+        target.prefix,
         target.generation,
         target.read_key,
         cursor,
@@ -185,9 +189,10 @@ pub(in crate::log_sync::personal) async fn stage_next(
             return Ok(None);
         };
         let entries: Vec<_> = batch.entries.iter().collect();
-        PendingBundle::stage(
+        PendingBundle::stage_at(
             target.journal,
             target.owner,
+            target.prefix,
             target.generation,
             target.read_key,
             cursor,

@@ -92,7 +92,7 @@ async fn restore_owner(
     closed?;
     let mut tails = Vec::new();
     let mut reports = Vec::new();
-    for ((base, counts), (_, selected, snapshot)) in replayed.into_iter().zip(staged) {
+    for ((base, counts), (_, selected, snapshot, _, _)) in replayed.into_iter().zip(staged) {
         confirm_one(
             home,
             &base,
@@ -127,16 +127,25 @@ async fn replay_owned(
     host: &Host,
     scope: &SnapshotScope<'_>,
     reader: &DirectRead,
-    staged: &[(OwnedDatabase, SelectedSnapshot, CloudRestoredSnapshot)],
+    staged: &[(
+        OwnedDatabase,
+        SelectedSnapshot,
+        CloudRestoredSnapshot,
+        Option<String>,
+        u64,
+    )],
 ) -> Result<Vec<(DevRestoredBase, Counts)>, String> {
     let mut replayed = Vec::new();
-    for (owned_db, selected, _) in staged {
+    for (owned_db, selected, _, prefix, prefix_epoch) in staged {
         adopt(host, scope, owned_db, selected).await?;
+        let mut progress = snapshot::progress(&selected.roster, &selected.manifest.cursors);
+        progress.prefix.clone_from(prefix);
+        progress.prefix_epoch = *prefix_epoch;
         let mut base = DevRestoredBase {
             database: DatabaseId::from_hex(&owned_db.database_id)
                 .map_err(|_| "invalid direct R2 database id")?,
             snapshot_revision: selected.latest.revision,
-            progress: snapshot::progress(&selected.roster, &selected.manifest.cursors),
+            progress,
             roster: selected.roster.clone(),
         };
         let counts = tail::replay(host, &mut base, reader, scope.seed).await?;
@@ -150,15 +159,45 @@ async fn stage_owned_snapshots(
     reader: &DirectRead,
     scope: &SnapshotScope<'_>,
     databases: &[OwnedDatabase],
-) -> Result<Vec<(OwnedDatabase, SelectedSnapshot, CloudRestoredSnapshot)>, String> {
+) -> Result<
+    Vec<(
+        OwnedDatabase,
+        SelectedSnapshot,
+        CloudRestoredSnapshot,
+        Option<String>,
+        u64,
+    )>,
+    String,
+> {
+    let relay = crate::cloud::load_saved_credentials(home)
+        .ok()
+        .flatten()
+        .map(|saved| saved.api_url)
+        .unwrap_or_else(|| {
+            crate::profile::endpoints::cloud_api_url_for(
+                crate::profile::endpoints::Environment::from_env_or_prod(),
+            )
+            .to_owned()
+        });
     let mut staged = Vec::new();
     for owned_db in databases {
-        let selected = scope
+        let (prefix, prefix_epoch) = match crate::log_sync::direct_r2::write::fetch_location_with(
+            &relay,
+            scope.signer.clone(),
+            &owned_db.database_id,
+        )
+        .await
+        {
+            Ok(loc) => (loc.prefix, loc.prefix_epoch),
+            Err(_) => (None, 0),
+        };
+        let db_scope = SnapshotScope::from_seed(scope.seed).with_prefix(prefix.clone());
+        let selected = db_scope
             .select(reader, owned_db, None)
             .await?
             .ok_or("owned DEV database has no verified direct R2 snapshot")?;
         let started = Instant::now();
-        scope
+        db_scope
             .stage(
                 reader,
                 owned_db,
@@ -176,7 +215,7 @@ async fn stage_owned_snapshots(
             streams: selected.manifest.cursors.len() as u64,
             download_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         };
-        staged.push((owned_db.clone(), selected, snapshot));
+        staged.push((owned_db.clone(), selected, snapshot, prefix, prefix_epoch));
     }
     Ok(staged)
 }
@@ -226,6 +265,7 @@ async fn confirm_one(
         base.progress.generation.clone(),
         Duration::ZERO,
     )
+    .with_prefix(base.progress.prefix.clone(), base.progress.prefix_epoch)
     .with_floor(&cursor);
     cache
         .refresh(reader, &key, &scope.signer.verifying_key(), true)

@@ -4,7 +4,88 @@
 
 use std::path::{Path, PathBuf};
 
+use cloud_log_storage::{BundleIndex, ObjectKey};
+
 use super::DevPaths;
+
+/// Build a `latest` key under `prefix` when present, else the legacy owner/database path.
+pub(in crate::log_sync) fn latest_key(
+    owner: &str,
+    database: &str,
+    prefix: Option<&str>,
+) -> Result<ObjectKey, String> {
+    match prefix {
+        Some(prefix) => ObjectKey::latest_at(prefix),
+        None => ObjectKey::latest(owner, database),
+    }
+}
+
+/// Build a `streams` key under `prefix` when present, else the legacy owner/database path.
+pub(in crate::log_sync) fn streams_key(
+    owner: &str,
+    database: &str,
+    prefix: Option<&str>,
+) -> Result<ObjectKey, String> {
+    match prefix {
+        Some(prefix) => ObjectKey::streams_at(prefix),
+        None => ObjectKey::streams(owner, database),
+    }
+}
+
+/// Build a `grants` key under `prefix` when present, else the legacy owner/database path.
+pub(in crate::log_sync) fn grants_key(
+    owner: &str,
+    database: &str,
+    prefix: Option<&str>,
+) -> Result<ObjectKey, String> {
+    match prefix {
+        Some(prefix) => ObjectKey::grants_at(prefix),
+        None => ObjectKey::grants(owner, database),
+    }
+}
+
+/// Build a manifest key under `prefix` when present, else the legacy owner/database/generation path.
+pub(in crate::log_sync) fn manifest_key(
+    owner: &str,
+    database: &str,
+    generation: &str,
+    manifest_id: &str,
+    prefix: Option<&str>,
+) -> Result<ObjectKey, String> {
+    match prefix {
+        Some(prefix) => ObjectKey::snapshot_manifest_at(prefix, manifest_id),
+        None => ObjectKey::snapshot_manifest(owner, database, generation, manifest_id),
+    }
+}
+
+/// Build a snapshot file key under `prefix` when present, else the legacy path.
+pub(in crate::log_sync) fn snapshot_file_key(
+    owner: &str,
+    database: &str,
+    generation: &str,
+    file_id: &str,
+    prefix: Option<&str>,
+) -> Result<ObjectKey, String> {
+    match prefix {
+        Some(prefix) => ObjectKey::snapshot_file_at(prefix, file_id),
+        None => ObjectKey::snapshot_file(owner, database, generation, file_id),
+    }
+}
+
+/// Build a bundle key under `prefix` when present, else the legacy path.
+pub(in crate::log_sync) fn bundle_key(
+    owner: &str,
+    database: &str,
+    generation: &str,
+    stream: &str,
+    index: BundleIndex,
+    prefix: Option<&str>,
+) -> Result<ObjectKey, String> {
+    match prefix {
+        Some(prefix) => ObjectKey::bundle_at(prefix, stream, index),
+        None => ObjectKey::bundle(owner, database, generation, stream, index),
+    }
+}
 
 /// Durable journals for one owned database under `home`.
 pub(in crate::log_sync) fn journals(home: &Path, database_id: &str, personal: &str) -> DevPaths {

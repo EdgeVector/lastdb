@@ -40,10 +40,14 @@ pub(super) struct SnapshotProof {
 impl SnapshotProof {
     pub(super) fn validate(&self, path: &ObjectKey) -> Result<(), String> {
         self.latest.validate()?;
-        if !is_hex64(&self.database_id)
-            || !path
+        let valid_path = path
+            .as_str()
+            .ends_with(&format!("/d/{}/latest", self.database_id))
+            || path
                 .as_str()
-                .ends_with(&format!("/d/{}/latest", self.database_id))
+                .ends_with(&format!("/p/{}/latest", self.latest.generation));
+        if !is_hex64(&self.database_id)
+            || !valid_path
             || self.latest.manifest_bytes > MANIFEST_LIMIT
         {
             return Err("invalid direct R2 snapshot proof".into());
@@ -73,7 +77,23 @@ pub(in crate::log_sync) fn seal_registration(
     generation: &str,
     writer: &RegisteredStream,
 ) -> Result<Vec<u8>, String> {
-    let path = ObjectKey::streams(locator, database)?;
+    seal_registration_at(
+        signer, key, locator, database, None, creation, generation, writer,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::log_sync) fn seal_registration_at(
+    signer: &SigningKey,
+    key: &[u8; 32],
+    locator: &str,
+    database: &str,
+    prefix: Option<&str>,
+    creation: &str,
+    generation: &str,
+    writer: &RegisteredStream,
+) -> Result<Vec<u8>, String> {
+    let path = super::paths::streams_key(locator, database, prefix)?;
     let proof = WriterProof {
         creation_id: creation.to_owned(),
         generation: generation.to_owned(),
@@ -90,7 +110,18 @@ pub(in crate::log_sync) fn seal_snapshot(
     database: &str,
     latest: &LatestSnapshot,
 ) -> Result<Vec<u8>, String> {
-    let path = ObjectKey::latest(locator, database)?;
+    seal_snapshot_at(signer, key, locator, database, None, latest)
+}
+
+pub(in crate::log_sync) fn seal_snapshot_at(
+    signer: &SigningKey,
+    key: &[u8; 32],
+    locator: &str,
+    database: &str,
+    prefix: Option<&str>,
+    latest: &LatestSnapshot,
+) -> Result<Vec<u8>, String> {
+    let path = super::paths::latest_key(locator, database, prefix)?;
     let proof = SnapshotProof {
         database_id: database.to_owned(),
         latest: latest.clone(),

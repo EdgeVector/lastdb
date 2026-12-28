@@ -89,6 +89,8 @@ fn progress(
     let first = OwnerProgress {
         creation_id,
         generation: hex_lower(&rand::random::<[u8; 32]>()),
+        prefix: None,
+        prefix_epoch: 0,
         streams: std::collections::BTreeMap::new(),
     };
     first.persist(&paths.cursor_file)?;

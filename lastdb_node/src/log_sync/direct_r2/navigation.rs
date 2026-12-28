@@ -5,12 +5,12 @@ use std::time::{Duration, Instant};
 
 use app_identity_crypto::{hex_lower, VerifyingKey};
 use cloud_log_storage::{
-    seal_object, sign_metadata, LatestSnapshot, ObjectKey, RegisteredStream, StreamRegistry,
-    WriteCondition, WriteTarget,
+    seal_object, sign_metadata, LatestSnapshot, RegisteredStream, StreamRegistry, WriteCondition,
+    WriteTarget,
 };
 use relay_protocol::MANIFEST_LIMIT;
 
-use super::{lookup, DirectRead, Fetch};
+use super::{lookup, paths, DirectRead, Fetch};
 
 mod floor;
 
@@ -27,6 +27,8 @@ pub struct NavigationCache {
     database: String,
     creation: String,
     generation: String,
+    prefix: Option<String>,
+    prefix_epoch: u64,
     interval: Duration,
     fetched: Option<Instant>,
     held: Option<Navigation>,
@@ -50,12 +52,42 @@ impl NavigationCache {
             database,
             creation,
             generation,
+            prefix: None,
+            prefix_epoch: 0,
             interval,
             fetched: None,
             held: None,
             directory: None,
             floor_path: None,
         }
+    }
+
+    #[must_use]
+    pub(in crate::log_sync) fn with_prefix(
+        mut self,
+        prefix: Option<String>,
+        prefix_epoch: u64,
+    ) -> Self {
+        self.prefix = prefix;
+        self.prefix_epoch = prefix_epoch;
+        self
+    }
+
+    /// Move this cache to a newer snapshot prefix returned by DynamoDB (`frame_relay`).
+    pub(in crate::log_sync) fn switch_prefix(&mut self, prefix: String, prefix_epoch: u64) {
+        self.generation.clone_from(&prefix);
+        self.prefix = Some(prefix);
+        self.prefix_epoch = prefix_epoch;
+        self.fetched = None;
+        self.held = None;
+    }
+
+    pub(in crate::log_sync) fn prefix(&self) -> Option<&str> {
+        self.prefix.as_deref()
+    }
+
+    pub(in crate::log_sync) fn prefix_epoch(&self) -> u64 {
+        self.prefix_epoch
     }
 
     pub(in crate::log_sync) fn with_floor(mut self, cursor: &std::path::Path) -> Self {
@@ -100,8 +132,8 @@ impl NavigationCache {
         {
             return Ok(());
         }
-        let roster_path = ObjectKey::streams(&self.owner, &self.database)?;
-        let latest_path = ObjectKey::latest(&self.owner, &self.database)?;
+        let roster_path = paths::streams_key(&self.owner, &self.database, self.prefix.as_deref())?;
+        let latest_path = paths::latest_key(&self.owner, &self.database, self.prefix.as_deref())?;
         let (registry, pointer) = tokio::try_join!(
             read.get(&roster_path, MANIFEST_LIMIT as usize),
             read.get(&latest_path, MANIFEST_LIMIT as usize),
@@ -143,7 +175,12 @@ impl NavigationCache {
             verify_floor(prior, &next)?;
         }
         if let Some(path) = &self.floor_path {
-            let sealed = floor::Sealed::new(&registry.bytes, pointer);
+            let sealed = floor::Sealed::new(
+                &registry.bytes,
+                pointer,
+                self.prefix.clone(),
+                self.prefix_epoch,
+            );
             sealed.advance(path, &next, self, key, owner)?;
         }
         self.directory = Some(directory);

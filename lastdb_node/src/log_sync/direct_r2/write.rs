@@ -25,6 +25,7 @@ mod qualification;
 mod stored;
 
 pub(in crate::log_sync) use admission::AdmissionError;
+pub(in crate::log_sync) use stored::fetch_location_with;
 
 /// The result of an exact PUT. Directory publication remains server-owned.
 #[derive(Clone, Debug)]
@@ -59,13 +60,16 @@ impl WriteOutcome {
 }
 
 /// The signed relay grants a URL for each individual upload.
+#[derive(Clone)]
 pub struct DirectWriter {
     admission: Admission,
     proof: Option<qualification::ProofScope>,
     transfer: reqwest::Client,
     owner_locator: String,
+    prefix: Option<String>,
 }
 
+#[derive(Clone)]
 struct Admission {
     relay: Url,
     relay_host: String,
@@ -77,6 +81,21 @@ struct Admission {
 impl DirectWriter {
     pub(in crate::log_sync) fn owner_locator(&self) -> &str {
         &self.owner_locator
+    }
+
+    pub(in crate::log_sync) fn prefix(&self) -> Option<&str> {
+        self.prefix.as_deref()
+    }
+
+    pub(in crate::log_sync) fn set_prefix(&mut self, prefix: Option<String>) {
+        self.prefix = prefix;
+    }
+
+    #[must_use]
+    pub(in crate::log_sync) fn with_prefix(&self, prefix: Option<String>) -> Self {
+        let mut cloned = self.clone();
+        cloned.prefix = prefix;
+        cloned
     }
 
     /// Configure the signed admission origin for an owner (locator from the signing key).
@@ -115,6 +134,7 @@ impl DirectWriter {
             proof: None,
             transfer,
             owner_locator,
+            prefix: None,
         })
     }
 
@@ -190,7 +210,7 @@ impl DirectWriter {
         let digest = Sha256::digest(bytes);
         let begin = WriteBegin {
             owner_locator: self.owner_locator.clone(),
-            prefix: None,
+            prefix: self.prefix.clone(),
             target,
             upload_id: upload_id.to_owned(),
             bytes: bytes.len() as u64,

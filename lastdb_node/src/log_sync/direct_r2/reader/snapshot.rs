@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use app_identity_crypto::VerifyingKey;
 use cloud_log_storage::{
-    decode_bundle, open_object, verify_metadata, DirectSnapshotManifest, ObjectKey, SnapshotCursor,
+    decode_bundle, open_object, verify_metadata, DirectSnapshotManifest, SnapshotCursor,
     StreamRegistry,
 };
 use fold_db::fold_db_core::FoldDB;
@@ -14,7 +14,7 @@ use relay_protocol::MANIFEST_LIMIT;
 
 use super::{cursor_at, Source};
 use crate::log_sync::direct_r2::read::LogFile;
-use crate::log_sync::direct_r2::{lookup, Fetch, OwnerProgress};
+use crate::log_sync::direct_r2::{lookup, paths, Fetch, OwnerProgress};
 use crate::log_sync::personal::cited;
 use crate::log_sync::personal::direct_snapshot::{
     check_roster, native_positions, staged_creation, validate_native, SelectedSnapshot,
@@ -33,7 +33,7 @@ pub(in crate::log_sync) async fn select(
     database_id: &str,
     owner: &VerifyingKey,
 ) -> Result<Option<(SelectedSnapshot, bool)>, String> {
-    let path = ObjectKey::latest(source.locator, database_id)?;
+    let path = paths::latest_key(source.locator, database_id, source.prefix)?;
     let Fetch::Found(raw) = source.read.get(&path, MANIFEST_LIMIT as usize).await? else {
         return Ok(None);
     };
@@ -42,11 +42,12 @@ pub(in crate::log_sync) async fn select(
         .ok()
         .filter(|bytes| (*bytes as u64) <= MANIFEST_LIMIT)
         .ok_or("direct R2 latest names an oversized manifest")?;
-    let path = ObjectKey::snapshot_manifest(
+    let path = paths::manifest_key(
         source.locator,
         database_id,
         &latest.generation,
         &latest.manifest_id,
+        source.prefix,
     )?;
     let Fetch::Found(data) = source.read.get(&path, max).await? else {
         return Err("direct R2 latest names a missing manifest".into());
@@ -79,7 +80,7 @@ pub(in crate::log_sync) async fn roster(
     database_id: &str,
     owner: &VerifyingKey,
 ) -> Result<(StreamRegistry, bool), String> {
-    let path = ObjectKey::streams(source.locator, database_id)?;
+    let path = paths::streams_key(source.locator, database_id, source.prefix)?;
     let Fetch::Found(raw) = source.read.get(&path, MANIFEST_LIMIT as usize).await? else {
         return Err("direct R2 has no signed stream registry".into());
     };
@@ -102,6 +103,8 @@ pub(in crate::log_sync) fn progress(
     OwnerProgress {
         creation_id: roster.creation_id.clone(),
         generation: roster.generation.clone(),
+        prefix: None,
+        prefix_epoch: 0,
         streams: cursors
             .iter()
             .map(|cursor| (cursor.stream.clone(), cursor.clone()))
@@ -133,12 +136,13 @@ pub(in crate::log_sync) async fn continued(
             let row = roster.streams.iter().find(|row| row.stream == held.stream);
             let row = row.ok_or("direct R2 snapshot names an unregistered stream")?;
             let cursor = cursor_at(database, row, held)?;
-            let object = ObjectKey::bundle(
+            let object = paths::bundle_key(
                 source.locator,
                 &database.to_hex(),
                 &old.generation,
                 &held.stream,
                 held.next_bundle_index,
+                source.prefix,
             )?;
             let limit = relay_protocol::MAX_SEGMENT_BYTES as usize;
             match source.read.open_file(&object, source.key, limit).await? {

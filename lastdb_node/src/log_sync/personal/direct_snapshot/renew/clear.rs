@@ -6,7 +6,7 @@
 //! and nothing is journaled. A failure here changes nothing about the snapshot: the next one
 //! removes what is left.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cloud_log_storage::{
     directory::AnnouncementKind, snapshot_file_id, DirectSnapshotManifest, LatestSnapshot,
@@ -26,6 +26,8 @@ const DROPS_AT_ONCE: usize = 2;
 pub(in super::super) struct Named {
     pub latest: LatestSnapshot,
     pub manifest: DirectSnapshotManifest,
+    /// Active prefix for this snapshot when rotated (`None` for legacy in-place snapshots).
+    pub prefix: Option<String>,
 }
 
 impl Named {
@@ -58,6 +60,9 @@ impl Named {
         let Some(objects) = write.stored_objects(database).await? else {
             return Ok(());
         };
+        if self.prefix.is_some() {
+            return self.drop_retired(write, database, objects, newest).await;
+        }
         let targets = self.replaced(database, &files, objects);
         let (revision, manifest_id) = (self.latest.revision, &self.latest.manifest_id);
         let newest = &newest;
@@ -82,6 +87,54 @@ impl Named {
             match dropped {
                 Ok(true) => {}
                 // The next snapshot clears what this one leaves.
+                Ok(false) => break,
+                Err(error) => failed = Err(error),
+            }
+        }
+        failed
+    }
+
+    /// Drop every stored object belonging to a prefix other than `self.prefix`.
+    async fn drop_retired(
+        &self,
+        write: &DirectWriter,
+        database: &str,
+        objects: Vec<StoredObject>,
+        newest: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        let mut by_prefix: BTreeMap<Option<String>, Vec<WriteTarget>> = BTreeMap::new();
+        for object in objects {
+            if object.target.database_id() == Some(database) && object.prefix != self.prefix {
+                by_prefix
+                    .entry(object.prefix)
+                    .or_default()
+                    .push(object.target);
+            }
+        }
+        let newest = &newest;
+        let mut batches = Vec::new();
+        for (old_prefix, targets) in by_prefix {
+            for chunk in targets.chunks(MAX_CLOUD_LOG_DROP) {
+                batches.push((old_prefix.clone(), chunk.to_vec()));
+            }
+        }
+        let drops: Vec<_> = batches
+            .into_iter()
+            .map(|(old_prefix, batch)| async move {
+                if !newest() {
+                    return Ok(false);
+                }
+                write
+                    .drop_retired_prefix(database, old_prefix, batch)
+                    .await
+                    .map_err(String::from)
+            })
+            .collect();
+        let mut drops = stream::iter(drops).buffer_unordered(DROPS_AT_ONCE);
+        let mut failed = Ok(());
+        while let Some(dropped) = drops.next().await {
+            match dropped {
+                Ok(true) => {}
                 Ok(false) => break,
                 Err(error) => failed = Err(error),
             }

@@ -85,6 +85,7 @@ pub(super) async fn replay(
     let source = Source {
         read,
         locator: &cloud_log_storage::owner_locator(seed),
+        prefix: base.progress.prefix.as_deref(),
         key: &key,
         attachment_relay: &attachment_relay(&ctx)?,
     };

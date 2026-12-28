@@ -5,6 +5,7 @@ use super::{endpoint, DirectWriter, SigningKey, Upload, Url, WriteBegin, WriteCo
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::collections::BTreeSet;
 
+#[derive(Clone)]
 pub(super) struct ProofScope(Url);
 
 impl DirectWriter {
@@ -33,7 +34,9 @@ impl ProofScope {
         checksum: &[u8],
     ) -> Result<(), String> {
         let url = Url::parse(&upload.url).map_err(|_| "invalid direct R2 PUT target")?;
-        let key = begin.target.key(&begin.owner_locator)?;
+        let key = begin
+            .target
+            .key_at(&begin.owner_locator, begin.prefix.as_deref())?;
         let path = format!("{}/{}", self.0.path().trim_end_matches('/'), key.as_str());
         if url.origin() != self.0.origin() || url.path() != path {
             return Err("direct R2 lease points outside its exact object".into());

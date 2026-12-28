@@ -50,14 +50,27 @@ impl PendingBundle {
         cursor: BundleCursor,
         entries: &[&SignedEntry],
     ) -> Result<PreparedBundle, String> {
-        let key = ObjectKey::bundle(
+        Self::stage_at(path, owner, None, generation, read_key, cursor, entries)
+    }
+
+    pub fn stage_at(
+        path: &Path,
+        owner: &str,
+        prefix: Option<&str>,
+        generation: &str,
+        read_key: &[u8; 32],
+        cursor: BundleCursor,
+        entries: &[&SignedEntry],
+    ) -> Result<PreparedBundle, String> {
+        let key = super::paths::bundle_key(
             owner,
             &cursor.database.to_hex(),
             generation,
             &cursor.stream.to_hex(),
             cursor.next_bundle_index,
+            prefix,
         )?;
-        if let Some(pending) = Self::resume(path, owner, generation, read_key, cursor)? {
+        if let Some(pending) = Self::resume_at(path, owner, prefix, generation, read_key, cursor)? {
             return Ok(pending);
         }
         let bundle = relay_protocol::encode_segment(entries)?;
@@ -93,6 +106,17 @@ impl PendingBundle {
         read_key: &[u8; 32],
         cursor: BundleCursor,
     ) -> Result<Option<PreparedBundle>, String> {
+        Self::resume_at(path, owner, None, generation, read_key, cursor)
+    }
+
+    pub fn resume_at(
+        path: &Path,
+        owner: &str,
+        prefix: Option<&str>,
+        generation: &str,
+        read_key: &[u8; 32],
+        cursor: BundleCursor,
+    ) -> Result<Option<PreparedBundle>, String> {
         let Some(pending) = Self::load(path)? else {
             return Ok(None);
         };
@@ -103,12 +127,13 @@ impl PendingBundle {
                 .map_err(|_| "direct R2 outbox has an invalid predecessor")?,
             ..cursor
         };
-        let key = ObjectKey::bundle(
+        let key = super::paths::bundle_key(
             owner,
             &cursor.database.to_hex(),
             generation,
             &cursor.stream.to_hex(),
             old.next_bundle_index,
+            prefix,
         )?;
         if pending.object != key.as_str() {
             return Err("direct R2 outbox object path disagrees with its journal".into());
