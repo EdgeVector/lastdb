@@ -10,6 +10,7 @@ use zeroize::Zeroizing;
 
 use super::{enroll, member_driver, DevDriver, DirectRead, DirectWriter};
 use crate::host::{databases::KeySource, owned::ReadKey, Host};
+use crate::log_sync::personal::direct_snapshot::renew::Renewal;
 
 /// The longest wait before the slots are looked at again.
 const IDLE: Duration = Duration::from_secs(10 * 60);
@@ -40,6 +41,13 @@ impl Connection {
             &self.write,
         )
         .await
+    }
+
+    /// Publish a snapshot that a turn cut, while the turns go on.
+    pub(super) async fn publish(&self, host: &Host, renewal: Renewal) {
+        renewal
+            .publish(host, &self.read, &self.write, &self.relay)
+            .await;
     }
 }
 

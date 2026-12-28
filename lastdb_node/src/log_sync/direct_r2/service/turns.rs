@@ -32,6 +32,8 @@ struct Ended {
 }
 
 type Running<'a> = FuturesUnordered<Pin<Box<dyn Future<Output = Ended> + Send + 'a>>>;
+/// Snapshots on their way up. Each yields its database when it is done.
+type Uploads<'a> = FuturesUnordered<Pin<Box<dyn Future<Output = String> + Send + 'a>>>;
 type Billing<'a> = Pin<Box<dyn Future<Output = Option<Duration>> + Send + 'a>>;
 
 pub(super) fn connected(host: &Host, relay: &str) -> bool {
@@ -112,6 +114,7 @@ async fn stopped(stop: &AtomicBool) {
 /// changes only its own next turn.
 async fn work(host: &Host, mut supervisor: DevSupervisor) {
     let mut running = Running::new();
+    let mut uploads = Uploads::new();
     let mut billing: Option<Billing<'_>> = None;
     loop {
         let on = crate::cloud::sync_enabled(&host.home);
@@ -130,7 +133,9 @@ async fn work(host: &Host, mut supervisor: DevSupervisor) {
             HOLD
         };
         tokio::select! {
-            Some(ended) = running.next(), if !running.is_empty() => {
+            Some(id) = uploads.next(), if !uploads.is_empty() => supervisor.wake(&id),
+            Some(mut ended) = running.next(), if !running.is_empty() => {
+                start_upload(host, &supervisor, &mut ended, &uploads);
                 finish(host, &mut supervisor, ended);
                 if billing.is_none() {
                     let relay = supervisor.relay().to_owned();
@@ -198,6 +203,23 @@ fn start_due<'a>(
     }
 }
 
+/// Publish the snapshot that a turn cut. It takes no place among the turns.
+fn start_upload<'a>(
+    host: &'a Host,
+    supervisor: &DevSupervisor,
+    ended: &mut Ended,
+    uploads: &Uploads<'a>,
+) {
+    let Some(renewal) = ended.driver.as_mut().and_then(DevDriver::take_renewal) else {
+        return;
+    };
+    let (connection, id) = (supervisor.connection(), ended.id.clone());
+    uploads.push(Box::pin(async move {
+        connection.publish(host, renewal).await;
+        id
+    }));
+}
+
 async fn turn(host: &Host, connection: Arc<Connection>, start: Start) -> Ended {
     let Start {
         id,
@@ -262,11 +284,13 @@ pub(super) async fn one_round(
     let mut done = BTreeSet::new();
     let mut ran = Vec::new();
     let mut failed = None;
+    let mut uploads = Uploads::new();
     loop {
         start_due(host, supervisor, &mut running, &done);
-        let Some(ended) = running.next().await else {
+        let Some(mut ended) = running.next().await else {
             break;
         };
+        start_upload(host, supervisor, &mut ended, &uploads);
         done.insert(ended.id.clone());
         match &ended.result {
             Err(error) if ended.driver.is_none() => {
@@ -278,6 +302,7 @@ pub(super) async fn one_round(
         }
         finish(host, supervisor, ended);
     }
+    while uploads.next().await.is_some() {}
     failed.map_or(Ok(ran), Err)
 }
 

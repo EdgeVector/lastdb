@@ -7,16 +7,22 @@ use cloud_log_storage::{
     DirectSnapshotManifest, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX,
 };
 use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
-use fold_db::storage::disk_pack::NativeCloudWorkGuard;
+use mutation_log::SnapshotThrough;
 
-use super::{database, direct_snapshot, direct_turn::OwnerProgress, engine, member_streams, Ctx};
+use super::attachment_links::Cut as Links;
+use super::{database, direct_snapshot, direct_turn::OwnerProgress, engine, Ctx, SyncDatabase};
+use super::{snapshot_manifest, snapshot_slot};
 use crate::host::{databases::KeySource, Host};
 
 /// A pinned native cut plus its verified direct-R2 manifest. Dropping it releases the pin.
 pub struct CapturedOwnerSnapshot {
-    cut: DatabaseSnapshot,
-    manifest: DirectSnapshotManifest,
-    _work: NativeCloudWorkGuard,
+    pub(super) cut: DatabaseSnapshot,
+    pub(super) manifest: DirectSnapshotManifest,
+    /// The position of every writer in the cut.
+    pub(super) through: Vec<SnapshotThrough>,
+    /// The record files of the cut. Not `linked` when their bytes are in the cut itself.
+    pub(super) links: Links,
+    pub(super) target: Arc<SyncDatabase>,
 }
 
 impl CapturedOwnerSnapshot {
@@ -47,6 +53,20 @@ pub async fn capture_owner_snapshot(
     pending_upload: &Path,
     revision: u64,
 ) -> Result<Option<CapturedOwnerSnapshot>, String> {
+    let journals = (cursor_journal, pending_upload);
+    capture(host, database_id, roster, journals, revision, false).await
+}
+
+/// As [`capture_owner_snapshot`]. With `links`, the record files stay on the attachment relay
+/// and the cut only names them: this device need not hold their bytes.
+pub(super) async fn capture(
+    host: &Host,
+    database_id: &str,
+    roster: &StreamRegistry,
+    (cursor_journal, pending_upload): (&Path, &Path),
+    revision: u64,
+    links: bool,
+) -> Result<Option<CapturedOwnerSnapshot>, String> {
     let lock = engine::turn_lock(&host.home, database_id);
     let _turn = lock.lock().await;
     if pending_upload
@@ -72,31 +92,39 @@ pub async fn capture_owner_snapshot(
         .ok_or("direct R2 snapshot requires a verified creation")?;
     let ctx = Ctx {
         host,
-        target: Arc::new(super::SyncDatabase::of(host, &database, entry)?),
+        target: Arc::new(SyncDatabase::of(host, &database, entry)?),
     };
-    if !member_streams::members(&ctx).await?.is_empty()
-        || roster.creation_id != ctx.creation_entry_id.to_hex()
+    if roster.creation_id != ctx.creation_entry_id.to_hex()
         || progress.creation_id != roster.creation_id
         || progress.generation != roster.generation
     {
         return Err("direct R2 snapshot scope differs from its verified stream state".into());
     }
     let cursors = snapshot_cursors(roster, &progress)?;
-    let work = NativeCloudWorkGuard::acquire().map_err(|error| error.to_string())?;
-    let Some(cut) = ctx
-        .store
-        .db_ops()
-        .capture_synced_snapshot()
-        .await
-        .map_err(|_| "cannot capture native direct R2 snapshot")?
-    else {
+    // Held for the cut alone. The pinned files need no guard while they go up.
+    let Some(_slot) = snapshot_slot::take(database_id, revision == 1).await else {
+        return Ok(None);
+    };
+    let store = ctx.store.db_ops();
+    let captured = if links {
+        store.capture_synced_snapshot_for_refs().await
+    } else {
+        store.capture_synced_snapshot().await
+    };
+    let Some(cut) = captured.map_err(|_| "cannot capture native direct R2 snapshot")? else {
         return Ok(None);
     };
     let creation_id = progress.creation_id.clone();
     let generation = progress.generation.clone();
     let roster_revision = roster.revision;
-    let (cut, manifest) = tokio::task::spawn_blocking(move || -> Result<_, String> {
-        let files = direct_snapshot::publish::inventory(&cut)?;
+    let (cut, manifest, links) = tokio::task::spawn_blocking(move || -> Result<_, String> {
+        let live = if links { cut.live_file_refs()? } else { None };
+        let (files, linked) = if links {
+            let named = live.as_ref().is_some_and(|files| !files.is_empty());
+            snapshot_manifest::cloud_inventory(&cut, named)?
+        } else {
+            (direct_snapshot::publish::inventory(&cut)?, false)
+        };
         Ok((
             cut,
             DirectSnapshotManifest {
@@ -107,12 +135,13 @@ pub async fn capture_owner_snapshot(
                 files,
                 cursors,
             },
+            Links { linked, live },
         ))
     })
     .await
     .map_err(|_| "native direct R2 snapshot worker stopped")??;
     manifest.validate_capture(roster)?;
-    direct_snapshot::native_positions(
+    let through = direct_snapshot::native_positions(
         &manifest,
         roster,
         ctx.creation_entry.header().signer,
@@ -121,7 +150,9 @@ pub async fn capture_owner_snapshot(
     Ok(Some(CapturedOwnerSnapshot {
         cut,
         manifest,
-        _work: work,
+        through,
+        links,
+        target: ctx.target,
     }))
 }
 

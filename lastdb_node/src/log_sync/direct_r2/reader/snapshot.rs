@@ -1,19 +1,27 @@
 //! Choose, check and adopt the snapshot a reader starts from.
 
+use std::collections::BTreeSet;
+
 use app_identity_crypto::VerifyingKey;
 use cloud_log_storage::{
-    open_object, verify_metadata, DirectSnapshotManifest, ObjectKey, SnapshotCursor, StreamRegistry,
+    decode_bundle, open_object, verify_metadata, DirectSnapshotManifest, ObjectKey, SnapshotCursor,
+    StreamRegistry,
 };
 use fold_db::fold_db_core::FoldDB;
-use mutation_log::{NodeKey, SignedEntry};
+use futures::{stream, StreamExt, TryStreamExt};
+use mutation_log::{DatabaseId, NodeKey, SignedEntry};
 use relay_protocol::MANIFEST_LIMIT;
 
-use super::{start_of, Source};
+use super::{cursor_at, start_of, Source};
+use crate::log_sync::direct_r2::read::LogFile;
 use crate::log_sync::direct_r2::{lookup, Fetch, OwnerProgress};
 use crate::log_sync::personal::cited;
 use crate::log_sync::personal::direct_snapshot::{
     check_roster, native_positions, staged_creation, validate_native, SelectedSnapshot,
 };
+
+/// How many writers [`continued`] checks at once.
+const STREAMS_AT_ONCE: usize = 8;
 
 /// The newest verified snapshot of `database_id` with its writers, or `None` before the
 /// owner published one. The flag says whether the service keeps the navigation objects.
@@ -103,6 +111,53 @@ pub(in crate::log_sync) fn progress(
         generation: roster.generation.clone(),
         streams,
     }
+}
+
+/// The streams of `old` whose next file continues the entry that `old` ends with. This node
+/// applied that file and every later one, so its own position continues that entry too.
+///
+/// # Errors
+/// Refuses a transport failure, a missing file, and one that starts another chain.
+pub(in crate::log_sync) async fn continued(
+    source: &Source<'_>,
+    database: DatabaseId,
+    roster: &StreamRegistry,
+    old: &DirectSnapshotManifest,
+    now: &DirectSnapshotManifest,
+) -> Result<BTreeSet<String>, String> {
+    let advanced = old.cursors.iter().filter(|held| {
+        held.last_entry_id.is_some()
+            && now.cursors.iter().any(|at| {
+                at.stream == held.stream
+                    && at.next_bundle_index.get() > held.next_bundle_index.get()
+            })
+    });
+    let checks: Vec<_> = advanced
+        .map(|held| async move {
+            let row = roster.streams.iter().find(|row| row.stream == held.stream);
+            let row = row.ok_or("direct R2 snapshot names an unregistered stream")?;
+            let cursor = cursor_at(database, row, held)?;
+            let object = ObjectKey::bundle(
+                source.locator,
+                &database.to_hex(),
+                &old.generation,
+                &held.stream,
+                held.next_bundle_index,
+            )?;
+            let limit = relay_protocol::MAX_SEGMENT_BYTES as usize;
+            match source.read.open_file(&object, source.key, limit).await? {
+                LogFile::Found(file) => decode_bundle(&file.bytes, cursor)?,
+                LogFile::Missing | LogFile::Larger => {
+                    return Err("direct R2 has no usable file after its snapshot".to_owned())
+                }
+            };
+            Ok(held.stream.clone())
+        })
+        .collect();
+    stream::iter(checks)
+        .buffer_unordered(STREAMS_AT_ONCE)
+        .try_collect()
+        .await
 }
 
 /// Make a staged store this node's own: check that its content is what the owner signed,

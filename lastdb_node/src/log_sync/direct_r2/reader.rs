@@ -13,7 +13,7 @@ use cloud_log_storage::{
     decode_bundle, BundleCursor, DecodedBundle, RegisteredStream, SnapshotCursor, StreamRegistry,
     FIRST_BUNDLE_INDEX,
 };
-use mutation_log::{EntryId, NodeKey, StreamId};
+use mutation_log::{DatabaseId, EntryId, NodeKey, StreamId};
 
 use super::metrics::{record, Event};
 use super::public::require_public_read;
@@ -78,10 +78,19 @@ pub(in crate::log_sync) fn cursor_of(
     progress: &OwnerProgress,
     stream: &RegisteredStream,
 ) -> Result<BundleCursor, String> {
-    let signer = NodeKey::from_hex(&stream.signer).map_err(|_| "bad direct R2 signer")?;
-    let stream_id = StreamId::from_hex(&stream.stream).map_err(|_| "bad direct R2 stream")?;
     let start = start_of(stream);
     let held = progress.streams.get(&stream.stream).unwrap_or(&start);
+    cursor_at(ctx.database, stream, held)
+}
+
+/// The next file of `stream` after the position `held`.
+fn cursor_at(
+    database: DatabaseId,
+    stream: &RegisteredStream,
+    held: &SnapshotCursor,
+) -> Result<BundleCursor, String> {
+    let signer = NodeKey::from_hex(&stream.signer).map_err(|_| "bad direct R2 signer")?;
+    let stream_id = StreamId::from_hex(&stream.stream).map_err(|_| "bad direct R2 stream")?;
     if held.stream != stream.stream {
         return Err("direct R2 saved cursor names the wrong stream".into());
     }
@@ -90,7 +99,7 @@ pub(in crate::log_sync) fn cursor_of(
         None => EntryId::ZERO,
     };
     Ok(BundleCursor {
-        database: ctx.database,
+        database,
         signer,
         stream: stream_id,
         next_bundle_index: held.next_bundle_index,

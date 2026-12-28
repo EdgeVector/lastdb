@@ -14,15 +14,15 @@ use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
 /// A snapshot of any database is due once this many entries have been applied across all
 /// streams of it since its last snapshot.
-const ENTRIES: u64 = 25_000;
+pub(super) const ENTRIES: u64 = 25_000;
 
 /// The same for a small database, whose last snapshot held at most [`SMALL_BYTES`].
-const SMALL_ENTRIES: u64 = 1_000;
-const SMALL_BYTES: u64 = 16 << 20;
+pub(super) const SMALL_ENTRIES: u64 = 1_000;
+pub(super) const SMALL_BYTES: u64 = 16 << 20;
 /// The shortest time between two snapshots by [`SMALL_ENTRIES`]. The relay keeps the entries after
 /// the older of the two newest snapshots. In a burst of writes, a device that reads along more
 /// slowly must not find them gone.
-const SMALL_PAUSE_MS: u64 = 60 * 60 * 1000;
+pub(super) const SMALL_PAUSE_MS: u64 = 60 * 60 * 1000;
 
 /// `streams` is what the relay listed in this turn.
 pub(super) async fn auto_due(
@@ -57,6 +57,6 @@ fn small_and_rested(ctx: &Ctx<'_>) -> bool {
 }
 
 /// True when a snapshot of the time `at` is old enough for the next one of a small database.
-fn rested(at: u64) -> bool {
+pub(super) fn rested(at: u64) -> bool {
     now_ms().saturating_sub(at) >= SMALL_PAUSE_MS
 }

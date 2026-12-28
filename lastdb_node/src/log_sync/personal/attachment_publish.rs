@@ -9,7 +9,9 @@ use crate::host::cloud_sync::SnapshotState;
 use crate::log_sync::relay::RelayClient;
 use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
 use std::collections::BTreeMap;
-use zeroize::Zeroizing;
+
+mod reader;
+use reader::Reader;
 
 #[derive(Default)]
 pub(super) struct Publication {
@@ -24,7 +26,7 @@ async fn previous(
     client: &RelayClient,
     head: Option<&mutation_log::SnapshotBody>,
     pending: Option<&super::snapshot_pending::Plan>,
-) -> Result<(Vec<Row>, Vec<u8>), String> {
+) -> Result<Index, String> {
     let Some(head) = head else {
         return Ok(Default::default());
     };
@@ -229,6 +231,23 @@ pub(super) async fn prepare(
     let retry = pending
         .map(|p| std::mem::take(&mut p.attachments))
         .unwrap_or_default();
+    prepare_from(ctx, client, cut, head, files, links, (prior, retry)).await
+}
+
+/// The rows of an attachment index, and the sealed bytes that hold them.
+pub(super) type Index = (Vec<Row>, Vec<u8>);
+
+/// As [`prepare`], from the index of the previous snapshot and the one of an attempt that
+/// did not finish.
+pub(super) async fn prepare_from(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    cut: DatabaseSnapshot,
+    head: Option<&mutation_log::SnapshotBody>,
+    files: &mut Vec<FileEntry>,
+    links: super::attachment_links::Cut,
+    (prior, retry): (Index, Index),
+) -> Result<(DatabaseSnapshot, Publication), String> {
     let named = client.uses_named_files();
     let checked = client.snapshot_inventory(&ctx.database_id).await?;
     let mut inventory = Inventory {
@@ -358,43 +377,5 @@ impl Publication {
             return Err("a planned attachment is missing from the paused snapshot".into());
         }
         Ok(cut)
-    }
-}
-
-struct Reader {
-    rx: tokio::sync::mpsc::Receiver<(String, Vec<u8>, Option<Position>)>,
-    task: tokio::task::JoinHandle<Result<DatabaseSnapshot, String>>,
-}
-
-impl Reader {
-    fn start(ctx: &Ctx<'_>, cut: DatabaseSnapshot, named: bool) -> Self {
-        let key = Zeroizing::new(*ctx.sealer.content_key());
-        let (tx, rx) = tokio::sync::mpsc::channel(1);
-        let task = tokio::task::spawn_blocking(move || {
-            let forward = |path: &str, sealed: &[u8], position| {
-                tx.blocking_send((path.to_owned(), sealed.to_vec(), position))
-                    .map_err(|_| "snapshot upload stopped".to_owned())
-            };
-            if named {
-                cut.visit_versioned_file_rows(&key, |path, sealed, stamp| {
-                    let position = stamp.map(|s| Position {
-                        signer: s.signer,
-                        stream: s.stream,
-                        seq: s.seq,
-                    });
-                    forward(path, sealed, position)
-                })?;
-            } else {
-                cut.visit_file_rows(&key, |path, sealed| forward(path, sealed, None))?;
-            }
-            Ok(cut)
-        });
-        Self { rx, task }
-    }
-
-    async fn finish(self) -> Result<DatabaseSnapshot, String> {
-        self.task
-            .await
-            .map_err(|_| "snapshot file inventory stopped")?
     }
 }
