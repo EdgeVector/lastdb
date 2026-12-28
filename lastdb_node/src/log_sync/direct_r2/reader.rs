@@ -18,6 +18,7 @@ use mutation_log::{DatabaseId, EntryId, NodeKey, StreamId};
 use super::metrics::{record, Event};
 use super::public::require_public_read;
 use super::{DirectRead, OwnerProgress};
+use crate::log_sync::personal::direct_turn::hold_position;
 use crate::log_sync::personal::{incoming, Ctx};
 use crate::log_sync::relay::RelayClient;
 
@@ -156,6 +157,7 @@ pub(in crate::log_sync) async fn read_stream(
     journal: Option<&Path>,
 ) -> Result<StreamRead, String> {
     let started = Instant::now();
+    hold_position(ctx, progress, stream, journal).await?;
     let mut at = cursor_of(ctx, progress, stream)?;
     let mut ahead = Ahead::new(*source, generation, at);
     let mut client = None;

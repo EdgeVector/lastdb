@@ -15,9 +15,9 @@ use super::super::metrics::trace;
 use super::super::share::DirectLink;
 use super::super::supervisor::{Connection, DevSupervisor, Start};
 use super::super::{DevDriver, DevStep, TURNS_AT_ONCE};
-use crate::host::cloud_sync::is_payment_refusal;
+use crate::host::cloud_sync::{is_payment_refusal, BlockedUploadStatus};
 use crate::host::Host;
-use crate::log_sync::{personal, wake, Waited};
+use crate::log_sync::{personal, publish_state, wake, Waited};
 
 const HOLD: Duration = Duration::from_secs(600);
 const DISCONNECTED: &str = "Direct R2 paused because the DEV connection changed";
@@ -74,6 +74,14 @@ async fn connect(host: &Host) -> DevSupervisor {
             && crate::cloud::sync_enabled(&host.home)
             && (woken || Instant::now() >= next_connect)
         {
+            // The databases of a home without an account capture nothing. They do after a restart.
+            let uncaptured = host.has_open_uncaptured_owned();
+            if host
+                .cloud_sync
+                .wake_or_restart_if_uncaptured(host, uncaptured)
+            {
+                return std::future::pending().await;
+            }
             match super::super::startup::start_node(host) {
                 Ok(supervisor) => return supervisor,
                 Err(error) => {
@@ -314,7 +322,13 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
         Ok(step) => {
             if let (Some((head, acked)), Some(driver)) = (position, &driver) {
                 let status = &host.cloud_sync;
-                status.record_upload(&id, head, acked, None, None, true);
+                let refused = publish_state::grant_refusal(&id);
+                let oldest = refused.clone().map(|reason| BlockedUploadStatus {
+                    seq: acked.saturating_add(1),
+                    time_ms: None,
+                    reason,
+                });
+                status.record_upload(&id, head, acked, refused, oldest, true);
                 let (tip, blocked) = driver.download_status();
                 let held =
                     blocked.then(|| "Direct R2 replay is waiting at a verified file".to_owned());

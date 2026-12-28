@@ -37,13 +37,22 @@ pub(super) async fn publish_bundle_files(
         .map_err(|(error, _)| error)?
         .ok_or_else(|| "direct R2 attachment spool is empty".to_owned())?;
     covers_prepared(&batch, prepared)?;
+    put_files(ctx, &client, &batch).await
+}
+
+/// Put the attachments of `batch` on the attachment relay, and check that it holds each.
+pub(super) async fn put_files(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    batch: &Batch,
+) -> Result<(), String> {
     let sources =
-        super::super::super::attachment_name::stage(ctx, &batch, client.uses_named_files()).await?;
+        super::super::super::attachment_name::stage(ctx, batch, client.uses_named_files()).await?;
     let files: Vec<UploadFile<'_>> = sources.iter().map(|source| source.upload()).collect();
     // Put twice, as the relay sender does, so a concurrent sweep cannot drop a
     // fresh object before the bundle that names it is durable on R2.
-    send::put_attachment_files(&client, &ctx.database_id, &files).await?;
-    send::put_attachment_files(&client, &ctx.database_id, &files).await?;
+    send::put_attachment_files(client, &ctx.database_id, &files).await?;
+    send::put_attachment_files(client, &ctx.database_id, &files).await?;
     let confirmed: HashSet<String> = sources.iter().filter_map(|s| s.name.clone()).collect();
     for source in &sources {
         if source.name.is_some() {
@@ -53,7 +62,7 @@ pub(super) async fn publish_bundle_files(
         }
     }
     if !sources.is_empty() {
-        super::super::super::attachment_cache::sent(ctx, &batch, &sources, confirmed).await?;
+        super::super::super::attachment_cache::sent(ctx, batch, &sources, confirmed).await?;
     }
     Ok(())
 }

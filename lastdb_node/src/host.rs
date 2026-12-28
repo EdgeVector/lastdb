@@ -100,8 +100,13 @@ pub struct Host {
 
 /// Whether this is a Direct Sync home. Such a home takes an explicit relay URL only when it
 /// is the cloud API of its environment.
+/// Whether `home` holds the marker of Direct Sync.
+fn marked_direct(home: &Path) -> bool {
+    !matches!(home.join(R2_MODE).symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+}
+
 fn direct_mode(home: &Path, signed_restore: bool, relay: Option<&str>) -> Result<bool, String> {
-    let selected = !matches!(home.join(R2_MODE).symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound);
+    let selected = marked_direct(home);
     let foreign = relay.is_some_and(|url| !crate::profile::endpoints::is_own_cloud_api(url));
     if selected && (foreign || signed_restore) {
         return Err("this home requires direct R2 sync".into());
@@ -169,7 +174,7 @@ impl Host {
         // is a restore, which syncs from its first turn.
         let has_relay =
             relay_url_override.is_some() || crate::cloud::relay_base_url(home).is_some();
-        let sent = signed_restore || has_relay || direct_r2;
+        let sent = signed_restore || has_relay || (direct_r2 && cfg!(feature = "embedded"));
         let owned = owned::Tables::open(home, &seed)?;
         // Every database the registry names opens here, with the one open, before anything
         // is served. One that does not open stays in the table with its cause: the node

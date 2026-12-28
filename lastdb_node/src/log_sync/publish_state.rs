@@ -41,6 +41,8 @@ struct Hold {
 #[derive(Default)]
 struct Slot {
     hold: Option<Hold>,
+    /// Why the current grant keeps this database's next Direct Sync file queued.
+    grant_refusal: Option<String>,
     attempt: Option<Attempt>,
     /// `None` until [`note_pending`] has run in this process.
     pending: Option<u64>,
@@ -49,6 +51,21 @@ struct Slot {
 /// Record the pending count. The list reads it.
 pub(crate) fn note_pending(database_id: &str, pending: u64) {
     slots().entry(database_id.to_owned()).or_default().pending = Some(pending);
+}
+
+/// Keep or clear why the current grant holds back the next Direct Sync file.
+pub(crate) fn note_grant_refusal(database_id: &str, reason: Option<String>) {
+    slots()
+        .entry(database_id.to_owned())
+        .or_default()
+        .grant_refusal = reason;
+}
+
+/// The reason [`note_grant_refusal`] keeps.
+pub(crate) fn grant_refusal(database_id: &str) -> Option<String> {
+    slots()
+        .get(database_id)
+        .and_then(|slot| slot.grant_refusal.clone())
 }
 
 /// A relay append that stored the full batch.

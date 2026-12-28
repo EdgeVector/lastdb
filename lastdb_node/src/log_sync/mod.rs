@@ -174,6 +174,9 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
     if host.direct_r2 {
         return direct_r2::flush(host).await;
     }
+    if host.moved_to_direct() {
+        return Err("the home moved to Direct Sync: queued writes go up after the restart".into());
+    }
     let mut clients: std::collections::BTreeMap<String, relay::RelayClient> =
         std::collections::BTreeMap::new();
     let mut any_connected = has_any_relay(host);
@@ -216,14 +219,6 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
         Ok(())
     } else {
         Err(errors.join("; "))
-    }
-}
-
-/// Ready a database this device just created, before anyone can write it. On a direct-R2 home
-/// its first snapshot must exist before the first write.
-pub(crate) async fn prepare_created(host: &crate::host::Host, database_id: &str) {
-    if host.direct_r2 && host.databases.get(database_id).is_some() {
-        Box::pin(direct_r2::stage_before_writes(host, database_id)).await;
     }
 }
 

@@ -348,7 +348,7 @@ async fn finish_opened_store(
     if existing && !restore {
         store
             .db_ops()
-            .begin_first_snapshot()
+            .begin_first_snapshot(super::marked_direct(home))
             .await
             .map_err(|error| {
                 OpenError::Before(format!(

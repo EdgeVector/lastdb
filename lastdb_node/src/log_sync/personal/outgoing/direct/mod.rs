@@ -9,6 +9,9 @@ use fold_db::storage::disk_backup::accepted::UploadPosition;
 
 use super::{commit_head, confirm, next_batch, position, Ctx};
 use crate::log_sync::direct_r2::{DirectWriter, PendingBundle, PreparedBundle};
+use crate::log_sync::personal::shared_send;
+use crate::log_sync::publish_state;
+use crate::log_sync::relay::RelayClient;
 
 /// An isolated owner upload with an explicit file cursor and durable journal.
 pub(in crate::log_sync::personal) struct DirectUpload<'a> {
@@ -23,6 +26,7 @@ pub(in crate::log_sync::personal) struct DirectUpload<'a> {
 
 impl DirectUpload<'_> {
     /// Return the fully confirmed file; persist its next index before retiring its journal.
+    /// `None` when nothing is queued, or the current grant keeps the next file queued.
     pub(in crate::log_sync::personal) async fn publish_next(
         &self,
         ctx: &Ctx<'_>,
@@ -65,6 +69,10 @@ impl DirectUpload<'_> {
         {
             return Err("native head disagrees with the confirmed direct R2 file".into());
         }
+        // A file the spool already retired is up: only its journal is left.
+        if local.seq == before && held_by_grant(ctx, &prepared).await? {
+            return Ok(None);
+        }
         // Attachments stay on B2. Put them through the enrolled relay before the R2 bundle.
         // When local.seq == through, confirm_admitted already retired the spool; the
         // prior attempt put those files before confirming, so do not rebuild from spool.
@@ -84,8 +92,32 @@ impl DirectUpload<'_> {
         if local.seq == before {
             confirm_admitted(ctx, last, before, through).await?;
         }
+        let status = ctx.runtime.accepted_status();
+        let left = status.head.saturating_sub(status.acked);
+        publish_state::note_confirmed(&ctx.database_id, left);
         Ok(Some(prepared))
     }
+}
+
+/// Give each write that waits now its place in the own stream, without a log file: the first
+/// snapshot, cut next, holds it. Its attachments go to the attachment relay.
+pub(in crate::log_sync::personal) async fn number_waiting(
+    ctx: &Ctx<'_>,
+    attachment_relay: &str,
+) -> Result<(), String> {
+    let through = ctx.runtime.accepted_status().head;
+    while position(ctx).await?.spool_through < through {
+        let Some(batch) = next_batch(ctx, &[]).await.map_err(|(error, _)| error)? else {
+            break;
+        };
+        if !batch.files.is_empty() {
+            let client = RelayClient::for_host(ctx.host, attachment_relay)?;
+            attach::put_files(ctx, &client, &batch).await?;
+        }
+        let last = batch.entries.last().ok_or("a batch holds no entry")?;
+        confirm_admitted(ctx, last, batch.after, batch.through).await?;
+    }
+    Ok(())
 }
 
 /// Durable staging inputs for one file.
@@ -94,6 +126,21 @@ pub(in crate::log_sync::personal) struct StageTarget<'a> {
     pub(in crate::log_sync::personal) owner: &'a str,
     pub(in crate::log_sync::personal) generation: &'a str,
     pub(in crate::log_sync::personal) read_key: &'a [u8; 32],
+}
+
+/// Keep the file queued when the current grant does not admit its entries, and report why.
+/// The relay sender holds the same entries. The turn goes on to read the other writers.
+async fn held_by_grant(ctx: &Ctx<'_>, prepared: &PreparedBundle) -> Result<bool, String> {
+    let reason = shared_send::refusal(ctx, &prepared.decoded.entries).await?;
+    let held = reason.is_some();
+    if let Some(reason) = &reason {
+        let status = ctx.runtime.accepted_status();
+        let pending = status.head.saturating_sub(status.acked);
+        publish_state::note_pending(&ctx.database_id, pending);
+        publish_state::note_failure(&ctx.database_id, reason);
+    }
+    publish_state::note_grant_refusal(&ctx.database_id, reason);
+    Ok(held)
 }
 
 // One staging path for the live DEV writer and the offline fixture. No confirmation here.

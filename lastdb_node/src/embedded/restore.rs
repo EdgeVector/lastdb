@@ -31,13 +31,15 @@ pub fn restore_from_recovery_phrase(
     }
     let relay_url = crate::cloud::validate_relay_url(relay_url)?;
     let seed = Zeroizing::new(crate::cloud::seed_from_phrase(&phrase)?);
-    if database_ids.is_empty()
-        && super::enrollment::cloud_environment(Some(&relay_url))
-            == Some(crate::profile::endpoints::Environment::Dev)
-    {
+    let named = super::enrollment::cloud_environment(Some(&relay_url));
+    if let Some(environment) = named.filter(|_| database_ids.is_empty()) {
         use crate::log_sync::direct_r2::{auto, require_environment};
-        auto::prepare_restore_environment(destination, true);
-        if require_environment() == Ok(crate::profile::endpoints::Environment::Dev) {
+        if environment == crate::profile::endpoints::Environment::Dev {
+            auto::prepare_restore_environment(destination, true);
+        } else {
+            crate::profile::endpoints::set_home_environment(environment);
+        }
+        if require_environment() == Ok(environment) {
             let rt = runtime()?;
             let probe = seed.clone();
             let found = run_on_worker(

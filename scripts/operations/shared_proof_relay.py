@@ -144,9 +144,22 @@ def enroll_publisher(publisher, environment="dev", *, direct=False):
     where = ["--dev"] if environment == "dev" else ["--env", environment]
     result = cli(publisher, "cloud", "connect", *where, "--json")
     require(result.get("credentials_saved") is True, f"publisher {environment.upper()} enrollment failed")
+    if direct and publisher.node.process is not None:
+        wait_for_capture(publisher)
     return result
 
 
+def wait_for_capture(publisher):
+    """A daemon that ran without an account restarts in place, then captures its writes."""
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        try:
+            if publisher.node.call("/api/v2/status")[0]["status"]["cloud_sync"]["captures_accepted"]:
+                return
+        except Exception:  # noqa: BLE001 the socket is away during the restart
+            pass
+        time.sleep(0.2)
+    raise RuntimeError(f"{publisher.name}: writes are not captured after enrollment")
 
 @contextmanager
 def pending_owner_request(new, restored, new_ids, selected, url, report):

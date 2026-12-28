@@ -135,14 +135,16 @@ milestone separate and changes no installed service.
 
 A running DEV feature exists in addition to the one-shot command.
 Every build holds Direct Sync and selects it on a fresh DEV home
-(no `--sync-mode r2` opt-in). Existing classic-relay homes and PROD stay
-unchanged. `--sync-mode r2` resumes a marked home. Use normal DEV enrollment, signed v5 creation and
+(no `--sync-mode r2` opt-in). An enrolled classic-relay home moves to Direct
+Sync by itself when its environment has a read origin: each node publishes a
+fresh snapshot of its local databases and keeps the relay copy unchanged
+(owner decision, 2026-12-27). `--sync-mode r2` resumes a marked home. Use normal DEV enrollment, signed v5 creation and
 per-object admission. Only the service publishes the discovery files.
 Clients publish signed, encrypted facts and verify them on read. Release
 builds hold Direct Sync so that one release can use either cloud storage
-(owner decision, 2026-12-27). Production has no read origin, so no production
-home selects it. Turning it on there, real homes and migration of classic homes
-stay outside this work. PR builds stay offline.
+(owner decision, 2026-12-27). Production has a read origin too, so a production
+home moves when it installs a release that names it (owner approval,
+2026-12-27). A moved home cannot run an older release. PR builds stay offline.
 
 ### Scoped extension: live DEV Direct Sync proof (Wave 4)
 

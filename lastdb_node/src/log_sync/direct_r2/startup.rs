@@ -76,19 +76,20 @@ pub(super) fn prepare_environment(home: &Path, dev_relay: bool) {
 /// origin and the relay all belong to it.
 ///
 /// # Errors
-/// No environment is selected, the selections differ, a relay override is set, or the
+/// The selections of an environment differ, a relay override is set, or the
 /// environment has no read origin.
 pub fn require_environment() -> Result<Environment, String> {
-    let environment = Environment::from_env_or_pinned()
-        .filter(|selected| {
-            ["LASTDB_ENV", "LASTDB_CLOUD_ENV"].iter().all(|name| {
-                std::env::var_os(name).is_none_or(|value| {
-                    let value = value.to_str().map(str::trim);
-                    value.and_then(|s| Environment::try_from_str(s).ok()) == Some(*selected)
-                })
-            })
+    // A normal install names no environment: that is PROD, as for every other endpoint.
+    let environment = Environment::from_env_or_prod();
+    let agree = ["LASTDB_ENV", "LASTDB_CLOUD_ENV"].iter().all(|name| {
+        std::env::var_os(name).is_none_or(|value| {
+            let value = value.to_str().map(str::trim);
+            value.and_then(|s| Environment::try_from_str(s).ok()) == Some(environment)
         })
-        .ok_or("Direct Sync needs one selected environment")?;
+    });
+    if !agree {
+        return Err("Direct Sync needs one selected environment".into());
+    }
     if [
         "LASTDB_RELAY_URL",
         "LASTDB_PROD_RELAY_URL",
@@ -189,6 +190,53 @@ pub(super) fn connection_url(host: &Host) -> Result<&'static str, String> {
     validate_connection(&host.home, &seed)
 }
 
+/// The files a home of Direct Sync keeps at its root for its default database.
+const JOURNALS: [&str; 7] = [
+    "direct-r2-progress.json",
+    "direct-r2-genesis.json",
+    "direct-r2-ready.json",
+    "direct-r2-bundle.json",
+    "direct-r2-metadata.json",
+    "direct-r2-registration.json",
+    "direct-r2-progress.json.navigation",
+];
+
+fn present(path: &Path) -> bool {
+    !matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Whether the environment offers Direct Sync to this relay home, so that it moves. It holds
+/// what the next start checks, so a home that writes the marker also starts. An embedded node
+/// cannot restart in place and does not move.
+pub(crate) fn move_offered(host: &Host) -> bool {
+    !cfg!(any(feature = "embedded", target_os = "ios"))
+        && !host.direct_r2
+        && !present(&host.home.join(R2_MODE))
+        && movable(host).is_ok()
+}
+
+fn movable(host: &Host) -> Result<(), String> {
+    let home = host.home.as_path();
+    connection(home)?;
+    let dir = home.symlink_metadata().map_err(|_| "missing home")?;
+    if !dir.is_dir() || dir.mode() & 0o077 != 0 || !home.is_absolute() {
+        return Err("Direct Sync needs a private absolute home".into());
+    }
+    if database_id(home)? != host.owned.default_id()
+        || JOURNALS.iter().any(|file| present(&home.join(file)))
+    {
+        return Err("this home cannot move to Direct Sync".into());
+    }
+    let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
+    validate_connection(home, &seed).map(drop)
+}
+
+/// Write the transport marker of a relay home. This one atomic write is the move.
+pub(crate) fn commit_move(host: &Host) -> Result<(), String> {
+    movable(host)?;
+    mark(&host.home, host.owned.default_id())
+}
+
 /// Mark a fresh enrolled DEV home for direct R2, or validate an existing mark.
 ///
 /// Automatic daemon start and embedded open call this for unmarked homes.
@@ -214,18 +262,8 @@ pub fn select_home(home: &Path) -> Result<(), String> {
             return Err("direct R2 enrollment differs from this owner".into());
         }
     } else {
-        for file in [
-            DATABASES_DIR,
-            "direct-r2-progress.json",
-            "direct-r2-genesis.json",
-            "direct-r2-ready.json",
-            "direct-r2-bundle.json",
-            "direct-r2-metadata.json",
-            "direct-r2-registration.json",
-            "direct-r2-progress.json.navigation",
-        ] {
-            if !matches!(home.join(file).symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound)
-            {
+        for file in std::iter::once(DATABASES_DIR).chain(JOURNALS) {
+            if present(&home.join(file)) {
                 return Err("cannot convert an existing home to direct R2".into());
             }
         }
@@ -245,6 +283,15 @@ pub(super) fn start_node(host: &Host) -> Result<DevSupervisor, String> {
     service::prepare(host, connection(&host.home)?, None)
 }
 
+/// Whether the storage holds the first snapshot of every database this node owns. The writes
+/// that a first snapshot holds count as sent before it is up.
+pub(crate) fn all_published(host: &Host) -> bool {
+    let personal = host.owned.default_id();
+    super::supervisor::owned_ids(host)
+        .iter()
+        .all(|id| super::paths::ready(&host.home, id, personal).is_file())
+}
+
 pub(in crate::log_sync) async fn flush(host: &Host) -> Result<(), String> {
     if super::auto::unenrolled(&host.home) {
         // Local writes are durable and remain queued until the owner enrolls.
@@ -257,7 +304,9 @@ pub(in crate::log_sync) async fn flush(host: &Host) -> Result<(), String> {
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
         loop {
             let status = store.db_ops().native_runtime().accepted_status();
+            // Writes count as sent only once the first snapshot, which may hold them, is up.
             if status.acked == status.head
+                && all_published(host)
                 && matches!(host.home.join("direct-r2-bundle.json").symlink_metadata(),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound)
             {

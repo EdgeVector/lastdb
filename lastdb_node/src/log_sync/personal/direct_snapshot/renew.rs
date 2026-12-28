@@ -26,7 +26,7 @@ use crate::log_sync::personal::{
 };
 use crate::log_sync::relay::RelayClient;
 
-mod upload;
+pub(super) mod upload;
 
 /// A snapshot is due once this many log files follow the last one. A device that starts from it
 /// asks for each of them.
@@ -37,7 +37,7 @@ const PAUSE: Duration = Duration::from_secs(10 * 60);
 const AGAIN: Duration = Duration::from_secs(30);
 
 /// One snapshot of the process at a time: it holds the files of its cut on disk.
-static ONE: Semaphore = Semaphore::const_new(1);
+pub(super) static ONE: Semaphore = Semaphore::const_new(1);
 
 /// What a turn knows about its database.
 pub(in crate::log_sync) struct Turn<'a> {
@@ -251,7 +251,8 @@ impl Renewal {
             read,
             write,
             relay,
-            last: &last,
+            last: Some(&last),
+            first: None,
             roster: &roster,
             taken_at_ms,
             started,

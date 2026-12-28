@@ -29,6 +29,36 @@ pub(super) async fn authorize_segments(
     Ok(())
 }
 
+/// Why the current grant keeps `entries` queued, or `None` when it admits them. The owner
+/// is always admitted.
+pub(super) async fn refusal(
+    ctx: &Ctx<'_>,
+    entries: &[SignedEntry],
+) -> Result<Option<String>, String> {
+    if ctx.may(Operation::DepositSegment) {
+        return Ok(None);
+    }
+    match authorize_segments(ctx, entries).await {
+        Ok(()) => return Ok(None),
+        Err(error) if error != GRANT_REFUSED => return Err(error),
+        Err(_) => {}
+    }
+    let book = cited::grant_book(&ctx.store).await?;
+    if ctx.admits(&book, Operation::WriteDirect) || ctx.admits(&book, Operation::Propose) {
+        return Ok(Some(GRANT_REFUSED.into()));
+    }
+    let status = ctx.runtime.accepted_status();
+    let pending = status.head.saturating_sub(status.acked);
+    let (one, many, roles) = ("entry", "entries", "write or submit");
+    Ok(Some(cannot_deposit(
+        pending,
+        status.acked + 1,
+        one,
+        many,
+        roles,
+    )))
+}
+
 /// Send the signed entries of the replica, and keep its publish report.
 pub(super) async fn member(
     ctx: &Ctx<'_>,

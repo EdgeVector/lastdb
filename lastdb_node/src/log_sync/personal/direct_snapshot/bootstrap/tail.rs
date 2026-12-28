@@ -10,6 +10,7 @@ use super::{restore_dev_base, DevRestorePermit, DevRestoredBase};
 use crate::host::Host;
 use crate::log_sync::direct_r2::reader::{self, Source, Until};
 use crate::log_sync::direct_r2::{DirectRead, OwnerProgress};
+use crate::log_sync::personal::direct_turn::hold_position;
 use crate::log_sync::personal::{restore, Ctx, SyncDatabase};
 
 const MAX_FILES: u64 = 64;
@@ -70,6 +71,10 @@ pub(super) async fn replay(
     seed: &[u8; 32],
 ) -> Result<Counts, String> {
     let ctx = context(host, base).await?;
+    // A writer that registered after the snapshot has no cursor in it.
+    for stream in &base.roster.streams {
+        hold_position(&ctx, &mut base.progress, stream, None).await?;
+    }
     if base.roster.streams.is_empty()
         || base.progress.streams.len() != base.roster.streams.len()
         || base.progress.streams.contains_key(&ctx.device_hex)

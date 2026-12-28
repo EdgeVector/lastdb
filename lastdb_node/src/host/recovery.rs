@@ -232,6 +232,15 @@ impl super::Host {
             .or_else(|| crate::cloud::relay_base_url(&self.home))
     }
 
+    /// Whether a database that opens now captures its writes. A daemon without an account sends
+    /// nothing, so it keeps no spool; it restarts when it connects. An embedded node does not
+    /// restart on connect, so in Direct Sync it captures from its first write.
+    pub(crate) fn sends_spool(&self) -> bool {
+        let connected = || crate::cloud::relay_base_url(&self.home).is_some();
+        self.relay_base_url().is_some()
+            || (self.direct_r2 && (cfg!(feature = "embedded") || connected()))
+    }
+
     /// True when this host targets a local loopback development relay via its own override
     /// or `LASTDB_DEV_LOCAL_RELAY=1`.
     #[must_use]

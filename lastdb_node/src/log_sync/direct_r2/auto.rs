@@ -1,10 +1,9 @@
-//! Automatic Direct Sync selection for a fresh DEV home, before its first database opens.
+//! Automatic Direct Sync selection for a fresh home, before its first database opens.
 use std::path::Path;
 
 use futures::StreamExt;
 
 use crate::host::{Host, R2_MODE};
-use crate::profile::endpoints::Environment;
 
 pub(super) fn absent(path: &Path) -> bool {
     matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
@@ -59,10 +58,13 @@ fn fresh_log_sync(path: &Path) -> bool {
 /// Whether this build and environment automatically select Direct Sync for this home.
 #[must_use]
 pub fn eligible(home: &Path) -> bool {
-    // Only DEV selects Direct Sync by itself. A plain-HTTP DEV API is a local relay.
-    let api = crate::profile::endpoints::cloud_api_url_for(Environment::Dev);
-    if super::require_environment() != Ok(Environment::Dev)
-        || !(api.is_empty() || api.starts_with("https://"))
+    // The selected environment offers Direct Sync by having a read origin. A plain-HTTP API
+    // is a local relay.
+    let Ok(environment) = super::require_environment() else {
+        return false;
+    };
+    let api = crate::profile::endpoints::cloud_api_url_for(environment);
+    if !(api.is_empty() || api.starts_with("https://"))
         || !absent(&home.join(R2_MODE))
         || !fresh(home)
     {
@@ -72,7 +74,7 @@ pub fn eligible(home: &Path) -> bool {
         Ok(None) => true,
         Ok(Some(saved)) => {
             crate::profile::endpoints::environment_for_cloud_api_url(&saved.api_url)
-                == Some(Environment::Dev)
+                == Some(environment)
         }
         Err(_) => false,
     }
@@ -97,18 +99,6 @@ pub fn enable(home: &Path, seed: Option<&[u8; 32]>) -> Result<bool, String> {
 /// True while a Direct Sync home has no cloud credentials at all.
 pub(crate) fn unenrolled(home: &Path) -> bool {
     absent(&home.join(crate::cloud::CLOUD_CREDENTIALS_FILE))
-}
-
-/// Stage the first snapshot of every owned database that has none, with no network.
-/// Call it before the home serves writes. One that fails keeps its reason for its first turn.
-pub async fn prepare_first_snapshots(host: &Host) {
-    if host.direct_r2 {
-        let ids = super::supervisor::owned_ids(host);
-        let staged = ids
-            .iter()
-            .map(|id| Box::pin(super::stage_before_writes(host, id)));
-        futures::future::join_all(staged).await;
-    }
 }
 
 /// Select the DEV environment of a signed DEV-only build for a marked home.

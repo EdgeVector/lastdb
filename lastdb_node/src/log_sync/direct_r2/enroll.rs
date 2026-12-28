@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use app_identity_crypto::{hex_lower, SigningKey};
-use cloud_log_storage::{OwnedDatabase, RegisteredStream, StreamRegistry};
+use cloud_log_storage::{OwnedDatabase, RegisteredStream};
 use mutation_log::{DatabaseId, SignedEntry};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -13,6 +13,7 @@ use super::{
     DirectWriter, OwnerProgress,
 };
 use crate::host::{cloud_sync::SnapshotState, databases::KeySource, Host};
+use crate::log_sync::personal::direct_snapshot::owner::First;
 use crate::log_sync::{personal, relay::RelayClient};
 
 fn exists(path: &Path) -> Result<bool, String> {
@@ -33,11 +34,10 @@ pub(super) async fn local_owner(
         .ok_or("missing direct R2 database")?
         .map_err(|_| "unavailable direct R2 database")?;
     if !host.databases.is_serving(&db)
-        || db.is_shared()
         || !matches!(db.keys, KeySource::SeedAndId)
         || !db.store.db_ops().native_runtime().captures_accepted()
     {
-        return Err("direct R2 requires a captured, unshared owner database".into());
+        return Err("direct R2 requires a captured database of this owner".into());
     }
     let author = crate::database_author::of(&host.home, id).ok_or("missing local author")?;
     let identity = author.identity();
@@ -135,76 +135,6 @@ fn navigation_path(cursor: &Path) -> PathBuf {
     PathBuf::from(format!("{}.navigation", cursor.display()))
 }
 
-fn first_roster(progress: &OwnerProgress, writer_row: &RegisteredStream) -> StreamRegistry {
-    StreamRegistry {
-        creation_id: progress.creation_id.clone(),
-        generation: progress.generation.clone(),
-        revision: 1,
-        streams: vec![writer_row.clone()],
-    }
-}
-
-/// Stage the first snapshot of an owned database that never enrolled, with no network.
-///
-/// The first snapshot holds no local write, and a write is sent only after enrollment. So the
-/// cut must exist before the first write: afterwards neither could happen. Enrollment then
-/// publishes the staged journal, and the writes follow it as bundles.
-///
-/// Creation and the sync task can both get here for one new database. The lock makes them
-/// agree on one generation: the second one finds the journal of the first.
-async fn stage_first(host: &Host, id: &str) -> Result<(), String> {
-    static STAGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _staging = STAGING.lock().await;
-    let personal = host.owned.default_id();
-    paths::ensure_dir(&host.home, id, personal)?;
-    let paths = paths::journals(&host.home, id, personal);
-    let journal = paths::genesis(&host.home, id, personal);
-    for started in [
-        &journal,
-        &paths::ready(&host.home, id, personal),
-        &paths::registration(&host.home, id, personal),
-        &navigation_path(&paths.cursor_file),
-        &paths.bundle_journal,
-        &paths.metadata_journal,
-    ] {
-        if exists(started)? {
-            return Ok(());
-        }
-    }
-    let (creation, writer_row) = local_owner(host, id).await?;
-    let progress = progress(&paths, creation.id().to_hex(), true)?;
-    if !progress.streams.is_empty() {
-        // A restored database continues from the snapshot it came from.
-        return Ok(());
-    }
-    let roster = first_roster(&progress, &writer_row);
-    personal::direct_snapshot::owner::stage(host, id, &roster, &paths, &journal)
-        .await
-        .map(drop)
-}
-
-/// Stage the first snapshot before the caller can write. Another database can hold the one
-/// native snapshot slot for a moment, so a refusal is tried again while nothing is written.
-/// A failure leaves the database usable on this device, and its enrollment reports the reason.
-pub(crate) async fn stage_before_writes(host: &Host, id: &str) {
-    const TRIES: u32 = 50;
-    for attempt in 1..=TRIES {
-        let Err(error) = stage_first(host, id).await else {
-            return;
-        };
-        let written = host.databases.get(id).is_none_or(|database| {
-            let status = database.store.db_ops().native_runtime().accepted_status();
-            status.head != status.acked
-        });
-        if written || attempt == TRIES {
-            super::metrics::trace::failure("first snapshot", &error);
-            tracing::warn!(target: "lastdbd::log_sync", %error, "the first direct R2 snapshot was not staged");
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-}
-
 /// Enroll one owned database and return its driver.
 pub(super) async fn one(
     host: &Host,
@@ -224,7 +154,6 @@ pub(super) async fn one(
     if exists(&paths.metadata_journal)? {
         return Err("direct R2 node refuses a pending legacy metadata upload".into());
     }
-    stage_first(host, id).await?;
     let can_start = !exists(&marker)?
         && !exists(&journal)?
         && !exists(&registration)?
@@ -246,25 +175,33 @@ pub(super) async fn one(
     .map_err(|_| "cannot bind direct R2 enrollment")?;
     let tag = hex_lower(&Sha256::digest(encoded));
     let enrolled = ready(&marker, &tag)?;
-    let restored = !progress.streams.is_empty();
+    // A restored database starts with the cursors of other writers, never with its own.
+    let restored =
+        !progress.streams.is_empty() && !progress.streams.contains_key(&writer_row.stream);
     let owned = OwnedDatabase {
         database_id: id.to_owned(),
         creation_id: progress.creation_id.clone(),
     };
     if !enrolled {
-        publish_baseline(Baseline {
-            host,
-            id,
-            paths: &paths,
-            journal: &journal,
-            progress: &progress,
-            writer_row: &writer_row,
-            restored,
-            owned: &owned,
-            read,
-            write,
-        })
-        .await?;
+        if exists(&paths.bundle_journal)? || (restored && exists(&journal)?) {
+            return Err("incomplete direct R2 enrollment with outstanding work".into());
+        }
+        if !restored {
+            let first = First {
+                host,
+                id,
+                read,
+                write,
+                relay,
+                paths: &paths,
+                journal: &journal,
+                registration: &registration,
+                progress: &progress,
+                writer: &writer_row,
+            };
+            first.publish().await?.persist(&paths.cursor_file)?;
+            inventory::ensure_listed(host, read, write, &owned).await?;
+        }
     }
     let mut driver = DevDriver::open(DevDriverConfig {
         database_id: id.to_owned(),
@@ -293,51 +230,13 @@ pub(super) async fn one(
     Ok(driver)
 }
 
-struct Baseline<'a> {
-    host: &'a Host,
-    id: &'a str,
-    paths: &'a DevPaths,
-    journal: &'a Path,
-    progress: &'a OwnerProgress,
-    writer_row: &'a RegisteredStream,
-    restored: bool,
-    owned: &'a OwnedDatabase,
-    read: &'a DirectRead,
-    write: &'a DirectWriter,
-}
-
-async fn publish_baseline(base: Baseline<'_>) -> Result<(), String> {
-    if exists(&base.paths.bundle_journal)? || (base.restored && exists(base.journal)?) {
-        return Err("incomplete direct R2 enrollment with outstanding work".into());
-    }
-    if base.restored {
-        if base.progress.streams.contains_key(&base.writer_row.stream) {
-            return Err("restored direct R2 owner reused a writer stream".into());
-        }
-        return Ok(());
-    }
-    let roster = first_roster(base.progress, base.writer_row);
-    let staged = personal::direct_snapshot::owner::stage(
-        base.host,
-        base.id,
-        &roster,
-        base.paths,
-        base.journal,
-    )
-    .await?;
-    staged.publish(base.write, base.read).await?;
-    inventory::ensure_listed(base.host, base.read, base.write, base.owned).await?;
-    Ok(())
-}
-
 fn mark_snapshot(host: &Host, id: &str, initial: bool, registered: bool) -> Result<(), String> {
-    if initial == registered {
-        return Ok(());
-    }
     let state = if initial {
         SnapshotState::Published
-    } else {
+    } else if registered {
         SnapshotState::Installed
+    } else {
+        return Ok(());
     };
     host.cloud_sync.mark_snapshot(id, state, None);
     Ok(())
