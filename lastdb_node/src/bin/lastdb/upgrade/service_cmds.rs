@@ -69,17 +69,29 @@ fn installer_dir() -> Result<PathBuf, String> {
     }
 }
 
+fn find_release(
+    paths: &Paths,
+    env: Environment,
+    channel: &str,
+    version: &str,
+) -> Option<super::list::Release> {
+    if let Some(release) = cached_list(paths, env, channel)
+        .and_then(|list| list.releases.into_iter().find(|r| r.version == version))
+    {
+        return Some(release);
+    }
+    load_list(paths, env, channel)
+        .ok()
+        .and_then(|list| list.releases.into_iter().find(|r| r.version == version))
+}
+
 /// Keep the list entry of an installed pair when a verified list names exactly these
 /// binaries. A pair that is not in a list stays without a record.
 fn attach_release_record(paths: &Paths, staged: &Staged, env: Environment, channel: &str) {
-    let list = cached_list(paths, env, channel).or_else(|| load_list(paths, env, channel).ok());
-    let Some(list) = list else {
+    let Some(release) = find_release(paths, env, channel, &staged.version) else {
         return;
     };
-    let Some(release) = list.releases.iter().find(|r| r.version == staged.version) else {
-        return;
-    };
-    if let Err(e) = stage::attach_release(&staged.dir, release) {
+    if let Err(e) = stage::attach_release(&staged.dir, &release) {
         note(&format!(
             "no release record kept for {}: {e}",
             staged.version
@@ -156,7 +168,7 @@ pub(super) fn install_update_check(home: &Path) -> Result<(), String> {
 
 pub(super) fn install(paths: &Paths) -> Result<Outcome, String> {
     let home = &paths.home;
-    let (mut cfg, _) = Config::load(paths)?;
+    let (mut cfg, configured) = Config::load(paths)?;
     let label = cfg
         .service_label
         .clone()
@@ -189,7 +201,11 @@ pub(super) fn install(paths: &Paths) -> Result<Outcome, String> {
         Ok(staged) => staged,
         Err(e) => return Ok(map_stage(&e)),
     };
-    attach_release_record(paths, &staged, env, &cfg.channel);
+    let version_channel = super::list::channel_for_version(&staged.version);
+    if !configured {
+        cfg.channel = version_channel.to_owned();
+    }
+    attach_release_record(paths, &staged, env, version_channel);
     atomic_symlink(
         &paths.current(),
         &PathBuf::from("programs").join(&staged.version),

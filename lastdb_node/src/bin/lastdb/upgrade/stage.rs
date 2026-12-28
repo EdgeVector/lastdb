@@ -171,6 +171,9 @@ pub(super) fn stage_release(
         // An earlier install of this version: keep it only if it is exactly the entry.
         check_binaries(&target, release)?;
         check_home_format(&target, home)?;
+        if !target.join(disk_format::layout::UPGRADE_RELEASE_FILE).exists() {
+            attach_release(&target, release).map_err(StageError::Refused)?;
+        }
         return Ok(Staged {
             version: version.to_owned(),
             dir: target,
@@ -272,9 +275,8 @@ pub(super) fn attach_release(dir: &Path, release: &Release) -> Result<(), String
     if path.exists() {
         return Ok(());
     }
-    fs::write(&path, entry).map_err(|e| format!("cannot write release.json: {e}"))?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o444))
-        .map_err(|e| format!("cannot set mode on release.json: {e}"))
+    super::state::atomic_write(&path, &entry, 0o444)
+        .map_err(|e| format!("cannot write release.json: {e}"))
 }
 
 /// The release record of a program folder, if it has one.
