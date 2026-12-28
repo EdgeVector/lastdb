@@ -67,7 +67,9 @@ pub(super) fn prepare_environment(home: &Path, dev_relay: bool) {
         }
         Err(_) => false,
     };
-    if dev_credentials && (marked || super::auto::fresh(home)) {
+    // An embedded node that names the DEV relay selects DEV for the home it already has
+    // too, as one that names the PROD relay does: that home can then move.
+    if dev_credentials && (dev_relay || marked || super::auto::fresh(home)) {
         let _ = crate::profile::endpoints::set_home_environment(Environment::Dev);
     }
 }
