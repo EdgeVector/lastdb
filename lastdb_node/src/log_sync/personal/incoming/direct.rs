@@ -1,24 +1,28 @@
-//! Apply a verified direct-R2 file through the existing atomic mutation path.
+//! Apply verified direct-R2 files through the existing atomic mutation path.
 
 use cloud_log_storage::{BundleCursor, DecodedBundle};
 
+use super::merge::{apply_batch, batchable};
 use super::{apply_entry, Applied, Cursor};
 use crate::log_sync::personal::Ctx;
 use crate::log_sync::relay::RelayClient;
 use crate::log_sync::stream_reader::StreamReader;
 
-/// Apply only the suffix not already committed in the native store.
-/// A blocked entry leaves the physical file cursor where it was.
+/// Apply consecutive files of one writer, and return how many of them are now in the native store
+/// completely. Only the suffix that is not committed yet is applied. A blocked entry ends the
+/// run: its file and the later ones are not counted.
 ///
 /// `client` is the enrolled DEV relay used for B2 attachment traffic. Direct
 /// homes keep [`crate::host::Host::relay_base_url`] at `None`, so callers pass
 /// the explicit attachment relay URL rather than discovering it from the host.
-pub(in crate::log_sync) async fn apply_direct_bundle(
+pub(in crate::log_sync) async fn apply_direct_files(
     ctx: &Ctx<'_>,
     client: &RelayClient,
-    bundle: &DecodedBundle,
-) -> Result<Option<BundleCursor>, String> {
-    let first = bundle.entries.first().ok_or("direct R2 bundle is empty")?;
+    files: Vec<DecodedBundle>,
+) -> Result<usize, String> {
+    let ends: Vec<BundleCursor> = files.iter().map(DecodedBundle::next).collect();
+    let entries: Vec<_> = files.into_iter().flat_map(|file| file.entries).collect();
+    let first = entries.first().ok_or("direct R2 bundle is empty")?;
     let header = first.header();
     let writer = header.signer.to_hex();
     let stream = header.stream.to_hex();
@@ -35,13 +39,18 @@ pub(in crate::log_sync) async fn apply_direct_bundle(
         .pop()
         .flatten();
     if head.as_ref().is_some_and(|head| head.paused) {
-        return Ok(None);
+        return Ok(0);
     }
     let held = head.as_ref().map_or(0, |head| head.seq);
     let before = header
         .seq
         .checked_sub(1)
         .ok_or("zero direct R2 mutation sequence")?;
+    // One commit can hold several files, and the node can stop before it saves the file cursor.
+    // The file that ends at the native head, or holds it, is checked against its hash below.
+    if entries.last().is_some_and(|last| last.header().seq < held) {
+        return Ok(ends.len());
+    }
     let skip = if held == before {
         if head
             .as_ref()
@@ -51,8 +60,7 @@ pub(in crate::log_sync) async fn apply_direct_bundle(
         }
         0
     } else {
-        let (at, entry) = bundle
-            .entries
+        let (at, entry) = entries
             .iter()
             .enumerate()
             .find(|(_, entry)| entry.header().seq == held)
@@ -77,20 +85,41 @@ pub(in crate::log_sync) async fn apply_direct_bundle(
         paused_earlier: true,
         ..Applied::default()
     };
-    for entry in &bundle.entries[skip..] {
+    let mut at = skip;
+    while let Some(entry) = entries.get(at) {
+        let rest = entries[at..].iter().take(relay_protocol::MAX_BATCH);
+        let run = rest.take_while(|entry| batchable(ctx, entry)).count();
+        if run > 1 {
+            let batch = &entries[at..at + run];
+            let count = apply_batch(ctx, &mut cursor, batch, &mut applied).await?;
+            if count > 0 {
+                at += count;
+                continue;
+            }
+        }
         if !apply_entry(ctx, Some(client), &mut cursor, entry, &mut applied).await?
             || cursor.head.as_ref().is_some_and(|head| head.paused)
             || !applied.held.is_empty()
         {
-            return Ok(None);
+            break;
         }
+        at += 1;
     }
-    let next = bundle.next();
-    if !cursor.head.as_ref().is_some_and(|head| {
-        head.seq.checked_add(1) == Some(next.next_mutation_seq)
-            && head.hash == next.previous.to_hex()
-    }) {
-        return Err("native store did not confirm the complete direct R2 bundle".into());
+    let through = cursor.head.as_ref().map_or(0, |head| head.seq);
+    let complete = ends
+        .iter()
+        .take_while(|end| end.next_mutation_seq <= through.saturating_add(1))
+        .count();
+    if at == entries.len()
+        && !ends.last().is_some_and(|end| {
+            end.next_mutation_seq == through.saturating_add(1)
+                && cursor
+                    .head
+                    .as_ref()
+                    .is_some_and(|head| head.hash == end.previous.to_hex())
+        })
+    {
+        return Err("native store did not confirm the complete direct R2 files".into());
     }
-    Ok(Some(next))
+    Ok(complete)
 }

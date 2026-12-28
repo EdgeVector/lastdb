@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use cloud_log_storage::{decode_bundle, open_object, BundleCursor, DecodedBundle, ObjectKey};
+use cloud_log_storage::{open_object, ObjectKey};
 use reqwest::{header, StatusCode, Url};
 
 /// A bounded ciphertext download and its opaque provider ETag when present.
@@ -125,48 +125,32 @@ impl DirectRead {
         Ok(Fetch::Found(Downloaded { bytes, etag }))
     }
 
-    /// Ask for exactly the file named by the file cursor, then verify the signed mutation chain.
+    /// Fetch and open one log file. `None` when the writer has not published it. The caller
+    /// checks the signed chain in file order.
     ///
     /// # Errors
-    /// Refuses any transport or verification failure without advancing the supplied cursor.
-    pub async fn poll_bundle(
-        &self,
-        owner: &str,
-        generation: &str,
-        read_key: &[u8; 32],
-        expected: BundleCursor,
-    ) -> Result<Option<DecodedBundle>, String> {
-        self.poll_file(
-            &ObjectKey::bundle(
-                owner,
-                &expected.database.to_hex(),
-                generation,
-                &expected.stream.to_hex(),
-                expected.next_bundle_index,
-            )?,
-            read_key,
-            expected,
-        )
-        .await
-    }
-
-    async fn poll_file(
+    /// Refuses any transport failure and a file that does not open for its name.
+    pub(super) async fn open_file(
         &self,
         object: &ObjectKey,
         read_key: &[u8; 32],
-        expected: BundleCursor,
-    ) -> Result<Option<DecodedBundle>, String> {
+    ) -> Result<Option<OpenedFile>, String> {
         // Unified seal v1 overhead is small; decode_bundle independently checks the segment limit.
         let max = relay_protocol::MAX_SEGMENT_BYTES as usize + 64;
-        let started = std::time::Instant::now();
+        let asked = std::time::Instant::now();
         let Fetch::Found(download) = self.get(object, max).await? else {
             return Ok(None);
         };
-        super::metrics::record(super::metrics::Event::Found(started));
-        let plaintext = open_object(object, read_key, &download.bytes)
+        let bytes = open_object(object, read_key, &download.bytes)
             .map_err(|_| "direct R2 bundle does not open for the expected file")?;
-        decode_bundle(&plaintext, expected).map(Some)
+        Ok(Some(OpenedFile { bytes, asked }))
     }
+}
+
+/// The plaintext of one log file, and when it was asked for.
+pub(super) struct OpenedFile {
+    pub(super) bytes: Vec<u8>,
+    pub(super) asked: std::time::Instant,
 }
 
 fn refuse_cached(response: &reqwest::Response) -> Result<(), String> {
