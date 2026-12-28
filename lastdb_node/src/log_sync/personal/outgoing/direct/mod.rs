@@ -16,7 +16,7 @@ use crate::log_sync::relay::RelayClient;
 /// Result of publishing the next staged bundle. Pending and clone-conflict keep the journal.
 pub(in crate::log_sync::personal) enum BundleWrite {
     Idle,
-    Confirmed(PreparedBundle),
+    Confirmed(Box<PreparedBundle>),
     Pending,
     CloneConflict,
 }
@@ -105,7 +105,7 @@ impl DirectUpload<'_> {
         let status = ctx.runtime.accepted_status();
         let left = status.head.saturating_sub(status.acked);
         publish_state::note_confirmed(&ctx.database_id, left);
-        Ok(BundleWrite::Confirmed(prepared))
+        Ok(BundleWrite::Confirmed(Box::new(prepared)))
     }
 }
 

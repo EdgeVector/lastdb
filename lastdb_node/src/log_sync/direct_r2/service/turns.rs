@@ -16,7 +16,9 @@ use super::super::share::DirectLink;
 use super::super::supervisor::{Connection, DevSupervisor, Start};
 use super::super::{DevDriver, DevStep, TURNS_AT_ONCE};
 use super::status::{position, refusal, report_error, CONFLICT, DISCONNECTED, HOLD};
-use crate::host::cloud_sync::{is_payment_refusal, BlockedUploadStatus};
+#[cfg(feature = "embedded")]
+use crate::host::cloud_sync::is_payment_refusal;
+use crate::host::cloud_sync::BlockedUploadStatus;
 use crate::host::Host;
 use crate::log_sync::{publish_state, wake, Waited};
 
@@ -316,7 +318,9 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
     let position = position(host, &id);
     match result {
         Ok(step) if step.clone_conflict => {
-            refuse_turn(host, supervisor, id, driver, position, CONFLICT, HOLD);
+            refuse_turn(
+                host, supervisor, &id, driver, position, CONFLICT, CONFLICT, HOLD,
+            );
         }
         Ok(step) => {
             if let (Some((head, acked)), Some(driver)) = (position, &driver) {
@@ -338,7 +342,9 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
         }
         Err(error) => {
             let (reason, wait) = refusal(&error, supervisor.prior(&id));
-            refuse_turn(host, supervisor, id, driver, position, &reason, wait);
+            refuse_turn(
+                host, supervisor, &id, driver, position, &error, &reason, wait,
+            );
         }
     }
     if !supervisor.any_refused(host) {
@@ -349,16 +355,17 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
 fn refuse_turn(
     host: &Host,
     supervisor: &mut DevSupervisor,
-    id: String,
+    id: &str,
     driver: Option<DevDriver>,
     position: Option<(u64, u64)>,
+    diagnostic: &str,
     reason: &str,
     wait: Duration,
 ) {
-    trace::failure("turn", reason);
-    tracing::debug!(target: "lastdbd::log_sync", %id, error = reason, "the direct R2 turn of a database failed; the others run");
+    trace::failure("turn", diagnostic);
+    tracing::debug!(target: "lastdbd::log_sync", %id, error = diagnostic, "the direct R2 turn of a database failed; the others run");
     if let Some((head, acked)) = position {
-        report_error(host, &id, head, acked, reason);
+        report_error(host, id, head, acked, reason);
     }
-    supervisor.end(&id, driver, wait, true);
+    supervisor.end(id, driver, wait, true);
 }
