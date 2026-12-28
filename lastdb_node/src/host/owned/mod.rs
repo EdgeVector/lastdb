@@ -244,7 +244,7 @@ impl Tables {
 impl Host {
     /// Refuse classic relay-only database management on a direct-R2 home.
     pub(crate) fn require_relay_database_management(&self) -> Result<(), OwnedError> {
-        if self.direct_r2 {
+        if self.direct_r2 || crate::log_sync::direct_r2::moved(self) {
             return Err(OwnedError::DirectR2);
         }
         Ok(())

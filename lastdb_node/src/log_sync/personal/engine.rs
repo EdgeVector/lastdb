@@ -148,11 +148,17 @@ async fn sweep_step(
     if let Some(first) = held.first() {
         hold::refuse_sweep(ctx, &first.what());
         Ok(())
-    } else if ctx.may(Operation::Trim) && clean {
+    } else if ctx.may(Operation::Trim) && clean && !moving(ctx.host) {
         sweep::run(ctx, client, streams).await
     } else {
         Ok(())
     }
+}
+
+/// True while the home moves to Direct Sync, or moved: the relay copy then stays as it is,
+/// with no sweep, erase or new snapshot.
+fn moving(host: &Host) -> bool {
+    crate::log_sync::direct_r2::move_offered(host) || crate::log_sync::direct_r2::moved(host)
 }
 
 /// The snapshot of a turn. A snapshot is paused only after a clean turn: the spool is on the
@@ -171,7 +177,11 @@ async fn snapshot_step(
     if let Some(paused) = hold::pauses_writes(held) {
         hold::refuse_snapshot(ctx, &paused.what());
         Ok(())
-    } else if ctx.may(Operation::DepositSegment) && clean && !crate::prepare_stop::holding() {
+    } else if ctx.may(Operation::DepositSegment)
+        && clean
+        && !crate::prepare_stop::holding()
+        && !moving(ctx.host)
+    {
         snapshot::run(ctx, client, host, streams).await
     } else {
         Ok(())

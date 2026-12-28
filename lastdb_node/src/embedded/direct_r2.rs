@@ -8,8 +8,8 @@ use zeroize::Zeroizing;
 use super::{normalize_relay_url, run_on_worker, runtime, Node};
 use crate::host::{lock_home, Host};
 use crate::log_sync::direct_r2::{
-    mark_restored_home, prepare_embedded, require_environment, restore_dev_owner_from,
-    tick_embedded, validate_read_origin, DevSupervisor,
+    mark_restored_home, prepare_embedded, read_origin_for, require_environment,
+    restore_dev_owner_from, tick_embedded, validate_read_origin, DevSupervisor,
 };
 use crate::profile::endpoints::Environment;
 use lastdb_cloud_api::scalar::AccountId;
@@ -35,9 +35,11 @@ pub(super) fn close(handle: &DirectHandle) {
     *lock_handle(handle) = DirectState::default();
 }
 
-fn select_dev(read_origin: &str) -> Result<String, String> {
+/// Keep the environment this process already selected; with none, select DEV.
+fn select(read_origin: &str) -> Result<String, String> {
     let origin = validate_read_origin(read_origin)?;
-    if !crate::profile::endpoints::set_home_environment(Environment::Dev) {
+    let environment = Environment::from_env_or_pinned().unwrap_or(Environment::Dev);
+    if !crate::profile::endpoints::set_home_environment(environment) {
         return Err("direct R2 conflicts with the selected environment".into());
     }
     require_environment()?;
@@ -100,11 +102,12 @@ pub(super) fn prepare_automatic(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound
         )
     };
-    // A marked home takes its own cloud API. An unmarked one selects only through DEV.
+    // A marked home takes its own cloud API, and so does one whose environment offers Direct
+    // Sync. DEV is also inferred for a signed DEV-only build.
     let named = super::enrollment::cloud_environment(relay_url);
     match named {
         Some(Environment::Dev) => auto::prepare_embedded_environment(home),
-        Some(environment) if marked() => {
+        Some(environment) if marked() || read_origin_for(environment).is_ok() => {
             crate::profile::endpoints::set_home_environment(environment);
         }
         _ if relay_url.is_some() => return Ok(false),
@@ -132,7 +135,7 @@ fn open_at(
     if home.as_os_str().is_empty() {
         return Err("data_dir is empty".into());
     }
-    let read_origin = select_dev(read_origin)?;
+    let read_origin = select(read_origin)?;
     let relay_url = normalize_relay_url(relay_url)?;
     let lock = lock_home(home)?;
     let bytes = seed.map(|seed| &**seed);
@@ -218,7 +221,7 @@ pub fn restore_from_recovery_phrase(
     if destination.as_os_str().is_empty() {
         return Err("destination is empty".into());
     }
-    let read_origin = select_dev(read_origin)?;
+    let read_origin = select(read_origin)?;
     let seed = Zeroizing::new(crate::cloud::seed_from_phrase(&phrase)?);
     drop(phrase);
     let account = account_from_seed(&seed)?;

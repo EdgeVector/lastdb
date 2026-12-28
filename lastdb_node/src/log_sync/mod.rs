@@ -174,6 +174,9 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
     if host.direct_r2 {
         return direct_r2::flush(host).await;
     }
+    if direct_r2::moved(host) {
+        return Err("the home moved to Direct Sync: queued writes go up after the restart".into());
+    }
     let mut clients: std::collections::BTreeMap<String, relay::RelayClient> =
         std::collections::BTreeMap::new();
     let mut any_connected = has_any_relay(host);

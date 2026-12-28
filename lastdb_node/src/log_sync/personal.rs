@@ -41,6 +41,8 @@ mod catch_up;
 use crate::accepted_body as body;
 pub(in crate::log_sync) mod cited;
 mod database;
+mod drain;
+pub(in crate::log_sync) use drain::drain;
 #[allow(
     dead_code,
     reason = "direct R2 snapshot primitives await coordinator activation"
