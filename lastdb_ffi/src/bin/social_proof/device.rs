@@ -6,11 +6,12 @@ use lastdb_ffi::Node;
 
 use super::safe;
 
-/// A fresh open with no relay writes no device id. `deviceId` mints one and
+/// A fresh open of a relay home with no relay writes no device id. `deviceId` mints one and
 /// leaves it in `log-sync/device-id`.
 pub(super) fn offline_device(root: &Path) -> Result<(), String> {
     std::env::remove_var("LASTDB_RELAY_URL");
-    std::env::remove_var("LASTDB_DEV_LOCAL_RELAY");
+    // A Direct Sync home names its device when it opens. This one stays a relay home.
+    std::env::set_var("LASTDB_DEV_LOCAL_RELAY", "0");
     let home = root.join("offline");
     let node = Node::open(home.display().to_string(), None).map_err(|e| safe(&e.to_string()))?;
     if home.join("log-sync/device-id").exists() {
