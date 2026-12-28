@@ -142,9 +142,9 @@ fresh snapshot of its local databases and keeps the relay copy unchanged
 per-object admission. Only the service publishes the discovery files.
 Clients publish signed, encrypted facts and verify them on read. Release
 builds hold Direct Sync so that one release can use either cloud storage
-(owner decision, 2026-12-27). Production has no read origin, so no production
-home selects it or moves. Adding that origin is a separate step that needs the
-owner's approval. PR builds stay offline.
+(owner decision, 2026-12-27). Production has a read origin too, so a production
+home moves when it installs a release that names it (owner approval,
+2026-12-27). A moved home cannot run an older release. PR builds stay offline.
 
 ### Scoped extension: live DEV Direct Sync proof (Wave 4)
 

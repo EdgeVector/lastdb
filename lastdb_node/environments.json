@@ -8,7 +8,8 @@
       "node_index": "https://index.lastdb.com/node/v2",
       "node_release_keys": ["A6jEd/3SMNHhHSFFhDmSR9l9b1sKag9/Xqf7VMbacQE=", "d3Zm2cGMCnks9/id+f6BDtBVqlEyqN0KyhFg7vg1cx4="],
       "cloud_api": "https://api.lastdb.com",
-      "mailbox_origin": "https://mailbox.lastdb.com"
+      "mailbox_origin": "https://mailbox.lastdb.com",
+      "direct_r2_read_origin": "https://sync.lastdb.com"
     },
     "dev": {
       "direct_r2_read_origin": "https://sync-dev.lastdb.com"

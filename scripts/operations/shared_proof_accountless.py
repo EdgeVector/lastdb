@@ -38,7 +38,7 @@ class _Joiner:
         self.name, self.db, self.cli = "member-accountless", pub.db, pub.cli
         self.out = pub.out.parent / self.name
         self.out.mkdir(parents=True, exist_ok=True)
-        env = {"LASTDB_TTL_SWEEP_INTERVAL_SECS": "2"}
+        env = {"LASTDB_TTL_SWEEP_INTERVAL_SECS": "2", "LASTDB_DEV_LOCAL_RELAY": "0"}
         metrics = os.environ.get("LASTDB_RELAY_HTTP_METRICS_FILE")
         if metrics:
             env["LASTDB_RELAY_HTTP_METRICS_FILE"] = metrics

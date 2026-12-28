@@ -58,7 +58,7 @@ pub(super) fn automatic(
         auto::prepare_restore_environment(&destination, false);
         match Environment::from_env_or_pinned() {
             Some(environment) => environment,
-            // Nothing is selected, and PROD offers no Direct Sync: restore as before.
+            // Nothing is selected, and this build's PROD offers no Direct Sync.
             None if read_origin().is_err() => return Ok(false),
             None => Environment::Prod,
         }

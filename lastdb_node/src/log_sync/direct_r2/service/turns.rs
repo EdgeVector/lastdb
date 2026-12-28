@@ -74,6 +74,14 @@ async fn connect(host: &Host) -> DevSupervisor {
             && crate::cloud::sync_enabled(&host.home)
             && (woken || Instant::now() >= next_connect)
         {
+            // The databases of a home without an account capture nothing. They do after a restart.
+            let uncaptured = host.has_open_uncaptured_owned();
+            if host
+                .cloud_sync
+                .wake_or_restart_if_uncaptured(host, uncaptured)
+            {
+                return std::future::pending().await;
+            }
             match super::super::startup::start_node(host) {
                 Ok(supervisor) => return supervisor,
                 Err(error) => {
