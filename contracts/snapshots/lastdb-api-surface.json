@@ -1118,6 +1118,12 @@
         "path": "mcp",
         "args": [
           {
+            "name": "--allow-apps",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
             "name": "--allow-sharing",
             "kind": "flag",
             "required": false,

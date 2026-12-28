@@ -32,9 +32,10 @@ pub(super) fn resolve(
     req: &ResolveRequest<'_>,
     installed: &BTreeMap<String, InstallReceipt>,
     trust_out: &mut super::revocation_enforce::TrustLinks,
+    held_back_out: Option<&mut BTreeMap<String, super::lifecycle::HeldBack>>,
 ) -> Result<Vec<Resolution>, String> {
     let mut scope = Scope::new(home, req.source)?;
-    let outcome = resolve_in_scope(&mut scope, req, installed);
+    let outcome = resolve_in_scope(&mut scope, req, installed, held_back_out);
     *trust_out = (scope.revocations, scope.key_rotations);
     outcome
 }
@@ -67,6 +68,7 @@ fn resolve_in_scope(
     scope: &mut Scope<'_>,
     req: &ResolveRequest<'_>,
     installed: &BTreeMap<String, InstallReceipt>,
+    held_back_out: Option<&mut BTreeMap<String, super::lifecycle::HeldBack>>,
 ) -> Result<Vec<Resolution>, String> {
     include_initial(scope, req)?;
     let default_channel = scope.channel.clone();
@@ -128,6 +130,15 @@ fn resolve_in_scope(
             Ok(selected) => {
                 if let Some(app) = scope.compat.incompatible_selected(&selected, installed)? {
                     return Err(super::incompatible_app_error(&app));
+                }
+                if let Some(out) = held_back_out {
+                    *out = verify::collect_held_back(
+                        req,
+                        &default_channel,
+                        &selected,
+                        &scope.rows,
+                        installed,
+                    );
                 }
                 return Ok(selected);
             }

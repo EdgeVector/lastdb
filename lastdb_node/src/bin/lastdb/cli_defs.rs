@@ -120,6 +120,9 @@ pub(super) enum Command {
         /// Expose only inspection tools. Excludes app execution and all writes.
         #[arg(long)]
         read_only: bool,
+        /// Also allow running installed app commands. Use only with a trusted client.
+        #[arg(long)]
+        allow_apps: bool,
         /// Also allow signed grant changes. Use only with a trusted client.
         #[arg(long)]
         allow_sharing: bool,

@@ -273,8 +273,9 @@ fn run_command(cli: Cli) -> Result<(), String> {
         }
         Command::Mcp {
             read_only,
+            allow_apps,
             allow_sharing,
-        } => mcp::run(cli.data_dir, read_only, allow_sharing),
+        } => mcp::run(cli.data_dir, read_only, allow_apps, allow_sharing),
         Command::Setup(args) => setup::run(cli.data_dir, &args),
         Command::Cloud(CloudCommand::Backup(b)) => backup_command(cli.data_dir, b),
         Command::Cloud(CloudCommand::Account(c)) => cloud_account_command(cli.data_dir, c),
