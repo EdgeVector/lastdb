@@ -245,6 +245,15 @@ pub(super) fn start_node(host: &Host) -> Result<DevSupervisor, String> {
     service::prepare(host, connection(&host.home)?, None)
 }
 
+/// Whether the storage holds the first snapshot of every database this node owns. The writes
+/// that a first snapshot holds count as sent before it is up.
+pub(crate) fn all_published(host: &Host) -> bool {
+    let personal = host.owned.default_id();
+    super::supervisor::owned_ids(host)
+        .iter()
+        .all(|id| super::paths::ready(&host.home, id, personal).is_file())
+}
+
 pub(in crate::log_sync) async fn flush(host: &Host) -> Result<(), String> {
     if super::auto::unenrolled(&host.home) {
         // Local writes are durable and remain queued until the owner enrolls.
@@ -259,7 +268,7 @@ pub(in crate::log_sync) async fn flush(host: &Host) -> Result<(), String> {
             let status = store.db_ops().native_runtime().accepted_status();
             // Writes count as sent only once the first snapshot, which may hold them, is up.
             if status.acked == status.head
-                && host.home.join("direct-r2-ready.json").is_file()
+                && all_published(host)
                 && matches!(host.home.join("direct-r2-bundle.json").symlink_metadata(),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound)
             {
