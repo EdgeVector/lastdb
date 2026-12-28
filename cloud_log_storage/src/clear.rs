@@ -81,7 +81,8 @@ impl CloudLogList {
 impl CloudLogDrop {
     /// # Errors
     /// Refuses another scope, an empty or oversized list, and objects that a drop never removes:
-    /// the indexes, the named manifest, and evidence other than that of older snapshots.
+    /// the indexes, log files, the named manifest, and evidence other than that of older
+    /// snapshots. A reader takes a missing log file for the end of the log.
     pub fn validate(&self, signed_scope: &str) -> Result<(), String> {
         scope(&self.owner_locator, &self.database_id, signed_scope)?;
         nonzero(self.revision)?;
@@ -96,7 +97,7 @@ impl CloudLogDrop {
                     fact: AnnouncementKind::Snapshot { revision, .. },
                     ..
                 } => *revision < self.revision,
-                WriteTarget::SnapshotFile { .. } | WriteTarget::Bundle { .. } => true,
+                WriteTarget::SnapshotFile { .. } => true,
                 _ => false,
             };
             if !removable

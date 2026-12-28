@@ -48,16 +48,44 @@ impl Admission {
         payload: &T,
         confirmation: bool,
     ) -> Result<A, String> {
+        self.ask(path, scope, payload, confirmation, None)
+            .await?
+            .ok_or_else(|| "direct R2 admission gave no answer".into())
+    }
+
+    /// As [`Self::call`], with `None` for an answer of status `expected`.
+    pub(super) async fn call_unless<T: Serialize, A: DeserializeOwned>(
+        &self,
+        path: &str,
+        scope: &str,
+        payload: &T,
+        expected: StatusCode,
+    ) -> Result<Option<A>, String> {
+        self.ask(path, scope, payload, false, Some(expected)).await
+    }
+
+    async fn ask<T: Serialize, A: DeserializeOwned>(
+        &self,
+        path: &str,
+        scope: &str,
+        payload: &T,
+        confirmation: bool,
+        expected: Option<StatusCode>,
+    ) -> Result<Option<A>, String> {
         let raw = serde_json::to_vec(payload).map_err(|_| "cannot encode direct R2 admission")?;
         let mut retried = 0;
         loop {
             let (status, body) = self.send(path, scope, &raw, confirmation).await?;
             if status == StatusCode::OK {
                 return serde_json::from_slice(&body)
+                    .map(Some)
                     .map_err(|_| "invalid direct R2 admission answer".into());
             }
             let answer = serde_json::from_slice::<ErrorAnswer>(&body).ok();
             if retried == RETRIES || !is_transient(status.as_u16(), answer.as_ref()) {
+                if expected == Some(status) {
+                    return Ok(None);
+                }
                 return Err(refused(status, answer.as_ref()));
             }
             tokio::time::sleep(retry_wait(retried)).await;

@@ -34,11 +34,11 @@ pub(in super::super) struct Job<'a> {
 }
 
 impl Job<'_> {
-    /// Its report, and whether it is a new snapshot. False when the last one holds the same.
+    /// Its report, and the new snapshot. `None` when the last one holds the same.
     pub(in super::super) async fn run(
         &self,
         cut: CapturedOwnerSnapshot,
-    ) -> Result<(Report, bool), String> {
+    ) -> Result<(Report, Option<clear::Named>), String> {
         let ctx = self.ctx;
         let capture_ms = elapsed_ms(self.started);
         let uploading = Instant::now();
@@ -57,7 +57,7 @@ impl Job<'_> {
         };
         let last = self.last.map(|last| &last.manifest);
         if last.is_some_and(|l| l.files == manifest.files && l.cursors == manifest.cursors) {
-            return Ok((report, false));
+            return Ok((report, None));
         }
         let seed = Zeroizing::new(ctx.host.keypair.secret_key_bytes());
         let scope = SnapshotScope::from_seed(&seed);
@@ -82,9 +82,11 @@ impl Job<'_> {
                 continued.contains(id)
             })?;
         let cut = Arc::new(cut);
+        // Read before any file is sent or skipped. A later drop refuses the snapshot.
+        let drops = self.write.drop_count(&ctx.database_id).await?;
         (report.uploaded_files, report.uploaded_bytes) =
             self.files(&scope.locator, &seed, &cut, index).await?;
-        self.name(&scope, &latest, &bytes).await?;
+        self.name(&scope, &latest, &bytes, drops).await?;
         report.seq = latest.revision;
         report.upload_ms = elapsed_ms(uploading);
         let taken = known::Taken {
@@ -99,7 +101,11 @@ impl Job<'_> {
             device: ctx.identity.stream,
         };
         known::record(ctx, &taken);
-        Ok((report, true))
+        let named = clear::Named {
+            latest,
+            manifest: cut.manifest.clone(),
+        };
+        Ok((report, Some(named)))
     }
 
     /// List the record files, which stay on the attachment relay, and make sure that it holds
@@ -231,6 +237,7 @@ impl Job<'_> {
         scope: &SnapshotScope<'_>,
         latest: &LatestSnapshot,
         manifest: &[u8],
+        drops: Option<u64>,
     ) -> Result<(), String> {
         let id = &self.ctx.database_id;
         let target = WriteTarget::Manifest {
@@ -253,6 +260,8 @@ impl Job<'_> {
         if let Some(journal) = self.first {
             owner::keep(journal, &kind, &fact)?;
         }
-        self.write.publish_fact(id, kind, &fact).await
+        self.write
+            .publish_snapshot_fact(id, kind, &fact, drops)
+            .await
     }
 }
