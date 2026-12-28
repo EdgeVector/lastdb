@@ -19,6 +19,7 @@ use zeroize::Zeroizing;
 
 use super::renew::{upload::Job, ONE};
 use super::{db_key, hex_lower, SelectedSnapshot, SnapshotScope};
+use crate::host::cloud_sync::{empty_snapshot, SnapshotState, SnapshotStatus};
 use crate::host::Host;
 use crate::log_sync::chain_grant::now_ms;
 use crate::log_sync::direct_r2::{
@@ -26,13 +27,15 @@ use crate::log_sync::direct_r2::{
 };
 use crate::log_sync::personal::direct_capture::{capture, CapturedOwnerSnapshot};
 use crate::log_sync::personal::{
-    attachment_repair, database, engine, note_billing_error, outgoing, snapshot_known as known,
-    Ctx, SyncDatabase,
+    attachment_repair, database, engine, note_billing_error, outgoing, Ctx, SyncDatabase,
 };
 use crate::log_sync::relay::RelayClient;
 
 /// How often a cut is tried while local writes keep arriving.
 const TRIES: u32 = 50;
+const UPLOADING: &str =
+    "Direct Sync is uploading the first snapshot; this database is not backed up there yet";
+const FAILED: &str = "the first Direct Sync snapshot did not finish; it is tried again";
 const TAKEN: &str = "another device already published this database to direct R2";
 
 /// What the first publication of one database needs.
@@ -96,19 +99,40 @@ impl First<'_> {
         let selected = if let Some(selected) = self.published().await? {
             selected
         } else {
-            match kept(self.journal)? {
-                Some(sent) => {
-                    self.write
-                        .publish_fact(self.id, sent.kind, &sent.fact)
-                        .await?;
-                }
-                None => self.send().await?,
-            }
-            self.published()
-                .await?
-                .ok_or("the first direct R2 snapshot is not yet visible")?
+            self.show(SnapshotState::InProgress, UPLOADING);
+            self.announce().await.inspect_err(|_| {
+                self.show(SnapshotState::Blocked, FAILED);
+            })?
         };
         OwnerProgress::from_manifest(&selected.manifest)
+    }
+
+    /// Send the snapshot, or the kept announcement of it, until the storage shows it.
+    async fn announce(&self) -> Result<SelectedSnapshot, String> {
+        match kept(self.journal)? {
+            Some(sent) => {
+                self.write
+                    .publish_fact(self.id, sent.kind, &sent.fact)
+                    .await?;
+            }
+            None => self.send().await?,
+        }
+        self.published()
+            .await?
+            .ok_or_else(|| "the first direct R2 snapshot is not yet visible".into())
+    }
+
+    /// Say in the status that Direct Sync holds no snapshot of this database. The record of a
+    /// snapshot on the earlier relay stays on disk and is not shown as this one.
+    fn show(&self, state: SnapshotState, message: &str) {
+        let status = &self.host.cloud_sync;
+        let snapshot = SnapshotStatus {
+            state,
+            message: Some(message.to_owned()),
+            ..empty_snapshot()
+        };
+        status.record_snapshot(self.id, snapshot);
+        status.record_turn(self.id, Some(message.to_owned()), true);
     }
 
     /// The snapshot that the storage holds, if it is this publication.
@@ -187,7 +211,6 @@ impl First<'_> {
                 host: self.host,
                 target: Arc::clone(&cut.target),
             };
-            let prior = known::resting_state(&self.host.home, self.id);
             let job = Job {
                 ctx: &ctx,
                 read: self.read,
@@ -202,7 +225,6 @@ impl First<'_> {
             let Err(error) = job.run(cut).await else {
                 return Ok(());
             };
-            known::mark(&ctx, prior.0, prior.1);
             // A repaired file goes up as a write first: the next cut holds it.
             if error != attachment_repair::RECUT {
                 note_billing_error(self.host, self.id, true, &error);

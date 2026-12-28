@@ -180,8 +180,7 @@ impl OwnerTurn<'_> {
             .map_err(|_| "direct R2 owner database is not serving")?;
         if !host.databases.is_serving(&database)
             || (self.shared && !matches!(&database.keys, KeySource::Link { .. }))
-            || (!self.shared
-                && (database.is_shared() || !matches!(&database.keys, KeySource::SeedAndId)))
+            || (!self.shared && !matches!(&database.keys, KeySource::SeedAndId))
         {
             return Err("direct R2 DEV turn requires an enrolled database".into());
         }

@@ -34,11 +34,10 @@ pub(super) async fn local_owner(
         .ok_or("missing direct R2 database")?
         .map_err(|_| "unavailable direct R2 database")?;
     if !host.databases.is_serving(&db)
-        || db.is_shared()
         || !matches!(db.keys, KeySource::SeedAndId)
         || !db.store.db_ops().native_runtime().captures_accepted()
     {
-        return Err("direct R2 requires a captured, unshared owner database".into());
+        return Err("direct R2 requires a captured database of this owner".into());
     }
     let author = crate::database_author::of(&host.home, id).ok_or("missing local author")?;
     let identity = author.identity();

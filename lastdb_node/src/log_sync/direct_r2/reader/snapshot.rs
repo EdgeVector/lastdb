@@ -12,7 +12,7 @@ use futures::{stream, StreamExt, TryStreamExt};
 use mutation_log::{DatabaseId, NodeKey, SignedEntry};
 use relay_protocol::MANIFEST_LIMIT;
 
-use super::{cursor_at, start_of, Source};
+use super::{cursor_at, Source};
 use crate::log_sync::direct_r2::read::LogFile;
 use crate::log_sync::direct_r2::{lookup, Fetch, OwnerProgress};
 use crate::log_sync::personal::cited;
@@ -91,25 +91,21 @@ pub(in crate::log_sync) async fn roster(
     Ok((roster, lookup::is_directory(&raw.bytes)))
 }
 
-/// Where a reader of `roster` starts: after `cursors`, and at the first file of every
-/// writer the snapshot does not know.
+/// Where a reader of `roster` starts: after `cursors`. A writer that the snapshot does not
+/// know gets its position from the store when it is first read ([`hold_position`]).
+///
+/// [`hold_position`]: crate::log_sync::personal::direct_turn::hold_position
 pub(in crate::log_sync) fn progress(
     roster: &StreamRegistry,
     cursors: &[SnapshotCursor],
 ) -> OwnerProgress {
-    let mut streams: std::collections::BTreeMap<_, _> = cursors
-        .iter()
-        .map(|cursor| (cursor.stream.clone(), cursor.clone()))
-        .collect();
-    for stream in &roster.streams {
-        streams
-            .entry(stream.stream.clone())
-            .or_insert_with(|| start_of(stream));
-    }
     OwnerProgress {
         creation_id: roster.creation_id.clone(),
         generation: roster.generation.clone(),
-        streams,
+        streams: cursors
+            .iter()
+            .map(|cursor| (cursor.stream.clone(), cursor.clone()))
+            .collect(),
     }
 }
 

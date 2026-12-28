@@ -12,7 +12,7 @@ use mutation_log::{DatabaseId, NodeKey};
 use zeroize::Zeroizing;
 
 use super::{LatestSnapshot, SelectedSnapshot, SnapshotScope};
-use crate::host::{owned, Host, IDENTITY_KEY_FILE};
+use crate::host::{databases::KeySource, owned, Host, IDENTITY_KEY_FILE};
 use crate::log_sync::direct_r2::reader::snapshot;
 use crate::log_sync::direct_r2::{DirectRead, OwnerProgress};
 use crate::log_sync::personal::restore;
@@ -210,7 +210,7 @@ async fn adopt(
     selected: &SelectedSnapshot,
 ) -> Result<(), String> {
     let database = restore::opened(host, &owned.database_id).await?;
-    if database.is_shared() {
+    if !matches!(database.keys, KeySource::SeedAndId) {
         return Err("direct R2 restore reads only the databases of this owner".into());
     }
     snapshot::adopt(&database.store, &owned.database_id, scope.owner(), selected)
