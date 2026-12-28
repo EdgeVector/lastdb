@@ -187,12 +187,12 @@ impl CloudSyncTracker {
         entry.owned = owned;
         if let Some((caught_up, streams)) = observation {
             entry.download.observation_boundary = Some(types::PULL_OBSERVATION_BOUNDARY.to_owned());
-            entry.download.caught_up = caught_up;
-            entry.download.streams = streams;
+            entry.download.caught_up = Some(caught_up);
+            entry.download.streams = Some(streams);
         } else {
             entry.download.observation_boundary = None;
-            entry.download.caught_up = false;
-            entry.download.streams.clear();
+            entry.download.caught_up = None;
+            entry.download.streams = None;
         }
     }
 

@@ -27,8 +27,19 @@ pub struct StatusDownloadSync {
     pub applied_through: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub last_error: Option<String>,
-    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    /// Present after a successful pull observation. Absent when no observation is held.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub observation_boundary: Option<String>,
-    pub caught_up: bool,
-    pub streams: Vec<StatusPullStream>,
+    /// True only after a successful complete equality observation. Absent when none is held.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "bool"))]
+    pub caught_up: Option<bool>,
+    /// Required pull streams from the last successful observation. Absent when none is held.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<StatusPullStream>"))]
+    pub streams: Option<Vec<StatusPullStream>>,
 }

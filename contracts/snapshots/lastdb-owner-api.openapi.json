@@ -8298,6 +8298,7 @@
             ]
           },
           "caught_up": {
+            "description": "True only after a successful complete equality observation. Absent when none is held.",
             "type": "boolean"
           },
           "last_error": {
@@ -8307,12 +8308,11 @@
             ]
           },
           "observation_boundary": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Present after a successful pull observation. Absent when no observation is held.",
+            "type": "string"
           },
           "streams": {
+            "description": "Required pull streams from the last successful observation. Absent when none is held.",
             "items": {
               "$ref": "#/components/schemas/StatusPullStream"
             },
@@ -8321,10 +8321,7 @@
         },
         "required": [
           "applied_through",
-          "last_error",
-          "observation_boundary",
-          "caught_up",
-          "streams"
+          "last_error"
         ],
         "type": "object"
       },
