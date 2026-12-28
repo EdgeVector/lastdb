@@ -55,7 +55,6 @@ impl OpenedLink {
     }
 
     /// Opaque direct-R2 owner prefix from the link, when present.
-    #[cfg(feature = "direct-r2-dev")]
     pub(crate) fn owner_locator(&self) -> Option<&str> {
         self.0.owner_locator.as_deref()
     }
@@ -193,15 +192,12 @@ pub(crate) fn issue(host: &Host, database: &Database) -> Result<String, IssueErr
         .map_err(|_| IssueError::unavailable("device id is unavailable"))?
         .to_hex();
     let content = content_key(host, database)?;
-    #[cfg(feature = "direct-r2-dev")]
     let owner_locator = if host.direct_r2 {
         let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
         Some(cloud_log_storage::owner_locator(&seed))
     } else {
         None
     };
-    #[cfg(not(feature = "direct-r2-dev"))]
-    let owner_locator = None;
     let link = ShareLink {
         relay,
         database: database.id.clone(),

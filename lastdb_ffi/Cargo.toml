@@ -13,8 +13,6 @@ workspace = true
 default = []
 # Compiles out the Unix socket server in lastdb_node and turns on in-process catch-up.
 embedded = ["lastdb_node/embedded"]
-# DEV direct-R2 transport. Forwarded to lastdb_node; default/iOS release builds omit it until Phase 5.
-direct-r2-dev = ["lastdb_node/direct-r2-dev"]
 # In-process reference relay for CI proof binaries only (not linked by iOS/app builds).
 proofs = ["dep:reference_relay", "dep:serde_json", "dep:sha2"]
 # Host-only UniFFI CLI. The iOS job uses it to write Swift bindings.

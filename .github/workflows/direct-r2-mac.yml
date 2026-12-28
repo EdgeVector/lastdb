@@ -1,7 +1,7 @@
 name: Direct R2 DEV CLI and daemon
 
-# Build only. PR artifacts are offline. The product checks the protected
-# manual main build context before it allows DEV enrollment or recovery.
+# Build only, with the proof code. Direct Sync itself is in every build and needs a DEV
+# environment and DEV credentials at run time.
 on:
   pull_request:
     branches: [main]

@@ -8,8 +8,8 @@ use zeroize::Zeroizing;
 use super::{normalize_relay_url, run_on_worker, runtime, Node};
 use crate::host::{lock_home, Host};
 use crate::log_sync::direct_r2::{
-    mark_restored_home, prepare_embedded, require_dev_build, restore_dev_owner_from, tick_embedded,
-    validate_read_origin, DevSupervisor,
+    mark_restored_home, prepare_embedded, require_environment, restore_dev_owner_from,
+    tick_embedded, validate_read_origin, DevSupervisor,
 };
 use crate::profile::endpoints::Environment;
 use lastdb_cloud_api::scalar::AccountId;
@@ -40,7 +40,7 @@ fn select_dev(read_origin: &str) -> Result<String, String> {
     if !crate::profile::endpoints::set_home_environment(Environment::Dev) {
         return Err("direct R2 conflicts with the selected environment".into());
     }
-    require_dev_build()?;
+    require_environment()?;
     Ok(origin)
 }
 
@@ -94,23 +94,32 @@ pub(super) fn prepare_automatic(
     use crate::log_sync::direct_r2::auto;
     use crate::profile::endpoints::Environment;
 
-    let dev_relay = super::enrollment::cloud_environment(relay_url) == Some(Environment::Dev);
-    if relay_url.is_some() && !dev_relay {
-        return Ok(false);
-    }
-    if dev_relay {
-        auto::prepare_embedded_environment(home);
+    let marked = || {
+        !matches!(
+            home.join(crate::host::R2_MODE).symlink_metadata(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        )
+    };
+    // A marked home takes its own cloud API. An unmarked one selects only through DEV.
+    let named = super::enrollment::cloud_environment(relay_url);
+    match named {
+        Some(Environment::Dev) => auto::prepare_embedded_environment(home),
+        Some(environment) if marked() => {
+            crate::profile::endpoints::set_home_environment(environment);
+        }
+        _ if relay_url.is_some() => return Ok(false),
+        _ => {}
     }
     let seed = seed.map(|seed| &**seed);
     auto::enable(home, seed)?;
-    let marked = !matches!(
-        home.join(crate::host::R2_MODE).symlink_metadata(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound
-    );
-    if marked {
-        auto::validate(home, seed)?;
+    if !marked() {
+        return Ok(false);
     }
-    Ok(marked)
+    if named.is_some_and(|environment| require_environment() != Ok(environment)) {
+        return Err("the relay URL and this home are in different environments".into());
+    }
+    auto::validate(home, seed)?;
+    Ok(true)
 }
 
 fn open_at(

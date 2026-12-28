@@ -1054,7 +1054,7 @@ public static func openWithSeed(dataDir: String, relayUrl: String?, seed: Data)t
      *
      * # Errors
      *
-     * This build lacks `direct-r2-dev`, the origin is invalid, or the home could not be opened.
+     * This build lacks `embedded`, the origin is invalid, or the home could not be opened.
      */
 public static func openDirectR2(dataDir: String, relayUrl: String?, config: DirectR2DevConfig)throws  -> Node  {
     return try  FfiConverterTypeNode_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
@@ -1072,7 +1072,7 @@ public static func openDirectR2(dataDir: String, relayUrl: String?, config: Dire
      *
      * # Errors
      *
-     * The seed is not 32 bytes, this build lacks `direct-r2-dev`, or open failed.
+     * The seed is not 32 bytes, this build lacks `embedded`, or open failed.
      */
 public static func openWithSeedDirectR2(dataDir: String, relayUrl: String?, seed: Data, config: DirectR2DevConfig)throws  -> Node  {
     return try  FfiConverterTypeNode_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
@@ -3061,7 +3061,7 @@ fileprivate struct FfiConverterSequenceTypeRecordAddress: FfiConverterRustBuffer
  *
  * # Errors
  *
- * This build lacks `direct-r2-dev`, the phrase/origin is invalid, or restore failed.
+ * This build lacks `embedded`, the phrase/origin is invalid, or restore failed.
  */
 public func restoreFromRecoveryPhraseDirectR2(phrase: String, destination: String, config: DirectR2DevConfig)throws   {try rustCallWithError(FfiConverterTypeFfiError_lift) {
         uniffiCallStatus in

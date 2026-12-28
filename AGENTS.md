@@ -134,9 +134,9 @@ and compare the record and file position. This leaves the multi-device
 milestone separate and changes no installed service.
 
 A running DEV feature exists in addition to the one-shot command.
-An approved `direct-r2-dev` build auto-enables Direct Sync on a fresh DEV
-home (no `--sync-mode r2` opt-in). Existing classic-relay homes, PROD, and
-default builds stay unchanged. `--sync-mode r2` resumes a marked home. Use normal DEV enrollment, signed v5 creation and
+Every build holds Direct Sync and selects it on a fresh DEV home
+(no `--sync-mode r2` opt-in). Existing classic-relay homes and PROD stay
+unchanged. `--sync-mode r2` resumes a marked home. Use normal DEV enrollment, signed v5 creation and
 per-object admission. Only the service publishes the discovery files.
 Clients publish signed, encrypted facts and verify them on read. Keep real
 homes, migration of classic homes, production and release builds outside

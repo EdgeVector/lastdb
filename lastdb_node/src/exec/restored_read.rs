@@ -1,6 +1,6 @@
 //! Inspect a fresh direct R2 restore without a second enrollment or any catch-up.
 use crate::host::{self, Host};
-use crate::log_sync::direct_r2::{require_dev_build, OwnerProgress};
+use crate::log_sync::direct_r2::{require_environment, OwnerProgress};
 use lastdb_api::{ReadReply, ReadRequest};
 use std::path::Path;
 
@@ -48,7 +48,7 @@ fn owned_restored(node: &Host, personal: &str) -> bool {
 /// # Errors
 /// Rejects running, unmarked or connected homes and unsupported requests.
 pub async fn read(home: &Path, request: ReadRequest) -> Result<ReadReply, String> {
-    require_dev_build()?;
+    require_environment()?;
     if !home.is_absolute() || home.canonicalize().as_deref().ok() != Some(home) {
         return Err("restored reads need the absolute, canonical home".into());
     }

@@ -40,7 +40,7 @@ impl DevRestorePermit {
     /// Bind one disposable account/owner/database to its protected read origin.
     ///
     /// # Errors
-    /// Refuses non-DEV or malformed scope and unsuitable origins.
+    /// Refuses an environment without Direct Sync, a malformed scope or an unsuitable origin.
     pub fn new(
         environment: Environment,
         account: AccountId,
@@ -49,8 +49,8 @@ impl DevRestorePermit {
         database: DatabaseId,
         origin: &str,
     ) -> Result<Self, String> {
-        if environment != Environment::Dev
-            || relay_protocol::decode_hex32(locator).is_none()
+        crate::log_sync::direct_r2::read_origin_for(environment)?;
+        if relay_protocol::decode_hex32(locator).is_none()
             || portable_formats::recovery::account_id(signer.as_bytes()) != account.as_str()
         {
             return Err("invalid disposable DEV direct R2 restore scope".into());

@@ -32,7 +32,6 @@ impl Node {
         if cloud_environment(self.relay_url()) == Some(Environment::Dev) {
             return self.connect(Environment::Dev);
         }
-        #[cfg(feature = "direct-r2-dev")]
         if self.with_host(|host| Ok(host.direct_r2))?
             && crate::profile::endpoints::Environment::from_env_or_pinned()
                 == Some(Environment::Dev)

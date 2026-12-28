@@ -98,9 +98,12 @@ pub struct Host {
     pub(crate) direct_r2: bool,
 }
 
-fn direct_mode(home: &Path, signed_restore: bool, has_override: bool) -> Result<bool, String> {
+/// Whether this is a Direct Sync home. Such a home takes an explicit relay URL only when it
+/// is the cloud API of its environment.
+fn direct_mode(home: &Path, signed_restore: bool, relay: Option<&str>) -> Result<bool, String> {
     let selected = !matches!(home.join(R2_MODE).symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound);
-    if selected && (!cfg!(feature = "direct-r2-dev") || has_override || signed_restore) {
+    let foreign = relay.is_some_and(|url| !crate::log_sync::direct_r2::serves_relay(url));
+    if selected && (foreign || signed_restore) {
         return Err("this home requires direct R2 sync".into());
     }
     Ok(selected)
@@ -143,7 +146,9 @@ impl Host {
         relay_url_override: Option<String>,
     ) -> Result<Self, String> {
         owned::preflight_home(home)?;
-        let direct_r2 = direct_mode(home, signed_restore, relay_url_override.is_some())?;
+        let direct_r2 = direct_mode(home, signed_restore, relay_url_override.as_deref())?;
+        // A Direct Sync home sends nothing to a relay log.
+        let relay_url_override = relay_url_override.filter(|_| !direct_r2);
         recovery::ensure_node_home(home)
             .map_err(|e| format!("failed to create node home {}: {e}", home.display()))?;
         clear_prior_shutdown_proof(home)?;

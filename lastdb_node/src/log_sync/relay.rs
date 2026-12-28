@@ -7,7 +7,6 @@ mod http_metrics;
 mod reset;
 mod segments;
 
-#[cfg(feature = "direct-r2-dev")]
 pub(super) use http::sign_headers;
 pub(super) use http::CallError;
 pub(in crate::log_sync) use segments::{read_request, LogReadError, Page, ReadEntry};
