@@ -6,9 +6,12 @@
 //! written the home is a relay home; after it, it is a Direct Sync home. Nothing on the relay
 //! and no local record or sync state is removed.
 
+use std::fs::TryLockError;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use disk_format::layout;
 use zeroize::Zeroizing;
 
 use super::client_for_base;
@@ -62,6 +65,9 @@ async fn attempt(host: &Arc<Host>, cached: &mut Clients) -> Result<(), String> {
     if !crate::cloud::sync_enabled(&host.home) {
         return Err("cloud sync is off".into());
     }
+    if upgrade_running(&host.home) {
+        return Err("an upgrade is still checking this version".into());
+    }
     // A second device of an account cannot join what another one published.
     let seed = Zeroizing::new(host.keypair.secret_key_bytes());
     let taken = direct_r2::auto::has_restore_inventory(&seed).await?;
@@ -75,6 +81,16 @@ async fn attempt(host: &Arc<Host>, cached: &mut Clients) -> Result<(), String> {
     }
     let _admitted = crate::prepare_stop::admit().ok_or("the node is about to stop")?;
     direct_r2::commit_move(host)
+}
+
+/// True while `lastdb upgrade` holds its lock. Until it accepts this version it can go back to
+/// the one before, which may not open a home that moved.
+fn upgrade_running(home: &Path) -> bool {
+    let lock = home
+        .join(layout::UPGRADE_DIR)
+        .join(layout::UPGRADE_LOCK_FILE);
+    std::fs::File::open(lock)
+        .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
 }
 
 /// Every database this node owns is open and captures its writes: the first upload of each
