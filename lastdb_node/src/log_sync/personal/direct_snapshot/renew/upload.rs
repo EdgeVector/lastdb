@@ -130,6 +130,17 @@ impl Job<'_> {
                 .await
                 .map_err(String::from)?;
         }
+        Ok(self.record_published(report, uploading, &cut, latest, new_prefix))
+    }
+
+    fn record_published(
+        &self,
+        mut report: Report,
+        uploading: Instant,
+        cut: &CapturedOwnerSnapshot,
+        latest: LatestSnapshot,
+        new_prefix: Option<String>,
+    ) -> (Report, Option<clear::Named>) {
         report.seq = latest.revision;
         report.upload_ms = elapsed_ms(uploading);
         let taken = known::Taken {
@@ -141,15 +152,15 @@ impl Job<'_> {
             manifest_blob_id: &latest.manifest_sha256,
             seq: latest.revision,
             through: &cut.through,
-            device: ctx.identity.stream,
+            device: self.ctx.identity.stream,
         };
-        known::record(ctx, &taken);
+        known::record(self.ctx, &taken);
         let named = clear::Named {
             latest,
             manifest: cut.manifest.clone(),
             prefix: new_prefix,
         };
-        Ok((report, Some(named)))
+        (report, Some(named))
     }
 
     /// List the record files, which stay on the attachment relay, and make sure that it holds

@@ -310,10 +310,11 @@ impl OwnerTurn<'_> {
                 }
             };
         }
+        let prefix = progress.prefix.clone();
         let source = Source {
             read: self.read,
             locator: self.owner,
-            prefix: progress.prefix.as_deref(),
+            prefix: prefix.as_deref(),
             key: self.read_key,
             attachment_relay: self.attachment_relay,
         };
