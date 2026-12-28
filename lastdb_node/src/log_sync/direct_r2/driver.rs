@@ -16,6 +16,9 @@ use super::registration::{check_directory, Registration};
 use super::write::DirectWriter;
 use super::{DirectRead, OwnerProgress, OwnerTurn};
 use crate::host::Host;
+use crate::log_sync::personal::direct_snapshot::renew::Renewals;
+
+mod renew;
 
 /// Explicit owner-device DEV driver. Never selected by a network response.
 pub struct DevDriver {
@@ -35,6 +38,7 @@ pub struct DevDriver {
     node_writer: Option<RegisteredStream>,
     held: BTreeSet<String>,
     shared: bool,
+    renewals: Renewals,
 }
 
 impl DevDriver {
@@ -86,6 +90,7 @@ impl DevDriver {
             node_writer: None,
             held: BTreeSet::new(),
             shared: config.shared,
+            renewals: Renewals::default(),
         })
     }
 
@@ -294,6 +299,11 @@ impl DevDriver {
                 let mut wait = self.next_wait(results);
                 if let Some(due) = moderate_wait {
                     wait = wait.min(due);
+                }
+                if blocked == 0 && !self.shared && self.navigation.uses_directory() {
+                    if let Some(again) = self.renew(host).await {
+                        wait = wait.min(again);
+                    }
                 }
                 Ok(DevStep {
                     bundles,

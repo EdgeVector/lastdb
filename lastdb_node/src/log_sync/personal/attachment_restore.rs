@@ -42,16 +42,7 @@ pub(super) async fn restore(
         let (rows, index) = attachment_index::load(client, db, key, list)
             .await?
             .ok_or("the snapshot attachment index is missing")?;
-        let destination = data.to_owned();
-        let key = Zeroizing::new(*key);
-        return blocking(move || {
-            FileStoreBuilder::new(&destination, &key)?.finish()?;
-            if !rows.is_empty() {
-                super::attachment_links::install(&destination, &index)?;
-            }
-            Ok(())
-        })
-        .await;
+        return install_index(data, key, !rows.is_empty(), index).await;
     }
     let rows = attachment_index::read(client, db, key, list).await?;
     // One object may serve multiple records. The new local store must fit
@@ -89,6 +80,26 @@ pub(super) async fn restore(
         .await?;
     }
     blocking(move || builder.finish()).await
+}
+
+/// Give a staged record store an empty file store, and its verified attachment index when
+/// that names any file.
+pub(super) async fn install_index(
+    data: &Path,
+    key: &[u8; 32],
+    names_files: bool,
+    index: Vec<u8>,
+) -> Result<(), String> {
+    let destination = data.to_owned();
+    let key = Zeroizing::new(*key);
+    blocking(move || {
+        FileStoreBuilder::new(&destination, &key)?.finish()?;
+        if names_files {
+            super::attachment_links::install(&destination, &index)?;
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// A snapshot may already contain a missing-file notice. Protect the

@@ -67,7 +67,10 @@ async fn backup_snapshot_post(
             "Cloud sync is off. Run 'lastdb cloud sync on' before requesting a snapshot or sweep.",
         ));
     }
-    host.require_relay_database_management()?;
+    // A direct-R2 home takes a snapshot on request. It has no sweep and no relay copy.
+    if body.sweep || body.erase_old_backup || body.erase_relay_copy {
+        host.require_relay_database_management()?;
+    }
     if body.sweep && body.erase_old_backup {
         return Err(HostError::new(
             lastdb_api::ErrorCode::InvalidRequest,

@@ -13,6 +13,7 @@ use fold_db::fold_db_core::FoldDB;
 use mutation_log::{EntryId, NodeKey, SignerStream, SnapshotThrough, StreamId, CREATION_STREAM};
 use relay_protocol::{decode_hex32, MANIFEST_LIMIT};
 
+use super::attachment_index;
 use super::snapshot_manifest::{self as native, Manifest};
 use crate::log_sync::direct_r2::reader::{snapshot, Source};
 use crate::log_sync::direct_r2::{lookup, DirectRead};
@@ -22,6 +23,7 @@ pub(in crate::log_sync) mod files;
 pub(in crate::log_sync) mod genesis;
 pub(in crate::log_sync) mod owner;
 pub(in crate::log_sync) mod publish;
+pub(in crate::log_sync) mod renew;
 
 pub(in crate::log_sync) struct SnapshotScope<'a> {
     seed: &'a [u8; 32],
@@ -111,7 +113,17 @@ pub(in crate::log_sync) fn validate_native(
     if manifest.files.len() > relay_protocol::MAX_MANIFEST_FILES {
         return Err("a direct R2 snapshot lists too many files".into());
     }
-    native::validate_native(&Manifest::new(String::new(), manifest.files.clone()))
+    native::validate_native(&native_list(manifest))
+}
+
+/// The files of `manifest` as the relay lists them. One that lists an attachment index holds
+/// no file store: its attachments stay on the attachment relay.
+fn native_list(manifest: &DirectSnapshotManifest) -> Manifest {
+    let mut list = Manifest::new(String::new(), manifest.files.clone());
+    if list.files.iter().any(|f| f.path == attachment_index::PATH) {
+        list.version = attachment_index::VERSION;
+    }
+    list
 }
 
 fn db_key(seed: &[u8; 32], id: &str) -> Result<impl std::ops::Deref<Target = [u8; 32]>, String> {

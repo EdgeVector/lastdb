@@ -1,6 +1,6 @@
 //! A durable cut for an enrolled owner. The device publishes immutable ciphertext
 //! and two signed facts. It never prepares a mutable object or a directory PUT.
-use super::{db_key, hex_lower, SnapshotScope};
+use super::{db_key, files::target_of, hex_lower, SnapshotScope};
 use crate::log_sync::direct_r2::{
     capture_owner_snapshot, facts, persist_new, CapturedOwnerSnapshot, DevPaths, DirectRead,
     DirectWriter, Fetch,
@@ -77,7 +77,7 @@ pub(in crate::log_sync) async fn stage(
     Ok(plan)
 }
 
-fn new_id() -> String {
+pub(super) fn new_id() -> String {
     hex_lower(&rand::random::<[u8; 32]>())
 }
 
@@ -114,19 +114,7 @@ fn prepare(
         if !seen.insert(object.as_str().to_owned()) {
             continue;
         }
-        let target = WriteTarget::SnapshotFile {
-            database_id: id.to_owned(),
-            generation: snapshot.generation.clone(),
-            file_id: object
-                .as_str()
-                .rsplit('/')
-                .next()
-                .ok_or("missing snapshot file ID")?
-                .to_owned(),
-        };
-        if target.key(&scope.locator)? != object {
-            return Err("wrong snapshot path".into());
-        }
+        let target = target_of(&scope.locator, id, &snapshot.generation, &object)?;
         parts.push(Part {
             target,
             upload_id: new_id(),
@@ -166,6 +154,17 @@ fn prepare(
         snapshot,
         completion,
     })
+}
+
+/// The fact that names `snapshot` as the newest one.
+pub(super) fn announcement(snapshot: &LatestSnapshot) -> AnnouncementKind {
+    AnnouncementKind::Snapshot {
+        generation: snapshot.generation.clone(),
+        manifest_id: snapshot.manifest_id.clone(),
+        manifest_sha256: snapshot.manifest_sha256.clone(),
+        manifest_bytes: snapshot.manifest_bytes,
+        revision: snapshot.revision,
+    }
 }
 
 impl Plan {
@@ -221,15 +220,12 @@ impl Plan {
         writer
             .publish_fact(&self.database, kind, &self.registration)
             .await?;
-        let kind = AnnouncementKind::Snapshot {
-            generation: self.snapshot.generation.clone(),
-            manifest_id: self.snapshot.manifest_id.clone(),
-            manifest_sha256: self.snapshot.manifest_sha256.clone(),
-            manifest_bytes: self.snapshot.manifest_bytes,
-            revision: self.snapshot.revision,
-        };
         writer
-            .publish_fact(&self.database, kind, &self.completion)
+            .publish_fact(
+                &self.database,
+                announcement(&self.snapshot),
+                &self.completion,
+            )
             .await?;
         Ok(())
     }
