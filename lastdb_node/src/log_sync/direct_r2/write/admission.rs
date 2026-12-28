@@ -1,15 +1,20 @@
 //! Signed, bounded requests to the DEV admission origin.
 
 use super::{endpoint, Admission};
-use crate::log_sync::relay::sign_headers;
+use crate::log_sync::relay::{is_transient, retry_wait, sign_headers};
 use app_identity_crypto::{hex_lower, SigningKey};
 use cloud_log_storage::{
     legacy_proof::{WRITE_BEGIN_PATH, WRITE_COMMIT_PATH},
     CLOUD_LOG_PUT_PATH,
 };
+use relay_protocol::{ErrorAnswer, ErrorCode};
 use reqwest::StatusCode;
 use serde::{de::DeserializeOwned, Serialize};
 use std::time::Duration;
+
+/// Uploads that go up together change the same account row, so the service refuses some of
+/// them for a moment.
+const RETRIES: u32 = 6;
 
 impl Admission {
     pub(super) fn new(relay: &str, signing_key: SigningKey) -> Result<Self, String> {
@@ -44,18 +49,42 @@ impl Admission {
         confirmation: bool,
     ) -> Result<A, String> {
         let raw = serde_json::to_vec(payload).map_err(|_| "cannot encode direct R2 admission")?;
+        let mut retried = 0;
+        loop {
+            let (status, body) = self.send(path, scope, &raw, confirmation).await?;
+            if status == StatusCode::OK {
+                return serde_json::from_slice(&body)
+                    .map_err(|_| "invalid direct R2 admission answer".into());
+            }
+            let answer = serde_json::from_slice::<ErrorAnswer>(&body).ok();
+            if retried == RETRIES || !is_transient(status.as_u16(), answer.as_ref()) {
+                return Err(refused(status, answer.as_ref()));
+            }
+            tokio::time::sleep(retry_wait(retried)).await;
+            retried += 1;
+        }
+    }
+
+    /// Send one signed request. Each try signs again, with a fresh nonce.
+    async fn send(
+        &self,
+        path: &str,
+        scope: &str,
+        raw: &[u8],
+        confirmation: bool,
+    ) -> Result<(StatusCode, Vec<u8>), String> {
         let headers = sign_headers(
             &self.signing_key,
             &self.signer,
             &self.relay_host,
             scope,
             path,
-            &raw,
+            raw,
         );
         let mut url = self.relay.clone();
         url.set_path(path);
         // trace-egress: public — signed route on the explicitly configured LastDB admission origin.
-        let mut request = self.http.post(url).body(raw);
+        let mut request = self.http.post(url).body(raw.to_vec());
         for (name, value) in headers {
             request = request.header(name, value);
         }
@@ -69,9 +98,6 @@ impl Admission {
             .await
             .map_err(|_| "direct R2 admission unavailable")?;
         let status = response.status();
-        if !matches!(status, StatusCode::OK | StatusCode::FORBIDDEN) {
-            return Err(format!("direct R2 admission returned HTTP {status}"));
-        }
         let mut body = Vec::new();
         while let Some(chunk) = response
             .chunk()
@@ -83,17 +109,26 @@ impl Admission {
             }
             body.extend_from_slice(&chunk);
         }
-        if status == StatusCode::FORBIDDEN {
-            if let Ok(answer) = serde_json::from_slice::<relay_protocol::ErrorAnswer>(&body) {
-                if answer.is_payment_failed() {
-                    return Err(crate::cloud::PAYMENT_FAILED_MESSAGE.into());
-                }
-                if answer.code == relay_protocol::ErrorCode::PaymentRequired {
-                    return Err(crate::cloud::PAYMENT_REQUIRED_MESSAGE.into());
-                }
-            }
-            return Err(format!("direct R2 admission returned HTTP {status}"));
+        Ok((status, body))
+    }
+}
+
+fn refused(status: StatusCode, answer: Option<&ErrorAnswer>) -> String {
+    match answer {
+        Some(answer) if status == StatusCode::FORBIDDEN && answer.is_payment_failed() => {
+            crate::cloud::PAYMENT_FAILED_MESSAGE.into()
         }
-        serde_json::from_slice(&body).map_err(|_| "invalid direct R2 admission answer".into())
+        Some(answer)
+            if status == StatusCode::FORBIDDEN && answer.code == ErrorCode::PaymentRequired =>
+        {
+            crate::cloud::PAYMENT_REQUIRED_MESSAGE.into()
+        }
+        Some(answer) if status == StatusCode::TOO_MANY_REQUESTS => {
+            format!(
+                "direct R2 admission returned HTTP {status}: {}",
+                answer.field
+            )
+        }
+        _ => format!("direct R2 admission returned HTTP {status}"),
     }
 }
