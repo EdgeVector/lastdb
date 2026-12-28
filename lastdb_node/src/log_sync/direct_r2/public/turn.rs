@@ -70,7 +70,7 @@ pub(in crate::log_sync) async fn step(
         reader::read_pass(&ctx, &source, &roster, &mut progress, Some(&cursor_file)).await?;
     let mut received = results
         .iter()
-        .any(|(_, state)| *state == StreamOutcome::Advanced);
+        .any(|(_, read)| read.state == StreamOutcome::Advanced);
     if require_public_read(&ctx.store).await.is_err() {
         catch_up_until_public(&ctx, &link, &read, &mut progress, &cursor_file).await?;
         received = true;

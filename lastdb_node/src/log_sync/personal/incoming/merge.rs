@@ -80,7 +80,7 @@ pub(super) async fn apply(
 /// applies: a commit for each of them is a disk flush for each of them. A batch never crosses
 /// streams, files, or incorporated proposals. Such a write cites the creation and nothing else,
 /// and leaves no row of the signed log beside the head row (`incoming_kinds::rows`).
-fn batchable(ctx: &Ctx<'_>, entry: &SignedEntry) -> bool {
+pub(super) fn batchable(ctx: &Ctx<'_>, entry: &SignedEntry) -> bool {
     matches!(entry, SignedEntry::Data { header, body, .. }
         if body.stream == StreamKind::Direct
             && body.file.is_none()
@@ -93,7 +93,7 @@ fn batchable(ctx: &Ctx<'_>, entry: &SignedEntry) -> bool {
 /// Verify and stage the leading entries that one commit can apply, and return how many it
 /// applied. The batch ends before the first entry that needs the normal path. Zero leaves the
 /// first entry to that path, which retains precise pause/wait handling.
-async fn apply_batch(
+pub(super) async fn apply_batch(
     ctx: &Ctx<'_>,
     cursor: &mut Cursor,
     entries: &[SignedEntry],

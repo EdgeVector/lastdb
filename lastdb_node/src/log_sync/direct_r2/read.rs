@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use cloud_log_storage::{decode_bundle, open_object, BundleCursor, DecodedBundle, ObjectKey};
+use cloud_log_storage::{open_object, ObjectKey};
 use reqwest::{header, StatusCode, Url};
 
 /// A bounded ciphertext download and its opaque provider ETag when present.
@@ -71,6 +71,17 @@ impl DirectRead {
     /// Refuses caching signals, denials, transport errors, partial responses and overlarge objects.
     /// Those failures are never a genuine miss.
     pub async fn get(&self, object: &ObjectKey, max_bytes: usize) -> Result<Fetch, String> {
+        self.get_within(object, max_bytes)
+            .await?
+            .ok_or_else(|| "direct R2 object exceeds its read limit".into())
+    }
+
+    /// As [`Self::get`], with `None` for an object larger than `max_bytes`.
+    async fn get_within(
+        &self,
+        object: &ObjectKey,
+        max_bytes: usize,
+    ) -> Result<Option<Fetch>, String> {
         let mut url = self.origin.clone();
         url.set_path(&format!("/{}", object.as_str()));
         super::metrics::record(super::metrics::Event::Get);
@@ -84,7 +95,7 @@ impl DirectRead {
             .map_err(|_| "direct R2 read failed; not a genuine miss")?;
         refuse_cached(&response)?;
         match response.status() {
-            StatusCode::NOT_FOUND => return Ok(Fetch::Missing),
+            StatusCode::NOT_FOUND => return Ok(Some(Fetch::Missing)),
             StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => {
                 return Err("direct R2 read denied; not a genuine miss".into());
             }
@@ -104,7 +115,7 @@ impl DirectRead {
             .content_length()
             .is_some_and(|len| len > max_bytes as u64)
         {
-            return Err("direct R2 object exceeds its read limit".into());
+            return Ok(None);
         }
         let mut bytes = Vec::new();
         while let Some(chunk) = response
@@ -113,56 +124,51 @@ impl DirectRead {
             .map_err(|_| "direct R2 body read failed; not a genuine miss")?
         {
             if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
-                return Err("direct R2 object exceeds its read limit".into());
+                return Ok(None);
             }
             bytes.extend_from_slice(&chunk);
         }
         super::metrics::trace::read(&self.origin, object, &bytes);
-        Ok(Fetch::Found(Downloaded { bytes, etag }))
+        Ok(Some(Fetch::Found(Downloaded { bytes, etag })))
     }
 
-    /// Ask for exactly the file named by the file cursor, then verify the signed mutation chain.
+    /// Fetch and open one log file of at most `max_bytes`. The caller checks the signed chain
+    /// in file order.
     ///
     /// # Errors
-    /// Refuses any transport or verification failure without advancing the supplied cursor.
-    pub async fn poll_bundle(
-        &self,
-        owner: &str,
-        generation: &str,
-        read_key: &[u8; 32],
-        expected: BundleCursor,
-    ) -> Result<Option<DecodedBundle>, String> {
-        self.poll_file(
-            &ObjectKey::bundle(
-                owner,
-                &expected.database.to_hex(),
-                generation,
-                &expected.stream.to_hex(),
-                expected.next_bundle_index,
-            )?,
-            read_key,
-            expected,
-        )
-        .await
-    }
-
-    async fn poll_file(
+    /// Refuses any transport failure and a file that does not open for its name.
+    pub(super) async fn open_file(
         &self,
         object: &ObjectKey,
         read_key: &[u8; 32],
-        expected: BundleCursor,
-    ) -> Result<Option<DecodedBundle>, String> {
+        max_bytes: usize,
+    ) -> Result<LogFile, String> {
+        let asked = std::time::Instant::now();
         // Unified seal v1 overhead is small; decode_bundle independently checks the segment limit.
-        let max = relay_protocol::MAX_SEGMENT_BYTES as usize + 64;
-        let started = std::time::Instant::now();
-        let Fetch::Found(download) = self.get(object, max).await? else {
-            return Ok(None);
+        let download = match self.get_within(object, max_bytes + 64).await? {
+            Some(Fetch::Found(download)) => download,
+            Some(Fetch::Missing) => return Ok(LogFile::Missing),
+            None => return Ok(LogFile::Larger),
         };
-        super::metrics::record(super::metrics::Event::Found(started));
-        let plaintext = open_object(object, read_key, &download.bytes)
+        let bytes = open_object(object, read_key, &download.bytes)
             .map_err(|_| "direct R2 bundle does not open for the expected file")?;
-        decode_bundle(&plaintext, expected).map(Some)
+        Ok(LogFile::Found(OpenedFile { bytes, asked }))
     }
+}
+
+/// The answer to one request for a log file.
+pub(super) enum LogFile {
+    Found(OpenedFile),
+    /// The writer has not published it.
+    Missing,
+    /// It is larger than the request allowed.
+    Larger,
+}
+
+/// The plaintext of one log file, and when it was asked for.
+pub(super) struct OpenedFile {
+    pub(super) bytes: Vec<u8>,
+    pub(super) asked: std::time::Instant,
 }
 
 fn refuse_cached(response: &reqwest::Response) -> Result<(), String> {

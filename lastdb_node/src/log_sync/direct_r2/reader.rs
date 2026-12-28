@@ -10,7 +10,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use cloud_log_storage::{
-    BundleCursor, RegisteredStream, SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX,
+    decode_bundle, BundleCursor, DecodedBundle, RegisteredStream, SnapshotCursor, StreamRegistry,
+    FIRST_BUNDLE_INDEX,
 };
 use mutation_log::{EntryId, NodeKey, StreamId};
 
@@ -20,7 +21,10 @@ use super::{DirectRead, OwnerProgress};
 use crate::log_sync::personal::{incoming, Ctx};
 use crate::log_sync::relay::RelayClient;
 
+mod ahead;
 pub(in crate::log_sync) mod snapshot;
+
+use ahead::Ahead;
 
 /// Where the files of one database are, and the key that opens them.
 #[derive(Clone, Copy)]
@@ -51,17 +55,18 @@ pub(in crate::log_sync) enum Until {
     PublicRead,
 }
 
-impl Until {
-    const fn limit(self) -> Duration {
-        match self {
-            Self::End => Duration::from_secs(600),
-            Self::PublicRead => Duration::from_secs(60),
-        }
-    }
-}
+/// How long to wait for the public grant ([`Until::PublicRead`]). [`Until::End`] has no limit: a
+/// long log takes long, each request has its own limit, and every pass applies a file or ends.
+const PUBLIC_READ_WAIT: Duration = Duration::from_secs(60);
+
+/// How long one read of a writer goes on before the other writers and the uploads of this
+/// device have their turn.
+const STRETCH: Duration = Duration::from_secs(5);
 
 /// How a [`catch_up`] ended.
 pub(in crate::log_sync) struct CaughtUp {
+    /// Files read, and the misses that ended each writer. A file asked for ahead of time and
+    /// not there is not counted.
     pub requests: u64,
     /// A file is present that depends on something this node does not hold.
     pub blocked: bool,
@@ -128,10 +133,11 @@ pub(in crate::log_sync) fn save_progress(
     Ok(())
 }
 
-/// Read and apply the next file of one writer. A blocked file keeps its cursor.
+/// Read and apply the next files of one writer, until its end or for about [`STRETCH`]. The next
+/// files are fetched while the ones before them are applied. A blocked file keeps its cursor.
 ///
 /// # Errors
-/// Refuses transport and verification failures.
+/// Refuses transport and verification failures. The files before the failure stay applied.
 pub(in crate::log_sync) async fn read_stream(
     ctx: &Ctx<'_>,
     source: &Source<'_>,
@@ -139,25 +145,83 @@ pub(in crate::log_sync) async fn read_stream(
     progress: &mut OwnerProgress,
     stream: &RegisteredStream,
     journal: Option<&Path>,
-) -> Result<StreamOutcome, String> {
-    let cursor = cursor_of(ctx, progress, stream)?;
-    let file = source
-        .read
-        .poll_bundle(source.locator, generation, source.key, cursor)
-        .await?;
-    let Some(file) = file else {
-        return Ok(StreamOutcome::Idle);
-    };
-    let client = RelayClient::for_host(ctx.host, source.attachment_relay)?;
-    let Some(next) = incoming::direct::apply_direct_bundle(ctx, &client, &file).await? else {
-        return Ok(StreamOutcome::Blocked);
-    };
-    save_progress(progress, journal, next)?;
-    record(Event::Applied);
-    Ok(StreamOutcome::Advanced)
+) -> Result<StreamRead, String> {
+    let started = Instant::now();
+    let mut at = cursor_of(ctx, progress, stream)?;
+    let mut ahead = Ahead::new(*source, generation, at);
+    let mut client = None;
+    let mut read = 0;
+    while started.elapsed() < STRETCH {
+        let Some(first) = ahead.next().await? else {
+            break;
+        };
+        let (mut files, mut entries, mut damaged) = (Vec::new(), 0, false);
+        let mut next = Some(first);
+        while let Some(file) = next {
+            record(Event::Found(file.asked));
+            let file = match decode_bundle(&file.bytes, at) {
+                Ok(file) => file,
+                // Apply the files before it. The next read reports this one.
+                Err(_) if !files.is_empty() => {
+                    damaged = true;
+                    break;
+                }
+                Err(error) => return Err(error),
+            };
+            at = file.next();
+            entries += file.entries.len();
+            files.push(file);
+            // Small files share one commit.
+            next = (entries < relay_protocol::MAX_BATCH)
+                .then(|| ahead.arrived())
+                .flatten();
+        }
+        let client = match &client {
+            Some(client) => client,
+            None => client.insert(RelayClient::for_host(ctx.host, source.attachment_relay)?),
+        };
+        let ends: Vec<BundleCursor> = files.iter().map(DecodedBundle::next).collect();
+        let apply = incoming::direct::apply_direct_files(ctx, client, files);
+        let complete = ahead.beside(apply).await?;
+        if let Some(end) = complete.checked_sub(1).and_then(|last| ends.get(last)) {
+            save_progress(progress, journal, *end)?;
+        }
+        for _ in 0..complete {
+            record(Event::Applied);
+        }
+        read += complete;
+        if complete < ends.len() {
+            // The next read of this writer starts at the blocked file, and reports it.
+            return Ok(StreamRead::of(read, StreamOutcome::Blocked));
+        }
+        if damaged {
+            break;
+        }
+    }
+    Ok(StreamRead::of(read, StreamOutcome::Idle))
 }
 
-/// Read at most one file of every other writer in the roster.
+/// What one read of a writer did.
+pub(in crate::log_sync) struct StreamRead {
+    pub state: StreamOutcome,
+    /// Files applied.
+    pub files: u64,
+}
+
+impl StreamRead {
+    fn of(files: usize, end: StreamOutcome) -> Self {
+        Self {
+            state: if files > 0 {
+                StreamOutcome::Advanced
+            } else {
+                end
+            },
+            files: files as u64,
+        }
+    }
+}
+
+/// Read every other writer in the roster once.
 ///
 /// # Errors
 /// Refuses transport and verification failures.
@@ -167,14 +231,14 @@ pub(in crate::log_sync) async fn read_pass(
     roster: &StreamRegistry,
     progress: &mut OwnerProgress,
     journal: Option<&Path>,
-) -> Result<Vec<(String, StreamOutcome)>, String> {
+) -> Result<Vec<(String, StreamRead)>, String> {
     let mut results = Vec::new();
     for stream in &roster.streams {
         if stream.stream == ctx.device_hex {
             continue;
         }
-        let state = read_stream(ctx, source, &roster.generation, progress, stream, journal).await?;
-        results.push((stream.stream.clone(), state));
+        let read = read_stream(ctx, source, &roster.generation, progress, stream, journal).await?;
+        results.push((stream.stream.clone(), read));
     }
     Ok(results)
 }
@@ -183,7 +247,7 @@ pub(in crate::log_sync) async fn read_pass(
 /// blocked file is tried again after the others moved.
 ///
 /// # Errors
-/// Refuses transport and verification failures, and a tail that does not end in time.
+/// Refuses transport and verification failures.
 pub(in crate::log_sync) async fn catch_up(
     ctx: &Ctx<'_>,
     source: &Source<'_>,
@@ -192,23 +256,21 @@ pub(in crate::log_sync) async fn catch_up(
     journal: Option<&Path>,
     until: Until,
 ) -> Result<CaughtUp, String> {
-    let deadline = Instant::now() + until.limit();
+    let started = Instant::now();
     let mut blocked = BTreeSet::new();
     let mut requests = 0;
     let mut stalled = false;
     loop {
-        let reached = until == Until::PublicRead && require_public_read(&ctx.store).await.is_ok();
-        let late = Instant::now() >= deadline;
-        if late && until == Until::End {
-            return Err("direct R2 did not reach the end of every writer in time".into());
-        }
-        if reached || late {
+        if until == Until::PublicRead
+            && (started.elapsed() >= PUBLIC_READ_WAIT
+                || require_public_read(&ctx.store).await.is_ok())
+        {
             break;
         }
         let mut advanced = false;
-        for (stream, state) in read_pass(ctx, source, roster, progress, journal).await? {
-            requests += 1;
-            match state {
+        for (stream, read) in read_pass(ctx, source, roster, progress, journal).await? {
+            requests += read.files.max(1);
+            match read.state {
                 StreamOutcome::Idle if blocked.contains(&stream) => {
                     return Err("a blocked direct R2 file disappeared".into());
                 }

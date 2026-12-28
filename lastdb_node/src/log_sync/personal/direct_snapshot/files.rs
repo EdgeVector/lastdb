@@ -6,6 +6,8 @@ use std::os::unix::fs::OpenOptionsExt;
 
 use cloud_log_storage::snapshot_file_id;
 use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
+use futures::stream::FuturesUnordered;
+use futures::{FutureExt, StreamExt};
 use relay_protocol::SnapshotFileEntry;
 use sha2::Sha256;
 use std::path::Path;
@@ -18,6 +20,8 @@ use sha2::Digest;
 // The direct transport currently returns Vec<u8>. Keep the owner-only staged path bounded;
 // larger native files require a verified streaming transport, not a larger unbounded GET.
 const MAX_IN_MEMORY_FILE: u64 = 128 * 1024 * 1024;
+/// Small files installed at once. Together they hold at most [`MAX_IN_MEMORY_FILE`].
+const FILES_AT_ONCE: usize = 16;
 const SEALED_OVERHEAD_ALLOWANCE: usize = 64;
 
 fn max_bytes(file: &SnapshotFileEntry) -> Result<usize, String> {
@@ -140,38 +144,91 @@ async fn install_files(
     data: &Path,
 ) -> Result<(), String> {
     native::create_layout(data).map_err(|error| error.to_string())?;
+    let mut running = FuturesUnordered::new();
+    let mut installed = Ok(());
+    let mut bytes = 0;
     for file in manifest
         .files
         .iter()
         .filter(|file| native::is_native(&file.path))
     {
-        let path = file_path(locator, id, &manifest.generation, key, file)?;
-        let max = max_bytes(file)? + SEALED_OVERHEAD_ALLOWANCE;
-        let crate::log_sync::direct_r2::Fetch::Found(raw) = reader.get(&path, max).await? else {
-            return Err("direct R2 snapshot is missing a signed file dependency".into());
-        };
-        let plain = open_object(&path, key, &raw.bytes).map_err(|error| error.to_string())?;
-        verify_plain(file, &plain)?;
-        if file.path == disk_format::layout::LAYOUT_FILE
-            && !matches!(
-                disk_format::snapshot::read_layout(&plain),
-                disk_format::snapshot::Layout::Known
-            )
+        // Each file is in memory until it is written.
+        while installed.is_ok()
+            && (running.len() == FILES_AT_ONCE || bytes + file.bytes > MAX_IN_MEMORY_FILE)
         {
-            return Err("direct R2 snapshot has an unknown or damaged native layout".into());
+            let Some((size, result)) = running.next().await else {
+                break;
+            };
+            bytes -= size;
+            installed = result;
         }
-        let mut target = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(disk_format::layout::PRIVATE_FILE_MODE)
-            .open(data.join(&file.path))
-            .map_err(|error| error.to_string())?;
-        target
-            .write_all(&plain)
-            .and_then(|()| target.sync_all())
-            .map_err(|error| error.to_string())?;
+        if installed.is_err() {
+            break;
+        }
+        bytes += file.bytes;
+        let object = file_path(locator, id, &manifest.generation, key, file);
+        running.push(
+            async move {
+                let result = install_file(reader, object, *key, file.clone(), data).await;
+                (file.bytes, result)
+            }
+            .boxed(),
+        );
     }
+    // The caller removes `data` after a failure, so nothing may write there any more.
+    while let Some((_, result)) = running.next().await {
+        installed = installed.and(result);
+    }
+    installed?;
     native::sync_layout(data).map_err(|error| error.to_string())
+}
+
+/// Fetch, check and write one file.
+async fn install_file(
+    reader: &DirectRead,
+    object: Result<ObjectKey, String>,
+    key: [u8; 32],
+    file: SnapshotFileEntry,
+    data: &Path,
+) -> Result<(), String> {
+    let object = object?;
+    let max = max_bytes(&file)? + SEALED_OVERHEAD_ALLOWANCE;
+    let crate::log_sync::direct_r2::Fetch::Found(raw) = reader.get(&object, max).await? else {
+        return Err("direct R2 snapshot is missing a signed file dependency".into());
+    };
+    let target = data.join(&file.path);
+    tokio::task::spawn_blocking(move || write_file(&object, &key, &file, &raw.bytes, &target))
+        .await
+        .map_err(|_| "the snapshot file worker stopped".to_owned())?
+}
+
+fn write_file(
+    object: &ObjectKey,
+    key: &[u8; 32],
+    file: &SnapshotFileEntry,
+    sealed: &[u8],
+    target: &Path,
+) -> Result<(), String> {
+    let plain = open_object(object, key, sealed).map_err(|error| error.to_string())?;
+    verify_plain(file, &plain)?;
+    if file.path == disk_format::layout::LAYOUT_FILE
+        && !matches!(
+            disk_format::snapshot::read_layout(&plain),
+            disk_format::snapshot::Layout::Known
+        )
+    {
+        return Err("direct R2 snapshot has an unknown or damaged native layout".into());
+    }
+    let mut target = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(disk_format::layout::PRIVATE_FILE_MODE)
+        .open(target)
+        .map_err(|error| error.to_string())?;
+    target
+        .write_all(&plain)
+        .and_then(|()| target.sync_all())
+        .map_err(|error| error.to_string())
 }
 
 fn file_path(
