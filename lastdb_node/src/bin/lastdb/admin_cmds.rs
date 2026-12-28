@@ -174,21 +174,24 @@ pub(super) fn status(
         {
             println!("{line}");
         }
+        let direct_sync = home.join(lastdb_node::host::R2_MODE).exists();
         for line in cloud_sync
             .iter()
             .flat_map(super::snapshot_line::snapshot_lines)
         {
             println!("{line}");
         }
-        for line in cloud_sync
-            .iter()
-            .flat_map(super::snapshot_line::storage_lines)
-        {
-            println!("{line}");
+        if !direct_sync {
+            for line in cloud_sync
+                .iter()
+                .flat_map(super::snapshot_line::storage_lines)
+            {
+                println!("{line}");
+            }
         }
         for line in cloud_sync
             .iter()
-            .flat_map(super::usage_line::status_tail_lines)
+            .flat_map(|sync| super::usage_line::status_tail_lines(sync, !direct_sync))
         {
             println!("{line}");
         }

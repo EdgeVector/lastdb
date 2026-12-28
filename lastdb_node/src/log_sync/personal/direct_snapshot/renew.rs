@@ -51,6 +51,7 @@ pub(in crate::log_sync) struct Turn<'a> {
     pub latest: &'a LatestSnapshot,
     pub roster: &'a StreamRegistry,
     pub progress: &'a OwnerProgress,
+    pub writer: Option<&'a str>,
 }
 
 /// The last snapshot of one database, and the next one between its cut and its upload.
@@ -189,6 +190,7 @@ impl Renewals {
             .select(turn.read, &owned, Some(turn.latest))
             .await?
             .ok_or("direct R2 has no snapshot to follow")?;
+        super::owner::record_selected(turn.host, turn.id, turn.relay, turn.writer, &selected);
         let last = (Arc::new(selected), Instant::now());
         self.last = Some(last.clone());
         self.hold = None;

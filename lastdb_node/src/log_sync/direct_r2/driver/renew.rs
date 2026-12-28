@@ -42,6 +42,10 @@ impl DevDriver {
             latest: held.latest.as_ref()?,
             roster: &held.roster,
             progress: &self.progress,
+            writer: self
+                .node_writer
+                .as_ref()
+                .map(|writer| writer.stream.as_str()),
         })
     }
 
