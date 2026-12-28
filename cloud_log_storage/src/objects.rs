@@ -104,7 +104,8 @@ impl LatestSnapshot {
 pub struct RegisteredStream {
     pub stream: String,
     pub signer: String,
-    /// First signed mutation in this generation, carried separately from file numbering.
+    /// Lower bound of the signed mutations in this generation, carried separately from file
+    /// numbering. A snapshot may hold later ones; its cursor then says where file 1 continues.
     pub first_mutation_seq: u64,
 }
 
@@ -202,6 +203,7 @@ impl DirectSnapshotManifest {
     ///
     /// # Errors
     /// Refuses a different roster, missing cursors, and cursors inconsistent with the first key.
+    /// Entries before file 1 are in the snapshot alone.
     pub fn validate_capture(&self, roster: &StreamRegistry) -> Result<(), String> {
         self.validate()?;
         roster.validate()?;
@@ -226,12 +228,8 @@ impl DirectSnapshotManifest {
                 .next_mutation_seq
                 .checked_sub(stream.first_mutation_seq)
                 .is_some_and(|mutations| {
-                    (if files == 0 {
-                        mutations == 0
-                    } else {
-                        mutations >= files
-                    }) && cursor.last_entry_id.is_some()
-                        == (cursor.next_mutation_seq > stream.first_mutation_seq)
+                    mutations >= files
+                        && cursor.last_entry_id.is_some() == (cursor.next_mutation_seq > 1)
                 });
             if !valid {
                 return Err("direct R2 snapshot cursor disagrees with stream start".into());

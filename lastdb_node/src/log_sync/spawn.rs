@@ -5,6 +5,7 @@
 //! The turns of a round run side by side ([`round`]).
 
 mod changed;
+mod move_home;
 mod retry;
 mod round;
 pub use changed::{note_write, sync_changed, sync_once, Versions};
@@ -45,6 +46,7 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
         async move {
             let mut retries = Retries::default();
             let mut cached = Clients::new();
+            let mut mover = move_home::Mover::default();
             while !shutdown.load(Ordering::Acquire) {
                 // The stop signal ends a turn that is in flight. A turn that is dropped here stops at
                 // an await, which is a state a crash can also leave: the entries that no relay answer
@@ -53,7 +55,13 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
                 let ended = tokio::select! {
                     biased;
                     () = stopped(&shutdown) => true,
-                    () = one_round(&host, &mut retries, &mut cached) => false,
+                    () = async {
+                        if Box::pin(mover.step(&host, &mut cached)).await {
+                            tokio::time::sleep(RETRY_BASE).await;
+                        } else {
+                            one_round(&host, &mut retries, &mut cached).await;
+                        }
+                    } => false,
                 };
                 // A turn found a database behind what the relay kept, or enrollment connected an
                 // uncaptured daemon: the node stops cleanly and starts again (`personal::catch_up`).

@@ -82,6 +82,11 @@ impl Applied {
     pub(super) fn database_held(&self) -> bool {
         hold::pauses_writes(&self.held).is_some()
     }
+
+    /// True when the read found nothing to apply and nothing that waits.
+    pub(super) fn settled(&self) -> bool {
+        self.entries == 0 && !self.waited && !self.deferred && self.held.is_empty()
+    }
 }
 
 /// The most listings of one turn.
@@ -234,6 +239,7 @@ async fn receive_inner(
         total.through = total.through.max(pass.through);
         total.tip = total.tip.max(pass.tip);
         total.streams = pass.streams;
+        total.waited = pass.waited;
         total.deferred = if pass.database_held() {
             total.deferred || pass.deferred
         } else {

@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use cloud_log_storage::{SnapshotCursor, StreamRegistry};
+use cloud_log_storage::{SnapshotCursor, StreamRegistry, FIRST_BUNDLE_INDEX};
+use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use serde::{Deserialize, Serialize};
 
 use super::{database, engine, outgoing, Ctx, SyncDatabase};
@@ -67,6 +68,53 @@ impl OwnerProgress {
         let bytes = serde_json::to_vec(self).map_err(|_| "cannot encode direct R2 cursor")?;
         write_progress(path, &bytes)
     }
+}
+
+/// Where log file 1 of `stream` starts: after the entry `head`, or at the start of a writer
+/// that has none. Entries up to there are in the snapshot alone.
+pub(in crate::log_sync) fn position_after(
+    stream: &cloud_log_storage::RegisteredStream,
+    head: Option<&ReplayStreamHead>,
+) -> Result<SnapshotCursor, String> {
+    let head = head.filter(|head| head.seq != 0);
+    let next = match head {
+        Some(head) => head.seq.checked_add(1),
+        None => Some(stream.first_mutation_seq),
+    };
+    Ok(SnapshotCursor {
+        stream: stream.stream.clone(),
+        next_bundle_index: FIRST_BUNDLE_INDEX,
+        next_mutation_seq: next.ok_or("direct R2 writer sequence overflow")?,
+        last_entry_id: head.map(|head| head.hash.clone()),
+    })
+}
+
+/// Give a writer without a file cursor the one that follows what the store holds of it. It is
+/// saved before the first file is applied, so the store's head is not read for it again.
+pub(in crate::log_sync) async fn hold_position(
+    ctx: &Ctx<'_>,
+    progress: &mut OwnerProgress,
+    stream: &cloud_log_storage::RegisteredStream,
+    journal: Option<&Path>,
+) -> Result<(), String> {
+    if progress.streams.contains_key(&stream.stream) {
+        return Ok(());
+    }
+    let name = format!("{}:{}", stream.signer, stream.stream);
+    let head = ctx
+        .store
+        .mutation_manager()
+        .replay_stream_heads(std::slice::from_ref(&name))
+        .await
+        .map_err(|error| format!("a stream head could not be read: {error}"))?
+        .pop()
+        .flatten();
+    let cursor = position_after(stream, head.as_ref())?;
+    progress.streams.insert(stream.stream.clone(), cursor);
+    if let Some(path) = journal {
+        progress.persist(path)?;
+    }
+    Ok(())
 }
 
 /// Paths and provider interfaces approved for one disposable owner database.
@@ -132,8 +180,7 @@ impl OwnerTurn<'_> {
             .map_err(|_| "direct R2 owner database is not serving")?;
         if !host.databases.is_serving(&database)
             || (self.shared && !matches!(&database.keys, KeySource::Link { .. }))
-            || (!self.shared
-                && (database.is_shared() || !matches!(&database.keys, KeySource::SeedAndId)))
+            || (!self.shared && !matches!(&database.keys, KeySource::SeedAndId))
         {
             return Err("direct R2 DEV turn requires an enrolled database".into());
         }
@@ -192,6 +239,7 @@ impl OwnerTurn<'_> {
         stream: &cloud_log_storage::RegisteredStream,
     ) -> Result<StreamOutcome, String> {
         if stream.stream == ctx.device_hex {
+            hold_position(ctx, progress, stream, Some(self.cursor_file)).await?;
             let cursor = reader::cursor_of(ctx, progress, stream)?;
             let uploader = outgoing::direct::DirectUpload {
                 writer: self.write,

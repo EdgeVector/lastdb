@@ -30,7 +30,7 @@ pub(super) fn check_directory(
     Ok(())
 }
 
-pub(super) struct Registration<'a> {
+pub(in crate::log_sync) struct Registration<'a> {
     pub database: &'a str,
     pub write: &'a DirectWriter,
     pub signer: &'a SigningKey,
@@ -39,7 +39,7 @@ pub(super) struct Registration<'a> {
 }
 
 impl Registration<'_> {
-    pub(super) async fn publish(
+    pub(in crate::log_sync) async fn publish(
         &self,
         journal: &Path,
         writer: &RegisteredStream,

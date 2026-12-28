@@ -22,7 +22,7 @@ fn prepare_stop_state(host: &Host, detail: &str) -> PrepareStopReply {
     let all_drained = host.databases.all().iter().all(|database| {
         let status = database.store.db_ops().native_runtime().accepted_status();
         status.acked >= status.head
-    });
+    }) && (!host.direct_r2 || crate::log_sync::direct_r2::all_published(host));
     let unenrolled = host.direct_r2 && crate::log_sync::direct_r2::auto::unenrolled(&host.home);
     let cloud = if unenrolled
         || !crate::cloud::sync_enabled(&host.home)

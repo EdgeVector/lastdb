@@ -97,18 +97,6 @@ impl SyncMode {
                 log_sync::direct_r2::auto::validate(home, None)?;
                 log_sync::direct_r2::read_origin()?;
                 let host = boot(rt, home)?;
-                // On a runtime worker: the snapshot future is too deep for the Mac main stack.
-                let opened = Arc::clone(&host);
-                let staged = rt.spawn(
-                    async move {
-                        log_sync::direct_r2::auto::prepare_first_snapshots(&opened).await;
-                    }
-                    .in_current_span(),
-                );
-                if rt.block_on(staged).is_err() {
-                    close_stores(rt, &host)?;
-                    return Err("direct R2 first snapshot worker stopped".into());
-                }
                 Ok(Some((host, SyncTask::Direct)))
             }
         }

@@ -11,8 +11,8 @@ pub(crate) mod types;
 use tracker::TrackerState;
 use types::{cloud_sync_status, CloudSyncFacts};
 pub(crate) use types::{
-    BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, SnapshotState, SnapshotStatus,
-    SweepStatus,
+    empty_snapshot, BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, SnapshotState,
+    SnapshotStatus, SweepStatus,
 };
 
 use std::collections::BTreeMap;
@@ -40,6 +40,8 @@ impl CloudSyncTracker {
                 billing: billing::Billing::default(),
                 boot_error,
                 turn_error: None,
+                move_waiting: None,
+                move_refused: false,
                 personal_database_id,
                 databases: BTreeMap::new(),
                 maintenance: BTreeMap::new(),
@@ -70,6 +72,20 @@ impl CloudSyncTracker {
         let mut guard = self.lock();
         guard.turn_error = Some(message);
         guard.refresh_payment_hold();
+    }
+
+    /// Why the home has not moved to Direct Sync yet. It shows while nothing else fails.
+    pub(crate) fn set_move_waiting(&self, waiting: Option<String>) {
+        self.lock().move_waiting = waiting;
+    }
+
+    /// Whether this home cannot move, so the relay stays its cloud copy and needs its upkeep.
+    pub(crate) fn set_move_refused(&self, refused: bool) {
+        self.lock().move_refused = refused;
+    }
+
+    pub(crate) fn move_refused(&self) -> bool {
+        self.lock().move_refused
     }
 
     /// Clear only the turn-wide error slot; per-database upload and download errors stay active
@@ -285,7 +301,9 @@ impl CloudSyncTracker {
                 .free_until_ms
                 .filter(|_| sync_enabled && !guard.payment_hold),
             billing_unavailable: sync_enabled && guard.unavailable(),
-            last_error: guard.effective_last_error(),
+            last_error: guard
+                .effective_last_error()
+                .or_else(|| guard.move_waiting.clone()),
             databases,
             snapshot: default.snapshot,
             sweep: default.sweep,
