@@ -11,8 +11,8 @@ pub(crate) mod types;
 use tracker::TrackerState;
 use types::{cloud_sync_status, CloudSyncFacts};
 pub(crate) use types::{
-    BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, SnapshotState, SnapshotStatus,
-    SweepStatus,
+    empty_snapshot, BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, SnapshotState,
+    SnapshotStatus, SweepStatus,
 };
 
 use std::collections::BTreeMap;
