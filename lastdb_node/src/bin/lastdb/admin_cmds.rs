@@ -239,7 +239,7 @@ fn format_cloud_sync_line(sync: &StatusCloudSync) -> Option<String> {
     } else if sync.payment_hold {
         let detail = last_error.unwrap_or(lastdb_node::cloud::PAYMENT_REQUIRED_MESSAGE);
         Some(format!(
-            "Cloud sync: {base} — payment hold: {detail} Turn off with 'lastdb cloud sync off'."
+            "Cloud sync: STOPPED — payment hold: {detail} Turn off with 'lastdb cloud sync off'."
         ))
     } else if let Some(err) = last_error {
         Some(format!("Cloud sync: {base} — error: {err}"))

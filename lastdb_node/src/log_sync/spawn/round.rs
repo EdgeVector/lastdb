@@ -70,6 +70,7 @@ fn take_wakes_beside(host: &Host, retries: &mut Retries, busy: &BTreeSet<String>
     match wake::consume_wake(&host.home) {
         wake::Wake::Explicit => {
             retries.clear_timers();
+            host.cloud_sync.refresh_billing_now();
             held.reset.extend(busy.iter().cloned());
             held.open = true;
         }

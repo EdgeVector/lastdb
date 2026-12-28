@@ -97,11 +97,7 @@ pub(super) fn report(
     let status = parsed.status.as_str().to_owned();
     let failed = parsed.payment_failed || setup::failed_payment(Some(&status));
     let enabled = cloud::sync_enabled(home);
-    if enabled
-        && !failed
-        && parsed.configured
-        && parsed.status == lastdb_cloud_api::auth::SubscriptionStatus::Active
-    {
+    if enabled && parsed.configured {
         lastdb_node::log_sync::request_wake(home);
         setup::poke_running_daemon(explicit, home);
     }
@@ -156,7 +152,13 @@ pub(super) fn report(
             free_deletion_warning(deadline)
         );
     }
-    if let Some(date) = (parsed.free_until_ms > 0)
+    let in_free_period = matches!(
+        parsed.status,
+        lastdb_cloud_api::auth::SubscriptionStatus::Active
+            | lastdb_cloud_api::auth::SubscriptionStatus::Trialing
+    ) && !failed
+        && parsed.free_until_ms > 0;
+    if let Some(date) = in_free_period
         .then_some(parsed.free_until_ms)
         .and_then(free_date)
     {

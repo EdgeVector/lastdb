@@ -77,9 +77,11 @@ pub(crate) fn counted_target(cmd: Option<&Command>) -> bool {
 pub(crate) fn command_word(cmd: Option<&Command>) -> &'static str {
     match cmd {
         Some(Command::Setup(_)) => "setup",
-        Some(Command::Dev { .. }) => "dev",
+        Some(Command::Dev { .. } | Command::DevRelay { .. }) => "dev",
         Some(Command::App(_)) => "app",
-        Some(Command::Cloud(CloudCommand::Backup(_))) => "backup",
+        Some(Command::Cloud(CloudCommand::Backup(_)) | Command::Admin(AdminCommand::Backup(_))) => {
+            "backup"
+        }
         Some(Command::Cloud(_)) => "cloud",
         Some(Command::Upgrade(_) | Command::Service(_)) => "upgrade",
         Some(Command::Home { .. }) => "home",
@@ -217,7 +219,8 @@ fn app_event(app: &AppCommand, ok: bool) -> Option<Event> {
         }
         AppCommand::DevInstall(a) if a.check_phase.is_some() => return None,
         AppCommand::DevInstall(_) => ("app_install", vec![("source", PropValue::from("dev"))]),
-        AppCommand::Upgrade { .. } => ("app_upgrade", vec![]),
+        // `app_upgrade` is emitted by `app_cmds::lifecycle::upgrade_apps` only when an app release
+        // actually changes, so scheduled no-op polls do not inflate upgrade counts.
         AppCommand::Remove { .. } => ("app_uninstall", vec![]),
         _ => return None,
     })
