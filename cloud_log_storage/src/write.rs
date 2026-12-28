@@ -87,6 +87,70 @@ impl WriteTarget {
         matches!(self, Self::Bundle { .. })
     }
 
+    /// The canonical object key from these checked components, using `prefix` when present
+    /// or the legacy `owner`-scoped path when `None`.
+    ///
+    /// # Errors
+    /// Rejects malformed IDs or using a database prefix with owner inventory.
+    pub fn key_at(&self, owner: &str, prefix: Option<&str>) -> Result<ObjectKey, String> {
+        let Some(prefix) = prefix else {
+            return self.key(owner);
+        };
+        hex(owner)?;
+        match self {
+            Self::Inventory => Err("owner inventory does not use a database prefix".into()),
+            Self::Evidence {
+                database_id,
+                event_id,
+                fact,
+            } => {
+                hex(database_id)?;
+                validate_evidence_fact(fact)?;
+                ObjectKey::evidence_at(prefix, event_id)
+            }
+            Self::Latest { database_id } => {
+                hex(database_id)?;
+                ObjectKey::latest_at(prefix)
+            }
+            Self::Streams { database_id } => {
+                hex(database_id)?;
+                ObjectKey::streams_at(prefix)
+            }
+            Self::Grants { database_id } => {
+                hex(database_id)?;
+                ObjectKey::grants_at(prefix)
+            }
+            Self::Manifest {
+                database_id,
+                generation,
+                manifest_id,
+            } => {
+                hex(database_id)?;
+                hex(generation)?;
+                ObjectKey::snapshot_manifest_at(prefix, manifest_id)
+            }
+            Self::SnapshotFile {
+                database_id,
+                generation,
+                file_id,
+            } => {
+                hex(database_id)?;
+                hex(generation)?;
+                ObjectKey::snapshot_file_at(prefix, file_id)
+            }
+            Self::Bundle {
+                database_id,
+                generation,
+                stream,
+                bundle_index,
+            } => {
+                hex(database_id)?;
+                hex(generation)?;
+                ObjectKey::bundle_at(prefix, stream, *bundle_index)
+            }
+        }
+    }
+
     /// The canonical object key from these checked components.
     ///
     /// # Errors
@@ -203,6 +267,8 @@ fn valid_strong_etag(etag: &str) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct CloudLogPut {
     pub owner_locator: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
     pub target: WriteTarget,
     pub upload_id: String,
     pub bytes: u64,
@@ -228,6 +294,7 @@ impl CloudLogPut {
         }
         WriteBegin {
             owner_locator: self.owner_locator.clone(),
+            prefix: self.prefix.clone(),
             target: self.target.clone(),
             upload_id: self.upload_id.clone(),
             bytes: self.bytes,
@@ -253,6 +320,8 @@ pub enum CloudLogAnswer {
 #[serde(deny_unknown_fields)]
 pub struct WriteBegin {
     pub owner_locator: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
     pub target: WriteTarget,
     pub upload_id: String,
     pub bytes: u64,
@@ -283,6 +352,7 @@ impl WriteBegin {
         }
         validate_write_scope(
             &self.owner_locator,
+            self.prefix.as_deref(),
             &self.target,
             &self.upload_id,
             signed_scope,
@@ -295,6 +365,8 @@ impl WriteBegin {
 #[serde(deny_unknown_fields)]
 pub struct WriteCommit {
     pub owner_locator: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
     pub target: WriteTarget,
     pub upload_id: String,
 }
@@ -307,6 +379,7 @@ impl WriteCommit {
     pub fn validate(&self, signed_scope: &str) -> Result<ObjectKey, String> {
         validate_write_scope(
             &self.owner_locator,
+            self.prefix.as_deref(),
             &self.target,
             &self.upload_id,
             signed_scope,
@@ -316,13 +389,17 @@ impl WriteCommit {
 
 fn validate_write_scope(
     owner_locator: &str,
+    prefix: Option<&str>,
     target: &WriteTarget,
     upload_id: &str,
     signed_scope: &str,
 ) -> Result<ObjectKey, String> {
     hex(upload_id)?;
+    if let Some(prefix) = prefix {
+        hex(prefix)?;
+    }
     if signed_scope != target.database_id().unwrap_or(owner_locator) {
         return Err("direct R2 target disagrees with signed request scope".into());
     }
-    target.key(owner_locator)
+    target.key_at(owner_locator, prefix)
 }

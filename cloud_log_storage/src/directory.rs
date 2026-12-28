@@ -50,6 +50,8 @@ pub enum AnnouncementKind {
 #[serde(deny_unknown_fields)]
 pub struct Announcement {
     pub owner_locator: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
     pub database_id: String,
     pub event_id: String,
     pub kind: AnnouncementKind,
@@ -236,8 +238,12 @@ impl Announcement {
         if hex(expected)? != signed_scope {
             return Err("wrong announcement scope".into());
         }
+        if let Some(prefix) = &self.prefix {
+            hex(prefix)?;
+        }
         self.fact().validate()?;
-        self.target().key(hex(&self.owner_locator)?)
+        self.target()
+            .key_at(hex(&self.owner_locator)?, self.prefix.as_deref())
     }
 
     /// Compute the next service revision. Exact replays are no-ops.

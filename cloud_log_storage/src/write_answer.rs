@@ -48,6 +48,7 @@ impl WriteBegin {
         if !self.target.is_bundle_file()
             || self.target != prior.target
             || self.owner_locator != prior.owner_locator
+            || self.prefix != prior.prefix
             || self.condition != WriteCondition::CreateOnly
             || prior.condition != WriteCondition::CreateOnly
             || receipt.blob_id != prior.blob_id

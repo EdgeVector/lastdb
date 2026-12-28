@@ -11,6 +11,7 @@ mod clear;
 mod crypto;
 pub mod directory;
 mod grant;
+mod location;
 mod objects;
 mod write;
 mod write_answer;
@@ -25,6 +26,11 @@ pub use crypto::{
     verify_metadata_declared,
 };
 pub use grant::{GrantRegistration, GrantRole};
+pub use location::{
+    CloudLogLocation, CloudLogLocationRequest, CloudLogPrefixActivate, CloudLogPrefixActivated,
+    CloudLogPrefixDrop, CLOUD_LOG_LOCATION_PATH, CLOUD_LOG_PREFIX_ACTIVATE_PATH,
+    CLOUD_LOG_PREFIX_DROP_PATH, PREFIX_ROTATED_FIELD,
+};
 pub use objects::{
     DirectSnapshotManifest, LatestSnapshot, OwnedDatabase, OwnerInventory, RegisteredStream,
     SnapshotCursor, StreamRegistry,
@@ -171,6 +177,83 @@ impl ObjectKey {
         )))
     }
 
+    /// Immutable encrypted discovery evidence under a per-snapshot prefix.
+    ///
+    /// # Errors
+    /// Refuses malformed identifiers.
+    pub fn evidence_at(prefix: &str, event_id: &str) -> Result<Self, String> {
+        Ok(Self(format!(
+            "{}/facts/{}",
+            Self::prefix_root(prefix)?,
+            hex(event_id)?
+        )))
+    }
+
+    /// Snapshot pointer under a per-snapshot prefix.
+    ///
+    /// # Errors
+    /// Refuses a malformed prefix.
+    pub fn latest_at(prefix: &str) -> Result<Self, String> {
+        Ok(Self(format!("{}/latest", Self::prefix_root(prefix)?)))
+    }
+
+    /// Stream registry under a per-snapshot prefix.
+    ///
+    /// # Errors
+    /// Refuses a malformed prefix.
+    pub fn streams_at(prefix: &str) -> Result<Self, String> {
+        Ok(Self(format!("{}/streams", Self::prefix_root(prefix)?)))
+    }
+
+    /// Grant index under a per-snapshot prefix.
+    ///
+    /// # Errors
+    /// Refuses a malformed prefix.
+    pub fn grants_at(prefix: &str) -> Result<Self, String> {
+        Ok(Self(format!("{}/grants", Self::prefix_root(prefix)?)))
+    }
+
+    /// Immutable manifest under a per-snapshot prefix.
+    ///
+    /// # Errors
+    /// Refuses malformed identifiers.
+    pub fn snapshot_manifest_at(prefix: &str, candidate_id: &str) -> Result<Self, String> {
+        Ok(Self(format!(
+            "{}/snapshot/manifests/{}",
+            Self::prefix_root(prefix)?,
+            hex(candidate_id)?
+        )))
+    }
+
+    /// Immutable snapshot file under a per-snapshot prefix.
+    ///
+    /// # Errors
+    /// Refuses malformed identifiers.
+    pub fn snapshot_file_at(prefix: &str, file_id: &str) -> Result<Self, String> {
+        Ok(Self(format!(
+            "{}/snapshot/files/{}",
+            Self::prefix_root(prefix)?,
+            hex(file_id)?
+        )))
+    }
+
+    /// Immutable writer bundle under a per-snapshot prefix.
+    ///
+    /// # Errors
+    /// Refuses malformed identifiers.
+    pub fn bundle_at(
+        prefix: &str,
+        stream: &str,
+        bundle_index: BundleIndex,
+    ) -> Result<Self, String> {
+        Ok(Self(format!(
+            "{}/published/{}/{}",
+            Self::prefix_root(prefix)?,
+            hex(stream)?,
+            bundle_index.get()
+        )))
+    }
+
     /// Exact storage path, without a provider endpoint or bucket.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -179,6 +262,10 @@ impl ObjectKey {
 
     fn database(owner: &str, database: &str) -> Result<String, String> {
         Ok(format!("{PREFIX}/o/{}/d/{}", hex(owner)?, hex(database)?))
+    }
+
+    fn prefix_root(prefix: &str) -> Result<String, String> {
+        Ok(format!("{PREFIX}/p/{}", hex(prefix)?))
     }
 
     #[cfg(feature = "node")]

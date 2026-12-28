@@ -1,0 +1,146 @@
+//! Signed directory and prefix-rotation contracts for Direct Sync.
+//!
+//! Every snapshot publishes into a fresh random 64-hex prefix (`r2-sync/v1/p/<prefix>/...`).
+//! DynamoDB (served by `frame_relay`) is the single source of truth for a database's active
+//! prefix and monotonically increasing epoch.
+
+use serde::{Deserialize, Serialize};
+
+use super::{hex, WriteTarget, MAX_CLOUD_LOG_DROP};
+
+/// Signed POST to read the active R2 prefix for one database (gated by `Operation::Read`).
+pub const CLOUD_LOG_LOCATION_PATH: &str = relay_protocol::relay_path!("cloud-log/location");
+/// Signed POST by the owner to flip a database to a staged snapshot prefix (CAS on epoch).
+pub const CLOUD_LOG_PREFIX_ACTIVATE_PATH: &str =
+    relay_protocol::relay_path!("cloud-log/prefix/activate");
+/// Signed POST by the owner to remove objects from a retired prefix.
+pub const CLOUD_LOG_PREFIX_DROP_PATH: &str = relay_protocol::relay_path!("cloud-log/prefix/drop");
+
+/// Error field returned when a write targets a prefix that is no longer active.
+pub const PREFIX_ROTATED_FIELD: &str = "direct_r2.prefix_rotated";
+
+/// Ask `frame_relay` for the current R2 prefix of `database_id`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloudLogLocationRequest {
+    pub database_id: String,
+}
+
+impl CloudLogLocationRequest {
+    /// # Errors
+    /// Refuses a malformed database ID or scope mismatch.
+    pub fn validate(&self, signed_scope: &str) -> Result<(), String> {
+        if hex(&self.database_id)? != signed_scope {
+            return Err("cloud log location request disagrees with its signed scope".into());
+        }
+        Ok(())
+    }
+}
+
+/// Current R2 location of one database, served from DynamoDB after grant admission.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloudLogLocation {
+    pub database_id: String,
+    /// Active per-snapshot prefix (64 lowercase hex). `None` only for legacy unrotated databases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    /// Monotonically increasing epoch of `prefix` (`0` before the first prefixed snapshot).
+    pub prefix_epoch: u64,
+    /// Legacy owner locator, present only while `prefix` is `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_locator: Option<String>,
+}
+
+impl CloudLogLocation {
+    /// # Errors
+    /// Refuses malformed identifiers or inconsistent epoch/prefix pairing.
+    pub fn validate(&self) -> Result<(), String> {
+        hex(&self.database_id)?;
+        match (&self.prefix, self.prefix_epoch) {
+            (Some(prefix), epoch) if epoch > 0 => {
+                hex(prefix)?;
+            }
+            (None, 0) => {}
+            _ => return Err("inconsistent direct R2 prefix and epoch".into()),
+        }
+        if let Some(locator) = &self.owner_locator {
+            hex(locator)?;
+        }
+        Ok(())
+    }
+}
+
+/// Owner request to atomically switch a database's active prefix after staging its snapshot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloudLogPrefixActivate {
+    pub owner_locator: String,
+    pub database_id: String,
+    /// Must match the currently stored `prefix_epoch` (`0` before the first prefixed snapshot).
+    pub expected_epoch: u64,
+    /// Fresh 64-hex prefix whose `latest` and `streams` directories are already settled.
+    pub prefix: String,
+}
+
+impl CloudLogPrefixActivate {
+    /// # Errors
+    /// Refuses malformed identifiers or scope mismatch.
+    pub fn validate(&self, signed_scope: &str) -> Result<(), String> {
+        hex(&self.owner_locator)?;
+        if hex(&self.database_id)? != signed_scope {
+            return Err("cloud log prefix activation disagrees with its signed scope".into());
+        }
+        hex(&self.prefix)?;
+        Ok(())
+    }
+}
+
+/// Result of atomically activating a staged prefix.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloudLogPrefixActivated {
+    pub prefix: String,
+    pub prefix_epoch: u64,
+    /// The previous active prefix that is now retired and eligible for cleanup, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired_prefix: Option<String>,
+}
+
+/// Owner request to remove objects belonging to a retired prefix (or the legacy unprefixed
+/// namespace once a prefix is active).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloudLogPrefixDrop {
+    pub owner_locator: String,
+    pub database_id: String,
+    /// Retired prefix to remove from (`None` = legacy unprefixed namespace).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    pub targets: Vec<WriteTarget>,
+}
+
+impl CloudLogPrefixDrop {
+    /// # Errors
+    /// Refuses scope mismatches, malformed identifiers, empty/oversized/duplicate target lists,
+    /// or targets belonging to another database or owner inventory.
+    pub fn validate(&self, signed_scope: &str) -> Result<(), String> {
+        hex(&self.owner_locator)?;
+        if hex(&self.database_id)? != signed_scope {
+            return Err("cloud log prefix drop disagrees with its signed scope".into());
+        }
+        if let Some(prefix) = &self.prefix {
+            hex(prefix)?;
+        }
+        if !(1..=MAX_CLOUD_LOG_DROP).contains(&self.targets.len()) {
+            return Err("invalid number of cloud log objects to drop".into());
+        }
+        for (at, target) in self.targets.iter().enumerate() {
+            if target.database_id() != Some(signed_scope) || self.targets[..at].contains(target) {
+                return Err("a retired prefix drop names an invalid or duplicate object".into());
+            }
+            target.key_at(&self.owner_locator, self.prefix.as_deref())?;
+        }
+        Ok(())
+    }
+}

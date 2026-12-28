@@ -190,6 +190,7 @@ impl DirectWriter {
         let digest = Sha256::digest(bytes);
         let begin = WriteBegin {
             owner_locator: self.owner_locator.clone(),
+            prefix: None,
             target,
             upload_id: upload_id.to_owned(),
             bytes: bytes.len() as u64,
@@ -207,6 +208,7 @@ impl DirectWriter {
         }
         let put = CloudLogPut {
             owner_locator: begin.owner_locator.clone(),
+            prefix: begin.prefix.clone(),
             target: begin.target.clone(),
             upload_id: begin.upload_id.clone(),
             bytes: begin.bytes,
@@ -274,6 +276,7 @@ impl DirectWriter {
         };
         let commit = WriteCommit {
             owner_locator: begin.owner_locator.clone(),
+            prefix: begin.prefix.clone(),
             target: begin.target.clone(),
             upload_id: begin.upload_id.clone(),
         };
