@@ -174,6 +174,28 @@ impl CloudSyncTracker {
         guard.refresh_payment_hold();
     }
 
+    /// Replace the per-stream pull observation. `None` clears a stale boundary after a listing or
+    /// local-head read failed; it can never leave `caught_up` true.
+    pub(crate) fn record_pull_observation(
+        &self,
+        database_id: &str,
+        observation: Option<(bool, Vec<lastdb_api::owner_status::StatusPullStream>)>,
+        owned: bool,
+    ) {
+        let mut guard = self.lock();
+        let entry = guard.databases.entry(database_id.to_owned()).or_default();
+        entry.owned = owned;
+        if let Some((caught_up, streams)) = observation {
+            entry.download.observation_boundary = Some(types::PULL_OBSERVATION_BOUNDARY.to_owned());
+            entry.download.caught_up = caught_up;
+            entry.download.streams = streams;
+        } else {
+            entry.download.observation_boundary = None;
+            entry.download.caught_up = false;
+            entry.download.streams.clear();
+        }
+    }
+
     /// Where the catch-up of one database stands, or `None` once it ended.
     pub(crate) fn record_catch_up(&self, database_id: &str, catch_up: Option<CatchUpStatus>) {
         let mut guard = self.lock();

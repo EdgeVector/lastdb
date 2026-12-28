@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use lastdb_api::owner_status::StatusPullStream;
 use lastdb_api::{
     StatusBlockedUpload, StatusCatchUp, StatusCloudSync, StatusCloudSyncDatabase, StatusCloudUsage,
     StatusDownloadSync, StatusSnapshot, StatusSnapshotState, StatusSweep, StatusUploadSync,
@@ -15,6 +16,57 @@ pub(crate) type CloudUsage = StatusCloudUsage;
 pub(crate) type SweepStatus = StatusSweep;
 pub(crate) type SnapshotState = StatusSnapshotState;
 pub(crate) type SnapshotStatus = StatusSnapshot;
+
+pub(crate) const PULL_OBSERVATION_BOUNDARY: &str = "after_relay_listing_pull";
+
+/// Facts read at one pull boundary before they become a stable contract row.
+pub(crate) struct PullStreamFacts {
+    pub(crate) stream: String,
+    pub(crate) relay_seq: u64,
+    pub(crate) relay_entry_id: String,
+    pub(crate) local_seq: Option<u64>,
+    pub(crate) local_entry_id: Option<String>,
+    pub(crate) paused: bool,
+    pub(crate) held: bool,
+}
+
+/// Sort and classify every required stream observed by one pull.
+pub(crate) fn pull_streams(
+    mut facts: Vec<PullStreamFacts>,
+    read_error: bool,
+) -> (bool, Vec<StatusPullStream>) {
+    facts.sort_by(|left, right| left.stream.cmp(&right.stream));
+    let rows: Vec<_> = facts
+        .into_iter()
+        .map(|fact| {
+            let matching = fact.local_seq == Some(fact.relay_seq)
+                && fact.local_entry_id.as_deref() == Some(&fact.relay_entry_id);
+            let conflict = fact.local_seq.is_some_and(|seq| seq > fact.relay_seq)
+                || (fact.local_seq == Some(fact.relay_seq) && !matching);
+            let state = if fact.paused {
+                "paused"
+            } else if fact.held {
+                "held"
+            } else if matching {
+                "matching"
+            } else if read_error || conflict {
+                "error"
+            } else {
+                "missing"
+            };
+            StatusPullStream {
+                stream: fact.stream,
+                relay_seq: fact.relay_seq,
+                relay_entry_id: fact.relay_entry_id,
+                local_seq: fact.local_seq,
+                local_entry_id: fact.local_entry_id,
+                state: state.to_owned(),
+            }
+        })
+        .collect();
+    let caught_up = !read_error && rows.iter().all(|row| row.state == "matching");
+    (caught_up, rows)
+}
 
 /// Per-database sync progress plus whether the database is owned by this node.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -1,21 +1,5 @@
-//! The sync engine of one database, whichever database it is.
-//!
-//! The engine runs one machinery for the store and database id that a [`SyncDatabase`] names:
-//! the spool reader and sender (`outgoing`), the receiver that reads on from each stream's
-//! head row and applies with per-part stamps (`incoming`), and, on a device of the owner,
-//! snapshot and sweep. It holds no state of its own beyond one turn lock for each home and
-//! database id, so one instance can run for each database.
-//!
-//! Every database of the node runs [`turn_of`], from the one turn (`turn::turn`). Every
-//! database reads its grants from the store's signed-log rows; a database with no grants
-//! counts only its owner's entries and reads only its owner's streams. On an owner device the
-//! turn also decides the proposals its inbox holds and renews the grants that are due, after
-//! the read and before the send, so the decisions go up in the same turn, and then sweeps and
-//! publishes the database's snapshot.
-//!
-//! A database that holds an entry this build does not understand on a stream of its owner is
-//! paused (`hold`): the turn still sends this device's own entries, and it sweeps nothing and
-//! publishes no snapshot. The status names what is not understood.
+//! One per-database sync engine reads and sends signed streams, then performs owner snapshot and
+//! cleanup work. A held unknown owner entry pauses maintenance but not this device's upload.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -61,33 +45,18 @@ pub(super) async fn turn_of(
     let (streams, read) = match read_streams(&ctx, client).await {
         Ok(read) => read,
         Err(error) => {
-            // The relay gave no listing. What the kept frames say still shows: a database
-            // that waits for a newer LastDB says so with no relay in reach.
+            // Kept frames still show a database that waits for a newer LastDB.
             let _ = held_now(&ctx, None).await;
+            ctx.host.cloud_sync.record_pull_observation(
+                &ctx.database_id,
+                None,
+                outgoing::owned(&ctx),
+            );
             outgoing::record_streams_error(&ctx, &error);
             return Err(error);
         }
     };
-    // Read the other streams and send this device's spool; neither side's error stops the
-    // other, and a clean read never clears a failed or blocked upload.
-    match &read {
-        Ok(applied) => {
-            ctx.host.cloud_sync.record_download(
-                &ctx.database_id,
-                Some(applied.tip),
-                None,
-                outgoing::owned(&ctx),
-            );
-        }
-        Err(err) => {
-            ctx.host.cloud_sync.record_download(
-                &ctx.database_id,
-                None,
-                Some(normalize_error(err)),
-                outgoing::owned(&ctx),
-            );
-        }
-    }
+    record_pull(&ctx, &streams, &read).await;
     // The streams that wait at an entry this build does not understand. Nothing marks them:
     // they are recomputed here each turn, and the status shows them.
     let held = held_now(&ctx, read.as_ref().ok()).await?;
@@ -132,6 +101,35 @@ pub(super) async fn turn_of(
         has_active_submitters,
         has_pending_proposals,
     })
+}
+
+/// Record one listing and the local heads read immediately after its pull.
+async fn record_pull(
+    ctx: &Ctx<'_>,
+    streams: &[RelayStream],
+    read: &Result<incoming::Applied, String>,
+) {
+    let observation = incoming::pull_streams(ctx, streams, read).await;
+    ctx.host.cloud_sync.record_pull_observation(
+        &ctx.database_id,
+        observation.as_ref().ok().cloned(),
+        outgoing::owned(ctx),
+    );
+    let (tip, error) = match read {
+        Ok(applied) => (Some(applied.tip), None),
+        Err(error) => (None, Some(normalize_error(error))),
+    };
+    ctx.host
+        .cloud_sync
+        .record_download(&ctx.database_id, tip, error, outgoing::owned(ctx));
+    if let Err(error) = observation {
+        ctx.host.cloud_sync.record_download(
+            &ctx.database_id,
+            None,
+            Some(normalize_error(&error)),
+            outgoing::owned(ctx),
+        );
+    }
 }
 
 /// The sweep of a turn. A sweep that is due or asked for runs after the send step: the relay

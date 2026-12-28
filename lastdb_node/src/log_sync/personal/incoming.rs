@@ -1,31 +1,4 @@
-//! Read the other devices' streams from the relay and apply them.
-//!
-//! Each turn the node asks the relay for the heads of the owner's device
-//! streams, which is one call and no entries. A stream whose relay head is above
-//! the head row of this node is read from the entry after that row. The streams
-//! are merged by order value (then node key, device id and sequence number), one
-//! page of each at a time, so memory does not depend on how many entries there
-//! are, and a schema change arrives before the records that use it.
-//!
-//! Every entry is verified (signature, chain to the head row, order rule), opened
-//! and applied by [`apply::remote`], which writes the record, its winner row and
-//! the head row of the stream in one store transaction. After a restart nothing
-//! is replayed: the head rows say where each stream stands. A file that a record
-//! names is fetched and checked before the record commits.
-//!
-//! Every database, on an owner device and on a member's replica, runs the same
-//! reader over the owner's streams and the streams of every member a grant let
-//! propose ([`receive`]). A database with no grants has no such member, so the
-//! reader lists and reads its owner's streams only. Each entry is checked by kind
-//! (`verify::check`) and leaves its rows by kind (`incoming_kinds`). An entry that
-//! cites one this node does not hold yet stops its stream for the pass, and the
-//! streams are listed again, a bounded number of times, so a grant read in one
-//! pass names the member streams of the next.
-//!
-//! An entry that verifies and that this build does not understand (a label, a seal wrapper or
-//! a content kind a newer LastDB wrote) is not damage. It is kept and its stream waits at it
-//! (`hold`); on a stream of the owner the read of the whole database stops there. A stream is
-//! paused only for damage: an entry of a known label that is not valid.
+//! Read, verify and apply other devices' signed relay streams to durable replay heads.
 
 use std::path::PathBuf;
 
@@ -56,13 +29,11 @@ pub(super) use own::{apply_spooled, reads_behind};
 /// What one run applied.
 #[derive(Default)]
 pub(super) struct Applied {
-    /// Entries applied.
     pub(super) entries: u64,
     /// The highest sequence number among them.
     pub(super) through: u64,
     /// Highest applied sequence number across non-paused remote streams.
     pub(super) tip: u64,
-    /// Device streams of other devices that the relay lists.
     pub(super) streams: usize,
     /// True when a stream stopped at an entry that cites one not held yet.
     waited: bool,
@@ -119,12 +90,7 @@ async fn run(
     // member's proposal leaves its cited stub in the commit that signs it.
     let others: Vec<&RelayStream> = streams
         .iter()
-        .filter(|stream| {
-            let skipped = (!own && stream.is(&ctx.node_hex, &ctx.device_hex))
-                || stream.is(&ctx.owner_hex, &ctx.creation_device_hex)
-                || stream.is(&ctx.owner_hex, &ctx.snapshot_device_hex);
-            !skipped
-        })
+        .filter(|stream| required(ctx, stream, own))
         .collect();
     let names: Vec<String> = others.iter().map(|stream| stream.row()).collect();
     let heads = ctx
@@ -169,6 +135,50 @@ async fn run(
     }
     merge::apply(ctx, client, &mut cursors, &mut applied).await?;
     Ok(applied)
+}
+
+fn required(ctx: &Ctx<'_>, stream: &RelayStream, own: bool) -> bool {
+    (own || !stream.is(&ctx.node_hex, &ctx.device_hex))
+        && !stream.is(&ctx.owner_hex, &ctx.creation_device_hex)
+        && !stream.is(&ctx.owner_hex, &ctx.snapshot_device_hex)
+}
+
+pub(super) async fn pull_streams(
+    ctx: &Ctx<'_>,
+    streams: &[RelayStream],
+    read: &Result<Applied, String>,
+) -> Result<(bool, Vec<lastdb_api::owner_status::StatusPullStream>), String> {
+    let required: Vec<_> = streams
+        .iter()
+        .filter(|stream| required(ctx, stream, false))
+        .collect();
+    let names: Vec<_> = required.iter().map(|stream| stream.row()).collect();
+    let heads = ctx
+        .store
+        .mutation_manager()
+        .replay_stream_heads(&names)
+        .await
+        .map_err(|error| format!("the pull observation heads could not be read: {error}"))?;
+    let held = read.as_ref().ok().map(|applied| &applied.held);
+    let facts = required
+        .into_iter()
+        .zip(heads)
+        .map(
+            |(stream, head)| crate::host::cloud_sync::types::PullStreamFacts {
+                stream: stream.row(),
+                relay_seq: stream.head_seq,
+                relay_entry_id: stream.head_entry_id.clone(),
+                local_seq: head.as_ref().map(|row| row.seq),
+                local_entry_id: head.as_ref().map(|row| row.hash.clone()),
+                paused: head.as_ref().is_some_and(|row| row.paused),
+                held: held.is_some_and(|rows| rows.iter().any(|row| row.stream == stream.row())),
+            },
+        )
+        .collect();
+    Ok(crate::host::cloud_sync::types::pull_streams(
+        facts,
+        read.is_err(),
+    ))
 }
 
 type ReceiveResult = Result<(Vec<RelayStream>, Result<Applied, String>), String>;

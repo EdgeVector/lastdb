@@ -104,7 +104,6 @@ pub enum StatusDatabaseRow {
     Closed(StatusClosedDatabaseRow),
 }
 
-/// The state of the newest snapshot of a database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -122,7 +121,6 @@ pub enum StatusSnapshotState {
     Unknown,
 }
 
-/// What this node knows about the newest snapshot of a database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -148,7 +146,6 @@ pub struct StatusSnapshot {
     pub message: Option<String>,
 }
 
-/// What the last finished sweep of this node found on the relay. Every count is null until a sweep finished.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -189,7 +186,6 @@ pub struct StatusSweep {
     pub message: Option<String>,
 }
 
-/// What this device put on the relay and the relay accepted, for one database.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -208,7 +204,6 @@ pub struct StatusCloudUsage {
     pub complete: bool,
 }
 
-/// Oldest queued upload waiting behind a send failure or relay refusal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -220,7 +215,6 @@ pub struct StatusBlockedUpload {
     pub reason: String,
 }
 
-/// Positions in this device's durable upload queue for one database.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -235,7 +229,20 @@ pub struct StatusUploadSync {
     pub oldest_blocked: Option<StatusBlockedUpload>,
 }
 
-/// Local applied tip of the signed-log pull for one database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct StatusPullStream {
+    pub stream: String,
+    pub relay_seq: u64,
+    pub relay_entry_id: String,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub local_seq: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub local_entry_id: Option<String>,
+    pub state: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -244,6 +251,10 @@ pub struct StatusDownloadSync {
     pub applied_through: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub last_error: Option<String>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub observation_boundary: Option<String>,
+    pub caught_up: bool,
+    pub streams: Vec<StatusPullStream>,
 }
 
 /// Phase of the catch-up of a database that is behind what the relay kept.
@@ -262,7 +273,6 @@ pub enum StatusCatchUpPhase {
     Unknown,
 }
 
-/// The catch-up of one database while it is behind what the relay kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]

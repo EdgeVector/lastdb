@@ -7837,7 +7837,6 @@
       },
       "StatusBlockedUpload": {
         "additionalProperties": true,
-        "description": "Oldest queued upload waiting behind a send failure or relay refusal.",
         "properties": {
           "reason": {
             "type": "string"
@@ -7872,7 +7871,6 @@
       },
       "StatusCatchUp": {
         "additionalProperties": true,
-        "description": "The catch-up of one database while it is behind what the relay kept.",
         "properties": {
           "cause": {
             "type": [
@@ -8090,7 +8088,6 @@
       },
       "StatusCloudUsage": {
         "additionalProperties": true,
-        "description": "What this device put on the relay and the relay accepted, for one database.",
         "properties": {
           "blob_bytes": {
             "format": "int64",
@@ -8286,7 +8283,6 @@
       },
       "StatusDownloadSync": {
         "additionalProperties": true,
-        "description": "Local applied tip of the signed-log pull for one database.",
         "properties": {
           "applied_through": {
             "oneOf": [
@@ -8301,16 +8297,34 @@
               }
             ]
           },
+          "caught_up": {
+            "type": "boolean"
+          },
           "last_error": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "observation_boundary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "streams": {
+            "items": {
+              "$ref": "#/components/schemas/StatusPullStream"
+            },
+            "type": "array"
           }
         },
         "required": [
           "applied_through",
-          "last_error"
+          "last_error",
+          "observation_boundary",
+          "caught_up",
+          "streams"
         ],
         "type": "object"
       },
@@ -8422,6 +8436,54 @@
         ],
         "type": "object"
       },
+      "StatusPullStream": {
+        "additionalProperties": true,
+        "properties": {
+          "local_entry_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "local_seq": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "format": "int64",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "relay_entry_id": {
+            "type": "string"
+          },
+          "relay_seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "stream": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "stream",
+          "relay_seq",
+          "relay_entry_id",
+          "local_seq",
+          "local_entry_id",
+          "state"
+        ],
+        "type": "object"
+      },
       "StatusReply": {
         "additionalProperties": true,
         "description": "`GET /api/v2/status` reply body.",
@@ -8522,7 +8584,6 @@
       },
       "StatusSnapshot": {
         "additionalProperties": true,
-        "description": "What this node knows about the newest snapshot of a database.",
         "properties": {
           "bytes": {
             "oneOf": [
@@ -8639,7 +8700,6 @@
         "type": "object"
       },
       "StatusSnapshotState": {
-        "description": "The state of the newest snapshot of a database.",
         "oneOf": [
           {
             "enum": [
@@ -8727,7 +8787,6 @@
       },
       "StatusSweep": {
         "additionalProperties": true,
-        "description": "What the last finished sweep of this node found on the relay. Every count is null until a sweep finished.",
         "properties": {
           "cloud_bytes": {
             "oneOf": [
@@ -9028,7 +9087,6 @@
       },
       "StatusUploadSync": {
         "additionalProperties": true,
-        "description": "Positions in this device's durable upload queue for one database.",
         "properties": {
           "last_error": {
             "type": [
