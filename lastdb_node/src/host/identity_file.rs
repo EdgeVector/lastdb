@@ -82,7 +82,6 @@ fn load_or_generate(home: &Path) -> Result<(Zeroizing<[u8; 32]>, bool), String> 
 
 /// Prepare the identity before marking a fresh DEV home, preserving the
 /// recovery-phrase notification that the subsequent boot would have made.
-#[cfg(feature = "direct-r2-dev")]
 pub(crate) fn prepare_direct(
     home: &Path,
     provided: Option<&[u8; 32]>,

@@ -212,7 +212,6 @@ async fn author_optional_locked(
         .unwrap_or_else(PoisonError::into_inner)
         .ok_or(ChainError::Unconfirmed)?;
     let entry_id = authored.entry_id.to_hex();
-    #[cfg(feature = "direct-r2-dev")]
     if host.direct_r2 {
         if let Err(error) = super::direct_r2::grant_publish::after_grant(
             host,

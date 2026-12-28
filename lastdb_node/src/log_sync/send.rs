@@ -251,7 +251,6 @@ async fn put_files(
 
 /// Upload sealed attachment objects on the ordinary B2 `blob/put` route without
 /// appending to the relay log. Direct-R2 publication uses this before the R2 bundle put.
-#[cfg(feature = "direct-r2-dev")]
 pub(super) async fn put_attachment_files(
     client: &RelayClient,
     database_id: &str,

@@ -20,7 +20,6 @@
 //!   answers with duplicates, and the spool confirms.
 
 mod boundary;
-#[cfg(feature = "direct-r2-dev")]
 pub(in crate::log_sync::personal) mod direct;
 use std::sync::Arc;
 

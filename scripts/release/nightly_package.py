@@ -193,7 +193,7 @@ def build_target(args):
             env["LASTDB_APPLE_TEAM_ID"] = team_id
     cmd = ["cargo", "build", "--locked", "--release", "--target", args.target,
            "-p", "lastdb_node", "--bin", "lastdb", "--bin", "lastdbd"]
-    # Only an explicit DEV-only dispatch produces the signed R2 release.
+    # Only an explicit DEV-only dispatch produces the signed DEV build, which selects DEV.
     scope = os.environ.get("NIGHTLY_DEV_ONLY")
     env.pop("LASTDB_SIGNED_DEV_TRANSPORT", None)
     if scope not in {None, "true", "false"}:
@@ -205,7 +205,6 @@ def build_target(args):
                 or os.environ.get("GITHUB_WORKFLOW_REF")
                 != "EdgeVector/lastdb/.github/workflows/nightly-release.yml@refs/heads/main"):
             raise ValueError("The DEV release requires the protected nightly signing job")
-        cmd.extend(["--features", "direct-r2-dev"])
         env["LASTDB_SIGNED_DEV_TRANSPORT"] = "1"
     if args.build_log is not None:
         args.build_log.parent.mkdir(parents=True, exist_ok=True)
@@ -250,7 +249,7 @@ def build_target(args):
     if signing == "developer-id":
         developer_id_sign(paths, apple_credentials())
         if scope == "true":
-            subprocess.run([str(bin_dir / "lastdbd"), "--supports-direct-r2-dev"],
+            subprocess.run([str(bin_dir / "lastdbd"), "--dev-only-build"],
                            check=True, timeout=15)
     else:
         for path in paths:

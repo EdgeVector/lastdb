@@ -42,7 +42,7 @@ pub struct Node {
     inner: lastdb_node::embedded::Node,
 }
 
-#[cfg(all(feature = "embedded", feature = "direct-r2-dev"))]
+#[cfg(feature = "embedded")]
 impl Node {
     pub(crate) fn from_inner(inner: lastdb_node::embedded::Node) -> Arc<Self> {
         Arc::new(Self { inner })

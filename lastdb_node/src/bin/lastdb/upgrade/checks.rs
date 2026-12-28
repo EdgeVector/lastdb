@@ -337,13 +337,13 @@ pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageErro
     {
         let support = procs::run(
             &dir.join("lastdbd"),
-            &["--supports-direct-r2-dev"],
+            &["--supports-direct-sync"],
             Duration::from_secs(15),
         )
         .map_err(StageError::Refused)?;
         if !support.ok {
             return Err(refused(
-                "this home requires a signed DEV release supporting direct R2",
+                "this home requires a release that supports Direct Sync",
             ));
         }
     }

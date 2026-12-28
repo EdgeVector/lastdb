@@ -19,7 +19,6 @@ pub(super) use relay_protocol::{
 use sha2::{Digest, Sha256};
 
 /// Hash every file of the paused database, one at a time and in chunks.
-#[cfg(feature = "direct-r2-dev")]
 pub(super) fn inventory(cut: &DatabaseSnapshot) -> Result<Vec<FileEntry>, String> {
     collect(cut, false)
 }

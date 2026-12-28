@@ -1,5 +1,5 @@
 //! Protected DEV coordinator for owner-device direct R2 sync.
-//! Callers opt in with `direct-r2-dev` and an explicitly enrolled owner.
+//! Callers need a selected Direct Sync environment and an enrolled owner.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

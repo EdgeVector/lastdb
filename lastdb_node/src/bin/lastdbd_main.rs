@@ -342,9 +342,16 @@ fn print_accepted_home_format() -> std::io::Result<()> {
 }
 
 fn main() -> std::process::ExitCode {
-    // Capability checked by release packaging and upgrades before opening a home.
-    #[cfg(feature = "direct-r2-dev")]
-    if std::env::args_os().skip(1).eq(["--supports-direct-r2-dev"]) {
+    // Capability an upgrade checks before it stops a Direct Sync daemon. Installed updaters
+    // ask by the earlier name.
+    if ["--supports-direct-sync", "--supports-direct-r2-dev"]
+        .into_iter()
+        .any(|flag| std::env::args_os().skip(1).eq([flag]))
+    {
+        return std::process::ExitCode::SUCCESS;
+    }
+    // Release packaging checks that the DEV-only nightly is one.
+    if std::env::args_os().skip(1).eq(["--dev-only-build"]) {
         return if log_sync::direct_r2::signed_dev_nightly_build() {
             std::process::ExitCode::SUCCESS
         } else {

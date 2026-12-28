@@ -1,4 +1,31 @@
-//! Resolve the DEV direct-R2 read origin.
+//! Resolve the Direct Sync read origin of an environment.
+
+use crate::profile::endpoints::Environment;
+
+/// The read origin of the environment this process runs in.
+///
+/// # Errors
+/// That environment has no read origin, or the value is not a valid HTTPS origin.
+pub fn read_origin() -> Result<String, String> {
+    read_origin_for(Environment::from_env_or_prod())
+}
+
+/// The read origin of `environment`. Only DEV takes a runtime override.
+///
+/// # Errors
+/// The environment has no read origin, or the value is not a valid HTTPS origin.
+pub(crate) fn read_origin_for(environment: Environment) -> Result<String, String> {
+    if environment == Environment::Dev {
+        return dev_read_origin();
+    }
+    let raw = crate::profile::endpoints::direct_r2_read_origin_for(environment);
+    if raw.is_empty() {
+        return Err(format!(
+            "Direct Sync is not available for {environment}: no read origin"
+        ));
+    }
+    validate_read_origin(raw)
+}
 
 /// Resolve the configured DEV direct R2 read origin from runtime config.
 ///

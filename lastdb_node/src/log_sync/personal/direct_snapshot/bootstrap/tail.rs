@@ -106,17 +106,17 @@ pub(super) async fn replay(
 }
 
 /// Staging homes are not marked direct-R2 until publication, so the ordinary database relay
-/// lookup is empty. Use the enrolled DEV API.
+/// lookup is empty. Use the enrolled cloud API.
 fn attachment_relay(ctx: &Ctx<'_>) -> Result<String, String> {
     crate::log_sync::database_attachment_relay_url(ctx.host, &ctx.database_id)
         .or_else(|| {
             let url = crate::profile::endpoints::cloud_api_url_for(
-                crate::profile::endpoints::Environment::Dev,
+                crate::profile::endpoints::Environment::from_env_or_prod(),
             );
             let trimmed = url.trim().trim_end_matches('/');
             (!trimmed.is_empty()).then(|| trimmed.to_owned())
         })
-        .ok_or_else(|| "direct R2 restore needs the enrolled DEV attachment relay".into())
+        .ok_or_else(|| "direct R2 restore needs the enrolled attachment relay".into())
 }
 
 fn validate_goal(base: &OwnerProgress, target: &OwnerProgress) -> Result<(), String> {

@@ -11,9 +11,7 @@ use crate::host::databases::KeySource;
 use crate::host::Host;
 use crate::log_sync::direct_r2::reader::{self, snapshot, StreamOutcome, Until};
 use crate::log_sync::direct_r2::share::DirectLink;
-use crate::log_sync::direct_r2::{
-    dev_read_origin, paths, DirectRead, NavigationCache, OwnerProgress,
-};
+use crate::log_sync::direct_r2::{paths, read_origin, DirectRead, NavigationCache, OwnerProgress};
 use crate::log_sync::personal::{held_creation, turn_lock, Ctx, SyncDatabase, TurnOutcome};
 
 const METADATA: Duration = Duration::from_secs(10 * 60);
@@ -60,7 +58,7 @@ pub(in crate::log_sync) async fn step(
     let personal = host.owned.default_id();
     paths::ensure_dir(&host.home, database_id, personal)?;
     let cursor_file = paths::journals(&host.home, database_id, personal).cursor_file;
-    let read = DirectRead::new(&dev_read_origin()?)?;
+    let read = DirectRead::new(&read_origin()?)?;
     let mut progress = load_or_start(&cursor_file, &ctx, &link, &read).await?;
     let roster = refresh_roster(&read, &link, &progress, &cursor_file).await?;
     // Catch up first so an expired local grant can pick up a renewal, then
