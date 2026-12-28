@@ -17,10 +17,10 @@ use crate::offline_home::read_private_named;
 use crate::profile::endpoints::{environment_for_cloud_api_url, Environment};
 use disk_format::dto_home::{SavedCloudConnectionFile, SavedCloudCredentialsFile};
 use lastdb_cloud_api::scalar::{AccountId, Id};
+use os_compat::unix::fs::MetadataExt;
 use rustix::fs::{self as rfs, AtFlags, Mode, OFlags};
 use std::fs::File;
 use std::io::Write;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use zeroize::{Zeroize as _, Zeroizing};
 

@@ -1,9 +1,9 @@
 //! Descriptor-relative private home primitives.
 use crate::profile::IDENTITY_KEY_FILE;
+use os_compat::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use rustix::fs::{self, AtFlags, Mode, OFlags};
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use zeroize::Zeroizing;
 
@@ -202,7 +202,7 @@ pub fn open_private_at(
     let flags = flags | SAFE;
     let file = File::from(fs::openat(dir, name, flags, mode).map_err(|_| error)?);
     if flags.contains(OFlags::EXCL) {
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+        os_compat::set_permissions(&file, std::fs::Permissions::from_mode(0o600))
             .map_err(|_| error)?;
     }
     require_private_file(&file, None, error).map(|()| file)

@@ -43,7 +43,7 @@ pub fn lock_home(home: &Path) -> Result<HomeLock, String> {
     let lock_path = home.join(HOME_LOCK_FILE);
     #[cfg(unix)]
     let file = {
-        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        use os_compat::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
         let f = std::fs::OpenOptions::new()
             .create(true)
             .read(true)
@@ -52,9 +52,10 @@ pub fn lock_home(home: &Path) -> Result<HomeLock, String> {
             .custom_flags(libc::O_NOFOLLOW)
             .open(&lock_path)
             .map_err(|e| format!("failed to open {}: {e}", lock_path.display()))?;
-        let _ = f.set_permissions(std::fs::Permissions::from_mode(
-            disk_format::layout::PRIVATE_FILE_MODE,
-        ));
+        let _ = os_compat::set_permissions(
+            &f,
+            std::fs::Permissions::from_mode(disk_format::layout::PRIVATE_FILE_MODE),
+        );
         f
     };
     #[cfg(not(unix))]
@@ -66,7 +67,7 @@ pub fn lock_home(home: &Path) -> Result<HomeLock, String> {
         .map_err(|e| format!("failed to open {}: {e}", lock_path.display()))?;
     #[cfg(unix)]
     {
-        use std::os::unix::io::AsRawFd as _;
+        use os_compat::unix::io::AsRawFd as _;
         // SAFETY: `file` owns a live descriptor for the duration of this `flock` call.
         let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         if rc != 0 {
@@ -84,15 +85,15 @@ pub(super) fn ensure_node_home(home: &Path) -> io::Result<()> {
     std::fs::create_dir_all(home)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(
+        use os_compat::unix::fs::PermissionsExt as _;
+        os_compat::set_path_permissions(
             home,
             std::fs::Permissions::from_mode(disk_format::layout::DIR_MODE),
         )?;
     }
     #[cfg(target_os = "macos")]
     {
-        use std::os::unix::fs::OpenOptionsExt as _;
+        use os_compat::unix::fs::OpenOptionsExt as _;
         let m = home.join(disk_format::layout::METADATA_NEVER_INDEX_FILE);
         match std::fs::OpenOptions::new()
             .write(true)

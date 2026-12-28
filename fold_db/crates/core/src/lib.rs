@@ -1,5 +1,9 @@
 //! FoldDB core database engine, typed record stores, schemas, and storage.
 
+// The browser build has no Unix: see `os_compat`.
+#[cfg(not(unix))]
+extern crate os_compat_libc as libc;
+
 pub mod access;
 pub mod crypto;
 pub mod db_operations;

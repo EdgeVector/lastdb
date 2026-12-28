@@ -7,9 +7,9 @@
 //! room for one more full file. Nothing is flushed to the drive. The writer keeps one open file
 //! and its size; it holds no lines.
 
+use os_compat::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 /// Files whose data is all older than this go first: 14 days.

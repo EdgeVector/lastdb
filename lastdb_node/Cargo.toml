@@ -62,7 +62,7 @@ qrcode = { version = "0.15", default-features = false }
 lastdb_api = { path = "../contracts/lastdb_api", features = ["exhaustive"] }
 usage_events = { path = "../contracts/usage_events" }
 mutation_log = { path = "../contracts/mutation_log" }
-reference_relay = { path = "../reference_relay" }
+os_compat = { workspace = true }
 relay_protocol = { path = "../contracts/relay_protocol" }
 relay_transfer = { path = "../relay_transfer" }
 cloud_log_storage = { path = "../cloud_log_storage", optional = true, features = ["node"] }
@@ -95,6 +95,15 @@ x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
 base64 = { workspace = true }
 rand = "0.8"
 uuid = { workspace = true, features = ["v4"] }
+
+# The local development relay is a web server. Only the command line uses it.
+[target.'cfg(not(target_os = "wasi"))'.dependencies]
+reference_relay = { path = "../reference_relay" }
+
+# The browser build's `libc` and `rustix`.
+[target.'cfg(not(unix))'.dependencies]
+os_compat_libc = { workspace = true }
+os_compat_rustix = { workspace = true }
 
 [lib]
 test = false

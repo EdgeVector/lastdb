@@ -43,7 +43,7 @@ pub fn process_start_ts(now: u64) -> u64 {
 fn kept_start() -> Option<u64> {
     let kept = std::env::var(KEPT_START).ok()?;
     let (pid, start) = kept.split_once(':')?;
-    if pid.parse::<u32>().ok()? != std::process::id() {
+    if pid.parse::<u32>().ok()? != os_compat::process_id() {
         return None;
     }
     start.parse().ok()
@@ -75,14 +75,14 @@ pub fn requested() -> bool {
 
 /// Replace this process with its own program. It returns only when that failed, with the cause.
 pub fn exec() -> String {
-    use std::os::unix::process::CommandExt as _;
+    use os_compat::unix::process::CommandExt as _;
     let Some((program, arguments)) = PROGRAM.get() else {
         return "the program of this process is not known".to_owned();
     };
     let mut command = std::process::Command::new(program);
     command.args(arguments);
     if let Some(start) = START.get() {
-        command.env(KEPT_START, format!("{}:{start}", std::process::id()));
+        command.env(KEPT_START, format!("{}:{start}", os_compat::process_id()));
     }
     let error = command.exec();
     format!("the program could not be run again: {error}")

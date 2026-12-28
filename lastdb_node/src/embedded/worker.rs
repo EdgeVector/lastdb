@@ -23,10 +23,16 @@ where
 
 pub(super) fn runtime() -> Result<tokio::runtime::Runtime, String> {
     let stack = fold_db::env_flag::var_or("RUST_MIN_STACK", 0usize).max(WORKER_STACK_BYTES);
-    tokio::runtime::Builder::new_multi_thread()
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    builder
         .worker_threads(WORKER_THREADS)
-        .enable_all()
-        .thread_stack_size(stack)
+        .thread_stack_size(stack);
+    #[cfg(not(target_os = "wasi"))]
+    builder.enable_all();
+    // A browser has no sockets for the runtime to watch.
+    #[cfg(target_os = "wasi")]
+    builder.enable_time();
+    builder
         .build()
         .map_err(|error| format!("tokio runtime construction failed: {error}"))
 }

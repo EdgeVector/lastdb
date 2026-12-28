@@ -119,7 +119,7 @@ impl Staged {
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
-            use std::os::unix::fs::DirBuilderExt as _;
+            use os_compat::unix::fs::DirBuilderExt as _;
             builder.mode(0o700);
         }
         builder

@@ -1,8 +1,8 @@
 //! Minimal-host boot, shutdown flush proof, identity keyfile, E2E keys, and `FoldDB` construction.
 
-use std::io::Write;
 #[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt as _;
+use os_compat::unix::fs::OpenOptionsExt as _;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -59,7 +59,7 @@ pub fn write_shutdown_flush_receipt(home: &Path, pid: u32, start_ts: u64) -> std
     let mut f = opts.open(&tmp)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
+        use os_compat::unix::fs::PermissionsExt as _;
         f.set_permissions(std::fs::Permissions::from_mode(
             disk_format::layout::PRIVATE_FILE_MODE,
         ))?;

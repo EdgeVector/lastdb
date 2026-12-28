@@ -1,0 +1,18 @@
+[package]
+autotests = false
+name = "os_compat_libc"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "libc with the calls a browser (WASI) build lacks. A crate takes it in place of libc off Unix."
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"
+
+[lib]
+test = false
+doctest = false
+bench = false

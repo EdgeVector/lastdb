@@ -22,9 +22,9 @@ use lastdb_model::field_key_codec::current_key_format;
 use lastdb_model::kind_partition::exact_prefix_bounds;
 use laststore::disk_run::home::{HomeMutation, ReadBudget, RunHome, RunRead, LOCK};
 use laststore::space::SpacePolicy;
+use os_compat::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
@@ -68,7 +68,7 @@ pub fn store_is_released(data: &Path) -> std::io::Result<bool> {
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
         };
-        match lock.try_lock() {
+        match os_compat::try_lock(&lock) {
             Ok(()) => {}
             Err(fs::TryLockError::WouldBlock) => return Ok(false),
             Err(fs::TryLockError::Error(error)) => return Err(error),
@@ -273,7 +273,7 @@ impl PackNamespacedStore {
     fn create_run(path: &Path, node_key: &[u8; 32], capture_accepted: bool) -> StorageResult<Self> {
         fs::create_dir_all(path)?;
         let folder = File::open(path)?;
-        folder.try_lock().map_err(|e| {
+        os_compat::try_lock(&folder).map_err(|e| {
             StorageError::invalid(format!(
                 "another owner is creating this home or lock failed: {e}"
             ))

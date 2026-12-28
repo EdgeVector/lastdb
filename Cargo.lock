@@ -829,6 +829,8 @@ dependencies = [
  "lastdb_model",
  "laststore",
  "libc",
+ "os_compat",
+ "os_compat_libc",
  "schema_types",
  "serde",
  "serde_json",
@@ -1578,6 +1580,9 @@ dependencies = [
  "libc",
  "mutation_log",
  "observability",
+ "os_compat",
+ "os_compat_libc",
+ "os_compat_rustix",
  "portable_formats",
  "qrcode",
  "rand 0.8.8",
@@ -1611,6 +1616,8 @@ dependencies = [
  "crc32fast",
  "disk_format",
  "libc",
+ "os_compat",
+ "os_compat_rustix",
  "rustix",
  "serde",
  "sha2",
@@ -1855,6 +1862,27 @@ name = "openssl-probe"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c87def4c32ab89d880effc9e097653c8da5d6ef28e6b539d313baaacfbafcbe"
+
+[[package]]
+name = "os_compat"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
+name = "os_compat_libc"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "os_compat_rustix"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
 
 [[package]]
 name = "percent-encoding"
@@ -2207,6 +2235,7 @@ name = "relay_transfer"
 version = "0.1.0"
 dependencies = [
  "futures",
+ "os_compat",
  "rand 0.8.8",
  "relay_protocol",
  "reqwest 0.12.28",

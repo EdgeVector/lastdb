@@ -8,10 +8,10 @@ use super::{
 use crate::frame::{decode_frame, new_cipher, DecodeScratch, MIN_ENCODED_LEN};
 use crate::{Error, Result};
 use aes_gcm::Aes256Gcm;
+use os_compat::unix::fs::FileExt;
 use std::fs::File;
 use std::mem::size_of;
 use std::ops::Bound;
-use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::Arc;
 use uuid::Uuid;

@@ -1,0 +1,3 @@
+# `build.py` writes this from the root lockfile.
+/Cargo.lock
+/target/

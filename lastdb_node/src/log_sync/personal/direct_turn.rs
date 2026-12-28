@@ -248,7 +248,7 @@ pub(in crate::log_sync) fn write_progress(path: &Path, bytes: &[u8]) -> Result<(
         options.create_new(true).write(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt;
+            use os_compat::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
         let mut file = options.open(&temporary)?;

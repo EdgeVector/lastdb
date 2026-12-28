@@ -3,9 +3,9 @@
 //! directory, with the marker locked and the directory identity still intact.
 
 use crate::storage::disk_pack::admit;
+use os_compat::unix::fs::MetadataExt;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 const PREFIX: &str = ".snapshot-files-";
@@ -34,7 +34,7 @@ pub(super) fn create(parent: &Path) -> io::Result<(PathBuf, File)> {
 }
 
 fn mark(path: &Path, id: uuid::Uuid, guard: &mut File) -> io::Result<()> {
-    guard.try_lock()?;
+    os_compat::try_lock(guard)?;
     guard.write_all(identity(id, &fs::symlink_metadata(path)?).as_bytes())?;
     guard.sync_all()?;
     File::open(path)?.sync_all()
@@ -77,7 +77,7 @@ fn remove_abandoned(path: &Path, id: uuid::Uuid, owner: u32) -> io::Result<()> {
     if !info.is_file() || !admit::is_private_meta(&info) || info.nlink() != 1 {
         return Ok(());
     }
-    if guard.try_lock().is_err() {
+    if os_compat::try_lock(&guard).is_err() {
         return Ok(());
     }
     let dir = fs::symlink_metadata(path)?;

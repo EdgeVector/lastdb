@@ -88,7 +88,7 @@ fn start(cli: &Path, home: &Path) -> std::io::Result<Child> {
         .stdin(Stdio::null())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(err));
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    os_compat::unix::process::CommandExt::process_group(&mut cmd, 0);
     cmd.spawn()
 }
 

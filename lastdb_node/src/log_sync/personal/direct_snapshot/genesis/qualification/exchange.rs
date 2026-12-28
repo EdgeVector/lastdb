@@ -11,8 +11,8 @@ use app_identity_crypto::{hex_lower, SigningKey};
 use cloud_log_storage::RegisteredStream;
 use lastdb_cloud_api::scalar::AccountId;
 use mutation_log::DatabaseId;
+use os_compat::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::io::Write as _;
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 

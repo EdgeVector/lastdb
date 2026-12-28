@@ -10,8 +10,8 @@ use crate::profile::endpoints::{cloud_api_url_for, environment_for_cloud_api_url
 use app_identity_crypto::{hex_lower, SigningKey};
 use cloud_log_storage::{BundleCursor, ObjectKey, WriteTarget, FIRST_BUNDLE_INDEX};
 use mutation_log::{DatabaseId, EntryId, StreamId};
+use os_compat::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use sha2::{Digest, Sha256};
-use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::Path;
 use zeroize::Zeroizing;
 

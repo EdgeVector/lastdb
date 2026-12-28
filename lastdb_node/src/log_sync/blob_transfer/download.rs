@@ -2,8 +2,8 @@
 //! and the relay probe: bounded retries that continue from the bytes on disk, a slow connection
 //! replaced by a fresh one, and SHA-256 verification of the whole blob.
 
+use os_compat::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::collections::BTreeMap;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use relay_protocol::{BlobGet, BlobGetRequest};
@@ -279,7 +279,7 @@ fn open_part(part: &Path) -> std::io::Result<std::fs::File> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(part)?;
-    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    os_compat::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
     Ok(file)
 }
 

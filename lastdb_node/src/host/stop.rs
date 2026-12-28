@@ -18,7 +18,7 @@ pub fn close_before_serving(
     })
     .map_err(|error| format!("a store did not close: {error}"))?;
     stage("receipt written", || {
-        super::write_shutdown_flush_receipt(home, std::process::id(), host.process_start_ts)
+        super::write_shutdown_flush_receipt(home, os_compat::process_id(), host.process_start_ts)
             .map_err(|e| format!("could not write shutdown flush proof: {e}"))
     })?;
     println!("lastdbd: shutdown signal received before the node served, exiting");

@@ -1,8 +1,8 @@
 //! How far a private file write waits for the drive.
 
+use os_compat::unix::fs::OpenOptionsExt;
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 /// How far a private file write goes before it returns.

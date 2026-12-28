@@ -3,13 +3,13 @@
 
 use crate::offline_home::{self as disk, DIR_FLAGS};
 use mutation_log::Hex32;
+use os_compat::unix::fs::MetadataExt;
 use rustix::fs::{self, AtFlags, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 const DIRECTORY: &str = "file-blobs";
@@ -62,7 +62,7 @@ pub(super) fn present<'a>(
     let Some(dir) = store(root, false)? else {
         return Ok(found);
     };
-    dir.try_lock().map_err(|_| DISK)?;
+    os_compat::try_lock(&dir).map_err(|_| DISK)?;
     for name in names {
         Hex32::from_hex(name).map_err(|_| INVALID)?;
         if disk::entry_present(&dir, name)? {
@@ -87,7 +87,7 @@ impl Scan {
         let Some(dir) = store(root, false)? else {
             return Ok((Vec::new(), None));
         };
-        dir.try_lock().map_err(|_| DISK)?;
+        os_compat::try_lock(&dir).map_err(|_| DISK)?;
         let identity = disk::DirInode::of_file(&dir).map_err(|_| DISK)?;
         let path = root.join(DIRECTORY);
         let mut scan = match previous {
@@ -131,11 +131,11 @@ pub(super) fn retire(
     let Some(dir) = store(root, false)? else {
         return Ok(false);
     };
-    dir.try_lock().map_err(|_| DISK)?;
+    os_compat::try_lock(&dir).map_err(|_| DISK)?;
     let Some(file) = open(&dir, OsStr::new(name), len)? else {
         return Ok(false);
     };
-    file.try_lock().map_err(|_| DISK)?;
+    os_compat::try_lock(&file).map_err(|_| DISK)?;
     expected.verify(&file, io::sink())?;
     if !idle() || file.metadata().map_err(|_| DISK)?.mode() & 0o7777 != 0o600 {
         return Err(CHANGED.into());
@@ -207,14 +207,14 @@ fn partial_name(dir: &File) -> Result<String, String> {
 /// and holds it through publication. A crash releases both kernel locks.
 /// No directory scan, persistent lock file or age heuristic is needed.
 fn claim(root: &Path, dir: &File) -> Result<String, String> {
-    dir.lock().map_err(|_| DISK)?;
+    os_compat::lock(dir).map_err(|_| DISK)?;
     disk::require_mode_0700_directory(dir, DISK)?;
     if !disk::same_inode(&directory(root)?, DIRECTORY, dir) {
         return Err(CHANGED.into());
     }
     let temp = partial_name(dir)?;
     if let Some(file) = open_private(dir, OsStr::new(&temp))? {
-        file.try_lock().map_err(|_| DISK)?;
+        os_compat::try_lock(&file).map_err(|_| DISK)?;
         discard(root, dir, &file)?;
         dir.sync_all().map_err(|_| DISK)?;
     }
@@ -300,7 +300,7 @@ impl<'a> Expected<'a> {
         let dir = store(root, true)?.ok_or(DISK)?;
         let temp = claim(root, &dir)?;
         if disk::entry_present(&dir, self.name).map_err(|_| DISK)? {
-            dir.unlock().map_err(|_| DISK)?;
+            os_compat::unlock(&dir).map_err(|_| DISK)?;
             self.verify(source, io::sink())?;
             dir.sync_all().map_err(|_| DISK)?;
             return self.existing(root, &dir)?.ok_or_else(|| CHANGED.into());
@@ -313,7 +313,7 @@ impl<'a> Expected<'a> {
             Mode::from_bits_truncate(0o600),
             DISK,
         )?;
-        file.try_lock().map_err(|_| DISK)?;
+        os_compat::try_lock(&file).map_err(|_| DISK)?;
         let result: Result<bool, String> = (|| {
             self.verify(source, &file)?;
             file.sync_all().map_err(|_| DISK)?;
@@ -330,7 +330,7 @@ impl<'a> Expected<'a> {
             discard(root, &dir, &file)?;
         }
         dir.sync_all().map_err(|_| DISK)?;
-        dir.unlock().map_err(|_| DISK)?;
+        os_compat::unlock(&dir).map_err(|_| DISK)?;
         let installed = result?;
         if installed {
             self.checked_path(root, &dir, &file)

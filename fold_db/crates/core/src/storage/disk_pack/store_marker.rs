@@ -11,9 +11,9 @@ use crate::storage::format::{
 use disk_format::versions::{
     read_home_marker, HomeMarker, DEFERRED_FILE_MIN_READER, HOME_MARKER_MAX_BYTES,
 };
+use os_compat::unix::fs::MetadataExt;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 fn refuse_retired_home(root: &Path) -> StorageResult<()> {
@@ -113,7 +113,7 @@ fn raise_marker(root: &Path, floor: u32) -> StorageResult<()> {
     if !directory.is_dir() {
         return Err(bad_admission("the database directory is invalid"));
     }
-    folder.try_lock().map_err(|error| {
+    os_compat::try_lock(&folder).map_err(|error| {
         bad_admission(&format!("cannot lock the home marker for update: {error}"))
     })?;
     let (marker, bytes) = admitted_marker(root)?;

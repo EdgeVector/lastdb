@@ -1,7 +1,7 @@
 //! Open a pairing object, confirm the node, then install a fresh device id.
 
-use std::os::unix::fs::OpenOptionsExt as _;
-use std::os::unix::io::AsRawFd as _;
+use os_compat::unix::fs::OpenOptionsExt as _;
+use os_compat::unix::io::AsRawFd as _;
 use std::path::Path;
 
 use encrypted_mailbox::ObjectAddress;

@@ -21,13 +21,17 @@ proofs = ["dep:reference_relay", "dep:serde_json", "dep:sha2"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
-lastdb_node = { path = "../lastdb_node" }
+lastdb_node = { path = "../lastdb_node", default-features = false }
 reference_relay = { path = "../reference_relay", optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync"] }
 uniffi = { version = "0.33.0", default-features = false, features = ["macro-scaffolding"] }
+
+# Crash reporting (the node's default) needs an operating system a browser build lacks.
+[target.'cfg(not(target_os = "wasi"))'.dependencies]
+lastdb_node = { path = "../lastdb_node" }
 
 [lib]
 test = false

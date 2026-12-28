@@ -8,9 +8,9 @@ use crate::storage::disk_pack::{
 use crate::storage::error::{StorageError, StorageResult};
 use crate::storage::local_file_ref;
 use laststore::disk_run::home::{RunHome, LOCK, RUNS};
+use os_compat::unix::fs::MetadataExt;
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 const READY: &str = disk_format::layout::PREARM_READY_FILE;

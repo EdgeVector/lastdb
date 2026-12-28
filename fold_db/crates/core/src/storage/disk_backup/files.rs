@@ -6,9 +6,9 @@ use crate::storage::format::CAS_COLLECTION;
 use crate::storage::local_file_ref;
 use laststore::disk_run::home::{HomeMutation, RunHome, RunSnapshot, LOCK, RUNS};
 use laststore::space::{reserve_space, SpacePolicy, SpaceReservation};
+use os_compat::unix::fs::{FileExt, MetadataExt};
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 #[path = "stage_lease.rs"]

@@ -6,10 +6,10 @@
 //! again. The manifest itself holds no key and no record: it is a blob on the
 //! relay, and the `snapshot` entry names it by digest and length.
 
+use os_compat::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{Read, Seek};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
 use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;

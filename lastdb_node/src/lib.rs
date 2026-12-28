@@ -9,6 +9,12 @@
     allow(dead_code, unused_imports)
 )]
 
+// The browser build has no Unix: see `os_compat`.
+#[cfg(not(unix))]
+extern crate os_compat_libc as libc;
+#[cfg(not(unix))]
+extern crate os_compat_rustix as rustix;
+
 pub(crate) mod accepted_body;
 pub(crate) mod author_identity;
 pub mod cloud;

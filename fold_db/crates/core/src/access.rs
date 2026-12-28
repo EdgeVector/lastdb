@@ -48,7 +48,7 @@ pub mod peer_cred {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn getsockopt<T>(
-        fd: std::os::unix::io::RawFd,
+        fd: os_compat::unix::io::RawFd,
         level: libc::c_int,
         opt: libc::c_int,
     ) -> std::io::Result<T> {
@@ -69,13 +69,13 @@ pub mod peer_cred {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn read_peer_credential(fd: std::os::unix::io::RawFd) -> std::io::Result<PeerCredential> {
+    pub fn read_peer_credential(fd: os_compat::unix::io::RawFd) -> std::io::Result<PeerCredential> {
         let cred: libc::ucred = getsockopt(fd, libc::SOL_SOCKET, libc::SO_PEERCRED)?;
         Ok(PeerCredential { uid: cred.uid })
     }
 
     #[cfg(target_os = "macos")]
-    pub fn read_peer_credential(fd: std::os::unix::io::RawFd) -> std::io::Result<PeerCredential> {
+    pub fn read_peer_credential(fd: os_compat::unix::io::RawFd) -> std::io::Result<PeerCredential> {
         let cred: libc::xucred = getsockopt(fd, libc::SOL_LOCAL, libc::LOCAL_PEERCRED)?;
         if cred.cr_version != libc::XUCRED_VERSION {
             return Err(std::io::Error::new(

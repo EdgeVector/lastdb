@@ -1,7 +1,7 @@
 //! Streaming `reqwest::Body` constructors for file and in-memory blob uploads. Each counts the
 //! bytes the transport has taken, so a stalled upload can be told from a slow one.
 
-use std::os::unix::fs::FileExt;
+use os_compat::unix::fs::FileExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 

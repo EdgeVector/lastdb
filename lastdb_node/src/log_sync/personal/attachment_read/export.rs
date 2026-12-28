@@ -1,9 +1,9 @@
 //! Stream a chunked attachment into a private, unlinked file for export.
 
+use os_compat::unix::fs::OpenOptionsExt;
 use std::fs::{File, OpenOptions};
 use std::future::Future;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
