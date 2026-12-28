@@ -235,6 +235,9 @@ fn mark_snapshot(host: &Host, id: &str, initial: bool, registered: bool) -> Resu
     } else {
         return Ok(());
     };
+    if let Some(snapshot) = crate::log_sync::known_snapshot(&host.home, id) {
+        host.cloud_sync.record_snapshot(id, snapshot);
+    }
     host.cloud_sync.mark_snapshot(id, state, None);
     Ok(())
 }

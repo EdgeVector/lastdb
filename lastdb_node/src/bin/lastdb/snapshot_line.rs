@@ -13,6 +13,8 @@ pub(crate) fn snapshot_lines(sync: &StatusCloudSync) -> Vec<String> {
         None if state == StatusSnapshotState::InProgress => {
             "Snapshot: none yet, the first snapshot of this home is in progress".to_owned()
         }
+        None if state == StatusSnapshotState::Published => partial_summary("published", snapshot),
+        None if state == StatusSnapshotState::Installed => partial_summary("installed", snapshot),
         None => "Snapshot: none yet".to_owned(),
     }];
     match state {
@@ -71,6 +73,42 @@ fn facts(snapshot: &StatusSnapshot) -> Option<String> {
         snapshot.relay.as_deref()?,
         snapshot.last_seq?,
     ))
+}
+
+/// Fallback line when a snapshot is published or installed without full local metadata.
+fn partial_summary(label: &str, snapshot: &StatusSnapshot) -> String {
+    let mut parts = Vec::new();
+    if let Some(taken_at_ms) = snapshot
+        .taken_at_ms
+        .and_then(|ms| i64::try_from(ms).ok())
+        .and_then(chrono::DateTime::from_timestamp_millis)
+    {
+        parts.push(
+            taken_at_ms
+                .with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S %z")
+                .to_string(),
+        );
+    }
+    if let Some(files) = snapshot.files {
+        parts.push(format!("{files} files"));
+    }
+    if let Some(bytes) = snapshot.bytes {
+        parts.push(size(bytes));
+    }
+    if let Some(relay) = snapshot.relay.as_deref() {
+        parts.push(format!("on {relay}"));
+    }
+    if let Some(last_seq) = snapshot.last_seq {
+        parts.push(format!("covers this device through entry {last_seq}"));
+    } else if let Some(seq) = snapshot.seq {
+        parts.push(format!("revision {seq}"));
+    }
+    if parts.is_empty() {
+        format!("Snapshot: {label} (metadata pending)")
+    } else {
+        format!("Snapshot: {label}, {}", parts.join(", "))
+    }
 }
 
 /// A length with one decimal in the largest binary unit that fits.

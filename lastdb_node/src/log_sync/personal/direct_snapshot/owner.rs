@@ -19,6 +19,7 @@ use zeroize::Zeroizing;
 
 use super::renew::{upload::Job, ONE};
 use super::{db_key, hex_lower, SelectedSnapshot, SnapshotScope};
+use crate::host::cloud_sync::disk_convert::snapshot_to_disk;
 use crate::host::cloud_sync::{empty_snapshot, SnapshotState, SnapshotStatus};
 use crate::host::Host;
 use crate::log_sync::chain_grant::now_ms;
@@ -27,9 +28,11 @@ use crate::log_sync::direct_r2::{
 };
 use crate::log_sync::personal::direct_capture::{capture, CapturedOwnerSnapshot};
 use crate::log_sync::personal::{
-    attachment_repair, database, engine, note_billing_error, outgoing, Ctx, SyncDatabase,
+    attachment_repair, database, engine, note_billing_error, outgoing, snapshot_known,
+    snapshot_state, Ctx, SyncDatabase,
 };
 use crate::log_sync::relay::RelayClient;
+use crate::profile::private_fs as disk;
 
 /// How often a cut is tried while local writes keep arriving.
 const TRIES: u32 = 50;
@@ -104,7 +107,76 @@ impl First<'_> {
                 self.show(SnapshotState::Blocked, FAILED);
             })?
         };
+        self.record_published(&selected);
         OwnerProgress::from_manifest(&selected.manifest)
+    }
+
+    /// Persist and expose the published snapshot metadata so `cloud_sync.snapshot` is populated
+    /// even when the first publication recovered from a kept journal or an existing remote cut.
+    fn record_published(&self, selected: &SelectedSnapshot) {
+        let Ok(existing) = snapshot_known::known_checked(&self.host.home, self.id) else {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                "preserving unreadable snapshot status; a newer LastDB may be required"
+            );
+            return;
+        };
+        let same_manifest = existing.as_ref().filter(|saved| {
+            saved.manifest_blob_id.as_deref() == Some(selected.latest.manifest_sha256.as_str())
+        });
+        if let Some(saved) = same_manifest.filter(|saved| {
+            saved.state == SnapshotState::Published
+                && saved.taken_at_ms.is_some()
+                && saved.files.is_some()
+                && saved.bytes.is_some()
+                && saved.relay.is_some()
+                && saved.last_seq.is_some()
+        }) {
+            self.host.cloud_sync.record_snapshot(self.id, saved.clone());
+            return;
+        }
+        let taken_at_ms = same_manifest
+            .and_then(|saved| saved.taken_at_ms)
+            .unwrap_or_else(now_ms);
+        let bytes: u64 = selected.manifest.files.iter().map(|file| file.bytes).sum();
+        let last_seq = selected
+            .manifest
+            .cursors
+            .iter()
+            .find(|cursor| cursor.stream == self.writer.stream)
+            .map_or(0, |cursor| cursor.next_mutation_seq.saturating_sub(1));
+        let status = SnapshotStatus {
+            state: SnapshotState::Published,
+            taken_at_ms: Some(taken_at_ms),
+            files: Some(selected.manifest.files.len() as u64),
+            bytes: Some(bytes),
+            relay: Some(snapshot_known::origin(self.relay)),
+            manifest_blob_id: Some(selected.latest.manifest_sha256.clone()),
+            last_seq: Some(last_seq),
+            seq: Some(selected.latest.revision),
+            streams: Some(selected.manifest.cursors.len() as u64),
+            message: None,
+        };
+        let path = snapshot_state::file_of(
+            &self.host.home,
+            self.id,
+            disk_format::layout::LOG_SYNC_SNAPSHOT_KNOWN_FILE,
+        );
+        let file = snapshot_to_disk(&status);
+        let written = serde_json::to_vec(&file)
+            .map_err(|error| error.to_string())
+            .and_then(|bytes| {
+                disk::write_private(&path, &bytes).map_err(|error| error.to_string())
+            });
+        if let Err(error) = written {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                %error,
+                "the snapshot record for status could not be saved"
+            );
+        }
+        snapshot_known::clear_refusal(&self.host.home, self.id);
+        self.host.cloud_sync.record_snapshot(self.id, status);
     }
 
     /// Send the snapshot, or the kept announcement of it, until the storage shows it.
