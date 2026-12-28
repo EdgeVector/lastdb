@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{hex, WriteTarget, MAX_CLOUD_LOG_DROP};
+use super::{hex, write::validate_evidence_fact, ObjectKey, WriteTarget, MAX_CLOUD_LOG_DROP};
 
 /// Signed POST to read the active R2 prefix for one database (gated by `Operation::Read`).
 pub const CLOUD_LOG_LOCATION_PATH: &str = relay_protocol::relay_path!("cloud-log/location");
@@ -18,6 +18,72 @@ pub const CLOUD_LOG_PREFIX_DROP_PATH: &str = relay_protocol::relay_path!("cloud-
 
 /// Error field returned when a write targets a prefix that is no longer active.
 pub const PREFIX_ROTATED_FIELD: &str = "direct_r2.prefix_rotated";
+
+impl WriteTarget {
+    /// The canonical object key from these checked components, using `prefix` when present
+    /// or the legacy `owner`-scoped path when `None`.
+    ///
+    /// # Errors
+    /// Rejects malformed IDs or using a database prefix with owner inventory.
+    pub fn key_at(&self, owner: &str, prefix: Option<&str>) -> Result<ObjectKey, String> {
+        let Some(prefix) = prefix else {
+            return self.key(owner);
+        };
+        hex(owner)?;
+        match self {
+            Self::Inventory => Err("owner inventory does not use a database prefix".into()),
+            Self::Evidence {
+                database_id,
+                event_id,
+                fact,
+            } => {
+                hex(database_id)?;
+                validate_evidence_fact(fact)?;
+                ObjectKey::evidence_at(prefix, event_id)
+            }
+            Self::Latest { database_id } => {
+                hex(database_id)?;
+                ObjectKey::latest_at(prefix)
+            }
+            Self::Streams { database_id } => {
+                hex(database_id)?;
+                ObjectKey::streams_at(prefix)
+            }
+            Self::Grants { database_id } => {
+                hex(database_id)?;
+                ObjectKey::grants_at(prefix)
+            }
+            Self::Manifest {
+                database_id,
+                generation,
+                manifest_id,
+            } => {
+                hex(database_id)?;
+                hex(generation)?;
+                ObjectKey::snapshot_manifest_at(prefix, manifest_id)
+            }
+            Self::SnapshotFile {
+                database_id,
+                generation,
+                file_id,
+            } => {
+                hex(database_id)?;
+                hex(generation)?;
+                ObjectKey::snapshot_file_at(prefix, file_id)
+            }
+            Self::Bundle {
+                database_id,
+                generation,
+                stream,
+                bundle_index,
+            } => {
+                hex(database_id)?;
+                hex(generation)?;
+                ObjectKey::bundle_at(prefix, stream, *bundle_index)
+            }
+        }
+    }
+}
 
 /// Ask `frame_relay` for the current R2 prefix of `database_id`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
