@@ -13,6 +13,7 @@ pub mod directory;
 mod grant;
 mod location;
 mod objects;
+mod stream_end;
 mod write;
 mod write_answer;
 pub use bundle::{decode_bundle, BundleCursor, BundleIndex, DecodedBundle, FIRST_BUNDLE_INDEX};
@@ -35,6 +36,7 @@ pub use objects::{
     DirectSnapshotManifest, LatestSnapshot, OwnedDatabase, OwnerInventory, RegisteredStream,
     SnapshotCursor, StreamRegistry,
 };
+pub use stream_end::{stream_end_key, StreamEnd, STREAM_END_LIMIT};
 
 pub use write::{
     CloudLogAnswer, CloudLogPut, WriteBegin, WriteCondition, WriteReceipt, WriteTarget,

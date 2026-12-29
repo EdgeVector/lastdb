@@ -136,6 +136,8 @@ pub(in crate::log_sync) struct DueTurn {
     pub results: Vec<(String, StreamOutcome)>,
     pub moderate_wait: Option<std::time::Duration>,
     pub unsettled: Option<UnsettledWrite>,
+    /// See [`reader::Pass::moved`].
+    pub moved: bool,
 }
 
 /// Paths and provider interfaces approved for one disposable owner database.
@@ -240,7 +242,9 @@ impl OwnerTurn<'_> {
             return Err("direct R2 registry lost a writer with a durable cursor".into());
         }
         let pass = self.read_peers(&ctx, roster, progress, due).await;
-        let mut results = pass.reads;
+        let moved = pass.moved;
+        let reads = pass.reads.into_iter();
+        let mut results: Vec<_> = reads.map(|(id, read)| (id, read.state)).collect();
         let own = roster
             .streams
             .iter()
@@ -253,6 +257,7 @@ impl OwnerTurn<'_> {
                         results,
                         moderate_wait: None,
                         unsettled: Some(unsettled),
+                        moved,
                     });
                 }
             }
@@ -280,6 +285,7 @@ impl OwnerTurn<'_> {
             results,
             moderate_wait,
             unsettled: None,
+            moved,
         })
     }
 
@@ -290,7 +296,7 @@ impl OwnerTurn<'_> {
         roster: &StreamRegistry,
         progress: &mut OwnerProgress,
         due: impl Fn(&str) -> bool,
-    ) -> PeerReads {
+    ) -> reader::Pass {
         let prefix = progress.prefix.clone();
         let source = Source {
             read: self.read,
@@ -300,15 +306,7 @@ impl OwnerTurn<'_> {
             attachment_relay: self.attachment_relay,
         };
         let journal = Some(self.cursor_file);
-        let pass = reader::read_pass(ctx, &source, roster, progress, journal, due).await;
-        PeerReads {
-            reads: pass
-                .reads
-                .into_iter()
-                .map(|(id, read)| (id, read.state))
-                .collect(),
-            failed: pass.failed,
-        }
+        reader::read_pass(ctx, &source, roster, progress, journal, due).await
     }
 
     /// Send the next file of this device.
@@ -342,11 +340,6 @@ impl OwnerTurn<'_> {
             BundleWrite::CloneConflict => Ok(LocalStream::Unsettled(UnsettledWrite::CloneConflict)),
         }
     }
-}
-
-struct PeerReads {
-    reads: Vec<(String, StreamOutcome)>,
-    failed: Option<String>,
 }
 
 enum LocalStream {

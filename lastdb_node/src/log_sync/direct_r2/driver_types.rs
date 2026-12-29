@@ -51,6 +51,16 @@ pub struct DevStep {
     pub clone_conflict: bool,
 }
 
+impl DevStep {
+    /// The database moved to another prefix. Go on there at once.
+    pub(super) const MOVED: Self = Self {
+        bundles: 0,
+        blocked: 0,
+        wait: Duration::ZERO,
+        clone_conflict: false,
+    };
+}
+
 /// Construction inputs for one disposable owner database under an absolute DEV root.
 pub struct DevDriverConfig {
     pub database_id: String,
