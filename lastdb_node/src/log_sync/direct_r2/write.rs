@@ -157,7 +157,9 @@ impl DirectWriter {
         target: WriteTarget,
         pending: &PreparedBundle,
     ) -> Result<WriteOutcome, AdmissionError> {
-        if !target.is_bundle_file() || target.key(&self.owner_locator)? != pending.object {
+        if !target.is_bundle_file()
+            || target.key_at(&self.owner_locator, self.prefix())? != pending.object
+        {
             return Err(AdmissionError::text(
                 "direct R2 write target does not match its staged bundle",
             ));

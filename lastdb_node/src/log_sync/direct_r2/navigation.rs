@@ -230,7 +230,7 @@ impl NavigationCache {
         };
         let condition = WriteCondition::MatchEtag { etag };
         condition.validate(&target)?;
-        let path = target.key(&self.owner)?;
+        let path = target.key_at(&self.owner, self.prefix.as_deref())?;
         let signed =
             sign_metadata(&path, signer, &revised).map_err(|_| "cannot sign direct R2 registry")?;
         let bytes = seal_object(&path, key, &signed, rand::random())
