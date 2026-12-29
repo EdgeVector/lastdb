@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use app_identity_crypto::{SigningKey, VerifyingKey};
+use app_identity_crypto::{hex_lower, SigningKey, VerifyingKey};
 use cloud_log_storage::{RegisteredStream, StreamRegistry, WriteReceipt, WriteTarget};
 
 use super::driver_types::{DevDriverConfig, DevPaths, DevSchedule, DevStep};
@@ -328,7 +328,12 @@ impl DevDriver {
                     .get(id)
                     .is_none_or(|(last, wait)| now.duration_since(*last) >= *wait)
         };
-        let mut due = match turn.run_due(host, &roster, &mut self.progress, due).await {
+        let behind = tail.as_ref().is_some_and(|tail| {
+            let own = self.node_writer.as_ref().map(|row| row.stream.as_str());
+            tail.may_hold_decisions(&hex_lower(&self.owner_verify.to_bytes()), own)
+        });
+        let ran = turn.run_due(host, &roster, &mut self.progress, due, behind);
+        let mut due = match ran.await {
             Ok(due) => due,
             Err(error) if error.is_prefix_rotated() => {
                 if self.sync_prefix(host).await? {

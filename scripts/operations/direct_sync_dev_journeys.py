@@ -351,7 +351,7 @@ def rotate(proof, db, writers, name):
         for node in writers:
             proof.write(node, db, f"{name}-{node.name}-{n}", f"written-during-{name}")
         return (owner.progress_info(db).get("prefix") not in (None, before.get("prefix"))
-                and owner.uploads(proof.locator, db, ("snapshot_manifest",)))
+                and owner.reads(proof.locator, db, ("latest",)))
 
     wait(f"{name} snapshot on a new prefix", complete, writers)
     converge(writers, db, proof.expected[db])

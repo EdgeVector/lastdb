@@ -170,7 +170,9 @@ impl OwnerTurn<'_> {
         roster: &StreamRegistry,
         progress: &mut OwnerProgress,
     ) -> Result<usize, String> {
-        let due = self.run_due(host, roster, progress, |_| true).await?;
+        let due = self
+            .run_due(host, roster, progress, |_| true, false)
+            .await?;
         match due.unsettled {
             Some(UnsettledWrite::Pending) => {
                 return Err(
@@ -200,6 +202,8 @@ impl OwnerTurn<'_> {
     /// Read each due peer once. Local publication is always eligible when
     /// the coordinator runs, even if every remote reader is backing off.
     ///
+    /// `behind` says that entries of another owner device are still to be read elsewhere.
+    ///
     /// The optional duration is the soonest owner moderation retry (inbox/renewal).
     pub(in crate::log_sync) async fn run_due(
         &self,
@@ -207,6 +211,7 @@ impl OwnerTurn<'_> {
         roster: &StreamRegistry,
         progress: &mut OwnerProgress,
         due: impl Fn(&str) -> bool,
+        behind: bool,
     ) -> Result<DueTurn, crate::log_sync::direct_r2::AdmissionError> {
         let lock = engine::turn_lock(&host.home, self.database_id);
         let _guard = lock.lock().await;
@@ -238,13 +243,14 @@ impl OwnerTurn<'_> {
         }
         // Another owner device may have decided a proposal in entries this one still has to
         // read. Deciding it here again would write over its later edits.
-        let behind = roster.streams.iter().any(|stream| {
-            stream.signer == ctx.owner_hex
-                && stream.stream != ctx.device_hex
-                && results
-                    .iter()
-                    .any(|(id, state)| *id == stream.stream && *state != StreamOutcome::Idle)
-        });
+        let behind = behind
+            || roster.streams.iter().any(|stream| {
+                stream.signer == ctx.owner_hex
+                    && stream.stream != ctx.device_hex
+                    && results
+                        .iter()
+                        .any(|(id, state)| *id == stream.stream && *state != StreamOutcome::Idle)
+            });
         let moderate_wait = if self.shared || behind {
             None
         } else {

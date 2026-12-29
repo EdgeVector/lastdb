@@ -79,6 +79,18 @@ impl Tail {
                 .is_some_and(|roster| !roster.streams.iter().any(|row| row.stream == stream))
     }
 
+    /// Whether another device of `owner` may have decided a proposal in entries still to read
+    /// here. `own` is the stream of this device.
+    pub(super) fn may_hold_decisions(&self, owner: &str, own: Option<&str>) -> bool {
+        self.roster.as_ref().is_none_or(|roster| {
+            roster.streams.iter().any(|row| {
+                row.signer == owner
+                    && Some(row.stream.as_str()) != own
+                    && !self.done.contains(&row.stream)
+            })
+        })
+    }
+
     pub(super) fn remove(self) -> Result<(), AdmissionError> {
         remove_if_exists(&self.file)
     }
