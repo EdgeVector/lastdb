@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use app_identity_crypto::hex_lower;
 use cloud_log_storage::{CloudLogLocation, StreamRegistry};
 
 use super::super::reader::{snapshot, Pass, Source, StreamOutcome};
@@ -85,6 +86,24 @@ impl Tail {
 }
 
 impl DevDriver {
+    /// Whether another device of the owner may have decided a proposal in entries that are
+    /// still to be read in the old log.
+    pub(super) fn tail_may_hold_decisions(&self) -> bool {
+        let Some(tail) = &self.tail else {
+            return false;
+        };
+        let owner = hex_lower(&self.owner_verify.to_bytes());
+        let own = self.node_writer.as_ref().map(|row| row.stream.as_str());
+        tail.roster.as_ref().is_none_or(|roster| {
+            let mut rows = roster.streams.iter();
+            rows.any(|row| {
+                row.signer == owner
+                    && Some(row.stream.as_str()) != own
+                    && !tail.done.contains(&row.stream)
+            })
+        })
+    }
+
     /// Read on in the old log. Returns the writers that are not at their end yet.
     pub(super) async fn read_tail(
         &mut self,

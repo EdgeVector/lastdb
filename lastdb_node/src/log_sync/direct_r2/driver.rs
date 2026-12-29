@@ -320,7 +320,7 @@ impl DevDriver {
             read_key: &self.content_key,
             shared: self.shared,
         };
-        let now = Instant::now();
+        let (now, behind) = (Instant::now(), self.tail_may_hold_decisions());
         let (quiet, tail) = (&self.quiet, &self.tail);
         let due = |id: &str| {
             tail.as_ref().is_none_or(|tail| tail.is_done(id))
@@ -328,7 +328,8 @@ impl DevDriver {
                     .get(id)
                     .is_none_or(|(last, wait)| now.duration_since(*last) >= *wait)
         };
-        let mut due = match turn.run_due(host, &roster, &mut self.progress, due).await {
+        let run = turn.run_due(host, &roster, &mut self.progress, due, behind);
+        let mut due = match run.await {
             Ok(due) => due,
             Err(error) if error.is_prefix_rotated() => {
                 if self.sync_prefix(host).await? {
