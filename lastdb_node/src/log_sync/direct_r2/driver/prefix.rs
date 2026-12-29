@@ -177,7 +177,7 @@ impl DevDriver {
         .map_err(AdmissionError::from)?;
         let staging = entry
             .folder
-            .with_file_name(format!("{}.prefix-stage-{prefix_epoch}", id));
+            .with_file_name(format!("{id}.prefix-stage-{prefix_epoch}"));
         let _ = fs::remove_dir_all(&staging);
         let owned_db = OwnedDatabase {
             database_id: id.to_owned(),
@@ -197,7 +197,7 @@ impl DevDriver {
 
         let backup = entry
             .folder
-            .with_file_name(format!("{}.prefix-old-{prefix_epoch}", id));
+            .with_file_name(format!("{id}.prefix-old-{prefix_epoch}"));
         let _ = fs::remove_dir_all(&backup);
         host.databases.hold(id);
         let evicted = host.databases.evict_held(
@@ -293,7 +293,7 @@ fn swap_store_dirs(
     if live.exists() {
         fs::rename(live, backup).map_err(|_| "cannot move existing store aside for snapshot")?;
     }
-    if let Err(_) = fs::rename(staging, live) {
+    if fs::rename(staging, live).is_err() {
         let _ = restore_backup_dir(live, backup);
         return Err("cannot install staged rotated snapshot".into());
     }
