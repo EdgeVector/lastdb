@@ -17,11 +17,18 @@ WATCH_PATHS = (
     "lastdb_ffi",
     "swift",
     "fold_db/crates",
+    "vendor/laststore",
+    "os_compat",
+    "schema_service/crates",
     "contracts",
     "cloud_log_storage",
     "relay_transfer",
     "shared_record",
     "app_identity_crypto",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    ".cargo",
 )
 
 
@@ -85,6 +92,12 @@ def main() -> int:
             return 0
         print(f"Changes since {swift_tag} (target {target_sha[:12]}): {len(changed.splitlines())} file(s)")
     current = Path("swift/VERSION").read_text(encoding="utf-8").strip()
+    if swift_tag != f"swift-v{current}":
+        print(
+            f"swift/VERSION ({current}) is not yet published as swift-v{current}; "
+            "waiting for scheduled swift-sdk-release.yml to publish it."
+        )
+        return 0
     next_ver = bump_patch(current)
     print(f"Swift SDK bump: {current} -> {next_ver} (base {target_sha[:12]})")
     if dry_run:
