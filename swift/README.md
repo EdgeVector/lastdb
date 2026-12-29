@@ -18,14 +18,13 @@ LastDB is Dynamo-style NoSQL: point get by exact key, range under one hash key.
 
 1. Choose **File → Add Package Dependencies…**.
 2. Enter `https://github.com/EdgeVector/lastdb.git`.
-3. Set the dependency rule to **Commit** and enter the full commit SHA of the
-   `swift-v0.1.0` release (or a later `swift-v*` release). You can find the SHA
-   on the release's tag page.
+3. Set the dependency rule to **Up to Next Minor Version** and enter `0.1.18`, or a
+   later version.
 4. Add the `LastDB` library product to your iOS or macOS app target.
 
-The repository publishes Swift releases under `swift-v*` tags, separately from
-the LastDB daemon's release tags. Swift Package Manager version ranges such as
-`from: "0.1.0"` therefore do not select these releases.
+Each Swift release has two tags on one commit: `swift-v<version>`, which names the
+GitHub release, and the plain `<version>`, which Swift Package Manager reads.
+Releases before `0.1.18` have only the first, so a version range does not select them.
 
 ### `Package.swift`
 
@@ -33,7 +32,7 @@ the LastDB daemon's release tags. Swift Package Manager version ranges such as
 dependencies: [
     .package(
         url: "https://github.com/EdgeVector/lastdb.git",
-        revision: "swift-v0.1.0"
+        .upToNextMinor(from: "0.1.18")
     ),
 ],
 targets: [

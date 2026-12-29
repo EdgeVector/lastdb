@@ -102,6 +102,20 @@ def verify_published(tag: str) -> str:
     return commit
 
 
+def ensure_version_tag(repo: str, version: str, commit: str) -> None:
+    """Give the release commit a second tag, the plain version number.
+
+    Swift Package Manager reads a version only from a tag such as `0.1.18`, and a
+    package that itself has a version may depend only on packages that have one.
+    """
+    current = tag_commit(version)
+    if current is None:
+        api(repo, "git/refs", {"ref": f"refs/tags/{version}", "sha": commit})
+        print(f"Created version tag {version} at {commit}")
+    elif current != commit:
+        raise SystemExit(f"tag {version} points to {current}, not to {commit}")
+
+
 def create_release_commit(repo: str, source: str, version: str, manifest: str) -> str:
     current = run("git", "show", f"{source}:Package.swift")
     if current == manifest.strip():
@@ -152,7 +166,9 @@ def main() -> int:
     existing = find_release(repo, tag)
     if existing and not existing["draft"]:
         print(f"Release {tag} already exists; verifying its existing assets")
-        output("release_commit", verify_published(tag))
+        commit = verify_published(tag)
+        ensure_version_tag(repo, version, commit)
+        output("release_commit", commit)
         return 0
 
     expected = (sums.read_text(encoding="utf-8").split() or [""])[0]
@@ -181,13 +197,16 @@ def main() -> int:
         # gh release create --verify-tag needs the new tag locally.
         run("git", "fetch", "origin", f"refs/tags/{tag}:refs/tags/{tag}")
 
+    # Before the release is public, so that whoever sees the release can use the version.
+    ensure_version_tag(repo, version, commit)
+
     if existing:
         # Resume a draft left by an interrupted run. Draft assets are not public.
         run("gh", "release", "delete", tag, "--repo", repo, "--yes")
 
     notes = (
         "LastDBFFI.xcframework for iOS 17+ (device + simulator) and macOS 14+ "
-        f"(Apple Silicon). Add the package at revision `{tag}` and import LastDB. "
+        f"(Apple Silicon). Add the package at version `{version}` and import LastDB. "
         f"See swift/README.md.\n\nSHA-256: `{actual}`"
     )
     run(
