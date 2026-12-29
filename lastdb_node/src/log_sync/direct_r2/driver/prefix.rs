@@ -130,6 +130,7 @@ impl DevDriver {
             .into_iter()
             .map(|cursor| (cursor.stream.clone(), cursor))
             .collect();
+        next.ends.clear();
         next.persist(&self.paths.cursor_file)?;
         self.progress = next;
         self.write.set_prefix(Some(prefix.clone()));

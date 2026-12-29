@@ -120,6 +120,7 @@ pub(in crate::log_sync) fn progress(
             .iter()
             .map(|cursor| (cursor.stream.clone(), cursor.clone()))
             .collect(),
+        ends: std::collections::BTreeMap::new(),
     }
 }
 

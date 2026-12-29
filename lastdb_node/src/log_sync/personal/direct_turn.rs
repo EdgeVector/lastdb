@@ -27,6 +27,9 @@ pub struct OwnerProgress {
     #[serde(default)]
     pub prefix_epoch: u64,
     pub streams: BTreeMap<String, SnapshotCursor>,
+    /// Whether each writer has an end file on this prefix, as the last look found.
+    #[serde(skip)]
+    pub(in crate::log_sync) ends: BTreeMap<String, bool>,
 }
 
 impl OwnerProgress {
@@ -48,6 +51,7 @@ impl OwnerProgress {
                 .iter()
                 .map(|cursor| (cursor.stream.clone(), cursor.clone()))
                 .collect(),
+            ends: BTreeMap::new(),
         })
     }
 
