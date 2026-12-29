@@ -1,7 +1,8 @@
 //! When this database gets a newer snapshot.
 //!
 //! The log moves to a fresh prefix first. The snapshot is cut once this device holds everything
-//! that is on the old one, and goes up beside the new log.
+//! that is on the old one and everything it wrote itself is in the new log. It goes up beside
+//! the new log.
 
 use std::time::{Duration, Instant};
 

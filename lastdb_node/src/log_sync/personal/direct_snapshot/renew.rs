@@ -1,9 +1,10 @@
 //! Newer snapshots of an owned database.
 //!
 //! One is due when enough was written since the last, or when a person asks. The log first
-//! moves to a fresh prefix. Then a turn cuts the database, and the upload goes on beside the
-//! turns: writes go to the new log and never wait for it. It sends the files, then the
-//! manifest, then the signed fact that names it. An upload that stops part way leaves the last
+//! moves to a fresh prefix. Then a turn cuts the database. For the cut alone, new local writes
+//! wait up to a few seconds while the last log files of this device go up. The upload goes on
+//! beside the turns: writes go to the new log and never wait for it. It sends the files, then
+//! the manifest, then the signed fact that names it. An upload that stops part way leaves the last
 //! snapshot and the log after it in place, and a new cut is sent to the same prefix. A
 //! published snapshot is followed by the removal of what it replaces ([`clear`]).
 

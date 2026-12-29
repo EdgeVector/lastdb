@@ -1,5 +1,6 @@
 //! The cut of a routine snapshot. Writers wait only while the state is set aside: no file is
-//! written, merged, flushed or copied under the write gate.
+//! written, merged, flushed or copied under the write gate. A caller that needs the upload
+//! queue empty first can hold new writes back with `pause_writes`; the cut lets them go on.
 
 use super::{head_row, live_file_refs, open_marker, DatabaseSnapshot, HEAD_PREFIX, MAX_STREAMS};
 use crate::storage::disk_backup::files;
