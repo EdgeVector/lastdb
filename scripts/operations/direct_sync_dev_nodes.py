@@ -167,9 +167,8 @@ class DirectHome:
         self.secrets.add(phrase)
         home = self.node.home
         home.rmdir()
-        return self.offline_cli(
-            "cloud", "restore", "--recovery-phrase-stdin", "--into", str(home), "--json",
-            text=phrase)
+        return self.offline_cli("cloud", "restore", "--recovery-phrase-stdin",
+                                "--into", str(home), "--json", text=phrase)
 
     def start(self):
         self.node.start()
@@ -184,11 +183,8 @@ class DirectHome:
             raise RuntimeError(f"{self.name}: daemon exited with code {process.returncode}")
 
     def wake(self, force=False):
-        process = self.node.process
-        now = time.monotonic()
-        if process is None or process.poll() is not None:
-            return
-        if not force and now - self.last_wake < WAKE_SECONDS:
+        process, now = self.node.process, time.monotonic()
+        if process is None or process.poll() is not None or (not force and now - self.last_wake < WAKE_SECONDS):
             return
         self.last_wake = now
         self.node.call("/api/v2/cloud/wake", method="POST")
@@ -219,8 +215,7 @@ class DirectHome:
 
     def journal(self, database, kind):
         home = self.node.home
-        personal = json.loads((home / R2_MODE).read_text())
-        if personal == database:
+        if json.loads((home / R2_MODE).read_text()) == database:
             return home / f"direct-r2-{kind}.json"
         return home / "direct-r2" / database / f"{kind}.json"
 
@@ -240,8 +235,6 @@ class DirectHome:
         return json.loads(path.read_text()) if path.is_file() else {}
 
     def transfers(self, method=None, owner=None, database=None, kinds=None, since=0):
-        from direct_sync_dev_prefix_journey import restore_traced_path
-
         rows = json_lines(self.trace)[since:]
         found = []
         db_prefix = self.progress_info(database).get("prefix") if database is not None else None
@@ -250,10 +243,16 @@ class DirectHome:
             if method is not None and row.get("method") != method:
                 continue
             if owner is not None:
-                restored = restore_traced_path(path, owner, database, db_prefix)
-                if restored is None:
+                if not isinstance(path, str):
                     continue
-                row = {**row, "object": restored}
+                traced = f"r2-sync/v1/o/{hashlib.sha256(owner.encode()).hexdigest()}/"
+                legacy = traced + (f"d/{database}/" if database is not None else "")
+                if path.startswith(legacy):
+                    row = {**row, "object": f"r2-sync/v1/o/{owner}/" + path[len(traced):]}
+                elif db_prefix and path.startswith(f"r2-sync/v1/p/{hashlib.sha256(db_prefix.encode()).hexdigest()}/"):
+                    row = {**row, "object": f"r2-sync/v1/p/{db_prefix}/" + path.split("/", 4)[4]}
+                else:
+                    continue
             if kinds is not None and object_kind(path) not in kinds:
                 continue
             found.append(row)
@@ -306,11 +305,8 @@ class DirectHome:
         return {row["id"]: row for row in self.act(action="list")["databases"]}
 
     def row(self, key, database):
-        status, reply = self.post("/app/read", {
-            "reads": [v1.point(SCHEMA, {"hash": key}, database=database)]})
-        if status != 200:
-            return None
-        records = (reply.get("results") or [{}])[0].get("records") or []
+        status, reply = self.post("/app/read", {"reads": [v1.point(SCHEMA, {"hash": key}, database=database)]})
+        records = (reply.get("results") or [{}])[0].get("records") or [] if status == 200 else []
         return records[0] if records else None
 
     def send_note(self, database, key, note, *, proposal=False):

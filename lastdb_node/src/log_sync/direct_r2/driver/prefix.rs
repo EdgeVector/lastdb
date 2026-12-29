@@ -4,6 +4,7 @@ use std::fs;
 use std::io;
 
 use cloud_log_storage::{OwnedDatabase, FIRST_BUNDLE_INDEX};
+use fold_db::storage::disk_backup::accepted::OwnStream;
 use mutation_log::NodeKey;
 
 use super::super::reader::{snapshot, Source};
@@ -204,42 +205,100 @@ impl DevDriver {
             id,
             "catching up from rotated Direct Sync snapshot".to_owned(),
         );
-        if let Some(old) = evicted {
-            let _ = old.store.shutdown().await;
-        }
-        let swapped = swap_store_dirs(&entry.folder, &staging, &backup);
-        let installed = match swapped {
-            Ok(()) => Box::pin(host.install_restored(entry.clone())).await,
-            Err(error) => Err(error),
+        // Re-establish the hold after eviction so no requests reach the replacement until
+        // snapshot adoption finishes.
+        host.databases.hold(id);
+        let own = match evicted {
+            Some(old) => {
+                let live_status = old.store.db_ops().native_runtime().accepted_status();
+                let own_stream = self.capture_own_stream(&old.store, live_status.acked).await;
+                let _ = old.store.shutdown().await;
+                if live_status.head > live_status.acked {
+                    let _ = fs::remove_dir_all(&staging);
+                    let _ = Box::pin(host.install_restored(entry)).await;
+                    host.databases.release(id);
+                    return Err(AdmissionError::text(
+                        "direct R2 local writes arrived during snapshot catch-up; aborting swap",
+                    ));
+                }
+                own_stream
+            }
+            None => None,
         };
-        if let Err(error) = installed {
-            let _ = restore_backup_dir(&entry.folder, &backup);
-            let _ = fs::remove_dir_all(&staging);
-            let _ = Box::pin(host.install_restored(entry)).await;
-            host.databases.release(id);
-            return Err(AdmissionError::from(error));
-        }
-        let _ = fs::remove_dir_all(&backup);
-        let new_db = host
-            .databases
-            .get(id)
-            .ok_or_else(|| AdmissionError::text("reinstalled direct R2 store is not open"))?;
-        let owner_node = NodeKey::from_bytes(self.owner_verify.to_bytes());
-        let creation = snapshot::adopt(&new_db.store, id, owner_node, selected)
-            .await
-            .map_err(AdmissionError::from)?;
-        if let Some(author) = crate::database_author::of(&host.home, id) {
-            author
-                .bind_creation_entry(&creation)
-                .map_err(AdmissionError::from)?;
-        }
-        host.databases.release(id);
+        self.swap_and_adopt(host, &entry, &staging, &backup, selected, own)
+            .await?;
         tracing::info!(
             target: "lastdbd::log_sync",
             id,
             epoch = prefix_epoch,
             "direct R2 caught up offline device from rotated snapshot"
         );
+        Ok(())
+    }
+
+    async fn capture_own_stream(
+        &self,
+        store: &fold_db::fold_db_core::FoldDB,
+        sent: u64,
+    ) -> Option<OwnStream> {
+        let writer = self.node_writer.as_ref()?;
+        let heads = store
+            .db_ops()
+            .native_runtime()
+            .stream_head_rows()
+            .await
+            .ok()?;
+        let key = format!("{}:{}", writer.signer, writer.stream);
+        let (_, head) = heads.into_iter().find(|(name, _)| *name == key)?;
+        if head.seq == 0 {
+            return None;
+        }
+        Some(OwnStream {
+            head,
+            sent,
+            unsent: Vec::new(),
+        })
+    }
+
+    async fn swap_and_adopt(
+        &self,
+        host: &Host,
+        entry: &databases::Entry,
+        staging: &std::path::Path,
+        backup: &std::path::Path,
+        selected: &SelectedSnapshot,
+        own: Option<OwnStream>,
+    ) -> Result<(), AdmissionError> {
+        let id = entry.id.as_str();
+        let outcome: Result<(), String> = async {
+            swap_store_dirs(&entry.folder, staging, backup)?;
+            Box::pin(host.install_restored(entry.clone())).await?;
+            let new_db = host
+                .databases
+                .get(id)
+                .ok_or("reinstalled direct R2 store is not open")?;
+            let owner_node = NodeKey::from_bytes(self.owner_verify.to_bytes());
+            let creation =
+                snapshot::adopt_with_own(&new_db.store, id, owner_node, selected, own).await?;
+            if let Some(author) = crate::database_author::of(&host.home, id) {
+                author.bind_creation_entry(&creation)?;
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(error) = outcome {
+            if let Some(bad) = host.databases.evict_held(id, error.clone()) {
+                let _ = bad.store.shutdown().await;
+            }
+            host.databases.hold(id);
+            let _ = restore_backup_dir(&entry.folder, backup);
+            let _ = fs::remove_dir_all(staging);
+            let _ = Box::pin(host.install_restored(entry.clone())).await;
+            host.databases.release(id);
+            return Err(AdmissionError::from(error));
+        }
+        let _ = fs::remove_dir_all(backup);
+        host.databases.release(id);
         Ok(())
     }
 
@@ -301,7 +360,10 @@ fn swap_store_dirs(
 }
 
 fn restore_backup_dir(live: &std::path::Path, backup: &std::path::Path) -> io::Result<()> {
-    if !live.exists() && backup.exists() {
+    if backup.exists() {
+        if live.exists() {
+            fs::remove_dir_all(live)?;
+        }
         fs::rename(backup, live)?;
     }
     Ok(())

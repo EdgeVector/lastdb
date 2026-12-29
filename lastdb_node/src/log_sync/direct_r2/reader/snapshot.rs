@@ -172,20 +172,32 @@ pub(in crate::log_sync) async fn adopt(
     owner: NodeKey,
     selected: &SelectedSnapshot,
 ) -> Result<SignedEntry, String> {
+    adopt_with_own(store, database_id, owner, selected, None).await
+}
+
+pub(in crate::log_sync) async fn adopt_with_own(
+    store: &FoldDB,
+    database_id: &str,
+    owner: NodeKey,
+    selected: &SelectedSnapshot,
+    own: Option<fold_db::storage::disk_backup::accepted::OwnStream>,
+) -> Result<SignedEntry, String> {
     let creation = staged_creation(store, database_id, owner, &selected.latest.creation_id).await?;
     let runtime = store.db_ops().native_runtime();
     let heads = runtime
         .stream_head_rows()
         .await
         .map_err(|error| error.to_string())?;
+    let own_order = own.as_ref().map_or(0, |stream| stream.head.time);
     let floor = native_positions(&selected.manifest, &selected.roster, owner, &heads)?
         .iter()
         .map(|position| position.time)
         .max()
         .unwrap_or(0)
-        .max(creation.header().time_ms);
+        .max(creation.header().time_ms)
+        .max(own_order);
     runtime
-        .adopt_restored_snapshot(None)
+        .adopt_restored_snapshot(own)
         .await
         .map_err(|error| error.to_string())?;
     store

@@ -22,10 +22,9 @@ _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 
 from direct_sync_dev_journeys import (  # noqa: E402
-    Proof, SNAPSHOT, counts, failure_report, matched, prove_fresh_restore, prove_multi_db_owned, prove_shared_member,
-    start_fresh, verified,
+    Proof, SNAPSHOT, counts, failure_report, matched, prove_fresh_restore, prove_multi_db_owned,
+    prove_prefix_rotation_and_revocation, prove_shared_member, start_fresh, verified,
 )
-from direct_sync_dev_prefix_journey import prove_prefix_rotation_and_revocation  # noqa: E402
 from direct_sync_dev_nodes import SCHEMA, converge, error_code, wait  # noqa: E402
 import v1_records as v1  # noqa: E402
 from record_runs import require  # noqa: E402
