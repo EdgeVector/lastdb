@@ -13,7 +13,8 @@ use super::{
     DirectWriter, OwnerProgress,
 };
 use crate::host::{cloud_sync::SnapshotState, databases::KeySource, Host};
-use crate::log_sync::personal::direct_snapshot::owner::First;
+use crate::log_sync::personal::direct_snapshot::owner::{first_generation, First};
+use crate::log_sync::personal::direct_turn::write_progress;
 use crate::log_sync::{personal, relay::RelayClient};
 
 fn exists(path: &Path) -> Result<bool, String> {
@@ -98,7 +99,54 @@ fn progress(
     Ok(first)
 }
 
-fn ready(path: &Path, stable: &str, legacy: &str) -> Result<bool, String> {
+/// What the ready marker of an enrolled database binds.
+struct Binding<'a> {
+    id: &'a str,
+    writer: &'a RegisteredStream,
+    creation: &'a str,
+    relay: &'a str,
+    read_origin: &'a str,
+}
+
+impl Binding<'_> {
+    fn tag(&self) -> Result<String, String> {
+        digest(&(
+            self.id,
+            self.writer,
+            self.creation,
+            self.relay,
+            self.read_origin,
+        ))
+    }
+
+    /// The tag of a marker from before a log could move to another prefix. It names the
+    /// generation that the database was enrolled with.
+    fn old_tag(&self, generation: &str) -> Result<String, String> {
+        digest(&(
+            self.id,
+            self.writer,
+            self.creation,
+            generation,
+            self.relay,
+            self.read_origin,
+        ))
+    }
+}
+
+fn digest(value: &impl serde::Serialize) -> Result<String, String> {
+    let encoded = serde_json::to_vec(value).map_err(|_| "cannot bind direct R2 enrollment")?;
+    Ok(hex_lower(&Sha256::digest(encoded)))
+}
+
+/// Whether the marker at `path` says that this database is enrolled. An old marker is written
+/// again with the present tag, because a move to another prefix changes `generation`. One that
+/// outlived such a move is checked against the generation of the first snapshot in `journal`.
+fn ready(
+    path: &Path,
+    binding: &Binding<'_>,
+    generation: &str,
+    journal: &Path,
+) -> Result<bool, String> {
     let Some(raw) = crate::offline_home::read_private_named(
         path,
         66,
@@ -109,9 +157,21 @@ fn ready(path: &Path, stable: &str, legacy: &str) -> Result<bool, String> {
         return Ok(false);
     };
     let held = serde_json::from_slice::<String>(&raw).ok();
-    if held.as_deref() != Some(stable) && held.as_deref() != Some(legacy) {
+    let held = held.ok_or("direct R2 device or enrollment changed")?;
+    let tag = binding.tag()?;
+    if held == tag {
+        return Ok(true);
+    }
+    let known = held == binding.old_tag(generation)?
+        || match first_generation(journal)? {
+            Some(first) => held == binding.old_tag(&first)?,
+            None => false,
+        };
+    if !known {
         return Err("direct R2 device or enrollment changed".into());
     }
+    let marker = serde_json::to_vec(&tag).map_err(|_| "cannot bind direct R2 enrollment")?;
+    write_progress(path, &marker)?;
     Ok(true)
 }
 
@@ -165,21 +225,15 @@ pub(super) async fn one(
         confirm_creation(host, relay, id, &creation).await?;
     }
     let read_origin = read.configured_origin().to_owned();
-    let stable_encoded =
-        serde_json::to_vec(&(id, &writer_row, &progress.creation_id, relay, &read_origin))
-            .map_err(|_| "cannot bind direct R2 enrollment")?;
-    let tag = hex_lower(&Sha256::digest(stable_encoded));
-    let legacy_encoded = serde_json::to_vec(&(
+    let binding = Binding {
         id,
-        &writer_row,
-        &progress.creation_id,
-        &progress.generation,
+        writer: &writer_row,
+        creation: &progress.creation_id,
         relay,
-        &read_origin,
-    ))
-    .map_err(|_| "cannot bind direct R2 enrollment")?;
-    let legacy_tag = hex_lower(&Sha256::digest(legacy_encoded));
-    let enrolled = ready(&marker, &tag, &legacy_tag)?;
+        read_origin: &read_origin,
+    };
+    let tag = binding.tag()?;
+    let enrolled = ready(&marker, &binding, &progress.generation, &journal)?;
     // A restored database starts with the cursors of other writers, never with its own.
     // It may have moved to a newer prefix before it was enrolled.
     let moved = exists(&paths::tail_for_cursor(&paths.cursor_file))?;
