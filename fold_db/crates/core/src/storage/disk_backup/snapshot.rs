@@ -163,7 +163,7 @@ impl PackRuntime {
     /// Seal the commit log and finish pending merges on both the main and file run homes, so a
     /// snapshot holds the runs this home keeps. Without it a later merge shrinks the local files
     /// below what the relay holds.
-    pub(super) fn settle_runs(&self) -> StorageResult<()> {
+    pub(in crate::storage) fn settle_runs(&self) -> StorageResult<()> {
         const MAX_STEPS: usize = 64;
         let cas_policy = laststore::space::SpacePolicy::default();
         for (home, policy) in [

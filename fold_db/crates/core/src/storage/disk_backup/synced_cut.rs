@@ -81,6 +81,7 @@ impl PackRuntime {
             return Ok(None);
         };
         drop(write);
+        self.resume_writes();
         let main = main.finish().map_err(map)?;
         let files = files.finish().map_err(map)?;
         // Commits acknowledge after an ordered write. The files of a snapshot leave this

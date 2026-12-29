@@ -74,6 +74,8 @@ pub(in crate::log_sync) struct Renewals {
     /// Counts the cuts. A newer one ends the cleanup of the one before.
     cuts: Arc<AtomicU64>,
     ready: Option<Renewal>,
+    /// When local writes last waited for a cut.
+    paused: Option<Instant>,
 }
 
 /// A cut to publish on the present prefix.
@@ -124,12 +126,22 @@ impl Renewals {
         }
     }
 
-    /// Cut the snapshot that follows the one at `from`. Returns when to look again if it could
-    /// not. A failure never fails the turn.
+    /// Whether local writes may wait for a cut now. A slow network must not hold them up again
+    /// and again.
+    pub(in crate::log_sync) fn may_pause(&mut self) -> bool {
+        let rested = self.paused.is_none_or(|at| at.elapsed() >= AGAIN);
+        if rested {
+            self.paused = Some(Instant::now());
+        }
+        rested
+    }
+
+    /// Cut the snapshot that follows `from`. Returns when to look again if it could not. A
+    /// failure never fails the turn.
     pub(in crate::log_sync) async fn renew(
         &mut self,
         turn: &Turn<'_>,
-        from: SnapshotPlace,
+        from: (SnapshotPlace, SelectedSnapshot),
     ) -> Option<Duration> {
         let request = SNAPSHOT.waiting(&turn.host.home, turn.id);
         match self.cut(turn, from, request).await {
@@ -155,14 +167,13 @@ impl Renewals {
     async fn cut(
         &mut self,
         turn: &Turn<'_>,
-        from: SnapshotPlace,
+        from: (SnapshotPlace, SelectedSnapshot),
         request: Option<String>,
     ) -> Result<bool, String> {
         let last = match turn.latest {
             Some(latest) => Some(self.last(turn, latest).await?.0),
             None => None,
         };
-        let prior = select(turn, from.prefix.clone(), None).await?;
         let Ok(one) = ONE.try_acquire() else {
             return Ok(false);
         };
@@ -186,7 +197,7 @@ impl Renewals {
         self.cuts.fetch_add(1, Ordering::AcqRel);
         self.ready = Some(Renewal {
             cut,
-            from: (from, prior),
+            from,
             last,
             roster: turn.roster.clone(),
             request,
@@ -219,7 +230,7 @@ impl Renewals {
 }
 
 /// The verified snapshot on `prefix`.
-async fn select(
+pub(in crate::log_sync) async fn select(
     turn: &Turn<'_>,
     prefix: Option<String>,
     latest: Option<&LatestSnapshot>,

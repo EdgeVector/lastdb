@@ -142,6 +142,7 @@ impl PackNamespacedStore {
             write_gate: Arc::default(),
             queue: Mutex::default(),
             completed: tokio::sync::watch::channel(0).0,
+            paused_until: tokio::sync::watch::channel(None).0,
             core: Arc::default(),
             failed: AtomicBool::new(false),
             serving: AtomicBool::new(false),
