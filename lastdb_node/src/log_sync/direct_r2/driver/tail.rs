@@ -140,15 +140,14 @@ impl DevDriver {
             done,
             file,
         } = tail;
-        let roster = match roster {
-            Some(roster) => roster,
-            None => {
-                let prefix = progress.prefix.clone();
-                let source = self.source_at(prefix.as_deref());
-                let (found, _) =
-                    snapshot::roster(&source, &self.database_id, &self.owner_verify).await?;
-                roster.insert(found)
-            }
+        let roster = if let Some(roster) = roster {
+            roster
+        } else {
+            let prefix = progress.prefix.clone();
+            let source = self.source_at(prefix.as_deref());
+            let (found, _) =
+                snapshot::roster(&source, &self.database_id, &self.owner_verify).await?;
+            roster.insert(found)
         };
         let turn = OwnerTurn {
             database_id: &self.database_id,
