@@ -26,7 +26,7 @@ use crate::log_sync::relay::RelayClient;
 mod ahead;
 pub(in crate::log_sync) mod snapshot;
 
-use ahead::{Ahead, WRITERS};
+use ahead::{Ahead, Place, WRITERS};
 
 /// Where the files of one database are, and the key that opens them.
 #[derive(Clone, Copy)]
@@ -235,7 +235,8 @@ impl StreamRead {
 /// What one look at the writers of a database did.
 pub(in crate::log_sync) struct Pass {
     pub reads: Vec<(String, StreamRead)>,
-    /// The log of a writer moved. The directory says where the database is now.
+    /// The log of a writer moved, or no end file says that it is still here. The directory says
+    /// where the database is now.
     pub moved: bool,
     /// The first failure. It ended the read of its own writer only.
     pub failed: Option<String>,
@@ -263,6 +264,7 @@ pub(in crate::log_sync) async fn read_pass(
         moved: false,
         failed: None,
     };
+    let (mut here, mut unknown) = (false, false);
     for some in peers.chunks(WRITERS) {
         let mut looks = Vec::new();
         for stream in some {
@@ -271,16 +273,33 @@ pub(in crate::log_sync) async fn read_pass(
                 Err(error) => pass.fail(&stream.stream, error),
             }
         }
-        let waits: Vec<_> = looks.iter_mut().map(|(_, ahead)| ahead.look()).collect();
-        join_all(waits).await;
+        let waits = looks.iter_mut().map(|(id, ahead)| {
+            let has_end = progress.ends.get(id.as_str()).copied();
+            ahead.look(has_end)
+        });
+        join_all(waits.collect::<Vec<_>>()).await;
         for (id, ahead) in looks {
-            pass.moved |= ahead.moved();
+            match ahead.place() {
+                Place::Here => here = true,
+                Place::Moved => pass.moved = true,
+                Place::Unknown => unknown = true,
+                Place::Unused => {}
+            }
+            if let Some(has_end) = ahead.has_end() {
+                progress.ends.insert(id.clone(), has_end);
+            } else if ahead.found_more() {
+                // Its new file came with an end file.
+                progress.ends.remove(&id);
+            }
             match read_stream(ctx, source, progress, ahead, journal).await {
                 Ok(read) => pass.reads.push((id, read)),
                 Err(error) => pass.fail(&id, error),
             }
         }
     }
+    // The end files of a database go together when its old log is removed. One that is here
+    // answers for the writers that have none yet.
+    pass.moved |= unknown && !here;
     pass
 }
 

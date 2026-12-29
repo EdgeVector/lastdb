@@ -17,8 +17,9 @@ use bytes::Bytes;
 use crate::error::{Error, Kind};
 use crate::host;
 
-/// The most requests under way at once.
-const THREADS: usize = 12;
+/// The most requests under way at once. A thread is started only when all the others are busy.
+/// A sync asks about every writer of a database at once, about 0.1 s for each request.
+const THREADS: usize = 24;
 const STACK: usize = 1 << 20;
 const CHUNK: usize = 256 * 1024;
 

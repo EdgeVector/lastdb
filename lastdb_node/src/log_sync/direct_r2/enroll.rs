@@ -94,6 +94,7 @@ fn progress(
         prefix_epoch: 1,
         generation,
         streams: std::collections::BTreeMap::new(),
+        ends: std::collections::BTreeMap::new(),
     };
     first.persist(&paths.cursor_file)?;
     Ok(first)

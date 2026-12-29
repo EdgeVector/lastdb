@@ -289,6 +289,7 @@ pub(crate) async fn stage_dev_genesis_fixture(
             prefix: None,
             prefix_epoch: 0,
             streams: std::collections::BTreeMap::new(),
+            ends: std::collections::BTreeMap::new(),
         }
         .persist(&paths.cursor_file)?;
         let journal = root.join("direct-r2-genesis.json");

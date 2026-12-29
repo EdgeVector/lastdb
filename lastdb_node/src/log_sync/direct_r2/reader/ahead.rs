@@ -4,16 +4,17 @@
 //! requests on the way starts at one and grows with each file found: a live device that finds
 //! nothing new sends one request, and a device that is far behind soon has many on the way.
 //!
-//! The first request is for the end file of the writer. It says how far to read, so a device
-//! that holds everything asks for no log file. A writer without one is read to the first miss.
+//! The end file of the writer says how far to read, so a device that holds everything asks for
+//! no log file. A writer without one is read to the first miss. While it is not known whether
+//! there is one, both are asked for at once.
 
 use std::collections::VecDeque;
 use std::future::{poll_fn, Future};
 use std::pin::pin;
 use std::task::{Context, Poll};
 
-use cloud_log_storage::{BundleCursor, BundleIndex, ObjectKey, FIRST_BUNDLE_INDEX};
-use futures::future::{ready, BoxFuture};
+use cloud_log_storage::{BundleCursor, BundleIndex, ObjectKey, StreamEnd, FIRST_BUNDLE_INDEX};
+use futures::future::{join, ready, BoxFuture};
 use futures::stream::FuturesOrdered;
 use futures::{FutureExt, StreamExt};
 
@@ -26,13 +27,26 @@ const FILES: usize = 64;
 /// within this.
 const BYTES: usize = 32 * 1024 * 1024;
 /// How many writers are looked at together. What their looks bring stays within [`BYTES`].
-pub(super) const WRITERS: usize = 16;
+pub(super) const WRITERS: usize = 64;
 /// The largest log file.
 const LARGEST: usize = relay_protocol::MAX_SEGMENT_BYTES as usize;
 
 type Answer = Result<Option<OpenedFile>, String>;
 /// The file asked for, the size limit of the request, and the answer.
 type Asked = (BundleIndex, usize, Result<LogFile, String>);
+
+/// Where the log of a writer is, as far as one look tells.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Place {
+    /// Its end file is here.
+    Here,
+    /// Its end file says that the log goes on elsewhere.
+    Moved,
+    /// This node read files of the writer here, and saw no end file.
+    Unknown,
+    /// The writer has sent nothing here that this node read.
+    Unused,
+}
 
 pub(super) struct Ahead<'a> {
     source: Source<'a>,
@@ -41,9 +55,9 @@ pub(super) struct Ahead<'a> {
     next: Option<BundleIndex>,
     /// The last file the end file names.
     last: Option<BundleIndex>,
-    /// The end file says that the log goes on elsewhere, or this node read files of the writer
-    /// here and its end file is gone.
-    moved: bool,
+    end: Option<StreamEnd>,
+    /// The request for the end file was answered.
+    end_known: bool,
     running: FuturesOrdered<BoxFuture<'a, Asked>>,
     ready: VecDeque<Answer>,
     /// How many files may be on the way or waiting.
@@ -65,7 +79,8 @@ impl<'a> Ahead<'a> {
             at,
             next: Some(at.next_bundle_index),
             last: None,
-            moved: false,
+            end: None,
+            end_known: false,
             running: FuturesOrdered::new(),
             ready: VecDeque::new(),
             window: 1,
@@ -80,30 +95,72 @@ impl<'a> Ahead<'a> {
         self.at
     }
 
-    /// Whether the log of the writer moved to another prefix.
-    pub(super) const fn moved(&self) -> bool {
-        self.moved
+    /// Whether the writer has an end file. `None` when it was not asked for, or did not answer.
+    pub(super) fn has_end(&self) -> Option<bool> {
+        self.end_known.then_some(self.end.is_some())
+    }
+
+    /// What the look says about the place of the log.
+    pub(super) fn place(&self) -> Place {
+        match self.end {
+            Some(end) if end.moved => Place::Moved,
+            Some(_) => Place::Here,
+            // A writer that sent nothing yet has no end file either.
+            None if self.at.next_bundle_index == FIRST_BUNDLE_INDEX => Place::Unused,
+            None => Place::Unknown,
+        }
     }
 
     /// Ask for the end file.
-    async fn find_end(&mut self) -> Result<(), String> {
-        let first = self.at.next_bundle_index;
-        let end = self.source.read.stream_end(&self.object(first)?).await?;
-        self.last = end.map(|end| end.last_bundle_index);
-        // A writer that sent nothing yet has no end file either.
-        self.moved = end.map_or(first != FIRST_BUNDLE_INDEX, |end| end.moved);
-        Ok(())
+    fn ask_end(&self) -> BoxFuture<'a, Result<Option<StreamEnd>, String>> {
+        let object = self.object(self.at.next_bundle_index);
+        let read = self.source.read;
+        async move { read.stream_end(&object?).await }.boxed()
     }
 
-    /// Ask for the end file and, when it names a further one, for the first file, and wait for
-    /// the answers. The file is kept for [`Self::next`]. Nothing is on the way afterwards, so no
-    /// request waits while other writers have their turn.
-    pub(super) async fn look(&mut self) {
-        if let Err(error) = self.find_end().await {
-            self.next = None;
-            self.ready.push_back(Err(error));
-            return;
+    /// Keep the answer about the end file. False when there was none.
+    fn keep_end(&mut self, end: Result<Option<StreamEnd>, String>) -> bool {
+        match end {
+            Ok(end) => {
+                self.last = end.map(|end| end.last_bundle_index);
+                self.end = end;
+                self.end_known = true;
+                true
+            }
+            Err(error) => {
+                self.next = None;
+                self.ready.clear();
+                self.ready.push_back(Err(error));
+                false
+            }
         }
+    }
+
+    /// Ask whether there is a further file, and wait for the answers. The file is kept for
+    /// [`Self::next`]. Nothing is on the way afterwards, so no request waits while other writers
+    /// have their turn.
+    ///
+    /// `has_end` is what an earlier look learned. A writer gets its end file with its next log
+    /// file, so for one without it the log file is enough.
+    pub(super) async fn look(&mut self, has_end: Option<bool>) {
+        match has_end {
+            Some(true) => {
+                let end = self.ask_end().await;
+                if self.keep_end(end) {
+                    self.first_file().await;
+                }
+            }
+            Some(false) => self.first_file().await,
+            None => {
+                let end = self.ask_end();
+                let (end, ()) = join(end, self.first_file()).await;
+                self.keep_end(end);
+            }
+        }
+    }
+
+    /// Ask for the first file, unless the end file rules it out.
+    async fn first_file(&mut self) {
         self.looking = true;
         poll_fn(|context| {
             self.poll(context);
@@ -115,6 +172,11 @@ impl<'a> Ahead<'a> {
         })
         .await;
         self.looking = false;
+    }
+
+    /// Whether the look found a file, or one too large for a look.
+    pub(super) fn found_more(&self) -> bool {
+        self.next.is_some() || matches!(self.ready.front(), Some(Ok(Some(_))))
     }
 
     /// The next file. `None` when the writer has no further one.
