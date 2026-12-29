@@ -24,7 +24,8 @@ The workflow:
 3. Unpacks the archive and builds and links a consumer on macOS, and builds the
    package for the iOS simulator.
 4. Creates a commit on top of the source commit that changes only the checksum
-   in `Package.swift`, and creates the tag `swift-v<version>` at that commit.
+   in `Package.swift`, and creates the tags `swift-v<version>` and `<version>` at that commit.
+   Swift Package Manager reads the version from the second one.
    The workflow does not push to `main`.
 5. Creates a draft release, uploads `LastDBFFI.xcframework.zip` and
    `SHA256SUMS`, and publishes it. The Swift release does not replace the
@@ -36,8 +37,8 @@ Pull requests run only the layout check in this workflow.
 
 ## Retry
 
-An existing published release keeps its assets. A rerun verifies its checksum
-and rebuilds the published package. To change a published SDK, bump the version.
+An existing published release keeps its assets. A rerun verifies its checksum,
+adds the `<version>` tag when it is missing, and rebuilds the published package. To change a published SDK, bump the version.
 
 If a run stops after creating the tag but before publishing the release, a
 rerun can continue only when the rebuilt archive has the same checksum.
@@ -46,5 +47,5 @@ unpublished tag and draft, or publish a new version.
 
 ## App developers
 
-Pin the package at revision `swift-v<version>` and `import LastDB`.
+Depend on the package by version (`0.1.18` or later) and `import LastDB`.
 See `swift/README.md`.
