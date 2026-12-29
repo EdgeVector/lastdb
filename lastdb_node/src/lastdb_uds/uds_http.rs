@@ -69,15 +69,25 @@ pub struct UdsResponse {
     pub reason: &'static str,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// Local time to encode a read reply. Never included in the wire response.
+    pub(crate) read_encode: Duration,
 }
 
 impl UdsResponse {
+    pub(crate) fn time_read_encoding(encode: impl FnOnce() -> Self) -> Self {
+        let started = Instant::now();
+        let mut response = encode();
+        response.read_encode = started.elapsed();
+        response
+    }
+
     pub fn new(status: u16, reason: &'static str, body: Vec<u8>) -> Self {
         Self {
             status,
             reason,
             headers: Vec::new(),
             body,
+            read_encode: Duration::ZERO,
         }
     }
 

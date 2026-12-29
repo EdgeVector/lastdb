@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use fold_db::access::peer_cred::read_peer_credential;
 use fold_db::access::PeerCredVerdict;
 
+#[cfg(target_os = "macos")]
+pub mod scheduling;
 pub(crate) mod uds_http;
 pub(crate) mod uds_router;
 
@@ -64,6 +66,8 @@ impl UdsSocket {
         shutdown: &AtomicBool,
         mut on_accept: F,
     ) -> io::Result<()> {
+        #[cfg(target_os = "macos")]
+        scheduling::worker_baseline();
         self.listener.set_nonblocking(true)?;
         let mut fd_ep: Option<(Instant, Instant, u64)> = None;
         while !shutdown.load(Ordering::Relaxed) {
@@ -309,6 +313,8 @@ impl UdsWorkerPool {
                 .name(format!("{name}-{i}"))
                 .stack_size(stack);
             b.spawn(move || {
+                #[cfg(target_os = "macos")]
+                scheduling::worker_baseline();
                 let slot = Arc::new(Slot {
                     hand: Mutex::new(Hand::Empty),
                     ready: Condvar::new(),

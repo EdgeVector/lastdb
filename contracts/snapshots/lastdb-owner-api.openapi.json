@@ -6070,6 +6070,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "read_phases": {
+            "$ref": "#/components/schemas/OpsReadPhases"
+          },
           "refused": {
             "additionalProperties": {
               "format": "int64",
@@ -6102,6 +6105,95 @@
           "total_ns",
           "slowest_ns",
           "refused"
+        ],
+        "type": "object"
+      },
+      "OpsReadPhases": {
+        "additionalProperties": true,
+        "description": "Totals and the complete breakdown of one slowest measured read.",
+        "properties": {
+          "slowest": {
+            "$ref": "#/components/schemas/OpsReadTiming"
+          },
+          "total": {
+            "$ref": "#/components/schemas/OpsReadTiming"
+          }
+        },
+        "required": [
+          "total",
+          "slowest"
+        ],
+        "type": "object"
+      },
+      "OpsReadTiming": {
+        "additionalProperties": true,
+        "description": "Wall time by phase, socket worker CPU coverage and encoded reply sizes.",
+        "properties": {
+          "cpu_samples": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "encode_ns": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "execute_ns": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reads": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "receive_ns": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "response_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "send_errors": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "send_ns": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "worker_cpu_ns": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reads",
+          "receive_ns",
+          "execute_ns",
+          "encode_ns",
+          "send_ns",
+          "worker_cpu_ns",
+          "cpu_samples",
+          "response_bytes",
+          "send_errors"
         ],
         "type": "object"
       },

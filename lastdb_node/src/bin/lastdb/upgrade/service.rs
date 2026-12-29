@@ -245,7 +245,7 @@ pub(super) fn render_plist(label: &str, home: &Path, exit_timeout: u64) -> Strin
     let h = xml(&home.display().to_string());
     let label = xml(label);
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{label}</string>\n<key>ProgramArguments</key><array><string>{h}/current/lastdbd</string></array>\n<key>EnvironmentVariables</key><dict><key>LASTDB_HOME</key><string>{h}</string></dict>\n<key>KeepAlive</key><true/>\n<key>RunAtLoad</key><true/>\n<key>ExitTimeOut</key><integer>{exit_timeout}</integer>\n<key>StandardOutPath</key><string>{h}/logs/lastdbd.out.log</string>\n<key>StandardErrorPath</key><string>{h}/logs/lastdbd.err.log</string>\n</dict></plist>\n"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{label}</string>\n<key>ProgramArguments</key><array><string>{h}/current/lastdbd</string></array>\n<key>EnvironmentVariables</key><dict><key>LASTDB_HOME</key><string>{h}</string><key>LASTDB_MACOS_INTERACTIVE</key><string>1</string></dict>\n<key>ProcessType</key><string>Interactive</string>\n<key>KeepAlive</key><true/>\n<key>RunAtLoad</key><true/>\n<key>ExitTimeOut</key><integer>{exit_timeout}</integer>\n<key>StandardOutPath</key><string>{h}/logs/lastdbd.out.log</string>\n<key>StandardErrorPath</key><string>{h}/logs/lastdbd.err.log</string>\n</dict></plist>\n"
     )
 }
 

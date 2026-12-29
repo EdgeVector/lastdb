@@ -78,7 +78,8 @@ pub(in crate::exec) async fn read_route(
         Ok(items) => items,
         Err(error) => return fail(&error),
     };
-    ok::<lastdb_api::route::ReadRoute>(execute_reads(host, items).await)
+    let reply = execute_reads(host, items).await;
+    UdsResponse::time_read_encoding(|| ok::<lastdb_api::route::ReadRoute>(reply))
 }
 
 #[cfg(feature = "direct-r2-dev")]

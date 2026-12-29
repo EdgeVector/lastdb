@@ -4,6 +4,7 @@
 //! Also the caller and client of a request, and the slot of its error code.
 
 use super::{Completed, CALL_CLIP, OTHER, OWNER, UNKNOWN};
+use lastdb_api::route::{ChangesRoute, ReadRoute, Route as _};
 
 #[derive(Clone, Copy)]
 pub(crate) struct CallLabel {
@@ -13,6 +14,11 @@ pub(crate) struct CallLabel {
 }
 
 impl CallLabel {
+    pub(crate) fn is_read(&self) -> bool {
+        self.known
+            .is_some_and(|info| matches!(info.path, ReadRoute::PATH | ChangesRoute::PATH))
+    }
+
     pub(super) fn as_str(&self) -> &str {
         if let Some(route) = self.known {
             return route.path;

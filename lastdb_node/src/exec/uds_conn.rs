@@ -10,7 +10,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::OwnedSemaphorePermit;
 
-use crate::lastdb_uds::uds_http::UdsRequest;
+use crate::host::ops;
+use crate::lastdb_uds::uds_http::{self, UdsRequest, UdsResponse};
+
+pub(super) const fn parse_budget(max_body: usize) -> usize {
+    max_body + 4 * uds_http::MAX_HEADERS_TOTAL + 4 * uds_http::MAX_LINE_LEN
+}
 
 /// The send buffer of one accepted connection. The macOS default for a Unix
 /// stream socket is 8 KiB (`net.local.stream.sendspace`), so a 1 MiB `/app/v6/read`
@@ -61,6 +66,103 @@ pub(super) fn retain_permits(lease: &mut OwnedSemaphorePermit, req: &UdsRequest)
     }
     drop(lease.split(lease.num_permits() - bytes));
     true
+}
+
+/// A request starts after worker admission and memory reservation. A read stays
+/// on this worker through the socket write, including its synchronous block_on.
+/// The CPU clock excludes waits and work delegated to other threads.
+#[derive(Clone, Copy)]
+pub(super) struct RequestClock {
+    pub(super) start: Instant,
+    receive: Duration,
+    cpu: Option<u64>,
+}
+
+impl RequestClock {
+    pub(super) fn start() -> Self {
+        Self {
+            start: Instant::now(),
+            receive: Duration::ZERO,
+            cpu: worker_cpu_ns(),
+        }
+    }
+
+    pub(super) fn received(&mut self) {
+        self.receive = self.start.elapsed();
+    }
+
+    pub(super) fn finish<'a>(
+        self,
+        stream: &mut UnixStream,
+        req: &'a UdsRequest,
+        call: ops::CallLabel,
+        response: &UdsResponse,
+        apps: bool,
+    ) -> (ops::Completed<'a>, std::io::Result<()>) {
+        let before_send = self.start.elapsed();
+        let wrote = uds_http::finish_connection(stream, response);
+        let elapsed = self.start.elapsed();
+        let read = call
+            .is_read()
+            .then(|| self.read_timing(response, before_send, elapsed, wrote.is_err()));
+        let done = ops::Completed {
+            apps,
+            headers: &req.headers,
+            body: &req.body,
+            call,
+            status: response.status,
+            elapsed,
+            read,
+        };
+        (done, wrote)
+    }
+
+    fn read_timing(
+        &self,
+        response: &UdsResponse,
+        before_send: Duration,
+        elapsed: Duration,
+        failed: bool,
+    ) -> lastdb_api::OpsReadTiming {
+        let cpu = self
+            .cpu
+            .and_then(|start| worker_cpu_ns()?.checked_sub(start));
+        let handler = before_send.saturating_sub(self.receive);
+        let encode = response.read_encode.min(handler);
+        let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
+        lastdb_api::OpsReadTiming {
+            reads: 1,
+            receive_ns: ns(self.receive),
+            execute_ns: ns(handler - encode),
+            encode_ns: ns(encode),
+            send_ns: ns(elapsed.saturating_sub(before_send)),
+            worker_cpu_ns: cpu.unwrap_or_default(),
+            cpu_samples: u64::from(cpu.is_some()),
+            response_bytes: response.body.len() as u64,
+            send_errors: u64::from(failed),
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn worker_cpu_ns() -> Option<u64> {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: ts is writable and the clock identifies the current thread.
+    if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) } != 0 {
+        return None;
+    }
+    u64::try_from(ts.tv_sec)
+        .ok()?
+        .checked_mul(1_000_000_000)?
+        .checked_add(u64::try_from(ts.tv_nsec).ok()?)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn worker_cpu_ns() -> Option<u64> {
+    None
 }
 
 /// Unix microseconds let the isolated runner align socket intervals with the

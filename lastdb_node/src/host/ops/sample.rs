@@ -70,6 +70,7 @@ fn call_change(row: &mut CallRow) -> Option<OpsCallSampleRow> {
         count,
         total_ns: row.total_ns.saturating_sub(row.mark.total_ns),
         slowest_ns: row.mark.recent_slowest_ns,
+        read_phases: row.reads.as_mut().map(|reads| reads.sample()),
         items: row.items.saturating_sub(row.mark.items),
         refused,
     };

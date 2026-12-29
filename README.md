@@ -192,6 +192,26 @@ covers the People preset, offline edits, the shared database ID and resuming a s
 
 ## Observability conventions
 
+`lastdb ops` shows the total and the single slowest measured request by caller,
+client and route for record reads and change feeds. Use `lastdb ops --since 10m`
+for recent minutes, or add `--json` to read `calls[].read_phases`. Older
+history has no phases. Compare `total.reads` with the call count for coverage.
+
+The four durations cover socket receive, execution (including validation and
+waiting during dispatch), reply encoding and socket send. They exclude the
+initial worker queue. Encoding covers successful response serialization.
+Worker CPU overlaps these phases and excludes work on other threads.
+`cpu_samples` counts readings with a worker CPU measurement. A large gap
+between elapsed and CPU time can include locks, I/O and scheduling delays.
+`response_bytes` counts encoded body bytes even when delivery fails.
+`send_errors` counts failed sends independently of HTTP status.
+
+On macOS, an app can label a dedicated client with a `.foreground` suffix
+for a read or change check that a user is waiting for. Use the ordinary
+client for scheduled work and polling. This label affects scheduling only.
+The managed LaunchAgent permits user-initiated work and the daemon sets
+its workers to utility priority outside the marked request.
+
 When you touch any `tracing::*!`, `tokio::spawn`, `reqwest::Client::new()`,
 or sensitive-field log site, `scripts/lints/source_lints.py` enforces these rules in CI:
 

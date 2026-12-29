@@ -306,6 +306,9 @@ fn run() -> Result<(), String> {
     }
     let mode = cli.selected_mode();
     let home = host::resolve_home(cli.data_dir)?;
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    #[cfg(target_os = "macos")]
+    lastdb_uds::scheduling::configure_daemon(&mut runtime);
     let _sentry = host::init_daemon_logging(&home).map_err(|e| e.to_string())?;
     let warm = fold_db::resident::init_core_warm_bytes_from_env()?;
     if warm != fold_db::resident::DEFAULT_CORE_WARM_BYTES {
@@ -320,7 +323,7 @@ fn run() -> Result<(), String> {
             .map_err(|e| format!("cannot serve from {}: {e}", home.display()))?;
     }
     let stack = fold_db::env_flag::var_or("RUST_MIN_STACK", 0usize).max(64 * 1024 * 1024);
-    let rt = tokio::runtime::Builder::new_multi_thread()
+    let rt = runtime
         .enable_all()
         .thread_stack_size(stack)
         .build()

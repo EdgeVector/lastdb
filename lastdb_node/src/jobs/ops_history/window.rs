@@ -10,6 +10,7 @@ use lastdb_api::{
 };
 
 use super::{store, DIR};
+use crate::host::ops::{merge_read, read_from_sample};
 
 /// A history file larger than this is skipped. The writer starts a new file at 4 MiB.
 const READ_LIMIT: usize = 16 << 20;
@@ -66,6 +67,7 @@ struct CallSum {
     total_ns: u64,
     slowest_ns: u64,
     refused: BTreeMap<String, u64>,
+    read_phases: Option<lastdb_api::OpsReadPhases>,
 }
 
 #[derive(Default)]
@@ -105,6 +107,13 @@ impl Sum {
             call.items += row.items;
             call.total_ns += row.total_ns;
             call.slowest_ns = call.slowest_ns.max(row.slowest_ns);
+            if let Some(read) = &row.read_phases {
+                merge_read(
+                    call.read_phases.get_or_insert_default(),
+                    &read_from_sample(&read.total),
+                    &read_from_sample(&read.slowest),
+                );
+            }
             for (code, count) in &row.refused {
                 *call.refused.entry(code.clone()).or_default() += count;
             }
@@ -158,6 +167,7 @@ impl Sum {
                 mean_ns: Some(sum.total_ns.checked_div(sum.count).unwrap_or(0)),
                 slowest_ns: sum.slowest_ns,
                 refused: sum.refused,
+                read_phases: sum.read_phases,
             })
             .collect();
         calls.sort_by(|left, right| {

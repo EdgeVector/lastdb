@@ -161,8 +161,9 @@ pub use schema_def::{
 };
 pub use sdk_routes::{
     AcceptDatabaseLinkRequest, CliOpsCommitLog, CliOpsJson, CliOpsSinceJson, CliOpsWindow,
-    CliStatusJson, CliWarmSet, CreateDatabaseRequest, IdentityReply, OpsCallRow, OpsSchemaRow,
-    OpsWritePhaseRow, OpsWritePhases, SchemaDetailReply, SchemasListReply, VersionReply,
+    CliStatusJson, CliWarmSet, CreateDatabaseRequest, IdentityReply, OpsCallRow, OpsReadPhases,
+    OpsReadTiming, OpsSchemaRow, OpsWritePhaseRow, OpsWritePhases, SchemaDetailReply,
+    SchemasListReply, VersionReply,
 };
 pub use tags::{
     AnyRole, ConstFalse, ConstTrue, DeclareResolution, EmptyObject, OnlyFalse, OnlyTrue,
