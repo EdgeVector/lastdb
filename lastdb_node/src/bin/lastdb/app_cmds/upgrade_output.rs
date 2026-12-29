@@ -17,6 +17,8 @@ pub(crate) struct HeldBack {
     pub version: String,
     pub channel: String,
     pub blockers: Vec<String>,
+    /// The newer release was rolled back here; the background updater reports it too.
+    pub after_rollback: bool,
 }
 
 pub(crate) enum UpgradeOutcome {

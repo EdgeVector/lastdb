@@ -235,13 +235,14 @@ fn record_upgraded_group(
                 new_receipt.sha,
             );
         }
-        if !polling || changed {
+        let held = held_back.get(&target.app);
+        if !polling || changed || held.is_some_and(|h| h.after_rollback) {
             rows.push(UpgradeOutcome::Current {
                 app: target.app.clone(),
                 changed,
                 receipt: receipt.cloned(),
                 revocation: matched_rev.filter(|_| changed).cloned(),
-                held_back: held_back.get(&target.app).cloned(),
+                held_back: held.cloned(),
             });
         }
     }

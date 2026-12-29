@@ -22,6 +22,7 @@ use lastdb_api::LaunchEnvironment;
 mod log_file;
 #[path = "managed_step_error.rs"]
 mod step_error;
+pub(super) use step_error::StepError;
 
 const PASS: &str = "HOME PATH TMPDIR USER LOGNAME LASTDB_APPS_ROOT LANG LAST_STACK_APPS_OFF LASTDB_IN_APP_SANDBOX LASTDB_DISABLE_APP_SANDBOX LASTDB_BOUND_APP_SOCKETS";
 
@@ -97,7 +98,7 @@ pub(super) fn steps(
     } else {
         None
     };
-    run_steps(source, home, app, list, phase, log.as_deref())
+    run_steps(source, home, app, list, phase, log.as_deref()).map_err(String::from)
 }
 
 /// Run steps while always capturing stdout/stderr into `<app_root>/last-steps.log`
@@ -108,7 +109,7 @@ pub(super) fn steps_quiet(
     app: &str,
     list: &[InstallStep],
     phase: StepPhase,
-) -> Result<(), String> {
+) -> Result<(), StepError> {
     let log = step_log(app)?;
     run_steps(source, home, app, list, phase, Some(&log))
 }
@@ -128,7 +129,7 @@ fn run_steps(
     list: &[InstallStep],
     phase: StepPhase,
     log: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<(), StepError> {
     let invoke = StepInvoke {
         source,
         home,
@@ -182,7 +183,7 @@ fn log_tail(log: Option<&Path>) -> String {
     )
 }
 
-fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
+fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), StepError> {
     let what = step_error::describe(invoke, step);
     step_error::require_program(invoke, step, &what)?;
     let (mut cmd, _probe_home) = command(invoke, step)?;
@@ -200,7 +201,8 @@ fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
                 step.argv[0],
                 step_error::not_found_hint(st.code()),
                 log_tail(invoke.log)
-            ));
+            )
+            .into());
         }
         if start.elapsed() >= Duration::from_millis(step.timeout_ms) {
             #[cfg(unix)]
@@ -209,12 +211,12 @@ fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
                 .output();
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!(
+            return Err(StepError::TimedOut(format!(
                 "install step {} exceeded {} ms ({what}){}",
                 step.argv[0],
                 step.timeout_ms,
                 log_tail(invoke.log)
-            ));
+            )));
         }
         std::thread::sleep(Duration::from_millis(100));
     }

@@ -224,7 +224,9 @@ pub(in super::super::super) fn collect_held_back(
         else {
             continue;
         };
-        let mut blockers = Vec::new();
+        let rollback = super::super::rollback_hold::reason(&newer.entry);
+        let after_rollback = rollback.is_some();
+        let mut blockers: Vec<String> = rollback.into_iter().collect();
         for (parent, entry) in &effective_entries {
             if *parent == app.as_str() {
                 continue;
@@ -265,6 +267,7 @@ pub(in super::super::super) fn collect_held_back(
                 version: newer.entry.app_version.clone(),
                 channel: target_channel.to_owned(),
                 blockers,
+                after_rollback,
             },
         );
     }

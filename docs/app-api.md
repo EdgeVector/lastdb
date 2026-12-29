@@ -1094,7 +1094,10 @@ poll, a setup re-run, and the revocation rollback of `lastdb upgrade`), applies
 its install steps, access and background followers with no consent;
 `lastdb app upgrade` has no `--accept-install`. A release that was rolled back
 after a failed check is still held until a newer release or
-`lastdb app install <app> --accept-install`. Conflicts, cycles and excluded apps still fail
+`lastdb app install <app> --accept-install`; an upgrade keeps the installed
+release of that app and still upgrades the others. The repeated health check of
+an installed app rolls it back only when the check fails twice, and never
+because a probe ran out of time. Conflicts, cycles and excluded apps still fail
 before activation. Upgrades, removals and rollbacks preserve dependent apps'
 version requirements.
 Failed activation restores executable state and reports any schema/data effects
