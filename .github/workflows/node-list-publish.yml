@@ -30,9 +30,9 @@ permissions:
 concurrency:
   group: >-
     node-list-publish-${{
-      github.event.workflow_run.name ||
-      (startsWith(inputs.tag, 'v') && 'Stable Homebrew release') ||
-      (startsWith(inputs.tag, 'nightly-') && 'Nightly LastDB release') ||
+      github.event.workflow_run.path ||
+      (startsWith(inputs.tag, 'v') && '.github/workflows/stable-release.yml') ||
+      (startsWith(inputs.tag, 'nightly-') && '.github/workflows/nightly-release.yml') ||
       inputs.tag
     }}
   cancel-in-progress: false
@@ -85,7 +85,7 @@ jobs:
           NODE_LIST_BUCKET: ${{ vars.NODE_LIST_BUCKET }}
           ENV_NAME: dev
           TAG: ${{ inputs.tag }}
-          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_PATH: ${{ github.event.workflow_run.path }}
           RUN_TITLE: ${{ github.event.workflow_run.display_title }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_EVENT: ${{ github.event.workflow_run.event }}
@@ -93,7 +93,7 @@ jobs:
           set -euo pipefail
           if [ -n "$TAG" ]; then
             python3 scripts/release/node_list.py publish --env "$ENV_NAME" --tag "$TAG" --github-output "$GITHUB_OUTPUT"
-          elif [ "$RUN_NAME" = 'Nightly LastDB release' ]; then
+          elif [ "$RUN_PATH" = '.github/workflows/nightly-release.yml' ]; then
             [[ "$RUN_SHA" =~ ^[0-9a-f]{40}$ && -n "$RUN_TITLE" ]]
             extra=()
             if [[ "$RUN_TITLE" == 'DEV only LastDB nightly'* ]]; then
@@ -102,10 +102,10 @@ jobs:
             fi
             python3 scripts/release/node_list.py publish --env "$ENV_NAME" --latest nightly \
               "${extra[@]}" --github-output "$GITHUB_OUTPUT"
-          elif [ "$RUN_NAME" = 'Stable Homebrew release' ]; then
+          elif [ "$RUN_PATH" = '.github/workflows/stable-release.yml' ]; then
             python3 scripts/release/node_list.py publish --env "$ENV_NAME" --latest stable --github-output "$GITHUB_OUTPUT"
           else
-            echo "Unknown trigger: $RUN_NAME" >&2
+            echo "Unknown trigger: $RUN_PATH" >&2
             exit 1
           fi
       - name: Verify every list that exists
@@ -145,12 +145,12 @@ jobs:
       - id: plan
         env:
           TAG: ${{ needs.publish-dev.outputs.tag || inputs.tag }}
-          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_PATH: ${{ github.event.workflow_run.path }}
           LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
         run: |
           set -euo pipefail
           test -n "$TAG"
-          if [[ "$TAG" == v* || "$RUN_NAME" == 'Stable Homebrew release' ]]; then channel=stable; else channel=nightly; fi
+          if [[ "$TAG" == v* || "$RUN_PATH" == '.github/workflows/stable-release.yml' ]]; then channel=stable; else channel=nightly; fi
           targets=$(python3 scripts/release/node_updater_proof.py targets --channel "$channel" --tag "$TAG")
           {
             echo "channel=$channel"
