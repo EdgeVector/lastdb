@@ -241,15 +241,7 @@ impl DevDriver {
         store: &fold_db::fold_db_core::FoldDB,
         sent: u64,
     ) -> Option<OwnStream> {
-        let writer = self.node_writer.as_ref()?;
-        let heads = store
-            .db_ops()
-            .native_runtime()
-            .stream_head_rows()
-            .await
-            .ok()?;
-        let key = format!("{}:{}", writer.signer, writer.stream);
-        let (_, head) = heads.into_iter().find(|(name, _)| *name == key)?;
+        let head = store.mutation_manager().local_stream_head().await.ok()??;
         if head.seq == 0 {
             return None;
         }
