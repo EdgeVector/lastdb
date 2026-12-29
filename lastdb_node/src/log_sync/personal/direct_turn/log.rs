@@ -2,10 +2,10 @@
 
 use cloud_log_storage::StreamRegistry;
 
-use super::{engine, OwnerProgress, OwnerTurn};
+use super::{engine, LocalStream, OwnerProgress, OwnerTurn};
 use crate::host::databases::KeySource;
 use crate::host::Host;
-use crate::log_sync::direct_r2::reader::Pass;
+use crate::log_sync::direct_r2::reader::{Pass, StreamOutcome};
 use crate::log_sync::direct_r2::AdmissionError;
 use crate::log_sync::personal::{database, Ctx, SyncDatabase};
 
@@ -24,6 +24,27 @@ impl OwnerTurn<'_> {
         let ctx = self.context(host, roster, progress).await?;
         let pass = self.read_peers(&ctx, roster, progress, due).await;
         Ok((pass, ctx.device_hex.clone()))
+    }
+
+    /// Send the next file of this device and read nothing. False when nothing went up.
+    pub(in crate::log_sync) async fn send_next(
+        &self,
+        host: &Host,
+        roster: &StreamRegistry,
+        progress: &mut OwnerProgress,
+    ) -> Result<bool, AdmissionError> {
+        let lock = engine::turn_lock(&host.home, self.database_id);
+        let _guard = lock.lock().await;
+        let ctx = self.context(host, roster, progress).await?;
+        let mut rows = roster.streams.iter();
+        let Some(own) = rows.find(|row| row.stream == ctx.device_hex) else {
+            return Ok(false);
+        };
+        let sent = self.publish_own(&ctx, roster, progress, own).await?;
+        Ok(matches!(
+            sent,
+            LocalStream::Outcome(StreamOutcome::Advanced)
+        ))
     }
 
     /// The open database of this turn, checked against its roster and cursors. The caller holds

@@ -114,6 +114,7 @@ impl MutationManager {
                 return Ok(ResidentCommitReceipt::default());
             }
             let runtime = self.db_ops.native_runtime();
+            runtime.writes_resumed().await;
             let _reconcile_guards = if accepted::is_replaying(&runtime) {
                 Vec::new()
             } else {

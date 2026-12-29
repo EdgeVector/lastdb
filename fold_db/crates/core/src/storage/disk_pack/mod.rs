@@ -30,7 +30,9 @@ pub use store_marker::{
 };
 pub(crate) mod transaction;
 mod user_data;
+mod write_pause;
 pub use user_data::path_holds_user_data;
+pub use write_pause::WritePause;
 
 pub use super::disk_backup::{snapshot, NativeCloudWorkGuard};
 pub use crate::storage::disk_cleanup::{
@@ -92,6 +94,9 @@ pub struct PackRuntime {
     pub(in crate::storage::disk_pack) write_gate: Arc<tokio::sync::Mutex<()>>,
     pub(in crate::storage) queue: Mutex<run_commit::WriteQueue>,
     pub(in crate::storage::disk_pack) completed: tokio::sync::watch::Sender<u64>,
+    /// Until when new local writes wait. See [`WritePause`].
+    pub(in crate::storage::disk_pack) paused_until:
+        tokio::sync::watch::Sender<Option<tokio::time::Instant>>,
     pub(in crate::storage) core: Arc<Mutex<CoreWarmSet>>,
     pub(in crate::storage) failed: AtomicBool,
     pub(in crate::storage::disk_pack) initializing: AtomicBool,

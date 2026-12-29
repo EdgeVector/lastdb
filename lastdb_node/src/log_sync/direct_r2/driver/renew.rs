@@ -3,18 +3,24 @@
 //! The log moves to a fresh prefix first. The snapshot is cut once this device holds everything
 //! that is on the old one, and goes up beside the new log.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use app_identity_crypto::hex_lower;
 use cloud_log_storage::{
     directory::{stream_tag, AnnouncementKind},
     WriteTarget, FIRST_BUNDLE_INDEX,
 };
+use fold_db::storage::disk_pack::WritePause;
 
-use super::super::{facts, AdmissionError};
+use super::super::{facts, AdmissionError, OwnerTurn};
 use super::DevDriver;
 use crate::host::Host;
-use crate::log_sync::personal::direct_snapshot::renew::{busy, Renewal, Renewals, Turn, AGAIN};
+use crate::log_sync::personal::direct_snapshot::renew::{
+    busy, select, Renewal, Renewals, Turn, AGAIN,
+};
+
+/// The longest that a local write waits for a cut.
+const PAUSE_LIMIT: Duration = Duration::from_secs(3);
 
 impl DevDriver {
     /// Take the next step to a newer snapshot when one is due. Returns when to look again.
@@ -57,7 +63,14 @@ impl DevDriver {
             return Ok(None);
         };
         if let Some(from) = at.snapshot {
-            return Ok(renewals.renew(&turn, from).await);
+            let prior = select(&turn, from.prefix.clone(), None).await?;
+            let pause = self.send_rest(host, renewals).await;
+            let Some(turn) = self.renewal_turn(host) else {
+                return Ok(None);
+            };
+            let again = renewals.renew(&turn, (from, prior)).await;
+            drop(pause);
+            return Ok(again);
         }
         if turn.latest.is_none() {
             // It became complete just now. The next look shows it.
@@ -70,6 +83,45 @@ impl DevDriver {
         self.open_prefix(host).await?;
         renewals.opened();
         Ok(Some(Duration::ZERO))
+    }
+
+    /// A cut needs a moment when all that this device wrote is in the log. A busy device has none
+    /// of its own, so new writes wait while the last files go up. They go on once the cut is
+    /// pinned, before a file of the snapshot is written.
+    async fn send_rest(&mut self, host: &Host, renewals: &mut Renewals) -> Option<WritePause> {
+        let database = host.databases.get(&self.database_id)?;
+        let roster = self.navigation.current()?.roster.clone();
+        if !renewals.may_pause() {
+            return None;
+        }
+        let runtime = database.store.db_ops().native_runtime();
+        // The cut meets a failure again and reports it.
+        let pause = runtime.pause_writes(PAUSE_LIMIT).await.ok()?;
+        let started = Instant::now();
+        let turn = OwnerTurn {
+            database_id: &self.database_id,
+            read: &self.read,
+            write: &self.write,
+            attachment_relay: &self.attachment_relay,
+            journal: &self.paths.bundle_journal,
+            cursor_file: &self.paths.cursor_file,
+            owner: self.write.owner_locator(),
+            read_key: &self.content_key,
+            shared: self.shared,
+        };
+        while started.elapsed() < PAUSE_LIMIT {
+            match turn.send_next(host, &roster, &mut self.progress).await {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(error) => {
+                    // The next step meets it again.
+                    let error = String::from(error);
+                    tracing::debug!(target: "lastdbd::log_sync", %error, "nothing sent before a cut");
+                    break;
+                }
+            }
+        }
+        Some(pause)
     }
 
     /// Move the log to a fresh prefix, whose snapshot this device sends next.
