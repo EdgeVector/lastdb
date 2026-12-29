@@ -97,7 +97,7 @@ fn progress(
     Ok(first)
 }
 
-fn ready(path: &Path, expected: &str) -> Result<bool, String> {
+fn ready(path: &Path, stable: &str, legacy: &str) -> Result<bool, String> {
     let Some(raw) = crate::offline_home::read_private_named(
         path,
         66,
@@ -107,7 +107,8 @@ fn ready(path: &Path, expected: &str) -> Result<bool, String> {
     else {
         return Ok(false);
     };
-    if serde_json::from_slice::<String>(&raw).ok().as_deref() != Some(expected) {
+    let held = serde_json::from_slice::<String>(&raw).ok();
+    if held.as_deref() != Some(stable) && held.as_deref() != Some(legacy) {
         return Err("direct R2 device or enrollment changed".into());
     }
     Ok(true)
@@ -163,7 +164,11 @@ pub(super) async fn one(
         confirm_creation(host, relay, id, &creation).await?;
     }
     let read_origin = read.configured_origin().to_owned();
-    let encoded = serde_json::to_vec(&(
+    let stable_encoded =
+        serde_json::to_vec(&(id, &writer_row, &progress.creation_id, relay, &read_origin))
+            .map_err(|_| "cannot bind direct R2 enrollment")?;
+    let tag = hex_lower(&Sha256::digest(stable_encoded));
+    let legacy_encoded = serde_json::to_vec(&(
         id,
         &writer_row,
         &progress.creation_id,
@@ -172,8 +177,8 @@ pub(super) async fn one(
         &read_origin,
     ))
     .map_err(|_| "cannot bind direct R2 enrollment")?;
-    let tag = hex_lower(&Sha256::digest(encoded));
-    let enrolled = ready(&marker, &tag)?;
+    let legacy_tag = hex_lower(&Sha256::digest(legacy_encoded));
+    let enrolled = ready(&marker, &tag, &legacy_tag)?;
     // A restored database starts with the cursors of other writers, never with its own.
     let restored =
         !progress.streams.is_empty() && !progress.streams.contains_key(&writer_row.stream);

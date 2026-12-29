@@ -71,6 +71,8 @@ impl Job<'_> {
             write: staged_write,
             expected_epoch,
             new_prefix,
+            cut_bundles,
+            cut_owner_seq,
         } = target;
         let source = Source {
             read: self.read,
@@ -125,12 +127,21 @@ impl Job<'_> {
         self.name(&staged_scope, &staged_write, &latest, &bytes, drops)
             .await?;
         if let (Some(expected_epoch), Some(prefix)) = (expected_epoch, new_prefix.as_deref()) {
+            // If this device already confirmed newer writes on the old prefix while the
+            // snapshot was uploading, abort activation so those post-cut bundles are never
+            // orphaned; the next snapshot cut will capture them.
+            if ctx.runtime.accepted_status().acked > cut_owner_seq {
+                return Err(
+                    "direct R2 local writes confirmed during snapshot upload; deferring rotation"
+                        .into(),
+                );
+            }
             self.write
                 .activate_prefix(&ctx.database_id, expected_epoch, prefix)
                 .await
                 .map_err(String::from)?;
         }
-        Ok(self.record_published(report, uploading, &cut, latest, new_prefix))
+        Ok(self.record_published(report, uploading, &cut, latest, new_prefix, cut_bundles))
     }
 
     fn record_published(
@@ -140,6 +151,7 @@ impl Job<'_> {
         cut: &CapturedOwnerSnapshot,
         latest: LatestSnapshot,
         new_prefix: Option<String>,
+        cut_bundles: std::collections::BTreeMap<String, u64>,
     ) -> (Report, Option<clear::Named>) {
         report.seq = latest.revision;
         report.upload_ms = elapsed_ms(uploading);
@@ -159,6 +171,7 @@ impl Job<'_> {
             latest,
             manifest: cut.manifest.clone(),
             prefix: new_prefix,
+            cut_bundles,
         };
         (report, Some(named))
     }

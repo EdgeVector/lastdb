@@ -1,5 +1,7 @@
 //! Stage a snapshot renewal into a fresh per-snapshot R2 prefix.
 
+use std::collections::BTreeMap;
+
 use app_identity_crypto::hex_lower;
 use cloud_log_storage::{
     directory::{stream_tag, AnnouncementKind},
@@ -19,6 +21,10 @@ pub(super) struct Target<'s> {
     pub write: DirectWriter,
     pub expected_epoch: Option<u64>,
     pub new_prefix: Option<String>,
+    /// Next bundle index of each stream at capture time (before resetting to 1).
+    pub cut_bundles: BTreeMap<String, u64>,
+    /// Owner's own last mutation sequence captured in the snapshot.
+    pub cut_owner_seq: u64,
 }
 
 pub(super) async fn prepare<'s>(
@@ -38,8 +44,22 @@ pub(super) async fn prepare<'s>(
             write: write.clone(),
             expected_epoch: None,
             new_prefix: None,
+            cut_bundles: BTreeMap::new(),
+            cut_owner_seq: 0,
         });
     }
+    let cut_bundles: BTreeMap<String, u64> = cut
+        .manifest
+        .cursors
+        .iter()
+        .map(|cursor| (cursor.stream.clone(), cursor.next_bundle_index.get()))
+        .collect();
+    let cut_owner_seq = cut
+        .manifest
+        .cursors
+        .iter()
+        .find(|cursor| cursor.stream == ctx.device_hex)
+        .map_or(0, |cursor| cursor.next_mutation_seq.saturating_sub(1));
     let loc = write
         .fetch_location(&ctx.database_id)
         .await
@@ -74,6 +94,8 @@ pub(super) async fn prepare<'s>(
         write: staged_write,
         expected_epoch: Some(loc.prefix_epoch),
         new_prefix: Some(new_prefix),
+        cut_bundles,
+        cut_owner_seq,
     })
 }
 

@@ -49,6 +49,7 @@ impl DevDriver {
             .await
             .map_err(AdmissionError::from)?
             .ok_or_else(|| AdmissionError::text("direct R2 new prefix has no snapshot"))?;
+        self.verify_local_caught_up(host, &selected).await?;
 
         // Update durable progress to the new prefix/generation. Streams present in the
         // snapshot start at bundle 1 after the snapshot's cursor; other writers re-seed
@@ -85,7 +86,6 @@ impl DevDriver {
 
         self.re_register_writer(&reg_journal).await?;
         self.quiet.clear();
-        let _ = host;
         tracing::info!(
             target: "lastdbd::log_sync",
             id = self.database_id,
@@ -93,6 +93,49 @@ impl DevDriver {
             "direct R2 switched to rotated snapshot prefix"
         );
         Ok(true)
+    }
+
+    /// Refuse to advance cursors past mutations this device has never applied locally.
+    async fn verify_local_caught_up(
+        &self,
+        host: &Host,
+        selected: &crate::log_sync::personal::direct_snapshot::SelectedSnapshot,
+    ) -> Result<(), AdmissionError> {
+        let Some(database) = host.databases.get(&self.database_id) else {
+            return Err(AdmissionError::text(
+                "direct R2 database is not open while switching prefix",
+            ));
+        };
+        let heads = database
+            .store
+            .db_ops()
+            .native_runtime()
+            .stream_head_rows()
+            .await
+            .map_err(|error| AdmissionError::text(error.to_string()))?;
+        for cursor in &selected.manifest.cursors {
+            let Some(row) = selected
+                .roster
+                .streams
+                .iter()
+                .find(|row| row.stream == cursor.stream)
+            else {
+                return Err(AdmissionError::text(
+                    "direct R2 rotated snapshot cursor missing from roster",
+                ));
+            };
+            let key = format!("{}:{}", row.signer, row.stream);
+            let local_seq = heads
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map_or(0, |(_, head)| head.seq);
+            if cursor.next_mutation_seq > local_seq.saturating_add(1) {
+                return Err(AdmissionError::text(
+                    "direct R2 rotated snapshot is ahead of local store; re-sync from snapshot required",
+                ));
+            }
+        }
+        Ok(())
     }
 
     async fn re_register_writer(

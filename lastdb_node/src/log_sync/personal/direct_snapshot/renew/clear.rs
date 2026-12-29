@@ -28,6 +28,9 @@ pub(in super::super) struct Named {
     pub manifest: DirectSnapshotManifest,
     /// Active prefix for this snapshot when rotated (`None` for legacy in-place snapshots).
     pub prefix: Option<String>,
+    /// Next bundle index per stream at capture time; any bundle at or above this index in
+    /// the retired prefix landed after the cut and must not be deleted.
+    pub cut_bundles: BTreeMap<String, u64>,
 }
 
 impl Named {
@@ -104,12 +107,25 @@ impl Named {
     ) -> Result<(), String> {
         let mut by_prefix: BTreeMap<Option<String>, Vec<WriteTarget>> = BTreeMap::new();
         for object in objects {
-            if object.target.database_id() == Some(database) && object.prefix != self.prefix {
-                by_prefix
-                    .entry(object.prefix)
-                    .or_default()
-                    .push(object.target);
+            if object.target.database_id() != Some(database) || object.prefix == self.prefix {
+                continue;
             }
+            if let WriteTarget::Bundle {
+                stream,
+                bundle_index,
+                ..
+            } = &object.target
+            {
+                let cut_next = self.cut_bundles.get(stream).copied().unwrap_or(1);
+                if bundle_index.get() >= cut_next {
+                    // Confirmed after the snapshot cut; preserve until a later snapshot captures it.
+                    continue;
+                }
+            }
+            by_prefix
+                .entry(object.prefix)
+                .or_default()
+                .push(object.target);
         }
         let newest = &newest;
         let mut batches = Vec::new();
