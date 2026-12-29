@@ -12,6 +12,8 @@ use super::{
 };
 use crate::app_registry_index::{self as registry, managed::InstallReceipt, Resolution};
 
+#[path = "rollback_hold.rs"]
+mod rollback_hold;
 #[path = "dependency_catalog.rs"]
 mod verify;
 
@@ -102,7 +104,7 @@ fn resolve_in_scope(
         let mut missing = BTreeSet::new();
         let result = dependency_resolve::resolve(
             installed,
-            scope.rows.clone(),
+            rollback_hold::candidates(&scope.rows, installed, req.flexible_roots),
             req.requested,
             &opts,
             req.excluded,

@@ -4,6 +4,33 @@ use std::path::Path;
 
 use super::{InstallStep, StepInvoke, StepPhase};
 
+/// Why a step failed. A step that ran out of time says nothing about the app: a busy machine
+/// does the same to a healthy one.
+pub(in super::super) enum StepError {
+    TimedOut(String),
+    Failed(String),
+}
+
+impl StepError {
+    pub(in super::super) fn timed_out(&self) -> bool {
+        matches!(self, Self::TimedOut(_))
+    }
+}
+
+impl From<String> for StepError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl From<StepError> for String {
+    fn from(error: StepError) -> Self {
+        match error {
+            StepError::TimedOut(message) | StepError::Failed(message) => message,
+        }
+    }
+}
+
 /// The app, the phase and the whole command of a step, for an error.
 pub(super) fn describe(invoke: &StepInvoke<'_>, step: &InstallStep) -> String {
     let phase = match invoke.phase {

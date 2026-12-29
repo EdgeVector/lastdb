@@ -12,7 +12,7 @@ pub(super) use super::managed_receipt_codec::StageOptions;
 pub(crate) use super::managed_receipt_codec::{
     expected_receipt_index, same_installed_state, ReceiptExt,
 };
-use super::managed_steps::{print_install_consent, steps, steps_quiet, StepPhase};
+use super::managed_steps::{print_install_consent, steps, steps_quiet, StepError, StepPhase};
 use super::{str_err, Resolution, RECEIPT_FILE};
 pub use portable_formats::install_receipt::InstallReceipt;
 use portable_formats::install_receipt::{InstallChannel, InstallTrust, RECEIPT_VERSION};
@@ -251,10 +251,19 @@ pub fn verify(
     active_home: Option<&Path>,
     current: &InstallReceipt,
 ) -> Result<(), String> {
+    check(root, active_home, current).map_err(String::from)
+}
+
+/// `verify`, keeping whether a probe ran out of time.
+pub(super) fn check(
+    root: &Path,
+    active_home: Option<&Path>,
+    current: &InstallReceipt,
+) -> Result<(), StepError> {
     let src = root.join("current/source");
     let plan = InstallPlan::load(&src, &current.app_id)?;
     if plan.consent_hash()? != current.consent_hash {
-        return Err("install manifest changed since consent".into());
+        return Err("install manifest changed since consent".to_owned().into());
     }
     let verify_links =
         !(current.inactive && super::managed_recovery::is_rejected_source(root, &current.sha));
@@ -268,21 +277,6 @@ pub fn verify(
             &plan.probe,
             StepPhase::Registered,
         )?;
-    }
-    Ok(())
-}
-
-pub fn verify_or_restore(root: &Path, home: &Path, current: &InstallReceipt) -> Result<(), String> {
-    if let Err(error) = verify(root, Some(home), current) {
-        super::managed_recovery::restore_previous(root, home)?;
-        fs::write(
-            root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE),
-            &current.sha,
-        )
-        .map_err(str_err)?;
-        return Err(format!(
-            "current app failed its health check; restored previous version and held source: {error}"
-        ));
     }
     Ok(())
 }
@@ -364,5 +358,5 @@ pub(super) fn activate(
 
 pub(crate) use super::managed_recovery::{
     deactivate_dependent, deactivate_revoked, is_rejected_source, prune, record_rejected_source,
-    rollback, rollback_if_safe,
+    rollback, rollback_if_safe, verify_or_restore,
 };

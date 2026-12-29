@@ -3,8 +3,9 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
-use super::managed::{activate, app_root, lock, receipt, InstallReceipt, ReceiptExt};
+use super::managed::{activate, app_root, check, lock, receipt, InstallReceipt, ReceiptExt};
 use super::managed_manifest::{InstallPlan, InstallPlanExt as _};
 use super::{str_err, RECEIPT_FILE};
 
@@ -171,6 +172,45 @@ pub(crate) fn deactivate_dependent(
         );
     }
     Ok(cur)
+}
+
+/// The wait before a failed health check of an installed app runs again.
+const HEALTH_RECHECK_DELAY: Duration = Duration::from_secs(10);
+
+/// Check the health of a release that is already active, and restore the previous one only
+/// when the check fails twice. A probe that runs out of time never causes a rollback: the
+/// release passed its probe when it was activated, and a busy machine slows every version.
+pub(crate) fn verify_or_restore(
+    root: &Path,
+    home: &Path,
+    current: &InstallReceipt,
+) -> Result<(), String> {
+    let Err(mut error) = check(root, Some(home), current) else {
+        return Ok(());
+    };
+    if !error.timed_out() {
+        std::thread::sleep(HEALTH_RECHECK_DELAY);
+        match check(root, Some(home), current) {
+            Ok(()) => return Ok(()),
+            Err(again) => error = again,
+        }
+    }
+    let timed_out = error.timed_out();
+    let error = String::from(error);
+    if timed_out {
+        return Err(format!(
+            "the health check of the current app ran out of time; kept the installed version: {error}"
+        ));
+    }
+    restore_previous(root, home)?;
+    fs::write(
+        root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE),
+        &current.sha,
+    )
+    .map_err(str_err)?;
+    Err(format!(
+        "current app failed its health check twice; restored previous version and held source: {error}"
+    ))
 }
 
 pub(super) fn restore_previous(root: &Path, home: &Path) -> Result<InstallReceipt, String> {
