@@ -10,9 +10,7 @@ import time
 import urllib.error
 import urllib.request
 
-from direct_sync_dev_nodes import (
-    DirectHome, converge, is_hex, matches, object_kind, wait,
-)
+from direct_sync_dev_nodes import DirectHome, converge, is_hex, matches, object_kind, wait
 from record_runs import require
 
 SNAPSHOT = ("snapshot_manifest", "snapshot_file")
@@ -84,13 +82,12 @@ class Proof:
         node.write_note(database, key, note)
         self.expected[database][key] = (note, node.key)
 
-    def grant(self, database, grantee, role):
-        until = int(time.time() * 1000) + 3_600_000
-        reply = self.owner.act(action="grant", database=database, grantee=grantee,
-                               role=role, until_ms=until)
+    def grant(self, database, grantee, role, seconds=3_600):
+        until = int(time.time() * 1000) + seconds * 1_000
+        reply = self.owner.act(action="grant", database=database, grantee=grantee, role=role, until_ms=until)
         require(reply.get("database") == database and reply.get("role") == role
-                and reply.get("until_ms") == until and bool(reply.get("entry_id")),
-                "owner grant was not acknowledged")
+                and reply.get("until_ms") == until and bool(reply.get("entry_id")), "owner grant was not acknowledged")
+        return until / 1000
 
     def join(self, node, database):
         owner = self.owner
@@ -111,17 +108,14 @@ class Proof:
         content = decoded.get("content_key")
         if isinstance(content, str) and content:
             owner.secrets.add(content)
-        canonical = json.dumps(decoded, sort_keys=True, separators=(",", ":"),
-                               ensure_ascii=False).encode()
+        canonical = json.dumps(decoded, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
         require(raw == canonical, "owner share link is not canonical")
-        require(is_hex(decoded.get("owner_locator"))
-                and decoded["owner_locator"] == self.locator,
+        require(is_hex(decoded.get("owner_locator")) and decoded["owner_locator"] == self.locator,
                 "share link does not contain the owner's Direct Sync locator")
         require(decoded.get("database") == database and decoded.get("owner") == owner.key,
                 "share link names another database or owner")
         relay = decoded.get("relay")
-        require(isinstance(relay, str) and relay.rstrip("/") == self.args.relay_url,
-                "share link names another relay")
+        require(isinstance(relay, str) and relay.rstrip("/") == self.args.relay_url, "share link names another relay")
         # Reading the encrypted records after joining verifies the database read key.
         require(is_hex(decoded.get("stream")) and is_hex(content),
                 "share link has an invalid stream or database read key")
@@ -136,8 +130,7 @@ class Proof:
         opener = urllib.request.build_opener(NoRedirect())
         request = urllib.request.Request(
             self.args.read_origin + "/" + upload["object"],
-            headers={"Cache-Control": "no-cache, no-store",
-                     "User-Agent": "lastdb-direct-sync-proof"})
+            headers={"Cache-Control": "no-cache, no-store", "User-Agent": "lastdb-direct-sync-proof"})
 
         def probe():
             try:
@@ -208,8 +201,7 @@ def prove_multi_db_owned(proof):
         evidence.append({"database": database, "uploads": counts(uploads),
                          "reads": counts(owner.reads(locator, database)),
                          "records_verified": sorted(proof.expected[database])})
-    inventory = wait("owner Direct Sync inventory read",
-                     lambda: owner.reads(locator, None, ("inventory",)), (owner,))
+    inventory = wait("owner Direct Sync inventory read", lambda: owner.reads(locator, None, ("inventory",)), (owner,))
     return verified(
         {"auto_enabled_before_enrollment": owner.require_direct_marker() == marker,
          "presigned_uploads": all(e["uploads"].get("bundle", 0) > 0 for e in evidence),
@@ -225,12 +217,9 @@ def prove_fresh_restore(proof):
     require(bool(owner.phrase), "owner recovery phrase missing")
     report = restored.restore_direct(owner.phrase)
     rows = report.get("databases")
-    require(isinstance(rows, list) and all(isinstance(r, dict) and is_hex(r.get("database"))
-                                           for r in rows),
-            "restore did not report database identifiers")
+    require(isinstance(rows, list) and all(is_hex(r.get("database")) for r in rows), "restore named no databases")
     by_id = {row["database"]: row for row in rows}
-    require(len(by_id) == len(rows) and set(proof.databases).issubset(by_id),
-            "restore missed an owned database")
+    require(len(by_id) == len(rows) and set(proof.databases).issubset(by_id), "restore missed an owned database")
     locator = proof.locator
     require(restored.require_direct_marker() == owner.require_direct_marker(),
             "restored home has another Direct Sync identity")
@@ -259,14 +248,12 @@ def prove_fresh_restore(proof):
     require(restored.key == owner.key, "restored device has another node key")
     devices = [(node.node.home / "log-sync" / "device-id").read_text().strip()
                for node in (owner, restored)]
-    require(all(is_hex(d) for d in devices) and devices[0] != devices[1],
-            "restored device does not have a distinct device identifier")
+    require(all(is_hex(d) for d in devices) and devices[0] != devices[1], "restored device identifier is not distinct")
     listed = restored.databases()
     for database in proof.databases:
         require(database in listed, "restored daemon does not list an owned database")
         for key, value in proof.expected[database].items():
-            require(matches(restored, database, key, value),
-                    f"restored device is missing record {key}")
+            require(matches(restored, database, key, value), f"restored device is missing record {key}")
     return verified(
         {"inventory_read": bool(inventory),
          "all_databases_restored": set(proof.databases).issubset(listed),
@@ -353,47 +340,61 @@ def prove_shared_member(proof):
         databases=[first, second])
 
 
+def rotate(proof, db, writers, name):
+    """Snapshot `db` while every writer writes. Returns the new place and the log files sent before its manifest."""
+    owner, before, n = proof.owner, proof.owner.progress_info(db), 0
+    owner.node.call("/api/v2/backup/snapshot", {"database": db})
+
+    def complete():
+        nonlocal n
+        n += 1
+        for node in writers:
+            proof.write(node, db, f"{name}-{node.name}-{n}", f"written-during-{name}")
+        return (owner.progress_info(db).get("prefix") not in (None, before.get("prefix"))
+                and owner.uploads(proof.locator, db, ("snapshot_manifest",)))
+
+    wait(f"{name} snapshot on a new prefix", complete, writers)
+    converge(writers, db, proof.expected[db])
+    info, kinds = owner.progress_info(db), [object_kind(r["object"]) for r in owner.uploads(proof.locator, db)]
+    require(info["prefix_epoch"] == before.get("prefix_epoch", 0) + 1, "one snapshot did not move the log once")
+    return info["prefix"], info["prefix_epoch"], kinds[:kinds.index("snapshot_manifest")].count("bundle")
+
+
+def rejoin(proof, db, prefix):
+    """Start the stopped owner device again. Returns the snapshot files it needed to catch up."""
+    proof.restored.start()
+    converge((proof.restored,), db, proof.expected[db], (proof.owner,))
+    wait("offline owner catch-up", lambda: proof.restored.progress_info(db).get("prefix") == prefix, (proof.restored,))
+    return proof.restored.reads(proof.locator, db, ("snapshot_file",))
+
+
 def prove_prefix_rotation_and_revocation(proof):
-    """Prove snapshot prefix rotation, expired-member cutoff, active-member follow, and offline owner catch-up."""
-    owner, restored, member = proof.owner, proof.restored, proof.member
-    db = proof.databases[1]
-    before = owner.progress_info(db)
-    old_prefix, old_epoch = before.get("prefix"), before.get("prefix_epoch", 0)
+    """Prove the move of a log under load, offline catch-up from one and two moves behind, and expired-member cutoff."""
+    owner, restored, member, db = proof.owner, proof.restored, proof.member, proof.databases[1]
     revoked, _ = start_fresh(proof, "revoked")
-    until = int(time.time() * 1000) + 15_000
-    reply = owner.act(action="grant", database=db, grantee=revoked.key, role="read", until_ms=until)
-    require(reply.get("until_ms") == until, "short-lived grant was not acknowledged")
+    until = proof.grant(db, revoked.key, "read", 15)
     proof.join(revoked, db)
     converge((revoked,), db, proof.expected[db], (owner,))
     restored.node.stop()
-    try:
-        while int(time.time() * 1000) <= until + 2_000:
-            time.sleep(0.5)
-        owner.node.call("/api/v2/backup/snapshot", {"database": db})
-        wait("owner snapshot to rotate prefix", lambda: (
-            (info := owner.progress_info(db)).get("prefix") not in (None, old_prefix)
-            and info.get("prefix_epoch", 0) > old_epoch and owner.drained(db)), (owner,))
-        after = owner.progress_info(db)
-        new_prefix, new_epoch = after["prefix"], after["prefix_epoch"]
-        proof.write(owner, db, "post-rotation", "visible-only-on-new-prefix")
-        converge((owner, member), db, proof.expected[db])
-        wait("member prefix switch", lambda: member.progress_info(db).get("prefix") == new_prefix, (owner, member))
-        ends = wait("member read of a stream end file on the new prefix",
-                    lambda: member.reads(proof.locator, db, ("stream_end",)), (owner, member))
-    finally:
-        if restored.node.process is None:
-            restored.start()
-    converge((restored,), db, proof.expected[db], (owner,))
-    wait("offline owner catch-up", lambda: restored.progress_info(db).get("prefix") == new_prefix, (owner, restored))
+    time.sleep(max(0, until + 2 - time.time()))
+    prefix, epoch, files = rotate(proof, db, (owner, member), "first")
+    ends = wait("member end file read", lambda: member.reads(proof.locator, db, ("stream_end",)), (owner, member))
+    one_behind = rejoin(proof, db, prefix)
+    proof.write(restored, db, "after-first", "written-on-the-new-prefix")
+    converge((owner, member, restored), db, proof.expected[db])
+    wait("restored device to settle its upload", lambda: restored.drained(db), (restored,))
+    restored.node.stop()
+    rotate(proof, db, (owner, member), "second")
+    prefix, last, _ = rotate(proof, db, (owner, member), "third")
+    two_behind = rejoin(proof, db, prefix)
     for _ in range(10):
         revoked.wake()
         time.sleep(0.3)
-    require(revoked.progress_info(db).get("prefix") != new_prefix, "expired member learned rotated prefix")
-    require(revoked.row("post-rotation", db) is None, "expired member read post-rotation record")
     return verified(
-        {"prefix_rotated": new_prefix != old_prefix and new_epoch > old_epoch,
-         "active_member_followed": member.progress_info(db).get("prefix") == new_prefix,
-         "offline_owner_caught_up": restored.progress_info(db).get("prefix") == new_prefix,
-         "expired_member_cut_off": revoked.row("post-rotation", db) is None},
-        direct_r2_read_verified=True, prefix_epoch_before=old_epoch, prefix_epoch_after=new_epoch,
-        stream_end_reads=len(ends), database=db)
+        {"prefix_rotated": last == epoch + 2, "one_move_behind_read_the_log": not one_behind,
+         "two_moves_behind_took_the_snapshot": bool(two_behind),
+         "active_member_followed": member.progress_info(db).get("prefix") == prefix,
+         "expired_member_cut_off": revoked.progress_info(db).get("prefix_epoch", 0) < epoch
+         and revoked.row("after-first", db) is None},
+        direct_r2_read_verified=True, prefix_epoch_before=epoch - 1, prefix_epoch_after=last,
+        log_files_before_manifest=files, stream_end_reads=len(ends), database=db)

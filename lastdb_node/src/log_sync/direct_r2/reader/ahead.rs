@@ -41,7 +41,8 @@ pub(super) struct Ahead<'a> {
     next: Option<BundleIndex>,
     /// The last file the end file names.
     last: Option<BundleIndex>,
-    /// This node read files of the writer here, and its end file is gone.
+    /// The end file says that the log goes on elsewhere, or this node read files of the writer
+    /// here and its end file is gone.
     moved: bool,
     running: FuturesOrdered<BoxFuture<'a, Asked>>,
     ready: VecDeque<Answer>,
@@ -79,7 +80,7 @@ impl<'a> Ahead<'a> {
         self.at
     }
 
-    /// Whether the files of the writer were removed here, as a rotation of the prefix does.
+    /// Whether the log of the writer moved to another prefix.
     pub(super) const fn moved(&self) -> bool {
         self.moved
     }
@@ -87,9 +88,10 @@ impl<'a> Ahead<'a> {
     /// Ask for the end file.
     async fn find_end(&mut self) -> Result<(), String> {
         let first = self.at.next_bundle_index;
-        self.last = self.source.read.stream_end(&self.object(first)?).await?;
+        let end = self.source.read.stream_end(&self.object(first)?).await?;
+        self.last = end.map(|end| end.last_bundle_index);
         // A writer that sent nothing yet has no end file either.
-        self.moved = self.last.is_none() && first != FIRST_BUNDLE_INDEX;
+        self.moved = end.map_or(first != FIRST_BUNDLE_INDEX, |end| end.moved);
         Ok(())
     }
 

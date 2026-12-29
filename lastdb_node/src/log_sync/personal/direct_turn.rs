@@ -9,12 +9,13 @@ use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use serde::{Deserialize, Serialize};
 
 use super::outgoing::direct::BundleWrite;
-use super::{database, engine, outgoing, Ctx, SyncDatabase};
-use crate::host::databases::KeySource;
+use super::{engine, outgoing, Ctx};
 use crate::host::Host;
 use crate::log_sync::direct_r2::metrics::{record, Event};
 use crate::log_sync::direct_r2::reader::{self, Source, StreamOutcome};
 use crate::log_sync::direct_r2::{DirectRead, DirectWriter};
+
+mod log;
 
 /// Durable file cursors after a baseline. Signed mutation progress remains in the native store.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -209,38 +210,7 @@ impl OwnerTurn<'_> {
     ) -> Result<DueTurn, crate::log_sync::direct_r2::AdmissionError> {
         let lock = engine::turn_lock(&host.home, self.database_id);
         let _guard = lock.lock().await;
-        let database = host
-            .databases
-            .find(self.database_id)
-            .ok_or("direct R2 owner database is not open")?
-            .map_err(|_| "direct R2 owner database is not serving")?;
-        if !host.databases.is_serving(&database)
-            || (self.shared && !matches!(&database.keys, KeySource::Link { .. }))
-            || (!self.shared && !matches!(&database.keys, KeySource::SeedAndId))
-        {
-            return Err("direct R2 DEV turn requires an enrolled database".into());
-        }
-        let creation = database::held_creation(host, &database)
-            .await?
-            .ok_or("direct R2 driver must install a verified baseline first")?;
-        let ctx = Ctx {
-            host,
-            target: std::sync::Arc::new(SyncDatabase::of(host, &database, creation)?),
-        };
-        roster.validate()?;
-        if roster.creation_id != ctx.creation_entry_id.to_hex()
-            || roster.creation_id != progress.creation_id
-            || roster.generation != progress.generation
-        {
-            return Err("direct R2 baseline and verified writer registry disagree".into());
-        }
-        if progress
-            .streams
-            .keys()
-            .any(|id| !roster.streams.iter().any(|row| row.stream == *id))
-        {
-            return Err("direct R2 registry lost a writer with a durable cursor".into());
-        }
+        let ctx = self.context(host, roster, progress).await?;
         let pass = self.read_peers(&ctx, roster, progress, due).await;
         let moved = pass.moved;
         let reads = pass.reads.into_iter();

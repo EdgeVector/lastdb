@@ -10,8 +10,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use cloud_log_storage::{
-    decode_bundle, BundleCursor, DecodedBundle, RegisteredStream, SnapshotCursor, StreamRegistry,
-    FIRST_BUNDLE_INDEX,
+    decode_overlapping_bundle, BundleCursor, DecodedBundle, RegisteredStream, SnapshotCursor,
+    StreamRegistry, FIRST_BUNDLE_INDEX,
 };
 use futures::future::join_all;
 use mutation_log::{DatabaseId, EntryId, NodeKey, StreamId};
@@ -170,7 +170,7 @@ async fn read_stream(
         let mut next = Some(first);
         while let Some(file) = next {
             record(Event::Found(file.asked));
-            let file = match decode_bundle(&file.bytes, at) {
+            let file = match decode_overlapping_bundle(&file.bytes, at) {
                 Ok(file) => file,
                 // Apply the files before it. The next read reports this one.
                 Err(_) if !files.is_empty() => {
@@ -235,7 +235,7 @@ impl StreamRead {
 /// What one look at the writers of a database did.
 pub(in crate::log_sync) struct Pass {
     pub reads: Vec<(String, StreamRead)>,
-    /// The files of a writer were removed here. The directory says where the database is now.
+    /// The log of a writer moved. The directory says where the database is now.
     pub moved: bool,
     /// The first failure. It ended the read of its own writer only.
     pub failed: Option<String>,

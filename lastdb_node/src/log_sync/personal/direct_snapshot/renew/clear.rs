@@ -1,10 +1,10 @@
 //! Remove the stored objects that a published snapshot replaces.
 //!
-//! The newest snapshot stays, and every log file does: a reader takes a missing log file for
-//! the end of the log, so a device that was away for long must still find its next one. The
-//! listing of the service says what is stored, so what an interrupted attempt left goes too,
-//! and nothing is journaled. A failure here changes nothing about the snapshot: the next one
-//! removes what is left.
+//! The newest snapshot stays, and so do its log and the one before. A device that did not see
+//! the log move yet finds the end of the old log there. A device that was away for longer
+//! starts again from the snapshot. The listing of the service says what is stored, so what an
+//! interrupted attempt left goes too, and nothing is journaled. A failure here changes nothing
+//! about the snapshot: the next one removes what is left.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,23 +26,21 @@ const DROPS_AT_ONCE: usize = 2;
 pub(in super::super) struct Named {
     pub latest: LatestSnapshot,
     pub manifest: DirectSnapshotManifest,
-    /// Active prefix for this snapshot when rotated (`None` for legacy in-place snapshots).
     pub prefix: Option<String>,
-    /// Next bundle index per stream at capture time; any bundle at or above this index in
-    /// the retired prefix landed after the cut and must not be deleted.
-    pub cut_bundles: BTreeMap<String, u64>,
 }
 
 impl Named {
-    /// `newest` turns false once a newer cut of this database is under way.
+    /// `before` is the prefix of the snapshot before this one. `newest` turns false once a
+    /// newer cut of this database is under way.
     pub(super) async fn clear(
         &self,
         write: &DirectWriter,
         seed: &[u8; 32],
         database: &str,
+        before: Option<&str>,
         newest: impl Fn() -> bool,
     ) {
-        if let Err(error) = self.run(write, seed, database, newest).await {
+        if let Err(error) = self.run(write, seed, database, before, newest).await {
             tracing::warn!(target: "lastdbd::log_sync", id = database, %error, "replaced direct R2 objects stay until the next snapshot");
         }
     }
@@ -52,6 +50,7 @@ impl Named {
         write: &DirectWriter,
         seed: &[u8; 32],
         database: &str,
+        before: Option<&str>,
         newest: impl Fn() -> bool,
     ) -> Result<(), String> {
         let key = db_key(seed, database)?;
@@ -63,10 +62,13 @@ impl Named {
         let Some(objects) = write.stored_objects(database).await? else {
             return Ok(());
         };
-        if self.prefix.is_some() {
-            return self.drop_retired(write, database, objects, newest).await;
-        }
-        let targets = self.replaced(database, &files, objects);
+        let (here, elsewhere): (Vec<_>, Vec<_>) = objects
+            .into_iter()
+            .filter(|object| object.target.database_id() == Some(database))
+            .partition(|object| object.prefix == self.prefix);
+        self.drop_retired(write, database, before, elsewhere, &newest)
+            .await?;
+        let targets = self.replaced(&files, here);
         let (revision, manifest_id) = (self.latest.revision, &self.latest.manifest_id);
         let newest = &newest;
         let drops: Vec<_> = targets
@@ -97,37 +99,25 @@ impl Named {
         failed
     }
 
-    /// Drop every stored object belonging to a prefix other than `self.prefix`.
+    /// Drop what is stored under other prefixes, except the log of the one before.
     async fn drop_retired(
         &self,
         write: &DirectWriter,
         database: &str,
+        before: Option<&str>,
         objects: Vec<StoredObject>,
-        newest: impl Fn() -> bool,
+        newest: &impl Fn() -> bool,
     ) -> Result<(), String> {
         let mut by_prefix: BTreeMap<Option<String>, Vec<WriteTarget>> = BTreeMap::new();
         for object in objects {
-            if object.target.database_id() != Some(database) || object.prefix == self.prefix {
+            if object.prefix.as_deref() == before && !is_snapshot(&object.target) {
                 continue;
-            }
-            if let WriteTarget::Bundle {
-                stream,
-                bundle_index,
-                ..
-            } = &object.target
-            {
-                let cut_next = self.cut_bundles.get(stream).copied().unwrap_or(1);
-                if bundle_index.get() >= cut_next {
-                    // Confirmed after the snapshot cut; preserve until a later snapshot captures it.
-                    continue;
-                }
             }
             by_prefix
                 .entry(object.prefix)
                 .or_default()
                 .push(object.target);
         }
-        let newest = &newest;
         let mut batches = Vec::new();
         for (old_prefix, targets) in by_prefix {
             for chunk in targets.chunks(MAX_CLOUD_LOG_DROP) {
@@ -159,12 +149,7 @@ impl Named {
     }
 
     /// The listed objects of older snapshots that this one does not hold.
-    fn replaced(
-        &self,
-        database: &str,
-        files: &BTreeSet<String>,
-        objects: Vec<StoredObject>,
-    ) -> Vec<WriteTarget> {
+    fn replaced(&self, files: &BTreeSet<String>, objects: Vec<StoredObject>) -> Vec<WriteTarget> {
         let goes = |target: &WriteTarget| match target {
             WriteTarget::Manifest { manifest_id, .. } => *manifest_id != self.latest.manifest_id,
             WriteTarget::SnapshotFile {
@@ -181,7 +166,22 @@ impl Named {
         objects
             .into_iter()
             .map(|object| object.target)
-            .filter(|target| target.database_id() == Some(database) && goes(target))
+            .filter(goes)
             .collect()
     }
+}
+
+/// Whether `target` belongs to a snapshot and not to a log. Without its `latest` an old prefix
+/// also tells an idle device to ask where the database is.
+fn is_snapshot(target: &WriteTarget) -> bool {
+    matches!(
+        target,
+        WriteTarget::Latest { .. }
+            | WriteTarget::Manifest { .. }
+            | WriteTarget::SnapshotFile { .. }
+            | WriteTarget::Evidence {
+                fact: AnnouncementKind::Snapshot { .. },
+                ..
+            }
+    )
 }

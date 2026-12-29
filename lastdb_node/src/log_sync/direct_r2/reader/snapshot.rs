@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use app_identity_crypto::VerifyingKey;
 use cloud_log_storage::{
-    decode_bundle, open_object, verify_metadata, DirectSnapshotManifest, SnapshotCursor,
-    StreamRegistry,
+    decode_overlapping_bundle, open_object, verify_metadata, DirectSnapshotManifest,
+    SnapshotCursor, StreamRegistry,
 };
 use fold_db::fold_db_core::FoldDB;
 use futures::{stream, StreamExt, TryStreamExt};
@@ -80,16 +80,27 @@ pub(in crate::log_sync) async fn roster(
     database_id: &str,
     owner: &VerifyingKey,
 ) -> Result<(StreamRegistry, bool), String> {
+    find_roster(source, database_id, owner)
+        .await?
+        .ok_or_else(|| "direct R2 has no signed stream registry".into())
+}
+
+/// As [`roster`]. `None` when the list is gone.
+pub(in crate::log_sync) async fn find_roster(
+    source: &Source<'_>,
+    database_id: &str,
+    owner: &VerifyingKey,
+) -> Result<Option<(StreamRegistry, bool)>, String> {
     let path = paths::streams_key(source.locator, database_id, source.prefix)?;
     let Fetch::Found(raw) = source.read.get(&path, MANIFEST_LIMIT as usize).await? else {
-        return Err("direct R2 has no signed stream registry".into());
+        return Ok(None);
     };
     let roster = lookup::roster(&raw.bytes, &path, source.key, owner)?;
     let signer = NodeKey::from_bytes(owner.to_bytes()).to_hex();
     if !roster.streams.iter().any(|stream| stream.signer == signer) {
         return Err("direct R2 stream registry has no owner stream".into());
     }
-    Ok((roster, lookup::is_directory(&raw.bytes)))
+    Ok(Some((roster, lookup::is_directory(&raw.bytes))))
 }
 
 /// Where a reader of `roster` starts: after `cursors`. A writer that the snapshot does not
@@ -146,7 +157,7 @@ pub(in crate::log_sync) async fn continued(
             )?;
             let limit = relay_protocol::MAX_SEGMENT_BYTES as usize;
             match source.read.open_file(&object, source.key, limit).await? {
-                LogFile::Found(file) => decode_bundle(&file.bytes, cursor)?,
+                LogFile::Found(file) => decode_overlapping_bundle(&file.bytes, cursor)?,
                 LogFile::Missing | LogFile::Larger => {
                     return Err("direct R2 has no usable file after its snapshot".to_owned())
                 }

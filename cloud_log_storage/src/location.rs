@@ -163,17 +163,6 @@ impl CloudLogLocation {
     }
 }
 
-/// The two steps of a snapshot that moves its database. The log moves first, so every log file
-/// is either before the snapshot, on the old prefix, or after it, on the new one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PrefixStep {
-    /// Move the log. The old prefix takes no more log files and keeps the last snapshot.
-    Open,
-    /// The snapshot on the new prefix is complete. The old prefix may go.
-    Complete,
-}
-
 /// Owner request to atomically switch a database's active prefix.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -183,11 +172,17 @@ pub struct CloudLogPrefixActivate {
     /// Must match the currently stored `prefix_epoch` (`0` before the first prefixed snapshot).
     pub expected_epoch: u64,
     /// Fresh 64-hex prefix whose `streams` directory is already settled, and whose `latest` is
-    /// except for [`PrefixStep::Open`].
+    /// too unless `open` is set.
     pub prefix: String,
-    /// `None` does both steps at once, as for the first snapshot of a database.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub step: Option<PrefixStep>,
+    /// Move the log before its snapshot is there. The old prefix takes no more log files and
+    /// stays the last complete snapshot until `latest` is stored on the new one. So every log
+    /// file is either on the old prefix, before the snapshot, or on the new one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
+    /// One log file of each stream on the old prefix. The service marks the end files of these
+    /// streams, so that a reader learns of the move.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ends: Vec<WriteTarget>,
 }
 
 impl CloudLogPrefixActivate {
@@ -199,6 +194,9 @@ impl CloudLogPrefixActivate {
             return Err("cloud log prefix activation disagrees with its signed scope".into());
         }
         hex(&self.prefix)?;
+        if self.ends.len() > MAX_CLOUD_LOG_DROP || (!self.open && !self.ends.is_empty()) {
+            return Err("invalid number of cloud log streams to mark".into());
+        }
         Ok(())
     }
 }

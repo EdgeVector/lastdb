@@ -107,5 +107,5 @@ async fn register_if_granted(
         stream: identity.stream.to_hex(),
         first_mutation_seq: 1,
     };
-    driver.admit_writer(writer, true).await
+    driver.admit_writer(host, writer, true).await
 }

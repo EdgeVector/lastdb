@@ -18,7 +18,7 @@ pub(super) fn check_directory(
 ) -> Result<(), String> {
     let nav = navigation.current().ok_or("missing direct R2 roster")?;
     if !navigation.uses_directory()
-        || nav.latest.is_none()
+        || (nav.latest.is_none() && !navigation.may_open())
         || writer.is_some_and(|writer| !nav.roster.streams.contains(writer))
         || progress
             .streams

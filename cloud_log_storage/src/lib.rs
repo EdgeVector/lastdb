@@ -16,7 +16,10 @@ mod objects;
 mod stream_end;
 mod write;
 mod write_answer;
-pub use bundle::{decode_bundle, BundleCursor, BundleIndex, DecodedBundle, FIRST_BUNDLE_INDEX};
+pub use bundle::{
+    decode_bundle, decode_overlapping_bundle, BundleCursor, BundleIndex, DecodedBundle,
+    FIRST_BUNDLE_INDEX,
+};
 pub use clear::{
     CloudLogDrop, CloudLogDropped, CloudLogList, CloudLogListed, StoredObject, CLOUD_LOG_DROP_PATH,
     CLOUD_LOG_LIST_PATH, MAX_CLOUD_LOG_DROP,
@@ -29,8 +32,8 @@ pub use crypto::{
 pub use grant::{GrantRegistration, GrantRole};
 pub use location::{
     CloudLogLocation, CloudLogLocationRequest, CloudLogPrefixActivate, CloudLogPrefixActivated,
-    CloudLogPrefixDrop, PrefixStep, SnapshotPlace, CLOUD_LOG_LOCATION_PATH,
-    CLOUD_LOG_PREFIX_ACTIVATE_PATH, CLOUD_LOG_PREFIX_DROP_PATH, PREFIX_ROTATED_FIELD,
+    CloudLogPrefixDrop, SnapshotPlace, CLOUD_LOG_LOCATION_PATH, CLOUD_LOG_PREFIX_ACTIVATE_PATH,
+    CLOUD_LOG_PREFIX_DROP_PATH, PREFIX_ROTATED_FIELD,
 };
 pub use objects::{
     DirectSnapshotManifest, LatestSnapshot, OwnedDatabase, OwnerInventory, RegisteredStream,

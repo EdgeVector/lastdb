@@ -67,6 +67,23 @@ impl DecodedBundle {
 /// # Errors
 /// Refuses an invalid frame, an unsupported entry, or a mismatch with the expected chain.
 pub fn decode_bundle(opened: &[u8], expected: BundleCursor) -> Result<DecodedBundle, String> {
+    decode(opened, expected, false)
+}
+
+/// As [`decode_bundle`], for a file that may start before the expected entry. A writer whose log
+/// moved to another prefix sends again what was not confirmed before, and a reader may hold it.
+/// The held entries are left out, so there may be none.
+///
+/// # Errors
+/// As [`decode_bundle`], and refuses a file whose held entries end another chain.
+pub fn decode_overlapping_bundle(
+    opened: &[u8],
+    expected: BundleCursor,
+) -> Result<DecodedBundle, String> {
+    decode(opened, expected, true)
+}
+
+fn decode(opened: &[u8], expected: BundleCursor, overlap: bool) -> Result<DecodedBundle, String> {
     if opened.len() as u64 > MAX_SEGMENT_BYTES || expected.next_mutation_seq == 0 {
         return Err("direct R2 bundle exceeds bounds or has a zero sequence".into());
     }
@@ -87,12 +104,18 @@ pub fn decode_bundle(opened: &[u8], expected: BundleCursor) -> Result<DecodedBun
             return Err("direct R2 bundle contains an unsupported entry".into());
         }
         let header = entry.header();
-        if header.database_id != next.database
-            || header.signer != next.signer
-            || header.stream != next.stream
-            || header.seq != next.next_mutation_seq
-            || header.prev != next.previous
-        {
+        let same_stream = header.database_id == next.database
+            && header.signer == next.signer
+            && header.stream == next.stream;
+        if overlap && same_stream && entries.is_empty() && header.seq < next.next_mutation_seq {
+            if header.seq.checked_add(1) == Some(next.next_mutation_seq)
+                && entry.id() != next.previous
+            {
+                return Err("direct R2 bundle conflicts with the held stream chain".into());
+            }
+            continue;
+        }
+        if !same_stream || header.seq != next.next_mutation_seq || header.prev != next.previous {
             return Err("direct R2 bundle does not extend the expected stream chain".into());
         }
         next.previous = entry.id();

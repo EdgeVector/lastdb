@@ -151,6 +151,13 @@ pub(super) fn inventory_journal(home: &Path) -> PathBuf {
     home.join("direct-r2-inventory.json")
 }
 
+/// The cursors of the log on the prefix before the present one, until it is read to its end.
+pub(super) fn tail_for_cursor(cursor: &Path) -> PathBuf {
+    let mut path = cursor.as_os_str().to_owned();
+    path.push(".tail");
+    path.into()
+}
+
 pub(super) fn registration_for_cursor(cursor: &Path) -> PathBuf {
     match cursor.file_name().and_then(|name| name.to_str()) {
         Some("progress.json") => cursor.with_file_name("registration.json"),

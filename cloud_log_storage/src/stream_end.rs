@@ -18,6 +18,9 @@ pub const STREAM_END_LIMIT: usize = 128;
 #[serde(deny_unknown_fields)]
 pub struct StreamEnd {
     pub last_bundle_index: BundleIndex,
+    /// The log goes on under another prefix. The directory names it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
 }
 
 /// The key of the end file beside the log file at `bundle`. `None` for any other object.
