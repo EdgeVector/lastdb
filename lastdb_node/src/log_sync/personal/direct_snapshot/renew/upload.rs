@@ -64,39 +64,57 @@ impl Job<'_> {
         }
         let seed = Zeroizing::new(ctx.host.keypair.secret_key_bytes());
         let target = rotate::prepare(ctx, self.write, self.roster, cut, &seed, rotating).await?;
-        let rotate::Target {
-            cut,
-            roster,
-            scope: staged_scope,
-            write: staged_write,
-            expected_epoch,
-            new_prefix,
-            cut_bundles,
-            cut_owner_seq,
-        } = target;
+        let new_prefix = target.new_prefix.clone();
+        let cut_bundles = target.cut_bundles.clone();
+        let (cut, latest) = self
+            .upload_and_activate(target, &seed, &mut report, index, rotating)
+            .await?;
+        Ok(self.record_published(report, uploading, &cut, latest, new_prefix, cut_bundles))
+    }
+
+    async fn upload_and_activate(
+        &self,
+        target: rotate::Target<'_>,
+        seed: &Zeroizing<[u8; 32]>,
+        report: &mut Report,
+        index: Vec<u8>,
+        rotating: bool,
+    ) -> Result<(Arc<CapturedOwnerSnapshot>, LatestSnapshot), String> {
+        let ctx = self.ctx;
+        let last = self.last.map(|last| &last.manifest);
         let source = Source {
             read: self.read,
-            locator: &staged_scope.locator,
+            locator: &target.scope.locator,
             prefix: self.write.prefix(),
             key: ctx.sealer.content_key(),
             attachment_relay: self.relay,
         };
         let continued = match last {
             Some(last) if !rotating => {
-                snapshot::continued(&source, ctx.database, &roster, last, &cut.manifest).await?
+                snapshot::continued(
+                    &source,
+                    ctx.database,
+                    &target.roster,
+                    last,
+                    &target.cut.manifest,
+                )
+                .await?
             }
             _ => BTreeSet::new(),
         };
         let owned = OwnedDatabase {
             database_id: ctx.database_id.clone(),
-            creation_id: cut.manifest.creation_id.clone(),
+            creation_id: target.cut.manifest.creation_id.clone(),
         };
         let prior_selected = if rotating { None } else { self.last };
-        let (_, bytes, latest) =
-            staged_scope.prepare_cut(&owned, &cut, &roster, prior_selected, |id, _, _| {
-                continued.contains(id)
-            })?;
-        let cut = Arc::new(cut);
+        let (_, bytes, latest) = target.scope.prepare_cut(
+            &owned,
+            &target.cut,
+            &target.roster,
+            prior_selected,
+            |id, _, _| continued.contains(id),
+        )?;
+        let cut = Arc::new(target.cut);
         let drops = if rotating {
             None
         } else {
@@ -104,9 +122,9 @@ impl Job<'_> {
         };
         (report.uploaded_files, report.uploaded_bytes) = self
             .files(
-                &staged_scope.locator,
-                &staged_write,
-                &seed,
+                &target.scope.locator,
+                &target.write,
+                seed,
                 &cut,
                 index,
                 rotating,
@@ -115,26 +133,26 @@ impl Job<'_> {
         if rotating {
             rotate::register_owner(
                 ctx,
-                &staged_scope,
-                &staged_write,
-                &seed,
-                &roster,
+                &target.scope,
+                &target.write,
+                seed,
+                &target.roster,
                 &cut.manifest,
-                new_prefix.as_deref(),
+                target.new_prefix.as_deref(),
             )
             .await?;
         }
-        self.name(&staged_scope, &staged_write, &latest, &bytes, drops)
+        self.name(&target.scope, &target.write, &latest, &bytes, drops)
             .await?;
         rotate::activate(
             ctx,
             self.write,
-            expected_epoch,
-            new_prefix.as_deref(),
-            cut_owner_seq,
+            target.expected_epoch,
+            target.new_prefix.as_deref(),
+            target.cut_owner_seq,
         )
         .await?;
-        Ok(self.record_published(report, uploading, &cut, latest, new_prefix, cut_bundles))
+        Ok((cut, latest))
     }
 
     fn record_published(
