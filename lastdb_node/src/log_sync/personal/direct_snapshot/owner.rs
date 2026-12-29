@@ -329,6 +329,7 @@ impl First<'_> {
                 read: self.read,
                 write,
                 relay: self.relay,
+                prior: None,
                 last: None,
                 first: Some(self.journal),
                 roster: &roster,

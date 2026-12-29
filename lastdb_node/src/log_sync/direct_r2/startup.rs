@@ -193,7 +193,7 @@ pub(super) fn connection_url(host: &Host) -> Result<&'static str, String> {
 }
 
 /// The files a home of Direct Sync keeps at its root for its default database.
-const JOURNALS: [&str; 7] = [
+const JOURNALS: [&str; 8] = [
     "direct-r2-progress.json",
     "direct-r2-genesis.json",
     "direct-r2-ready.json",
@@ -201,6 +201,7 @@ const JOURNALS: [&str; 7] = [
     "direct-r2-metadata.json",
     "direct-r2-registration.json",
     "direct-r2-progress.json.navigation",
+    "direct-r2-progress.json.tail",
 ];
 
 fn present(path: &Path) -> bool {

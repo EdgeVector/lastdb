@@ -5,13 +5,14 @@ use cloud_log_storage::{
     CloudLogDrop, CloudLogDropped, CloudLogList, CloudLogListed, CloudLogLocation,
     CloudLogLocationRequest, CloudLogPrefixActivate, CloudLogPrefixActivated, CloudLogPrefixDrop,
     StoredObject, WriteTarget, CLOUD_LOG_DROP_PATH, CLOUD_LOG_LIST_PATH, CLOUD_LOG_LOCATION_PATH,
-    CLOUD_LOG_PREFIX_ACTIVATE_PATH, CLOUD_LOG_PREFIX_DROP_PATH,
+    CLOUD_LOG_PREFIX_ACTIVATE_PATH, CLOUD_LOG_PREFIX_DROP_PATH, MAX_CLOUD_LOG_DROP,
 };
 use reqwest::StatusCode;
 
 use super::{Admission, AdmissionError, DirectWriter};
 
-/// Query `/relay/v5/cloud-log/location` without needing an owner locator first.
+/// Query `/relay/v5/cloud-log/location` without needing an owner locator first. Answers with the
+/// last complete snapshot and its log. A driver follows a move from there.
 pub(in crate::log_sync) async fn fetch_location_with(
     relay: &str,
     signing_key: SigningKey,
@@ -20,6 +21,7 @@ pub(in crate::log_sync) async fn fetch_location_with(
     let admission = Admission::new(relay, signing_key)?;
     let request = CloudLogLocationRequest {
         database_id: database.to_owned(),
+        moving: false,
     };
     request.validate(database)?;
     let location: CloudLogLocation = admission
@@ -90,13 +92,15 @@ impl DirectWriter {
         Ok(answer.is_some())
     }
 
-    /// Fetch the active R2 prefix and epoch for `database` from DynamoDB via `frame_relay`.
+    /// Fetch the active R2 prefix and epoch for `database` from DynamoDB via `frame_relay`, and
+    /// the last complete snapshot while the next one is on its way.
     pub(in crate::log_sync) async fn fetch_location(
         &self,
         database: &str,
     ) -> Result<CloudLogLocation, AdmissionError> {
         let request = CloudLogLocationRequest {
             database_id: database.to_owned(),
+            moving: true,
         };
         request.validate(database)?;
         let location: CloudLogLocation = self
@@ -119,10 +123,41 @@ impl DirectWriter {
             database_id: database.to_owned(),
             expected_epoch,
             prefix: prefix.to_owned(),
+            open: false,
+            ends: Vec::new(),
         };
+        self.activate(database, &request).await
+    }
+
+    /// Move the log to `prefix`, whose snapshot is still to come. `ends` names a log file of
+    /// each stream on the old prefix.
+    pub(in crate::log_sync) async fn open_prefix(
+        &self,
+        database: &str,
+        expected_epoch: u64,
+        prefix: &str,
+        mut ends: Vec<WriteTarget>,
+    ) -> Result<CloudLogPrefixActivated, AdmissionError> {
+        ends.truncate(MAX_CLOUD_LOG_DROP);
+        let request = CloudLogPrefixActivate {
+            owner_locator: self.owner_locator.clone(),
+            database_id: database.to_owned(),
+            expected_epoch,
+            prefix: prefix.to_owned(),
+            open: true,
+            ends,
+        };
+        self.activate(database, &request).await
+    }
+
+    async fn activate(
+        &self,
+        database: &str,
+        request: &CloudLogPrefixActivate,
+    ) -> Result<CloudLogPrefixActivated, AdmissionError> {
         request.validate(database)?;
         self.admission
-            .call(CLOUD_LOG_PREFIX_ACTIVATE_PATH, database, &request, false)
+            .call(CLOUD_LOG_PREFIX_ACTIVATE_PATH, database, request, false)
             .await
     }
 

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use cloud_log_storage::{open_object, BundleIndex, ObjectKey, StreamEnd, STREAM_END_LIMIT};
+use cloud_log_storage::{open_object, ObjectKey, StreamEnd, STREAM_END_LIMIT};
 use reqwest::{header, StatusCode, Url};
 
 /// A bounded ciphertext download and its opaque provider ETag when present.
@@ -137,13 +137,13 @@ impl DirectRead {
     ///
     /// # Errors
     /// Refuses any transport failure and a malformed end file.
-    pub(super) async fn stream_end(&self, file: &ObjectKey) -> Result<Option<BundleIndex>, String> {
+    pub(super) async fn stream_end(&self, file: &ObjectKey) -> Result<Option<StreamEnd>, String> {
         let object = file.stream_end().ok_or("not a direct R2 log file")?;
         let Fetch::Found(raw) = self.get(&object, STREAM_END_LIMIT).await? else {
             return Ok(None);
         };
         serde_json::from_slice(&raw.bytes)
-            .map(|end: StreamEnd| Some(end.last_bundle_index))
+            .map(Some)
             .map_err(|_| "invalid direct R2 stream end file".into())
     }
 

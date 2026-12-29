@@ -1,150 +1,153 @@
-//! Switch a running Direct Sync driver to a newer snapshot prefix from DynamoDB (`frame_relay`).
+//! Follow the log of a database to a newer prefix.
 
 use std::fs;
 use std::io;
 
-use cloud_log_storage::{OwnedDatabase, FIRST_BUNDLE_INDEX};
+use cloud_log_storage::{CloudLogLocation, OwnedDatabase, SnapshotCursor, SnapshotPlace};
 use fold_db::storage::disk_backup::accepted::OwnStream;
 use mutation_log::NodeKey;
 
-use super::super::reader::{snapshot, Source};
+use super::super::reader::snapshot;
 use super::super::registration::Registration;
 use super::super::AdmissionError;
+use super::tail::Tail;
 use super::DevDriver;
 use crate::host::{databases, Host};
 use crate::log_sync::personal::direct_snapshot::{files, SelectedSnapshot};
 
+/// Where the last complete snapshot is.
+pub(super) fn last_snapshot(at: &CloudLogLocation) -> SnapshotPlace {
+    at.snapshot.clone().unwrap_or_else(|| SnapshotPlace {
+        prefix: at.prefix.clone(),
+        prefix_epoch: at.prefix_epoch,
+    })
+}
+
 impl DevDriver {
-    /// Query DynamoDB (`/relay/v5/cloud-log/location`) for the active prefix and, if the
-    /// database has moved to a newer `prefix_epoch`, transition local navigation, progress,
-    /// and writer registration to the new prefix.
+    /// Ask the directory where the database is now, and go there.
     ///
-    /// Returns `Ok(true)` if the driver switched to a newer prefix, `Ok(false)` if unchanged.
+    /// Returns `Ok(true)` if the driver moved, `Ok(false)` if nothing changed.
     pub(super) async fn sync_prefix(&mut self, host: &Host) -> Result<bool, AdmissionError> {
-        let loc = self.write.fetch_location(&self.database_id).await?;
-        let Some(new_prefix) = loc.prefix else {
-            return Ok(false);
-        };
-        if loc.prefix_epoch <= self.progress.prefix_epoch
-            && self.progress.prefix.as_deref() == Some(new_prefix.as_str())
-        {
-            return Ok(false);
-        }
-        if loc.prefix_epoch < self.progress.prefix_epoch {
+        let at = self.write.fetch_location(&self.database_id).await?;
+        self.move_to(host, at).await
+    }
+
+    /// Go one prefix on, or start again from the last snapshot when the logs in between are
+    /// gone.
+    pub(super) async fn move_to(
+        &mut self,
+        host: &Host,
+        at: CloudLogLocation,
+    ) -> Result<bool, AdmissionError> {
+        let here = self.progress.prefix_epoch;
+        if at.prefix_epoch < here {
             return Err(AdmissionError::text(
                 "direct R2 location rolled back to an older prefix epoch",
             ));
         }
-
-        // Switch writer and navigation cache to the new prefix.
-        self.write.set_prefix(Some(new_prefix.clone()));
-        self.navigation
-            .switch_prefix(new_prefix.clone(), loc.prefix_epoch);
-
-        let source = Source {
-            read: &self.read,
-            locator: self.write.owner_locator(),
-            prefix: Some(new_prefix.as_str()),
-            key: &self.content_key,
-            attachment_relay: &self.attachment_relay,
-        };
-        let (selected, _) = snapshot::select(&source, &self.database_id, &self.owner_verify)
-            .await
-            .map_err(AdmissionError::from)?
-            .ok_or_else(|| AdmissionError::text("direct R2 new prefix has no snapshot"))?;
-        if !self.is_local_caught_up(host, &selected).await? {
-            self.reinstall_from_snapshot(host, &new_prefix, loc.prefix_epoch, &selected)
-                .await?;
+        let last = last_snapshot(&at);
+        if self.tail.as_ref().is_some_and(|tail| !tail.is_kept(&at)) {
+            return self.start_from(host, last).await;
         }
+        if at.prefix_epoch == here {
+            if at.prefix.is_none() || at.prefix == self.progress.prefix {
+                return self.announce_missing_writer().await;
+            }
+            return self.start_from(host, last).await;
+        }
+        let next = [
+            (at.prefix, at.prefix_epoch),
+            (last.prefix.clone(), last.prefix_epoch),
+        ]
+        .into_iter()
+        .find(|(_, epoch)| here.checked_add(1) == Some(*epoch));
+        let Some((Some(prefix), epoch)) = next else {
+            return self.start_from(host, last).await;
+        };
+        if self.tail.is_some() {
+            // The log before this one comes first.
+            return Ok(false);
+        }
+        let old = self.progress.prefix.clone();
+        let source = self.source_at(old.as_deref());
+        let found = snapshot::find_roster(&source, &self.database_id, &self.owner_verify).await?;
+        let Some((roster, _)) = found else {
+            return self.start_from(host, last).await;
+        };
+        self.tail = Some(Tail::begin(
+            &self.progress,
+            roster,
+            &self.paths.cursor_file,
+        )?);
+        // Each writer goes on after what the store holds of it, in file 1.
+        self.enter(prefix, epoch, Vec::new()).await?;
+        Ok(true)
+    }
 
-        // Update durable progress to the new prefix/generation. Streams present in the
-        // snapshot start at bundle 1 after the snapshot's cursor; other writers re-seed
-        // their mutation_seq from the native store's ReplayStreamHead via `hold_position`.
-        let mut next_progress = self.progress.clone();
-        next_progress.prefix = Some(new_prefix.clone());
-        next_progress.prefix_epoch = loc.prefix_epoch;
-        next_progress.generation = new_prefix;
-        next_progress.streams = selected
-            .manifest
-            .cursors
-            .iter()
-            .map(|cursor| {
-                let mut reset = cursor.clone();
-                reset.next_bundle_index = FIRST_BUNDLE_INDEX;
-                (reset.stream.clone(), reset)
-            })
+    /// Replace the store with the snapshot at `place` and read on from there.
+    async fn start_from(
+        &mut self,
+        host: &Host,
+        place: SnapshotPlace,
+    ) -> Result<bool, AdmissionError> {
+        let prefix = place
+            .prefix
+            .ok_or_else(|| AdmissionError::text("direct R2 has no prefix to start again from"))?;
+        let source = self.source_at(Some(prefix.as_str()));
+        let (selected, _) = snapshot::select(&source, &self.database_id, &self.owner_verify)
+            .await?
+            .ok_or_else(|| AdmissionError::text("direct R2 new prefix has no snapshot"))?;
+        self.reinstall_from_snapshot(host, &prefix, place.prefix_epoch, &selected)
+            .await?;
+        if let Some(tail) = self.tail.take() {
+            tail.remove()?;
+        }
+        // The stream of this device goes on after its own store.
+        let own = self.node_writer.as_ref().map(|row| row.stream.as_str());
+        let cursors = selected.manifest.cursors.iter();
+        let cursors = cursors
+            .filter(|cursor| Some(cursor.stream.as_str()) != own)
+            .cloned()
             .collect();
-        next_progress
-            .persist(&self.paths.cursor_file)
-            .map_err(AdmissionError::from)?;
-        self.progress = next_progress;
+        self.enter(prefix, place.prefix_epoch, cursors).await?;
+        Ok(true)
+    }
 
-        // Drop stale journals sealed for the previous prefix so the next upload re-stages
-        // against the new prefix cleanly.
+    /// Go on at `prefix`. What was staged for the old one is staged again from the spool.
+    async fn enter(
+        &mut self,
+        prefix: String,
+        epoch: u64,
+        cursors: Vec<SnapshotCursor>,
+    ) -> Result<(), AdmissionError> {
         remove_if_exists(&self.paths.bundle_journal)?;
-        let reg_journal = super::super::paths::registration_for_cursor(&self.paths.cursor_file);
-        remove_if_exists(&reg_journal)?;
-
-        self.navigation
-            .refresh(&self.read, &self.content_key, &self.owner_verify, true)
-            .await
-            .map_err(AdmissionError::from)?;
-
-        self.re_register_writer(&reg_journal).await?;
+        remove_if_exists(&self.registration_journal())?;
+        let mut next = self.progress.clone();
+        next.prefix = Some(prefix.clone());
+        next.prefix_epoch = epoch;
+        next.generation.clone_from(&prefix);
+        next.streams = cursors
+            .into_iter()
+            .map(|cursor| (cursor.stream.clone(), cursor))
+            .collect();
+        next.persist(&self.paths.cursor_file)?;
+        self.progress = next;
+        self.write.set_prefix(Some(prefix.clone()));
+        self.navigation.switch_prefix(prefix, epoch);
         self.quiet.clear();
+        self.held.clear();
+        self.announce_missing_writer().await?;
         tracing::info!(
             target: "lastdbd::log_sync",
             id = self.database_id,
-            epoch = loc.prefix_epoch,
-            "direct R2 switched to rotated snapshot prefix"
+            epoch,
+            "direct R2 went on to a newer prefix"
         );
-        Ok(true)
+        Ok(())
     }
 
-    /// True when the local store has already applied every mutation in `selected.manifest.cursors`.
-    async fn is_local_caught_up(
-        &self,
-        host: &Host,
-        selected: &SelectedSnapshot,
-    ) -> Result<bool, AdmissionError> {
-        let Some(database) = host.databases.get(&self.database_id) else {
-            return Err(AdmissionError::text(
-                "direct R2 database is not open while switching prefix",
-            ));
-        };
-        let heads = database
-            .store
-            .db_ops()
-            .native_runtime()
-            .stream_head_rows()
-            .await
-            .map_err(|error| AdmissionError::text(error.to_string()))?;
-        for cursor in &selected.manifest.cursors {
-            let Some(row) = selected
-                .roster
-                .streams
-                .iter()
-                .find(|row| row.stream == cursor.stream)
-            else {
-                return Err(AdmissionError::text(
-                    "direct R2 rotated snapshot cursor missing from roster",
-                ));
-            };
-            let key = format!("{}:{}", row.signer, row.stream);
-            let local_seq = heads
-                .iter()
-                .find(|(name, _)| *name == key)
-                .map_or(0, |(_, head)| head.seq);
-            if cursor.next_mutation_seq > local_seq.saturating_add(1) {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    /// Re-stage and atomically adopt the rotated prefix's snapshot when this device was
-    /// offline across a rotation and fell behind the snapshot. Refuses if local unpushed
-    /// writes are still in the spool so no local edits are lost.
+    /// Stage and atomically adopt a snapshot when the logs this device still needed are gone.
+    /// Refuses if local unpushed writes are still in the spool so no local edits are lost.
     async fn reinstall_from_snapshot(
         &self,
         host: &Host,
@@ -294,19 +297,26 @@ impl DevDriver {
         Ok(())
     }
 
-    async fn re_register_writer(
-        &mut self,
-        reg_journal: &std::path::Path,
-    ) -> Result<(), AdmissionError> {
+    fn registration_journal(&self) -> std::path::PathBuf {
+        super::super::paths::registration_for_cursor(&self.paths.cursor_file)
+    }
+
+    /// Register the writer of this device where it is not listed yet. True if it was missing.
+    async fn announce_missing_writer(&mut self) -> Result<bool, AdmissionError> {
+        if self.navigation.current().is_none() {
+            self.navigation
+                .refresh(&self.read, &self.content_key, &self.owner_verify, true)
+                .await?;
+        }
         let Some(writer) = self.node_writer.clone() else {
-            return Ok(());
+            return Ok(false);
         };
         let roster = self
             .roster()
             .ok_or_else(|| AdmissionError::text("missing direct R2 roster on new prefix"))?
             .clone();
         if roster.streams.iter().any(|row| row.stream == writer.stream) {
-            return Ok(());
+            return Ok(false);
         }
         let request = Registration {
             database: &self.database_id,
@@ -316,17 +326,16 @@ impl DevDriver {
             progress: &self.progress,
         };
         request
-            .publish(reg_journal, &writer, &roster)
-            .await
-            .map_err(AdmissionError::from)?;
+            .publish(&self.registration_journal(), &writer, &roster)
+            .await?;
         self.navigation
             .refresh(&self.read, &self.content_key, &self.owner_verify, true)
-            .await
-            .map_err(AdmissionError::from)
+            .await?;
+        Ok(true)
     }
 }
 
-fn remove_if_exists(path: &std::path::Path) -> Result<(), AdmissionError> {
+pub(super) fn remove_if_exists(path: &std::path::Path) -> Result<(), AdmissionError> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),

@@ -181,8 +181,10 @@ pub(super) async fn one(
     let legacy_tag = hex_lower(&Sha256::digest(legacy_encoded));
     let enrolled = ready(&marker, &tag, &legacy_tag)?;
     // A restored database starts with the cursors of other writers, never with its own.
-    let restored =
-        !progress.streams.is_empty() && !progress.streams.contains_key(&writer_row.stream);
+    // It may have moved to a newer prefix before it was enrolled.
+    let moved = exists(&paths::tail_for_cursor(&paths.cursor_file))?;
+    let restored = (moved || !progress.streams.is_empty())
+        && !progress.streams.contains_key(&writer_row.stream);
     let owned = OwnedDatabase {
         database_id: id.to_owned(),
         creation_id: progress.creation_id.clone(),
@@ -223,7 +225,7 @@ pub(super) async fn one(
     if enrolled {
         driver.resume_writer(writer_row);
     } else {
-        driver.admit_writer(writer_row, restored).await?;
+        driver.admit_writer(host, writer_row, restored).await?;
         if restored {
             inventory::ensure_listed(host, read, write, &owned).await?;
         }

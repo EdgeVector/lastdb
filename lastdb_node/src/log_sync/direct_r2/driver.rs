@@ -20,6 +20,7 @@ use crate::log_sync::personal::direct_snapshot::renew::Renewals;
 mod prefix;
 mod renew;
 mod step;
+mod tail;
 
 /// Explicit owner-device DEV driver. Never selected by a network response.
 pub struct DevDriver {
@@ -40,6 +41,8 @@ pub struct DevDriver {
     held: BTreeSet<String>,
     shared: bool,
     renewals: Renewals,
+    /// What is left to read on the prefix before this one.
+    tail: Option<tail::Tail>,
 }
 
 impl DevDriver {
@@ -63,6 +66,7 @@ impl DevDriver {
             return Err("invalid direct R2 polling intervals".into());
         }
         let progress = OwnerProgress::load(&config.paths.cursor_file)?;
+        let tail = tail::Tail::load(&config.paths.cursor_file, &progress)?;
         let owner_verify = config
             .owner_verify
             .unwrap_or_else(|| config.signing_key.verifying_key());
@@ -95,6 +99,7 @@ impl DevDriver {
             held: BTreeSet::new(),
             shared: config.shared,
             renewals: Renewals::default(),
+            tail,
         })
     }
 
@@ -145,29 +150,41 @@ impl DevDriver {
     /// already included the writer that created the database.
     pub(super) async fn admit_writer(
         &mut self,
+        host: &Host,
         writer: RegisteredStream,
         restored: bool,
     ) -> Result<(), String> {
         if restored {
-            self.refresh_metadata(true).await?;
-            if self.navigation.uses_directory() {
-                check_directory(&self.navigation, &self.progress, None)?;
-            }
-            let journal = super::paths::registration_for_cursor(&self.paths.cursor_file);
-            let request = Registration {
-                database: &self.database_id,
-                write: &self.write,
-                signer: &self.signing_key,
-                key: &self.content_key,
-                progress: &self.progress,
-            };
-            let roster = self.roster().ok_or("missing direct R2 roster")?;
-            if !roster.streams.iter().any(|row| row.stream == writer.stream) {
-                request.publish(&journal, &writer, roster).await?;
+            if let Err(error) = self.announce_restored(&writer).await {
+                // The database may have moved since the restore.
+                if !self.sync_prefix(host).await? {
+                    return Err(error);
+                }
+                self.announce_restored(&writer).await?;
             }
         }
         self.resume_writer(writer);
         self.refresh_metadata(true).await
+    }
+
+    async fn announce_restored(&mut self, writer: &RegisteredStream) -> Result<(), String> {
+        self.refresh_metadata(true).await?;
+        if self.navigation.uses_directory() {
+            check_directory(&self.navigation, &self.progress, None)?;
+        }
+        let journal = super::paths::registration_for_cursor(&self.paths.cursor_file);
+        let request = Registration {
+            database: &self.database_id,
+            write: &self.write,
+            signer: &self.signing_key,
+            key: &self.content_key,
+            progress: &self.progress,
+        };
+        let roster = self.roster().ok_or("missing direct R2 roster")?;
+        if !roster.streams.iter().any(|row| row.stream == writer.stream) {
+            request.publish(&journal, writer, roster).await?;
+        }
+        Ok(())
     }
 
     pub(super) fn download_status(&self) -> (u64, bool) {
@@ -265,12 +282,17 @@ impl DevDriver {
         // An authenticated empty baseline is ordinary idle state, not a known gap.
         if let Err(error) = self.refresh_metadata(refresh).await {
             if !self.sync_prefix(host).await? {
+                // The log may have moved twice. The way to the newest prefix is free once the
+                // oldest log is read.
+                self.read_tail(host).await?;
                 return Err(super::AdmissionError::from(error));
             }
         }
         if self.shared && self.node_writer.is_none() {
             let _ = super::member_driver::promote(host, self).await?;
         }
+        // Its failure does not keep back what this device wrote.
+        let tail_read = self.read_tail(host).await;
         let roster = self
             .navigation
             .current()
@@ -299,13 +321,14 @@ impl DevDriver {
             shared: self.shared,
         };
         let now = Instant::now();
-        let quiet = &self.quiet;
+        let (quiet, tail) = (&self.quiet, &self.tail);
         let due = |id: &str| {
-            quiet
-                .get(id)
-                .is_none_or(|(last, wait)| now.duration_since(*last) >= *wait)
+            tail.as_ref().is_none_or(|tail| tail.is_done(id))
+                && quiet
+                    .get(id)
+                    .is_none_or(|(last, wait)| now.duration_since(*last) >= *wait)
         };
-        let due = match turn.run_due(host, &roster, &mut self.progress, due).await {
+        let mut due = match turn.run_due(host, &roster, &mut self.progress, due).await {
             Ok(due) => due,
             Err(error) if error.is_prefix_rotated() => {
                 if self.sync_prefix(host).await? {
@@ -318,6 +341,7 @@ impl DevDriver {
         if due.moved && self.sync_prefix(host).await? {
             return Ok(DevStep::MOVED);
         }
+        due.results.extend(tail_read?);
         match due.unsettled {
             Some(UnsettledWrite::CloneConflict) => Ok(DevStep {
                 bundles: 0,

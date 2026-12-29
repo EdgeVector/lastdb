@@ -99,6 +99,11 @@ impl NavigationCache {
         self.directory == Some(true)
     }
 
+    /// Whether the snapshot of this prefix may still be on its way.
+    pub(super) fn may_open(&self) -> bool {
+        self.prefix.is_some()
+    }
+
     pub(super) fn remaining(&self) -> Duration {
         self.fetched.map_or(Duration::ZERO, |last| {
             self.interval.saturating_sub(last.elapsed())
@@ -140,7 +145,8 @@ impl NavigationCache {
         let directory = lookup::is_directory(&registry.bytes);
         if self.directory.is_some_and(|prior| prior != directory)
             || pointer.is_some_and(|bytes| lookup::is_directory(bytes) != directory)
-            || (directory && pointer.is_none())
+            // A prefix opens before its snapshot is there.
+            || (directory && pointer.is_none() && self.prefix.is_none())
         {
             return Err("inconsistent direct R2 navigation format or missing snapshot".into());
         }

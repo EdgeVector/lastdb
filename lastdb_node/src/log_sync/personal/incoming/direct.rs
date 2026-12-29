@@ -25,7 +25,10 @@ pub(in crate::log_sync) async fn apply_direct_files(
 ) -> Result<usize, String> {
     let ends: Vec<BundleCursor> = files.iter().map(DecodedBundle::next).collect();
     let entries: Vec<_> = files.into_iter().flat_map(|file| file.entries).collect();
-    let first = entries.first().ok_or("direct R2 bundle is empty")?;
+    // The store holds every entry of these files already.
+    let Some(first) = entries.first() else {
+        return Ok(ends.len());
+    };
     let header = first.header();
     let writer = header.signer.to_hex();
     let stream = header.stream.to_hex();
