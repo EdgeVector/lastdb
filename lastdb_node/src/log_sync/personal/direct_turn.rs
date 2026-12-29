@@ -239,12 +239,14 @@ impl OwnerTurn<'_> {
         {
             return Err("direct R2 registry lost a writer with a durable cursor".into());
         }
-        let mut results = Vec::new();
-        for stream in &roster.streams {
-            if stream.stream != ctx.device_hex && !due(&stream.stream) {
-                continue;
-            }
-            match self.one_stream(&ctx, roster, progress, stream).await? {
+        let pass = self.read_peers(&ctx, roster, progress, due).await;
+        let mut results = pass.reads;
+        let own = roster
+            .streams
+            .iter()
+            .find(|row| row.stream == ctx.device_hex);
+        if let Some(stream) = own {
+            match self.publish_own(&ctx, roster, progress, stream).await? {
                 LocalStream::Outcome(state) => results.push((stream.stream.clone(), state)),
                 LocalStream::Unsettled(unsettled) => {
                     return Ok(DueTurn {
@@ -254,6 +256,10 @@ impl OwnerTurn<'_> {
                     });
                 }
             }
+        }
+        // Every other writer had its turn, and what this device wrote is on its way.
+        if let Some(error) = pass.failed {
+            return Err(error.into());
         }
         // Another owner device may have decided a proposal in entries this one still has to
         // read. Deciding it here again would write over its later edits.
@@ -277,39 +283,14 @@ impl OwnerTurn<'_> {
         })
     }
 
-    async fn one_stream(
+    /// Read the peers that are due. A failure of one does not keep the others back.
+    async fn read_peers(
         &self,
         ctx: &Ctx<'_>,
         roster: &StreamRegistry,
         progress: &mut OwnerProgress,
-        stream: &cloud_log_storage::RegisteredStream,
-    ) -> Result<LocalStream, crate::log_sync::direct_r2::AdmissionError> {
-        if stream.stream == ctx.device_hex {
-            hold_position(ctx, progress, stream, Some(self.cursor_file)).await?;
-            let cursor = reader::cursor_of(ctx, progress, stream)?;
-            let uploader = outgoing::direct::DirectUpload {
-                writer: self.write,
-                journal: self.journal,
-                owner: self.owner,
-                generation: &roster.generation,
-                read_key: self.read_key,
-                attachment_relay: self.attachment_relay,
-            };
-            return match uploader.publish_next(ctx, cursor).await? {
-                BundleWrite::Confirmed(prepared) => {
-                    record(Event::Published);
-                    let next = prepared.decoded.next();
-                    reader::save_progress(progress, Some(self.cursor_file), next)?;
-                    prepared.retire_after_commit(self.journal, next)?;
-                    Ok(LocalStream::Outcome(StreamOutcome::Advanced))
-                }
-                BundleWrite::Idle => Ok(LocalStream::Outcome(StreamOutcome::Idle)),
-                BundleWrite::Pending => Ok(LocalStream::Unsettled(UnsettledWrite::Pending)),
-                BundleWrite::CloneConflict => {
-                    Ok(LocalStream::Unsettled(UnsettledWrite::CloneConflict))
-                }
-            };
-        }
+        due: impl Fn(&str) -> bool,
+    ) -> PeerReads {
         let prefix = progress.prefix.clone();
         let source = Source {
             read: self.read,
@@ -319,11 +300,53 @@ impl OwnerTurn<'_> {
             attachment_relay: self.attachment_relay,
         };
         let journal = Some(self.cursor_file);
-        reader::read_stream(ctx, &source, &roster.generation, progress, stream, journal)
-            .await
-            .map(|read| LocalStream::Outcome(read.state))
-            .map_err(crate::log_sync::direct_r2::AdmissionError::from)
+        let pass = reader::read_pass(ctx, &source, roster, progress, journal, due).await;
+        PeerReads {
+            reads: pass
+                .reads
+                .into_iter()
+                .map(|(id, read)| (id, read.state))
+                .collect(),
+            failed: pass.failed,
+        }
     }
+
+    /// Send the next file of this device.
+    async fn publish_own(
+        &self,
+        ctx: &Ctx<'_>,
+        roster: &StreamRegistry,
+        progress: &mut OwnerProgress,
+        stream: &cloud_log_storage::RegisteredStream,
+    ) -> Result<LocalStream, crate::log_sync::direct_r2::AdmissionError> {
+        hold_position(ctx, progress, stream, Some(self.cursor_file)).await?;
+        let cursor = reader::cursor_of(ctx, progress, stream)?;
+        let uploader = outgoing::direct::DirectUpload {
+            writer: self.write,
+            journal: self.journal,
+            owner: self.owner,
+            generation: &roster.generation,
+            read_key: self.read_key,
+            attachment_relay: self.attachment_relay,
+        };
+        match uploader.publish_next(ctx, cursor).await? {
+            BundleWrite::Confirmed(prepared) => {
+                record(Event::Published);
+                let next = prepared.decoded.next();
+                reader::save_progress(progress, Some(self.cursor_file), next)?;
+                prepared.retire_after_commit(self.journal, next)?;
+                Ok(LocalStream::Outcome(StreamOutcome::Advanced))
+            }
+            BundleWrite::Idle => Ok(LocalStream::Outcome(StreamOutcome::Idle)),
+            BundleWrite::Pending => Ok(LocalStream::Unsettled(UnsettledWrite::Pending)),
+            BundleWrite::CloneConflict => Ok(LocalStream::Unsettled(UnsettledWrite::CloneConflict)),
+        }
+    }
+}
+
+struct PeerReads {
+    reads: Vec<(String, StreamOutcome)>,
+    failed: Option<String>,
 }
 
 enum LocalStream {

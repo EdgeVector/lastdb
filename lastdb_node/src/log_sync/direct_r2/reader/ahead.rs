@@ -60,6 +60,25 @@ impl<'a> Ahead<'a> {
         }
     }
 
+    /// Where the first file asked for starts.
+    pub(super) const fn start(&self) -> BundleCursor {
+        self.at
+    }
+
+    /// Wait until the first answer is here. It is kept for [`Self::next`], and nothing more is
+    /// asked for meanwhile, so no request is left waiting while other writers have their turn.
+    pub(super) async fn look(&mut self) {
+        poll_fn(|context| {
+            self.poll(context);
+            if self.ready.is_empty() {
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })
+        .await;
+    }
+
     /// The next file. `None` when the writer has no further one.
     pub(super) async fn next(&mut self) -> Answer {
         let answer = poll_fn(|context| {

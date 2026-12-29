@@ -13,6 +13,7 @@ use cloud_log_storage::{
     decode_bundle, BundleCursor, DecodedBundle, RegisteredStream, SnapshotCursor, StreamRegistry,
     FIRST_BUNDLE_INDEX,
 };
+use futures::future::join_all;
 use mutation_log::{DatabaseId, EntryId, NodeKey, StreamId};
 
 use super::metrics::{record, Event};
@@ -65,6 +66,9 @@ const READ_WAIT: Duration = Duration::from_secs(60);
 /// How long one read of a writer goes on before the other writers and the uploads of this
 /// device have their turn.
 const STRETCH: Duration = Duration::from_secs(5);
+
+/// How many writers are looked at together. Each may bring one file of up to 2 MiB.
+const WRITERS: usize = 16;
 
 /// How a [`catch_up`] ended.
 pub(in crate::log_sync) struct CaughtUp {
@@ -145,23 +149,20 @@ pub(in crate::log_sync) fn save_progress(
     Ok(())
 }
 
-/// Read and apply the next files of one writer, until its end or for about [`STRETCH`]. The next
-/// files are fetched while the ones before them are applied. A blocked file keeps its cursor.
+/// Apply the next files of one writer, until its end or for about [`STRETCH`]. The next files are
+/// fetched while the ones before them are applied. A blocked file keeps its cursor.
 ///
 /// # Errors
 /// Refuses transport and verification failures. The files before the failure stay applied.
-pub(in crate::log_sync) async fn read_stream(
+async fn read_stream(
     ctx: &Ctx<'_>,
     source: &Source<'_>,
-    generation: &str,
     progress: &mut OwnerProgress,
-    stream: &RegisteredStream,
+    mut ahead: Ahead<'_>,
     journal: Option<&Path>,
 ) -> Result<StreamRead, String> {
     let started = Instant::now();
-    hold_position(ctx, progress, stream, journal).await?;
-    let mut at = cursor_of(ctx, progress, stream)?;
-    let mut ahead = Ahead::new(*source, generation, at);
+    let mut at = ahead.start();
     let mut client = None;
     let mut read = 0;
     while started.elapsed() < STRETCH {
@@ -234,26 +235,73 @@ impl StreamRead {
     }
 }
 
-/// Read every other writer in the roster once.
+/// What one look at the writers of a database did.
+pub(in crate::log_sync) struct Pass {
+    pub reads: Vec<(String, StreamRead)>,
+    /// The first failure. It ended the read of its own writer only.
+    pub failed: Option<String>,
+}
+
+/// Read every other writer in the roster that is `due` once.
 ///
-/// # Errors
-/// Refuses transport and verification failures.
+/// Most looks find nothing new, so [`WRITERS`] of them are on the way at once. What they find is
+/// applied one writer after another.
 pub(in crate::log_sync) async fn read_pass(
     ctx: &Ctx<'_>,
     source: &Source<'_>,
     roster: &StreamRegistry,
     progress: &mut OwnerProgress,
     journal: Option<&Path>,
-) -> Result<Vec<(String, StreamRead)>, String> {
-    let mut results = Vec::new();
-    for stream in &roster.streams {
-        if stream.stream == ctx.device_hex {
-            continue;
+    due: impl Fn(&str) -> bool,
+) -> Pass {
+    let peers: Vec<&RegisteredStream> = roster
+        .streams
+        .iter()
+        .filter(|row| row.stream != ctx.device_hex && due(&row.stream))
+        .collect();
+    let mut pass = Pass {
+        reads: Vec::new(),
+        failed: None,
+    };
+    for some in peers.chunks(WRITERS) {
+        let mut looks = Vec::new();
+        for stream in some {
+            match start_look(ctx, source, roster, progress, stream, journal).await {
+                Ok(ahead) => looks.push((stream.stream.clone(), ahead)),
+                Err(error) => pass.fail(&stream.stream, error),
+            }
         }
-        let read = read_stream(ctx, source, &roster.generation, progress, stream, journal).await?;
-        results.push((stream.stream.clone(), read));
+        let waits: Vec<_> = looks.iter_mut().map(|(_, ahead)| ahead.look()).collect();
+        join_all(waits).await;
+        for (id, ahead) in looks {
+            match read_stream(ctx, source, progress, ahead, journal).await {
+                Ok(read) => pass.reads.push((id, read)),
+                Err(error) => pass.fail(&id, error),
+            }
+        }
     }
-    Ok(results)
+    pass
+}
+
+/// The files of `stream` from the next one on. Nothing is asked for yet.
+async fn start_look<'a>(
+    ctx: &Ctx<'_>,
+    source: &Source<'a>,
+    roster: &'a StreamRegistry,
+    progress: &mut OwnerProgress,
+    stream: &RegisteredStream,
+    journal: Option<&Path>,
+) -> Result<Ahead<'a>, String> {
+    hold_position(ctx, progress, stream, journal).await?;
+    let at = cursor_of(ctx, progress, stream)?;
+    Ok(Ahead::new(*source, &roster.generation, at))
+}
+
+impl Pass {
+    fn fail(&mut self, stream: &str, error: String) {
+        tracing::debug!(target: "lastdbd::log_sync", %stream, %error, "the read of a writer failed; the others go on");
+        self.failed.get_or_insert(error);
+    }
 }
 
 /// Read every writer until `until`. Files of different writers have no common order, so a
@@ -281,7 +329,8 @@ pub(in crate::log_sync) async fn catch_up(
             break;
         }
         let mut advanced = false;
-        for (stream, read) in read_pass(ctx, source, roster, progress, journal).await? {
+        let pass = read_pass(ctx, source, roster, progress, journal, |_| true).await;
+        for (stream, read) in pass.reads {
             requests += read.files.max(1);
             match read.state {
                 StreamOutcome::Idle if blocked.contains(&stream) => {
@@ -296,6 +345,13 @@ pub(in crate::log_sync) async fn catch_up(
                     blocked.insert(stream);
                 }
             }
+        }
+        if let Some(error) = pass.failed {
+            // The other writers may have brought the grant. The ordinary turns read this one again.
+            if until == Until::Read && may_read(ctx.host, &ctx.database_id, &ctx.store).await? {
+                break;
+            }
+            return Err(error);
         }
         if !advanced && (blocked.is_empty() || stalled) {
             break;
