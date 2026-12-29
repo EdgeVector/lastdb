@@ -39,17 +39,42 @@ def run(cmd: list[str], *, env: dict[str, str] | None = None, check: bool = True
     return res.stdout.strip()
 
 
+def cascade_pat() -> str:
+    """Return CASCADE_GIT_TOKEN (secrets.GH_PAT). Fail clearly when missing."""
+    token = os.environ.get("CASCADE_GIT_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError(
+            "CASCADE_GIT_TOKEN (secrets.GH_PAT) is required to push the cascade branch "
+            "and to create or update its pull request; github.token cannot create PRs here."
+        )
+    if any(char.isspace() for char in token):
+        raise RuntimeError("CASCADE_GIT_TOKEN must not contain whitespace")
+    return token
+
+
 def git_push_env() -> dict[str, str]:
+    """Authenticate Git smart HTTP with CASCADE_GIT_TOKEN only (no github.token fallback)."""
+    token = cascade_pat()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG")}
-    token = os.environ.get("CASCADE_GIT_TOKEN") or os.environ.get("GH_TOKEN") or ""
-    if token:
-        cred = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-        env.update({
-            "GIT_CONFIG_COUNT": "1",
-            "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
-            "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {cred}",
-            "GIT_TERMINAL_PROMPT": "0",
-        })
+    cred = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    env.update({
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+        "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {cred}",
+        "GIT_TERMINAL_PROMPT": "0",
+    })
+    return env
+
+
+def pr_env() -> dict[str, str]:
+    """Child env carrying CASCADE_GIT_TOKEN as GH_TOKEN for PR create/edit/merge.
+
+    Matches scripts/release/stable_tap.py `_tap_pr_env` (TAP_PR_TOKEN → GH_TOKEN):
+    a PAT-authored PR triggers pull_request checks without an amend/force-push.
+    """
+    token = cascade_pat()
+    env = {key: value for key, value in os.environ.items() if key != "GITHUB_TOKEN"}
+    env["GH_TOKEN"] = token
     return env
 
 
@@ -75,6 +100,22 @@ def latest_swift_tag() -> str | None:
 def bump_patch(version: str) -> str:
     major, minor, patch = (int(x) for x in version.strip().split("."))
     return f"{major}.{minor}.{patch + 1}"
+
+
+def arm_auto_merge(url: str, env: dict[str, str]) -> None:
+    """Arm squash auto-merge; print failures without failing the run after the PR exists."""
+    res = subprocess.run(
+        ["gh", "pr", "merge", url, "--auto", "--squash"],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if res.returncode == 0:
+        print(f"Armed auto-merge on {url}")
+        return
+    detail = (res.stderr or res.stdout or "").strip() or "(no output)"
+    print(f"gh pr merge --auto failed (exit {res.returncode}): {detail}")
 
 
 def main() -> int:
@@ -104,6 +145,10 @@ def main() -> int:
         print("DRY_RUN=true: skipping commit, push, and PR.")
         return 0
 
+    # Require the PAT before mutating so a missing secret fails before a branch push.
+    push_env = git_push_env()
+    gh_pr = pr_env()
+
     run(["git", "checkout", "-B", BRANCH, "origin/main"])
     pkg = Path("Package.swift").read_text(encoding="utf-8")
     old_line, new_line = f'let version = "{current}"', f'let version = "{next_ver}"'
@@ -116,9 +161,12 @@ def main() -> int:
     run(["git", "config", "user.email", "187236420+edgevector-bot@users.noreply.github.com"])
     run(["git", "add", "Package.swift", "swift/VERSION"])
     run(["git", "commit", "-m", f"Release Swift SDK {next_ver}"])
-    run(["git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{BRANCH}"], env=git_push_env())
+    # Force-with-lease recovers when cascade/swift-sdk-bump already exists with no open PR.
+    run(["git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{BRANCH}"], env=push_env)
 
-    existing = json.loads(run(["gh", "pr", "list", "-R", REPO, "--head", BRANCH, "--state", "open", "--json", "number,url"]))
+    existing = json.loads(
+        run(["gh", "pr", "list", "-R", REPO, "--head", BRANCH, "--state", "open", "--json", "number,url"], env=gh_pr)
+    )
     body = (
         f"Automated daily cascade from verified nightly `{target_sha[:12]}`.\n\n"
         f"Bumps `swift/VERSION` and `Package.swift` from `{current}` to `{next_ver}` so merging "
@@ -126,16 +174,19 @@ def main() -> int:
     )
     if existing:
         url = existing[0]["url"]
-        run(["gh", "pr", "edit", str(existing[0]["number"]), "-R", REPO, "--title", f"Release Swift SDK {next_ver}", "--body", body])
+        run(
+            ["gh", "pr", "edit", str(existing[0]["number"]), "-R", REPO, "--title", f"Release Swift SDK {next_ver}", "--body", body],
+            env=gh_pr,
+        )
         print(f"Updated existing PR: {url}")
     else:
-        url = run(["gh", "pr", "create", "-R", REPO, "--head", BRANCH, "--base", "main",
-                   "--title", f"Release Swift SDK {next_ver}", "--body", body])
+        url = run(
+            ["gh", "pr", "create", "-R", REPO, "--head", BRANCH, "--base", "main",
+             "--title", f"Release Swift SDK {next_ver}", "--body", body],
+            env=gh_pr,
+        )
         print(f"Created PR: {url}")
-        # Push a synchronize event via Git smart HTTP so pull_request checks run when created by GITHUB_TOKEN.
-        run(["git", "commit", "--amend", "--no-edit"])
-        run(["git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{BRANCH}"], env=git_push_env())
-    run(["gh", "pr", "merge", url, "--auto", "--squash"], check=False)
+    arm_auto_merge(url, gh_pr)
     return 0
 
 
