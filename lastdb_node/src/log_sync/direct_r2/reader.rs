@@ -235,6 +235,8 @@ impl StreamRead {
 /// What one look at the writers of a database did.
 pub(in crate::log_sync) struct Pass {
     pub reads: Vec<(String, StreamRead)>,
+    /// The files of a writer were removed here. The directory says where the database is now.
+    pub moved: bool,
     /// The first failure. It ended the read of its own writer only.
     pub failed: Option<String>,
 }
@@ -258,6 +260,7 @@ pub(in crate::log_sync) async fn read_pass(
         .collect();
     let mut pass = Pass {
         reads: Vec::new(),
+        moved: false,
         failed: None,
     };
     for some in peers.chunks(WRITERS) {
@@ -271,6 +274,7 @@ pub(in crate::log_sync) async fn read_pass(
         let waits: Vec<_> = looks.iter_mut().map(|(_, ahead)| ahead.look()).collect();
         join_all(waits).await;
         for (id, ahead) in looks {
+            pass.moved |= ahead.moved();
             match read_stream(ctx, source, progress, ahead, journal).await {
                 Ok(read) => pass.reads.push((id, read)),
                 Err(error) => pass.fail(&id, error),

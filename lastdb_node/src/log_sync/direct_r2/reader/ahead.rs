@@ -3,14 +3,17 @@
 //! The name of a file is its number, so no request needs the answer to another. The number of
 //! requests on the way starts at one and grows with each file found: a live device that finds
 //! nothing new sends one request, and a device that is far behind soon has many on the way.
+//!
+//! The first request is for the end file of the writer. It says how far to read, so a device
+//! that holds everything asks for no log file. A writer without one is read to the first miss.
 
 use std::collections::VecDeque;
 use std::future::{poll_fn, Future};
 use std::pin::pin;
 use std::task::{Context, Poll};
 
-use cloud_log_storage::{BundleCursor, BundleIndex};
-use futures::future::BoxFuture;
+use cloud_log_storage::{BundleCursor, BundleIndex, ObjectKey, FIRST_BUNDLE_INDEX};
+use futures::future::{ready, BoxFuture};
 use futures::stream::FuturesOrdered;
 use futures::{FutureExt, StreamExt};
 
@@ -36,6 +39,10 @@ pub(super) struct Ahead<'a> {
     generation: &'a str,
     at: BundleCursor,
     next: Option<BundleIndex>,
+    /// The last file the end file names.
+    last: Option<BundleIndex>,
+    /// This node read files of the writer here, and its end file is gone.
+    moved: bool,
     running: FuturesOrdered<BoxFuture<'a, Asked>>,
     ready: VecDeque<Answer>,
     /// How many files may be on the way or waiting.
@@ -56,6 +63,8 @@ impl<'a> Ahead<'a> {
             generation,
             at,
             next: Some(at.next_bundle_index),
+            last: None,
+            moved: false,
             running: FuturesOrdered::new(),
             ready: VecDeque::new(),
             window: 1,
@@ -70,9 +79,29 @@ impl<'a> Ahead<'a> {
         self.at
     }
 
-    /// Ask for the first file and wait for the answer. It is kept for [`Self::next`]. Nothing is
-    /// on the way afterwards, so no request waits while other writers have their turn.
+    /// Whether the files of the writer were removed here, as a rotation of the prefix does.
+    pub(super) const fn moved(&self) -> bool {
+        self.moved
+    }
+
+    /// Ask for the end file.
+    async fn find_end(&mut self) -> Result<(), String> {
+        let first = self.at.next_bundle_index;
+        self.last = self.source.read.stream_end(&self.object(first)?).await?;
+        // A writer that sent nothing yet has no end file either.
+        self.moved = self.last.is_none() && first != FIRST_BUNDLE_INDEX;
+        Ok(())
+    }
+
+    /// Ask for the end file and, when it names a further one, for the first file, and wait for
+    /// the answers. The file is kept for [`Self::next`]. Nothing is on the way afterwards, so no
+    /// request waits while other writers have their turn.
     pub(super) async fn look(&mut self) {
+        if let Err(error) = self.find_end().await {
+            self.next = None;
+            self.ready.push_back(Err(error));
+            return;
+        }
         self.looking = true;
         poll_fn(|context| {
             self.poll(context);
@@ -117,7 +146,8 @@ impl<'a> Ahead<'a> {
 
     fn found(&mut self, answer: Answer) -> Answer {
         if let Ok(Some(file)) = &answer {
-            self.window += 1;
+            // With a known end there is no miss to run into.
+            self.window = self.last.map_or(self.window + 1, |_| FILES);
             self.make_room(file.bytes.len());
         }
         answer
@@ -173,17 +203,24 @@ impl<'a> Ahead<'a> {
         }
     }
 
-    fn fetch(&self, index: BundleIndex) -> BoxFuture<'a, Asked> {
-        let object = crate::log_sync::direct_r2::paths::bundle_key(
+    fn object(&self, index: BundleIndex) -> Result<ObjectKey, String> {
+        crate::log_sync::direct_r2::paths::bundle_key(
             self.source.locator,
             &self.at.database.to_hex(),
             self.generation,
             &self.at.stream.to_hex(),
             index,
             self.source.prefix,
-        );
-        let Source { read, key, .. } = self.source;
+        )
+    }
+
+    fn fetch(&self, index: BundleIndex) -> BoxFuture<'a, Asked> {
         let limit = self.limit;
+        if self.last.is_some_and(|last| index.get() > last.get()) {
+            return ready((index, limit, Ok(LogFile::Missing))).boxed();
+        }
+        let object = self.object(index);
+        let Source { read, key, .. } = self.source;
         async move {
             let file = match object {
                 Ok(object) => read.open_file(&object, key, limit).await,

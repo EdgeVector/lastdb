@@ -61,14 +61,14 @@ def object_kind(path):
         tail = parts[4:]
     elif len(parts) >= 7 and parts[:3] == ["r2-sync", "v1", "o"] and parts[4] == "d":
         tail = parts[6:]
-        if len(tail) == 5 and tail[0] == "g":
+        if len(tail) in (4, 5) and tail[0] == "g":
             tail = tail[2:]
     else:
         return None
     if len(tail) == 1 and tail[0] in ("latest", "streams", "grants"):
         return tail[0]
-    if len(tail) == 2 and tail[0] == "facts":
-        return "facts"
+    if len(tail) == 2 and tail[0] in ("facts", "end"):
+        return {"facts": "facts", "end": "stream_end"}[tail[0]]
     if len(tail) == 3 and tail[0] == "snapshot":
         return {"manifests": "snapshot_manifest", "files": "snapshot_file"}.get(tail[1])
     return "bundle" if len(tail) == 3 and tail[0] == "published" else None

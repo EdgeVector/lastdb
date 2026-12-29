@@ -378,6 +378,8 @@ def prove_prefix_rotation_and_revocation(proof):
         proof.write(owner, db, "post-rotation", "visible-only-on-new-prefix")
         converge((owner, member), db, proof.expected[db])
         wait("member prefix switch", lambda: member.progress_info(db).get("prefix") == new_prefix, (owner, member))
+        ends = wait("member read of a stream end file on the new prefix",
+                    lambda: member.reads(proof.locator, db, ("stream_end",)), (owner, member))
     finally:
         if restored.node.process is None:
             restored.start()
@@ -393,4 +395,5 @@ def prove_prefix_rotation_and_revocation(proof):
          "active_member_followed": member.progress_info(db).get("prefix") == new_prefix,
          "offline_owner_caught_up": restored.progress_info(db).get("prefix") == new_prefix,
          "expired_member_cut_off": revoked.row("post-rotation", db) is None},
-        direct_r2_read_verified=True, prefix_epoch_before=old_epoch, prefix_epoch_after=new_epoch, database=db)
+        direct_r2_read_verified=True, prefix_epoch_before=old_epoch, prefix_epoch_after=new_epoch,
+        stream_end_reads=len(ends), database=db)

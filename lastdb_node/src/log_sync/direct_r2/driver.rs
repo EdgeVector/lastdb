@@ -282,12 +282,7 @@ impl DevDriver {
                 super::grant_publish::settle_pending(host, &self.database_id, &self.write).await
             {
                 if error.is_prefix_rotated() && self.sync_prefix(host).await? {
-                    return Ok(DevStep {
-                        bundles: 0,
-                        blocked: 0,
-                        wait: Duration::ZERO,
-                        clone_conflict: false,
-                    });
+                    return Ok(DevStep::MOVED);
                 }
                 return Err(error);
             }
@@ -314,17 +309,15 @@ impl DevDriver {
             Ok(due) => due,
             Err(error) if error.is_prefix_rotated() => {
                 if self.sync_prefix(host).await? {
-                    return Ok(DevStep {
-                        bundles: 0,
-                        blocked: 0,
-                        wait: Duration::ZERO,
-                        clone_conflict: false,
-                    });
+                    return Ok(DevStep::MOVED);
                 }
                 return Err(error);
             }
             Err(error) => return Err(error),
         };
+        if due.moved && self.sync_prefix(host).await? {
+            return Ok(DevStep::MOVED);
+        }
         match due.unsettled {
             Some(UnsettledWrite::CloneConflict) => Ok(DevStep {
                 bundles: 0,
