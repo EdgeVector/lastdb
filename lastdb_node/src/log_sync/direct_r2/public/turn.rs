@@ -64,14 +64,25 @@ pub(in crate::log_sync) async fn step(
     // Catch up first so an expired local grant can pick up a renewal, then
     // require the resulting book before treating the turn as authorized.
     let source = link.source(&read);
-    let results =
-        reader::read_pass(&ctx, &source, &roster, &mut progress, Some(&cursor_file)).await?;
-    let mut received = results
+    let pass = reader::read_pass(
+        &ctx,
+        &source,
+        &roster,
+        &mut progress,
+        Some(&cursor_file),
+        |_| true,
+    )
+    .await;
+    let mut received = pass
+        .reads
         .iter()
         .any(|(_, read)| read.state == StreamOutcome::Advanced);
     if require_public_read(&ctx.store).await.is_err() {
         catch_up_until_public(&ctx, &link, &read, &mut progress, &cursor_file).await?;
         received = true;
+    }
+    if let Some(error) = pass.failed {
+        return Err(error);
     }
     Ok(TurnResult {
         outcome: TurnOutcome {

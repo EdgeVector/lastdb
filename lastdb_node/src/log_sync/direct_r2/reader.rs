@@ -342,10 +342,6 @@ pub(in crate::log_sync) async fn catch_up(
             }
         }
         if let Some(error) = pass.failed {
-            // The other writers may have brought the grant. The ordinary turns read this one again.
-            if until == Until::Read && may_read(ctx.host, &ctx.database_id, &ctx.store).await? {
-                break;
-            }
             return Err(error);
         }
         if !advanced && (blocked.is_empty() || stalled) {
