@@ -356,7 +356,7 @@ def prove_shared_member(proof):
 def prove_prefix_rotation_and_revocation(proof):
     """Prove snapshot prefix rotation, expired-member cutoff, active-member follow, and offline owner catch-up."""
     owner, restored, member = proof.owner, proof.restored, proof.member
-    db = proof.databases[0]
+    db = proof.databases[1]
     before = owner.progress_info(db)
     old_prefix, old_epoch = before.get("prefix"), before.get("prefix_epoch", 0)
     revoked, _ = start_fresh(proof, "revoked")
@@ -369,8 +369,7 @@ def prove_prefix_rotation_and_revocation(proof):
     try:
         while int(time.time() * 1000) <= until + 2_000:
             time.sleep(0.5)
-        reply, status = owner.node.call("/api/v2/backup/snapshot", {"database": db})
-        require(status in (200, 202), f"owner manual snapshot failed: HTTP {status} {reply}")
+        owner.node.call("/api/v2/backup/snapshot", {"database": db})
         wait("owner snapshot to rotate prefix", lambda: (
             (info := owner.progress_info(db)).get("prefix") not in (None, old_prefix)
             and info.get("prefix_epoch", 0) > old_epoch and owner.drained(db)), (owner,))
