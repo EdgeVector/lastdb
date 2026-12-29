@@ -57,19 +57,21 @@ def object_kind(path):
     parts = path.split("/")
     if len(parts) == 5 and parts[:3] == ["r2-sync", "v1", "o"] and parts[4] == "inventory":
         return "inventory"
-    if len(parts) < 7 or parts[:3] != ["r2-sync", "v1", "o"] or parts[4] != "d":
+    if len(parts) >= 5 and parts[:3] == ["r2-sync", "v1", "p"]:
+        tail = parts[4:]
+    elif len(parts) >= 7 and parts[:3] == ["r2-sync", "v1", "o"] and parts[4] == "d":
+        tail = parts[6:]
+        if len(tail) == 5 and tail[0] == "g":
+            tail = tail[2:]
+    else:
         return None
-    tail = parts[6:]
     if len(tail) == 1 and tail[0] in ("latest", "streams", "grants"):
         return tail[0]
     if len(tail) == 2 and tail[0] == "facts":
         return "facts"
-    if len(tail) == 5 and tail[0] == "g":
-        # Every file of a writer ends in <stream>/<file index>.
-        if tail[2] == "snapshot":
-            return {"manifests": "snapshot_manifest", "files": "snapshot_file"}.get(tail[3])
-        return {"published": "bundle"}.get(tail[2])
-    return None
+    if len(tail) == 3 and tail[0] == "snapshot":
+        return {"manifests": "snapshot_manifest", "files": "snapshot_file"}.get(tail[1])
+    return "bundle" if len(tail) == 3 and tail[0] == "published" else None
 
 
 def wait(what, probe, nodes=(), seconds=WAIT_SECONDS):
@@ -233,9 +235,16 @@ class DirectHome:
                     and row["spool_acked"] >= row["spool_head"]
                     and not row.get("requires_recovery"))
 
+    def progress_info(self, database):
+        path = self.journal(database, "progress")
+        if not path.is_file():
+            return {}
+        return json.loads(path.read_text())
+
     def transfers(self, method=None, owner=None, database=None, kinds=None, since=0):
         rows = json_lines(self.trace)[since:]
         found = []
+        db_prefix = self.progress_info(database).get("prefix") if database is not None else None
         for row in rows:
             path = row.get("object")
             kind = object_kind(path)
@@ -244,13 +253,16 @@ class DirectHome:
             if owner is not None:
                 digest = hashlib.sha256(owner.encode()).hexdigest()
                 traced = f"r2-sync/v1/o/{digest}/"
-                prefix = traced
-                if database is not None:
-                    prefix += f"d/{database}/"
-                if not isinstance(path, str) or not path.startswith(prefix):
+                legacy = traced + (f"d/{database}/" if database is not None else "")
+                if isinstance(path, str) and path.startswith(legacy):
+                    row = {**row, "object": f"r2-sync/v1/o/{owner}/" + path[len(traced):]}
+                elif db_prefix and isinstance(path, str):
+                    p_traced = f"r2-sync/v1/p/{hashlib.sha256(db_prefix.encode()).hexdigest()}/"
+                    if not path.startswith(p_traced):
+                        continue
+                    row = {**row, "object": f"r2-sync/v1/p/{db_prefix}/" + path[len(p_traced):]}
+                else:
                     continue
-                # Restore the locator only in memory for the independent read check.
-                row = {**row, "object": f"r2-sync/v1/o/{owner}/" + path[len(traced):]}
             if kinds is not None and kind not in kinds:
                 continue
             found.append(row)

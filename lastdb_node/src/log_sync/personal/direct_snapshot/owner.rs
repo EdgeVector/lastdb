@@ -10,8 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cloud_log_storage::{
-    directory::AnnouncementKind, LatestSnapshot, ObjectKey, OwnedDatabase, RegisteredStream,
-    StreamRegistry,
+    directory::AnnouncementKind, LatestSnapshot, OwnedDatabase, RegisteredStream, StreamRegistry,
 };
 use relay_protocol::MANIFEST_LIMIT;
 use serde::{Deserialize, Serialize};
@@ -192,6 +191,18 @@ impl First<'_> {
                 self.show(SnapshotState::Blocked, FAILED);
             })?
         };
+        if let Some(prefix) = self.progress.prefix.as_deref() {
+            if let Err(error) = self.write.activate_prefix(self.id, 0, prefix).await {
+                let loc = self
+                    .write
+                    .fetch_location(self.id)
+                    .await
+                    .map_err(|_| String::from(error))?;
+                if loc.prefix.as_deref() != Some(prefix) || loc.prefix_epoch == 0 {
+                    return Err("the first direct R2 snapshot prefix could not be activated".into());
+                }
+            }
+        }
         record_selected(
             self.host,
             self.id,
@@ -199,18 +210,20 @@ impl First<'_> {
             Some(self.writer.stream.as_str()),
             &selected,
         );
-        OwnerProgress::from_manifest(&selected.manifest)
+        let mut progress = OwnerProgress::from_manifest(&selected.manifest)?;
+        progress.prefix.clone_from(&self.progress.prefix);
+        progress.prefix_epoch = self.progress.prefix_epoch;
+        Ok(progress)
     }
 
     /// Send the snapshot, or the kept announcement of it, until the storage shows it.
     async fn announce(&self) -> Result<SelectedSnapshot, String> {
+        let write = self.write.with_prefix(self.progress.prefix.clone());
         match kept(self.journal)? {
             Some(sent) => {
-                self.write
-                    .publish_fact(self.id, sent.kind, &sent.fact)
-                    .await?;
+                write.publish_fact(self.id, sent.kind, &sent.fact).await?;
             }
-            None => self.send().await?,
+            None => self.send(&write).await?,
         }
         self.published()
             .await?
@@ -238,6 +251,7 @@ impl First<'_> {
             creation_id: self.progress.creation_id.clone(),
         };
         let selected = SnapshotScope::from_seed(&seed)
+            .with_prefix(self.progress.prefix.clone())
             .select(self.read, &owned, None)
             .await?;
         if selected
@@ -250,11 +264,15 @@ impl First<'_> {
     }
 
     /// Register this writer, unless another publication of the database got there.
-    async fn register(&self) -> Result<(), String> {
+    async fn register(&self, write: &DirectWriter) -> Result<(), String> {
         let seed = Zeroizing::new(self.host.keypair.secret_key_bytes());
-        let scope = SnapshotScope::from_seed(&seed);
+        let scope = SnapshotScope::from_seed(&seed).with_prefix(self.progress.prefix.clone());
         let key = db_key(&seed, self.id)?;
-        let path = ObjectKey::streams(&scope.locator, self.id)?;
+        let path = crate::log_sync::direct_r2::paths::streams_key(
+            &scope.locator,
+            self.id,
+            self.progress.prefix.as_deref(),
+        )?;
         let listed = match self.read.get(&path, MANIFEST_LIMIT as usize).await? {
             Fetch::Found(raw) => {
                 let owner = scope.signer.verifying_key();
@@ -270,7 +288,7 @@ impl First<'_> {
         }
         let registration = Registration {
             database: self.id,
-            write: self.write,
+            write,
             signer: &scope.signer,
             key: &key,
             progress: self.progress,
@@ -290,11 +308,11 @@ impl First<'_> {
     }
 
     /// Cut the database and send it. One snapshot of the process goes up at a time.
-    async fn send(&self) -> Result<(), String> {
+    async fn send(&self, write: &DirectWriter) -> Result<(), String> {
         let _one = ONE
             .try_acquire()
             .map_err(|_| "another direct R2 snapshot is going up")?;
-        self.register().await?;
+        self.register(write).await?;
         let roster = self.roster();
         for _ in 0..TRIES {
             let (taken_at_ms, started) = (now_ms(), Instant::now());
@@ -309,7 +327,7 @@ impl First<'_> {
             let job = Job {
                 ctx: &ctx,
                 read: self.read,
-                write: self.write,
+                write,
                 relay: self.relay,
                 last: None,
                 first: Some(self.journal),

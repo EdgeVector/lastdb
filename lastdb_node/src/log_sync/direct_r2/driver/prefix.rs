@@ -3,13 +3,15 @@
 use std::fs;
 use std::io;
 
-use cloud_log_storage::FIRST_BUNDLE_INDEX;
+use cloud_log_storage::{OwnedDatabase, FIRST_BUNDLE_INDEX};
+use mutation_log::NodeKey;
 
 use super::super::reader::{snapshot, Source};
 use super::super::registration::Registration;
 use super::super::AdmissionError;
 use super::DevDriver;
-use crate::host::Host;
+use crate::host::{databases, Host};
+use crate::log_sync::personal::direct_snapshot::{files, SelectedSnapshot};
 
 impl DevDriver {
     /// Query DynamoDB (`/relay/v5/cloud-log/location`) for the active prefix and, if the
@@ -49,7 +51,10 @@ impl DevDriver {
             .await
             .map_err(AdmissionError::from)?
             .ok_or_else(|| AdmissionError::text("direct R2 new prefix has no snapshot"))?;
-        self.verify_local_caught_up(host, &selected).await?;
+        if !self.is_local_caught_up(host, &selected).await? {
+            self.reinstall_from_snapshot(host, &new_prefix, loc.prefix_epoch, &selected)
+                .await?;
+        }
 
         // Update durable progress to the new prefix/generation. Streams present in the
         // snapshot start at bundle 1 after the snapshot's cursor; other writers re-seed
@@ -95,12 +100,12 @@ impl DevDriver {
         Ok(true)
     }
 
-    /// Refuse to advance cursors past mutations this device has never applied locally.
-    async fn verify_local_caught_up(
+    /// True when the local store has already applied every mutation in `selected.manifest.cursors`.
+    async fn is_local_caught_up(
         &self,
         host: &Host,
-        selected: &crate::log_sync::personal::direct_snapshot::SelectedSnapshot,
-    ) -> Result<(), AdmissionError> {
+        selected: &SelectedSnapshot,
+    ) -> Result<bool, AdmissionError> {
         let Some(database) = host.databases.get(&self.database_id) else {
             return Err(AdmissionError::text(
                 "direct R2 database is not open while switching prefix",
@@ -130,11 +135,111 @@ impl DevDriver {
                 .find(|(name, _)| *name == key)
                 .map_or(0, |(_, head)| head.seq);
             if cursor.next_mutation_seq > local_seq.saturating_add(1) {
-                return Err(AdmissionError::text(
-                    "direct R2 rotated snapshot is ahead of local store; re-sync from snapshot required",
-                ));
+                return Ok(false);
             }
         }
+        Ok(true)
+    }
+
+    /// Re-stage and atomically adopt the rotated prefix's snapshot when this device was
+    /// offline across a rotation and fell behind the snapshot. Refuses if local unpushed
+    /// writes are still in the spool so no local edits are lost.
+    async fn reinstall_from_snapshot(
+        &self,
+        host: &Host,
+        new_prefix: &str,
+        prefix_epoch: u64,
+        selected: &SelectedSnapshot,
+    ) -> Result<(), AdmissionError> {
+        let id = self.database_id.as_str();
+        let Some(database) = host.databases.get(id) else {
+            return Err(AdmissionError::text(
+                "direct R2 database is not open while catching up from rotated snapshot",
+            ));
+        };
+        let status = database.store.db_ops().native_runtime().accepted_status();
+        if status.head > status.acked {
+            return Err(AdmissionError::text(
+                "direct R2 rotated snapshot is ahead of local store with unpushed local writes",
+            ));
+        }
+        let row = host
+            .owned
+            .row_of(id)
+            .ok_or_else(|| AdmissionError::text("direct R2 database missing from registry"))?;
+        let entry = databases::Entry::of_registry(
+            &host.home,
+            &row,
+            id == host.owned.default_id(),
+            true,
+            false,
+        )
+        .map_err(AdmissionError::from)?;
+        let staging = entry
+            .folder
+            .with_file_name(format!("{}.prefix-stage-{prefix_epoch}", id));
+        let _ = fs::remove_dir_all(&staging);
+        let owned_db = OwnedDatabase {
+            database_id: id.to_owned(),
+            creation_id: selected.latest.creation_id.clone(),
+        };
+        files::stage_with_key_at(
+            &self.read,
+            self.write.owner_locator(),
+            Some(new_prefix),
+            &self.content_key,
+            &owned_db,
+            selected,
+            &staging,
+        )
+        .await
+        .map_err(AdmissionError::from)?;
+
+        let backup = entry
+            .folder
+            .with_file_name(format!("{}.prefix-old-{prefix_epoch}", id));
+        let _ = fs::remove_dir_all(&backup);
+        host.databases.hold(id);
+        let evicted = host.databases.evict_held(
+            id,
+            "catching up from rotated Direct Sync snapshot".to_owned(),
+        );
+        if let Some(old) = evicted {
+            let _ = old.store.shutdown().await;
+        }
+        let swapped = swap_store_dirs(&entry.folder, &staging, &backup);
+        let installed = match swapped {
+            Ok(()) => Box::pin(host.install_restored(entry.clone())).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = installed {
+            let _ = restore_backup_dir(&entry.folder, &backup);
+            let _ = fs::remove_dir_all(&staging);
+            let _ = Box::pin(host.install_restored(entry)).await;
+            host.databases.release(id);
+            return Err(AdmissionError::from(error));
+        }
+        let _ = fs::remove_dir_all(&backup);
+        let new_db = host
+            .databases
+            .get(id)
+            .ok_or_else(|| AdmissionError::text("reinstalled direct R2 store is not open"))?;
+        let owner_node = NodeKey::from_bytes(self.owner_verify.to_bytes());
+        let creation = snapshot::adopt(&new_db.store, id, owner_node, selected)
+            .await
+            .map_err(AdmissionError::from)?;
+        if let Some(author) = crate::database_author::of(&host.home, id) {
+            author
+                .bind_creation_entry(&creation)
+                .map_err(AdmissionError::from)?;
+        }
+        host.databases.release(id);
+        tracing::info!(
+            target: "lastdbd::log_sync",
+            id,
+            epoch = prefix_epoch,
+            "direct R2 caught up offline device from rotated snapshot"
+        );
         Ok(())
     }
 
@@ -178,4 +283,26 @@ fn remove_if_exists(path: &std::path::Path) -> Result<(), AdmissionError> {
             "cannot clear stale direct R2 journal after prefix rotation",
         )),
     }
+}
+
+fn swap_store_dirs(
+    live: &std::path::Path,
+    staging: &std::path::Path,
+    backup: &std::path::Path,
+) -> Result<(), String> {
+    if live.exists() {
+        fs::rename(live, backup).map_err(|_| "cannot move existing store aside for snapshot")?;
+    }
+    if let Err(_) = fs::rename(staging, live) {
+        let _ = restore_backup_dir(live, backup);
+        return Err("cannot install staged rotated snapshot".into());
+    }
+    Ok(())
+}
+
+fn restore_backup_dir(live: &std::path::Path, backup: &std::path::Path) -> io::Result<()> {
+    if !live.exists() && backup.exists() {
+        fs::rename(backup, live)?;
+    }
+    Ok(())
 }

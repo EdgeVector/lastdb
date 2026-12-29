@@ -86,11 +86,12 @@ fn progress(
     if !can_start || exists(&paths.bundle_journal)? || exists(&paths.metadata_journal)? {
         return Err("direct R2 progress missing for an existing home".into());
     }
+    let generation = hex_lower(&rand::random::<[u8; 32]>());
     let first = OwnerProgress {
         creation_id,
-        generation: hex_lower(&rand::random::<[u8; 32]>()),
-        prefix: None,
-        prefix_epoch: 0,
+        prefix: Some(generation.clone()),
+        prefix_epoch: 1,
+        generation,
         streams: std::collections::BTreeMap::new(),
     };
     first.persist(&paths.cursor_file)?;
