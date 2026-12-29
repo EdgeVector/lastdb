@@ -15,9 +15,10 @@ on:
         type: boolean
         default: false
 
+# Branch push and PR create/edit/merge use secrets.GH_PAT (CASCADE_GIT_TOKEN).
+# github.token is only for read-only release lookups.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: swift-sdk-cascade
