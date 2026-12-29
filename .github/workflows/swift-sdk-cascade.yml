@@ -1,0 +1,45 @@
+name: Swift SDK cascade
+
+# Checks daily (after nightly-release.yml) whether Swift SDK inputs changed since
+# the last published swift-v* release. When they have, opens or updates a single
+# PR (`cascade/swift-sdk-bump`) bumping swift/VERSION + Package.swift with auto-merge.
+# Merging that PR triggers swift-sdk-release.yml to publish LastDBFFI.xcframework.
+
+on:
+  schedule:
+    - cron: "45 8 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Check whether a Swift SDK bump is needed without opening a PR"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: swift-sdk-cascade
+  cancel-in-progress: false
+
+jobs:
+  cascade:
+    name: Check and open Swift SDK bump PR
+    if: github.repository == 'EdgeVector/lastdb' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check Swift SDK inputs and open/update bump PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CASCADE_GIT_TOKEN: ${{ secrets.GH_PAT }}
+          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+        run: python3 scripts/release/swift_sdk_cascade.py
