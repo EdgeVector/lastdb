@@ -95,10 +95,15 @@ fn origin(url: &Url) -> String {
     url.origin().ascii_serialization()
 }
 
-/// The owner locator is part of the read capability, so the trace keeps only its digest.
+/// The owner locator or per-snapshot prefix is part of the read capability, so the trace keeps
+/// only its digest.
 fn redacted_object(object: &ObjectKey) -> Option<String> {
     let mut parts: Vec<String> = object.as_str().split('/').map(str::to_owned).collect();
-    if parts.len() < 5 || parts[0] != "r2-sync" || parts[1] != "v1" || parts[2] != "o" {
+    if parts.len() < 5
+        || parts[0] != "r2-sync"
+        || parts[1] != "v1"
+        || !matches!(parts[2].as_str(), "o" | "p")
+    {
         return None;
     }
     parts[3] = app_identity_crypto::hex_lower(&Sha256::digest(parts[3].as_bytes()));
@@ -129,7 +134,7 @@ pub(in crate::log_sync::direct_r2) fn put(begin: &WriteBegin, url: &Url, success
     record(|| {
         let object = begin
             .target
-            .key(&begin.owner_locator)
+            .key_at(&begin.owner_locator, begin.prefix.as_deref())
             .ok()
             .and_then(|key| redacted_object(&key));
         Transfer {

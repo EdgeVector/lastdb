@@ -20,20 +20,16 @@ SNAPSHOT = ("snapshot_manifest", "snapshot_file")
 
 def failure_report(error):
     """Basename-only stack and the innermost project frame (else the leaf)."""
-    tb = getattr(error, "__traceback__", None)
-    stack, project = [], None
+    tb, stack, project = getattr(error, "__traceback__", None), [], None
     while tb is not None:
         code = tb.tb_frame.f_code
         path = Path(code.co_filename)
-        name, func, line = path.name, code.co_name or "", tb.tb_lineno
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
-            name = "unknown"
-        if re.fullmatch(r"<[A-Za-z0-9_]+>", func):
-            func = func[1:-1]
-        elif not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", func):
-            func = "unknown"
-        if isinstance(line, int) and 1 <= line <= 1_000_000:
-            stack.append(f"{name}:{line} in {func}")
+        name = path.name if re.fullmatch(r"[A-Za-z0-9_.-]+", path.name) else "unknown"
+        raw_func = code.co_name or ""
+        func = (raw_func[1:-1] if re.fullmatch(r"<[A-Za-z0-9_]+>", raw_func)
+                else raw_func if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", raw_func) else "unknown")
+        if isinstance(tb.tb_lineno, int) and 1 <= tb.tb_lineno <= 1_000_000:
+            stack.append(f"{name}:{tb.tb_lineno} in {func}")
             if not code.co_filename.startswith("<") and path.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
                 project = stack[-1]
         tb = tb.tb_next
@@ -199,13 +195,9 @@ def prove_multi_db_owned(proof):
     for index, database in enumerate(proof.databases):
         since = len(owner.transfers())
         proof.write(owner, database, "tail", f"tail-direct-sync-{index}")
-
-        def published(db=database, start=since):
-            return (owner.drained(db)
-                    and owner.uploads(locator, db, ("bundle",), start)
-                    and owner.reads(locator, db))
-
-        wait("owner bundle upload and Direct Sync read", published, (owner,))
+        wait("owner bundle upload and Direct Sync read",
+             lambda db=database, s=since: owner.drained(db) and owner.uploads(locator, db, ("bundle",), s) and owner.reads(locator, db),
+             (owner,))
         uploads = owner.uploads(locator, database)
         manifests = [r for r in uploads if object_kind(r["object"]) == "snapshot_manifest"]
         bundles = owner.uploads(locator, database, ("bundle",), since)
@@ -324,20 +316,15 @@ def prove_shared_member(proof):
         proposals = member.uploads(locator, first, ("bundle",), proposal_start)
         require(bool(proposals), "member did not upload its proposal to R2")
         owner_read = wait("owner to read the member proposal from R2",
-                          lambda: matched(owner.reads(locator, first, ("bundle",), owner_start),
-                                          proposals), (owner,))
-        incorporated = wait(
-            "owner to publish the incorporated proposal",
-            lambda: owner.drained(first) and owner.uploads(locator, first, ("bundle",), owner_start),
-            (owner,))
+                          lambda: matched(owner.reads(locator, first, ("bundle",), owner_start), proposals), (owner,))
+        incorporated = wait("owner to publish the incorporated proposal",
+                            lambda: owner.drained(first) and owner.uploads(locator, first, ("bundle",), owner_start), (owner,))
         member_start = len(member.transfers())
         proof.write(owner, first, "owner-after-proposal", "written-by-owner")
         converge((owner, member), first, proof.expected[first])
-        member_read = wait(
-            "member to read the owner's new bundle",
-            lambda: matched(member.reads(locator, first, ("bundle",), member_start),
-                            owner.uploads(locator, first, ("bundle",), owner_start)),
-            (owner, member))
+        member_read = wait("member to read the owner's new bundle",
+                           lambda: matched(member.reads(locator, first, ("bundle",), member_start),
+                                           owner.uploads(locator, first, ("bundle",), owner_start)), (owner, member))
     finally:
         if restored.node.process is None:
             restored.start()
@@ -346,17 +333,13 @@ def prove_shared_member(proof):
     proof.join(member, second)
     converge((member,), second, proof.expected[second], (owner,))
     permission(member, second, "write", (owner, member))
-    direct_start = len(member.transfers())
-    owner_direct_start = len(owner.transfers())
+    direct_start, owner_direct_start = len(member.transfers()), len(owner.transfers())
     proof.write(member, second, "member-direct", "written-directly-by-member")
     converge((owner, member, restored), second, proof.expected[second])
     direct = wait("member direct write upload",
-                  lambda: member.uploads(locator, second, ("bundle",), direct_start),
-                  (owner, member))
-    direct_read = wait(
-        "owner to read the member direct write",
-        lambda: matched(owner.reads(locator, second, ("bundle",), owner_direct_start), direct),
-        (owner, member))
+                  lambda: member.uploads(locator, second, ("bundle",), direct_start), (owner, member))
+    direct_read = wait("owner to read the member direct write",
+                       lambda: matched(owner.reads(locator, second, ("bundle",), owner_direct_start), direct), (owner, member))
     converge((owner, member, restored), first, proof.expected[first])
     return verified(
         {"owner_locator_share": all((member.name, db) in proof.verified_joins
@@ -368,3 +351,47 @@ def prove_shared_member(proof):
         moderation="automatic owner-device decision",
         proposal_uploads=len(proposals), member_snapshot_reads=counts(initial),
         databases=[first, second])
+
+
+def prove_prefix_rotation_and_revocation(proof):
+    """Prove snapshot prefix rotation, expired-member cutoff, active-member follow, and offline owner catch-up."""
+    owner, restored, member = proof.owner, proof.restored, proof.member
+    db = proof.databases[0]
+    before = owner.progress_info(db)
+    old_prefix, old_epoch = before.get("prefix"), before.get("prefix_epoch", 0)
+    revoked, _ = start_fresh(proof, "revoked")
+    until = int(time.time() * 1000) + 15_000
+    reply = owner.act(action="grant", database=db, grantee=revoked.key, role="read", until_ms=until)
+    require(reply.get("until_ms") == until, "short-lived grant was not acknowledged")
+    proof.join(revoked, db)
+    converge((revoked,), db, proof.expected[db], (owner,))
+    restored.node.stop()
+    try:
+        while int(time.time() * 1000) <= until + 2_000:
+            time.sleep(0.5)
+        reply, status = owner.node.call("/api/v2/backup/snapshot", {"database": db})
+        require(status in (200, 202), f"owner manual snapshot failed: HTTP {status} {reply}")
+        wait("owner snapshot to rotate prefix", lambda: (
+            (info := owner.progress_info(db)).get("prefix") not in (None, old_prefix)
+            and info.get("prefix_epoch", 0) > old_epoch and owner.drained(db)), (owner,))
+        after = owner.progress_info(db)
+        new_prefix, new_epoch = after["prefix"], after["prefix_epoch"]
+        proof.write(owner, db, "post-rotation", "visible-only-on-new-prefix")
+        converge((owner, member), db, proof.expected[db])
+        wait("member prefix switch", lambda: member.progress_info(db).get("prefix") == new_prefix, (owner, member))
+    finally:
+        if restored.node.process is None:
+            restored.start()
+    converge((restored,), db, proof.expected[db], (owner,))
+    wait("offline owner catch-up", lambda: restored.progress_info(db).get("prefix") == new_prefix, (owner, restored))
+    for _ in range(10):
+        revoked.wake()
+        time.sleep(0.3)
+    require(revoked.progress_info(db).get("prefix") != new_prefix, "expired member learned rotated prefix")
+    require(revoked.row("post-rotation", db) is None, "expired member read post-rotation record")
+    return verified(
+        {"prefix_rotated": new_prefix != old_prefix and new_epoch > old_epoch,
+         "active_member_followed": member.progress_info(db).get("prefix") == new_prefix,
+         "offline_owner_caught_up": restored.progress_info(db).get("prefix") == new_prefix,
+         "expired_member_cut_off": revoked.row("post-rotation", db) is None},
+        direct_r2_read_verified=True, prefix_epoch_before=old_epoch, prefix_epoch_after=new_epoch, database=db)
