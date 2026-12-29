@@ -101,7 +101,7 @@ impl RelayClient {
         Ok(streams)
     }
 
-    async fn bootstrap_discovery(&self, id: &str) -> Result<Vec<StreamHead>, String> {
+    async fn bootstrap_discovery(&self, id: &str) -> Result<Vec<StreamHead>, super::CallError> {
         self.forget_discovery(id);
         let request = LogStreamsRequest {
             database_id: id.to_owned(),
