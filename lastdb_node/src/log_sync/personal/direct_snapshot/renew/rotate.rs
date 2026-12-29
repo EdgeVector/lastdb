@@ -132,3 +132,25 @@ pub(super) async fn register_owner(
         .publish_fact(&ctx.database_id, reg_kind, &sealed_reg)
         .await
 }
+
+pub(super) async fn activate(
+    ctx: &Ctx<'_>,
+    write: &DirectWriter,
+    expected_epoch: Option<u64>,
+    new_prefix: Option<&str>,
+    cut_owner_seq: u64,
+) -> Result<(), String> {
+    let (Some(expected_epoch), Some(prefix)) = (expected_epoch, new_prefix) else {
+        return Ok(());
+    };
+    if ctx.runtime.accepted_status().acked > cut_owner_seq {
+        return Err(
+            "direct R2 local writes confirmed during snapshot upload; deferring rotation".into(),
+        );
+    }
+    write
+        .activate_prefix(&ctx.database_id, expected_epoch, prefix)
+        .await
+        .map_err(String::from)?;
+    Ok(())
+}

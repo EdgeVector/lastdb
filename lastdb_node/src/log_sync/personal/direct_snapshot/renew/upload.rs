@@ -126,21 +126,14 @@ impl Job<'_> {
         }
         self.name(&staged_scope, &staged_write, &latest, &bytes, drops)
             .await?;
-        if let (Some(expected_epoch), Some(prefix)) = (expected_epoch, new_prefix.as_deref()) {
-            // If this device already confirmed newer writes on the old prefix while the
-            // snapshot was uploading, abort activation so those post-cut bundles are never
-            // orphaned; the next snapshot cut will capture them.
-            if ctx.runtime.accepted_status().acked > cut_owner_seq {
-                return Err(
-                    "direct R2 local writes confirmed during snapshot upload; deferring rotation"
-                        .into(),
-                );
-            }
-            self.write
-                .activate_prefix(&ctx.database_id, expected_epoch, prefix)
-                .await
-                .map_err(String::from)?;
-        }
+        rotate::activate(
+            ctx,
+            self.write,
+            expected_epoch,
+            new_prefix.as_deref(),
+            cut_owner_seq,
+        )
+        .await?;
         Ok(self.record_published(report, uploading, &cut, latest, new_prefix, cut_bundles))
     }
 
