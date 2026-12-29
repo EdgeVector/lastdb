@@ -51,8 +51,9 @@ pub(super) fn approve(
         if !consent.install {
             let app = &held.row.entry.app_id;
             return Err(format!(
-                "release {} of '{app}' is held after a rollback; wait for a newer release, or retry it with `lastdb app install {app} --accept-install`",
-                held.row.entry.app_version
+                "release {} of '{app}' is held after a rollback; wait for a newer release, or retry it with `{}`",
+                held.row.entry.app_version,
+                super::catalog_candidates::retry_command(&held.row.entry)
             ));
         }
     }

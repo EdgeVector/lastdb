@@ -17,6 +17,7 @@ mod rollback_hold;
 #[path = "dependency_catalog.rs"]
 mod verify;
 
+pub(super) use rollback_hold::retry_command;
 use verify::is_private_receipt;
 pub(super) use verify::revalidate;
 
