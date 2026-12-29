@@ -19,7 +19,7 @@ pub(in crate::exec) async fn changes_route(
     host: &Host,
 ) -> UdsResponse {
     match changes(host, &req.body).await {
-        Ok(body) => ok::<lastdb_api::route::ChangesRoute>(body),
+        Ok(body) => UdsResponse::time_read_encoding(|| ok::<lastdb_api::route::ChangesRoute>(body)),
         Err(error) => fail(&error),
     }
 }

@@ -1867,6 +1867,9 @@
           "minimum": 0,
           "type": "integer"
         },
+        "read_phases": {
+          "$ref": "#/schemas/OpsReadPhasesSample"
+        },
         "refused": {
           "additionalProperties": {
             "format": "uint64",
@@ -2027,6 +2030,84 @@
         "phase",
         "total_ns",
         "slowest_ns"
+      ],
+      "type": "object"
+    },
+    "OpsReadPhasesSample": {
+      "description": "Read phase delta and one slowest request for this interval.",
+      "properties": {
+        "slowest": {
+          "$ref": "#/schemas/OpsReadTimingSample"
+        },
+        "total": {
+          "$ref": "#/schemas/OpsReadTimingSample"
+        }
+      },
+      "required": [
+        "total",
+        "slowest"
+      ],
+      "type": "object"
+    },
+    "OpsReadTimingSample": {
+      "description": "Read phase measurements for one interval or its slowest measured read.",
+      "properties": {
+        "cpu_samples": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "encode_ns": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "execute_ns": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reads": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "receive_ns": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "response_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "send_errors": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "send_ns": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "worker_cpu_ns": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reads",
+        "receive_ns",
+        "execute_ns",
+        "encode_ns",
+        "send_ns",
+        "worker_cpu_ns",
+        "cpu_samples",
+        "response_bytes",
+        "send_errors"
       ],
       "type": "object"
     },
@@ -4970,8 +5051,8 @@
   "versions": {
     "ACCEPTED_BODY_VERSION": 1,
     "ACCEPTED_HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d34360a",
-      "utf8": "format=46\n"
+      "hex": "666f726d61743d34370a",
+      "utf8": "format=47\n"
     },
     "APP_GRANTS_VERSION": 2,
     "AT_REST_ENC_BINARY_PREFIX": "ENB:",
@@ -4983,10 +5064,10 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 46,
+    "HOME_FORMAT": 47,
     "HOME_FORMAT_BYTES": {
-      "hex": "7772697465723d34360a6d696e5f7265616465723d34300a",
-      "utf8": "writer=46\nmin_reader=40\n"
+      "hex": "7772697465723d34370a6d696e5f7265616465723d34300a",
+      "utf8": "writer=47\nmin_reader=40\n"
     },
     "HOME_MARKER_MAX_BYTES": 4096,
     "HOME_MIN_READER": 40,

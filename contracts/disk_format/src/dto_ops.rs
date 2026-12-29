@@ -46,6 +46,36 @@ pub struct OpsCallSampleRow {
     pub slowest_ns: u64,
     pub items: u64,
     pub refused: BTreeMap<String, u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "OpsReadPhasesSample"))]
+    pub read_phases: Option<OpsReadPhasesSample>,
+}
+
+/// Read phase measurements for one interval or its slowest measured read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct OpsReadTimingSample {
+    pub reads: u64,
+    pub receive_ns: u64,
+    pub execute_ns: u64,
+    pub encode_ns: u64,
+    pub send_ns: u64,
+    pub worker_cpu_ns: u64,
+    pub cpu_samples: u64,
+    pub response_bytes: u64,
+    pub send_errors: u64,
+}
+
+/// Read phase delta and one slowest request for this interval.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct OpsReadPhasesSample {
+    pub total: OpsReadTimingSample,
+    pub slowest: OpsReadTimingSample,
 }
 
 /// One per-schema delta row in `<home>/ops-history/ops-<ts>.jsonl`.

@@ -165,6 +165,38 @@ pub struct OpsCallRow {
     pub slowest_ns: u64,
     /// Refused calls by error code.
     pub refused: BTreeMap<String, u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "OpsReadPhases"))]
+    pub read_phases: Option<OpsReadPhases>,
+}
+
+/// Wall time by phase, socket worker CPU coverage and encoded reply sizes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct OpsReadTiming {
+    pub reads: u64,
+    pub receive_ns: u64,
+    pub execute_ns: u64,
+    pub encode_ns: u64,
+    pub send_ns: u64,
+    pub worker_cpu_ns: u64,
+    pub cpu_samples: u64,
+    pub response_bytes: u64,
+    pub send_errors: u64,
+}
+
+/// Totals and the complete breakdown of one slowest measured read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct OpsReadPhases {
+    pub total: OpsReadTiming,
+    pub slowest: OpsReadTiming,
 }
 
 /// One row of `schemas` in `GET /api/v2/ops` and `lastdb ops --json`.

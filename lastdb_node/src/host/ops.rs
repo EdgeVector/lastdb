@@ -21,11 +21,14 @@
 //! with one of those names shares the row. Once a key exists, recording it
 //! only adds to the counters.
 //!
+//! `read_phases` keeps the totals and one slowest read on each read call row.
+//! The mixed overflow row has no read phases.
 //! `write_phases` splits the time of committed `/app/v6/write` requests by phase
 //! (see `phases`). It has no rows and no caps.
 
 mod body;
 mod phases;
+mod reads;
 mod sample;
 mod scan;
 mod view;
@@ -33,10 +36,10 @@ mod view;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use lastdb_api::route::ReadRoute;
-use lastdb_api::Route as _;
+use lastdb_api::OpsReadTiming;
 
 pub(crate) use phases::WriteTimes;
+pub(crate) use reads::{merge_read, read_from_sample};
 pub(crate) use scan::{call_of, CallLabel};
 
 const MAX_CALLS: usize = 256;
@@ -114,6 +117,7 @@ struct CallRow {
     refused: [u64; 7],
     unknown: bool,
     mark: sample::CallMark,
+    reads: Option<Box<reads::Totals>>,
 }
 
 impl CallRow {
@@ -123,12 +127,15 @@ impl CallRow {
             && self.call.as_str() == call
     }
 
-    fn bump(&mut self, status: u16, ns: u64, items: u64) {
+    fn bump(&mut self, status: u16, ns: u64, items: u64, read: Option<&OpsReadTiming>) {
         self.count = self.count.saturating_add(1);
         self.total_ns = self.total_ns.saturating_add(ns);
         self.slowest_ns = self.slowest_ns.max(ns);
         self.items = self.items.saturating_add(items);
         self.mark.recent_slowest_ns = self.mark.recent_slowest_ns.max(ns);
+        if let Some(timing) = read {
+            self.reads.get_or_insert_default().add(timing);
+        }
         if status >= 400 {
             let slot = &mut self.refused[scan::code_at(status)];
             *slot = slot.saturating_add(1);
@@ -179,6 +186,7 @@ pub(crate) struct Completed<'a> {
     pub(crate) call: CallLabel,
     pub(crate) status: u16,
     pub(crate) elapsed: Duration,
+    pub(crate) read: Option<OpsReadTiming>,
 }
 
 pub(crate) struct Ops {
@@ -208,9 +216,9 @@ impl Ops {
             .and_then(|batch| body::items(done.body, batch.field.as_bytes()));
         let items = scan.as_ref().map_or(1, |found| found.items);
         let mut tables = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        tables.add_call(caller, client, &done.call, done.status, ns, items);
-        if let (Some(found), Some(info)) = (scan.as_ref(), route) {
-            let op = if info.operation_id == ReadRoute::INFO.operation_id {
+        tables.add_call(caller, client, done, ns, items);
+        if let Some(found) = scan.as_ref() {
+            let op = if done.call.is_read() {
                 Op::Read
             } else {
                 Op::Write
@@ -243,15 +251,8 @@ impl Ops {
 }
 
 impl Tables {
-    fn add_call(
-        &mut self,
-        caller: &str,
-        client: &str,
-        label: &CallLabel,
-        status: u16,
-        ns: u64,
-        items: u64,
-    ) {
+    fn add_call(&mut self, caller: &str, client: &str, done: &Completed<'_>, ns: u64, items: u64) {
+        let label = &done.call;
         let mut call = label.as_str();
         let mut known = label.known();
         let mut track = label.is_unknown();
@@ -270,18 +271,18 @@ impl Tables {
             .iter_mut()
             .find(|row| row.matches(caller, client, call))
         {
-            row.bump(status, ns, items);
+            row.bump(done.status, ns, items, done.read.as_ref());
             return;
         }
         if self.calls.len() >= MAX_CALLS - 1 {
-            self.add_call_overflow(status, ns, items);
+            self.add_call_overflow(done.status, ns, items);
             return;
         }
         if track && fresh {
             self.unknown_paths = self.unknown_paths.saturating_add(1);
         }
         let mut row = blank_call(caller, client, call, known, track);
-        row.bump(status, ns, items);
+        row.bump(done.status, ns, items, done.read.as_ref());
         self.calls.push(row);
     }
 
@@ -291,12 +292,12 @@ impl Tables {
             .iter_mut()
             .find(|row| row.matches(OVERFLOW, "", OTHER))
         {
-            row.bump(status, ns, items);
+            row.bump(status, ns, items, None);
             return;
         }
         if self.calls.len() < MAX_CALLS {
             let mut row = blank_call(OVERFLOW, "", OTHER, Some(OTHER), false);
-            row.bump(status, ns, items);
+            row.bump(status, ns, items, None);
             self.calls.push(row);
         }
     }
@@ -371,5 +372,6 @@ fn blank_call(
         refused: [0; 7],
         unknown,
         mark: sample::CallMark::default(),
+        reads: None,
     }
 }

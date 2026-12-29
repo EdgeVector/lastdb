@@ -126,6 +126,25 @@ pub(in crate::exec) fn unregister(
     })
 }
 
+/// A client may signal that a person is waiting for a read. This hint is scoped
+/// to the socket worker and has no role in resolving the grant below.
+#[cfg(target_os = "macos")]
+pub(super) fn foreground(req: &UdsRequest) -> Option<crate::lastdb_uds::scheduling::Foreground> {
+    use lastdb_api::limits::headers::X_LASTDB_CLIENT;
+    use lastdb_api::route::{ChangesRoute, ReadRoute, Route};
+
+    if req.method != ReadRoute::METHOD.as_str()
+        || !matches!(req.target.as_str(), ReadRoute::PATH | ChangesRoute::PATH)
+    {
+        return None;
+    }
+    let client = req.header(X_LASTDB_CLIENT)?;
+    if client.len() > 64 || client.strip_suffix(".foreground")?.is_empty() {
+        return None;
+    }
+    crate::lastdb_uds::scheduling::Foreground::enter()
+}
+
 /// Serve one request on the app socket.
 pub(in crate::exec) fn serve(
     handle: &tokio::runtime::Handle,

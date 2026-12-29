@@ -14,7 +14,9 @@ use lastdb_api::{Error, ErrorCode};
 
 use super::app_bindings::{AppBinding, AppBindings};
 use super::reply::error_reply;
-use super::uds_conn::{log_io, retain_permits, set_send_buffer, SocketClock};
+use super::uds_conn::{
+    log_io, parse_budget, retain_permits, set_send_buffer, RequestClock, SocketClock,
+};
 use super::{block_on_route, calling_app, route_body};
 use crate::host::{ops, Host};
 use crate::lastdb_uds::uds_http::{self, UdsRequest, UdsResponse};
@@ -33,10 +35,6 @@ const APP_SOCKET_QUEUE: usize = 256;
 const APP_MAX_BODY_LEN: usize = lastdb_api::limits::APP_MAX_BODY_BYTES;
 const APP_BODY_TOO_LARGE: &str = "request body is larger than 8 MiB";
 const BINDINGS_UNAVAILABLE: &str = "app database bindings are unavailable";
-
-const fn parse_budget(max_body: usize) -> usize {
-    max_body + 4 * uds_http::MAX_HEADERS_TOTAL + 4 * uds_http::MAX_LINE_LEN
-}
 
 #[derive(Clone)]
 pub struct UdsServer {
@@ -203,13 +201,15 @@ impl UdsServer {
     ) -> std::io::Result<()> {
         let timing = timing.map(SocketClock::reserved);
         let mut headers = None;
-        let started = Instant::now();
-        let (req, ctx) = match uds_http::receive_connection(
+        let mut started = RequestClock::start();
+        let received = uds_http::receive_connection(
             &mut stream,
             &self.host.user_hash,
             &self.read_policy,
             || headers = timing.map(SocketClock::headers),
-        )? {
+        )?;
+        started.received();
+        let (req, ctx) = match received {
             uds_http::Received::Finished => return Ok(()),
             uds_http::Received::BodyTooLarge(req) => {
                 let response = error_reply(Error::new(ErrorCode::TooLarge, APP_BODY_TOO_LARGE));
@@ -221,6 +221,8 @@ impl UdsServer {
         let clock = headers.and_then(|ticks| SocketClock::parsed(ticks, &req));
         let call = ops::call_of(&req.target);
         if self.apps {
+            #[cfg(target_os = "macos")]
+            let _foreground = calling_app::foreground(&req);
             let shared = self.shared_app_bindings.get().and_then(Weak::upgrade);
             let response = calling_app::serve(
                 &self.handle,
@@ -258,7 +260,7 @@ impl UdsServer {
                 ctx,
                 call,
                 matched,
-                started,
+                started: started.start,
                 clock,
             });
             return Ok(());
@@ -314,22 +316,15 @@ impl UdsServer {
         req: &UdsRequest,
         call: ops::CallLabel,
         mut response: UdsResponse,
-        started: Instant,
+        started: RequestClock,
     ) -> std::io::Result<()> {
         if !self.apps {
             self.host
                 .cloud_sync
                 .append_payment_headers(&mut response.headers);
         }
-        let wrote = uds_http::finish_connection(stream, &response);
-        self.host.ops.record(&ops::Completed {
-            apps: self.apps,
-            headers: &req.headers,
-            body: &req.body,
-            call,
-            status: response.status,
-            elapsed: started.elapsed(),
-        });
+        let (done, wrote) = started.finish(stream, req, call, &response, self.apps);
+        self.host.ops.record(&done);
         wrote
     }
 
@@ -365,6 +360,7 @@ impl UdsServer {
                     call,
                     status: resp.status,
                     elapsed: started.elapsed(),
+                    read: None,
                 });
                 drop((req, lease));
                 comp.resume(stream, move |mut socket, _| {

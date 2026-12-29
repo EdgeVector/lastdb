@@ -22,6 +22,7 @@ pub(super) fn call_row(row: &CallRow) -> OpsCallRow {
         total_ns: row.total_ns,
         mean_ns: None,
         slowest_ns: row.slowest_ns,
+        read_phases: row.reads.as_ref().map(|reads| reads.all.clone()),
         refused,
     }
 }

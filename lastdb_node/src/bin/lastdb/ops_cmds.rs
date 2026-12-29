@@ -1,5 +1,5 @@
-//! `lastdb ops`: print completed requests by caller and by schema, and the time
-//! committed writes spent in each phase. `--since` reads the ops history instead.
+//! `lastdb ops`: completed requests, read timing and committed write phases.
+//! `--since` reads the ops history instead.
 
 use std::fmt::Write;
 use std::io::{self, Write as IoWrite};
@@ -48,7 +48,7 @@ fn write_json_line<T: serde::Serialize>(value: &T) -> Result<(), String> {
     IoWrite::write_all(&mut io::stdout(), &out).map_err(|error| format!("ops: {error}"))
 }
 
-/// The call, schema and write phase tables. `mean` adds a mean column to the call table.
+/// The call, schema and phase tables. `mean` adds a mean column to the call table.
 fn print_tables(
     calls: &[OpsCallRow],
     schemas: &[OpsSchemaRow],
@@ -56,11 +56,11 @@ fn print_tables(
     by_count: bool,
     mean: bool,
 ) {
-    let mut calls = call_lines(calls);
+    let mut lines = call_lines(calls);
     let mut schemas = schema_lines(schemas);
-    sort_calls(&mut calls, by_count);
+    sort_calls(&mut lines, by_count);
     sort_schemas(&mut schemas, by_count);
-    let call_rows: Vec<Vec<String>> = calls.iter().map(|line| line.cells(mean)).collect();
+    let call_rows: Vec<Vec<String>> = lines.iter().map(|line| line.cells(mean)).collect();
     let mut header = vec![
         "caller", "call", "count", "items", "total", "slowest", "refused",
     ];
@@ -77,10 +77,64 @@ fn print_tables(
         &schema_rows,
         &[false, false, false, true, true],
     );
+    print_read_phases(calls);
     if let Some(phases) = phases {
         println!();
         print_write_phases(phases);
     }
+}
+
+fn print_read_phases(calls: &[OpsCallRow]) {
+    let mut rows = Vec::new();
+    for call in calls {
+        let Some(phases) = &call.read_phases else {
+            continue;
+        };
+        let caller = shown_caller(&call.caller, call.client.as_deref().unwrap_or_default());
+        for (label, t) in [("total", &phases.total), ("slowest", &phases.slowest)] {
+            let cpu = if t.cpu_samples == t.reads && t.reads != 0 {
+                format_ns(t.worker_cpu_ns)
+            } else {
+                "-".to_owned()
+            };
+            rows.push(vec![
+                caller.clone(),
+                call.call.clone(),
+                label.to_owned(),
+                t.reads.to_string(),
+                format_ns(t.receive_ns),
+                format_ns(t.execute_ns),
+                format_ns(t.encode_ns),
+                format_ns(t.send_ns),
+                cpu,
+                t.response_bytes.to_string(),
+                t.send_errors.to_string(),
+            ]);
+        }
+    }
+    if rows.is_empty() {
+        return;
+    }
+    println!("\nMeasured reads only. Worker CPU overlaps elapsed time.");
+    write_table(
+        &[
+            "caller",
+            "call",
+            "read",
+            "reads",
+            "receive",
+            "execute",
+            "encode",
+            "send",
+            "worker CPU",
+            "bytes",
+            "send errors",
+        ],
+        &rows,
+        &[
+            false, false, false, true, true, true, true, true, true, true, true,
+        ],
+    );
 }
 
 /// One line for each phase of `/app/v6/write`: committed writes, mean, total, and the slowest
