@@ -237,33 +237,24 @@ class DirectHome:
 
     def progress_info(self, database):
         path = self.journal(database, "progress")
-        if not path.is_file():
-            return {}
-        return json.loads(path.read_text())
+        return json.loads(path.read_text()) if path.is_file() else {}
 
     def transfers(self, method=None, owner=None, database=None, kinds=None, since=0):
+        from direct_sync_dev_prefix_journey import restore_traced_path
+
         rows = json_lines(self.trace)[since:]
         found = []
         db_prefix = self.progress_info(database).get("prefix") if database is not None else None
         for row in rows:
             path = row.get("object")
-            kind = object_kind(path)
             if method is not None and row.get("method") != method:
                 continue
             if owner is not None:
-                digest = hashlib.sha256(owner.encode()).hexdigest()
-                traced = f"r2-sync/v1/o/{digest}/"
-                legacy = traced + (f"d/{database}/" if database is not None else "")
-                if isinstance(path, str) and path.startswith(legacy):
-                    row = {**row, "object": f"r2-sync/v1/o/{owner}/" + path[len(traced):]}
-                elif db_prefix and isinstance(path, str):
-                    p_traced = f"r2-sync/v1/p/{hashlib.sha256(db_prefix.encode()).hexdigest()}/"
-                    if not path.startswith(p_traced):
-                        continue
-                    row = {**row, "object": f"r2-sync/v1/p/{db_prefix}/" + path[len(p_traced):]}
-                else:
+                restored = restore_traced_path(path, owner, database, db_prefix)
+                if restored is None:
                     continue
-            if kinds is not None and kind not in kinds:
+                row = {**row, "object": restored}
+            if kinds is not None and object_kind(path) not in kinds:
                 continue
             found.append(row)
         return found

@@ -1,11 +1,27 @@
 """Live DEV proof journey for per-snapshot prefix rotation and grant revocation."""
 from __future__ import annotations
 
+import hashlib
 import time
 
 from direct_sync_dev_journeys import start_fresh, verified
 from direct_sync_dev_nodes import converge, wait
 from record_runs import require
+
+
+def restore_traced_path(path, owner, database, db_prefix):
+    """Restore a redacted Direct Sync trace path (legacy or prefixed) in memory."""
+    if not isinstance(path, str):
+        return None
+    traced = f"r2-sync/v1/o/{hashlib.sha256(owner.encode()).hexdigest()}/"
+    legacy = traced + (f"d/{database}/" if database is not None else "")
+    if path.startswith(legacy):
+        return f"r2-sync/v1/o/{owner}/" + path[len(traced):]
+    if db_prefix:
+        p_traced = f"r2-sync/v1/p/{hashlib.sha256(db_prefix.encode()).hexdigest()}/"
+        if path.startswith(p_traced):
+            return f"r2-sync/v1/p/{db_prefix}/" + path[len(p_traced):]
+    return None
 
 
 def trigger_snapshot(owner, database):
