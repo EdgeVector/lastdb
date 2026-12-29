@@ -30,7 +30,7 @@ permissions:
 concurrency:
   group: >-
     node-list-publish-${{
-      github.event.workflow_run.name ||
+      github.event.workflow.name ||
       (startsWith(inputs.tag, 'v') && 'Stable Homebrew release') ||
       (startsWith(inputs.tag, 'nightly-') && 'Nightly LastDB release') ||
       inputs.tag
@@ -85,7 +85,7 @@ jobs:
           NODE_LIST_BUCKET: ${{ vars.NODE_LIST_BUCKET }}
           ENV_NAME: dev
           TAG: ${{ inputs.tag }}
-          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_NAME: ${{ github.event.workflow.name }}
           RUN_TITLE: ${{ github.event.workflow_run.display_title }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_EVENT: ${{ github.event.workflow_run.event }}
@@ -145,7 +145,7 @@ jobs:
       - id: plan
         env:
           TAG: ${{ needs.publish-dev.outputs.tag || inputs.tag }}
-          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_NAME: ${{ github.event.workflow.name }}
           LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
         run: |
           set -euo pipefail
