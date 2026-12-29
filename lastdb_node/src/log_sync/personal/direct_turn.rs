@@ -205,13 +205,18 @@ impl OwnerTurn<'_> {
         {
             return Err("direct R2 registry lost a writer with a durable cursor".into());
         }
-        let mut results = Vec::new();
-        for stream in &roster.streams {
-            if stream.stream != ctx.device_hex && !due(&stream.stream) {
-                continue;
-            }
-            let state = self.one_stream(&ctx, roster, progress, stream).await?;
+        let (mut results, failed) = self.read_peers(&ctx, roster, progress, due).await;
+        let own = roster
+            .streams
+            .iter()
+            .find(|row| row.stream == ctx.device_hex);
+        if let Some(stream) = own {
+            let state = self.publish_own(&ctx, roster, progress, stream).await?;
             results.push((stream.stream.clone(), state));
+        }
+        // Every other writer had its turn, and what this device wrote is on its way.
+        if let Some(error) = failed {
+            return Err(error);
         }
         // Another owner device may have decided a proposal in entries this one still has to
         // read. Deciding it here again would write over its later edits.
@@ -231,35 +236,14 @@ impl OwnerTurn<'_> {
         Ok((results, moderate_wait))
     }
 
-    async fn one_stream(
+    /// Read the peers that are due. A failure of one does not keep the others back.
+    async fn read_peers(
         &self,
         ctx: &Ctx<'_>,
         roster: &StreamRegistry,
         progress: &mut OwnerProgress,
-        stream: &cloud_log_storage::RegisteredStream,
-    ) -> Result<StreamOutcome, String> {
-        if stream.stream == ctx.device_hex {
-            hold_position(ctx, progress, stream, Some(self.cursor_file)).await?;
-            let cursor = reader::cursor_of(ctx, progress, stream)?;
-            let uploader = outgoing::direct::DirectUpload {
-                writer: self.write,
-                journal: self.journal,
-                owner: self.owner,
-                generation: &roster.generation,
-                read_key: self.read_key,
-                attachment_relay: self.attachment_relay,
-            };
-            return match uploader.publish_next(ctx, cursor).await? {
-                Some(prepared) => {
-                    record(Event::Published);
-                    let next = prepared.decoded.next();
-                    reader::save_progress(progress, Some(self.cursor_file), next)?;
-                    prepared.retire_after_commit(self.journal, next)?;
-                    Ok(StreamOutcome::Advanced)
-                }
-                None => Ok(StreamOutcome::Idle),
-            };
-        }
+        due: impl Fn(&str) -> bool,
+    ) -> (Vec<(String, StreamOutcome)>, Option<String>) {
         let source = Source {
             read: self.read,
             locator: self.owner,
@@ -267,9 +251,42 @@ impl OwnerTurn<'_> {
             attachment_relay: self.attachment_relay,
         };
         let journal = Some(self.cursor_file);
-        reader::read_stream(ctx, &source, &roster.generation, progress, stream, journal)
-            .await
-            .map(|read| read.state)
+        let pass = reader::read_pass(ctx, &source, roster, progress, journal, due).await;
+        let reads = pass.reads.into_iter();
+        (
+            reads.map(|(id, read)| (id, read.state)).collect(),
+            pass.failed,
+        )
+    }
+
+    /// Send the next file of this device.
+    async fn publish_own(
+        &self,
+        ctx: &Ctx<'_>,
+        roster: &StreamRegistry,
+        progress: &mut OwnerProgress,
+        stream: &cloud_log_storage::RegisteredStream,
+    ) -> Result<StreamOutcome, String> {
+        hold_position(ctx, progress, stream, Some(self.cursor_file)).await?;
+        let cursor = reader::cursor_of(ctx, progress, stream)?;
+        let uploader = outgoing::direct::DirectUpload {
+            writer: self.write,
+            journal: self.journal,
+            owner: self.owner,
+            generation: &roster.generation,
+            read_key: self.read_key,
+            attachment_relay: self.attachment_relay,
+        };
+        match uploader.publish_next(ctx, cursor).await? {
+            Some(prepared) => {
+                record(Event::Published);
+                let next = prepared.decoded.next();
+                reader::save_progress(progress, Some(self.cursor_file), next)?;
+                prepared.retire_after_commit(self.journal, next)?;
+                Ok(StreamOutcome::Advanced)
+            }
+            None => Ok(StreamOutcome::Idle),
+        }
     }
 }
 
