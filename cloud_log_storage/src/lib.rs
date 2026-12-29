@@ -29,8 +29,8 @@ pub use crypto::{
 pub use grant::{GrantRegistration, GrantRole};
 pub use location::{
     CloudLogLocation, CloudLogLocationRequest, CloudLogPrefixActivate, CloudLogPrefixActivated,
-    CloudLogPrefixDrop, CLOUD_LOG_LOCATION_PATH, CLOUD_LOG_PREFIX_ACTIVATE_PATH,
-    CLOUD_LOG_PREFIX_DROP_PATH, PREFIX_ROTATED_FIELD,
+    CloudLogPrefixDrop, PrefixStep, SnapshotPlace, CLOUD_LOG_LOCATION_PATH,
+    CLOUD_LOG_PREFIX_ACTIVATE_PATH, CLOUD_LOG_PREFIX_DROP_PATH, PREFIX_ROTATED_FIELD,
 };
 pub use objects::{
     DirectSnapshotManifest, LatestSnapshot, OwnedDatabase, OwnerInventory, RegisteredStream,

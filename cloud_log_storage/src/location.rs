@@ -90,6 +90,10 @@ impl WriteTarget {
 #[serde(deny_unknown_fields)]
 pub struct CloudLogLocationRequest {
     pub database_id: String,
+    /// The node follows a snapshot that is on its way. Otherwise the service answers with the
+    /// last complete snapshot and its log until the next one is complete.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moving: bool,
 }
 
 impl CloudLogLocationRequest {
@@ -116,6 +120,19 @@ pub struct CloudLogLocation {
     /// Legacy owner locator, present only while `prefix` is `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_locator: Option<String>,
+    /// The last complete snapshot, while the one of `prefix` is on its way. Its log has ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<SnapshotPlace>,
+}
+
+/// The prefix of a complete snapshot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotPlace {
+    /// `None` for a database that had no prefix before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    pub prefix_epoch: u64,
 }
 
 impl CloudLogLocation {
@@ -133,11 +150,31 @@ impl CloudLogLocation {
         if let Some(locator) = &self.owner_locator {
             hex(locator)?;
         }
+        if let Some(place) = &self.snapshot {
+            if place.prefix_epoch.checked_add(1) != Some(self.prefix_epoch)
+                || place.prefix.is_some() != (place.prefix_epoch > 0)
+                || place.prefix == self.prefix
+            {
+                return Err("inconsistent place of the last direct R2 snapshot".into());
+            }
+            place.prefix.as_deref().map(hex).transpose()?;
+        }
         Ok(())
     }
 }
 
-/// Owner request to atomically switch a database's active prefix after staging its snapshot.
+/// The two steps of a snapshot that moves its database. The log moves first, so every log file
+/// is either before the snapshot, on the old prefix, or after it, on the new one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrefixStep {
+    /// Move the log. The old prefix takes no more log files and keeps the last snapshot.
+    Open,
+    /// The snapshot on the new prefix is complete. The old prefix may go.
+    Complete,
+}
+
+/// Owner request to atomically switch a database's active prefix.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CloudLogPrefixActivate {
@@ -145,8 +182,12 @@ pub struct CloudLogPrefixActivate {
     pub database_id: String,
     /// Must match the currently stored `prefix_epoch` (`0` before the first prefixed snapshot).
     pub expected_epoch: u64,
-    /// Fresh 64-hex prefix whose `latest` and `streams` directories are already settled.
+    /// Fresh 64-hex prefix whose `streams` directory is already settled, and whose `latest` is
+    /// except for [`PrefixStep::Open`].
     pub prefix: String,
+    /// `None` does both steps at once, as for the first snapshot of a database.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<PrefixStep>,
 }
 
 impl CloudLogPrefixActivate {
