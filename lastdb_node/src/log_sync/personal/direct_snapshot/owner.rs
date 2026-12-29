@@ -83,6 +83,15 @@ fn kept(journal: &Path) -> Result<Option<Announced>, String> {
         .transpose()
 }
 
+/// The generation of the first snapshot, from its kept announcement. A later move to another
+/// prefix does not change it.
+pub(in crate::log_sync) fn first_generation(journal: &Path) -> Result<Option<String>, String> {
+    Ok(match kept(journal)?.map(|kept| kept.kind) {
+        Some(AnnouncementKind::Snapshot { generation, .. }) => Some(generation),
+        _ => None,
+    })
+}
+
 /// The fact that names `snapshot` as the newest one.
 pub(super) fn announcement(snapshot: &LatestSnapshot) -> AnnouncementKind {
     AnnouncementKind::Snapshot {
