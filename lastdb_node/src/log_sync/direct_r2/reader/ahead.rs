@@ -22,6 +22,8 @@ const FILES: usize = 64;
 /// The most bytes they may take. Each request has a size limit, and the limits together stay
 /// within this.
 const BYTES: usize = 32 * 1024 * 1024;
+/// How many writers are looked at together. What their looks bring stays within [`BYTES`].
+pub(super) const WRITERS: usize = 16;
 /// The largest log file.
 const LARGEST: usize = relay_protocol::MAX_SEGMENT_BYTES as usize;
 
@@ -38,11 +40,13 @@ pub(super) struct Ahead<'a> {
     ready: VecDeque<Answer>,
     /// How many files may be on the way or waiting.
     window: usize,
-    /// The size limit of the next request. Only the first one, which is alone, may bring a file
-    /// of any size.
+    /// The size limit of the next request. Only a request that is alone may bring a file of any
+    /// size.
     limit: usize,
     /// The largest file so far.
     largest: usize,
+    /// Other writers look too: a file over the limit is left for this writer's turn.
+    looking: bool,
 }
 
 impl<'a> Ahead<'a> {
@@ -55,8 +59,9 @@ impl<'a> Ahead<'a> {
             running: FuturesOrdered::new(),
             ready: VecDeque::new(),
             window: 1,
-            limit: LARGEST,
+            limit: BYTES / WRITERS,
             largest: 0,
+            looking: false,
         }
     }
 
@@ -65,18 +70,20 @@ impl<'a> Ahead<'a> {
         self.at
     }
 
-    /// Wait until the first answer is here. It is kept for [`Self::next`], and nothing more is
-    /// asked for meanwhile, so no request is left waiting while other writers have their turn.
+    /// Ask for the first file and wait for the answer. It is kept for [`Self::next`]. Nothing is
+    /// on the way afterwards, so no request waits while other writers have their turn.
     pub(super) async fn look(&mut self) {
+        self.looking = true;
         poll_fn(|context| {
             self.poll(context);
-            if self.ready.is_empty() {
-                Poll::Pending
-            } else {
+            if self.running.is_empty() {
                 Poll::Ready(())
+            } else {
+                Poll::Pending
             }
         })
         .await;
+        self.looking = false;
     }
 
     /// The next file. `None` when the writer has no further one.
@@ -141,6 +148,12 @@ impl<'a> Ahead<'a> {
                 Ok(LogFile::Found(file)) => {
                     self.ready.push_back(Ok(Some(file)));
                     continue;
+                }
+                Ok(LogFile::Larger) if self.looking => {
+                    // Too large to hold beside the files of other writers. Ask again alone.
+                    self.next = Some(index);
+                    self.limit = LARGEST;
+                    return;
                 }
                 Ok(LogFile::Larger) if limit < LARGEST => {
                     // Ask again from this file on, with a higher limit.

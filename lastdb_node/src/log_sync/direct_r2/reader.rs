@@ -26,7 +26,7 @@ use crate::log_sync::relay::RelayClient;
 mod ahead;
 pub(in crate::log_sync) mod snapshot;
 
-use ahead::Ahead;
+use ahead::{Ahead, WRITERS};
 
 /// Where the files of one database are, and the key that opens them.
 #[derive(Clone, Copy)]
@@ -66,9 +66,6 @@ const READ_WAIT: Duration = Duration::from_secs(60);
 /// How long one read of a writer goes on before the other writers and the uploads of this
 /// device have their turn.
 const STRETCH: Duration = Duration::from_secs(5);
-
-/// How many writers are looked at together. Each may bring one file of up to 2 MiB.
-const WRITERS: usize = 16;
 
 /// How a [`catch_up`] ended.
 pub(in crate::log_sync) struct CaughtUp {
