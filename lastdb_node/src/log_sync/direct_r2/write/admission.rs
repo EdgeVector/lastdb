@@ -51,6 +51,19 @@ impl AdmissionError {
             .is_some_and(|answer| answer.code == ErrorCode::Forbidden && answer.field == "retired")
             || crate::log_sync::personal::is_retired(&self.message)
     }
+
+    /// True when the relay refused a write because the database moved to a newer prefix.
+    pub(in crate::log_sync) fn is_prefix_rotated(&self) -> bool {
+        self.answer.as_ref().is_some_and(|answer| {
+            answer.code == ErrorCode::Conflict
+                && answer.field == cloud_log_storage::PREFIX_ROTATED_FIELD
+        })
+    }
+
+    /// True when the relay refused access (HTTP 403, e.g. expired or missing read grant).
+    pub(in crate::log_sync) fn is_forbidden(&self) -> bool {
+        self.status == Some(403)
+    }
 }
 
 impl From<AdmissionError> for String {

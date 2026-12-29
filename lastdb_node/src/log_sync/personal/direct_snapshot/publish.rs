@@ -121,8 +121,13 @@ impl SnapshotScope<'_> {
         let id = &owned.database_id;
         let key = db_key(self.seed, id)?;
         let manifest_id = hex_lower(&rand::random::<[u8; 32]>());
-        let path =
-            ObjectKey::snapshot_manifest(&self.locator, id, &manifest.generation, &manifest_id)?;
+        let path = crate::log_sync::direct_r2::paths::manifest_key(
+            &self.locator,
+            id,
+            &manifest.generation,
+            &manifest_id,
+            self.prefix(),
+        )?;
         let bytes = self.write_metadata(&path, &key, manifest)?;
         let latest = LatestSnapshot {
             creation_id: manifest.creation_id.clone(),

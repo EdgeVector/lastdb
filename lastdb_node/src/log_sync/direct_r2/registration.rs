@@ -6,10 +6,10 @@ use app_identity_crypto::{hex_lower, SigningKey};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cloud_log_storage::{
     directory::{stream_tag, AnnouncementKind},
-    ObjectKey, RegisteredStream, StreamRegistry,
+    RegisteredStream, StreamRegistry,
 };
 
-use super::{facts, lookup, persist_new, DirectWriter, NavigationCache, OwnerProgress};
+use super::{facts, lookup, paths, persist_new, DirectWriter, NavigationCache, OwnerProgress};
 
 pub(super) fn check_directory(
     navigation: &NavigationCache,
@@ -53,9 +53,10 @@ impl Registration<'_> {
         if existing.is_some_and(|row| row != writer) {
             return Err("conflicting direct R2 writer registration".into());
         }
+        let prefix = self.write.prefix();
         let sealed = match load(journal)? {
             Some(bytes) => {
-                let path = ObjectKey::streams(locator, self.database)?;
+                let path = paths::streams_key(locator, self.database, prefix)?;
                 let owner = self.signer.verifying_key();
                 let proof = lookup::registration(&bytes, &path, self.key, &owner)?;
                 if proof.creation_id != self.progress.creation_id
@@ -70,13 +71,16 @@ impl Registration<'_> {
                 return Err("the restored direct R2 writer stream is already in use".into());
             }
             None => {
-                let bytes = facts::seal_registration(
+                let bytes = facts::seal_registration_at(
                     self.signer,
                     self.key,
-                    locator,
-                    self.database,
-                    &self.progress.creation_id,
-                    &self.progress.generation,
+                    &facts::RegistrationScope {
+                        locator,
+                        database: self.database,
+                        prefix,
+                        creation: &self.progress.creation_id,
+                        generation: &self.progress.generation,
+                    },
                     writer,
                 )?;
                 let id = hex_lower(&rand::random::<[u8; 32]>());

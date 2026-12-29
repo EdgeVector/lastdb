@@ -40,10 +40,14 @@ pub(super) struct SnapshotProof {
 impl SnapshotProof {
     pub(super) fn validate(&self, path: &ObjectKey) -> Result<(), String> {
         self.latest.validate()?;
-        if !is_hex64(&self.database_id)
-            || !path
+        let valid_path = path
+            .as_str()
+            .ends_with(&format!("/d/{}/latest", self.database_id))
+            || path
                 .as_str()
-                .ends_with(&format!("/d/{}/latest", self.database_id))
+                .ends_with(&format!("/p/{}/latest", self.latest.generation));
+        if !is_hex64(&self.database_id)
+            || !valid_path
             || self.latest.manifest_bytes > MANIFEST_LIMIT
         {
             return Err("invalid direct R2 snapshot proof".into());
@@ -64,33 +68,39 @@ fn seal(
         .map_err(|_| "cannot seal direct R2 owner evidence".into())
 }
 
-pub(in crate::log_sync) fn seal_registration(
+pub(in crate::log_sync) struct RegistrationScope<'a> {
+    pub locator: &'a str,
+    pub database: &'a str,
+    pub prefix: Option<&'a str>,
+    pub creation: &'a str,
+    pub generation: &'a str,
+}
+
+pub(in crate::log_sync) fn seal_registration_at(
     signer: &SigningKey,
     key: &[u8; 32],
-    locator: &str,
-    database: &str,
-    creation: &str,
-    generation: &str,
+    scope: &RegistrationScope<'_>,
     writer: &RegisteredStream,
 ) -> Result<Vec<u8>, String> {
-    let path = ObjectKey::streams(locator, database)?;
+    let path = super::paths::streams_key(scope.locator, scope.database, scope.prefix)?;
     let proof = WriterProof {
-        creation_id: creation.to_owned(),
-        generation: generation.to_owned(),
+        creation_id: scope.creation.to_owned(),
+        generation: scope.generation.to_owned(),
         writer: writer.clone(),
     };
     proof.validate(&signer.verifying_key())?;
     seal(&path, signer, key, &proof)
 }
 
-pub(in crate::log_sync) fn seal_snapshot(
+pub(in crate::log_sync) fn seal_snapshot_at(
     signer: &SigningKey,
     key: &[u8; 32],
     locator: &str,
     database: &str,
+    prefix: Option<&str>,
     latest: &LatestSnapshot,
 ) -> Result<Vec<u8>, String> {
-    let path = ObjectKey::latest(locator, database)?;
+    let path = super::paths::latest_key(locator, database, prefix)?;
     let proof = SnapshotProof {
         database_id: database.to_owned(),
         latest: latest.clone(),

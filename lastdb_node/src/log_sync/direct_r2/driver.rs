@@ -17,6 +17,7 @@ use super::{DirectRead, OwnerProgress, OwnerTurn, UnsettledWrite};
 use crate::host::Host;
 use crate::log_sync::personal::direct_snapshot::renew::Renewals;
 
+mod prefix;
 mod renew;
 mod step;
 
@@ -65,18 +66,21 @@ impl DevDriver {
         let owner_verify = config
             .owner_verify
             .unwrap_or_else(|| config.signing_key.verifying_key());
+        let mut write = config.write;
+        write.set_prefix(progress.prefix.clone());
         let navigation = NavigationCache::new(
-            config.write.owner_locator().to_owned(),
+            write.owner_locator().to_owned(),
             config.database_id.clone(),
             progress.creation_id.clone(),
             progress.generation.clone(),
             config.schedule.metadata,
         )
+        .with_prefix(progress.prefix.clone(), progress.prefix_epoch)
         .with_floor(&config.paths.cursor_file);
         Ok(Self {
             database_id: config.database_id,
             read: config.read,
-            write: config.write,
+            write,
             attachment_relay: config.attachment_relay,
             paths: config.paths,
             schedule: config.schedule,
@@ -259,7 +263,11 @@ impl DevDriver {
                 .await?;
         }
         // An authenticated empty baseline is ordinary idle state, not a known gap.
-        self.refresh_metadata(refresh).await?;
+        if let Err(error) = self.refresh_metadata(refresh).await {
+            if !self.sync_prefix(host).await? {
+                return Err(super::AdmissionError::from(error));
+            }
+        }
         if self.shared && self.node_writer.is_none() {
             let _ = super::member_driver::promote(host, self).await?;
         }
@@ -270,7 +278,19 @@ impl DevDriver {
             .roster
             .clone();
         if !self.shared {
-            super::grant_publish::settle_pending(host, &self.database_id, &self.write).await?;
+            if let Err(error) =
+                super::grant_publish::settle_pending(host, &self.database_id, &self.write).await
+            {
+                if error.is_prefix_rotated() && self.sync_prefix(host).await? {
+                    return Ok(DevStep {
+                        bundles: 0,
+                        blocked: 0,
+                        wait: Duration::ZERO,
+                        clone_conflict: false,
+                    });
+                }
+                return Err(error);
+            }
         }
         let turn = OwnerTurn {
             database_id: &self.database_id,
@@ -290,7 +310,21 @@ impl DevDriver {
                 .get(id)
                 .is_none_or(|(last, wait)| now.duration_since(*last) >= *wait)
         };
-        let due = turn.run_due(host, &roster, &mut self.progress, due).await?;
+        let due = match turn.run_due(host, &roster, &mut self.progress, due).await {
+            Ok(due) => due,
+            Err(error) if error.is_prefix_rotated() => {
+                if self.sync_prefix(host).await? {
+                    return Ok(DevStep {
+                        bundles: 0,
+                        blocked: 0,
+                        wait: Duration::ZERO,
+                        clone_conflict: false,
+                    });
+                }
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
         match due.unsettled {
             Some(UnsettledWrite::CloneConflict) => Ok(DevStep {
                 bundles: 0,

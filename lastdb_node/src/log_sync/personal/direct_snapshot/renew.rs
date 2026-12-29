@@ -28,6 +28,7 @@ use crate::log_sync::personal::{
 use crate::log_sync::relay::RelayClient;
 
 mod clear;
+mod rotate;
 pub(super) mod upload;
 
 /// A snapshot is due once this many log files follow the last one. A device that starts from it
@@ -187,6 +188,7 @@ impl Renewals {
             creation_id: turn.latest.creation_id.clone(),
         };
         let selected = SnapshotScope::from_seed(&seed)
+            .with_prefix(turn.progress.prefix.clone())
             .select(turn.read, &owned, Some(turn.latest))
             .await?
             .ok_or("direct R2 has no snapshot to follow")?;

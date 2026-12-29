@@ -31,8 +31,10 @@ use ahead::Ahead;
 #[derive(Clone, Copy)]
 pub(in crate::log_sync) struct Source<'a> {
     pub read: &'a DirectRead,
-    /// The owner prefix under which the objects live.
+    /// The owner prefix under which legacy unprefixed objects live.
     pub locator: &'a str,
+    /// Active per-snapshot prefix (`r2-sync/v1/p/<prefix>/...`), when rotated.
+    pub prefix: Option<&'a str>,
     pub key: &'a [u8; 32],
     /// The relay that serves attachments.
     pub attachment_relay: &'a str,

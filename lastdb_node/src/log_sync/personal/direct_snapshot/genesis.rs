@@ -286,6 +286,8 @@ pub(crate) async fn stage_dev_genesis_fixture(
         OwnerProgress {
             creation_id,
             generation,
+            prefix: None,
+            prefix_epoch: 0,
             streams: std::collections::BTreeMap::new(),
         }
         .persist(&paths.cursor_file)?;

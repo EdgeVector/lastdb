@@ -1,12 +1,33 @@
 //! List and drop the stored objects of one database. Signed as an upload is.
 
+use app_identity_crypto::SigningKey;
 use cloud_log_storage::{
-    CloudLogDrop, CloudLogDropped, CloudLogList, CloudLogListed, StoredObject, WriteTarget,
-    CLOUD_LOG_DROP_PATH, CLOUD_LOG_LIST_PATH,
+    CloudLogDrop, CloudLogDropped, CloudLogList, CloudLogListed, CloudLogLocation,
+    CloudLogLocationRequest, CloudLogPrefixActivate, CloudLogPrefixActivated, CloudLogPrefixDrop,
+    StoredObject, WriteTarget, CLOUD_LOG_DROP_PATH, CLOUD_LOG_LIST_PATH, CLOUD_LOG_LOCATION_PATH,
+    CLOUD_LOG_PREFIX_ACTIVATE_PATH, CLOUD_LOG_PREFIX_DROP_PATH,
 };
 use reqwest::StatusCode;
 
-use super::DirectWriter;
+use super::{Admission, AdmissionError, DirectWriter};
+
+/// Query `/relay/v5/cloud-log/location` without needing an owner locator first.
+pub(in crate::log_sync) async fn fetch_location_with(
+    relay: &str,
+    signing_key: SigningKey,
+    database: &str,
+) -> Result<CloudLogLocation, AdmissionError> {
+    let admission = Admission::new(relay, signing_key)?;
+    let request = CloudLogLocationRequest {
+        database_id: database.to_owned(),
+    };
+    request.validate(database)?;
+    let location: CloudLogLocation = admission
+        .call(CLOUD_LOG_LOCATION_PATH, database, &request, false)
+        .await?;
+    location.validate()?;
+    Ok(location)
+}
 
 impl DirectWriter {
     /// How many drops the database has seen. `None` when the service offers no cleanup.
@@ -50,7 +71,7 @@ impl DirectWriter {
     ) -> Result<bool, super::AdmissionError> {
         let request = CloudLogDrop {
             owner_locator: self.owner_locator.clone(),
-            prefix: None,
+            prefix: self.prefix.clone(),
             database_id: database.to_owned(),
             revision,
             manifest_id: manifest_id.to_owned(),
@@ -61,6 +82,68 @@ impl DirectWriter {
             .admission
             .call_unless(
                 CLOUD_LOG_DROP_PATH,
+                database,
+                &request,
+                StatusCode::CONFLICT,
+            )
+            .await?;
+        Ok(answer.is_some())
+    }
+
+    /// Fetch the active R2 prefix and epoch for `database` from DynamoDB via `frame_relay`.
+    pub(in crate::log_sync) async fn fetch_location(
+        &self,
+        database: &str,
+    ) -> Result<CloudLogLocation, AdmissionError> {
+        let request = CloudLogLocationRequest {
+            database_id: database.to_owned(),
+        };
+        request.validate(database)?;
+        let location: CloudLogLocation = self
+            .admission
+            .call(CLOUD_LOG_LOCATION_PATH, database, &request, false)
+            .await?;
+        location.validate()?;
+        Ok(location)
+    }
+
+    /// Atomically activate a staged snapshot prefix (owner CAS on `expected_epoch`).
+    pub(in crate::log_sync) async fn activate_prefix(
+        &self,
+        database: &str,
+        expected_epoch: u64,
+        prefix: &str,
+    ) -> Result<CloudLogPrefixActivated, AdmissionError> {
+        let request = CloudLogPrefixActivate {
+            owner_locator: self.owner_locator.clone(),
+            database_id: database.to_owned(),
+            expected_epoch,
+            prefix: prefix.to_owned(),
+        };
+        request.validate(database)?;
+        self.admission
+            .call(CLOUD_LOG_PREFIX_ACTIVATE_PATH, database, &request, false)
+            .await
+    }
+
+    /// Remove objects belonging to a retired prefix (or legacy namespace once a prefix is active).
+    pub(in crate::log_sync) async fn drop_retired_prefix(
+        &self,
+        database: &str,
+        prefix: Option<String>,
+        targets: Vec<WriteTarget>,
+    ) -> Result<bool, AdmissionError> {
+        let request = CloudLogPrefixDrop {
+            owner_locator: self.owner_locator.clone(),
+            database_id: database.to_owned(),
+            prefix,
+            targets,
+        };
+        request.validate(database)?;
+        let answer: Option<CloudLogDropped> = self
+            .admission
+            .call_unless(
+                CLOUD_LOG_PREFIX_DROP_PATH,
                 database,
                 &request,
                 StatusCode::CONFLICT,

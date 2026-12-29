@@ -9,7 +9,7 @@ use std::future::{poll_fn, Future};
 use std::pin::pin;
 use std::task::{Context, Poll};
 
-use cloud_log_storage::{BundleCursor, BundleIndex, ObjectKey};
+use cloud_log_storage::{BundleCursor, BundleIndex};
 use futures::future::BoxFuture;
 use futures::stream::FuturesOrdered;
 use futures::{FutureExt, StreamExt};
@@ -142,12 +142,13 @@ impl<'a> Ahead<'a> {
     }
 
     fn fetch(&self, index: BundleIndex) -> BoxFuture<'a, Asked> {
-        let object = ObjectKey::bundle(
+        let object = crate::log_sync::direct_r2::paths::bundle_key(
             self.source.locator,
             &self.at.database.to_hex(),
             self.generation,
             &self.at.stream.to_hex(),
             index,
+            self.source.prefix,
         );
         let Source { read, key, .. } = self.source;
         let limit = self.limit;

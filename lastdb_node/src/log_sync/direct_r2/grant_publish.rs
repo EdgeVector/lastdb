@@ -7,7 +7,6 @@ use app_identity_crypto::SigningKey;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cloud_log_storage::{
     directory::AnnouncementKind, seal_object, sign_metadata, GrantRegistration, GrantRole,
-    ObjectKey,
 };
 use mutation_log::{GrantBody, Grantee, Role};
 use serde::{Deserialize, Serialize};
@@ -23,8 +22,12 @@ const JOURNAL_LIMIT: u64 = 64 * 1024;
 #[serde(deny_unknown_fields)]
 struct Pending {
     database_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prefix: Option<String>,
     registration: GrantRegistration,
     sealed: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    frame: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -53,19 +56,26 @@ pub(in crate::log_sync) async fn after_grant(
     let signer = SigningKey::from_bytes(&seed);
     let locator = cloud_log_storage::owner_locator(&seed);
     let key = crate::host::owned::content_encryption_key(&seed, database_id)?;
+    let cursor_file = paths::journals(&host.home, database_id, host.owned.default_id()).cursor_file;
+    let prefix = super::OwnerProgress::load(&cursor_file)
+        .ok()
+        .and_then(|progress| progress.prefix);
     let sealed = seal_grant(
         &signer,
         &key,
         &locator,
         database_id,
+        prefix.as_deref(),
         &registration.grant_id,
         frame,
     )?;
     let journal = journal_path(&host.home, database_id, host.owned.default_id(), entry_id);
     let pending = Pending {
         database_id: database_id.to_owned(),
+        prefix,
         registration: registration.clone(),
         sealed: STANDARD.encode(&sealed),
+        frame: Some(STANDARD.encode(frame)),
     };
     if !persist_new(&journal, entry_id, &pending)? {
         return settle(host, &journal).await;
@@ -98,7 +108,17 @@ async fn settle(host: &Host, journal: &Path) -> Result<(), String> {
         .ok_or("Direct Sync grant publish needs an enrolled cloud connection")?
         .api_url;
     let seed = Zeroizing::new(host.keypair.secret_key_bytes());
-    let writer = DirectWriter::new(relay, SigningKey::from_bytes(&seed))?;
+    let mut writer = DirectWriter::new(relay, SigningKey::from_bytes(&seed))?;
+    if let Ok(Some(raw)) = crate::offline_home::read_private_named(
+        journal,
+        JOURNAL_LIMIT,
+        "cannot verify private direct R2 grant journal",
+        "oversized direct R2 grant journal",
+    ) {
+        if let Ok(pending) = serde_json::from_slice::<Pending>(&raw) {
+            writer.set_prefix(pending.prefix);
+        }
+    }
     settle_with(host, &writer, journal)
         .await
         .map_err(String::from)
@@ -125,9 +145,30 @@ async fn settle_with(
         return Err("direct R2 grant journal belongs to another owner".into());
     }
     pending.registration.validate()?;
-    let sealed = STANDARD
-        .decode(&pending.sealed)
-        .map_err(|_| "invalid direct R2 grant evidence")?;
+    let sealed = if writer.prefix() == pending.prefix.as_deref() {
+        STANDARD
+            .decode(&pending.sealed)
+            .map_err(|_| "invalid direct R2 grant evidence")?
+    } else {
+        let Some(frame_b64) = pending.frame.as_deref() else {
+            return Err("direct R2 grant journal belongs to a retired prefix".into());
+        };
+        let frame = STANDARD
+            .decode(frame_b64)
+            .map_err(|_| "invalid direct R2 grant frame")?;
+        let seed = Zeroizing::new(host.keypair.secret_key_bytes());
+        let signer = SigningKey::from_bytes(&seed);
+        let key = crate::host::owned::content_encryption_key(&seed, &pending.database_id)?;
+        seal_grant(
+            &signer,
+            &key,
+            writer.owner_locator(),
+            &pending.database_id,
+            writer.prefix(),
+            &pending.registration.grant_id,
+            &frame,
+        )?
+    };
     let kind = AnnouncementKind::Grant {
         grant_id: pending.registration.grant_id.clone(),
         grantee: pending.registration.grantee.clone(),
@@ -168,10 +209,11 @@ fn seal_grant(
     key: &[u8; 32],
     locator: &str,
     database: &str,
+    prefix: Option<&str>,
     grant_id: &str,
     frame: &[u8],
 ) -> Result<Vec<u8>, String> {
-    let path = ObjectKey::grants(locator, database)?;
+    let path = paths::grants_key(locator, database, prefix)?;
     let proof = GrantProof {
         grant_id: grant_id.to_owned(),
         frame: STANDARD.encode(frame),

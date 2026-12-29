@@ -7,24 +7,34 @@ use std::path::Path;
 
 use app_identity_crypto::VerifyingKey;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use cloud_log_storage::ObjectKey;
 use relay_protocol::MANIFEST_LIMIT;
 use serde::{Deserialize, Serialize};
 
-use super::{lookup, verify_floor, Navigation, NavigationCache};
+use super::{lookup, paths, verify_floor, Navigation, NavigationCache};
 use crate::log_sync::personal::direct_turn::write_progress;
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct Sealed {
     roster: String,
     latest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prefix: Option<String>,
+    #[serde(default)]
+    prefix_epoch: u64,
 }
 
 impl Sealed {
-    pub(super) fn new(roster: &[u8], latest: Option<&[u8]>) -> Self {
+    pub(super) fn new(
+        roster: &[u8],
+        latest: Option<&[u8]>,
+        prefix: Option<String>,
+        prefix_epoch: u64,
+    ) -> Self {
         Self {
             roster: URL_SAFE_NO_PAD.encode(roster),
             latest: latest.map(|bytes| URL_SAFE_NO_PAD.encode(bytes)),
+            prefix,
+            prefix_epoch,
         }
     }
 
@@ -50,12 +60,24 @@ impl Sealed {
             if prior == *self {
                 return Ok(());
             }
-            if lookup::is_directory(&decode(&prior.roster)?)
-                != lookup::is_directory(&decode(&self.roster)?)
-            {
-                return Err("direct R2 registry format changed since the previous session".into());
+            if self.prefix_epoch < prior.prefix_epoch {
+                return Err("direct R2 navigation rolled back to an older prefix epoch".into());
             }
-            verify_floor(&prior.open(cache, key, owner)?, next)?;
+            if self.prefix_epoch == prior.prefix_epoch {
+                if self.prefix != prior.prefix {
+                    return Err(
+                        "direct R2 navigation prefix changed without advancing epoch".into(),
+                    );
+                }
+                if lookup::is_directory(&decode(&prior.roster)?)
+                    != lookup::is_directory(&decode(&self.roster)?)
+                {
+                    return Err(
+                        "direct R2 registry format changed since the previous session".into(),
+                    );
+                }
+                verify_floor(&prior.open(cache, key, owner)?, next)?;
+            }
         }
         let bytes = serde_json::to_vec(self).map_err(|_| "cannot encode direct R2 floor")?;
         write_progress(path, &bytes)
@@ -67,8 +89,8 @@ impl Sealed {
         key: &[u8; 32],
         owner: &VerifyingKey,
     ) -> Result<Navigation, String> {
-        let streams = ObjectKey::streams(&cache.owner, &cache.database)?;
-        let pointer = ObjectKey::latest(&cache.owner, &cache.database)?;
+        let streams = paths::streams_key(&cache.owner, &cache.database, self.prefix.as_deref())?;
+        let pointer = paths::latest_key(&cache.owner, &cache.database, self.prefix.as_deref())?;
         let roster = lookup::roster(&decode(&self.roster)?, &streams, key, owner)?;
         let latest = self
             .latest

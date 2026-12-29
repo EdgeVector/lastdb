@@ -81,7 +81,7 @@ async fn open(host: &Host, entry: &Entry, link: &DirectLink) -> Result<(), Stop>
     let staged = if entry.folder.join(LAYOUT_FILE).exists() && journal.exists() {
         None
     } else {
-        Some(stage(link, &read, entry).await.map_err(Stop::Waits)?)
+        Some(stage(host, link, &read, entry).await.map_err(Stop::Waits)?)
     };
     host.databases.hold(id);
     let installed = if staged.is_some() {
@@ -114,13 +114,32 @@ async fn open(host: &Host, entry: &Entry, link: &DirectLink) -> Result<(), Stop>
 /// Download the newest snapshot into the folder of the database. A failed download leaves
 /// no partial store, so a later turn can start again.
 async fn stage(
+    host: &Host,
     link: &DirectLink,
     read: &DirectRead,
     entry: &Entry,
-) -> Result<SelectedSnapshot, String> {
-    let (selected, _) = snapshot::select(&link.source(read), &link.database_id, &link.owner)
-        .await?
-        .ok_or(NO_SNAPSHOT)?;
+) -> Result<(SelectedSnapshot, Option<String>, u64), String> {
+    let signing_key = app_identity_crypto::SigningKey::from_bytes(&zeroize::Zeroizing::new(
+        host.keypair.secret_key_bytes(),
+    ));
+    let (prefix, prefix_epoch) = match super::write::fetch_location_with(
+        &link.attachment_relay,
+        signing_key,
+        &link.database_id,
+    )
+    .await
+    {
+        Ok(loc) => (loc.prefix, loc.prefix_epoch),
+        Err(error) if error.is_forbidden() => return Err(NO_SNAPSHOT.into()),
+        Err(_) => (None, 0),
+    };
+    let (selected, _) = snapshot::select(
+        &link.source_at(read, prefix.as_deref()),
+        &link.database_id,
+        &link.owner,
+    )
+    .await?
+    .ok_or(NO_SNAPSHOT)?;
     if entry.folder.join(LAYOUT_FILE).exists() {
         std::fs::remove_dir_all(&entry.folder)
             .map_err(|_| "cannot remove an unfinished direct R2 download")?;
@@ -129,23 +148,24 @@ async fn stage(
         database_id: link.database_id.clone(),
         creation_id: selected.latest.creation_id.clone(),
     };
-    files::stage_with_key(
+    files::stage_with_key_at(
         read,
         &link.locator,
+        prefix.as_deref(),
         &link.content_key,
         &database,
         &selected,
         &entry.folder,
     )
     .await?;
-    Ok(selected)
+    Ok((selected, prefix, prefix_epoch))
 }
 
 async fn finish(
     host: &Host,
     link: &DirectLink,
     read: &DirectRead,
-    staged: Option<&SelectedSnapshot>,
+    staged: Option<&(SelectedSnapshot, Option<String>, u64)>,
     journal: &Path,
 ) -> Result<(), Stop> {
     let id = link.database_id.as_str();
@@ -153,7 +173,7 @@ async fn finish(
         .databases
         .get(id)
         .ok_or_else(|| Stop::Failed("its store is not open on this node".into()))?;
-    if let Some(selected) = staged {
+    if let Some((selected, prefix, prefix_epoch)) = staged {
         let creation = snapshot::adopt(&database.store, id, link.owner_node(), selected)
             .await
             .map_err(Stop::Failed)?;
@@ -162,9 +182,10 @@ async fn finish(
                 .bind_creation_entry(&creation)
                 .map_err(Stop::Failed)?;
         }
-        snapshot::progress(&selected.roster, &selected.manifest.cursors)
-            .persist(journal)
-            .map_err(Stop::Failed)?;
+        let mut progress = snapshot::progress(&selected.roster, &selected.manifest.cursors);
+        progress.prefix.clone_from(prefix);
+        progress.prefix_epoch = *prefix_epoch;
+        progress.persist(journal).map_err(Stop::Failed)?;
     }
     let mut progress = OwnerProgress::load(journal).map_err(Stop::Failed)?;
     let creation = staged_creation(

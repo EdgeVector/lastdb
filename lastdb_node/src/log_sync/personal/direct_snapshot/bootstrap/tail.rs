@@ -82,9 +82,11 @@ pub(super) async fn replay(
         return Err("invalid owner roster or reused recovery device stream".into());
     }
     let key = crate::host::owned::content_encryption_key(seed, &base.database.to_hex())?;
+    let prefix = base.progress.prefix.clone();
     let source = Source {
         read,
         locator: &cloud_log_storage::owner_locator(seed),
+        prefix: prefix.as_deref(),
         key: &key,
         attachment_relay: &attachment_relay(&ctx)?,
     };

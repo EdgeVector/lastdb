@@ -28,6 +28,7 @@ pub(in crate::log_sync) mod renew;
 pub(in crate::log_sync) struct SnapshotScope<'a> {
     seed: &'a [u8; 32],
     locator: String,
+    prefix: Option<String>,
     signer: SigningKey,
     directory: std::sync::OnceLock<bool>,
 }
@@ -37,9 +38,20 @@ impl<'a> SnapshotScope<'a> {
         Self {
             seed,
             locator: owner_locator(seed),
+            prefix: None,
             signer: SigningKey::from_bytes(seed),
             directory: std::sync::OnceLock::new(),
         }
+    }
+
+    #[must_use]
+    pub(in crate::log_sync) fn with_prefix(mut self, prefix: Option<String>) -> Self {
+        self.prefix = prefix;
+        self
+    }
+
+    pub(in crate::log_sync) fn prefix(&self) -> Option<&str> {
+        self.prefix.as_deref()
     }
 
     pub(in crate::log_sync) fn owner(&self) -> NodeKey {
@@ -173,6 +185,7 @@ impl SnapshotScope<'_> {
         let source = Source {
             read: reader,
             locator: &self.locator,
+            prefix: self.prefix.as_deref(),
             key: &key,
             attachment_relay: "",
         };

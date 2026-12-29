@@ -21,6 +21,10 @@ use crate::log_sync::direct_r2::{DirectRead, DirectWriter};
 pub struct OwnerProgress {
     pub creation_id: String,
     pub generation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    #[serde(default)]
+    pub prefix_epoch: u64,
     pub streams: BTreeMap<String, SnapshotCursor>,
 }
 
@@ -36,6 +40,8 @@ impl OwnerProgress {
         Ok(Self {
             creation_id: manifest.creation_id.clone(),
             generation: manifest.generation.clone(),
+            prefix: None,
+            prefix_epoch: 0,
             streams: manifest
                 .cursors
                 .iter()
@@ -304,9 +310,11 @@ impl OwnerTurn<'_> {
                 }
             };
         }
+        let prefix = progress.prefix.clone();
         let source = Source {
             read: self.read,
             locator: self.owner,
+            prefix: prefix.as_deref(),
             key: self.read_key,
             attachment_relay: self.attachment_relay,
         };
