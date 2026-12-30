@@ -293,13 +293,14 @@ impl<'a> Ahead<'a> {
         }
         let object = self.object(index);
         let Source { read, key, .. } = self.source;
-        let attachments = self.attachments;
+        // A look ends when all writers of it have answered. The relay must not hold them back.
+        let attachments = (!self.looking).then_some(self.attachments);
         async move {
             let mut file = match object {
                 Ok(object) => read.open_file(&object, key, limit).await,
                 Err(error) => Err(error),
             };
-            if let Ok(LogFile::Found(file)) = &mut file {
+            if let (Some(attachments), Ok(LogFile::Found(file))) = (attachments, &mut file) {
                 file.checked = attachments.check(&file.bytes).await;
             }
             (index, limit, file)
