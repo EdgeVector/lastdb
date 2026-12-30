@@ -37,6 +37,11 @@ pub(super) fn close(handle: &DirectHandle) {
     *lock_handle(handle) = DirectState::default();
 }
 
+/// Drop the drivers of the databases. The next turn connects again.
+pub(super) fn disconnect(handle: &DirectHandle) {
+    lock_handle(handle).supervisor = None;
+}
+
 /// Keep the environment this process already selected; with none, select DEV.
 fn select(read_origin: &str) -> Result<String, String> {
     let origin = validate_read_origin(read_origin)?;
@@ -145,6 +150,7 @@ fn open_at(
     crate::log_sync::direct_r2::auto::validate(home, bytes)?;
     let rt = runtime()?;
     let host = boot_direct(&rt, home, seed)?;
+    let host = super::catch_up::replay(&rt, home, host, seed, None)?;
     if !host.direct_r2 {
         return Err("this home is not enrolled for direct R2 sync".into());
     }

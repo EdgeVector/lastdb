@@ -14,7 +14,7 @@ impl Node {
     pub fn sync_tick(&self) -> Result<(), String> {
         #[cfg(feature = "embedded")]
         if self.with_host(|host| Ok(host.direct_r2))? {
-            super::direct_r2::sync_tick(self)?;
+            self.direct_turn()?;
             return Ok(());
         }
         self.with_host(|host| {
@@ -45,7 +45,7 @@ impl Node {
     pub fn sync_changed(&self) -> Result<Vec<String>, String> {
         #[cfg(feature = "embedded")]
         if self.with_host(|host| Ok(host.direct_r2))? {
-            return super::direct_r2::sync_tick(self);
+            return self.direct_turn();
         }
         let mut versions =
             std::mem::take(&mut *self.versions.lock().unwrap_or_else(PoisonError::into_inner));
@@ -71,5 +71,20 @@ impl Node {
             self.move_to_direct()?;
         }
         Ok(ran)
+    }
+
+    /// One Direct Sync turn. When it found that another copy of this home uploads to the same
+    /// stream, this home changes to a new one and the turn runs again: its result is that of
+    /// the new stream.
+    #[cfg(feature = "embedded")]
+    fn direct_turn(&self) -> Result<Vec<String>, String> {
+        let ran = super::direct_r2::sync_tick(self);
+        if !crate::in_process::requested(&self.home) {
+            return ran;
+        }
+        // The drivers sign with the stream they were opened for.
+        super::direct_r2::disconnect(&self.direct);
+        self.catch_up_in_process()?;
+        super::direct_r2::sync_tick(self)
     }
 }

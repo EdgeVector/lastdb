@@ -15,7 +15,7 @@ use crate::profile::private_fs as disk;
 const LIMIT: usize = 4096;
 
 /// Fresh random 32-byte device stream id.
-fn random_device_id() -> StreamId {
+pub(crate) fn random_device_id() -> StreamId {
     let mut bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
     StreamId::from_bytes(bytes)
@@ -50,10 +50,16 @@ pub(crate) fn device_id(home: &Path) -> Result<StreamId, String> {
 /// append-only history and Lamport ordering. The source id is not an input.
 pub(crate) fn replace_with_fresh(home: &Path) -> Result<StreamId, String> {
     let fresh = random_device_id();
+    replace(home, fresh)?;
+    Ok(fresh)
+}
+
+/// Name `stream` as the installation's stream id. An open store keeps the id it opened with, so
+/// the caller opens every store again.
+pub(crate) fn replace(home: &Path, stream: StreamId) -> Result<(), String> {
     let path = home
         .join(disk_format::layout::LOG_SYNC_DIR)
         .join(disk_format::layout::LOG_SYNC_DEVICE_FILE);
-    disk::write_private(&path, format!("{fresh}\n").as_bytes())
-        .map_err(|_| "cannot write device id")?;
-    Ok(fresh)
+    disk::write_private(&path, format!("{stream}\n").as_bytes())
+        .map_err(|_| "cannot write device id".into())
 }

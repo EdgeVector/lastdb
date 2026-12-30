@@ -171,6 +171,12 @@ pub(super) fn grant_row(hash: &EntryId, meta: &AcceptedMeta) -> Result<LogRow, S
     Stub::of_grant(meta).row(format!("{GRANTS}{grantee}/{}", hash.to_hex()))
 }
 
+/// The key of the grant row of an owner grant this device signed.
+pub(super) fn grant_key(entry: &SignedEntry) -> Result<String, String> {
+    let meta = AcceptedMeta::of(entry.clone(), true);
+    grant_row(&entry.id(), &meta).map(|row| row.key)
+}
+
 /// The two values of a decided row.
 pub(in crate::log_sync) const PUBLISHED: &str = disk_format::kv::SHARE_DECIDED_PUBLISHED;
 pub(in crate::log_sync) const NOT_ACCEPTED: &str = disk_format::kv::SHARE_DECIDED_NOT_ACCEPTED;

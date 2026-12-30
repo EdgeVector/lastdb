@@ -14,6 +14,7 @@ mod member_driver;
 mod metadata;
 pub(in crate::log_sync) mod metrics;
 mod navigation;
+pub(in crate::log_sync) mod new_writer;
 mod origin;
 mod outbox;
 pub(in crate::log_sync) mod paths;

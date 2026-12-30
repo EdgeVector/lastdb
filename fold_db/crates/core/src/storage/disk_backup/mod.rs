@@ -2,6 +2,7 @@
 
 pub mod accepted;
 mod files;
+mod new_stream;
 pub(in crate::storage) mod prearm;
 
 use crate::storage::error::{StorageError, StorageResult};

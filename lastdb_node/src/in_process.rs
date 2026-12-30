@@ -66,3 +66,19 @@ pub(crate) fn restart_after_enrollment(home: &std::path::Path) -> bool {
         crate::soft_restart::request()
     }
 }
+
+/// Ask for every store of the running node at `home` to close and open again, with the startup
+/// steps in between. An embedded node does it when its present turn ends, the daemon with a soft
+/// restart. `false` when the daemon cannot restart now.
+pub(crate) fn reopen(home: &std::path::Path) -> bool {
+    #[cfg(feature = "embedded")]
+    {
+        request(home);
+        true
+    }
+    #[cfg(not(feature = "embedded"))]
+    {
+        let _ = home;
+        crate::soft_restart::request()
+    }
+}

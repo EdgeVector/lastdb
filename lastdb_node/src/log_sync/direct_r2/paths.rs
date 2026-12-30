@@ -117,7 +117,7 @@ pub(in crate::log_sync) fn ensure_dir(
         .map_err(|_| "cannot create direct R2 database journal directory".into())
 }
 
-pub(super) fn genesis(home: &Path, database_id: &str, personal: &str) -> PathBuf {
+pub(in crate::log_sync) fn genesis(home: &Path, database_id: &str, personal: &str) -> PathBuf {
     named(
         home,
         database_id,
@@ -127,7 +127,7 @@ pub(super) fn genesis(home: &Path, database_id: &str, personal: &str) -> PathBuf
     )
 }
 
-pub(super) fn ready(home: &Path, database_id: &str, personal: &str) -> PathBuf {
+pub(in crate::log_sync) fn ready(home: &Path, database_id: &str, personal: &str) -> PathBuf {
     named(
         home,
         database_id,
@@ -137,7 +137,7 @@ pub(super) fn ready(home: &Path, database_id: &str, personal: &str) -> PathBuf {
     )
 }
 
-pub(super) fn registration(home: &Path, database_id: &str, personal: &str) -> PathBuf {
+pub(in crate::log_sync) fn registration(home: &Path, database_id: &str, personal: &str) -> PathBuf {
     named(
         home,
         database_id,
@@ -145,6 +145,16 @@ pub(super) fn registration(home: &Path, database_id: &str, personal: &str) -> Pa
         "direct-r2-registration.json",
         "registration.json",
     )
+}
+
+/// The state of a change to a new device stream (`personal::writer_fork`).
+pub(in crate::log_sync) fn writer_fork(home: &Path) -> PathBuf {
+    home.join("direct-r2-writer-fork.json")
+}
+
+/// The entries signed again for a new device stream, one file for each database.
+pub(in crate::log_sync) fn writer_fork_plans(home: &Path) -> PathBuf {
+    home.join("direct-r2-writer-fork")
 }
 
 pub(super) fn inventory_journal(home: &Path) -> PathBuf {

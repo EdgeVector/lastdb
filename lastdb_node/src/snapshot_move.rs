@@ -75,10 +75,16 @@ pub fn released(folders: &[PathBuf]) -> bool {
     }
 }
 
-/// True, once, when a move began since the last call: the stores must open again before the
-/// node serves.
+/// True, once, when a move began or [`open_again`] ran since the last call: the stores must
+/// open again before the node serves.
 pub fn take_waiting() -> bool {
     WAITING.swap(false, Ordering::AcqRel)
+}
+
+/// The start changed the device id: the stores open again before the node serves, so that every
+/// one signs with the new id.
+pub(crate) fn open_again() {
+    WAITING.store(true, Ordering::Release);
 }
 
 /// The folder a snapshot of the store at `store` is installed in, beside it.

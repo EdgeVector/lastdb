@@ -229,6 +229,7 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
 /// this step — including on an offline start without a relay — is kept closed.
 pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {
     if host.direct_r2 {
+        personal::writer_fork::at_start(host).await;
         return;
     }
     let failures = personal::catch_up_at_start(host).await;
