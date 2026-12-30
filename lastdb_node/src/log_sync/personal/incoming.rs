@@ -13,6 +13,7 @@ use super::{apply, cited, hold, incoming_kinds, member_streams, versions, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
 mod check_ahead;
+pub(in crate::log_sync) use check_ahead::{check_log_file, Checked, CHECKS};
 mod chunked_fetch;
 pub(super) use chunked_fetch::CHUNK_DIR;
 mod data;
@@ -66,7 +67,7 @@ struct Cursor {
     /// A spooled entry's sealed file; relay entries fetch theirs (`apply_spooled`).
     spooled: Option<PathBuf>,
     /// Files of the page being applied, which the relay said it holds ([`check_ahead::check_files`]).
-    checked: check_ahead::Checked,
+    checked: Checked,
 }
 
 /// Apply one pass of streams; `own` includes this device after another device's snapshot restore.
