@@ -12,15 +12,12 @@
 
 mod download;
 mod put;
-mod staging_header;
 mod sweep;
 mod url_guard;
 
 pub(in crate::log_sync) use download::BlobFetchError;
+pub(in crate::log_sync) use put::is_quota_bytes;
 pub(super) use relay_transfer::describe;
-pub(in crate::log_sync) use staging_header::{
-    is_mark_route_missing, is_quota_bytes, is_staging_conflict, staging_enabled,
-};
 pub(super) use sweep::{Dropped, FileInventory, HeadAt, DROP_BATCH};
 pub(super) use url_guard::dns_resolver;
 
