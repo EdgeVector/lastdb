@@ -98,7 +98,6 @@ pub(super) struct UploadOpts<'a> {
     pub(super) cached_held: Option<&'a BTreeMap<String, u64>>,
     pub(super) existing_snap_seq: u64,
     pub(super) prepared: &'a Prepared,
-    pub(super) streams: &'a [RelayStream],
 }
 
 /// Upload and verify the files before naming the snapshot, then recheck for older relays.
@@ -125,12 +124,12 @@ pub(super) async fn upload_and_name(
         opts: &opts,
     };
     let (before_files, before_bytes) = verify_named(ctx, client, cut, &named).await?;
-    let head = super::snapshot_staging::append_after_marks(
+    let head = super::snapshot_entry::append_snapshot(
         ctx,
         client,
-        &opts,
-        list,
+        opts.first,
         (blob_id.as_str(), length),
+        opts.existing_snap_seq,
         through,
     )
     .await?;

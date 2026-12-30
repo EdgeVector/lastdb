@@ -330,8 +330,11 @@ pub(super) async fn append_snapshot(
             if super::snapshot_upload::definitive_append_rejection(&error) {
                 super::snapshot_state::clear_unverified(ctx);
             }
-            if let Some(message) = super::snapshot_staging::append_refusal(&error) {
-                return Err(message.into());
+            if crate::log_sync::blob_transfer::is_quota_bytes(&error) {
+                return Err(
+                    "account storage is full: the new snapshot's live total still exceeds the quota; the previous snapshot is unchanged"
+                        .into(),
+                );
             }
             return Err(error.into());
         }

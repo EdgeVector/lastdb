@@ -7,34 +7,29 @@ use reqwest::header::{HeaderName, HeaderValue};
 use tokio::fs;
 use tokio::io::AsyncSeekExt;
 
-use super::staging_header;
 use super::url_guard;
 use super::{RawSource, SIZE_REFUSED};
 use crate::log_sync::relay::{CallError, RelayClient};
 use relay_transfer::UploadSource;
 
-/// How the blob is routed and whether a snapshot purpose header may be sent.
+/// How the blob is routed on hosted `log/put` versus ordinary `blob.put`.
 #[derive(Clone, Copy)]
 pub(super) struct PutRoute {
     /// Recovery / hosted `log/put` path (snapshots, manifests, segments).
     pub(super) recovery: bool,
-    /// Snapshot file or manifest: may send `x-lastdb-upload-purpose: snapshot`.
-    pub(super) snapshot: bool,
 }
 
 impl PutRoute {
-    pub(super) const ATTACHMENT: Self = Self {
-        recovery: false,
-        snapshot: false,
-    };
-    pub(super) const SNAPSHOT: Self = Self {
-        recovery: true,
-        snapshot: true,
-    };
-    pub(super) const SEGMENT: Self = Self {
-        recovery: true,
-        snapshot: false,
-    };
+    pub(super) const ATTACHMENT: Self = Self { recovery: false };
+    pub(super) const SNAPSHOT: Self = Self { recovery: true };
+    pub(super) const SEGMENT: Self = Self { recovery: true };
+}
+
+/// True when live quota refused the request (`429` / `quota.bytes`).
+pub(super) fn is_quota_bytes(error: &CallError) -> bool {
+    error.refusal(429).is_some_and(|answer| {
+        answer.code == ErrorCode::RateLimited && answer.field == "quota.bytes"
+    })
 }
 
 fn is_size_refusal(error: &CallError) -> bool {
@@ -76,7 +71,7 @@ impl RelayClient {
             uploaded.as_ref().map_err(Clone::clone)?;
         }
         match self
-            .commit_blob(database_id, blob_id, size, log_put, route, name)
+            .commit_blob(database_id, blob_id, size, log_put, name)
             .await
         {
             Ok(()) => Ok(()),
@@ -129,10 +124,7 @@ impl RelayClient {
         };
         let response = self.begin_call(&request, route, name).await;
         let begin = response.map(|(answer, _)| answer).map_err(|error| {
-            if staging_header::is_staging_conflict(&error) {
-                return "snapshot staging is busy on the relay (another stage is open or still draining); the previous snapshot is unchanged".into();
-            }
-            if staging_header::is_quota_bytes(&error) {
+            if is_quota_bytes(&error) {
                 return "account storage is full (quota.bytes); the previous snapshot is unchanged"
                     .into();
             }
@@ -170,21 +162,8 @@ impl RelayClient {
         name: Option<&str>,
     ) -> Result<(relay_protocol::BlobPutAnswer, bool), CallError> {
         if route.recovery && self.uses_hosted_log_put() {
-            let purpose = route
-                .snapshot
-                .then(staging_header::for_snapshot_log_put)
-                .flatten();
-            match self
-                .call_at::<BlobPut>(request, relay_protocol::CLOUD_LOG_PUT_PATH, purpose)
+            self.call_at::<BlobPut>(request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
                 .await
-            {
-                Err(error) if purpose.is_some() && staging_header::is_purpose_refusal(&error) => {
-                    staging_header::note_purpose_unsupported();
-                    self.call_at::<BlobPut>(request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
-                        .await
-                }
-                other => other,
-            }
         } else {
             let placement = route.recovery.then_some(relay_protocol::RECOVERY_PLACEMENT);
             let header = name.map(|value| (relay_protocol::headers::FILE_NAME, value));
@@ -232,7 +211,6 @@ impl RelayClient {
         blob_id: &str,
         size: u64,
         log_put: bool,
-        route: PutRoute,
         name: Option<&str>,
     ) -> Result<(), String> {
         let request = BlobPutRequest {
@@ -245,11 +223,7 @@ impl RelayClient {
             usage.blob_begins(database_id, blob_id, size)?;
         }
         let answer = if log_put {
-            let purpose = route
-                .snapshot
-                .then(staging_header::for_snapshot_log_put)
-                .flatten();
-            self.call_at::<BlobPut>(&request, relay_protocol::CLOUD_LOG_PUT_PATH, purpose)
+            self.call_at::<BlobPut>(&request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
                 .await
         } else {
             let header = name.map(|value| (relay_protocol::headers::FILE_NAME, value));
@@ -274,12 +248,7 @@ impl RelayClient {
                 if let Some(usage) = self.usage.as_ref().filter(|_| refused) {
                     usage.blob_ends(database_id, blob_id, size, false)?;
                 }
-                if staging_header::is_staging_conflict(&error) {
-                    return Err(
-                        "snapshot staging is busy on the relay (another stage is open or still draining); the previous snapshot is unchanged".into(),
-                    );
-                }
-                if staging_header::is_quota_bytes(&error) {
+                if is_quota_bytes(&error) {
                     return Err(
                         "account storage is full (quota.bytes); the previous snapshot is unchanged"
                             .into(),
