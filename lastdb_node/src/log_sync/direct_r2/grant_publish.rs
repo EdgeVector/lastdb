@@ -8,7 +8,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cloud_log_storage::{
     directory::AnnouncementKind, seal_object, sign_metadata, GrantRegistration, GrantRole,
 };
-use mutation_log::{GrantBody, Grantee, Role};
+use mutation_log::{GrantBody, Grantee, Role, SignedEntry};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -51,6 +51,35 @@ pub(in crate::log_sync) async fn after_grant(
     if !host.direct_r2 {
         return Ok(());
     }
+    let journal = stage(host, database_id, body, entry_id, frame)?;
+    settle(host, &journal).await
+}
+
+/// Announce the grant `entry` in place of `old`, the id it had before it was signed again. The
+/// next turn publishes it.
+///
+/// # Errors
+/// Refuses a malformed registration, or a journal that cannot be written.
+pub(in crate::log_sync) fn replace(
+    host: &Host,
+    database_id: &str,
+    body: &GrantBody,
+    entry: &SignedEntry,
+    old: &str,
+) -> Result<(), String> {
+    stage(host, database_id, body, &entry.id().to_hex(), entry.frame())?;
+    let personal = host.owned.default_id();
+    remove(&journal_path(&host.home, database_id, personal, old))
+}
+
+/// Keep the registration of one grant in its journal. One that is there already stays.
+fn stage(
+    host: &Host,
+    database_id: &str,
+    body: &GrantBody,
+    entry_id: &str,
+    frame: &[u8],
+) -> Result<PathBuf, String> {
     let registration = registration(body, entry_id)?;
     let seed = Zeroizing::new(host.keypair.secret_key_bytes());
     let signer = SigningKey::from_bytes(&seed);
@@ -77,10 +106,8 @@ pub(in crate::log_sync) async fn after_grant(
         sealed: STANDARD.encode(&sealed),
         frame: Some(STANDARD.encode(frame)),
     };
-    if !persist_new(&journal, entry_id, &pending)? {
-        return settle(host, &journal).await;
-    }
-    settle(host, &journal).await
+    persist_new(&journal, entry_id, &pending)?;
+    Ok(journal)
 }
 
 /// Replay any interrupted grant announcements for one database.

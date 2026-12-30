@@ -58,6 +58,7 @@ mod engine;
 pub(in crate::log_sync) use engine::turn_lock;
 mod erase_database;
 pub(super) mod hold;
+pub(super) mod writer_fork;
 use engine::list_streams;
 mod account;
 mod attachment_cache;

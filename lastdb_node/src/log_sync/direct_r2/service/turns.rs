@@ -15,10 +15,12 @@ use super::super::metrics::trace;
 use super::super::share::DirectLink;
 use super::super::supervisor::{Connection, DevSupervisor, Start};
 use super::super::{DevDriver, DevStep, TURNS_AT_ONCE};
-use super::status::{position, refusal, report_error, CONFLICT, DISCONNECTED, HOLD};
+use super::refused::{refuse_turn, RefusedTurn};
+use super::status::{position, refusal, DISCONNECTED, HOLD};
 use crate::host::cloud_sync::BlockedUploadStatus;
 use crate::host::Host;
 use crate::log_sync::direct_r2::AdmissionError;
+use crate::log_sync::personal::writer_fork;
 use crate::log_sync::{publish_state, wake, Waited};
 
 /// A turn that ended. `driver` is `None` when the database did not connect.
@@ -26,6 +28,8 @@ struct Ended {
     id: String,
     driver: Option<DevDriver>,
     result: Result<DevStep, AdmissionError>,
+    /// What to report when another copy of this home took the number of a file.
+    conflict: Option<&'static str>,
 }
 
 type Running<'a> = FuturesUnordered<Pin<Box<dyn Future<Output = Ended> + Send + 'a>>>;
@@ -203,6 +207,7 @@ fn start_due<'a>(
                 id: start.id,
                 driver: start.driver,
                 result: Err(DISCONNECTED.into()),
+                conflict: None,
             };
             finish(host, supervisor, ended);
         }
@@ -233,7 +238,16 @@ async fn turn(host: &Host, connection: Arc<Connection>, start: Start) -> Ended {
         woken,
     } = start;
     let result = advance(host, &connection, &id, &mut driver, woken).await;
-    Ended { id, driver, result }
+    let conflict = match &result {
+        Ok(step) if step.clone_conflict => Some(writer_fork::request(host).await),
+        _ => None,
+    };
+    Ended {
+        id,
+        driver,
+        result,
+        conflict,
+    }
 }
 
 /// Open and connect the database when it is not yet, then run one step of it.
@@ -275,7 +289,8 @@ async fn open_received(host: &Host, id: &str) -> Result<(), String> {
 
 /// Exactly one turn of every database. Returns those that connected, or the first reason that
 /// an open database could not. A database the account may not store is not such a reason: its
-/// refusal is in the status, as on a relay home, and the turns of the others stand.
+/// refusal is in the status, as on a relay home, and the turns of the others stand. A database
+/// whose uploads the cloud refuses because another copy of the home made them is such a reason.
 #[cfg(feature = "embedded")]
 pub(super) async fn one_round(
     host: &Host,
@@ -296,6 +311,9 @@ pub(super) async fn one_round(
         start_upload(host, supervisor, &mut ended, &uploads);
         done.insert(ended.id.clone());
         match &ended.result {
+            Ok(_) if ended.conflict.is_some() => {
+                failed = failed.or(ended.conflict.map(str::to_owned));
+            }
             Err(error) if ended.driver.is_none() => {
                 let open = position(host, &ended.id).is_some();
                 if failed.is_none() && open && !error.is_payment() {
@@ -312,11 +330,17 @@ pub(super) async fn one_round(
 
 /// Report a turn that ended and plan the next one of its database.
 fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
-    let Ended { id, driver, result } = ended;
+    let Ended {
+        id,
+        driver,
+        result,
+        conflict,
+    } = ended;
     // A received database that still waits to open has no position to report.
     let position = position(host, &id);
     match result {
-        Ok(step) if step.clone_conflict => {
+        Ok(_) if conflict.is_some() => {
+            let reason = conflict.unwrap_or_default();
             refuse_turn(
                 host,
                 supervisor,
@@ -324,8 +348,8 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
                     id: &id,
                     driver,
                     position,
-                    diagnostic: CONFLICT,
-                    reason: CONFLICT,
+                    diagnostic: reason,
+                    reason,
                     wait: HOLD,
                 },
             );
@@ -367,30 +391,4 @@ fn finish(host: &Host, supervisor: &mut DevSupervisor, ended: Ended) {
     if !supervisor.any_refused(host) {
         host.cloud_sync.clear_turn_error();
     }
-}
-
-struct RefusedTurn<'a> {
-    id: &'a str,
-    driver: Option<DevDriver>,
-    position: Option<(u64, u64)>,
-    diagnostic: &'a str,
-    reason: &'a str,
-    wait: Duration,
-}
-
-fn refuse_turn(host: &Host, supervisor: &mut DevSupervisor, refused: RefusedTurn<'_>) {
-    let RefusedTurn {
-        id,
-        driver,
-        position,
-        diagnostic,
-        reason,
-        wait,
-    } = refused;
-    trace::failure("turn", diagnostic);
-    tracing::debug!(target: "lastdbd::log_sync", %id, error = diagnostic, "the direct R2 turn of a database failed; the others run");
-    if let Some((head, acked)) = position {
-        report_error(host, id, head, acked, reason);
-    }
-    supervisor.end(id, driver, wait, true);
 }

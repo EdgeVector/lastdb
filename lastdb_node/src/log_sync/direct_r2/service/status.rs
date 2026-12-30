@@ -8,8 +8,6 @@ use crate::log_sync::personal;
 
 pub(super) const HOLD: Duration = Duration::from_secs(600);
 pub(super) const DISCONNECTED: &str = "Direct Sync paused because the cloud connection changed";
-pub(super) const CONFLICT: &str =
-    "Direct Sync writer stream conflict. Staged writes are preserved.";
 
 /// The local write position, or `None` when the database is not open.
 pub(super) fn position(host: &Host, id: &str) -> Option<(u64, u64)> {

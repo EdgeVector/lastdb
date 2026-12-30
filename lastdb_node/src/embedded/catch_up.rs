@@ -82,7 +82,7 @@ pub(super) fn run(node: &super::Node) -> Result<(), String> {
 /// The startup catch-up, then the close-and-open the daemon does before it
 /// serves, for each snapshot that is waiting to move in.
 #[cfg(feature = "embedded")]
-fn replay(
+pub(super) fn replay(
     rt: &tokio::runtime::Runtime,
     home: &Path,
     host: Arc<Host>,

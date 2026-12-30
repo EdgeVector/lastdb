@@ -39,10 +39,12 @@ const NOT_OWNER: &str = "this node may not publish records in this database";
 
 mod member;
 mod pause;
+mod resign;
 pub(crate) use member::{MemberWrite, MAX_MEMBER_CLIENT_FUTURE_SKEW_MS};
 #[cfg(feature = "proof-future-label")]
 pub(crate) use pause::proof_raise_needs;
 pub(crate) use pause::refusal as paused_refusal;
+pub(crate) use resign::{can_resign, Moved};
 type Creation = (EntryId, u64);
 
 /// Seals and signs captured writes for a specific database and device.
