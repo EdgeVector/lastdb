@@ -102,7 +102,7 @@ fn stage(
     let pending = Pending {
         database_id: database_id.to_owned(),
         prefix,
-        registration: registration.clone(),
+        registration,
         sealed: STANDARD.encode(&sealed),
         frame: Some(STANDARD.encode(frame)),
     };

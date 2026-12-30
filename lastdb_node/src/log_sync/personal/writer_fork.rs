@@ -62,6 +62,9 @@ struct Fork {
     refused_ms: Option<u64>,
 }
 
+/// The key of a signed-log row and its value, `None` for a row that goes.
+type Row = (String, Option<Vec<u8>>);
+
 /// What one database takes under the new device id.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -71,7 +74,7 @@ struct Plan {
     /// The old id of each grant among `entries`, in their order.
     grants: Vec<String>,
     /// The signed-log rows that name the entries by their new ids.
-    rows: Vec<(String, Option<Vec<u8>>)>,
+    rows: Vec<Row>,
 }
 
 fn plan_path(home: &Path, database_id: &str) -> PathBuf {

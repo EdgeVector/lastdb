@@ -10,7 +10,7 @@ use fold_db::storage::disk_backup::accepted::LocalEntry;
 use mutation_log::{SignedEntry, StreamId};
 
 use super::super::cited;
-use super::{databases, plan_path, Plan, PLAN_LIMIT};
+use super::{databases, plan_path, Plan, Row, PLAN_LIMIT};
 use crate::database_author::{can_resign, Moved};
 use crate::host::databases::Database;
 use crate::host::Host;
@@ -116,17 +116,14 @@ async fn sign(
     Ok(plan)
 }
 
-fn pair(row: LogRow) -> (String, Option<Vec<u8>>) {
+fn pair(row: LogRow) -> Row {
     (row.key, row.value)
 }
 
 /// The rows of a grant under its new id. Its old row leaves the grant book, so that no later
 /// grant cites an entry that only this device holds. The old cited row stays: a member may
 /// have written under the grant already, and the cloud gave that member the old entry.
-fn grant_rows(
-    old: &SignedEntry,
-    new: &SignedEntry,
-) -> Result<Vec<(String, Option<Vec<u8>>)>, String> {
+fn grant_rows(old: &SignedEntry, new: &SignedEntry) -> Result<Vec<Row>, String> {
     let mut rows: Vec<_> = cited::authored_rows(new, &new.id(), &[])?
         .into_iter()
         .map(pair)
@@ -136,10 +133,7 @@ fn grant_rows(
 }
 
 /// The retry rows of the grants that moved, with the new ids.
-async fn operation_rows(
-    store: &FoldDB,
-    moved: &Moved,
-) -> Result<Vec<(String, Option<Vec<u8>>)>, String> {
+async fn operation_rows(store: &FoldDB, moved: &Moved) -> Result<Vec<Row>, String> {
     let manager = store.mutation_manager();
     let mut rows = Vec::new();
     let mut after: Option<String> = None;
@@ -175,11 +169,7 @@ async fn operation_rows(
 }
 
 /// The row of the owner's device heads, when it names an entry that moved.
-async fn heads(
-    store: &FoldDB,
-    to: StreamId,
-    moved: &Moved,
-) -> Result<Option<(String, Option<Vec<u8>>)>, String> {
+async fn heads(store: &FoldDB, to: StreamId, moved: &Moved) -> Result<Option<Row>, String> {
     let mut heads = cited::heads(store).await?;
     let mut changed = false;
     for head in &mut heads {
