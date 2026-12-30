@@ -178,7 +178,9 @@ fn take_wakes(host: &Host, supervisor: &mut DevSupervisor) {
             for id in &reset {
                 supervisor.reset(id);
             }
-            look.iter().for_each(|id| supervisor.look(id));
+            for id in &look {
+                supervisor.look(id);
+            }
         }
         wake::Wake::None => {}
     }
