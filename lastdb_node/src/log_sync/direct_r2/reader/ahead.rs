@@ -18,6 +18,7 @@ use futures::future::{join, ready, BoxFuture};
 use futures::stream::FuturesOrdered;
 use futures::{FutureExt, StreamExt};
 
+use super::attachments::Attachments;
 use super::Source;
 use crate::log_sync::direct_r2::read::{LogFile, OpenedFile};
 
@@ -50,6 +51,7 @@ pub(super) enum Place {
 
 pub(super) struct Ahead<'a> {
     source: Source<'a>,
+    attachments: &'a Attachments<'a>,
     generation: &'a str,
     at: BundleCursor,
     next: Option<BundleIndex>,
@@ -72,9 +74,15 @@ pub(super) struct Ahead<'a> {
 }
 
 impl<'a> Ahead<'a> {
-    pub(super) fn new(source: Source<'a>, generation: &'a str, at: BundleCursor) -> Self {
+    pub(super) fn new(
+        source: Source<'a>,
+        attachments: &'a Attachments<'a>,
+        generation: &'a str,
+        at: BundleCursor,
+    ) -> Self {
         Self {
             source,
+            attachments,
             generation,
             at,
             next: Some(at.next_bundle_index),
@@ -285,11 +293,15 @@ impl<'a> Ahead<'a> {
         }
         let object = self.object(index);
         let Source { read, key, .. } = self.source;
+        let attachments = self.attachments;
         async move {
-            let file = match object {
+            let mut file = match object {
                 Ok(object) => read.open_file(&object, key, limit).await,
                 Err(error) => Err(error),
             };
+            if let Ok(LogFile::Found(file)) = &mut file {
+                file.checked = attachments.check(&file.bytes).await;
+            }
             (index, limit, file)
         }
         .boxed()

@@ -6,7 +6,7 @@ use mutation_log::SignedEntry;
 
 use super::super::{outgoing, versions};
 use super::merge::{apply_batch, batchable, BatchOutcome};
-use super::{apply_entry, Applied, Cursor};
+use super::{apply_entry, Applied, Checked, Cursor};
 use crate::log_sync::personal::Ctx;
 use crate::log_sync::relay::RelayClient;
 use crate::log_sync::stream_reader::StreamReader;
@@ -17,11 +17,13 @@ use crate::log_sync::stream_reader::StreamReader;
 ///
 /// `client` is the enrolled DEV relay used for B2 attachment traffic. Direct
 /// homes keep [`crate::host::Host::relay_base_url`] at `None`, so callers pass
-/// the explicit attachment relay URL rather than discovering it from the host.
+/// the explicit attachment relay URL rather than discovering it from the host. `checked` holds
+/// the attachments of these files that this relay said it holds.
 pub(in crate::log_sync) async fn apply_direct_files(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     files: Vec<DecodedBundle>,
+    checked: Checked,
 ) -> Result<usize, String> {
     let ends: Vec<BundleCursor> = files.iter().map(DecodedBundle::next).collect();
     let entries: Vec<_> = files.into_iter().flat_map(|file| file.entries).collect();
@@ -57,7 +59,7 @@ pub(in crate::log_sync) async fn apply_direct_files(
         name,
         head,
         spooled: None,
-        checked: super::check_ahead::Checked::default(),
+        checked,
     };
     // Independent R2 files have no global ordering. A declaration may be in
     // a different stream's next file. Defer missing schemas without consuming

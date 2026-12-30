@@ -21,12 +21,15 @@ use super::public::may_read;
 use super::{DirectRead, OwnerProgress};
 use crate::log_sync::personal::direct_turn::hold_position;
 use crate::log_sync::personal::{incoming, Ctx};
-use crate::log_sync::relay::RelayClient;
 
 mod ahead;
+mod attachments;
 pub(in crate::log_sync) mod snapshot;
+mod stretch;
 
 use ahead::{Ahead, Place, WRITERS};
+use attachments::Attachments;
+use stretch::Stretch;
 
 /// Where the files of one database are, and the key that opens them.
 #[derive(Clone, Copy)]
@@ -62,10 +65,6 @@ pub(in crate::log_sync) enum Until {
 /// How long to wait for a grant ([`Until::Read`]). [`Until::End`] has no limit: a
 /// long log takes long, each request has its own limit, and every pass applies a file or ends.
 const READ_WAIT: Duration = Duration::from_secs(60);
-
-/// How long one read of a writer goes on before the other writers and the uploads of this
-/// device have their turn.
-const STRETCH: Duration = Duration::from_secs(5);
 
 /// How a [`catch_up`] ended.
 pub(in crate::log_sync) struct CaughtUp {
@@ -146,30 +145,31 @@ pub(in crate::log_sync) fn save_progress(
     Ok(())
 }
 
-/// Apply the next files of one writer, until its end or for about [`STRETCH`]. The next files are
+/// Apply the next files of one writer, until its end or for one [`Stretch`]. The next files are
 /// fetched while the ones before them are applied. A blocked file keeps its cursor.
 ///
 /// # Errors
 /// Refuses transport and verification failures. The files before the failure stay applied.
 async fn read_stream(
     ctx: &Ctx<'_>,
-    source: &Source<'_>,
+    attachments: &Attachments<'_>,
     progress: &mut OwnerProgress,
     mut ahead: Ahead<'_>,
     journal: Option<&Path>,
 ) -> Result<StreamRead, String> {
-    let started = Instant::now();
+    let mut stretch = Stretch::new(ctx);
     let mut at = ahead.start();
-    let mut client = None;
     let mut read = 0;
-    while started.elapsed() < STRETCH {
+    while stretch.goes_on().await {
         let Some(first) = ahead.next().await? else {
             break;
         };
         let (mut files, mut entries, mut damaged) = (Vec::new(), 0, false);
+        let mut checked = incoming::Checked::default();
         let mut next = Some(first);
         while let Some(file) = next {
             record(Event::Found(file.asked));
+            checked.extend(file.checked);
             let file = match decode_overlapping_bundle(&file.bytes, at) {
                 Ok(file) => file,
                 // Apply the files before it. The next read reports this one.
@@ -187,12 +187,9 @@ async fn read_stream(
                 .then(|| ahead.arrived())
                 .flatten();
         }
-        let client = match &client {
-            Some(client) => client,
-            None => client.insert(RelayClient::for_host(ctx.host, source.attachment_relay)?),
-        };
+        let client = attachments.client()?;
         let ends: Vec<BundleCursor> = files.iter().map(DecodedBundle::next).collect();
-        let apply = incoming::direct::apply_direct_files(ctx, client, files);
+        let apply = incoming::direct::apply_direct_files(ctx, client, files, checked);
         let complete = ahead.beside(apply).await?;
         if let Some(end) = complete.checked_sub(1).and_then(|last| ends.get(last)) {
             save_progress(progress, journal, *end)?;
@@ -209,6 +206,7 @@ async fn read_stream(
             break;
         }
     }
+    stretch.report(read);
     Ok(StreamRead::of(read, StreamOutcome::Idle))
 }
 
@@ -264,12 +262,16 @@ pub(in crate::log_sync) async fn read_pass(
         moved: false,
         failed: None,
     };
+    let attachments = Attachments::new(ctx, source.attachment_relay);
     let (mut here, mut unknown) = (false, false);
     for some in peers.chunks(WRITERS) {
         let mut looks = Vec::new();
         for stream in some {
-            match start_look(ctx, source, roster, progress, stream, journal).await {
-                Ok(ahead) => looks.push((stream.stream.clone(), ahead)),
+            match next_file(ctx, progress, stream, journal).await {
+                Ok(at) => {
+                    let ahead = Ahead::new(*source, &attachments, &roster.generation, at);
+                    looks.push((stream.stream.clone(), ahead));
+                }
                 Err(error) => pass.fail(&stream.stream, error),
             }
         }
@@ -291,7 +293,7 @@ pub(in crate::log_sync) async fn read_pass(
                 // Its new file came with an end file.
                 progress.ends.remove(&id);
             }
-            match read_stream(ctx, source, progress, ahead, journal).await {
+            match read_stream(ctx, &attachments, progress, ahead, journal).await {
                 Ok(read) => pass.reads.push((id, read)),
                 Err(error) => pass.fail(&id, error),
             }
@@ -303,18 +305,15 @@ pub(in crate::log_sync) async fn read_pass(
     pass
 }
 
-/// The files of `stream` from the next one on. Nothing is asked for yet.
-async fn start_look<'a>(
+/// The next file of `stream` to read, from its saved or its applied position.
+async fn next_file(
     ctx: &Ctx<'_>,
-    source: &Source<'a>,
-    roster: &'a StreamRegistry,
     progress: &mut OwnerProgress,
     stream: &RegisteredStream,
     journal: Option<&Path>,
-) -> Result<Ahead<'a>, String> {
+) -> Result<BundleCursor, String> {
     hold_position(ctx, progress, stream, journal).await?;
-    let at = cursor_of(ctx, progress, stream)?;
-    Ok(Ahead::new(*source, &roster.generation, at))
+    cursor_of(ctx, progress, stream)
 }
 
 impl Pass {

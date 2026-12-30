@@ -5,6 +5,8 @@ use std::time::Duration;
 use cloud_log_storage::{open_object, ObjectKey, StreamEnd, STREAM_END_LIMIT};
 use reqwest::{header, StatusCode, Url};
 
+use crate::log_sync::personal::incoming::Checked;
+
 /// A bounded ciphertext download and its opaque provider ETag when present.
 #[derive(Debug)]
 pub struct Downloaded {
@@ -167,7 +169,11 @@ impl DirectRead {
         };
         let bytes = open_object(object, read_key, &download.bytes)
             .map_err(|_| "direct R2 bundle does not open for the expected file")?;
-        Ok(LogFile::Found(OpenedFile { bytes, asked }))
+        Ok(LogFile::Found(OpenedFile {
+            bytes,
+            asked,
+            checked: Checked::default(),
+        }))
     }
 }
 
@@ -184,6 +190,8 @@ pub(super) enum LogFile {
 pub(super) struct OpenedFile {
     pub(super) bytes: Vec<u8>,
     pub(super) asked: std::time::Instant,
+    /// The attachments it names that the relay said it holds.
+    pub(super) checked: Checked,
 }
 
 fn refuse_cached(response: &reqwest::Response) -> Result<(), String> {

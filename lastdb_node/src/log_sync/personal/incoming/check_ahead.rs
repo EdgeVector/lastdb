@@ -2,8 +2,10 @@
 
 use std::collections::HashSet;
 
+use futures::future::join_all;
 use futures::{FutureExt, StreamExt};
 use mutation_log::{SealOpener, SignedEntry, StreamKind};
+use tokio::sync::Semaphore;
 
 use super::super::body::{self, Change, RecordFile};
 use super::super::{files, Ctx};
@@ -11,10 +13,11 @@ use super::file::invalid_file_reason;
 use crate::log_sync::relay::RelayClient;
 
 /// The files, by digest and sealed length, that the relay said it holds.
-pub(super) type Checked = HashSet<(String, u64)>;
+pub(in crate::log_sync) type Checked = HashSet<(String, u64)>;
 
-/// Files asked for at once by [`check_files`].
-const CHECKS: usize = 16;
+/// Files asked for at once by [`check_files`], and by all log files that share the `asks` of
+/// [`check_log_file`].
+pub(in crate::log_sync) const CHECKS: usize = 16;
 
 /// The files that `entries` set, which [`super::file::fetch`] would ask the relay about.
 pub(super) fn named_files<'e>(
@@ -43,6 +46,36 @@ pub(super) async fn check_files(ctx: &Ctx<'_>, client: &RelayClient, files: Chec
         .collect()
         .await;
     answers.into_iter().flatten().collect()
+}
+
+/// As [`check_files`], for the log file `opened`, before the files ahead of it are applied. Its
+/// entries are not verified yet: an answer here only saves the request that
+/// [`super::file::fetch`] makes for the verified entry.
+pub(in crate::log_sync) async fn check_log_file(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    opened: &[u8],
+    asks: &Semaphore,
+) -> Checked {
+    let frames = relay_protocol::segment_frames(opened).unwrap_or_default();
+    let entries: Vec<SignedEntry> = frames
+        .into_iter()
+        .filter_map(|frame| SignedEntry::from_frame(frame).ok())
+        .collect();
+    let files = named_files(ctx, client, entries.iter());
+    drop(entries);
+    // Made and boxed first: see `RelayClient::read_page`.
+    let answers: Vec<_> = files
+        .into_iter()
+        .map(|file| {
+            async move {
+                let _ask = asks.acquire().await.ok()?;
+                check_one(client, &ctx.database_id, file).await
+            }
+            .boxed()
+        })
+        .collect();
+    join_all(answers).await.into_iter().flatten().collect()
 }
 
 async fn check_one(
