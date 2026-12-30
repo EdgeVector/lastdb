@@ -74,7 +74,7 @@ fn take_wakes_beside(host: &Host, retries: &mut Retries, busy: &BTreeSet<String>
             held.reset.extend(busy.iter().cloned());
             held.open = true;
         }
-        wake::Wake::Databases { work, reset } => {
+        wake::Wake::Databases { work, reset, .. } => {
             retries.wake_polls(&work);
             retries.reset_databases(&reset);
             held.open |= !reset.is_empty();

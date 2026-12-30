@@ -48,6 +48,17 @@ pub(super) async fn run_read<T>(
         .await
 }
 
+/// Serve a local read of an app that is watching, and look for news from the cloud in the
+/// background.
+pub(super) async fn run_refresh<T>(
+    selector: Option<&str>,
+    host: &Host,
+    future: impl Future<Output = Result<T, HostError>>,
+) -> Result<T, HostError> {
+    crate::log_sync::wake_for_refresh(&open(selector, host)?.id);
+    run_read(selector, host, future).await
+}
+
 /// The database `selector` names, by id or by name, or the default one when it names none:
 /// any database of this node.
 pub(in crate::exec) fn target(selector: Option<&str>, host: &Host) -> Result<Target, HostError> {

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use app_identity_crypto::SigningKey;
 use zeroize::Zeroizing;
 
+use super::driver_types::FOREGROUND;
 use super::{enroll, member_driver, DevDriver, DirectRead, DirectWriter};
 use crate::host::{databases::KeySource, owned::ReadKey, Host};
 use crate::log_sync::personal::direct_snapshot::renew::Renewal;
@@ -63,6 +64,19 @@ struct Slot {
     woken: bool,
     /// Its backoff was dropped while its turn still ran.
     reset: bool,
+    /// An app that is watching asked for news. Unlike `woken`, it keeps [`FOREGROUND`] between
+    /// turns, so an app that asks all the time does not run one turn after another.
+    look: bool,
+    /// When its last turn ended.
+    ended: Option<Instant>,
+}
+
+impl Slot {
+    /// When a look that an app asked for may start.
+    fn look_at(&self) -> Instant {
+        let now = Instant::now();
+        self.ended.map_or(now, |at| now.max(at + FOREGROUND))
+    }
 }
 
 /// A turn to run. [`DevSupervisor::end`] takes the driver back.
@@ -118,6 +132,8 @@ impl DevSupervisor {
                 running: false,
                 woken: false,
                 reset: false,
+                look: false,
+                ended: None,
             });
         }
         self.slots
@@ -137,7 +153,7 @@ impl DevSupervisor {
         slot.running = true;
         Some(Start {
             driver: slot.driver.take(),
-            woken: std::mem::take(&mut slot.woken),
+            woken: std::mem::take(&mut slot.woken) | std::mem::take(&mut slot.look),
             id,
         })
     }
@@ -169,7 +185,22 @@ impl DevSupervisor {
         slot.driver = driver;
         slot.refused = refused.then_some(wait);
         let again = std::mem::take(&mut slot.reset) || (slot.woken && !refused);
-        slot.due = Instant::now() + if again { Duration::ZERO } else { wait };
+        let now = Instant::now();
+        slot.ended = Some(now);
+        slot.due = now + if again { Duration::ZERO } else { wait };
+        if slot.look && !refused {
+            slot.due = slot.due.min(slot.look_at());
+        }
+    }
+
+    /// An app that is watching wants news. A refused database keeps its backoff.
+    pub(super) fn look(&mut self, id: &str) {
+        if let Some(slot) = self.slots.get_mut(id) {
+            slot.look = true;
+            if slot.refused.is_none() {
+                slot.due = slot.due.min(slot.look_at());
+            }
+        }
     }
 
     /// Local work. A refused database keeps its backoff.

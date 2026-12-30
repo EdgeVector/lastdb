@@ -8,6 +8,9 @@ use app_identity_crypto::{SigningKey, VerifyingKey};
 use super::write::DirectWriter;
 use super::DirectRead;
 
+/// Shortest time between two looks for news while someone is watching.
+pub(super) const FOREGROUND: Duration = Duration::from_secs(5);
+
 /// Spec-aligned DEV intervals. Metadata refresh is independent of bundle polling.
 #[derive(Clone, Debug)]
 pub struct DevSchedule {
@@ -25,7 +28,7 @@ impl Default for DevSchedule {
     fn default() -> Self {
         Self {
             active: Duration::from_secs(30),
-            foreground: Duration::from_secs(5),
+            foreground: FOREGROUND,
             metadata: Duration::from_secs(10 * 60),
             idle_max: Duration::from_secs(10 * 60),
         }
