@@ -538,7 +538,10 @@ and asks for everything newer.
 - `schemas` is optional. Without it the read returns every schema the caller may
   read. An empty schema name is `invalid_request`.
 - `refresh` is optional. `true` records foreground demand for a relay refresh in
-  the background. The reply still uses the local feed immediately.
+  the background. The reply still uses the local feed immediately. With Direct
+  Sync the node then looks for new entries of that database within about five
+  seconds of its last look, however often the app asks. A database that sync
+  refused keeps its retry delay. Send `true` only while someone is watching.
 - An entry holds no record values. The app reads the changed records through
   `/app/v6/read`.
 - The app saves `through` as its new position. When `id` differs from the one it

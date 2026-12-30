@@ -35,6 +35,7 @@ static WAKE: LazyLock<Notify> = LazyLock::new(Notify::new);
 struct DatabaseWakes {
     work: HashSet<String>,
     reset: HashSet<String>,
+    look: HashSet<String>,
 }
 
 fn signal(reason: u8) {
@@ -49,6 +50,17 @@ pub(crate) fn wake_loop(database_id: &str) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .work
+        .insert(database_id.to_owned());
+    signal(WORK);
+}
+
+/// Ask the sync loop to look for news of this database soon: an app is watching it. Direct Sync
+/// spaces these looks out. The relay loop paces itself by [`wake_for_read`] instead.
+pub(crate) fn wake_for_refresh(database_id: &str) {
+    DATABASES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .look
         .insert(database_id.to_owned());
     signal(WORK);
 }
@@ -84,14 +96,26 @@ pub(super) enum Wake {
     Databases {
         work: HashSet<String>,
         reset: HashSet<String>,
+        look: HashSet<String>,
     },
     Explicit,
+}
+
+impl Wake {
+    /// Whether it asks for more than a look on behalf of an app that is watching.
+    pub(super) fn is_work(&self) -> bool {
+        match self {
+            Self::None => false,
+            Self::Databases { work, reset, .. } => !work.is_empty() || !reset.is_empty(),
+            Self::Explicit => true,
+        }
+    }
 }
 
 /// Take every pending wake. Only explicit and scoped retry wakes clear error backoffs.
 pub(super) fn consume_wake(home: &Path) -> Wake {
     let reasons = PENDING.swap(0, Ordering::AcqRel);
-    let DatabaseWakes { work, reset } = if reasons & WORK != 0 {
+    let DatabaseWakes { work, reset, look } = if reasons & WORK != 0 {
         std::mem::take(&mut *DATABASES.lock().unwrap_or_else(PoisonError::into_inner))
     } else {
         DatabaseWakes::default()
@@ -99,8 +123,8 @@ pub(super) fn consume_wake(home: &Path) -> Wake {
     let marked = std::fs::remove_file(wake_path(home)).is_ok();
     if reasons & EXPLICIT != 0 || marked {
         Wake::Explicit
-    } else if !work.is_empty() || !reset.is_empty() {
-        Wake::Databases { work, reset }
+    } else if !work.is_empty() || !reset.is_empty() || !look.is_empty() {
+        Wake::Databases { work, reset, look }
     } else {
         Wake::None
     }

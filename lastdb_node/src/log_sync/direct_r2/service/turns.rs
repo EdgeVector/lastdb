@@ -67,7 +67,7 @@ async fn connect(host: &Host) -> DevSupervisor {
     let mut next_connect = Instant::now();
     let mut backoff = Duration::from_secs(1);
     loop {
-        let woken = !matches!(wake::consume_wake(&host.home), wake::Wake::None);
+        let woken = wake::consume_wake(&host.home).is_work();
         if !super::super::auto::unenrolled(&host.home)
             && crate::cloud::sync_enabled(&host.home)
             && (woken || Instant::now() >= next_connect)
@@ -168,7 +168,7 @@ async fn settle(billing: &mut Option<Billing<'_>>) -> Option<Duration> {
 fn take_wakes(host: &Host, supervisor: &mut DevSupervisor) {
     match wake::consume_wake(&host.home) {
         wake::Wake::Explicit => supervisor.reset_all(),
-        wake::Wake::Databases { work, reset } => {
+        wake::Wake::Databases { work, reset, look } => {
             for id in &work {
                 supervisor.wake(id);
                 if let Some((head, acked)) = position(host, id) {
@@ -178,6 +178,7 @@ fn take_wakes(host: &Host, supervisor: &mut DevSupervisor) {
             for id in &reset {
                 supervisor.reset(id);
             }
+            look.iter().for_each(|id| supervisor.look(id));
         }
         wake::Wake::None => {}
     }
