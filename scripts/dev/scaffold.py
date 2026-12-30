@@ -119,7 +119,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
       - name: Manifest is JSON
         run: python3 -m json.tool lastdb-app.json > /dev/null
       - name: Probe starter command
@@ -207,6 +207,7 @@ test -n "${LASTDB_BIN:-}"
 export PATH="$LASTDB_BIN:$PATH"
 app_id="$(python3 -c 'import json; print(json.load(open("lastdb-app.json"))["app_id"])')"
 bun install --frozen-lockfile
+lastdb dev check --json
 lastdb dev up --json >/dev/null
 trap 'lastdb dev down --delete >/dev/null 2>&1 || true' EXIT
 lastdb dev install owner .
@@ -266,3 +267,7 @@ def init_app(app_id):
     print("lastdb dev up")
     print("lastdb dev install owner .")
     print(f"lastdb dev exec --as-app {app_id} owner -- ./bin/{app_id} roundtrip 'Hello LastDB'")
+    print("lastdb dev check --json")
+    print("# Commit the app and bun.lock in Git. Add an HTTPS origin ending in .git.")
+    print("lastdb dev exec owner -- lastdb app publish --manifest lastdb-app.json --channel next --dry-run --json")
+    print("lastdb dev down")

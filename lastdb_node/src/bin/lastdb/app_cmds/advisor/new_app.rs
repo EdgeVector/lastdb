@@ -60,10 +60,16 @@ pub(crate) fn create(args: AppNewArgs) -> Result<(), String> {
     println!("Next:");
     println!("  cd {}", root.display());
     println!("  bun install");
-    println!("  lastdb app review lastdb-app.json");
-    println!("  lastdb dev check");
-    println!("  # Initialize git, commit, and add an HTTPS origin remote (.git), then:");
-    println!("  lastdb app publish --manifest lastdb-app.json --channel next --dry-run --json");
+    println!("  lastdb dev up");
+    println!("  lastdb dev install owner .");
+    let id = &args.app_id;
+    println!("  lastdb dev exec --as-app {id} owner -- ./bin/{id} roundtrip 'Hello LastDB'");
+    println!("  lastdb dev check --json");
+    println!("  # Commit the app and bun.lock in Git. Add an HTTPS origin ending in .git.");
+    println!(
+        "  lastdb dev exec owner -- lastdb app publish --manifest lastdb-app.json --channel next --dry-run --json"
+    );
+    println!("  lastdb dev down");
     Ok(())
 }
 
@@ -254,7 +260,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
       - name: Manifest is JSON
         run: python3 -m json.tool lastdb-app.json > /dev/null
       - name: Probe starter command
