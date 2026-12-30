@@ -345,7 +345,7 @@ async fn complete(
     entry: EntryId,
     heads: &[HeadAt],
 ) -> Result<Pass, String> {
-    let mut dead = candidates::dead(&turn.candidates, seen.listed, seen)?;
+    let dead = candidates::dead(&turn.candidates, seen.listed, seen)?;
     if counter.client.uses_hosted_snapshot_files() {
         let files = dispatch::missing(ctx, counter.client, seen).await?;
         if files > 0 {

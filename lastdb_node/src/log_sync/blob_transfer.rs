@@ -16,7 +16,7 @@ mod sweep;
 mod url_guard;
 
 pub(in crate::log_sync) use download::BlobFetchError;
-pub(super) use put::is_quota_bytes;
+pub(in crate::log_sync) use put::is_quota_bytes;
 pub(super) use relay_transfer::describe;
 pub(super) use sweep::{Dropped, FileInventory, HeadAt, DROP_BATCH};
 pub(super) use url_guard::dns_resolver;

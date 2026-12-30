@@ -26,7 +26,7 @@ impl PutRoute {
 }
 
 /// True when live quota refused the request (`429` / `quota.bytes`).
-pub(super) fn is_quota_bytes(error: &CallError) -> bool {
+pub(in crate::log_sync) fn is_quota_bytes(error: &CallError) -> bool {
     error.refusal(429).is_some_and(|answer| {
         answer.code == ErrorCode::RateLimited && answer.field == "quota.bytes"
     })
