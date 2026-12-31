@@ -181,7 +181,9 @@ def prove_multi_db_owned(proof):
         proof.expected[database] = {}
         owner.declare(database)
         proof.write(owner, database, "seed", f"seed-{name}")
-    for database in proof.databases:
+    # The marker names the default database. First snapshots go up one at a time, so it can be the
+    # last one listed, and a restore needs it.
+    for database in (marker, *proof.databases):
         wait("initial Direct Sync snapshot", lambda db=database: owner.drained(db), (owner,))
 
     evidence = []
