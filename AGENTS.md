@@ -92,7 +92,7 @@ One relay serves personal, organization and shared databases.
 Keep the signed grants and proposal rules. On the configured hosted DEV
 endpoint, upload database snapshots and each stream's cloud logs to R2
 through the same signed upload and confirmation process. Attachments stay
-on the existing file route. A new DEV database needs no private-only mode,
+on the file route: Direct Sync uses `attachment/*`, and `blob/*` remains the earlier name of the same routes. A new DEV database needs no private-only mode,
 storage key or per-owner enrollment. Preserve previously bound storage and
 never silently convert a marked home.
 

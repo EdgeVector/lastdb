@@ -72,14 +72,21 @@ impl RelayClient {
             let mut missing = BTreeMap::new();
             let BlobListAnswer { blobs: page, next } = if verify {
                 let checked = self
-                    .call::<SnapshotFiles>(&Request {
-                        verify_files: request,
-                    })
-                    .await?;
+                    .call_at::<SnapshotFiles>(
+                        &Request {
+                            verify_files: request,
+                        },
+                        self.file_list_path(),
+                        None,
+                    )
+                    .await
+                    .map(|(answer, _)| answer)?;
                 missing = checked.missing;
                 checked.page
             } else {
-                self.call::<BlobList>(&request).await?
+                self.call_at::<BlobList>(&request, self.file_list_path(), None)
+                    .await
+                    .map(|(answer, _)| answer)?
             };
             validate_blob_page(&page, after.as_deref())?;
             count = count.saturating_add(page.len());
@@ -137,7 +144,10 @@ impl RelayClient {
             heads: heads.to_vec(),
             blob_id: blob_id.to_vec(),
         };
-        match self.call_tracked::<BlobDrop>(&request).await {
+        match self
+            .call_at::<BlobDrop>(&request, self.file_drop_path(), None)
+            .await
+        {
             Ok(pair) => Ok(Some(pair)),
             Err(error) if heads_moved(&error) => Ok(None),
             Err(error) => Err(error.message),

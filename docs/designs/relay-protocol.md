@@ -103,9 +103,17 @@ POST /relay/v5/blob/put
 POST /relay/v5/blob/get
 POST /relay/v5/blob/list
 POST /relay/v5/blob/drop
+POST /relay/v5/attachment/put
+POST /relay/v5/attachment/get
+POST /relay/v5/attachment/list
+POST /relay/v5/attachment/drop
+POST /relay/v5/database/named
 POST /relay/v5/database/reset
 POST /relay/v5/log/changed
 ```
+
+`blob/*` stays served as the earlier name of the same file routes. Direct Sync sends
+`attachment/*`. `database/named` answers from grants and does not list stream heads.
 
 There is one protocol, `relay_protocol::PROTOCOL` (`"5"`), under `/relay/v5/`. The LastDB node
 and the reference relay of this repository speak it and no other.
@@ -608,7 +616,7 @@ blob again to the same presigned PUT; a relay's store must take a second PUT to 
 whose first PUT was abandoned, as it must after a connection that closed.
 
 **Attachment filenames.** On both hosted relays the signed
-`blob.put` begin and commit can include the same optional `X-LastDB-File-Name` header. This
+`blob.put` or `attachment.put` begin and commit can include the same optional `X-LastDB-File-Name` header. This
 64-character lowercase hex string identifies the attachment version privately.
 The client derives it from the database, original signed write, schema and
 complete record key. No local path goes to the relay. Each retry can occupy a

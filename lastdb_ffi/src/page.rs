@@ -14,7 +14,7 @@ impl Node {
             .map_err(FfiError::node)
     }
 
-    /// Sign one question to the relay about this node's own stream of `database`.
+    /// Sign one question to the relay about whether this node is a named member of `database`.
     ///
     /// # Errors
     ///

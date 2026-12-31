@@ -227,6 +227,29 @@ pub(crate) async fn log_streams(
     Ok(Json(LogStreamsAnswer { streams }))
 }
 
+/// `database.named`: whether the caller is the owner or holds a grant of its own.
+/// Stream heads are not read.
+pub(crate) async fn database_named(
+    State(state): State<Arc<AppState>>,
+    Extension(verified): Extension<Caller>,
+    body: Bytes,
+) -> ApiResult<Json<relay_protocol::NamedMemberAnswer>> {
+    let req = parse_verified::<relay_protocol::DatabaseNamed>(&verified, &body)?;
+    let caller = verified.signer;
+    let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
+    state.check_read(&db, &caller).await?;
+    let grants = state.grants.lock().await;
+    let owner = grants.creation(&db).map(|creation| creation.owner);
+    let named = owner == Some(caller)
+        || grants
+            .grants(&db)
+            .is_some_and(|state| state.role_at(&caller, crate::store::now_ms()).is_some());
+    if !named {
+        return Err(crate::error::ApiError::forbidden(error_fields::ROLE));
+    }
+    Ok(Json(relay_protocol::NamedMemberAnswer { named: true }))
+}
+
 /// `log.changed`: the version of each named database the caller may read. A database the
 /// caller may not read, or one the relay does not hold, gets no version; the request still
 /// succeeds, so one database cannot fail the others.

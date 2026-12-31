@@ -29,8 +29,8 @@ from direct_sync_dev_nodes import SCHEMA, converge, error_code, wait  # noqa: E4
 import v1_records as v1  # noqa: E402
 from record_runs import require  # noqa: E402
 
-BLOB_PUT = "/relay/v5/blob/put"
-BLOB_GET = "/relay/v5/blob/get"
+BLOB_PUT = "/relay/v5/attachment/put"
+BLOB_GET = "/relay/v5/attachment/get"
 ENVIRONMENTS = _OPS.parents[1] / "lastdb_node" / "environments.json"
 
 

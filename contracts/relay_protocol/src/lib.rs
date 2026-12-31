@@ -47,11 +47,13 @@ mod error;
 mod fields;
 mod log;
 mod manifest;
+mod named;
 #[cfg(feature = "schema")]
 pub mod openapi;
 #[cfg(feature = "presigned")]
 pub mod presigned;
 mod reset;
+mod route;
 mod segment;
 pub mod snapshot_cleanup;
 pub mod snapshot_files;
@@ -68,6 +70,7 @@ pub use error::*;
 pub use fields::*;
 pub use log::*;
 pub use manifest::*;
+pub use named::*;
 pub use reset::*;
 pub use segment::*;
 pub use stored::*;
@@ -178,65 +181,20 @@ pub enum Route {
     BlobList,
     /// Drop named blobs (owner only).
     BlobDrop,
+    /// Begin or commit one attachment. The same body as `blob.put`.
+    AttachmentPut,
+    /// Presigned download of one attachment. The same body as `blob.get`.
+    AttachmentGet,
+    /// List committed attachments. The same body as `blob.list`.
+    AttachmentList,
+    /// Drop named attachments (owner only). The same body as `blob.drop`.
+    AttachmentDrop,
+    /// Whether the caller is a named member. Grants only; no stream heads.
+    DatabaseNamed,
     /// Erase a personal database with no tombstone (owner only).
     DatabaseReset,
     /// One version for each of up to 64 databases the caller reads.
     LogChanged,
-}
-
-impl Route {
-    /// Every route, in the order the OpenAPI document lists them.
-    pub const ALL: [Self; 11] = [
-        Self::AccountDatabases,
-        Self::LogAppend,
-        Self::LogRead,
-        Self::LogStreams,
-        Self::LogTrim,
-        Self::BlobPut,
-        Self::BlobGet,
-        Self::BlobList,
-        Self::BlobDrop,
-        Self::DatabaseReset,
-        Self::LogChanged,
-    ];
-
-    /// The path, which is also the path the signature covers.
-    #[must_use]
-    pub const fn path(self) -> &'static str {
-        match self {
-            Self::AccountDatabases => relay_path!("account/databases"),
-            Self::LogAppend => relay_path!("log/append"),
-            Self::LogRead => relay_path!("log/read"),
-            Self::LogStreams => relay_path!("log/streams"),
-            Self::LogTrim => relay_path!("log/trim"),
-            Self::BlobPut => relay_path!("blob/put"),
-            Self::BlobGet => relay_path!("blob/get"),
-            Self::BlobList => relay_path!("blob/list"),
-            Self::BlobDrop => relay_path!("blob/drop"),
-            Self::DatabaseReset => relay_path!("database/reset"),
-            Self::LogChanged => relay_path!("log/changed"),
-        }
-    }
-
-    /// The route for a path, if it is one.
-    #[must_use]
-    pub fn from_path(path: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|route| route.path() == path)
-    }
-
-    /// The error statuses this route answers, beside 200. Each carries an [`ErrorAnswer`].
-    #[must_use]
-    pub const fn error_statuses(self) -> &'static [u16] {
-        match self {
-            Self::LogAppend | Self::BlobPut | Self::BlobDrop => {
-                &[400, 401, 403, 404, 409, 426, 429, 500]
-            }
-            Self::LogRead => &[400, 401, 403, 404, 410, 426, 429, 500],
-            Self::LogStreams | Self::BlobList | Self::LogChanged => &[400, 401, 403, 426, 429, 500],
-            Self::LogTrim | Self::BlobGet => &[400, 401, 403, 404, 426, 429, 500],
-            Self::AccountDatabases | Self::DatabaseReset => &[400, 401, 403, 409, 426, 429, 500],
-        }
-    }
 }
 
 /// The facts of one route as data. OpenAPI builds `paths` from [`ROUTES`].
@@ -341,6 +299,36 @@ endpoint!(
     BlobDropRequest, BlobDropAnswer
 );
 endpoint!(
+    /// `attachment.put`.
+    AttachmentPut, AttachmentPut, "attachmentPut",
+    "Begin or commit the upload of one attachment.",
+    BlobPutRequest, BlobPutAnswer
+);
+endpoint!(
+    /// `attachment.get`.
+    AttachmentGet, AttachmentGet, "attachmentGet",
+    "Get a presigned download of one attachment.",
+    BlobGetRequest, BlobGetAnswer
+);
+endpoint!(
+    /// `attachment.list`.
+    AttachmentList, AttachmentList, "attachmentList",
+    "List the committed attachments of a database.",
+    BlobListRequest, BlobListAnswer
+);
+endpoint!(
+    /// `attachment.drop`.
+    AttachmentDrop, AttachmentDrop, "attachmentDrop",
+    "Drop named attachments (owner only).",
+    BlobDropRequest, BlobDropAnswer
+);
+endpoint!(
+    /// `database.named`.
+    DatabaseNamed, DatabaseNamed, "databaseNamed",
+    "Whether the caller is a named member of the database.",
+    NamedMemberRequest, NamedMemberAnswer
+);
+endpoint!(
     /// `database.reset`.
     DatabaseReset, DatabaseReset, "databaseReset",
     "Erase a personal database with no tombstone (owner only).",
@@ -365,6 +353,11 @@ pub const ROUTES: &[RouteInfo] = &[
     BlobGet::INFO,
     BlobList::INFO,
     BlobDrop::INFO,
+    AttachmentPut::INFO,
+    AttachmentGet::INFO,
+    AttachmentList::INFO,
+    AttachmentDrop::INFO,
+    DatabaseNamed::INFO,
     DatabaseReset::INFO,
     LogChanged::INFO,
 ];

@@ -174,7 +174,10 @@ impl RelayClient {
             database_id: database_id.to_owned(),
             blob_id: blob_id.to_owned(),
         };
-        let meta = match self.call_tracked::<BlobGet>(&request).await {
+        let meta = match self
+            .call_at::<BlobGet>(&request, self.file_get_path(), None)
+            .await
+        {
             Ok((meta, _)) => meta,
             Err(e)
                 if e.refusal(404)
@@ -217,7 +220,10 @@ impl RelayClient {
             database_id: database_id.to_owned(),
             blob_id: blob_id.to_owned(),
         };
-        match self.call_tracked::<BlobGet>(&request).await {
+        match self
+            .call_at::<BlobGet>(&request, self.file_get_path(), None)
+            .await
+        {
             Ok((answer, _)) if answer.blob_id == blob_id && answer.bytes == bytes => Ok(true),
             Ok(_) => Err("attachment lookup disagrees with signed reference".into()),
             Err(err)
@@ -266,7 +272,10 @@ impl RelayClient {
             database_id: database_id.to_owned(),
             blob_id: blob_id.to_owned(),
         };
-        let meta = self.call::<BlobGet>(&request).await?;
+        let meta = self
+            .call_at::<BlobGet>(&request, self.file_get_path(), None)
+            .await
+            .map(|(answer, _)| answer)?;
         url_guard::validate_presigned_url(&self.base, &meta.url)?;
         let headers = url_guard::presigned_headers(&meta.headers, false)?;
         if meta.blob_id != blob_id || meta.bytes != expect_size {

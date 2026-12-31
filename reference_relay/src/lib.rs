@@ -48,7 +48,7 @@ use tokio::sync::Mutex;
 use blob_api::{blob_get, blob_put, log_put};
 use blob_http::{blob_bytes, blob_upload};
 use blob_sweep::{blob_drop, blob_list};
-use handlers::{log_append, log_changed, log_read, log_streams, AppState};
+use handlers::{database_named, log_append, log_changed, log_read, log_streams, AppState};
 use mailbox::{mailbox_get, mailbox_put, MAILBOX_PATH};
 use presign::{BLOB_BYTES_PATH, BLOB_UPLOAD_PATH};
 use reset::database_reset;
@@ -246,15 +246,26 @@ fn protocol_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
             post(blob_put).layer(middleware::from_fn(run_detached)),
         )
         .route(
+            path(Route::AttachmentPut),
+            post(blob_put).layer(middleware::from_fn(run_detached)),
+        )
+        .route(
             relay_protocol::CLOUD_LOG_PUT_PATH,
             post(log_put).layer(middleware::from_fn(run_detached)),
         )
         .route(path(Route::BlobGet), post(blob_get))
+        .route(path(Route::AttachmentGet), post(blob_get))
         .route(path(Route::BlobList), post(blob_list))
+        .route(path(Route::AttachmentList), post(blob_list))
         .route(
             path(Route::BlobDrop),
             post(blob_drop).layer(middleware::from_fn(run_detached)),
         )
+        .route(
+            path(Route::AttachmentDrop),
+            post(blob_drop).layer(middleware::from_fn(run_detached)),
+        )
+        .route(path(Route::DatabaseNamed), post(database_named))
         .route(
             path(Route::DatabaseReset),
             post(database_reset).layer(middleware::from_fn(run_detached)),
