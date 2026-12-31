@@ -149,7 +149,9 @@ impl Node {
     fn next_in(&self, ended: &BTreeMap<String, Ended>) -> Duration {
         let any = |test: fn(&Ended) -> bool| ended.values().any(test);
         let mut state = self.flight.lock();
-        if any(|one| matches!(one.outcome, SyncOutcome::Offline | SyncOutcome::Failed)) {
+        let held = any(|one| matches!(one.outcome, SyncOutcome::Offline | SyncOutcome::Failed));
+        // One stuck database must not slow down the others.
+        if held && !any(|one| one.outcome == SyncOutcome::Ok) {
             state.failures = state.failures.saturating_add(1);
             let wait = Duration::from_secs(1 << state.failures.min(6));
             return wait.min(BACKOFF_MAX);
