@@ -97,8 +97,7 @@ class Proof:
         prefix = "lastdb-read-v2."
         require(link.startswith(prefix), "owner share link has an unsupported format")
         body = link[len(prefix):]
-        require(re.fullmatch(r"[A-Za-z0-9_-]+", body) is not None,
-                "owner share link has invalid encoding")
+        require(re.fullmatch(r"[A-Za-z0-9_-]+", body) is not None, "owner share link has invalid encoding")
         try:
             raw = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
             decoded = json.loads(raw)
@@ -117,8 +116,7 @@ class Proof:
         relay = decoded.get("relay")
         require(isinstance(relay, str) and relay.rstrip("/") == self.args.relay_url, "share link names another relay")
         # Reading the encrypted records after joining verifies the database read key.
-        require(is_hex(decoded.get("stream")) and is_hex(content),
-                "share link has an invalid stream or database read key")
+        require(is_hex(decoded.get("stream")) and is_hex(content), "share link has an invalid stream or database read key")
         reply = node.act(action="accept", link=link)
         joined = reply.get("database") or {}
         require(joined.get("id") == database and joined.get("owner") == owner.key,
