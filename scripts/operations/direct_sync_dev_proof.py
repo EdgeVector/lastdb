@@ -29,8 +29,8 @@ from direct_sync_dev_nodes import SCHEMA, converge, error_code, wait  # noqa: E4
 import v1_records as v1  # noqa: E402
 from record_runs import require  # noqa: E402
 
-BLOB_PUT = "/relay/v5/blob/put"
-BLOB_GET = "/relay/v5/blob/get"
+FILE_PUT = "/relay/v5/attachment/put"
+FILE_GET = "/relay/v5/attachment/get"
 ENVIRONMENTS = _OPS.parents[1] / "lastdb_node" / "environments.json"
 
 
@@ -38,7 +38,7 @@ def require_read_only(reader):
     reader.require_unenrolled()
     require(not reader.transfers("PUT"), "public reader attempted a Direct Sync upload")
     writes = [row for row in reader.relay()
-              if row.get("route") in ("/relay/v5/log/put", "/relay/v5/log/append", BLOB_PUT)]
+              if row.get("route") in ("/relay/v5/log/put", "/relay/v5/log/append", FILE_PUT)]
     require(not writes, "public reader sent a relay write request")
 
 
@@ -108,8 +108,8 @@ def prove_attachment(proof):
     content = b"synthetic Direct Sync attachment\n" + bytes(range(64))
     source = owner.node.root / "attachment.bin"
     source.write_bytes(content)
-    before_put = owner.relay_count(BLOB_PUT)
-    before_get = {node.name: node.relay_count(BLOB_GET) for node in readers}
+    before_put = owner.relay_count(FILE_PUT)
+    before_get = {node.name: node.relay_count(FILE_GET) for node in readers}
     owner_start = len(owner.transfers())
     starts = {node.name: len(node.transfers()) for node in readers}
     try:
@@ -119,7 +119,7 @@ def prove_attachment(proof):
         reply = owner.node.call("/app/write", v1.contract.write_request([item]))[0]
         require(reply.get("status") == "applied", "owner attachment write was not applied")
         wait("owner attachment upload",
-             lambda: owner.drained(database) and owner.relay_count(BLOB_PUT) > before_put
+             lambda: owner.drained(database) and owner.relay_count(FILE_PUT) > before_put
              and owner.uploads(locator, database, ("bundle",), owner_start), (owner,))
     finally:
         source.unlink(missing_ok=True)
@@ -134,7 +134,7 @@ def prove_attachment(proof):
             return True
 
         wait(f"{node.name} to read the attachment", received, (owner, node))
-        downloads = node.relay_count(BLOB_GET) - before_get[node.name]
+        downloads = node.relay_count(FILE_GET) - before_get[node.name]
         require(downloads > 0, f"{node.name}: attachment was read without the B2 attachment route")
         direct = matched(node.reads(locator, database, ("bundle",), starts[node.name]),
                          owner.uploads(locator, database, ("bundle",), owner_start))
@@ -142,7 +142,7 @@ def prove_attachment(proof):
         results[node.name] = {"attachment_downloads": downloads, "direct_bundle_reads": len(direct)}
     require_read_only(proof.reader)
     return verified(
-        {"owner_attachment_upload": owner.relay_count(BLOB_PUT) > before_put,
+        {"owner_attachment_upload": owner.relay_count(FILE_PUT) > before_put,
          "all_readers_received_attachment": len(results) == len(readers)},
         direct_r2_read_verified=all(r["direct_bundle_reads"] > 0 for r in results.values()),
         attachment_bytes=len(content), attachment_sha256=hashlib.sha256(content).hexdigest(),

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use relay_protocol::{BlobPut, BlobPutRequest, BlobPutStage, ErrorCode};
+use relay_protocol::{AttachmentPut, BlobPutRequest, BlobPutStage, ErrorCode};
 use reqwest::header::{HeaderName, HeaderValue};
 use tokio::fs;
 use tokio::io::AsyncSeekExt;
@@ -162,12 +162,12 @@ impl RelayClient {
         name: Option<&str>,
     ) -> Result<(relay_protocol::BlobPutAnswer, bool), CallError> {
         if route.recovery && self.uses_hosted_log_put() {
-            self.call_at::<BlobPut>(request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
+            self.call_at::<AttachmentPut>(request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
                 .await
         } else {
             let placement = route.recovery.then_some(relay_protocol::RECOVERY_PLACEMENT);
             let header = name.map(|value| (relay_protocol::headers::FILE_NAME, value));
-            self.call_with_placement::<BlobPut>(request, header.or(placement))
+            self.call_with_placement::<AttachmentPut>(request, header.or(placement))
                 .await
         }
     }
@@ -223,11 +223,12 @@ impl RelayClient {
             usage.blob_begins(database_id, blob_id, size)?;
         }
         let answer = if log_put {
-            self.call_at::<BlobPut>(&request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
+            self.call_at::<AttachmentPut>(&request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
                 .await
         } else {
             let header = name.map(|value| (relay_protocol::headers::FILE_NAME, value));
-            self.call_with_placement::<BlobPut>(&request, header).await
+            self.call_with_placement::<AttachmentPut>(&request, header)
+                .await
         };
         match answer {
             Ok((answer, _))

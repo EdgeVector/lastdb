@@ -107,7 +107,7 @@ def gets(device):
     path = device.out / f"attachment.{device.node.process.pid}.jsonl"
     rows = [json.loads(line) for line in path.read_text().splitlines() if line] if path.exists() else []
     require(not any(row.get("truncated") for row in rows), "attachment request metrics incomplete")
-    return sum(row["route"].endswith("/blob/get") for row in rows)
+    return sum(row["route"].endswith("/attachment/get") for row in rows)
 
 
 def export_photo(device, original):

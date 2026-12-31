@@ -8,7 +8,7 @@ reference relay is run with a fault for large uploads:
                  its start, to the same URL, and the home is synced up. The relay log shows the closed
                  upload and one completed upload of the file.
     400:         the relay answers every large upload with HTTP 400 (BadDigest). The node does not send
-                 the file again within the call: each sync turn makes one `blob.put` begin and one
+                 the file again within the call: each sync turn makes one `attachment.put` begin and one
                  upload, so the 400 answers equal the begins, and the error says "blob upload HTTP 400".
 """
 from pathlib import Path
@@ -39,14 +39,14 @@ def large_uploads(relay):
 def file_begins(relay):
     """(refused uploads, begins of the file), from one read of the relay log.
 
-    A `blob/put` begin is a put that is followed by an upload before the next put. A commit has no
+    An `attachment/put` begin is a put that is followed by an upload before the next put. A commit has no
     upload after it, so it is not a begin. Log segments that sync before the large file complete
     (begin, upload, commit); subtracting their successful uploads leaves only the file begins. A
     sync turn can be between its begin and its upload when the log is read, so a last put with no
     upload after it is left out.
     """
     lines = relay.lines()
-    puts = [i for i, line in enumerate(lines) if "route=blob/put status=200" in line]
+    puts = [i for i, line in enumerate(lines) if "route=attachment/put status=200" in line]
     uploads = [i for i, line in enumerate(lines) if "route=blob/upload" in line]
     begins = 0
     for index, at in enumerate(puts):

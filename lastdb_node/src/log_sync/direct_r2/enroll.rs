@@ -15,7 +15,7 @@ use super::{
 use crate::host::{cloud_sync::SnapshotState, databases::KeySource, Host};
 use crate::log_sync::personal::direct_snapshot::owner::{first_generation, First};
 use crate::log_sync::personal::direct_turn::write_progress;
-use crate::log_sync::{personal, relay::RelayClient};
+use crate::log_sync::{direct_r2::texts, personal};
 
 fn exists(path: &Path) -> Result<bool, String> {
     match path.symlink_metadata() {
@@ -176,19 +176,20 @@ fn ready(
     Ok(true)
 }
 
+/// The service must hold the signed creation before it admits the first upload.
 async fn confirm_creation(
-    host: &Host,
-    relay: &str,
+    write: &DirectWriter,
     id: &str,
     creation: &SignedEntry,
 ) -> Result<(), String> {
-    let client = RelayClient::for_host(host, relay)
-        .map_err(|_| "cannot open the signed Direct Sync relay client")?;
-    match client.append(id, std::slice::from_ref(creation)).await {
-        Ok((1, 0) | (0, 1)) => Ok(()),
-        // A relay that gave no answer is reported as offline.
-        Err(error) if error.transport || error.is_payment() || error.is_retired() => {
-            Err(personal::normalize_call(&error))
+    match write.create_database(id, creation).await {
+        Ok(()) => Ok(()),
+        Err(error) if error.is_retired() => Err(personal::RETIRED_MESSAGE.to_owned()),
+        // A service that gave no answer is reported as offline.
+        Err(error)
+            if error.is_payment() || error == texts::NO_ADMISSION || error == texts::NO_REPLY =>
+        {
+            Err(error.into())
         }
         _ => Err("relay did not confirm the signed database creation".into()),
     }
@@ -224,7 +225,7 @@ pub(super) async fn one(
     let progress = progress(&paths, creation.id().to_hex(), can_start)?;
     let seed = Zeroizing::new(host.keypair.secret_key_bytes());
     if !exists(&marker)? {
-        confirm_creation(host, relay, id, &creation).await?;
+        confirm_creation(write, id, &creation).await?;
     }
     let read_origin = read.configured_origin().to_owned();
     let binding = Binding {

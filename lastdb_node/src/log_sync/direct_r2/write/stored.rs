@@ -1,12 +1,14 @@
-//! List and drop the stored objects of one database. Signed as an upload is.
+//! Create one database, and list and drop its stored objects. Signed as an upload is.
 
 use app_identity_crypto::SigningKey;
 use cloud_log_storage::{
-    CloudLogDrop, CloudLogDropped, CloudLogList, CloudLogListed, CloudLogLocation,
-    CloudLogLocationRequest, CloudLogPrefixActivate, CloudLogPrefixActivated, CloudLogPrefixDrop,
-    StoredObject, WriteTarget, CLOUD_LOG_DROP_PATH, CLOUD_LOG_LIST_PATH, CLOUD_LOG_LOCATION_PATH,
-    CLOUD_LOG_PREFIX_ACTIVATE_PATH, CLOUD_LOG_PREFIX_DROP_PATH, MAX_CLOUD_LOG_DROP,
+    CloudLogCreate, CloudLogCreated, CloudLogDrop, CloudLogDropped, CloudLogList, CloudLogListed,
+    CloudLogLocation, CloudLogLocationRequest, CloudLogPrefixActivate, CloudLogPrefixActivated,
+    CloudLogPrefixDrop, StoredObject, WriteTarget, CLOUD_LOG_CREATE_PATH, CLOUD_LOG_DROP_PATH,
+    CLOUD_LOG_LIST_PATH, CLOUD_LOG_LOCATION_PATH, CLOUD_LOG_PREFIX_ACTIVATE_PATH,
+    CLOUD_LOG_PREFIX_DROP_PATH, MAX_CLOUD_LOG_DROP,
 };
+use mutation_log::SignedEntry;
 use reqwest::StatusCode;
 
 use super::{Admission, AdmissionError, DirectWriter};
@@ -32,6 +34,25 @@ pub(in crate::log_sync) async fn fetch_location_with(
 }
 
 impl DirectWriter {
+    /// Have the service store the signed creation of `database`, or confirm that it holds it.
+    pub(in crate::log_sync) async fn create_database(
+        &self,
+        database: &str,
+        creation: &SignedEntry,
+    ) -> Result<(), AdmissionError> {
+        let request = CloudLogCreate {
+            database_id: database.to_owned(),
+            creation: creation.clone(),
+        };
+        request.validate(database, &self.admission.signer)?;
+        let answer: CloudLogCreated = self
+            .admission
+            .call(CLOUD_LOG_CREATE_PATH, database, &request, false)
+            .await?;
+        answer.validate(&request)?;
+        Ok(())
+    }
+
     /// How many drops the database has seen. `None` when the service offers no cleanup.
     pub(in crate::log_sync) async fn drop_count(
         &self,

@@ -208,31 +208,18 @@ fn note_billing_error(host: &Host, id: &str, owned: bool, error: &str) {
     }
 }
 
+pub(super) const RETIRED_MESSAGE: &str =
+    "This cloud database was retired. Local data remains, but this ID cannot sync again.";
+
 pub(super) fn normalize_error(error: &str) -> String {
     if error.contains(crate::cloud::PAYMENT_FAILED_MESSAGE) {
         crate::cloud::PAYMENT_FAILED_MESSAGE.to_owned()
     } else if is_payment_refusal(error) {
         crate::cloud::PAYMENT_REQUIRED_MESSAGE.to_owned()
     } else if retired_answer(error) {
-        "This cloud database was retired. Local data remains, but this ID cannot sync again."
-            .to_owned()
+        RETIRED_MESSAGE.to_owned()
     } else {
         error.to_owned()
-    }
-}
-
-pub(super) fn normalize_call(error: &crate::log_sync::relay::CallError) -> String {
-    if error.is_payment() {
-        if error.message.contains(crate::cloud::PAYMENT_FAILED_MESSAGE) {
-            crate::cloud::PAYMENT_FAILED_MESSAGE.to_owned()
-        } else {
-            crate::cloud::PAYMENT_REQUIRED_MESSAGE.to_owned()
-        }
-    } else if error.is_retired() {
-        "This cloud database was retired. Local data remains, but this ID cannot sync again."
-            .to_owned()
-    } else {
-        error.message.clone()
     }
 }
 

@@ -198,8 +198,8 @@ def refused_snapshot(relay, device):
 
 
 def refusals(relay):
-    """How many blob.put requests the relay refused with HTTP 400."""
-    return sum(1 for line in relay.lines() if "route=blob/put status=400" in line)
+    """How many attachment.put requests the relay refused with HTTP 400."""
+    return sum(1 for line in relay.lines() if "route=attachment/put status=400" in line)
 
 
 def create_big(index):
