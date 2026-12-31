@@ -162,6 +162,14 @@ def prove_owner(args, relay, a, b):
     return report
 
 
+def permission(member, name="write"):
+    """Wait until `member`'s list row shows may.<name>. Local relay enroll can open the share before the grant."""
+    def ready():
+        rows = {row["id"]: row for row in member.act(action="list").get("databases") or []}
+        return ((rows.get(member.db) or {}).get("may") or {}).get(name) is True
+    wait(f"{member.name} to receive {name} permission", ready)
+
+
 def prove_member(args, relay, out):
     def member(name, daemon):
         return Member(name, SimpleNamespace(cli=args.cli, daemon=daemon, revision=args.revision), out, relay)
@@ -177,6 +185,8 @@ def prove_member(args, relay, out):
             owner.act(action="grant", database=owner.db, grantee=writer.key, role="write")
             writer.join(owner)
             wait(f"{writer.name} to read the owner's seed", lambda writer=writer: writer.row("seed"))
+            # Reading the seed can succeed one sync turn before may.write arrives (LASTDB_DEV_LOCAL_RELAY).
+            permission(writer)
         w.put("w-before", "before")
         converge((owner, v), "w-before", "before", w.key)
         print("1. an owner and a writer V (normal build) and a writer W (proof build) share a database", flush=True)
