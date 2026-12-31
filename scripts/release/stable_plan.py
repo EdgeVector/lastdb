@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 
-from nightly_package import write_json
+from nightly_package import TARGETS, write_json
 from nightly_gates import RELEASE_GATE_WAIT_SECONDS, choose_source, wait_gates
 from nightly_plan import _capture
 from stable_tap import TAP, api
@@ -27,6 +27,23 @@ from stable_tap import TAP, api
 # The one shipped target (the Homebrew formula). The smoke test runs
 # this bundle, so the tested bytes are the bytes Homebrew installs.
 TARGET = "aarch64-apple-darwin"
+
+
+def plan_build_targets(plan):
+    """Native targets this stable run planned to build.
+
+    A missing `targets` field is the pre-Linux-preview contract: Homebrew only.
+    New plans freeze the full TARGETS set so recovery requires those builds.
+    """
+    targets = plan.get("targets")
+    if targets is None:
+        return (TARGET,)
+    if (type(targets) is not list or not targets
+            or len(set(targets)) != len(targets)
+            or any(type(item) is not str or item not in TARGETS for item in targets)
+            or TARGET not in targets):
+        raise ValueError("Invalid stable plan targets")
+    return tuple(targets)
 
 
 def load(path):
@@ -37,6 +54,8 @@ def load(path):
             or result.get("tag") != "v" + result["version"]
             or type(result.get("publish")) is not bool):
         raise ValueError("Invalid stable plan")
+    if "targets" in result:
+        plan_build_targets(result)
     return result
 
 
@@ -83,6 +102,7 @@ def make(output):
             "base": os.environ.get("BASE_SHA") or _capture(["git", "rev-parse", "HEAD^"]).strip(),
             "tag": "v" + version, "publish": publish, "event_name": event,
             "epoch": int(_capture(["git", "show", "-s", "--format=%ct", source])),
+            "targets": sorted(TARGETS),
             "run_url": f"https://github.com/EdgeVector/lastdb/actions/runs/{os.environ['GITHUB_RUN_ID']}"}
     marker = f"<!-- lastdb-stable:v1 source={source} "
     rows = api(f"repos/{TAP}/releases?per_page=100")
