@@ -13,6 +13,8 @@ mod plan;
 mod recover;
 mod recover_blob;
 mod recover_select;
+mod recover_snapshot;
+mod recover_stream;
 
 use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStamp, ReplayStreamHead};
 use fold_db::schema::types::{Schema, SchemaError};

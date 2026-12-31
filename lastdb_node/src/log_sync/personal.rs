@@ -75,10 +75,14 @@ use crate::host::Host;
 use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use mutation_log::{EntryId, StreamHead};
 
+use super::direct_r2::reader::history::Log;
+
 /// Node services used for one sync turn, paired with the database selected by its caller.
 pub(in crate::log_sync) struct Ctx<'a> {
     pub(in crate::log_sync) host: &'a Host,
     pub(in crate::log_sync) target: Arc<SyncDatabase>,
+    /// The log that this turn applies. `None` in a turn that reads none.
+    pub(in crate::log_sync) log: Option<Log<'a>>,
 }
 
 impl std::ops::Deref for Ctx<'_> {

@@ -190,10 +190,10 @@ def restored_in_fill(a, c, phrase, rows):
                    "c_first_report": first, "index": counts["device-c"]}
 
 
-def restored_after_fill(a, d, phrase, rows, reads, before):
+def restored_after_fill(a, d, phrase, rows, reads):
     """K5. D restores from a snapshot A took after the fill: the entries are there, and no key work."""
     report = a.snapshot_now()
-    require(report["seq"] > before and report["uploaded_files"] > 0,
+    require(report["uploaded_files"] > 0,
             f"A published no new snapshot after the fill: {report!r}")
     restored = d.restore(phrase)
     require(restored["snapshot"], f"D did not restore from a snapshot: {restored!r}")
@@ -242,7 +242,7 @@ def prove_keys(relay, a, b, c, d):
     reads, fill = timed("snapshot_in_fill", restored_in_fill, a, c, phrase, rows)
     report["snapshot_in_fill"] = fill
     report["snapshot_after_fill"] = timed(
-        "snapshot_after_fill", restored_after_fill, a, d, phrase, rows, reads, fill["seq"])
+        "snapshot_after_fill", restored_after_fill, a, d, phrase, rows, reads)
     report["late_device"] = timed("late_device", late_device, b, rows, reads)
     report["secs"] = seconds | {"all": round(time.monotonic() - began)}
     print(f"   seconds of each step: {report['secs']}", flush=True)

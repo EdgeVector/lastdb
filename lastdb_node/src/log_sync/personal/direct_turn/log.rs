@@ -72,6 +72,7 @@ impl OwnerTurn<'_> {
         let ctx = Ctx {
             host,
             target: std::sync::Arc::new(SyncDatabase::of(host, &database, creation)?),
+            log: None,
         };
         roster.validate()?;
         if roster.creation_id != ctx.creation_entry_id.to_hex()

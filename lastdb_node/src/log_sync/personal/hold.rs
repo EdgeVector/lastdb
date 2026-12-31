@@ -242,7 +242,11 @@ async fn derive(host: &Host, database_id: &str) -> Result<(), String> {
         return Ok(());
     };
     let target = std::sync::Arc::new(SyncDatabase::of(host, &database, creation)?);
-    let ctx = Ctx { host, target };
+    let ctx = Ctx {
+        host,
+        target,
+        log: None,
+    };
     let (held, _) = scan(&ctx).await?;
     note(&ctx, &held, true);
     Ok(())

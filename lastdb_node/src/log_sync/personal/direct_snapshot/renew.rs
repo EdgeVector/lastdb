@@ -307,6 +307,7 @@ impl Renewal {
         let ctx = Ctx {
             host,
             target: Arc::clone(&cut.target),
+            log: None,
         };
         let (home, id) = (&host.home, ctx.database_id.as_str());
         let resting = known::resting_state(home, id);

@@ -1,5 +1,6 @@
 //! Read-only scanning and atomic replay for lowered schema conflict-floor windows.
 
+use super::window_tombstones::DIGEST_TOMBSTONE_PREFIX;
 use super::MutationManager;
 use crate::schema::types::schema::DeclarativeSchemaType;
 use crate::schema::types::{KeyValue, Mutation, SchemaError};
@@ -107,23 +108,30 @@ impl MutationManager {
         Ok(())
     }
 
-    /// Recover skipped or floor-deleted records in `(new_drop, old_drop]`
+    /// Recover skipped or floor-deleted records and snapshot tombstones in `(new_drop, old_drop]`
     /// inside the active replay transaction when an out-of-order operation lowers `drop-winner`.
     pub async fn apply_lowered_window_recovery(
         &self,
         schema_name: &str,
         (new_drop, old_drop): (&ReplayStamp, &ReplayStamp),
         records: &BTreeMap<String, Vec<(ReplayStamp, Mutation)>>,
+        snapshot_tombstones: &BTreeMap<String, ReplayStamp>,
         (synthetic_tombstones, live_synthetic_subslots): (&[String], &[String]),
     ) -> Result<(), SchemaError> {
         if records.is_empty()
+            && snapshot_tombstones.is_empty()
             && synthetic_tombstones.is_empty()
             && live_synthetic_subslots.is_empty()
         {
             return Ok(());
         }
-        self.apply_window_tombstone_resets(old_drop, synthetic_tombstones, live_synthetic_subslots)
-            .await?;
+        self.apply_window_tombstone_resets(
+            old_drop,
+            snapshot_tombstones,
+            synthetic_tombstones,
+            live_synthetic_subslots,
+        )
+        .await?;
         if records.is_empty() {
             return Ok(());
         }
@@ -168,6 +176,7 @@ impl MutationManager {
     async fn apply_window_tombstone_resets(
         &self,
         old_drop: &ReplayStamp,
+        snapshot_tombstones: &BTreeMap<String, ReplayStamp>,
         synthetic_tombstones: &[String],
         live_synthetic_subslots: &[String],
     ) -> Result<(), SchemaError> {
@@ -208,6 +217,24 @@ impl MutationManager {
                 metadata
                     .clear_subslots_at_or_below(address, old_drop)
                     .await?;
+            }
+        }
+        for (address_or_digest, d_stamp) in snapshot_tombstones {
+            if let Some(digest) = address_or_digest.strip_prefix(DIGEST_TOMBSTONE_PREFIX) {
+                metadata
+                    .accept_replay_tombstone_by_digest(digest, d_stamp)
+                    .await?;
+            } else if self
+                .replay_preimage(address_or_digest)
+                .await?
+                .as_deref()
+                .is_none_or(|r| !r.is_live())
+            {
+                let rec = ReplayTarget::Record(address_or_digest);
+                metadata.accept_replay(rec, d_stamp).await?;
+                for slot in [FILE_SLOT, INLINE_SLOT, DELETE_SLOT] {
+                    metadata.accept_replay_slot(rec, slot, d_stamp).await?;
+                }
             }
         }
         Ok(())

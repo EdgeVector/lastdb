@@ -202,6 +202,7 @@ async fn finish(
     let ctx = Ctx {
         host,
         target: Arc::new(SyncDatabase::of(host, &database, creation).map_err(Stop::Failed)?),
+        log: None,
     };
     Box::pin(public::catch_up_until_read(
         &ctx,

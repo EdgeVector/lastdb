@@ -202,6 +202,25 @@ pub(in crate::log_sync::personal) fn recovered(
     Ok(Some(row))
 }
 
+pub(in crate::log_sync::personal) fn keep_recovered(
+    home: &Path,
+    db: &str,
+    key: &[u8; 32],
+    position: Option<&Position>,
+    row: &Row,
+) -> Result<(), String> {
+    // Existing signed links remain usable without another metadata copy.
+    if let Some(pos) = position {
+        if let Some((digest, source)) = by_position(home, db, key, pos)? {
+            if source == row.source && row.content_sha256.as_ref() == Some(&digest) {
+                return Ok(());
+            }
+        }
+    }
+    let address = recovery_address(db, key, &row.path, position)?;
+    save(home, db, &address, row)
+}
+
 fn save(
     home: &Path,
     db: &str,

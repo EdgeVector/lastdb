@@ -190,6 +190,7 @@ async fn context<'a>(host: &'a Host, base: &DevRestoredBase) -> Result<Ctx<'a>, 
     Ok(Ctx {
         host,
         target: Arc::new(SyncDatabase::of(host, &database, creation)?),
+        log: None,
     })
 }
 

@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cloud_log_storage::{
@@ -24,6 +25,7 @@ use crate::log_sync::personal::{incoming, Ctx};
 
 mod ahead;
 mod attachments;
+pub(in crate::log_sync) mod history;
 pub(in crate::log_sync) mod snapshot;
 mod stretch;
 
@@ -261,6 +263,14 @@ pub(in crate::log_sync) async fn read_pass(
         reads: Vec::new(),
         moved: false,
         failed: None,
+    };
+    let ctx = &Ctx {
+        host: ctx.host,
+        target: Arc::clone(&ctx.target),
+        log: Some(history::Log {
+            source: *source,
+            roster,
+        }),
     };
     let attachments = Attachments::new(ctx, source.attachment_relay);
     let (mut here, mut unknown) = (false, false);

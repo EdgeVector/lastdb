@@ -316,11 +316,17 @@ def late_loser_preserves_evolved_records(merge, a, b, c):
         if uploads_first is a:
             om_writes.append(v1.create_item(om, {"hash": "o-bad"}, {"id": "o-bad", "legacy": "pruned", "note": "c"}))
         c.write(om_writes)
+        # The first version of `o-over` is then in the snapshot alone, and the one of `o-late` in the log.
+        wait(f"C to upload its records of {om}", c.synced_up)
+        c.snapshot_now()
+        c.write([v1.create_item(om, {"hash": "o-late"}, {"id": "o-late", "note": "after-snapshot"})])
         if uploads_first is a:
-            c.change([{"schema": om, "op": "replace", "key": {"hash": "o-over"}, "record": {"id": "o-over", "legacy": "pruned-overwrite", "note": "incompat"}}])
+            c.change([{"schema": om, "op": "replace", "key": {"hash": key}, "record": {"id": key, "legacy": "pruned-overwrite", "note": "incompat"}}
+                      for key in ("o-over", "o-late")])
         other.start()
         exp_nu = {"n-win": {"id": "n-win", "note": "between-t3-and-t4"}, "n-after": {"id": "n-after", "note": "after-t4", "extra": "v2"}}
-        exp_om = {"o-good": {"id": "o-good", "note": "kept"}, "o-over": {"id": "o-over", "note": "compat-predecessor"}}
+        exp_om = {"o-good": {"id": "o-good", "note": "kept"}, "o-over": {"id": "o-over", "note": "compat-predecessor"},
+                  "o-late": {"id": "o-late", "note": "after-snapshot"}}
         wait(f"every device to converge on {nu} and {om}", lambda n=nu, o=om, en=exp_nu, eo=exp_om: (
             _converged((a, b, c), n, en) and _converged((a, b, c), o, eo)
             and all(sorted((schema_row(d, o) or {}).get("fields") or []) == FIELDS for d in (a, b, c))))

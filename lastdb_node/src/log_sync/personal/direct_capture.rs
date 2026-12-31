@@ -92,6 +92,7 @@ pub(super) async fn capture(
     let ctx = Ctx {
         host,
         target: Arc::new(SyncDatabase::of(host, &database, entry)?),
+        log: None,
     };
     if roster.creation_id != ctx.creation_entry_id.to_hex()
         || progress.creation_id != roster.creation_id
