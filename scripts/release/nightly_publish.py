@@ -191,9 +191,9 @@ def previous(plan):
     release = latest_nightly()
     if release is None:
         return None
-    if any(row.get("name", "").endswith("-linux-gnu.tar.gz") for row in release.get("assets", [])):
-        # Published while Linux targets were in the fixed asset set (before 2026-11-29): its set
-        # cannot be verified against today's Apple silicon set, and it never blocks a new nightly.
+    if not any(row.get("name", "").endswith("-linux-gnu.tar.gz") for row in release.get("assets", [])):
+        # Published while Apple silicon was the only target: its assets cannot be verified against
+        # today's fixed set, and it never blocks a new nightly.
         return None
     _capture(["git", "fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"], timeout=45)
     value = prior_plan(release, plan)
@@ -248,10 +248,12 @@ def make_draft(plan):
         body = (marker(plan) + "\n\nLastDB nightly prerelease.\n\n"
                 f"Source: https://github.com/{REPOSITORY}/commit/{plan['source']}\n\n"
                 f"Version: `{plan['version']}`. Build: {plan['run_url']}.\n\n"
-                "Matched CLI and daemon for Apple silicon (macOS arm64). "
+                "Matched CLI and daemon for Apple silicon (macOS arm64) and, as a preview, "
+                "Linux on x86_64 and aarch64. "
                 "SHA256SUMS.txt and nightly.json describe the verified files and operational checks. "
                 "GitHub artifact attestations identify the main workflow and exact source.\n\n"
                 "The macOS programs are Developer ID signed and notarized. "
+                "On Linux, installed apps do not run in a sandbox. "
                 "This prerelease does not update Homebrew, the app registry, or installed services.")
         if plan["dev_only"]:
             body += "\n\nThis signed release is for the DEV updater only."

@@ -21,17 +21,8 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
 from harness import app_api_version, file_sha256  # noqa: E402
-from macos_sign import apple_credentials, developer_id_sign  # noqa: E402
-
-# Apple silicon only: the Homebrew formula uses only this
-# target, so the release builds, qualifies, and publishes nothing else.
-TARGETS = {
-    "aarch64-apple-darwin": ("darwin", "arm64"),
-}
-# The manifest `signing` values. `ad-hoc` exists
-# only for pull request builds, which cannot reach the Apple credentials of the `node-release`
-# environment; every other run requires `developer-id`.
-SIGNING = ("developer-id", "ad-hoc")
+from nightly_binaries import (SIGNING, TARGETS, check_hardware_aes, finish, manifest_signing,  # noqa: E402
+                              validate_architecture)
 
 INDEX = "nightly.json"
 SUMS = "SHA256SUMS.txt"
@@ -87,18 +78,6 @@ def validate_pair(directory, version):
     return binaries
 
 
-def validate_architecture(directory, target):
-    for name in ("lastdb", "lastdbd"):
-        with (directory / name).open("rb") as stream:
-            header = stream.read(20)
-        if target != "aarch64-apple-darwin":
-            raise ValueError(f"{target} is not a release target")
-        # A 64-bit Mach-O for arm64 (CPU_TYPE_ARM64).
-        valid = header[:4] == b"\xcf\xfa\xed\xfe" and int.from_bytes(header[4:8], "little") == 0x100000c
-        if not valid:
-            raise ValueError(f"The executable {name} does not match {target}")
-
-
 def archive_pair(path, directory, binaries, epoch):
     # Fixed ownership, mode, order, and timestamps remove archive-only changes.
     with path.open("wb") as stream:
@@ -111,17 +90,6 @@ def archive_pair(path, directory, binaries, epoch):
                     member.uname = member.gname = ""
                     with (directory / binary["name"]).open("rb") as content:
                         archive.addfile(member, content)
-
-
-def manifest_signing(target, signing):
-    """The only manifest `signing` values a bundle of this target may carry."""
-    if target not in TARGETS:
-        raise ValueError(f"{target} is not a release target")
-    if signing not in SIGNING:
-        raise ValueError(f"The macOS signing mode {signing!r} is not one of {SIGNING}")
-    if signing == "ad-hoc" and os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
-        raise ValueError("An ad-hoc macOS signature is allowed only in a pull request build")
-    return signing
 
 
 def package_bundle(target, bin_dir, out_dir, git_oid, version, epoch, *, nightly_only=False,
@@ -221,40 +189,8 @@ def build_target(args):
         subprocess.run(cmd, env=env, check=True)
     bin_dir = Path(env.get("CARGO_TARGET_DIR") or "target").resolve() / args.target / "release"
     if args.target.startswith("aarch64-"):
-        # aes and polyval must have been compiled with their ARMv8 backend cfgs. The binary
-        # cannot show it: the Apple target enables `aes` statically, so the backend inlines and
-        # leaves no symbol, and ring and aws-lc carry AES instructions of their own. Cargo's
-        # fingerprint of the newest build of each crate records the rustflags it used.
-        for crate, cfg in (("aes", "aes_armv8"), ("polyval", "polyval_armv8")):
-            prints = list((bin_dir / ".fingerprint").glob(f"{crate}-*/lib-{crate}.json"))
-            if not prints:
-                raise RuntimeError(f"no cargo fingerprint of {crate} under {bin_dir}")
-            flags = document(max(prints, key=lambda p: p.stat().st_mtime)).get("rustflags", [])
-            if not any(a == "--cfg" and b == cfg for a, b in zip(flags, flags[1:])):
-                raise RuntimeError(f"{crate} was built without --cfg {cfg} (rustflags {flags}); "
-                                   "check .cargo/config.toml")
-    for name in ("lastdb", "lastdbd"):
-        path = bin_dir / name
-        subprocess.run(["/usr/bin/strip", str(path)], check=True, timeout=60)
-        otool = subprocess.check_output(["/usr/bin/otool", "-L", str(path)], text=True, timeout=30)
-        non_system = [
-            ln.strip().split()[0]
-            for ln in otool.splitlines()[1:]
-            if ln.strip() and not ln.strip().startswith(("/usr/lib/", "/System/Library/"))
-        ]
-        if non_system:
-            raise RuntimeError(f"{path} links non-system libraries: {non_system}")
-    signing = manifest_signing(args.target, args.macos_signing)
-    paths = [bin_dir / name for name in ("lastdb", "lastdbd")]
-    if signing == "developer-id":
-        developer_id_sign(paths, apple_credentials())
-        if scope == "true":
-            subprocess.run([str(bin_dir / "lastdbd"), "--dev-only-build"],
-                           check=True, timeout=15)
-    else:
-        for path in paths:
-            subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(path)], check=True, timeout=60)
-            subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(path)], check=True, timeout=60)
+        check_hardware_aes(bin_dir)
+    signing = finish(bin_dir, args.target, args.macos_signing, scope == "true")
     package_bundle(args.target, bin_dir, args.out_dir, git_oid, version, epoch, nightly_only=nightly_only,
                    signing=signing, dev_only=scope == "true")
 
@@ -331,7 +267,7 @@ def prepare(folder, plan):
              **({"dev_only": True} if plan.get("dev_only") else {}),
              "source_git_oid": plan["source"], "version": plan["version"], "tag": plan["tag"],
              "run_url": plan["run_url"], "source_epoch": plan["epoch"], "platforms": platforms,
-             "limits": "Prerelease; macOS Developer ID signed and notarized; no stable, Homebrew or registry promotion."}
+             "limits": "Prerelease; macOS Developer ID signed and notarized; Linux is an unsigned preview; no stable, Homebrew or registry promotion."}
     (folder / INDEX).write_text(json.dumps(index, indent=2, sort_keys=True) + "\n")
     files = sorted(names() - {SUMS})
     (folder / SUMS).write_text("".join(f"{digest(folder / name)}  {name}\n" for name in files))

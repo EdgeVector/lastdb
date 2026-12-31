@@ -276,7 +276,8 @@ second home never replaces the jobs of the first. If a job name is already taken
 another home, `lastdb setup` stops and names the job; `--replace-existing-jobs`
 replaces it.
 
-On Linux the source installs no app updater job.
+On Linux there is no app updater job. Installed apps update only when you run
+`lastdb app upgrade`.
 
 Publishing an app (`lastdb app publish ...`) and the LastDB Cloud commands send data
 to LastDB Cloud because that is their purpose.

@@ -395,7 +395,7 @@ jobs:
     name: a home of the previous nightly continues on the build under test (reference_relay)
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
-    # The previous build is a published nightly, and nightlies ship only Apple silicon.
+    # The previous build is the published Apple silicon nightly.
     runs-on: macos-15
     timeout-minutes: 75
     env:

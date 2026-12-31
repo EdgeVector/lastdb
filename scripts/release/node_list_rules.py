@@ -15,9 +15,8 @@ if str(_SCRIPTS_LIB) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_LIB))
 import lastdb_contract as _contract  # noqa: E402
 
-# Apple silicon only. One list covers one channel and one target, so a list
-# validates on its own; no rule needs more than this one target.
-TARGETS = ("aarch64-apple-darwin",)
+# One list covers one channel and one target, so a list validates on its own.
+TARGETS = ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
 CHANNELS = ("stable", "nightly")
 MAX_RELEASES = 20
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
@@ -151,8 +150,9 @@ def check_entry(entry, channel, target):
         raise ListError("binaries must name exactly lastdb and lastdbd")
     if target not in TARGETS:
         raise ListError(f"{target} is not a release target")
-    if entry["signing"] != "developer-id":
-        raise ListError(f"signing must be 'developer-id' for {target}")
+    signing = "developer-id" if target.endswith("apple-darwin") else "none"
+    if entry["signing"] != signing:
+        raise ListError(f"signing must be {signing!r} for {target}")
     rollout = entry["rollout"]
     if type(rollout) is not dict or set(rollout) != ROLLOUT_KEYS:
         raise ListError("rollout has fields other than percent and started_at")

@@ -9,7 +9,8 @@ a fresh synthetic home under /tmp of a CI runner.
   targets  print the matrix of targets whose DEV list holds the build under test
   run      1. install the previous listed release as a service and write a known record
            2. `lastdb upgrade` to the build under test; require exit 0, the new build, the record,
-              current/previous and a history line
+              current/previous and a history line. On Linux a nightly upgrade is the automatic one:
+              the installed `lastdb-upgrade.service`, started now
            3. `lastdb upgrade --pair` to a candidate whose daemon exits at once; require exit 3,
               the good build running again, the record, and the version in upgrade/rejected
 
@@ -42,12 +43,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "operations"))
 from node_list_read import node_index, pinned_keys, profile, read_verified  # noqa: E402
 from upgrade_cross_format import needs_cross_format_refuse, prove_cross_format  # noqa: E402
+from node_updater_systemd import user_ctl  # noqa: E402
 from node_updater_host import (Fail, Host, broken_pair, read_record, require, running_build,  # noqa: E402
                                say, seed_and_write)
 
-# Apple silicon only: the one listed target and its hosted runner.
+# The listed targets and their hosted runners.
 TARGETS = {
     "aarch64-apple-darwin": "macos-15",
+    "x86_64-unknown-linux-gnu": "ubuntu-24.04",
+    "aarch64-unknown-linux-gnu": "ubuntu-24.04-arm",
 }
 
 
@@ -157,13 +161,43 @@ def has_upgrade_step(folder):
     return done.returncode == 0
 
 
-def step_upgrade(host, under, under_dir, base, base_dir, bootstrap, note, results):
+def automatic_upgrade(host):
+    """The hourly check of an installed Linux host, started now: its systemd unit runs the installed
+    build's own `lastdb upgrade --auto`. The update window is open for this run."""
+    host.open_window()
+    # An installed host reads the PROD list. The proof reads the DEV list, so this unit gets the DEV
+    # endpoints from a file under the proof's own root.
+    endpoints = host.root / "dev-environments.json"
+    endpoints.touch(mode=0o600)
+    endpoints.write_text(host.env["LASTDB_DEV_ENVIRONMENTS_JSON"])
+    extra = host.owned_cleanup.unit_dir / "lastdb-upgrade.service.d"
+    extra.mkdir()
+    try:
+        (extra / "proof.conf").write_text(f"[Service]\nEnvironment=LASTDB_DEV_ENVIRONMENTS_FILE={endpoints}\n")
+        require(user_ctl("daemon-reload").returncode == 0, "systemctl daemon-reload failed")
+        done = user_ctl("start", "lastdb-upgrade.service", timeout=1500)
+    finally:
+        (extra / "proof.conf").unlink(missing_ok=True)
+        extra.rmdir()
+        user_ctl("daemon-reload")
+    host.owned_cleanup.observe()
+    log = host.manager("journalctl", "--user", "-u", "lastdb-upgrade.service", "-n", "12", "--no-pager", "-o", "cat")
+    say(f"lastdb-upgrade.service -> exit {done.returncode}: {log.stdout.strip()[-900:]}")
+    require(done.returncode == 0, "the automatic update check failed")
+
+
+def step_upgrade(host, under, under_dir, base, base_dir, bootstrap, note, channel, results):
     say("2. lastdb upgrade finds nothing newer (bootstrap)" if bootstrap else "2. lastdb upgrade to the build under test")
     runner = under_dir if bootstrap or has_upgrade_step(base_dir) else base_dir
     if runner is base_dir:
         say(f"{base['version']} has no `lastdb upgrade step`: its own `lastdb upgrade` makes the move")
-    done = host.lastdb(runner, "upgrade", "--json")
-    require(done.returncode == 0, f"upgrade exited {done.returncode}, not 0")
+    # A stable release starts with a share of the installs, so an automatic run may rightly wait.
+    automatic = sys.platform == "linux" and channel == "nightly" and not bootstrap
+    if automatic:
+        automatic_upgrade(host)
+    else:
+        done = host.lastdb(runner, "upgrade", "--json")
+        require(done.returncode == 0, f"upgrade exited {done.returncode}, not 0")
     host.locate_socket(under_dir)
     require(running_build(host.sock) == under["version"], "the build under test is not running")
     require(host.link("current") == f"programs/{under['version']}", f"current is {host.link('current')}")
@@ -172,8 +206,9 @@ def step_upgrade(host, under, under_dir, base, base_dir, bootstrap, note, result
         last = host.history()[-1]
         require(last["result"] == "upgraded" and last["to"] == under["version"] and last["from"] == base["version"],
                 f"history says {last!r}")
+        require(not automatic or last["trigger"] == "auto", f"history says {last!r}, not an automatic upgrade")
     require(read_record(host.sock)["note"] == note, "the known record changed")
-    by = "" if runner is under_dir else f" (by the upgrader of {base['version']})"
+    by = " (automatic, by lastdb-upgrade.service)" if automatic else "" if runner is under_dir else f" (by the upgrader of {base['version']})"
     results.append(f"2 upgrade to {under['version']}: ok{by}" + (" (bootstrap: no newer release, list verified)" if bootstrap else ""))
 
 
@@ -238,7 +273,7 @@ def cmd_run(args):
             base, base_dir, bootstrap = under, under_dir, True
         host.prepare()
         note = step_install(host, base, base_dir, bootstrap, args.channel, results)
-        step_upgrade(host, under, under_dir, base, base_dir, bootstrap, note, results)
+        step_upgrade(host, under, under_dir, base, base_dir, bootstrap, note, args.channel, results)
         step_rollback(host, under, under_dir, note, results)
     except BaseException:
         host.diagnostics()

@@ -69,7 +69,8 @@ Explore each layer in the [interactive system guide](https://lastdb.com/explore/
 ## Alpha notes for developers
 
 - LastDB is in alpha and under heavy development. Keep your own copy of data you cannot lose.
-- Apple Silicon Macs only. Intel Macs, Linux and Windows are not supported yet.
+- Apple Silicon Macs are the supported platform. Linux (x86_64 and aarch64) is a
+  [preview](docs/install-linux.md) with no app sandbox. Intel Macs and Windows are not supported yet.
 - Stay on the **stable** channel, the default for a Homebrew install
   (`lastdb upgrade --status` shows `Channel: stable`). The nightly channel changes every day.
 - `lastdb upgrade` never changes a home in place across a home format change.
@@ -83,7 +84,7 @@ Explore each layer in the [interactive system guide](https://lastdb.com/explore/
 
 Install LastDB, write your first record and read it back in under one minute.
 
-> **Alpha platform support:** LastDB alpha is supported on **Apple Silicon macOS (`aarch64-apple-darwin`) only**. Intel Macs, Linux, and Windows are not supported in alpha. Linux developers can [build from source](docs/install-linux.md) and use the app developer tools.
+> **Alpha platform support:** LastDB alpha is supported on **Apple Silicon macOS (`aarch64-apple-darwin`)**. Linux on x86_64 and aarch64 is a [preview](docs/install-linux.md): it has nightly builds and automatic updates, and installed apps are not sandboxed. Intel Macs and Windows are not supported in alpha.
 
 With Homebrew on your PATH, run this as your login user:
 

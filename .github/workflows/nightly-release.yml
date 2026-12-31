@@ -139,7 +139,13 @@ jobs:
           - os: macos-15
             target: aarch64-apple-darwin
             architecture: arm64
-    # Apple silicon only: the Homebrew formula uses only this target.
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            architecture: x86_64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            architecture: aarch64
+    # Homebrew installs the Apple silicon build. The Linux builds are a preview.
     # Only fixed standard hosted labels; never larger or self-hosted runners.
     runs-on: ${{ matrix.os }}
     # The macOS cell signs and notarizes with the Apple credentials of this environment, which

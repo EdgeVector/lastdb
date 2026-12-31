@@ -22,6 +22,7 @@ WORKFLOWS = {
     "bench.yml": "LastDB benchmarks",
     "codeql.yml": "CodeQL",
     "lastdb-wasm.yml": "Browser build",
+    "linux-preview.yml": "Linux preview install",
     "nightly-release.yml": "Nightly LastDB release",
     "node-rollout.yml": "Node release rollout",
     "stable-release.yml": "Stable Homebrew release",
