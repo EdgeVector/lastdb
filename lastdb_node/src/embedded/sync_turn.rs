@@ -9,7 +9,7 @@ use super::{run_on_worker, Node};
 use crate::log_sync::sync_report::Ended;
 use crate::log_sync::{DatabaseSync, SyncOutcome, SyncReport};
 
-/// The hint after a sync that moved something: someone is at work.
+/// The hint after a sync that moved something, or that left a write unsent: someone is at work.
 const ACTIVE: Duration = Duration::from_secs(5);
 /// The hint after a sync that found nothing new.
 const QUIET: Duration = Duration::from_secs(15);
@@ -81,7 +81,8 @@ impl Node {
     /// Every database gets one turn, and one that finds more goes on for up to `budget`. A turn
     /// that has started is finished, so the call can end later than `budget`. A database that
     /// could not finish says so in the report and does not stop the others. A call made while
-    /// another sync runs waits for that one and returns its report.
+    /// another sync runs waits for that one and returns its report. A database that is not in the
+    /// report does not sync: this node has nowhere to send it yet.
     ///
     /// # Errors
     ///
@@ -107,9 +108,9 @@ impl Node {
         } else {
             self.relay_turn()?
         };
-        let next = self.next_in(&ended);
-        self.with_host(|host| {
-            let databases = ended
+        let moved = ended.values().any(|one| one.moved);
+        let databases: Vec<DatabaseSync> = self.with_host(|host| {
+            Ok(ended
                 .into_iter()
                 .map(|(id, one)| DatabaseSync {
                     unsent: host.databases.get(&id).map_or(0, |database| {
@@ -121,22 +122,31 @@ impl Node {
                     reason: one.reason,
                     more: one.more,
                 })
-                .collect();
-            Ok(SyncReport {
-                databases,
-                next_in_ms: u64::try_from(next.as_millis()).unwrap_or(u64::MAX),
-            })
+                .collect())
+        })?;
+        let next = self.next_in(&databases, moved);
+        Ok(SyncReport {
+            databases,
+            next_in_ms: u64::try_from(next.as_millis()).unwrap_or(u64::MAX),
         })
     }
 
     /// One turn of a home that is still on the relay. It moves to Direct Sync when it can.
     fn relay_turn(&self) -> Result<BTreeMap<String, Ended>, String> {
-        let ended = self.with_host(|host| {
+        let (ended, connected) = self.with_host(|host| {
+            // A home where someone switched sync off is not a home without a connection.
+            let connected =
+                host.relay_base_url().is_some() || !crate::cloud::sync_enabled(&host.home);
             let host = Arc::clone(host);
-            run_on_worker(&self.rt, async move {
+            let ended = run_on_worker(&self.rt, async move {
                 Ok(crate::log_sync::sync_once(&host).await)
-            })
+            })?;
+            Ok((ended, connected))
         })?;
+        // A received database can name its own relay, so an entry shows that something syncs.
+        if ended.is_empty() && !connected {
+            return Err("this home has no cloud connection, so nothing syncs".into());
+        }
         if crate::in_process::requested(&self.home) {
             self.catch_up_in_process()?;
         }
@@ -146,8 +156,8 @@ impl Node {
 
     /// When the next sync is worth its cost. A refusal that only a person can end, such as one
     /// for access or payment, does not change it.
-    fn next_in(&self, ended: &BTreeMap<String, Ended>) -> Duration {
-        let any = |test: fn(&Ended) -> bool| ended.values().any(test);
+    fn next_in(&self, databases: &[DatabaseSync], moved: bool) -> Duration {
+        let any = |test: fn(&DatabaseSync) -> bool| databases.iter().any(test);
         let mut state = self.flight.lock();
         let held = any(|one| matches!(one.outcome, SyncOutcome::Offline | SyncOutcome::Failed));
         // One stuck database must not slow down the others.
@@ -159,7 +169,7 @@ impl Node {
         state.failures = 0;
         if any(|one| one.more) {
             Duration::ZERO
-        } else if any(|one| one.moved) {
+        } else if moved || any(|one| one.outcome == SyncOutcome::Ok && one.unsent > 0) {
             ACTIVE
         } else {
             QUIET

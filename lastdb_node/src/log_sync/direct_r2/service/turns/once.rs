@@ -5,7 +5,9 @@ use std::time::Instant;
 
 use futures::StreamExt;
 
-use super::{finish, start_due, start_upload, DevSupervisor, Running, Uploads, CONFLICT};
+use super::{
+    finish, start_due, start_upload, DevSupervisor, Running, Uploads, CONFLICT, DISCONNECTED,
+};
 use crate::host::Host;
 use crate::log_sync::sync_report::Ended as Report;
 
@@ -45,10 +47,11 @@ pub(in super::super) async fn sync(
         start_due(host, supervisor, &mut running, &done);
     }
     while uploads.next().await.is_some() {}
+    // A database gets no turn only when the cloud connection ended while the sync ran.
     for id in supervisor.ids() {
         report
             .entry(id)
-            .or_insert_with(|| Report::clean(true, false));
+            .or_insert_with(|| Report::failed(DISCONNECTED));
     }
     report
 }
