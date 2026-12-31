@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 
 mod bundle;
 mod clear;
+mod create;
 #[cfg(feature = "node")]
 mod crypto;
 pub mod directory;
@@ -24,6 +25,7 @@ pub use clear::{
     CloudLogDrop, CloudLogDropped, CloudLogList, CloudLogListed, StoredObject, CLOUD_LOG_DROP_PATH,
     CLOUD_LOG_LIST_PATH, MAX_CLOUD_LOG_DROP,
 };
+pub use create::{CloudLogCreate, CloudLogCreated, CLOUD_LOG_CREATE_PATH};
 #[cfg(feature = "node")]
 pub use crypto::{
     open_object, owner_locator, seal_object, sign_metadata, snapshot_file_id, verify_metadata,
