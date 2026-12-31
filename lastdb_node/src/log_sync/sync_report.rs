@@ -62,6 +62,16 @@ impl Ended {
         }
     }
 
+    /// Reading went on, but the owner's grants hold back what this node wrote.
+    pub(crate) fn held(reason: String, more: bool, moved: bool) -> Self {
+        Self {
+            outcome: SyncOutcome::NoAccess,
+            reason: Some(reason),
+            more,
+            moved,
+        }
+    }
+
     fn refused(outcome: SyncOutcome, reason: &str) -> Self {
         Self {
             outcome,
