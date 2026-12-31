@@ -19,6 +19,7 @@ use futures::stream::FuturesOrdered;
 use futures::{FutureExt, StreamExt};
 
 use super::attachments::Attachments;
+use super::stretch::Stretch;
 use super::Source;
 use crate::log_sync::direct_r2::read::{LogFile, OpenedFile};
 
@@ -195,6 +196,17 @@ impl<'a> Ahead<'a> {
         })
         .await;
         self.found(answer)
+    }
+
+    /// The next file while `stretch` goes on. After it, only the files that have arrived: they are
+    /// downloaded and checked, and the next read of this writer would do both again.
+    pub(super) async fn next_in(&mut self, stretch: &mut Stretch<'_>) -> Answer {
+        if stretch.goes_on().await {
+            return self.next().await;
+        }
+        self.next = None;
+        self.running.clear();
+        Ok(self.arrived())
     }
 
     /// The next file, when it has arrived already.

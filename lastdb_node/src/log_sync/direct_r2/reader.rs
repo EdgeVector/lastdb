@@ -147,8 +147,9 @@ pub(in crate::log_sync) fn save_progress(
     Ok(())
 }
 
-/// Apply the next files of one writer, until its end or for one [`Stretch`]. The next files are
-/// fetched while the ones before them are applied. A blocked file keeps its cursor.
+/// Apply the next files of one writer, until its end or for one [`Stretch`] and what arrived in
+/// it. The next files are fetched while the ones before them are applied. A blocked file keeps its
+/// cursor.
 ///
 /// # Errors
 /// Refuses transport and verification failures. The files before the failure stay applied.
@@ -162,10 +163,7 @@ async fn read_stream(
     let mut stretch = Stretch::new(ctx);
     let mut at = ahead.start();
     let mut read = 0;
-    while stretch.goes_on().await {
-        let Some(first) = ahead.next().await? else {
-            break;
-        };
+    while let Some(first) = ahead.next_in(&mut stretch).await? {
         let (mut files, mut entries, mut damaged) = (Vec::new(), 0, false);
         let mut checked = incoming::Checked::default();
         let mut next = Some(first);
