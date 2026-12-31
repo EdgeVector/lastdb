@@ -37,7 +37,8 @@ pub(crate) async fn ready(host: &Host) -> Result<(), String> {
 }
 
 /// The last relay turn of `database`, then one more read. `Ok` when the relay holds every
-/// write the node had, and the node holds every entry the relay had.
+/// write the node had, and the node holds every entry the relay had, or when the relay no
+/// longer serves the old sync at all.
 pub(in crate::log_sync) async fn finish(
     host: &Arc<Host>,
     database: &Database,
@@ -69,6 +70,12 @@ pub(in crate::log_sync) async fn finish(
     let Err(error) = personal::drain(host, &client, database).await else {
         return Ok(());
     };
+    // The relay retired the routes of the old sync. No later turn can end there, so the home
+    // moves with what it holds. Its first upload publishes that, with the unsent writes.
+    if client.take_upgrade(id).is_some() {
+        tracing::warn!(target: "lastdbd::log_sync", %id, "the relay retired the old sync; the home moves without a last turn");
+        return Ok(());
+    }
     let refused = client.take_permanent(id).is_some();
     // Another owner refuses this node for good: waiting changes nothing. The store and
     // its unsent writes stay.
