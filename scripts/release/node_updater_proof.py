@@ -14,8 +14,8 @@ a fresh synthetic home under /tmp of a CI runner.
            3. `lastdb upgrade --pair` to a candidate whose daemon exits at once; require exit 3,
               the good build running again, the record, and the version in upgrade/rejected
 
-When no older listed release holds `lastdb service install` (the first release with the updater,
-or the first entry of a target), step 1 installs the build under test itself and step 2 only
+When no older listed release holds `lastdb service install` and `lastdb upgrade step` (the first
+entry of a target, or only releases of 0.23 and older), step 1 installs the build under test itself and step 2 only
 proves that `lastdb upgrade` reads and verifies the list and finds nothing newer. The summary
 says "bootstrap". Step 3 always runs.
 
@@ -128,10 +128,11 @@ def can_install_service(folder):
     return done.returncode == 0
 
 
-def can_claim_format(folder):
-    """Builds from before the home-format guard have no `--accepted-home-format`; they cannot be the base."""
-    done = subprocess.run([str(folder / "lastdbd"), "--accepted-home-format"],
-                          capture_output=True, timeout=60, check=False)
+def has_upgrade_step(folder):
+    """Builds from before the per-build upgrade (0.23 and older) have no `lastdb upgrade step`. Their
+    owner API differs from the one this proof writes with, so they cannot be the base."""
+    done = subprocess.run([str(folder / "lastdb"), "upgrade", "step", "probe"],
+                          capture_output=True, text=True, timeout=60, check=False)
     return done.returncode == 0
 
 # ---------------------------------------------------------------- the proof
@@ -151,14 +152,6 @@ def step_install(host, base, base_dir, bootstrap, channel, results):
     require(running_build(host.sock, legacy=not bootstrap) == base["version"], "the installed build is not running")
     results.append(f"1 install {base['version']}: ok")
     return note
-
-
-def has_upgrade_step(folder):
-    """Builds from before the per-build upgrade have no `lastdb upgrade step`. A move from one is
-    made by that build's own `lastdb upgrade`, the way an installed host moves."""
-    done = subprocess.run([str(folder / "lastdb"), "upgrade", "step", "probe"],
-                          capture_output=True, text=True, timeout=60, check=False)
-    return done.returncode == 0
 
 
 def automatic_upgrade(host):
@@ -186,17 +179,14 @@ def automatic_upgrade(host):
     require(done.returncode == 0, "the automatic update check failed")
 
 
-def step_upgrade(host, under, under_dir, base, base_dir, bootstrap, note, channel, results):
+def step_upgrade(host, under, under_dir, base, bootstrap, note, channel, results):
     say("2. lastdb upgrade finds nothing newer (bootstrap)" if bootstrap else "2. lastdb upgrade to the build under test")
-    runner = under_dir if bootstrap or has_upgrade_step(base_dir) else base_dir
-    if runner is base_dir:
-        say(f"{base['version']} has no `lastdb upgrade step`: its own `lastdb upgrade` makes the move")
     # A stable release starts with a share of the installs, so an automatic run may rightly wait.
     automatic = sys.platform == "linux" and channel == "nightly" and not bootstrap
     if automatic:
         automatic_upgrade(host)
     else:
-        done = host.lastdb(runner, "upgrade", "--json")
+        done = host.lastdb(under_dir, "upgrade", "--json")
         require(done.returncode == 0, f"upgrade exited {done.returncode}, not 0")
     host.locate_socket(under_dir)
     require(running_build(host.sock) == under["version"], "the build under test is not running")
@@ -208,7 +198,7 @@ def step_upgrade(host, under, under_dir, base, base_dir, bootstrap, note, channe
                 f"history says {last!r}")
         require(not automatic or last["trigger"] == "auto", f"history says {last!r}, not an automatic upgrade")
     require(read_record(host.sock)["note"] == note, "the known record changed")
-    by = " (automatic, by lastdb-upgrade.service)" if automatic else "" if runner is under_dir else f" (by the upgrader of {base['version']})"
+    by = " (automatic, by lastdb-upgrade.service)" if automatic else ""
     results.append(f"2 upgrade to {under['version']}: ok{by}" + (" (bootstrap: no newer release, list verified)" if bootstrap else ""))
 
 
@@ -231,12 +221,12 @@ def step_rollback(host, under, under_dir, note, results):
 
 
 def choose_base(host, older, under, under_dir):
-    """The newest older listed release that holds `lastdb service install`, else the build under test."""
+    """The newest older listed release that this proof can start from, else the build under test."""
     for index, entry in enumerate(older):
         folder = fetch_pair(entry, host.root / f"base-{index}")
-        if can_install_service(folder) and can_claim_format(folder):
+        if can_install_service(folder) and has_upgrade_step(folder):
             return entry, folder, False
-        say(f"{entry['version']} has no `lastdb service install` or no home format claim; skipped as the previous release")
+        say(f"{entry['version']} has no `lastdb service install` or no `lastdb upgrade step`; skipped as the previous release")
     return under, under_dir, True
 
 
@@ -273,7 +263,7 @@ def cmd_run(args):
             base, base_dir, bootstrap = under, under_dir, True
         host.prepare()
         note = step_install(host, base, base_dir, bootstrap, args.channel, results)
-        step_upgrade(host, under, under_dir, base, base_dir, bootstrap, note, args.channel, results)
+        step_upgrade(host, under, under_dir, base, bootstrap, note, args.channel, results)
         step_rollback(host, under, under_dir, note, results)
     except BaseException:
         host.diagnostics()
